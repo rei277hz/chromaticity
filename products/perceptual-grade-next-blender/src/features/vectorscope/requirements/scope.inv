@@ -52,6 +52,43 @@
       "assert": "result.effects.publish and status(result.state.scope, revision, True).status == 'current'"
     },
     {
+      "name": "older_analysis_result_publishes_retained",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "first": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, ready=True, revision=revision))",
+        "latest": "step(first.state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=7, analysis_generation=2, ready=True, revision=revision + 1))",
+        "result": "step(latest.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, success=True, revision=revision + 1))"
+      },
+      "assert": "result.effects.publish and result.state.scope.published_analysis_generation == 1 and result.state.scope.published_current_generation is None and status(result.state.scope, revision + 1, True).status != 'current'"
+    },
+    {
+      "name": "different_source_generation_result_is_inert",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "first": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, ready=True, revision=revision))",
+        "latest": "step(first.state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=8, analysis_generation=2, ready=True, revision=revision + 1))",
+        "result": "step(latest.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, success=True, revision=revision + 1))"
+      },
+      "assert": "result == Transition(latest.state, Effects())"
+    },
+    {
+      "name": "older_than_displayed_analysis_result_is_inert",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "first": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, ready=True, revision=revision))",
+        "latest": "step(first.state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=7, analysis_generation=2, ready=True, revision=revision + 1))",
+        "displayed": "step(latest.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=7, analysis_generation=2, success=True, revision=revision + 1))",
+        "result": "step(displayed.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, success=True, revision=revision + 1))"
+      },
+      "assert": "result == Transition(displayed.state, Effects())"
+    },
+    {
       "name": "failed_derived_result_is_visible_and_not_published",
       "variables": {
         "revision": "int"

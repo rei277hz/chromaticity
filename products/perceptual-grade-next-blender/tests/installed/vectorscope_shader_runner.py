@@ -865,9 +865,37 @@ def scenario():
     drag_started = time.monotonic()
     previous_trace = state().appearance.rgba
     previous_histogram = complete_tone_histogram(state())
-    for delta in (12, 21, 31, 44, 58):
+    stream_trace = previous_trace
+    stream_publication_index = None
+    stream_observations = []
+    move_count = 48
+    for index in range(move_count):
+        delta = 58 if index == move_count - 1 else 12 + index * 7 % 37
         end = start[0], start[1] + delta
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        yield 0.02
+        value = state()
+        assert value is not None and value.appearance is not None, (
+            "Appearance Distribution disappeared during the active drag",
+        )
+        stream_observations.append({
+            "index": index,
+            "fit": pointer.settings(shared).tone.fit,
+            "appearance_status": value.appearance_status,
+            "trace_identity": id(value.appearance.rgba),
+        })
+        if value.appearance.rgba is not stream_trace:
+            stream_trace = value.appearance.rgba
+            if stream_publication_index is None:
+                stream_publication_index = index
+    report["appearance_drag_stream_observations"] = stream_observations
+    assert stream_publication_index is not None, (
+        "Appearance Distribution did not publish during the continuous Fit drag",
+    )
+    assert stream_publication_index < move_count - 1, (
+        "Appearance Distribution only published after the drag stream ended",
+        stream_publication_index,
+    )
     yield from wait_for(
         lambda: pointer.settings(shared).tone.fit > before.tone.fit,
         "Tone drag did not change Fit",
@@ -901,6 +929,7 @@ def scenario():
     report["appearance_retained_during_update"] = True
     report["appearance_cpu_stage12_analysis"] = True
     report["appearance_current_during_drag"] = True
+    report["appearance_stream_publication_during_drag"] = True
     report["shared_tone_gizmo"] = True
 
     tone_appearance = state().appearance.rgba

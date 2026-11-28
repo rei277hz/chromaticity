@@ -108,23 +108,71 @@ class VectorscopeTests(unittest.TestCase):
             self.policy.status(completed.state.scope, 1, True).status, "current",
         )
 
-    def test_stale_derived_result_cannot_publish_over_newer_grade(self):
+    def test_stale_derived_result_publishes_as_retained_until_latest_result(self):
         state = self.policy.initial_state()
         first = self.policy.step(state, self.policy.Event(
             "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+            analysis_signature="grade one", source_generation=7,
+            analysis_generation=1, revision=1,
         ))
         second = self.policy.step(first.state, self.policy.Event(
             "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade two", revision=2,
+            analysis_signature="grade two", source_generation=7,
+            analysis_generation=2, revision=2,
         ))
         stale = self.policy.step(second.state, self.policy.Event(
-            "derived_result", ticket_generation=first.state.scope.desired_generation,
+            "derived_result", ticket_generation=second.state.scope.desired_generation,
             capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1, success=True,
+            analysis_signature="grade one", source_generation=7,
+            analysis_generation=1, revision=2, success=True,
         ))
-        self.assertFalse(stale.effects.publish)
+        self.assertTrue(stale.effects.publish)
+        self.assertEqual(stale.state.scope.published_analysis_generation, 1)
         self.assertIsNone(stale.state.scope.published_current_generation)
+        input_state = self.policy.ScopeState(
+            generation=1, desired_generation=1,
+            capture_signature="input", source_signature="source",
+            source_generation=11, revision=1, published_capture_generation=1,
+            published_current_generation=1, published_source_generation=11,
+        )
+        readout = self.policy.project(
+            input_state, stale.state.scope, True, True, True, True, 1, 2, False, False,
+        )
+        self.assertEqual(readout.appearance_status, "retained")
+        self.assertTrue(readout.appearance_show_plot)
+
+        latest = self.policy.step(stale.state, self.policy.Event(
+            "derived_result", ticket_generation=second.state.scope.desired_generation,
+            capture_signature="input", source_signature="input",
+            analysis_signature="grade two", source_generation=7,
+            analysis_generation=2, revision=2, success=True,
+        ))
+        self.assertTrue(latest.effects.publish)
+        self.assertEqual(
+            latest.state.scope.published_current_generation,
+            second.state.scope.desired_generation,
+        )
+
+        older = self.policy.step(latest.state, self.policy.Event(
+            "derived_result", ticket_generation=second.state.scope.desired_generation,
+            capture_signature="input", source_signature="input",
+            analysis_signature="grade one", source_generation=7,
+            analysis_generation=1, revision=2, success=True,
+        ))
+        self.assertFalse(older.effects.publish)
+
+        changed_source = self.policy.step(latest.state, self.policy.Event(
+            "derived_request", capture_signature="new input", source_signature="new input",
+            analysis_signature="grade three", source_generation=8,
+            analysis_generation=3, revision=3,
+        ))
+        old_source = self.policy.step(changed_source.state, self.policy.Event(
+            "derived_result", ticket_generation=changed_source.state.scope.desired_generation,
+            capture_signature="input", source_signature="input",
+            analysis_signature="grade two", source_generation=7,
+            analysis_generation=2, revision=3, success=True,
+        ))
+        self.assertFalse(old_source.effects.publish)
 
     def test_derived_failure_is_visible_and_not_current(self):
         state = self.policy.initial_state()
@@ -569,6 +617,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertTrue(runtime.poll())
             self.assertEqual(self.input_result(self.observe(runtime, node, tone=tone)),
                              (None, "updating", None))
+            self.assertTrue(runtime.poll())
             self.assertFalse(runtime.poll())
             histogram, status, error = self.input_result(self.observe(runtime, node, tone=tone))
             self.assertEqual(histogram.shape, (128,))
@@ -623,6 +672,35 @@ class VectorscopeTests(unittest.TestCase):
             grade_consistency.assert_not_called()
             stack_consistency.assert_not_called()
             upstream_ready.assert_not_called()
+
+            intermediate_tone = self.kernel.ToneSettings(fit=.65)
+            self.observe(runtime, node, tone=intermediate_tone)
+            intermediate_ticket = runtime.demands[1]
+            intermediate_result, _timings = runtime._analyze_payload(
+                runtime.payloads[1], pixels,
+            )
+            plot_key = runtime._task_key(1)
+            plot_serial = scheduler._tasks[plot_key].serial
+
+            latest_tone = None
+            for fit in (.7, .75, .8, .85):
+                latest_tone = self.kernel.ToneSettings(fit=fit)
+                self.observe(runtime, node, tone=latest_tone)
+                self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
+                self.assertEqual(scheduler._tasks[plot_key].resources, ())
+
+            runtime._publish_appearance(intermediate_ticket, intermediate_result)
+            retained = runtime.display_state(
+                1, node, frame=self.FRAME, stage="TONE",
+            )
+            self.assertEqual(retained.appearance_status, "retained")
+            self.assertIs(retained.appearance, intermediate_result.appearance)
+
+            scheduler.advance()
+            final = self.observe_appearance(runtime, node, tone=latest_tone)
+            self.assertEqual(final[1], "current")
+            self.assertIsNot(final[0], intermediate_result.appearance)
+            self.assertEqual(runtime.displays[1].shape, (128,))
 
             node.pg_use_bake = True
             self.assertEqual(self.observe_appearance(runtime, node, tone=tone),
@@ -710,6 +788,96 @@ class VectorscopeTests(unittest.TestCase):
             self.assertFalse(root.exists())
             self.assertIsNone(runtime.active)
             self.assertFalse(runtime.scheduler.busy)
+
+    def test_active_capture_keeps_the_tone_payload_for_its_request(self):
+        pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
+                           [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
+        job = Mock()
+        job.advance.return_value = {"rgba": pixels}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "capture"
+            root.mkdir()
+            runtime = self.runtime.ScopeRuntime(
+                lambda _route: (root, root / "snapshot.blend", []),
+                lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+                create_job=Mock(return_value=job),
+            )
+            route = {"owner_kind": "compositor", "capture_signature": "frame",
+                     "source_signature": "source"}
+            original_tone = self.kernel.ToneSettings(fit=.25)
+            edited_tone = self.kernel.ToneSettings(fit=.75)
+            with (patch.object(self.runtime.routes, "describe_vectorscope",
+                               return_value=route),
+                  patch.object(self.runtime, "capture_loaded_image", return_value=None)):
+                self.observe(runtime, node, tone=original_tone)
+                self.assertTrue(runtime.poll())
+                original_ticket = runtime.demands[1]
+                original_payload = runtime.payloads[1]
+                self.assertIs(runtime.active.payload, original_payload)
+
+                self.observe(runtime, node, tone=edited_tone)
+                self.assertIsNot(runtime.payloads[1], original_payload)
+                self.assertTrue(runtime.poll())
+
+                cached_signature, cached_result = runtime._tone_analyses[1]
+                expected_result, _timings = runtime._analyze_payload(
+                    original_payload, pixels,
+                )
+                self.assertEqual(cached_signature, original_ticket.analysis_signature)
+                np.testing.assert_array_equal(
+                    cached_result.input_plot, expected_result.input_plot,
+                )
+                np.testing.assert_array_equal(
+                    cached_result.appearance.rgba, expected_result.appearance.rgba,
+                )
+                retained = runtime.display_state(
+                    1, node, frame=self.FRAME, stage="TONE",
+                )
+                self.assertEqual(retained.appearance_status, "retained")
+                self.assertIs(retained.appearance, cached_result.appearance)
+                self.assertFalse(runtime.poll())
+                self.assertEqual(
+                    runtime._tone_analyses[1][0], runtime.demands[1].analysis_signature,
+                )
+                self.observe_appearance(runtime, node, tone=edited_tone)
+                latest = runtime.display_state(
+                    1, node, frame=self.FRAME, stage="TONE",
+                )
+                self.assertEqual(latest.appearance_status, "current")
+
+    def test_same_source_appearance_completion_survives_pending_revision(self):
+        pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
+                           [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+            create_job=Mock(),
+        )
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        tone = self.kernel.ToneSettings(fit=.25)
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+            self.observe_appearance(runtime, node, tone=tone)
+            runtime.poll()
+            state = self.observe_appearance(runtime, node, tone=tone)
+            self.assertEqual(state[1], "current")
+            previous = state[0]
+            ticket = runtime.demands[1]
+            result, _timings = runtime._analyze_payload(runtime.payloads[1], pixels)
+
+            self.assertEqual(runtime.tone_changed(node), (1,))
+            runtime._publish_appearance(ticket, result)
+
+            retained = runtime.display_state(
+                1, node, frame=self.FRAME, stage="TONE",
+            )
+            self.assertIsNot(retained.appearance, previous)
+            self.assertEqual(retained.appearance_status, "retained")
+            self.assertIs(retained.appearance, result.appearance)
 
     def test_appearance_uses_cached_pre_stage3_tone_result(self):
         pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],

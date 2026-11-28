@@ -72,6 +72,14 @@ class _CaptureTicket:
 
 
 @dataclass(frozen=True)
+class _ActiveCapture:
+    ticket: _CaptureTicket
+    payload: _Payload
+    job: object
+    root: object
+
+
+@dataclass(frozen=True)
 class _AppearanceKey:
     editor: object
 
@@ -294,7 +302,7 @@ class ScopeRuntime:
             if queued is not None and queued[1].generation == event.ticket_generation:
                 self._start(queued[1])
         if effects.cancel and self.active is not None:
-            ticket, job, _root = self.active
+            ticket, job = self.active.ticket, self.active.job
             if ticket.key == key and ticket.generation == self._scope_state(key).active_generation:
                 if self.coordinator is None:
                     job.cancel()
@@ -303,17 +311,26 @@ class ScopeRuntime:
 
     def _enqueue(self, ticket, *, keep_priority=False):
         queued = self.queued.get(ticket.key)
+        previous_ticket = None if queued is None else queued[1]
         if queued is None:
             token = next(self.queue_tokens)
             self.queue.append((ticket.key, token))
         else:
             token, _previous = queued
         self.queued[ticket.key] = (token, ticket)
-        if (keep_priority and self.coordinator is not None
-                and self.coordinator.has(self._task_key(ticket.key))):
-            self.coordinator.wake(self._task_key(ticket.key))
-        else:
-            self._register_task(ticket.key)
+        if self.coordinator is None:
+            return
+        task_key = self._task_key(ticket.key)
+        same_cached_source = (
+            previous_ticket is not None
+            and previous_ticket.capture_signature == ticket.capture_signature
+            and self._cached_samples(ticket.capture_signature) is not None
+            and self.coordinator.has(task_key)
+        )
+        if same_cached_source or (keep_priority and self.coordinator.has(task_key)):
+            self.coordinator.wake(task_key)
+            return
+        self._register_task(ticket.key)
 
     @staticmethod
     def _task_key(key):
@@ -362,7 +379,7 @@ class ScopeRuntime:
     def _task_ready(self, key):
         if self._paused_capture is not None:
             return False
-        if self.active is not None and self.active[0].key == key:
+        if self.active is not None and self.active.ticket.key == key:
             return True
         if key not in self.queued or self._scope_state(key).waiting:
             return False
@@ -375,10 +392,10 @@ class ScopeRuntime:
 
     def _pause_scheduled(self, key):
         active = self.active
-        if (active is not None and active[0].key == key
+        if (active is not None and active.ticket.key == key
                 and self._paused_capture is None):
-            self._paused_capture = active[0]
-            active[1].cancel()
+            self._paused_capture = active.ticket
+            active.job.cancel()
             if not self._shutting_down and self.coordinator.phase != "closed":
                 self.coordinator.submit(
                     self._retirement_task_key(), "lifecycle", self._retire_paused_capture,
@@ -395,7 +412,9 @@ class ScopeRuntime:
     def _retire_paused_capture(self):
         if self.active is None:
             return None
-        ticket, job, root = self.active
+        ticket, job, root = (
+            self.active.ticket, self.active.job, self.active.root,
+        )
         if self._paused_capture != ticket:
             return None
         try:
@@ -423,7 +442,7 @@ class ScopeRuntime:
             return None
         if self._paused_capture is not None:
             return 1 / 60
-        if active is not None and active[0].key != key:
+        if active is not None and active.ticket.key != key:
             return 1 / 60
         if active is None:
             ticket = queued[1]
@@ -444,7 +463,7 @@ class ScopeRuntime:
         self.queue.remove((key, token))
         active = self.active
         if (self.coordinator is not None and not keep_task
-                and (active is None or active[0].key != key)):
+                and (active is None or active.ticket.key != key)):
             self.coordinator.withdraw(self._task_key(key))
 
     def _dispatch_ticket(self, ticket, kind, *, samples=None, trace=None, **values):
@@ -572,6 +591,8 @@ class ScopeRuntime:
             "derived_request", capture_signature=input_demand.capture_signature,
             source_signature=input_demand.capture_signature,
             analysis_signature=input_demand.analysis_signature,
+            source_generation=input_demand.source_generation,
+            analysis_generation=input_demand.generation,
             ready=samples is not None, revision=revision,
         ))
         if effects.evaluate_derived and samples is not None:
@@ -588,16 +609,16 @@ class ScopeRuntime:
                 )
                 self._publish_appearance(input_demand, analysis_result)
             elif not self._tone_task_pending(editor):
-                self._queue_tone_analysis(editor, input_demand)
+                self._queue_cached_analysis(editor, input_demand)
 
     def _tone_task_pending(self, editor):
         if (editor in self.queued
-                or self.active is not None and self.active[0].key == editor):
+                or self.active is not None and self.active.ticket.key == editor):
             return True
         return (self.coordinator is not None
                 and self.coordinator.has(self._task_key(editor)))
 
-    def _queue_tone_analysis(self, editor, current):
+    def _queue_cached_analysis(self, editor, current):
         revision = self._revision(editor) + 1
         with self._observations:
             self.revisions[editor] = revision
@@ -615,18 +636,22 @@ class ScopeRuntime:
         current = self.demands.get(editor)
         key = _AppearanceKey(editor)
         appearance_ticket = self.demands.get(key)
-        if (current is None or current.generation != input_ticket.generation
-                or current.analysis_signature != input_ticket.analysis_signature
+        if (current is None
+                or current.capture_signature != input_ticket.capture_signature
+                or current.source_signature != input_ticket.source_signature
+                or current.source_generation != input_ticket.source_generation
+                or current.generation < input_ticket.generation
                 or appearance_ticket is None
                 or appearance_ticket.capture_signature != input_ticket.capture_signature
-                or appearance_ticket.analysis_signature != input_ticket.analysis_signature
-                or self._revision(key) != appearance_ticket.revision):
+                or appearance_ticket.source_generation != input_ticket.source_generation):
             return
         effects = self._dispatch(key, policy.Event(
             "derived_result", ticket_generation=appearance_ticket.generation,
             capture_signature=appearance_ticket.capture_signature,
             source_signature=appearance_ticket.source_signature,
-            analysis_signature=appearance_ticket.analysis_signature,
+            analysis_signature=input_ticket.analysis_signature,
+            source_generation=input_ticket.source_generation,
+            analysis_generation=input_ticket.generation,
             revision=appearance_ticket.revision, success=True,
         ), trace=analysis_result.appearance)
     def _analyze_payload(self, payload, rgba):
@@ -924,7 +949,7 @@ class ScopeRuntime:
                           "route": payload.route}
                 profile = {} if self.timing is None else {"profile": True}
                 job = self.create_job(inputs, operation="vectorscope_capture", **profile)
-                self.active = (ticket, job, root)
+                self.active = _ActiveCapture(ticket, payload, job, root)
                 self._dispatch_ticket(ticket, "started")
                 return
             rgba = self._validated_samples(rgba)
@@ -966,7 +991,10 @@ class ScopeRuntime:
         return self._poll_active_once()
 
     def _poll_active_once(self):
-        ticket, job, root = self.active
+        active = self.active
+        ticket, payload, job, root = (
+            active.ticket, active.payload, active.job, active.root,
+        )
         rgba = analysis_result = None
         try:
             poll_started = self._clock()
@@ -978,7 +1006,6 @@ class ScopeRuntime:
             if (policy.result_current(scope, ticket.generation)
                     and (self.coordinator is None or scope.capture_signature == ticket.capture_signature)):
                 rgba = self._validated_samples(worker_result["rgba"])
-                payload = self.payloads[ticket.key]
                 analysis_result, analysis_timings = self._analyze_payload(payload, rgba)
                 self._tone_analyses[ticket.key] = (
                     ticket.analysis_signature, analysis_result,
@@ -1009,6 +1036,13 @@ class ScopeRuntime:
         )
         if failure is None and analysis_result is not None:
             self._publish_appearance(ticket, analysis_result)
+            current = self.demands.get(ticket.key)
+            if (current is not None
+                    and current.capture_signature == ticket.capture_signature
+                    and current.source_signature == ticket.source_signature
+                    and current.source_generation == ticket.source_generation
+                    and current.analysis_signature != ticket.analysis_signature):
+                self._queue_cached_analysis(ticket.key, current)
         return bool(self.queue)
 
     def invalidate(self, _scene=None, changed_ids=()):
@@ -1225,7 +1259,9 @@ class ScopeRuntime:
     def finish_shutdown(self):
         """Forget borrowed capture state after its owner has retired jobs."""
         if self.active is not None:
-            ticket, job, root = self.active
+            ticket, job, root = (
+                self.active.ticket, self.active.job, self.active.root,
+            )
             retired = getattr(job, "retired", None)
             if not callable(retired) or not retired():
                 raise RuntimeError("Cannot finish scope shutdown before capture retirement")

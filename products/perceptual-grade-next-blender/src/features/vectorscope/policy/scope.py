@@ -63,6 +63,8 @@ class ScopeState:
     source_signature: Optional[str] = None
     analysis_signature: Optional[str] = None
     source_generation: Optional[int] = None
+    desired_analysis_generation: Optional[int] = None
+    published_analysis_generation: Optional[int] = None
     revision: Optional[int] = None
     queued_generation: Optional[int] = None
     active_generation: Optional[int] = None
@@ -97,6 +99,8 @@ class Event:
     capture_signature: Optional[str] = None
     source_signature: Optional[str] = None
     analysis_signature: Optional[str] = None
+    source_generation: Optional[int] = None
+    analysis_generation: Optional[int] = None
     cache_available: bool = False
     ticket_generation: Optional[int] = None
     success: bool = False
@@ -159,6 +163,7 @@ def _clear_demand(state: ScopeState) -> ScopeState:
         source_signature=None,
         analysis_signature=None,
         source_generation=None,
+        desired_analysis_generation=None,
         revision=None,
         queued_generation=None,
         waiting=False,
@@ -249,6 +254,10 @@ def step(state: State, event: Event) -> Transition:
             and scope.capture_signature == event.capture_signature
             and scope.source_signature == event.source_signature
             and scope.analysis_signature == event.analysis_signature
+            and (event.source_generation is None
+                 or scope.source_generation == event.source_generation)
+            and (event.analysis_generation is None
+                 or scope.desired_analysis_generation == event.analysis_generation)
             and scope.revision == event.revision
         )
         if same_demand:
@@ -265,11 +274,18 @@ def step(state: State, event: Event) -> Transition:
         same_source = (
             scope.source_signature is not None
             and scope.source_signature == event.source_signature
+            and (event.source_generation is None
+                 or scope.source_generation == event.source_generation)
         )
-        source_generation = (
-            scope.source_generation
-            if same_source and scope.source_generation is not None
-            else generation
+        source_generation = event.source_generation
+        if source_generation is None:
+            source_generation = (
+                scope.source_generation
+                if same_source and scope.source_generation is not None
+                else generation
+            )
+        analysis_generation = (
+            generation if event.analysis_generation is None else event.analysis_generation
         )
         scope = replace(
             scope,
@@ -279,6 +295,7 @@ def step(state: State, event: Event) -> Transition:
             source_signature=event.source_signature,
             analysis_signature=event.analysis_signature,
             source_generation=source_generation,
+            desired_analysis_generation=analysis_generation,
             revision=event.revision,
             queued_generation=None,
             waiting=not event.ready,
@@ -291,15 +308,38 @@ def step(state: State, event: Event) -> Transition:
         )
 
     if event.kind == "derived_result":
-        matching = (
+        request_matches = (
             event.ticket_generation is not None
             and scope.desired_generation == event.ticket_generation
             and scope.capture_signature == event.capture_signature
             and scope.source_signature == event.source_signature
-            and scope.analysis_signature == event.analysis_signature
             and scope.revision == event.revision
         )
-        if not matching:
+        source_matches = (
+            event.source_generation is None
+            or scope.source_generation == event.source_generation
+        )
+        analysis_generation = (
+            scope.desired_analysis_generation
+            if event.analysis_generation is None else event.analysis_generation
+        )
+        generation_matches = (
+            analysis_generation is not None
+            and scope.desired_analysis_generation is not None
+            and analysis_generation <= scope.desired_analysis_generation
+        )
+        display_is_newer = (
+            scope.published_analysis_generation is not None
+            and analysis_generation is not None
+            and scope.published_analysis_generation > analysis_generation
+        )
+        current_result = (
+            generation_matches
+            and analysis_generation == scope.desired_analysis_generation
+            and scope.analysis_signature == event.analysis_signature
+        )
+        if (not request_matches or not source_matches or not generation_matches
+                or display_is_newer or not (event.success or current_result)):
             return Transition(state, Effects())
         failure_revision = scope.failure_revision
         failure_error = scope.failure_error
@@ -309,9 +349,12 @@ def step(state: State, event: Event) -> Transition:
             scope = replace(
                 scope,
                 published_capture_generation=event.ticket_generation,
-                published_current_generation=event.ticket_generation,
+                published_current_generation=(
+                    event.ticket_generation if current_result else None
+                ),
                 published_source_generation=scope.source_generation,
-                waiting=False,
+                published_analysis_generation=analysis_generation,
+                waiting=False if current_result else scope.waiting,
                 failure_revision=None,
                 failure_error=None,
             )
@@ -454,6 +497,7 @@ def step(state: State, event: Event) -> Transition:
             published_capture_generation=None,
             published_current_generation=None,
             published_source_generation=None,
+            published_analysis_generation=None,
             failure_revision=event.revision if unavailable else None,
             failure_error=failure_error if unavailable else None,
             active_generation=active_generation,
@@ -476,6 +520,7 @@ def step(state: State, event: Event) -> Transition:
             published_capture_generation=None,
             published_current_generation=None,
             published_source_generation=None,
+            published_analysis_generation=None,
             failure_revision=None,
             failure_error=None,
             active_generation=active_generation,
