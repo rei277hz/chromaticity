@@ -30,24 +30,56 @@ __DEVICE__ float pg_warp_inverse_angle(float angle, float weight, PGWarpRing sou
     return first + pg_warp_lerp(lower, upper, 0.5f);
 }
 
+__DEVICE__ PGWarpRing pg_cone_warp_target_angles(PGWarpSettings settings, int peakIndex, int row) {
+    PGWarpRing source, target;
+    float weightedGaps[6];
+    float total = 0.0f;
+    for (int handle = 0; handle < 6; ++handle) {
+        source.value[handle] = pg_warp_reference_corner(peakIndex, row, handle).x;
+    }
+    for (int handle = 0; handle < 6; ++handle) {
+        float ratio = handle < 5 ? settings.hueGapRatios[row][handle] : 1.0f;
+        weightedGaps[handle] = pg_warp_gap(source, handle) * ratio;
+        total += weightedGaps[handle];
+    }
+
+    target.value[0] = source.value[0] + PG_WARP_RADIANS * settings.hueRotationDegrees[row];
+    if (settings.hueGapRatios[row][0] == 1.0f && settings.hueGapRatios[row][1] == 1.0f &&
+        settings.hueGapRatios[row][2] == 1.0f && settings.hueGapRatios[row][3] == 1.0f &&
+        settings.hueGapRatios[row][4] == 1.0f) {
+        for (int handle = 1; handle < 6; ++handle)
+            target.value[handle] = source.value[handle] + PG_WARP_RADIANS * settings.hueRotationDegrees[row];
+        return target;
+    }
+
+    for (int handle = 0; handle < 5; ++handle)
+        target.value[handle + 1] = target.value[handle] + PG_WARP_TURN * weightedGaps[handle] / total;
+    return target;
+}
+
 __DEVICE__ float3 pg_cone_warp_web(float3 point, PGWarpSettings settings, int peakIndex,
                                   int row, float fraction, int invert) {
     float chroma = pg_hypot(point.y, point.z);
     if (chroma == 0.0f) return point;
 
-    PGWarpRing angles, targetAngles, radii, targetRadii;
+    PGWarpRing angles, targetAngles, radii, chromaStops;
+    PGWarpRing leftTarget = pg_cone_warp_target_angles(settings, peakIndex, row);
+    PGWarpRing rightTarget = pg_cone_warp_target_angles(settings, peakIndex, row + 1);
     int hueActive = 0;
     int chromaActive = 0;
+    hueActive = settings.hueRotationDegrees[row] != 0.0f || settings.hueRotationDegrees[row + 1] != 0.0f;
+    for (int gap = 0; gap < 5; ++gap) {
+        hueActive = hueActive || settings.hueGapRatios[row][gap] != 1.0f ||
+                    settings.hueGapRatios[row + 1][gap] != 1.0f;
+    }
     for (int handle = 0; handle < 6; ++handle) {
         float3 left = pg_warp_reference_corner(peakIndex, row, handle);
         float3 right = pg_warp_reference_corner(peakIndex, row + 1, handle);
-        float hue = pg_warp_lerp(settings.hueDegrees[row][handle], settings.hueDegrees[row + 1][handle], fraction);
         float stops = pg_warp_lerp(settings.chromaStops[row][handle], settings.chromaStops[row + 1][handle], fraction);
         angles.value[handle] = pg_warp_lerp(left.x, right.x, fraction);
-        targetAngles.value[handle] = angles.value[handle] + PG_WARP_RADIANS * hue;
+        targetAngles.value[handle] = pg_warp_lerp(leftTarget.value[handle], rightTarget.value[handle], fraction);
         radii.value[handle] = _expf(pg_warp_lerp(left.y, right.y, fraction));
-        targetRadii.value[handle] = radii.value[handle] * _exp2f(stops);
-        hueActive = hueActive || hue != 0.0f;
+        chromaStops.value[handle] = stops;
         chromaActive = chromaActive || stops != 0.0f;
     }
     if (!hueActive && !chromaActive) return point;
@@ -56,13 +88,13 @@ __DEVICE__ float3 pg_cone_warp_web(float3 point, PGWarpSettings settings, int pe
     float resultAngle = angle;
     float resultChroma = chroma;
     float hueToe = hueActive ? pg_warp_toe(radii, radii, 0) : 1.0f;
+    float toe = pg_warp_toe(radii, radii, 0);
     if (!invert && hueActive) {
         resultAngle += pg_smoother(chroma / hueToe) * pg_warp_angle_edit(angle, angles, targetAngles);
     }
     if (chromaActive) {
         PGWarpSector sector = pg_warp_sector(resultAngle, targetAngles);
-        float toe = pg_warp_toe(radii, targetRadii, 1);
-        float coefficient = pg_warp_radial_coefficient(sector, radii, targetRadii, toe);
+        float coefficient = pg_warp_radial_coefficient(sector, chromaStops);
         resultChroma = invert ? pg_warp_inverse_radius(chroma, coefficient, toe)
                               : chroma * pg_warp_radius_gain(chroma, coefficient, toe);
     }
@@ -151,11 +183,9 @@ __DEVICE__ float3 pg_cone_warp_scale(float3 point, PGWarpSettings settings, int 
     float angle = _atan2f(point.z, point.y);
     float slopes[4];
     for (int row = 0; row < 4; ++row) {
-        PGWarpRing targets;
+        PGWarpRing targets = pg_cone_warp_target_angles(settings, peakIndex, row);
         int edited = 0;
         for (int handle = 0; handle < 6; ++handle) {
-            targets.value[handle] = pg_warp_reference_corner(peakIndex, row, handle).x
-                                    + PG_WARP_RADIANS * settings.hueDegrees[row][handle];
             edited = edited || settings.scaleStops[row][handle] != 0.0f;
         }
         slopes[row] = 1.0f;
@@ -197,17 +227,24 @@ __DEVICE__ PGValue pg_cone_warp(float3 wire, PGWarpSettings settings, int peakIn
         float3 target = settings.adaptanceTargets[row];
         if (!(_fabs(target.x) <= 100.0f && _fabs(target.y) <= 100.0f)) return pg_value(color_zero3(), 0);
         adaptanceActive = adaptanceActive || target.x != 0.0f || target.y != 0.0f;
+        float rotation = settings.hueRotationDegrees[row];
+        if (!(_fabs(rotation) <= 180.0f)) return pg_value(color_zero3(), 0);
+        webActive = webActive || rotation != 0.0f;
 
         PGWarpRing targets;
+        for (int gap = 0; gap < 5; ++gap) {
+            float ratio = settings.hueGapRatios[row][gap];
+            if (!(ratio >= 0.1f && ratio <= 10.0f)) return pg_value(color_zero3(), 0);
+            webActive = webActive || ratio != 1.0f;
+        }
+        targets = pg_cone_warp_target_angles(settings, peakIndex, row);
         for (int handle = 0; handle < 6; ++handle) {
-            float hue = settings.hueDegrees[row][handle];
             float chroma = settings.chromaStops[row][handle];
             float scale = settings.scaleStops[row][handle];
-            if (!(_fabs(hue) <= 360.0f && _fabs(chroma) <= 16.0f && _fabs(scale) <= 8.0f)) {
+            if (!(_fabs(chroma) <= 16.0f && _fabs(scale) <= 8.0f)) {
                 return pg_value(color_zero3(), 0);
             }
-            targets.value[handle] = pg_warp_reference_corner(peakIndex, row, handle).x + PG_WARP_RADIANS * hue;
-            webActive = webActive || hue != 0.0f || chroma != 0.0f;
+            webActive = webActive || chroma != 0.0f;
             scaleActive = scaleActive || scale != 0.0f;
         }
         if (!pg_warp_ordered(targets)) return pg_value(color_zero3(), 0);

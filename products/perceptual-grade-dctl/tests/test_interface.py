@@ -15,8 +15,10 @@ J_C = {f"tone{tone}{receiver}Contrast" for tone in "SMWH" for receiver in "JC"}
 SHAPE = {f"{family}Saturation{parameter}" for family in "jc" for parameter in ("Center", "Width")}
 LGG = {f"tone{tone}{receiver}{wheel}" for tone in "SMWH" for receiver in "JC"
        for wheel in ("Lift", "Gamma", "Gain")}
-WEB = {f"web{family}{tone}{handle}" for family in ("chroma", "hue", "scale")
-       for tone in range(4) for handle in range(6)}
+WEB = ({f"web{family}{tone}{handle}" for family in ("chroma", "scale")
+        for tone in range(4) for handle in range(6)}
+       | {f"webhueRotation{tone}" for tone in range(4)}
+       | {f"webhueGap{tone}{gap}" for tone in range(4) for gap in range(5)})
 CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 
 
@@ -294,11 +296,19 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(sum(item["type"] == "DCTLUI_SLIDER_FLOAT" for item in warp.values()), 57)
         for name in WEB:
             item = warp[name]
-            if name.startswith("webhue"):
-                self.assertEqual((item["type"], item["min"], item["max"], item["step"]),
-                                 ("DCTLUI_SLIDER_INT", -360, 360, 1))
+            if name.startswith("webhueRotation"):
+                self.assertEqual((item["type"], item["default"], item["min"], item["max"], item["step"]),
+                                 ("DCTLUI_SLIDER_INT", 0, -180, 180, 1))
+            elif name.startswith("webhueGap"):
+                self.assertEqual((item["type"], item["default"], item["min"], item["max"], item["step"]),
+                                 ("DCTLUI_SLIDER_INT", 10, 1, 100, 1))
+            elif name.startswith("webchroma"):
+                self.assertEqual((item["default"], item["min"], item["max"]), (0, -16, 16))
             else:
                 self.assertEqual(item["type"], "DCTLUI_SLIDER_FLOAT")
+        translated = {item["name"]: item["label"] for item in controls(oracle.source("warp", "zh_HANS"))}
+        self.assertEqual(translated["webhueRotation0"], "阴影色相旋转")
+        self.assertEqual(translated["webhueGap34"], "高光蓝品红间隔比例×10")
 
     def test_prototype_control_ranges_and_defaults(self):
         common = {"lightnessFit", "chromaFit", "peakNits"}

@@ -27,8 +27,11 @@ finite grade anywhere along an extended cone axis without clipping it to a
 physical pole. Its appearance coordinates are signed achromatic lightness
 `J_A` and the two opponent coordinates `a,b`, with `C = hypot(a,b)`.
 
-For valid settings each Stage 3 operation has one real-valued inverse on this
-domain. In Resolve, float32 quantization limits recovery, particularly near a
+Stage 3A and Stage 3B color operations have one real-valued inverse for valid
+settings on this chart domain. Stage 3B's controls construct ordered hue rings
+and positive Chroma and Scale slopes, so every exposed setting has a unique
+inverse. H-K repair is downstream in XYZ Output and is outside the Stage 3B
+inverse. In Resolve, float32 quantization limits recovery, particularly near a
 cone pole, on a compressed hue interval or after a large chroma reduction.
 When a result rounds all the way to a pole, the cone nodes propagate an
 invalid triplet and XYZ Output displays a magenta diagnostic.
@@ -71,13 +74,17 @@ repair. Resolve uses open-range XYZ export.
 ## How Warp preserves order
 
 1. **Hue and chroma.** `|J_A|` selects the tone rows and stays fixed throughout
-   the web edit. Integer hue offsets move six Rec.709 handles. All six target
-   hue gaps, including magenta back to red, must remain positive in every row.
-   Interpolation preserves that order between rows. At fixed incoming chroma,
-   the hue map increases around the ring and fades toward gray. At fixed
-   destination hue, the radial chroma map increases from zero through the
-   edited handle radius. The inverse solves the radius first, then the angle
-   using the recovered chroma.
+   the web edit. Each row has one hue rotation and five positive gap ratios.
+   The ratios scale five reference gaps and normalization derives the sixth,
+   so all six target gaps stay positive. Tonal interpolation preserves that
+   order. The quintic hue map is increasing at fixed incoming chroma, and its
+   displacement fades to zero near gray. Chroma Stops now set a high-chroma
+   radial slope `k = 2^stops`. With toe attenuation `A(C)`, the map is
+   `C' = C * (k + (1-k) * A(C))`. Let `B(C) = C * A(C)`. Its derivative is
+   `k + (1-k) * B'(C)`, where `B'(C) = toe^5 / (C^4 + toe^4)^(5/4)` lies
+   between zero and one. Since `k > 0`, the radial map is strictly increasing,
+   fixes zero, and tends to infinity. The inverse solves radius at the
+   destination hue first, then recovers hue using the source chroma.
 2. **Adaptance.** At a given `|J_A|`, the interpolated `a,b` target gives the
    displacement of a neutral sample. Samples flow parallel to that direction,
    moving more slowly as chroma increases. For target length `L`, let `u` run
@@ -86,6 +93,9 @@ repair. Resolve uses open-range XYZ export.
    advances the integral by `K^4 * L + L^5/5`, so neutral reaches its target.
    The inverse subtracts that same travel. A zero target leaves the sample
    alone. The target fades to zero toward black.
+   For nonzero `J_A`, `K` is positive and the integrated coordinate has
+   derivative `K^4 + (u^2 + v^2)^2 > 0`. At `J_A = 0`, the target is zero and
+   Adaptance is the identity.
 3. **Scale.** The post-Adaptance direction in `(J_A,a,b)` selects the hue and
    the relative chroma. Along each ray, the neutral H-K tonal anchors define
    the positions of four scale controls. Each sets a **positive local slope**
@@ -96,6 +106,10 @@ repair. Resolve uses open-range XYZ export.
    outer point on the ray. A `+1` local scale doubles the spacing of nearby
    radii at full influence. The inverse recovers radius on the same ray before
    undoing Adaptance and the web.
+
+The Web, Adaptance, and Scale maps are each bijective on their respective
+coordinates. Their fixed selectors and the inverse order above make their
+composition bijective over the full `(J_A,a,b)` chart.
 
 ## Warp quadratic Scale audition
 
@@ -128,10 +142,10 @@ round-trips with its own matching Inverse on signed and HDR samples.
 | Design choice | Current behavior | Flexibility before promotion |
 | --- | --- | --- |
 | Saturation centers and widths | J and C have independent centers and widths. Each family shares its shape across four tones. The curve uses log distance on either side of the center. | High. Shape, log-like response and calibration can change if the C curve stays ordered and its inverse follows it. |
-| Near-gray response | J fades at normalized saturation 0.10. C keeps its full relative low-chroma response and preserves exact gray. Warp scale fades at `C / hypot(J_A,C) < 0.10`. | High. Thresholds and fade shapes can be auditioned separately. A new C fade requires checking monotonicity. |
+| Near-gray response | J fades at normalized saturation 0.10. C keeps its full relative low-chroma response and preserves exact gray. Warp Chroma's toe tends to identity near gray; Scale fades at `C / hypot(J_A,C) < 0.10`. | High. Thresholds and fade shapes can be auditioned separately. A new C fade requires checking monotonicity. |
 | J and scale slider meaning | Stops set a local slope. Integrating it gives the lightness or radius at and beyond the selected tone. | Medium. Knot placement, blending and slider calibration can change while keeping positive slopes. |
 | Warp scale interpolation | The audition variant changes smoothstep slope blending to linear slope interpolation, preserving knot radii and slopes with a closed-form inverse. | Medium. Smoothness between anchors changes while the anchor behavior remains fixed. |
-| Hue displacement | Six integer degree offsets per row preserve the reference hues at reset. Crossing or coincident handles produce a diagnostic. | Medium. A different UI can encode positive gaps directly. Every valid ring must stay ordered. |
+| Hue controls | One integer rotation and five positive gap ratios per row preserve the reference ring at reset and guarantee six positive target gaps. | Medium. The ratios reshape angular spacing while the rotation moves the complete ring. |
 | Adaptance and half saturation | Neutral lands on the requested target. Half saturation selects the scale where instantaneous motion at fixed `J_A` is half its neutral speed. | Medium. The decay law can change if travel remains one-to-one and its inverse uses the same calibration. |
 | Selectors and operation order | C uses fixed `J_A`. J uses resulting C. The web and Adaptance use fixed `J_A`. Scale uses a fixed ray direction. | Low. Changing an operation's own selector during its forward and reverse passes requires a new invertibility argument. |
 | H-K repair | XYZ Output repairs once, from final physical signed energy. Both Stage 3 directions operate on the cone data upstream. | Low. This boundary defines which values an inverse can recover. |

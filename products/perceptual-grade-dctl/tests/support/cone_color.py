@@ -1,7 +1,7 @@
 """Independent float64 forward maps for the two Resolve Stage 3 nodes."""
 import numpy as np
 
-from color_tools.perceptual_grade_core.model.tonal_web import cardinal_values, smoother
+from color_tools.perceptual_grade_core.model.tonal_web import cardinal_values, radial_map, smoother
 from color_tools.perceptual_grade_reference.grading import Color, ColorSettings
 
 from . import cone_reference as cone, jc_surface
@@ -72,6 +72,16 @@ def adaptance(ab, targets, reach):
 
 
 def hue_field(angle, knots, values):
+    if np.ndim(knots) > 1:
+        local = np.remainder(angle - knots[:, 0], 2. * np.pi) + knots[:, 0]
+        extended_knots = np.concatenate((knots, knots[:, :1] + 2. * np.pi), axis=-1)
+        i = np.minimum(np.sum(local[:, None] >= extended_knots[:, 1:], axis=-1), 5)
+        left = np.take_along_axis(extended_knots, i[:, None], axis=-1)[:, 0]
+        right = np.take_along_axis(extended_knots, (i + 1)[:, None], axis=-1)[:, 0]
+        extended_values = np.concatenate((values, values[:, :1]), axis=-1)
+        a = np.take_along_axis(extended_values, i[:, None], axis=-1)[:, 0]
+        b = np.take_along_axis(extended_values, (i + 1)[:, None], axis=-1)[:, 0]
+        return a + (b - a) * smoother((local - left) / (right - left))
     extended_knots = np.r_[knots, knots[0] + 2. * np.pi]
     wrapped = (angle - knots[0]) % (2. * np.pi) + knots[0]
     i = np.clip(np.searchsorted(extended_knots, wrapped, side="right") - 1, 0, 5)
@@ -79,19 +89,66 @@ def hue_field(angle, knots, values):
     return (1. - u) * values[i] + u * values[(i + 1) % 6]
 
 
+def target_hue_angles(source_angles, rotation, gap_ratios):
+    source_angles = np.asarray(source_angles, dtype=float)
+    gap_ratios = np.asarray(gap_ratios, dtype=float)
+    if np.all(gap_ratios == 1.):
+        return source_angles + np.deg2rad(rotation)
+    gaps = np.diff(np.r_[source_angles, source_angles[0] + 2. * np.pi])
+    weighted = gaps * np.r_[gap_ratios, 1.]
+    target = np.empty(6)
+    target[0] = source_angles[0] + np.deg2rad(rotation)
+    target[1:] = target[0] + np.cumsum(2. * np.pi * weighted[:5] / np.sum(weighted))
+    return target
+
+
+def hue_offsets(geometry, settings):
+    return np.array([
+        np.rad2deg(target_hue_angles(
+            geometry.angles[row],
+            settings.get(f"webhueRotation{row}", 0),
+            [settings.get(f"webhueGap{row}{gap}", 10) / 10. for gap in range(5)],
+        ) - geometry.angles[row])
+        for row in range(4)
+    ])
+
+
+def warp_toe(radii):
+    values = .1 * np.asarray(radii, dtype=float)
+    smallest = np.minimum(2., np.min(values, axis=-1))
+    powers = (smallest[..., None] / values) ** 8
+    total = (smallest / 2.) ** 8 + np.sum(powers, axis=-1)
+    return smallest / total ** .125
+
+
 def warp(wire, tone, settings, *, quadratic_scale=False):
     point = cone.enter(wire)
     ja, ab = point.ja, point.q[:, 1:]
+    geometry = Color(ColorSettings(), tone).web.geometry
+    offsets = hue_offsets(geometry, settings)
     controls = {family: np.array([[settings.get(f"web{family}{i}{j}", 0.) for j in range(6)]
-                                  for i in range(4)]) for family in ("chroma", "hue", "scale")}
-    # The existing independent web includes the same hue and radius edits.
-    # Request just those two spatial components and retain the input signed JA.
-    web = Color(ColorSettings(web=dict(log_chroma=controls["chroma"], hue_degrees=controls["hue"])), tone).web
+                                  for i in range(4)]) for family in ("chroma", "scale")}
+    web = Color(ColorSettings(web=dict(hue_degrees=offsets)), tone).web
     q, _ = web.apply(point.q, ja * abs(ja), abs(ja))
-    anchors = web.geometry.anchors
+    anchors = geometry.anchors
+    height = abs(ja)
+    row = np.clip(np.searchsorted(anchors, height, side="right") - 1, 0, 2)
+    fraction = smoother((height - anchors[row]) / (anchors[row + 1] - anchors[row]))
+    angles = geometry.angles[row] + (geometry.angles[row + 1] - geometry.angles[row]) * fraction[:, None]
+    target_angles = angles + np.deg2rad(offsets[row] + (offsets[row + 1] - offsets[row]) * fraction[:, None])
+    radii = np.exp(np.log(geometry.radii[row]) +
+                   (np.log(geometry.radii[row + 1]) - np.log(geometry.radii[row])) * fraction[:, None])
+    chroma_stops = controls["chroma"][row] + (controls["chroma"][row + 1] - controls["chroma"][row]) * fraction[:, None]
+    source_chroma = np.linalg.norm(q[:, 1:], axis=-1)
+    output_angle = np.arctan2(q[:, 2], q[:, 1])
+    coefficient = np.exp2(hue_field(output_angle, target_angles, chroma_stops))
+    output_chroma = radial_map(source_chroma, coefficient, warp_toe(radii))
+    radial_gain = np.divide(output_chroma, source_chroma, out=np.ones_like(output_chroma), where=source_chroma > 0.)
+    ab = q[:, 1:] * radial_gain[:, None]
+
     tints = np.array([[settings.get(f"tone{row}Adaptance{axis}", 0.) for axis in "AB"] for row in "SMWH"])
     tint = cardinal_values(abs(ja), anchors, tints) * smoother(abs(ja) / anchors[0])[:, None]
-    ab = adaptance(q[:, 1:], tint, settings.get("adaptanceHalfSaturation", .25) * abs(ja))
+    ab = adaptance(ab, tint, settings.get("adaptanceHalfSaturation", .25) * abs(ja))
 
     c = np.linalg.norm(ab, axis=-1)
     radius = np.hypot(ja, c)
@@ -102,7 +159,7 @@ def warp(wire, tone, settings, *, quadratic_scale=False):
     for i, height in enumerate(anchors):
         # Solve height**2 = (r * j_fraction)**2 + 66 * r * c_fraction.
         knots.append(2. * height ** 2 / (np.hypot(66. * c_fraction, 2. * height * j_fraction) + 66. * c_fraction))
-        angles = web.geometry.angles[i] + np.deg2rad(controls["hue"][i])
+        angles = geometry.angles[i] + np.deg2rad(offsets[i])
         stops = hue_field(hue, angles, controls["scale"][i])
         slopes.append(np.exp2(stops * jc_surface.smoothstep(10. * c_fraction)))
     stretch = integrate_stretch(radius, np.stack([np.zeros_like(radius), *knots], axis=-1),
