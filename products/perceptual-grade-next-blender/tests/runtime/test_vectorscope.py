@@ -34,7 +34,6 @@ class VectorscopeTests(unittest.TestCase):
         cls.analysis = importlib.import_module(scope + "analysis")
         cls.appearance_scope = importlib.import_module(scope + "appearance_scope")
         cls.tone_scope = importlib.import_module(scope + "tone_scope")
-        cls.appearance_preview = importlib.import_module(scope + "appearance_preview")
         cls.white_drag = importlib.import_module(scope + "white_drag")
         cls.kernel = importlib.import_module(package_name + ".kernel")
         cls.modcam16 = importlib.import_module(package_name + ".color_core.modcam16")
@@ -192,15 +191,19 @@ class VectorscopeTests(unittest.TestCase):
             complete.state.scope, replacement.state.scope,
             True, True, True, True, 1, 2, False, False,
         )
-        self.assertEqual(readout.appearance_status, "updating")
+        self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
 
         replacement_source = self.policy.step(replacement.state, self.policy.Event(
             "request", capture_signature="appearance three", source_signature="source two",
             analysis_signature="grade two", revision=3,
         ))
+        changed_input = self.policy.step(complete.state, self.policy.Event(
+            "request", capture_signature="frame two", source_signature="source two",
+            analysis_signature="analysis two", revision=3,
+        ))
         readout = self.policy.project(
-            complete.state.scope, replacement_source.state.scope,
+            changed_input.state.scope, replacement_source.state.scope,
             True, True, True, True, 1, 3, False, False,
         )
         self.assertEqual(readout.appearance_status, "updating")
@@ -230,7 +233,7 @@ class VectorscopeTests(unittest.TestCase):
             input_state, replacement.state.scope,
             True, True, True, True, 3, 4, False, False,
         )
-        self.assertEqual(readout.appearance_status, "updating")
+        self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
 
     def test_stale_receipts_and_waiting_scopes_cannot_start(self):
@@ -384,124 +387,6 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual((status, error), ("current", None))
         self.assertEqual(trace.shape, (self.analysis.SIZE, self.analysis.SIZE, 4))
         runtime.create_job.assert_not_called()
-
-    def test_coordinator_appearance_uses_derived_task_without_stack_prerequisite(self):
-        pixels = np.array([[[55., 4., 1., 1.], [70., -3., 2., .5]]], dtype=np.float32)
-        scheduler = self.scheduler()
-        preview = Mock()
-        preview.evaluate.return_value = pixels
-        roles = Mock(return_value=object())
-        signature = Mock(return_value="current Grade")
-        create_job = Mock()
-        grade_key = ("grade-consistency", 1)
-        stack_key = ("stack-consistency", 1)
-        grade_task = Mock(return_value=None)
-        stack_task = Mock(return_value=None)
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: (None, "snapshot.blend", []),
-            lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=create_job, grade_signature=signature, preview_roles=roles,
-            preview_backend=preview, scheduler=scheduler,
-            consistency_keys=lambda grades: tuple(
-                grade_key if grade is node else stack_key for grade in grades
-            ),
-        )
-        tree = self.changed_id(100, "CompositorNodeTree")
-        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
-        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value={
-                    "owner_kind": "compositor", "capture_signature": "source",
-                    "source_signature": "source",
-                }),
-              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
-            self.observe(runtime, node, tone=self.kernel.ToneSettings())
-            scheduler.advance()
-            self.assertEqual(self.input_result(self.observe(
-                runtime, node, tone=self.kernel.ToneSettings(),
-            ))[1], "current")
-            scheduler.submit(grade_key, "consistency", grade_task)
-            scheduler.submit(stack_key, "consistency", stack_task)
-            self.assertEqual(self.observe_appearance(runtime, node)[1], "updating")
-            appearance_key = self.runtime._AppearanceKey(1)
-            task = scheduler._tasks[runtime._derived_task_key(appearance_key)]
-            self.assertEqual(task.kind, "plot")
-            self.assertEqual(task.prerequisites, (grade_key,))
-            scheduler.advance()
-            scheduler.advance()
-            trace, status, error = self.observe_appearance(runtime, node)
-
-        self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
-        self.assertEqual((status, error), ("current", None))
-        grade_task.assert_called_once()
-        stack_task.assert_not_called()
-        create_job.assert_not_called()
-
-    def test_grade_edit_evaluates_cached_input_without_appearance_capture(self):
-        pixels = np.array([[[55., 4., 1., 1.], [70., -3., 2., .5]]], dtype=np.float32)
-        now = [0.]
-        scheduler = self.scheduler(clock=lambda: now[0])
-        preview = Mock()
-        preview.evaluate.return_value = pixels
-        roles = Mock(return_value=object())
-        signature = Mock(return_value="current Grade")
-        create_job = Mock()
-        grade_key = ("grade-consistency", 1)
-        stack_key = ("stack-consistency", 1)
-        grade_consistency = Mock(return_value=None)
-        stack_consistency = Mock(return_value=None)
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: (None, "snapshot.blend", []),
-            lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=create_job, grade_signature=signature, preview_roles=roles,
-            preview_backend=preview, scheduler=scheduler,
-            consistency_keys=lambda grades: (grade_key,) if any(
-                grade is node for grade in grades
-            ) else (),
-        )
-        tree = self.changed_id(100, "CompositorNodeTree")
-        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
-
-        def describe(*_args, **_kwargs):
-            return {"owner_kind": "compositor", "capture_signature": "source",
-                    "source_signature": "source"}
-
-        with (patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe),
-              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
-            self.observe(runtime, node, tone=self.kernel.ToneSettings())
-            scheduler.advance()
-            self.assertEqual(self.input_result(
-                self.observe(runtime, node, tone=self.kernel.ToneSettings())
-            )[1], "current")
-
-            scheduler.submit(grade_key, "consistency", grade_consistency)
-            scheduler.submit(stack_key, "consistency", stack_consistency)
-
-            trace, status, error = self.observe_appearance(runtime, node)
-            self.assertEqual((trace, status, error), (None, "updating", None))
-            appearance_key = self.runtime._AppearanceKey(1)
-            task = scheduler._tasks[runtime._derived_task_key(appearance_key)]
-            self.assertEqual(task.prerequisites, (grade_key,))
-            scheduler.advance()
-            scheduler.advance()
-            trace, status, error = self.observe_appearance(runtime, node)
-            self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
-            self.assertEqual((status, error), ("current", None))
-            stack_consistency.assert_not_called()
-            create_job.assert_not_called()
-
-            signature.return_value = "edited Grade"
-            runtime.appearance_changed(node)
-            old_trace = trace
-            trace, status, error = self.observe_appearance(runtime, node)
-            self.assertIs(trace, old_trace)
-            self.assertEqual((status, error), ("updating", None))
-            scheduler.submit(grade_key, "consistency", grade_consistency)
-            scheduler.advance()
-            scheduler.advance()
-            trace, status, error = self.observe_appearance(runtime, node)
-            self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
-            self.assertIsNot(trace, old_trace)
-            self.assertEqual((status, error), ("current", None))
-            create_job.assert_not_called()
 
     def test_retired_capture_keeps_its_original_plot_priority(self):
         scheduler = self.scheduler()
@@ -694,16 +579,19 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.ones((2, 2, 4), dtype=np.float32)
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
-        signature = Mock(return_value="initial Grade")
-        roles = Mock(return_value=None)
-        preview = Mock()
-        preview.evaluate.return_value = pixels
         create_job = Mock()
+        scheduler = self.scheduler()
+        grade_key = ("grade-consistency", 1)
+        stack_key = ("stack-consistency", 1)
+        grade_consistency = Mock(return_value=None)
+        stack_consistency = Mock(return_value=None)
+        upstream_ready = Mock(return_value=True)
+        prerequisites = [()]
         runtime = self.runtime.ScopeRuntime(
             lambda _route: (None, "snapshot.blend", []),
             lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=create_job, grade_signature=signature, preview_roles=roles,
-            preview_backend=preview,
+            create_job=create_job, scheduler=scheduler, upstream_ready=upstream_ready,
+            consistency_keys=lambda _grades: prerequisites[0],
         )
         route = {"owner_kind": "compositor", "capture_signature": "source",
                  "source_signature": "source"}
@@ -711,70 +599,37 @@ class VectorscopeTests(unittest.TestCase):
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe(runtime, node, tone=tone)
-            runtime.poll()
-            self.assertEqual(self.observe_appearance(runtime, node, tone=tone)[1], "updating")
-            roles.return_value = object()
+            scheduler.advance()
             trace, status, error = self.observe_appearance(runtime, node, tone=tone)
             self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
             self.assertEqual((status, error), ("current", None))
-
-            signature.return_value = "Grade with Warp edit"
-            runtime.appearance_changed(node)
-            self.assertEqual(self.observe_appearance(runtime, node, tone=tone)[1], "current")
-            self.assertEqual(preview.evaluate.call_count, 2)
-            create_job.assert_not_called()
-
-            preview.evaluate.side_effect = RuntimeError("GPU evaluation failed")
-            signature.return_value = "failed Grade edit"
-            runtime.appearance_changed(node)
-            failed_trace, status, error = self.observe_appearance(runtime, node, tone=tone)
-            self.assertIsNone(failed_trace)
-            self.assertEqual((status, error), ("error", "GPU evaluation failed"))
-            create_job.assert_not_called()
+            old_trace = trace
+            old_histogram = runtime.displays[1]
+            prerequisites[0] = (grade_key, stack_key)
+            scheduler.submit(grade_key, "consistency", grade_consistency)
+            scheduler.submit(stack_key, "consistency", stack_consistency)
+            changed_tone = self.kernel.ToneSettings(fit=.5)
+            upstream_ready.reset_mock()
+            self.observe(runtime, node, tone=changed_tone)
+            task = scheduler._tasks[runtime._task_key(1)]
+            self.assertEqual(task.prerequisites, ())
+            self.assertEqual(task.resources, ())
+            upstream_ready.assert_not_called()
+            scheduler.advance()
+            updated = self.observe_appearance(runtime, node, tone=changed_tone)
+            self.assertEqual(updated[1], "current")
+            self.assertIsNot(updated[0], old_trace)
+            self.assertIsNot(runtime.displays[1], old_histogram)
+            grade_consistency.assert_not_called()
+            stack_consistency.assert_not_called()
+            upstream_ready.assert_not_called()
 
             node.pg_use_bake = True
             self.assertEqual(self.observe_appearance(runtime, node, tone=tone),
                              (None, "bake", None))
-
-    def test_derived_grade_edit_coalesces_and_rejects_stale_receipt(self):
-        pixels = np.ones((2, 2, 4), dtype=np.float32)
-        scheduler = self.scheduler()
-        tree = self.changed_id(100, "CompositorNodeTree")
-        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
-        signature = Mock(return_value="first Grade")
-        roles = Mock(return_value=object())
-        preview = Mock()
-        preview.evaluate.return_value = pixels
-        create_job = Mock()
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: (None, "snapshot.blend", []),
-            lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=create_job, grade_signature=signature, preview_roles=roles,
-            preview_backend=preview, scheduler=scheduler,
-        )
-        route = {"owner_kind": "compositor", "capture_signature": "source",
-                 "source_signature": "source"}
-        tone = self.kernel.ToneSettings()
-        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
-              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
-            self.observe(runtime, node, tone=tone)
-            scheduler.advance()
-            self.assertEqual(self.observe_appearance(runtime, node, tone=tone)[1], "updating")
-            key = runtime._derived_task_key(self.runtime._AppearanceKey(1))
-            first_task = scheduler._tasks[key]
-            signature.return_value = "latest Grade"
-            runtime.appearance_changed(node)
-            self.observe_appearance(runtime, node, tone=tone)
-            self.assertIsNot(scheduler._tasks[key], first_task)
-            scheduler.advance()
-            trace, status, error = self.observe_appearance(runtime, node, tone=tone)
-
-        self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
-        self.assertEqual((status, error), ("current", None))
-        self.assertEqual(preview.evaluate.call_count, 1)
-        self.assertEqual(preview.evaluate.call_args.kwargs["input_receipt"],
-                         runtime.demands[1].capture_signature)
         create_job.assert_not_called()
+        grade_consistency.assert_not_called()
+        stack_consistency.assert_not_called()
 
     def test_route_error_keeps_editor_bound_and_retries(self):
         tree = self.changed_id(100, "CompositorNodeTree")
@@ -856,24 +711,16 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIsNone(runtime.active)
             self.assertFalse(runtime.scheduler.busy)
 
-    def test_appearance_uses_cached_input_and_is_current_after_evaluation(self):
-        pixels = np.ones((2, 2, 4), dtype=np.float32)
+    def test_appearance_uses_cached_pre_stage3_tone_result(self):
+        pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
+                           [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
-        signature = Mock(return_value="initial Grade")
-        roles = Mock(return_value=None)
-        preview = Mock()
-        preview.evaluate.return_value = pixels
-        job = Mock()
-        job.advance.return_value = {"rgba": pixels}
-        backend = Mock()
-        backend.create_job.return_value = job
+        create_job = Mock()
         runtime = self.runtime.ScopeRuntime(
             lambda _route: (None, "snapshot.blend", []),
             lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=backend.create_job, grade_signature=signature, preview_roles=roles,
-            preview_backend=preview,
-            appearance_settle_seconds=0.,
+            create_job=create_job,
         )
         frame = "first frame"
 
@@ -881,61 +728,56 @@ class VectorscopeTests(unittest.TestCase):
             return {"owner_kind": "compositor", "capture_signature": frame,
                     "source_signature": frame}
 
-        def dragging():
-            return self.observe_appearance(runtime, node, dragging=True)
+        def dragging(tone=None):
+            return self.observe_appearance(runtime, node, dragging=True, tone=tone)
 
         with (patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe),
-              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+              patch.object(self.runtime, "capture_loaded_image",
+                           return_value=pixels) as capture_loaded_image):
             self.assertEqual(dragging(), (None, "updating", None))
             runtime.poll()
-            self.assertEqual(dragging(), (None, "updating", None))
-            preview.evaluate.assert_not_called()
-            backend.create_job.assert_not_called()
-
-            roles.return_value = object()
             trace, status, error = dragging()
             self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
             self.assertEqual((status, error), ("current", None))
             self.assertEqual(dragging(), (trace, "current", None))
-            preview.evaluate.assert_called_once()
-            signature.return_value = "edited Grade"
-            edited_trace, status, error = dragging()
+
+            previous_histogram = runtime.displays[1]
+            previous_trace = trace
+            edited_tone = self.kernel.ToneSettings(fit=.5)
+            runtime.tone_changed(node)
+            edited_trace, status, error = dragging(edited_tone)
             self.assertEqual((status, error), ("current", None))
-            self.assertIsNot(edited_trace, trace)
-            self.assertEqual(preview.evaluate.call_count, 2)
-            backend.create_job.assert_not_called()
+            self.assertIsNot(edited_trace, previous_trace)
+            refreshed = dragging(edited_tone)
+            self.assertEqual(refreshed[1:], ("current", None))
+            self.assertIsNot(refreshed[0], previous_trace)
+            self.assertIsNot(runtime.displays[1], previous_histogram)
+            self.assertEqual(capture_loaded_image.call_count, 1)
 
             frame = "second frame"
-            self.assertEqual(dragging(), (edited_trace, "updating", None))
+            self.assertEqual(self.observe_appearance(runtime, node, dragging=True,
+                                                     tone=edited_tone)[1], "updating")
             runtime.poll()
-            changed_trace, status, error = dragging()
+            changed_trace, status, error = self.observe_appearance(
+                runtime, node, dragging=True, tone=edited_tone,
+            )
             self.assertIsInstance(changed_trace, self.appearance_scope.AppearanceScope)
             self.assertEqual((status, error), ("current", None))
-            self.assertIsNot(changed_trace, edited_trace)
-            self.assertEqual(preview.evaluate.call_count, 3)
+            self.assertIsNot(changed_trace, refreshed[0])
             node.mute = True
-            self.assertEqual(dragging()[1], "unavailable")
+            self.assertEqual(dragging(edited_tone)[1], "unavailable")
             node.mute = False
             node.pg_use_bake = True
-            self.assertEqual(dragging(), (None, "bake", None))
+            self.assertEqual(dragging(edited_tone), (None, "bake", None))
             node.pg_use_bake = False
 
             panel_trace, panel_status, panel_error = self.observe_appearance(
-                runtime, node, dragging=False,
+                runtime, node, dragging=False, tone=edited_tone,
             )
             self.assertIsInstance(panel_trace, self.appearance_scope.AppearanceScope)
             self.assertEqual((panel_status, panel_error), ("current", None))
-            backend.create_job.assert_not_called()
             runtime.reset()
-            preview.close.assert_called_once()
-
-    def test_appearance_preview_sample_subset_is_bounded_and_repeatable(self):
-        source = np.arange(128 * 128 * 4, dtype=np.float32).reshape(128, 128, 4)
-        first = self.appearance_preview._sample_subset(source)
-        second = self.appearance_preview._sample_subset(source)
-        self.assertEqual(first.shape, (1, 4096, 4))
-        np.testing.assert_array_equal(first, second)
-        self.assertEqual(first.dtype, np.float32)
+        create_job.assert_not_called()
 
     def test_cached_input_survives_successive_appearance_evaluations(self):
         runtime = self.runtime.ScopeRuntime(None, None, None, create_job=Mock())
@@ -1295,6 +1137,10 @@ class VectorscopeTests(unittest.TestCase):
         captured = self.modcam16.encode_cones(cones, constants=(prepared.fl, prepared.aw))
         points = np.concatenate((captured.ja[..., None], captured.q[..., 1:]), axis=-1)
         toned = prepared.forward(points)
+        stage2 = self.tone_scope.stage2_appearance(pixels, linear, tone)
+        np.testing.assert_allclose(stage2[..., :3], toned, rtol=1e-12, atol=1e-12)
+        np.testing.assert_array_equal(stage2[..., 3], pixels[..., 3])
+        self.assertFalse(stage2.flags.writeable)
         chroma = np.hypot(toned[..., 1], toned[..., 2])
         lightness = self.modcam16.signed_hk(toned[..., 0], chroma) / 100.
         expected = np.histogram(lightness, bins=128, range=(0., self.tone_scope.peak_j(tone)),
@@ -1303,6 +1149,19 @@ class VectorscopeTests(unittest.TestCase):
         np.testing.assert_array_equal(actual, expected)
         baseline = replace(tone, muted_gain=0., vivid_gain=0.)
         self.assertFalse(np.array_equal(actual, self.tone_scope.analyze(pixels, linear, baseline)))
+
+    def test_tone_appearance_and_histogram_share_the_same_pixels(self):
+        pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25],
+                            [.4, .2, .1, 0.]]], dtype=np.float32)
+        linear = self.kernel.prepare_linear(space="Linear Rec.709")
+        tone = self.kernel.ToneSettings(fit=.5, muted_gain=1., vivid_gain=-.5)
+        appearance = self.tone_scope.stage2_appearance(pixels, linear, tone)
+        histogram = self.tone_scope.histogram(appearance, tone)
+        np.testing.assert_array_equal(histogram, self.tone_scope.analyze(pixels, linear, tone))
+        self.assertEqual(appearance.shape, pixels.shape)
+        self.assertTrue(np.all(appearance[..., 3] == pixels[..., 3]))
+        trace = self.appearance_scope.analyze(appearance, self.tone_scope.peak_j(tone))
+        self.assertTrue(trace.rgba[..., 3].any())
 
     @staticmethod
     def linear_pixels(code, alpha):

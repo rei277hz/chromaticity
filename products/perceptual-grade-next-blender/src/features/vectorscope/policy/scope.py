@@ -117,7 +117,6 @@ class Effects:
     clear: bool = False
     cancel: bool = False
     evaluate_derived: bool = False
-    withdraw_derived: bool = False
 
 
 @dataclass(frozen=True)
@@ -259,7 +258,6 @@ def step(state: State, event: Event) -> Transition:
                 State(scope, scheduler),
                 Effects(
                     evaluate_derived=was_waiting and event.ready,
-                    withdraw_derived=not event.ready,
                 ),
             )
 
@@ -289,7 +287,7 @@ def step(state: State, event: Event) -> Transition:
         )
         return Transition(
             State(scope, scheduler),
-            Effects(evaluate_derived=event.ready, withdraw_derived=not event.ready),
+            Effects(evaluate_derived=event.ready),
         )
 
     if event.kind == "derived_result":
@@ -551,10 +549,9 @@ def project(input_state: ScopeState, appearance_state: ScopeState,
                              input_show_plot, "updating", None, retained_any)
 
     appearance_readout = status(appearance_state, appearance_revision, True)
-    retained_capture = (
-        appearance_state.published_capture_generation is not None
-        and appearance_state.published_source_generation is not None
-        and appearance_state.published_source_generation == appearance_state.source_generation
+    source_capture_current = (
+        input_state.published_source_generation is not None
+        and input_state.published_source_generation == input_state.source_generation
     )
     if input_readout.status == "error" or appearance_readout.status == "error":
         return EditorReadout(
@@ -565,6 +562,9 @@ def project(input_state: ScopeState, appearance_state: ScopeState,
     if appearance_readout.status == "current":
         return EditorReadout(True, input_readout.status, input_readout.error,
                              input_show_plot, "current", None, True)
+    if source_capture_current:
+        return EditorReadout(True, input_readout.status, input_readout.error,
+                             input_show_plot, "retained", None, retained_any)
     return EditorReadout(True, input_readout.status, input_readout.error,
                          input_show_plot, "updating", None,
                          retained_any)

@@ -11,9 +11,10 @@ MEASUREMENTS = (
 )
 
 BREAKDOWN_STAGES = (
-    "appearance_evaluation",
+    "stage2_transform",
+    "tone_histogram",
+    "appearance_distribution",
     "snapshot",
-    "cached_density",
     "helper_probe_wait",
     "capture_setup",
     "capture_render",
@@ -124,8 +125,9 @@ def write_report(output_dir, report):
         "",
         "Each sample starts immediately before a Tone Fit value change and ends at "
         "the first completed draw of the current derived Appearance Distribution "
-        "trace for that value. It includes task scheduling, cached-input Grade "
-        "evaluation, analysis, publication, and diagram drawing. Grade edits must "
+        "trace for that value. It includes task scheduling, the Stage 1+2 transform "
+        "of cached source pixels, both plot analyses, publication, and diagram "
+        "drawing. Grade edits must "
         "reuse the input scope capture and must not start an appearance capture. "
         "The runner changes the "
         "Tone Fit RNA property used by the Shading control, without simulating mouse "

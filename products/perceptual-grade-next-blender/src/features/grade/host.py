@@ -4680,13 +4680,9 @@ def _color_changed(settings, _context):
     if holder is None:
         return
     if holder.bl_idname == PGGradeData.bl_idname:
-        if not _frame_change_active:
-            vectorscope_ui.appearance_changed(holder)
         _grade_changed(holder)
         return
     if _is_per_node_grade_node(holder):
-        if not _frame_change_active:
-            vectorscope_ui.appearance_changed(holder)
         _per_node_grade_changed(holder)
         return
     if _is_shared_grade_node(holder) and holder.pg_grade is None:
@@ -6477,7 +6473,6 @@ def register_scope(create_job, *, scheduler=None):
         snapshot, _scope_linear_settings, _working_space,
         create_job=create_job, gate=_grade_publication_gate,
         upstream_ready=_scope_upstream_ready,
-        grade_signature=_settings_signature_for, preview_roles=_scope_preview_roles,
         scheduler=scheduler, consistency_keys=_consistency_keys,
         resource_ready=_scope_plot_resource_ready,
     ), begin=_begin_gizmo_gesture, edit=_edit_gizmo_gesture,
@@ -6538,27 +6533,6 @@ def _scope_plot_resource_ready():
         return True
     _preparation_runtime.request_yield_lane("lut")
     return _preparation_runtime.poll_yielded_lane("lut")
-
-
-def _scope_preview_roles(node, signature):
-    if _lifecycle.changing or _lifecycle.reset_pending or _frame_change_active:
-        return None
-    record = _node_stores.get(node.as_pointer())
-    if record is None:
-        return None
-    state = record["state"]
-    if (state.desired_signature != signature or state.applied_signature != signature
-            or state.applied_quality != "full" or not node_policy.output_allowed(state)):
-        return None
-    kernel = _kernel_for_node(node)
-    if not _kernel_is_current(kernel, node.id_data.bl_idname, signature, stack=False,
-                              validate_graph=False):
-        return None
-    active = kernel.get(PARAMETER_ACTIVE_BANK)
-    primary = kernel.get(PARAMETER_BANK_BINDINGS[active])
-    if not parameter_bundle_receipt_matches(primary):
-        return None
-    return parameter_bank_images(primary)
 
 
 def _register():

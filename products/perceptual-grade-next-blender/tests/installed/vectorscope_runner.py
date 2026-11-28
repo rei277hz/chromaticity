@@ -440,7 +440,8 @@ def exercise_gizmo_controls():
     )
     histogram = complete_tone_histogram(state())
     yield from wait_for(lambda: report.get("tone_gizmo_drawn"), "Tone Gizmo failed to draw", 5.)
-    yield from wait_for(appearance_current, "Tone Gizmo did not publish final appearance")
+    yield from wait_for(appearance_current,
+                        "Tone Gizmo did not publish pre-Stage-3 appearance")
     original_appearance = state().appearance.rgba
     adjusted = yield from pointer.drag_control("exposure", grade, (25, 0), cancel=True)
     assert adjusted.linear.exposure > baseline.linear.exposure
@@ -500,14 +501,21 @@ def exercise_gizmo_controls():
         assert bpy.ops.perceptual_grade.gizmo_set_peak(peak_nits="2000") == {"FINISHED"}
     assert grade.input_highlights == 2000.
     yield from wait_for(lambda: appearance_current(original_appearance),
-                        "Peak edit did not update final appearance")
+                        "Peak edit did not update pre-Stage-3 appearance")
     tone_appearance = state().appearance.rgba
     tone_histogram = complete_tone_histogram(state())
     appearance_jobs = report.get("appearance_jobs", 0)
     grade.web_chroma_1_0 = -2.
     grade.web_chroma_2_0 = -2.
-    yield from wait_for(lambda: appearance_current(tone_appearance),
-                        "Warp edit did not update final appearance")
+    yield from wait_for(
+        lambda: (value := state()) is not None
+        and value.status == "current"
+        and value.tone_histogram is tone_histogram
+        and value.appearance_status == "current"
+        and value.appearance is not None
+        and value.appearance.rgba is tone_appearance,
+        "Warp edit changed the pre-Stage-3 plots",
+    )
     assert report.get("appearance_jobs", 0) == appearance_jobs == 0
     assert state().status == "current" and state().tone_histogram is tone_histogram
     grade.web_chroma_1_0 = 0.
@@ -543,9 +551,9 @@ def exercise_gizmo_controls():
         and value.appearance is not None and value.appearance.rgba is not black_appearance
         and value.appearance.peak_j == tone_scope.peak_j(pointer.settings(grade).tone)
         and not value.appearance.rgba[..., 3].any(),
-        "Final appearance did not exclude guarded white above the selected peak",
+        "Pre-Stage-3 appearance did not exclude guarded white above the selected peak",
     )
-    report["appearance_tone_warp_and_endpoints"] = True
+    report["appearance_pre_stage3_and_endpoints"] = True
     paint(RED)
     yield from pointer.click_control("linear_tab", grade)
     yield from wait_for(lambda: current(RED), "Linear trace did not return from Tone")

@@ -111,7 +111,7 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("fit_reset_before_motion"), details)
         self.assertTrue(data.get("fit_reset_continues_and_cancels"), details)
         self.assertTrue(data.get("highlight_reset_to_peak"), details)
-        self.assertTrue(data.get("appearance_tone_warp_and_endpoints"), details)
+        self.assertTrue(data.get("appearance_pre_stage3_and_endpoints"), details)
         self.assertEqual(data.get("appearance_jobs", 0), 0, details)
         self.assertTrue(data.get("image_pixels_refreshed"), details)
         self.assertTrue(data.get("processed_input_visible"), details)
@@ -156,25 +156,20 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("uv_edit_refreshed"), details)
         self.assertTrue(data.get("right_click_cancelled"), details)
         self.assertTrue(data.get("shared_tone_gizmo"), details)
-        self.assertTrue(data.get("appearance_tone_and_warp"), details)
+        self.assertTrue(data.get("appearance_pre_stage3_stable_under_warp"), details)
         self.assertEqual(data.get("appearance_jobs", 0), 0, details)
         self.assertTrue(data.get("appearance_retained_during_update"), details)
-        self.assertTrue(data.get("appearance_gpu_reused_inputs_and_roles"), details)
+        self.assertTrue(data.get("appearance_cpu_stage12_analysis"), details)
         self.assertTrue(data.get("appearance_current_during_drag"), details)
         self.assertTrue(data.get("saturation_crossover_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_derived_update"), details)
         for field in ("muted_gain", "vivid_gain", "shadow_chroma", "highlight_chroma"):
             self.assertTrue(data.get(field + "_derived_update"), details)
         timing = data.get("appearance_timing_seconds", {})
-        self.assertEqual(set(timing), {
-            "panel_to_current", "drag_to_current", "first_drag_update",
-            "warm_drag_update",
-        }, details)
+        self.assertEqual(set(timing), {"panel_to_current", "drag_to_current"}, details)
         self.assertTrue(all(value > 0 for value in timing.values()), details)
         print(
             f"Appearance Distribution timing — panel {timing['panel_to_current'] * 1000:.0f} ms, "
-            f"first drag {timing['first_drag_update'] * 1000:.0f} ms, "
-            f"warm drag {timing['warm_drag_update'] * 1000:.0f} ms, "
             f"drag to current {timing['drag_to_current'] * 1000:.0f} ms"
         )
 

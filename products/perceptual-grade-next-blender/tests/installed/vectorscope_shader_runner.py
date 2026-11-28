@@ -821,7 +821,8 @@ def scenario():
         "Shared Shader Grade did not publish the Tone histogram",
     )
     histogram = complete_tone_histogram(state())
-    yield from wait_for(appearance_current, "Shared Shader Tone did not plot final appearance")
+    yield from wait_for(appearance_current,
+                        "Shared Shader Tone did not plot pre-Stage-3 appearance")
     original_appearance = state().appearance.rgba
     appearance_captures = capture_jobs.count("appearance")
     assert appearance_captures == 0
@@ -848,6 +849,11 @@ def scenario():
         lambda: appearance_current() and state().appearance.rgba is not previous_appearance.rgba,
         "Tone panel edit did not publish the derived appearance",
     )
+    yield from wait_for(
+        lambda: (value := state()) is not None and value.status == "current"
+        and value.tone_histogram is not None and value.tone_histogram is not histogram,
+        "Tone panel edit did not publish the matching histogram",
+    )
     panel_to_current_seconds = time.monotonic() - panel_edit_started
     assert capture_jobs.count("appearance") == appearance_captures == 0
     original_appearance = state().appearance.rgba
@@ -857,34 +863,21 @@ def scenario():
     start = pointer.control_point("fit", shared)
     yield from pointer.press_at(start, "fit", shared)
     drag_started = time.monotonic()
-    previous_trace = state().appearance
-    preview_resources = None
-    drag_preview_seconds = []
-    for delta in (18, 35):
+    previous_trace = state().appearance.rgba
+    previous_histogram = complete_tone_histogram(state())
+    for delta in (12, 21, 31, 44, 58):
         end = start[0], start[1] + delta
-        moved = time.monotonic()
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        yield from wait_for(
-            lambda: (value := state()) is not None and value.appearance_status == "current"
-            and value.appearance is not None and value.appearance is not previous_trace,
-            "Tone drag did not publish its current derived appearance",
-        )
-        drag_preview_seconds.append(time.monotonic() - moved)
-        previous_trace = state().appearance
-        assert previous_trace.rgba[..., 3].any()
-        preview = runtime.preview_backend
-        resources = (preview._input_texture, *(preview._role_textures[role][2]
-                     for role in ("web", "web_toe", "adaptance")))
-        if preview_resources is not None:
-            assert all(current is previous for current, previous in zip(resources, preview_resources))
-        preview_resources = resources
     yield from wait_for(
         lambda: pointer.settings(shared).tone.fit > before.tone.fit,
         "Tone drag did not change Fit",
     )
     yield from wait_for(
-        lambda: appearance_current(original_appearance),
-        "Tone drag did not publish its derived appearance before release",
+        lambda: (value := state()) is not None and value.appearance_status == "current"
+        and value.appearance is not None and value.appearance.rgba is not previous_trace
+        and value.status == "current" and value.tone_histogram is not None
+        and value.tone_histogram is not previous_histogram,
+        "Tone drag did not publish both current plots before release",
     )
     drag_to_current_seconds = time.monotonic() - drag_started
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
@@ -898,17 +891,15 @@ def scenario():
         "Shared Shader Tone Fit did not refresh the histogram",
     )
     yield from wait_for(lambda: appearance_current(original_appearance),
-                        "Shared Shader Tone Fit did not refresh final appearance")
+                        "Shared Shader Tone Fit did not refresh pre-Stage-3 appearance")
     assert capture_jobs.count("input") == input_captures
     assert capture_jobs.count("appearance") == appearance_captures == 0
     report["appearance_timing_seconds"] = {
         "panel_to_current": panel_to_current_seconds,
-        "first_drag_update": drag_preview_seconds[0],
-        "warm_drag_update": drag_preview_seconds[1],
         "drag_to_current": drag_to_current_seconds,
     }
     report["appearance_retained_during_update"] = True
-    report["appearance_gpu_reused_inputs_and_roles"] = True
+    report["appearance_cpu_stage12_analysis"] = True
     report["appearance_current_during_drag"] = True
     report["shared_tone_gizmo"] = True
 
@@ -916,17 +907,19 @@ def scenario():
     tone_histogram = complete_tone_histogram(state())
     appearance_captures = capture_jobs.count("appearance")
     shared.pg_grade.pg_color.web_chroma_2_5 = -1.0
-    yield from wait_for(lambda: appearance_current(tone_appearance),
-                        "Shared Shader Warp did not refresh final appearance")
+    after_warp = state()
+    assert after_warp.appearance_status == "current"
+    assert after_warp.appearance.rgba is tone_appearance
+    assert (after_warp.tone_histogram is not None
+            and np.array_equal(after_warp.tone_histogram, tone_histogram))
     assert capture_jobs.count("input") == input_captures
     assert capture_jobs.count("appearance") == appearance_captures == 0
-    after_warp = state()
     demand = scheduler_runtime.demands.get(scope_editor_key)
     payload = scheduler_runtime.payloads.get(scope_editor_key)
     assert after_warp.status == "current"
     assert (after_warp.tone_histogram is not None
             and np.array_equal(after_warp.tone_histogram, tone_histogram))
-    report["appearance_tone_and_warp"] = True
+    report["appearance_pre_stage3_stable_under_warp"] = True
 
     tone = shared.pg_grade.pg_tone
     before_chroma = state().appearance.rgba
@@ -934,7 +927,7 @@ def scenario():
     tone.shadow_chroma = -2.0
     tone.tone_crossover = .50
     yield from wait_for(lambda: appearance_current(before_chroma),
-                        "Shared Shader chroma controls did not refresh final appearance")
+                        "Shared Shader Tone controls did not refresh pre-Stage-3 appearance")
     for field, delta in (("saturation_crossover", (32, 0)), ("tone_crossover", (0, 18))):
         before_crossover = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
@@ -948,7 +941,7 @@ def scenario():
         assert getattr(tone, field) > crossover
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         yield from wait_for(lambda: appearance_current(before_crossover),
-                            f"{field} did not publish its derived appearance")
+                            f"{field} did not publish its pre-Stage-3 appearance")
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures
         report[field + "_derived_update"] = True
@@ -981,7 +974,7 @@ def scenario():
         # A gain can leave the sampled colors in the same density bins.
         yield from wait_for(
             lambda: appearance_current() and state().appearance.rgba is not before_appearance,
-            f"{field} did not publish its derived appearance",
+            f"{field} did not publish its pre-Stage-3 appearance",
         )
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures
