@@ -373,6 +373,21 @@ uncertainty, required environment compatibility, and how to update the baseline.
 Rerun it before changes that can affect Shader updates. Timing regressions warn;
 incorrect or incomplete pixel observations fail the measurement.
 
+Measure Appearance Distribution's warmed calculation cost separately from its
+full update latency:
+
+```sh
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:appearance_distribution_timing -- --output-dir /tmp/pg-appearance-calculation
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:appearance_distribution_e2e_timing -- --output-dir /tmp/pg-appearance-e2e
+```
+
+The end-to-end report times from each Tone Fit value change through the first
+matching exact diagram draw. It includes a fresh appearance capture and render,
+and reports preview draw and exact publication as intermediate milestones. It
+compares a Grade-only scene with one containing a dependent Grade Stack. Input
+scope samples may be reused when their source is unchanged. Capture worker timing
+spans are recorded in JSON, and no performance threshold is applied.
+
 Measure comparable Compositor dragging against the live Viewer display with:
 
 ```sh

@@ -758,6 +758,20 @@ python_test(
 )
 
 python_test(
+    name = "appearance_distribution_timing_report",
+    srcs = ["tools/test_appearance_distribution_timing_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:appearance_distribution_timing_report_sources"],
+)
+
+python_test(
+    name = "appearance_distribution_e2e_timing_report",
+    srcs = ["tools/test_appearance_distribution_e2e_timing_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:appearance_distribution_e2e_timing_report_sources"],
+)
+
+python_test(
     name = "grade_render_preflight",
     srcs = ["tools/test_grade_update_native.py"],
     base_module = "tests.perceptual_grade_blender",
