@@ -118,21 +118,9 @@ def track_helper_job(inputs, **kwargs):
     field = ("appearance_jobs" if inputs["route"].get("scope_capture") == "appearance"
              else "helper_jobs")
     report[field] = report.get(field, 0) + 1
-    job = create_job(inputs, **kwargs)
-    if field == "appearance_jobs":
-        advance = job.advance
-
-        def record_samples():
-            result = advance()
-            if result is not None:
-                appearance_samples[0] = result["rgba"]
-            return result
-
-        job.advance = record_samples
-    return job
+    return create_job(inputs, **kwargs)
 
 
-appearance_samples = [None]
 runtime.create_job = track_helper_job
 
 tree = bpy.data.node_groups.new(TREE_NAME, nodes.COMPOSITOR_TREE)
@@ -520,7 +508,7 @@ def exercise_gizmo_controls():
     grade.web_chroma_2_0 = -2.
     yield from wait_for(lambda: appearance_current(tone_appearance),
                         "Warp edit did not update final appearance")
-    assert report.get("appearance_jobs", 0) > appearance_jobs
+    assert report.get("appearance_jobs", 0) == appearance_jobs == 0
     assert state().status == "current" and state().tone_histogram is tone_histogram
     grade.web_chroma_1_0 = 0.
     grade.web_chroma_2_0 = 0.
@@ -542,15 +530,12 @@ def exercise_gizmo_controls():
     report["highlight_reset_to_peak"] = True
     grade.peak_nits = "1000"
 
-    # Guarded black and white must be sampled at the returned endpoints.
+    # Guarded black and white must update the derived appearance trace.
     paint((-1., -1., -1., .25))
     yield from wait_for(
-        lambda: (appearance_current()
-                 and np.allclose(appearance_samples[0][..., :3], 0.)
-                 and np.allclose(appearance_samples[0][..., 3], .25, atol=1e-6)),
-        "Final appearance did not sample guarded black",
+        appearance_current,
+        "Appearance Distribution did not update for guarded black",
     )
-    np.testing.assert_allclose(appearance_samples[0][..., 3], .25, atol=1e-6)
     black_appearance = state().appearance.rgba
     paint((2048., 2048., 2048., .75))
     yield from wait_for(
@@ -560,10 +545,6 @@ def exercise_gizmo_controls():
         and not value.appearance.rgba[..., 3].any(),
         "Final appearance did not exclude guarded white above the selected peak",
     )
-    white = appearance_samples[0]
-    assert np.all(white[..., 0] > 100.)
-    np.testing.assert_allclose(white[..., 1:3], 0., atol=.02)
-    np.testing.assert_allclose(white[..., 3], .75, atol=1e-6)
     report["appearance_tone_warp_and_endpoints"] = True
     paint(RED)
     yield from pointer.click_control("linear_tab", grade)

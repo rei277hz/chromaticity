@@ -692,7 +692,6 @@ invariant_proof(
         "unmatched_receipt_is_admitted",
         "superseded_capture_overwrites_newer_display",
         "display_ignores_live_context",
-        "preview_ignores_revision",
     ],
     required_properties = [
         "unmatched_or_different_source_receipt_is_inert",
@@ -700,12 +699,9 @@ invariant_proof(
         "superseded_success_cannot_overwrite_newer_display",
         "only_exact_failure_is_visible",
         "display_current_requires_publication_and_live_source",
-        "preview_current_requires_matching_live_receipt",
     ],
     required_witnesses = [
-        "lagging_same_source_preview_is_reachable",
         "current_display_is_reachable",
-        "current_preview_is_reachable",
     ],
     requirements = "src/features/vectorscope/requirements/authority.inv",
     runtime_source = "features/vectorscope/policy/scope.py",
@@ -716,6 +712,10 @@ invariant_proof(
 invariant_proof(
     name = "proof_vectorscope_scope",
     required_properties = [
+        "derived_request_does_not_enqueue_capture",
+        "stale_derived_result_is_inert",
+        "matching_derived_result_publishes_current",
+        "failed_derived_result_is_visible_and_not_published",
         "stale_start_receipt_is_inert",
         "reset_retains_active_capture_for_cancellation",
         "busy_scheduler_rejects_start",

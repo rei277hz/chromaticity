@@ -6,18 +6,14 @@ import json
 
 
 MEASUREMENTS = (
-    "edit_to_preview_draw_seconds",
-    "edit_to_exact_publish_seconds",
-    "edit_to_exact_draw_seconds",
-    "edit_to_appearance_capture_seconds",
-    "capture_setup_to_job_seconds",
-    "capture_to_exact_publish_seconds",
-    "capture_to_exact_draw_seconds",
+    "edit_to_appearance_publish_seconds",
+    "edit_to_appearance_draw_seconds",
 )
 
 BREAKDOWN_STAGES = (
-    "appearance_preview",
+    "appearance_evaluation",
     "snapshot",
+    "cached_density",
     "helper_probe_wait",
     "capture_setup",
     "capture_render",
@@ -89,14 +85,22 @@ def validate_scenarios(scenarios, expected_samples):
             raise ValueError(
                 f"{scenario['name']} has {len(samples)} samples, expected {expected_samples}"
             )
+        source_capture = scenario.get("source_capture")
+        if not isinstance(source_capture, dict):
+            raise ValueError(f"{scenario['name']} is missing initial input-capture timings")
+        source_duration = source_capture.get("task_to_current_publish_seconds")
+        if (not isinstance(source_duration, (int, float)) or not isfinite(source_duration)
+                or source_duration < 0.):
+            raise ValueError(f"{scenario['name']} has invalid input-capture timing")
         for sample in samples:
-            if not sample.get("fresh_appearance_capture"):
-                raise ValueError("Every measured edit must start a fresh appearance capture")
-            if sample.get("appearance_capture_jobs", 0) < 1:
-                raise ValueError("Every measured edit must start an appearance capture job")
-            jobs = sample.get("capture_jobs", ())
-            if not jobs or any(not job.get("started_after_edit") for job in jobs):
-                raise ValueError("Appearance capture jobs must start after their measured edit")
+            if sample.get("appearance_capture_jobs", 0) != 0:
+                raise ValueError("Grade edits must not start appearance capture jobs")
+            if sample.get("appearance_capture_tasks", 0) != 0:
+                raise ValueError("Grade edits must not start appearance capture tasks")
+            if sample.get("source_recapture_tasks_after_edit", 0) != 0:
+                raise ValueError("Grade edits must not recapture source pixels")
+            if sample.get("source_capture_jobs_after_edit", 0) != 0:
+                raise ValueError("Grade edits must not launch source capture workers")
             for measurement in MEASUREMENTS:
                 value = sample.get(measurement)
                 if (not isinstance(value, (int, float)) or not isfinite(value)
@@ -119,11 +123,11 @@ def write_report(output_dir, report):
         "# Appearance Distribution end-to-end timing",
         "",
         "Each sample starts immediately before a Tone Fit value change and ends at "
-        "the first completed draw of the exact Appearance Distribution trace for "
-        "that value. It includes task scheduling, a fresh appearance capture and "
-        "render, exact analysis, publication, and diagram drawing. The input scope "
-        "capture may be reused when its source is unchanged. Preview draw and exact "
-        "publication are reported as separate milestones. The runner changes the "
+        "the first completed draw of the current derived Appearance Distribution "
+        "trace for that value. It includes task scheduling, cached-input Grade "
+        "evaluation, analysis, publication, and diagram drawing. Grade edits must "
+        "reuse the input scope capture and must not start an appearance capture. "
+        "The runner changes the "
         "Tone Fit RNA property used by the Shading control, without simulating mouse "
         "delivery. Its Linux display fixture uses Mesa llvmpipe.",
         "",
@@ -150,6 +154,18 @@ def write_report(output_dir, report):
             )
     lines.extend((
         "",
+        "| Scenario | Initial source measurement | Duration (ms) | Input capture jobs |",
+        "|---|---|---:|---:|",
+    ))
+    for scenario in report.get("scenarios", ()):
+        capture = scenario["source_capture"]
+        lines.append(
+            f"| {scenario['name']} | task to current input publication | "
+            f"{1000 * capture['task_to_current_publish_seconds']:.3f} | "
+            f"{capture['input_capture_jobs']} |"
+        )
+    lines.extend((
+        "",
         "| Scenario | Component | Samples | p50 (ms) | p95 (ms) | Max (ms) |",
         "|---|---|---:|---:|---:|---:|",
     ))
@@ -167,9 +183,9 @@ def write_report(output_dir, report):
     lines.extend((
         "",
         "Per-edit capture job starts and runtime timing spans are included in "
-        "`report.json` to distinguish capture/render, analysis, and publication "
-        "from end-to-end waiting. A fresh appearance capture is required for every "
-        "measured edit. The benchmark does not enforce a performance threshold.",
+        "`report.json` to distinguish source capture, derived evaluation, analysis, "
+        "and publication from end-to-end waiting. The benchmark does not enforce a "
+        "performance threshold.",
         "",
     ))
     (output_dir / "report.md").write_text("\n".join(lines), encoding="utf8")

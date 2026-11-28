@@ -52,7 +52,6 @@ class PackageTests(unittest.TestCase):
                 "features/bake/worker.py",
                 "features/grade/__init__.py",
                 "features/grade/host.py",
-                "features/grade/appearance_endpoint.py",
                 "features/grade/bank_publication.py",
                 "features/grade/color_authoring.py",
                 "features/grade/compositor_receipts.py",

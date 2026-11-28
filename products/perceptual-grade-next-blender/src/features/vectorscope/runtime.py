@@ -50,15 +50,6 @@ class _Payload:
 
 
 @dataclass(frozen=True)
-class _AppearancePayload:
-    route: object
-    peak_j: float
-
-    def analyze(self, rgba):
-        return appearance_scope.analyze(rgba, self.peak_j)
-
-
-@dataclass(frozen=True)
 class _CaptureTicket:
     key: object
     generation: int
@@ -70,11 +61,13 @@ class _CaptureTicket:
 
 
 @dataclass(frozen=True)
-class _PreviewReceipt:
+class _DerivedReceipt:
     key: object
+    generation: int
     revision: int
     input_signature: str
     grade_signature: str
+    analysis_signature: str
 
 
 @dataclass(frozen=True)
@@ -91,12 +84,6 @@ class _Editor:
     binding: tuple
     frame: tuple
     stage: str
-
-
-@dataclass(frozen=True)
-class _AppearanceObservation:
-    grade_signature: str
-    changed_at: float
 
 
 @dataclass(frozen=True)
@@ -187,8 +174,6 @@ class ScopeRuntime:
         self.queue_tokens = count(1)
         self.payloads = {}
         self.displays = {}
-        self.preview_displays = {}
-        self.appearance_observations = {}
         self.samples = OrderedDict()
         self.sample_bytes = 0
         self.active = None
@@ -254,7 +239,7 @@ class ScopeRuntime:
         self.scope_states[key] = transition.state.scope
         self.scheduler = transition.state.scheduler
         effects = transition.effects
-        if event.kind == "request":
+        if event.kind in {"request", "derived_request"}:
             scope = transition.state.scope
             if scope.desired_generation is None:
                 self.demands.pop(key, None)
@@ -279,7 +264,7 @@ class ScopeRuntime:
                 self._record_timing(stage, started, finished, ticket)
         self._apply(key, effects, event, samples=samples, trace=trace, capture=capture)
         if self.on_display is not None and (
-                effects.publish or effects.publish_preview or effects.clear or previous.failure_error
+                effects.publish or effects.clear or previous.failure_error
                 != transition.state.scope.failure_error):
             self.on_display((_editor_key(key),))
         return effects
@@ -287,9 +272,9 @@ class ScopeRuntime:
     def _apply(self, key, effects, event, *, samples=None, trace=None, capture=None):
         if effects.clear:
             self.displays.pop(key, None)
-        if effects.clear_preview:
-            self.preview_displays.pop(key, None)
-            self._withdraw_preview_task(key)
+            self._withdraw_derived_task(key)
+        if effects.withdraw_derived:
+            self._withdraw_derived_task(key)
         if effects.remove_queue:
             self._remove_queued(key, event.ticket_generation,
                                  keep_task=event.kind == "started")
@@ -299,8 +284,6 @@ class ScopeRuntime:
                 self._enqueue(ticket, keep_priority=event.kind == "deferred")
         if effects.retain_samples and capture is not None:
             self._remember_samples(capture.capture_signature, samples)
-        if effects.publish_preview:
-            self.preview_displays[key] = trace
         if effects.publish:
             started = self._clock()
             self.displays[key] = trace
@@ -345,12 +328,12 @@ class ScopeRuntime:
         return ("vectorscope_capture", key)
 
     @staticmethod
-    def _preview_task_key(key):
-        return ("vectorscope_preview", key)
+    def _derived_task_key(key):
+        return ("vectorscope_appearance", key)
 
-    def _withdraw_preview_task(self, key):
+    def _withdraw_derived_task(self, key):
         if self.coordinator is not None:
-            self.coordinator.withdraw(self._preview_task_key(key))
+            self.coordinator.withdraw(self._derived_task_key(key))
 
     def focus(self, key):
         if self.coordinator is not None:
@@ -574,8 +557,7 @@ class ScopeRuntime:
 
         if not appearance_enabled:
             appearance_state = self._scope_state(appearance)
-            if (appearance_state.desired_generation is not None
-                    or appearance_state.preview_status != "none"):
+            if appearance_state.desired_generation is not None:
                 self._release(appearance)
         elif source is not None:
             try:
@@ -590,164 +572,101 @@ class ScopeRuntime:
 
     def _observe_appearance(self, editor, node, tone, source, dragging):
         key = _AppearanceKey(editor)
-        route, upstream = source
+        _route, _upstream = source
         input_signature = self.demands[editor].capture_signature
         signature = None if self.grade_signature is None else self.grade_signature(node)
         if signature is None:
             raise RuntimeError("Could not read evaluated Grade settings")
         revision = self._revision(key)
-        observation = self.appearance_observations.get(editor)
-        if observation is None or observation.grade_signature != signature:
-            observation = _AppearanceObservation(signature, self.clock())
-            self.appearance_observations[editor] = observation
-            self._dispatch(key, policy.Event("preview_withdraw"))
-            self._withdraw_preview_task(key)
-        state = self._scope_state(key)
-        capture_signature = self._digest((input_signature, "appearance", signature))
-        same_capture = state.capture_signature == capture_signature
-        if same_capture and policy.status(state, revision, True).status == "current":
-            if self.preview_roles is not None and not dragging:
-                self._schedule_preview_warmup(key)
-            return
         peak_j = tone_scope.peak_j(tone)
-        source_recapture = state.source_signature != input_signature
-        settled = self.clock() - observation.changed_at >= self.appearance_settle_seconds
-        grades = (*upstream, node)
-        ready = self.coordinator is not None or (
-            not dragging
-            and (settled or source_recapture or state.published_capture_generation is None)
-            and (self.upstream_ready is None or self.upstream_ready(grades))
-        )
-        changed = not same_capture or state.revision != revision
-        if changed or ready == state.waiting:
-            self.payloads[key] = payload = _AppearancePayload(
-                dict(route, scope_capture="appearance"), peak_j,
-            )
-            self._plot_grades[key] = grades
-            if self.consistency_keys is not None:
-                self._plot_prerequisites[key] = tuple(dict.fromkeys((
-                    *self.consistency_keys(grades), self._task_key(editor),
-                )))
-            else:
-                self._plot_prerequisites[key] = (self._task_key(editor),)
-            samples = (self._cached_samples(capture_signature)
-                       if self.coordinator is None and changed and ready else None)
-            self._dispatch(key, policy.Event(
-                "request", capture_signature=capture_signature,
-                source_signature=input_signature, analysis_signature=capture_signature,
-                cache_available=samples is not None, ready=ready, revision=revision,
-            ), trace=None if samples is None else payload.analyze(samples))
-            if samples is not None:
-                return
-        if self.preview_roles is not None:
-            inputs = self._preview_inputs(editor, node)
-            if inputs is not None:
-                self._observe_appearance_preview(key, node, peak_j, inputs, signature, revision)
-
-    def _observe_appearance_preview(self, key, node, peak_j, inputs, signature, revision):
-        demand, samples = inputs
-        state = self._scope_state(key)
-        if (state.preview_input_signature == demand.capture_signature
-                and state.preview_grade_signature == signature
-                and state.preview_revision == revision):
-            return
-        roles = self.preview_roles(node, signature) if self.coordinator is None else None
-        if self.coordinator is None and roles is None:
-            return
-        receipt = _PreviewReceipt(key, revision, demand.capture_signature, signature)
+        analysis_signature = self._digest((signature, peak_j))
+        inputs = self._appearance_inputs(editor, node)
+        roles_ready = (self.preview_roles is not None
+                       and self.preview_roles(node, signature) is not None)
+        can_wait_for_grade = (self.coordinator is not None
+                              and self.consistency_keys is not None)
+        ready = inputs is not None and (roles_ready or can_wait_for_grade)
         effects = self._dispatch(key, policy.Event(
-            "preview_request", revision=revision,
-            preview_input_signature=receipt.input_signature,
-            preview_grade_signature=receipt.grade_signature,
+            "derived_request", capture_signature=input_signature,
+            source_signature=input_signature, analysis_signature=analysis_signature,
+            ready=ready, revision=revision,
         ))
-        if not effects.evaluate_preview:
-            return
-        if self.coordinator is None:
-            self._evaluate_preview(receipt, demand, samples, roles, node, peak_j)
-        else:
-            # Current input samples are already available. Only exact capture
-            # waits for the paired input plot task to finish.
-            input_task = self._task_key(key.editor)
-            prerequisites = tuple(
-                task for task in self._plot_prerequisites.get(key, ()) if task != input_task
-            )
-            self.coordinator.submit(
-                self._preview_task_key(key), "plot",
-                lambda: self._advance_preview_with_resource(
-                    receipt, demand, node, peak_j,
-                ),
-                editor=key.editor, prerequisites=prerequisites,
-                resources=("gpu",),
+        if effects.evaluate_derived and inputs is not None:
+            demand, samples = inputs
+            self._schedule_derived(
+                key, node, peak_j, demand, samples, signature,
+                analysis_signature,
             )
 
-    def _advance_preview_with_resource(self, receipt, demand, node, peak_j):
+    def _schedule_derived(self, key, node, peak_j, demand, samples,
+                          signature, analysis_signature):
+        state = self._scope_state(key)
+        receipt = _DerivedReceipt(
+            key, state.desired_generation, state.revision,
+            demand.capture_signature, signature, analysis_signature,
+        )
+        if self.coordinator is None:
+            roles = self.preview_roles(node, signature)
+            if roles is not None:
+                self._evaluate_derived(receipt, node, peak_j, demand, samples, roles)
+            return
+        prerequisites = (() if self.consistency_keys is None
+                         else tuple(self.consistency_keys((node,))))
+        self.coordinator.submit(
+            self._derived_task_key(key), "plot",
+            lambda: self._advance_derived(receipt, node, peak_j, demand, samples),
+            editor=key.editor, prerequisites=prerequisites, resources=("gpu",),
+        )
+
+    def _advance_derived(self, receipt, node, peak_j, demand, samples):
         if self.resource_ready is not None and not self.resource_ready():
             return 1 / 60
-        self._advance_preview(receipt, demand, node, peak_j)
-        return None
-
-    def _advance_preview(self, receipt, demand, node, peak_j):
-        """Read validated parameter images and evaluate the current GPU preview."""
-        current = self._preview_inputs(receipt.key.editor, node)
-        if (current is None or current[0] != demand
+        state = self._scope_state(receipt.key)
+        if (state.desired_generation != receipt.generation
+                or state.capture_signature != receipt.input_signature
+                or state.analysis_signature != receipt.analysis_signature
                 or self._revision(receipt.key) != receipt.revision
                 or self.grade_signature(node) != receipt.grade_signature):
-            self._dispatch(receipt.key, policy.Event("preview_withdraw"))
-            return
+            return None
         roles = self.preview_roles(node, receipt.grade_signature)
-        if roles is not None:
-            self._evaluate_preview(receipt, demand, current[1], roles, node, peak_j)
-        else:
-            self._dispatch(receipt.key, policy.Event(
-                "preview_result", revision=receipt.revision,
-                preview_input_signature=receipt.input_signature,
-                preview_grade_signature=receipt.grade_signature,
-            ))
-
-    def _schedule_preview_warmup(self, key):
-        if self.coordinator is None:
-            self._warm_preview()
-        elif (self.preview_backend is None
-              and not self.coordinator.has(self._preview_task_key(key))):
-            self.coordinator.submit(
-                self._preview_task_key(key), "plot", self._warm_preview_with_resource,
-                editor=key.editor, resources=("gpu",),
-            )
-
-    def _warm_preview_with_resource(self):
-        if self.resource_ready is not None and not self.resource_ready():
+        if roles is None:
             return 1 / 60
-        self._warm_preview()
+        self._evaluate_derived(receipt, node, peak_j, demand, samples, roles)
         return None
 
-    def _evaluate_preview(self, receipt, demand, samples, roles, node, peak_j):
+    def _evaluate_derived(self, receipt, node, peak_j, demand, samples, roles=None):
         started = self._clock()
         try:
+            if roles is None:
+                raise PreviewUnavailable("Current Grade parameter bank is unavailable")
             self._require_preview()
             pixels = self.preview_backend.evaluate(
                 samples, roles, input_receipt=demand.capture_signature,
             )
             trace = appearance_scope.analyze(pixels, peak_j)
-        except Exception:
+        except Exception as error:
             self._dispatch(receipt.key, policy.Event(
-                "preview_result", revision=self._revision(receipt.key),
-                preview_input_signature=receipt.input_signature,
-                preview_grade_signature=receipt.grade_signature,
+                "derived_result", ticket_generation=receipt.generation,
+                capture_signature=receipt.input_signature,
+                source_signature=receipt.input_signature,
+                analysis_signature=receipt.analysis_signature,
+                revision=receipt.revision, error=str(error), success=False,
             ))
             return
-        current = self._preview_inputs(receipt.key.editor, node)
+        current = self._appearance_inputs(receipt.key.editor, node)
         if (current is None or current[0] != demand
+                or self._revision(receipt.key) != receipt.revision
                 or self.grade_signature(node) != receipt.grade_signature):
-            self._dispatch(receipt.key, policy.Event("preview_withdraw"))
             return
         effects = self._dispatch(receipt.key, policy.Event(
-            "preview_result", revision=self._revision(receipt.key),
-            preview_input_signature=receipt.input_signature,
-            preview_grade_signature=receipt.grade_signature,
-            success=True,
+            "derived_result", ticket_generation=receipt.generation,
+            capture_signature=receipt.input_signature,
+            source_signature=receipt.input_signature,
+            analysis_signature=receipt.analysis_signature,
+            revision=receipt.revision, success=True,
         ), trace=trace)
-        if effects.publish_preview:
-            self._record_timing("appearance_preview", started, self._clock(), demand,
+        if effects.publish:
+            self._record_timing("appearance_evaluation", started, self._clock(), demand,
                                 {"samples": pixels.size // 4})
 
     def _require_preview(self):
@@ -761,15 +680,7 @@ class ScopeRuntime:
             self.preview_unavailable = str(error)
             raise
 
-    def _warm_preview(self):
-        """Compile the optional preview backend outside pointer-motion handling."""
-        try:
-            self._require_preview()
-        except Exception:
-            # A drag reports evaluation failure against its own preview receipt.
-            pass
-
-    def _preview_inputs(self, editor, node):
+    def _appearance_inputs(self, editor, node):
         payload = self.payloads.get(editor)
         state = self._scope_state(editor)
         if (not isinstance(payload, _Payload) or payload.tone is None
@@ -981,9 +892,7 @@ class ScopeRuntime:
             return DisplayState(plot, readout.input_status, readout.input_error)
         trace = None
         if readout.appearance_show_plot:
-            captures = (self.displays if readout.appearance_status == "current"
-                        else self.preview_displays)
-            trace = captures.get(appearance, self.displays.get(appearance))
+            trace = self.displays.get(appearance)
         return DisplayState(None, readout.input_status, readout.input_error, plot, trace,
                             readout.appearance_status, readout.appearance_error)
 
@@ -1016,8 +925,7 @@ class ScopeRuntime:
             gate = None if self.gate is None else self.gate()
             with nullcontext() if gate is None else gate.commit():
                 direct_started = self._clock()
-                rgba = (None if isinstance(payload, _AppearancePayload)
-                        else capture_loaded_image(payload.route))
+                rgba = capture_loaded_image(payload.route)
                 direct_finished = self._clock()
                 if rgba is None:
                     snapshot_started = self._clock()
@@ -1044,7 +952,7 @@ class ScopeRuntime:
             self._dispatch_ticket(
                 ticket, "capture_result", success=True,
                 revision=self._revision(ticket.key),
-                allow_lagging=self.coordinator is None and not isinstance(ticket.key, _AppearanceKey),
+                allow_lagging=self.coordinator is None,
                 samples=rgba, trace=trace,
             )
         except PublicationDeferred:
@@ -1104,7 +1012,7 @@ class ScopeRuntime:
         self._dispatch_ticket(
             ticket, "capture_result", success=failure is None,
             error=failure, revision=self._revision(ticket.key),
-            allow_lagging=self.coordinator is None and not isinstance(ticket.key, _AppearanceKey),
+            allow_lagging=self.coordinator is None,
             samples=rgba, trace=trace,
         )
         return bool(self.queue)
@@ -1291,8 +1199,6 @@ class ScopeRuntime:
         self._release(_AppearanceKey(editor))
 
     def _release(self, key):
-        if isinstance(key, _AppearanceKey):
-            self.appearance_observations.pop(key.editor, None)
         self._forget_observation(key, release_binding=True)
         self._withdraw_task(key)
         self._dispatch(key, policy.Event("release"))
@@ -1305,7 +1211,6 @@ class ScopeRuntime:
         self._plot_prerequisites.clear()
         self._plot_grades.clear()
         self.samples.clear()
-        self.appearance_observations.clear()
         self.sample_bytes = 0
         if self.preview_backend is not None:
             self.preview_backend.close()
@@ -1338,12 +1243,11 @@ class ScopeRuntime:
             self._paused_capture = None
             self._dispatch_ticket(
                 ticket, "capture_result",
-                allow_lagging=not isinstance(ticket.key, _AppearanceKey),
+                allow_lagging=False,
             )
         self.scope_states.clear()
         self.payloads.clear()
         self.displays.clear()
-        self.preview_displays.clear()
 
 
 __all__ = ("ScopeRuntime",)

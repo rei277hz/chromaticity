@@ -381,12 +381,13 @@ buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:a
 buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:appearance_distribution_e2e_timing -- --output-dir /tmp/pg-appearance-e2e
 ```
 
-The end-to-end report times from each Tone Fit value change through the first
-matching exact diagram draw. It includes a fresh appearance capture and render,
-and reports preview draw and exact publication as intermediate milestones. It
-compares a Grade-only scene with one containing a dependent Grade Stack. Input
-scope samples may be reused when their source is unchanged. Capture worker timing
-spans are recorded in JSON, and no performance threshold is applied.
+The end-to-end report times each Tone Fit value change through the first draw of
+the matching current Appearance Distribution trace. Grade edits use the cached
+pre-Grade input capture and bounded GPU evaluation, so the report requires zero
+appearance capture jobs after each edit. It compares a Grade-only scene with one
+containing a dependent Grade Stack and records source-capture and derived
+evaluation timing separately. Capture worker timing spans are recorded in JSON,
+and no performance threshold is applied.
 
 Measure comparable Compositor dragging against the live Viewer display with:
 

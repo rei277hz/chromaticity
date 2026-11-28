@@ -105,7 +105,8 @@ def run(args):
         "gpu": reports[0]["gpu"],
         "profile": {"warmup_runs": args.warmup, "measured_runs": args.iterations},
         "scenarios": [
-            {**item["scenario"], "samples": item["samples"]}
+            {**item["scenario"], "source_capture": item["source_capture"],
+             "samples": item["samples"]}
             for item in reports
         ],
     }
