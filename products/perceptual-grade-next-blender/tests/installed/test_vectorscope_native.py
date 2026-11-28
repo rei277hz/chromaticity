@@ -141,6 +141,11 @@ class VectorscopeNativeTests(unittest.TestCase):
         for key in ("grade_stack_drag_queued_seconds", "grade_stack_drag_active_seconds"):
             self.assertGreaterEqual(data.get(key, 0), 0, details)
             self.assertLessEqual(data[key], 1.0, details)
+        for key in (
+                "grade_stack_drag_queued_direct_publication_seconds",
+                "grade_stack_drag_active_direct_publication_seconds"):
+            self.assertGreaterEqual(data.get(key, 0), 0, details)
+            self.assertLessEqual(data[key], 1.0, details)
         print(
             "Grade + Stack Linear drag timing - queued "
             f"{data['grade_stack_drag_queued_seconds'] * 1000:.0f} ms, active helper "

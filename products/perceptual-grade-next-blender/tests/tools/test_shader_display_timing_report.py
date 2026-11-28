@@ -37,6 +37,7 @@ def sample(sample_id, accepted, outcome="displayed", *, scenario="isolated",
     return {
         "control": "exposure",
         "scenario": scenario,
+        "fixture": "grade_only",
         "sample_id": sample_id,
         "signature": signature,
         "requested_ns": accepted - 3,
@@ -196,6 +197,53 @@ class ShaderDisplayTimingReportTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertTrue(any("palette witness does not match" in error
                             for error in result["errors"]))
+
+    def test_plot_pressure_requires_final_matching_capture_in_session_log(self):
+        row = sample(1, 100, scenario="plot_pressure", interval=(102, 105))
+        row["grade_publication_ns"] = 101
+        row["accepted_to_grade_publication_seconds"] = 1e-9
+        row["accepted_to_first_matching_pixel_seconds"] = 5e-9
+        report = make_report([row])
+        final_capture = capture(1, row["signature"], 107, 110)
+        report["sessions"][0]["captures"].append({
+            "start_ns": 107, "end_ns": 110,
+        })
+        report["sessions"][0]["plot_pressure_scenarios"] = [{
+            "fixture": "grade_only",
+            "control": "exposure",
+            "requests": 3,
+            "coalesced": 1,
+            "services": 1,
+            "pending_at_stop": 1,
+            "grade_publications": 1,
+            "pixel_updates": 1,
+            "superseded_edits": 0,
+            "sample_ids": [1],
+            "release_ns": 106,
+            "final_capture_end_ns": 110,
+            "final_sample_id": 1,
+            "final_capture": final_capture,
+            "accepted_to_final_grade_publication_seconds": 1e-9,
+            "accepted_to_final_pixel_seconds": 5e-9,
+        }]
+
+        result = summarize_report(report)
+
+        self.assertTrue(result["valid"], result["errors"])
+        self.assertEqual(result["plot_pressure"][0]["plot_services"], 1)
+
+    def test_plot_pressure_allows_superseded_edits_without_publication_or_pixels(self):
+        displayed = sample(1, 100, scenario="plot_pressure", interval=(102, 105))
+        displayed["grade_publication_ns"] = 101
+        displayed["accepted_to_grade_publication_seconds"] = 1e-9
+        displayed["accepted_to_first_matching_pixel_seconds"] = 5e-9
+        superseded = sample(2, 200, "superseded", scenario="plot_pressure")
+        report = make_report([displayed, superseded])
+        report["sessions"][0]["plot_pressure_scenarios"] = []
+
+        result = summarize_report(report)
+
+        self.assertTrue(result["valid"], result["errors"])
 
     def test_missing_isolated_sample_invalidates_timing_run(self):
         row = sample(1, 100, outcome="missing")

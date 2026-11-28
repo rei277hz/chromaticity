@@ -10,13 +10,21 @@ this baseline applies to that environment.
 Use an idle machine and run no other Blender or numerical workloads concurrently:
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display --baseline products/perceptual-grade-next-blender/docs/performance/shader-display-baseline.json
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display
 ```
 
 Use a fresh output directory. Each of five fresh Blender processes performs 100
 isolated edits per control and a three-second drag per control. The requested
 drag input interval is 50 ms; the requested capture interval is 5 ms. The report
 preserves actual injection times, capture intervals, raw settings, and logs.
+It also runs a two-second plot-pressure drag for each control with a Grade-only
+fixture and a Grade plus dependent Stack fixture. Those runs submit a synthetic
+foreground plot task every 2 ms under a stable key. They measure scheduler
+admission and request replacement, not vectorscope calculation or actual Gizmo
+input. The report separates Grade parameter publication from first matching
+viewport pixels. The scheduler's 100 ms preview service turn is not a 100 ms
+publication or display guarantee. Existing baseline reports without this
+workload are not profile-compatible with the expanded report.
 A shorter integration check is available as:
 
 ```sh
@@ -73,10 +81,11 @@ available for review. These warnings are descriptive, without a statistical
 confidence claim. Invalid pixel evidence or missing isolated/final targets fails
 the measurement, preserving its partial report and logs.
 
-The frozen baseline is [shader-display-baseline.json](shader-display-baseline.json),
+The checked-in baseline is [shader-display-baseline.json](shader-display-baseline.json),
 with its measured table in [shader-display-baseline.md](shader-display-baseline.md).
-Rerun the full command before Shader-affecting changes. To intentionally replace
-the baseline, run without `--baseline`, review all five valid sessions and the
+It predates the plot-pressure workload and is not profile-compatible with the
+expanded report. Run the full command before Shader-affecting changes. To
+intentionally replace the baseline, review all five valid sessions and the
 environment, then explicitly copy the new JSON and Markdown reports into those
 files. Baselines are never replaced automatically. Keep the full session logs
 and capture traces with the run artifacts; bulky captures are not tracked.

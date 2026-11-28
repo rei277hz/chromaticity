@@ -68,6 +68,30 @@
       "assert": "may_preempt(plot, consistency)"
     },
     {
+      "name": "preview_turn_precedes_plot",
+      "lets": {
+        "preview": "WorkPriority('consistency', 1, preview_turn=True)",
+        "plot": "WorkPriority('plot', 9)"
+      },
+      "assert": "precedes(preview, plot) and may_preempt(preview, plot)"
+    },
+    {
+      "name": "plot_cannot_preempt_preview_turn",
+      "lets": {
+        "preview": "WorkPriority('consistency', 1, preview_turn=True)",
+        "plot": "WorkPriority('plot', 9)"
+      },
+      "assert": "not may_preempt(plot, preview)"
+    },
+    {
+      "name": "render_can_preempt_preview_turn",
+      "lets": {
+        "render": "WorkPriority('render', 2)",
+        "preview": "WorkPriority('consistency', 1, preview_turn=True)"
+      },
+      "assert": "may_preempt(render, preview)"
+    },
+    {
       "name": "ordinary_work_is_fenced_during_recovery",
       "assert": "not admitted('plot', 'recovering') and not admitted('consistency', 'recovering') and not admitted('bake', 'recovering')"
     },

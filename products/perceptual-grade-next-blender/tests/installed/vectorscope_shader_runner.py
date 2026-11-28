@@ -379,8 +379,16 @@ def scenario():
         for node in (*direct_nodes, stack_node)
     }
     kernel_publications = []
+    original_grade_changed = nodes._grade_changed
     original_replace_kernel = nodes._replace_node_kernel
     original_publish_grade_parameters = nodes._publish_grade_parameters
+
+    def track_grade_changed(owner):
+        if (active_drag_measure is not None
+                and owner.as_pointer() == shared.pg_grade.as_pointer()
+                and active_drag_measure["accepted_at_ns"] is None):
+            active_drag_measure["accepted_at_ns"] = time.monotonic_ns()
+        return original_grade_changed(owner)
 
     def track_kernel_publication(node, kernel, *args, **kwargs):
         previous = original_replace_kernel(node, kernel, *args, **kwargs)
@@ -419,8 +427,15 @@ def scenario():
                 "current": nodes._node_kernel_current(node),
                 "time": timestamp,
             })
+            if (active_drag_measure is not None
+                    and state_value.applied_signature == state_value.desired_signature
+                    and nodes._node_kernel_current(node)):
+                active_drag_measure["direct_publications_ns"][node.as_pointer()] = (
+                    time.monotonic_ns()
+                )
         return failures
 
+    nodes._grade_changed = track_grade_changed
     nodes._replace_node_kernel = track_kernel_publication
     nodes._publish_grade_parameters = track_grade_parameter_publication
     scope_publications = []
@@ -531,7 +546,10 @@ def scenario():
         runtime = vectorscope_ui._runtime
         start = pointer.control_point("R", shared)
         yield from pointer.press_at(start, "R", shared)
-        measure = {"published_at": None, "stack_started_early": False}
+        measure = {
+            "published_at": None, "stack_started_early": False,
+            "accepted_at_ns": None, "direct_publications_ns": {},
+        }
         active_drag_measure = measure
         end = tuple(value + change for value, change in zip(start, delta))
         injected = pointer.event_at("MOUSEMOVE", "NOTHING", end)
@@ -621,6 +639,17 @@ def scenario():
             yield 0.01
         published_at = measure["published_at"]
         assert published_at is not None, (label, "no current plot publication receipt")
+        direct_publications = measure["direct_publications_ns"]
+        assert set(direct_publications) == {node.as_pointer() for node in direct_nodes}, (
+            label, "direct Grade outputs did not publish during the Gizmo drag",
+            measure, kernel_publications,
+        )
+        assert measure["accepted_at_ns"] is not None, (
+            label, "Grade input acceptance was not timestamped",
+        )
+        measure["direct_publication_seconds"] = (
+            max(direct_publications.values()) - measure["accepted_at_ns"]
+        ) / 1e9
         # Publication can run in the same timer pass that acknowledges delivery.
         elapsed = max(0.0, published_at - delivered_at)
         assert elapsed <= 1.0, (label, elapsed)
@@ -662,6 +691,7 @@ def scenario():
         active_drag_measure = None
         return {
             "seconds": elapsed, "signature": direct_signature,
+            "direct_publication_seconds": measure["direct_publication_seconds"],
             "active_helper_progress": active_helper_progress,
             "active_helper_yielded": active_helper_yielded,
             "input_captures": capture_jobs.count("input") - captures_before["input"],
@@ -691,6 +721,9 @@ def scenario():
     scope_publications.clear()
     queued_drag = yield from drag_linear_and_measure("queued Stack Linear drag")
     report["grade_stack_drag_queued_seconds"] = queued_drag["seconds"]
+    report["grade_stack_drag_queued_direct_publication_seconds"] = (
+        queued_drag["direct_publication_seconds"]
+    )
     report["grade_stack_drag_queued_input_captures"] = queued_drag["input_captures"]
     assert queued_drag["input_captures"] == 0
     report["grade_stack_direct_publication_order"] = True
@@ -707,6 +740,9 @@ def scenario():
     scope_publications.clear()
     active_drag = yield from drag_linear_and_measure("active Stack Linear drag")
     report["grade_stack_drag_active_seconds"] = active_drag["seconds"]
+    report["grade_stack_drag_active_direct_publication_seconds"] = (
+        active_drag["direct_publication_seconds"]
+    )
     report["grade_stack_active_helper_progress"] = active_drag["active_helper_progress"]
     report["grade_stack_active_helper_yielded"] = active_drag["active_helper_yielded"]
     report["grade_stack_drag_active_input_captures"] = active_drag["input_captures"]
@@ -719,6 +755,7 @@ def scenario():
     scheduler_runtime._dispatch = original_scope_dispatch
     scheduler_runtime.invalidate = original_scope_invalidate
     nodes._replace_node_kernel = original_replace_kernel
+    nodes._grade_changed = original_grade_changed
     nodes._publish_grade_parameters = original_publish_grade_parameters
 
     captures = len(capture_jobs)

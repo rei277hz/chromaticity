@@ -2531,12 +2531,13 @@ def _ensure_consistency_task(source, lane):
                 if lane == "lut" else None
             ),
             on_error=lambda error: _retry_preparation(source, lane, error),
-            pause_group="stack-preparation" if lane == "lut" else None,
+            pause_group="stack-preparation" if lane in {"grade", "lut"} else None,
             resources=("gpu",) if lane == "lut" else (),
             prerequisites=prerequisites,
             promotion_satisfied=(
                 lambda: _stack_preview_current(source) if lane == "lut" else False
             ),
+            image_preview=lane == "grade",
         )
     _scheduler.wake(key)
 

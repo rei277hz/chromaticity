@@ -130,6 +130,117 @@ class SchedulerTests(unittest.TestCase):
         self.advance(1)
         self.assertEqual(self.events[-1], "stack")
 
+    def test_direct_grade_preview_finishes_before_latest_coalesced_plot(self):
+        def preview():
+            self.events.append("preview")
+            return None if self.now >= 0.02 else 0.01
+
+        self.submit("direct grade", "consistency", action=preview,
+                    image_preview=True, pause_group="stack-preparation")
+        self.advance(1)
+        self.submit("scope", "plot", action=lambda: self.events.append("obsolete plot"))
+        self.submit("scope", "plot", action=lambda: self.events.append("latest plot"))
+
+        self.now = 0.01
+        self.advance(1)
+        self.now = 0.02
+        self.advance(1)
+        self.assertEqual(self.events, ["preview", "preview", "preview"])
+        self.assertFalse(self.scheduler.has("direct grade"))
+
+        self.now = 0.03
+        self.advance(1)
+        self.assertEqual(self.events[-1], "latest plot")
+        self.assertNotIn("obsolete plot", self.events)
+
+    def test_preview_window_expires_into_fair_plot_and_preview_turns(self):
+        def preview():
+            self.events.append(("preview", self.now))
+            return 0.01
+
+        def plot():
+            self.events.append(("plot", self.now))
+            return 0.01
+
+        self.submit("direct grade", "consistency", action=preview,
+                    image_preview=True, pause_group="stack-preparation")
+        self.advance(1)
+
+        for tick in range(1, 10):
+            self.now = tick * 0.011
+            self.submit("scope", "plot", action=plot)
+            self.assertTrue(
+                self.scheduler._is_preview_turn(self.scheduler._tasks["direct grade"]),
+                (tick, self.scheduler._preview_turn_deadline,
+                 self.scheduler._preview_resume_key, self.scheduler._plot_turn_due),
+            )
+            choice = self.scheduler._choice(self.now)[0]
+            self.assertEqual(
+                None if choice is None else choice.key, "direct grade",
+                (tick, self.scheduler._plot_turn_due, self.scheduler.pending()),
+            )
+            self.advance(1)
+            self.assertEqual(
+                self.events[-1][0], "preview",
+                (tick, self.events, self.scheduler._preview_turn_key,
+                 self.scheduler._preview_turn_deadline,
+                 self.scheduler._plot_turn_due),
+            )
+        self.assertEqual(len(self.events), 10)
+        self.assertTrue(all(event[0] == "preview" for event in self.events))
+
+        self.now = 0.1
+        self.advance(1)
+        self.assertEqual(self.events[-1][0], "plot")
+        self.now = 0.11
+        self.advance(1)
+        self.assertEqual(self.events[-1][0], "preview")
+        self.now = 0.12
+        self.advance(1)
+        self.assertEqual(self.events[-1][0], "plot")
+
+    def test_direct_grade_preview_yields_active_stack_work(self):
+        self.submit("stack", "consistency", action=lambda: 0.1,
+                    pause_group="stack-preparation", resources=("gpu",),
+                    on_pause=lambda: self.events.append("stack yielded"))
+        self.advance(1)
+        self.submit("direct grade", "consistency",
+                    action=lambda: self.events.append("direct preview"),
+                    image_preview=True, pause_group="stack-preparation")
+
+        self.advance(1)
+
+        self.assertEqual(self.events, ["stack yielded", "direct preview"])
+
+    def test_render_can_preempt_protected_grade_preview(self):
+        self.submit("direct grade", "consistency", action=lambda: 0.1,
+                    image_preview=True, pause_group="stack-preparation")
+        self.advance(1)
+        self.submit("render", "render", action=lambda: self.events.append("render"))
+
+        self.advance(1)
+
+        self.assertEqual(self.events, ["render"])
+
+    def test_image_preview_flag_is_limited_to_consistency_tasks(self):
+        with self.assertRaisesRegex(ValueError, "consistency task"):
+            self.submit("invalid", "plot", image_preview=True)
+
+    def test_preview_turn_is_cleared_when_key_becomes_ordinary_work(self):
+        self.submit("grade", "consistency", action=lambda: 0.1,
+                    image_preview=True)
+        self.advance(1)
+        self.assertEqual(self.scheduler._preview_turn_key, "grade")
+
+        self.submit("grade", "consistency")
+        self.assertIsNone(self.scheduler._preview_turn_key)
+        self.submit("new preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("new preview"))
+
+        self.advance(1)
+
+        self.assertEqual(self.events, ["new preview"])
+
     def test_promoted_preparation_keeps_shared_slot_between_polls(self):
         def background():
             self.events.append("background")

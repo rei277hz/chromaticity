@@ -362,13 +362,17 @@ buck2 test --remote-only //products/perceptual-grade-next-blender/tests:grade_re
 Measure actual Shader slider updates against captured viewport pixels with:
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display --baseline products/perceptual-grade-next-blender/docs/performance/shader-display-baseline.json
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display
 ```
 
 This on-demand benchmark drives the Exposure and Tone Fit sidebar widgets and
 matches graded swatches in an external X11 capture. It records five fresh Blender
 sessions, 100 isolated updates per control per session, and continuous drags.
-The [measurement contract](docs/performance/shader-display.md) explains timing
+It also applies synthetic scheduler plot pressure in Grade-only and dependent
+Grade Stack fixtures. Those runs measure request replacement and Grade-to-pixel
+latency, without calculating a vectorscope. The 100 ms scheduler service turn
+does not promise Grade publication or matching pixels within 100 ms. The
+[measurement contract](docs/performance/shader-display.md) explains timing
 uncertainty, required environment compatibility, and how to update the baseline.
 Rerun it before changes that can affect Shader updates. Timing regressions warn;
 incorrect or incomplete pixel observations fail the measurement.

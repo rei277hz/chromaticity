@@ -88,6 +88,8 @@ def _read_captures(path):
 
 
 def _profile(args):
+    pressure_duration = getattr(args, "plot_pressure_duration", 2.)
+    pressure_interval = getattr(args, "plot_pressure_interval_ms", 2.)
     return {
         "sessions": args.sessions,
         "samples": args.samples,
@@ -97,6 +99,9 @@ def _profile(args):
         "capture_interval_ms": args.capture_interval_ms,
         "warmup_seconds": args.warmup,
         "timeout_seconds": args.timeout,
+        "plot_pressure_duration_seconds": pressure_duration,
+        "plot_pressure_request_interval_ms": pressure_interval,
+        "plot_pressure": not getattr(args, "playback", False),
         "window_size": [1280, 960],
     }
 
@@ -104,14 +109,21 @@ def _profile(args):
 def _validate(args):
     if args.sessions < 1 or args.samples < 1:
         raise ValueError("sessions and isolated samples per control must be positive")
+    pressure_duration = getattr(args, "plot_pressure_duration", 2.)
+    pressure_interval = getattr(args, "plot_pressure_interval_ms", 2.)
     values = (args.drag_duration, args.interval_ms, args.capture_interval_ms,
-              args.warmup, args.timeout)
+              args.warmup, args.timeout, pressure_duration, pressure_interval)
     if not all(isfinite(value) for value in values):
         raise ValueError("Timing arguments must be finite")
     if args.drag_duration <= 0 or args.interval_ms < 0 or args.capture_interval_ms <= 0:
         raise ValueError("drag duration and capture interval must be positive; update interval must be nonnegative")
-    if args.warmup < 0 or args.timeout <= args.warmup + len(CONTROLS) * args.drag_duration:
-        raise ValueError("warmup must be nonnegative and timeout must cover warmup and both drags")
+    if (args.warmup < 0 or pressure_duration <= 0
+            or pressure_interval < 1.
+            or args.timeout <= args.warmup + len(CONTROLS) * args.drag_duration
+            + len(CONTROLS) * pressure_duration * 2):
+        raise ValueError(
+            "warmup must be nonnegative, plot pressure at least 1 ms, and timeout must cover the configured drags"
+        )
 
 
 def _run_session(args, binary, runner, fixture, repository, directory, ordinal):
@@ -135,6 +147,8 @@ def _run_session(args, binary, runner, fixture, repository, directory, ordinal):
         "samples": args.samples,
         "drag_duration": args.drag_duration,
         "interval_ms": args.interval_ms,
+        "plot_pressure_duration": getattr(args, "plot_pressure_duration", 2.),
+        "plot_pressure_interval_ms": getattr(args, "plot_pressure_interval_ms", 2.),
         "capture_interval_ms": args.capture_interval_ms,
         "warmup": args.warmup,
         "timeout": args.timeout,
@@ -306,6 +320,10 @@ def main(argv=None):
                         help="Continuous drag duration per control in seconds")
     parser.add_argument("--interval-ms", type=float, default=50.,
                         help="Requested edit interval; zero uses each available timer turn")
+    parser.add_argument("--plot-pressure-duration", type=float, default=2.,
+                        help="Continuous native Grade drag duration per plot-pressure fixture/control")
+    parser.add_argument("--plot-pressure-interval-ms", type=float, default=2.,
+                        help="Synthetic foreground plot-request interval during pressure drags")
     parser.add_argument("--capture-interval-ms", type=float, default=5.,
                         help="Requested X11 capture interval; actual intervals are retained")
     parser.add_argument("--warmup", type=float, default=2.,

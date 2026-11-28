@@ -45,6 +45,39 @@ def classify_palette(observed, candidates, tolerance=2):
     return matches[0] if len(matches) == 1 else None
 
 
+def _add_dependent_stack(nodes, scene, grade, image):
+    """Add an off-viewport material whose Stack references the measured Grade."""
+    import bpy
+
+    mesh = bpy.data.meshes.new("Shader timing dependent Stack mesh")
+    mesh.from_pydata(
+        ((-2., -1.25, 0.), (2., -1.25, 0.),
+         (2., 1.25, 0.), (-2., 1.25, 0.)), (), ((0, 1, 2, 3),),
+    )
+    mesh.update()
+    obj = bpy.data.objects.new("Shader timing dependent Stack", mesh)
+    obj.location.x = 20.
+    scene.collection.objects.link(obj)
+
+    material = bpy.data.materials.new("Shader timing dependent Stack material")
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.clear()
+    texture = tree.nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    texture.interpolation = "Closest"
+    stack = nodes.create_stack_node(tree)
+    stack.pg_stack_entries.add().grade = grade
+    emission = tree.nodes.new("ShaderNodeEmission")
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(texture.outputs["Color"], stack.inputs["Color"])
+    tree.links.new(texture.outputs["Alpha"], stack.inputs["Alpha"])
+    tree.links.new(stack.outputs["Color"], emission.inputs["Color"])
+    tree.links.new(emission.outputs[0], output.inputs["Surface"])
+    obj.data.materials.append(material)
+    return obj
+
+
 def main():
     import addon_utils
     import bpy
@@ -68,11 +101,13 @@ def main():
     report = {
         "schema": 1, "completed": False, "session": config.get("session", 0),
         "samples": [], "captures": [], "drags": [], "events": [],
+        "plot_pressure_scenarios": [],
         "calibration": [], "observer_on": {}, "observer_off": {},
         "limitations": [
             "Capture completion is an observed upper bound including X11 readback, not physical scanout time.",
             "Acceptance timestamps mark entry to the actual Grade property callback, after native event delivery.",
             "The fixed Linux fixture uses Mesa llvmpipe rather than a hardware GPU.",
+            "Plot pressure is a same-scheduler synthetic task, not an actual Gizmo or vectorscope calculation.",
             "Calibration and independent reference calculations occur outside measured input intervals.",
         ],
     }
@@ -83,6 +118,7 @@ def main():
     finished = False
     draw_handler = None
     original_changed = None
+    original_handle_preparation_completions = None
     nodes = None
     extension = None
     pending_error = None
@@ -97,6 +133,13 @@ def main():
     capture_is_enabled = False
     draw_stamps = []
     cadence_mode = None
+    plot_pressure_key = None
+    plot_pressure_scheduler = None
+    active_plot_pressure = None
+    plot_pressure_interval_ns = round(
+        float(config.get("plot_pressure_interval_ms", 2.)) * 1_000_000,
+    )
+    next_plot_pressure_ns = 0
 
     def save():
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -130,12 +173,18 @@ def main():
         return rows
 
     def finish(error=None):
-        nonlocal finished, draw_handler
+        nonlocal finished, draw_handler, active_plot_pressure
         if finished:
             return None
         finished = True
+        active_plot_pressure = None
+        if (plot_pressure_scheduler is not None and plot_pressure_key is not None
+                and plot_pressure_scheduler.has(plot_pressure_key)):
+            plot_pressure_scheduler.withdraw(plot_pressure_key)
         if original_changed is not None:
             setattr(nodes, changed_callback, original_changed)
+        if original_handle_preparation_completions is not None:
+            nodes._handle_preparation_completions = original_handle_preparation_completions
         if draw_handler is not None:
             bpy.types.SpaceView3D.draw_handler_remove(draw_handler, "WINDOW")
             draw_handler = None
@@ -170,10 +219,14 @@ def main():
                               handle_error=errors.append) is not extension or errors:
             raise RuntimeError("Could not enable the installed extension: " + repr(errors))
         nodes = importlib.import_module(extension.__package__ + ".features.grade.host")
+        plot_pressure_scheduler = getattr(nodes, "_scheduler", None)
+        if plot_pressure_scheduler is None:
+            raise RuntimeError("The Grade work scheduler is unavailable for plot-pressure timing")
         window = bpy.context.window
         if window is None:
             raise RuntimeError("Native Shader display timing requires a Blender window")
         window_key = window.as_pointer()
+        plot_pressure_key = ("shader-display-plot-pressure", window_key)
         # Split the large factory viewport, giving the production sidebar enough
         # vertical room for both panels while keeping a rendered view visible.
         viewport = max((area for area in window.screen.areas if area.type == "VIEW_3D"),
@@ -191,6 +244,7 @@ def main():
         editor.ui_type = nodes.SHADER_TREE
         editor.spaces.active.show_region_ui = True
         viewport_key, editor_key = viewport.as_pointer(), editor.as_pointer()
+        scheduler_editor_key = (window_key, editor_key)
 
         scene = bpy.context.scene
         scene.render.engine = "BLENDER_EEVEE"
@@ -282,7 +336,15 @@ def main():
             "drag_motion": "alternating endpoint scrub through a held native numeric slider",
             "reference": "independent analytic Linear/Tone; neutral in-cube outputs verified",
             "observer_off": "external capture disabled; draw cadence counter retained; acceptance snapshots disabled",
+            "plot_pressure": {
+                "kind": "same-scheduler synthetic foreground plot task",
+                "request_interval_ms": plot_pressure_interval_ns / 1e6,
+                "resource": "gpu",
+                "coalescing": "replace one pending task under a stable key",
+                "scope": "scheduler admission pressure only; no vectorscope calculation",
+            },
         }
+        plot_pressure_scheduler.focus(scheduler_editor_key)
         # Strongly nonidentity anchors make Fit changes distinguishable. Setting
         # up the fixture uses RNA, while every measured edit uses native events.
         for name, value in zip(nodes.TONE_LEVEL_FIELDS, (10., 20., 300., 1200.)):
@@ -301,6 +363,99 @@ def main():
 
         def current():
             return nodes.node_policy.output_allowed(state())
+
+        def service_plot_pressure(run):
+            run["services"] += 1
+            run["last_service_ns"] = time.perf_counter_ns()
+            return None
+
+        def begin_plot_pressure(control, fixture):
+            nonlocal active_plot_pressure, next_plot_pressure_ns
+            if plot_pressure_scheduler.has(plot_pressure_key):
+                plot_pressure_scheduler.withdraw(plot_pressure_key)
+            run = {
+                "fixture": fixture,
+                "control": control,
+                "started_ns": time.perf_counter_ns(),
+                "requests": 0,
+                "coalesced": 0,
+                "services": 0,
+                "last_service_ns": None,
+                "sample_ids": [],
+            }
+            active_plot_pressure = run
+            next_plot_pressure_ns = run["started_ns"]
+            return run
+
+        def end_plot_pressure(run, release_ns, final_capture):
+            nonlocal active_plot_pressure
+            pending = plot_pressure_scheduler.has(plot_pressure_key)
+            if pending:
+                plot_pressure_scheduler.withdraw(plot_pressure_key)
+            if active_plot_pressure is run:
+                active_plot_pressure = None
+            run["ended_ns"] = time.perf_counter_ns()
+            run["release_ns"] = release_ns
+            run["pending_at_stop"] = int(pending)
+            run["final_capture_end_ns"] = final_capture["end_ns"]
+            run["duration_seconds"] = (run["ended_ns"] - run["started_ns"]) / 1e9
+            samples = [report["samples"][index] for index in run["sample_ids"]]
+            run["grade_publications"] = sum(
+                sample.get("grade_publication_ns") is not None for sample in samples
+            )
+            run["pixel_updates"] = sum(sample["outcome"] == "displayed" for sample in samples)
+            run["superseded_edits"] = sum(sample["outcome"] == "superseded" for sample in samples)
+            report["plot_pressure_scenarios"].append(run)
+            return run
+
+        def request_plot_pressure():
+            nonlocal next_plot_pressure_ns
+            if finished:
+                return None
+            run = active_plot_pressure
+            if run is None:
+                return 0.02
+            now = time.perf_counter_ns()
+            if now < next_plot_pressure_ns:
+                return max(0.001, (next_plot_pressure_ns - now) / 1e9)
+            run["requests"] += 1
+            if plot_pressure_scheduler.has(plot_pressure_key):
+                run["coalesced"] += 1
+            plot_pressure_scheduler.submit(
+                plot_pressure_key,
+                "plot",
+                lambda run=run: service_plot_pressure(run),
+                editor=scheduler_editor_key,
+                resources=("gpu",),
+            )
+            next_plot_pressure_ns = now + plot_pressure_interval_ns
+            return plot_pressure_interval_ns / 1e9
+
+        def observe_grade_publication():
+            applied = state().applied_signature
+            if applied is None:
+                return
+            candidates = [sample for sample in report["samples"]
+                          if sample["outcome"] == "pending"
+                          and sample["signature"] == applied
+                          and sample.get("grade_publication_ns") is None]
+            if not candidates:
+                return
+            sample = max(candidates, key=lambda item: item["accepted_ns"])
+            published_ns = time.perf_counter_ns()
+            sample["grade_publication_ns"] = published_ns
+            sample["accepted_to_grade_publication_seconds"] = (
+                published_ns - sample["accepted_ns"]
+            ) / 1e9
+
+        original_handle_preparation_completions = nodes._handle_preparation_completions
+
+        def tracked_preparation_completions(*args, **kwargs):
+            result = original_handle_preparation_completions(*args, **kwargs)
+            observe_grade_publication()
+            return result
+
+        nodes._handle_preparation_completions = tracked_preparation_completions
 
         def signature():
             return nodes._settings_signature_for(grade_node)
@@ -361,11 +516,15 @@ def main():
                             pending_error = RuntimeError("An isolated input accepted another value before its pixel witness")
                         report["samples"].append({
                             "sample_id": len(report["samples"]), "control": active["control"],
-                            "scenario": active["scenario"], "signature": sig,
+                            "scenario": active["scenario"],
+                            "fixture": active.get("fixture", "grade_only"),
+                            "signature": sig,
                             "requested_ns": injection["requested_ns"],
                             "injected_ns": injection["injected_ns"],
                             "accepted_ns": accepted_ns, "outcome": "pending",
                         })
+                        if "sample_ids" in active:
+                            active["sample_ids"].append(len(report["samples"]) - 1)
                         injection["accepted_signature"] = sig
                         injection["accepted_ns"] = accepted_ns
             return original_changed(owner)
@@ -378,6 +537,8 @@ def main():
                 draw_stamps.append((cadence_mode, time.perf_counter_ns()))
 
         draw_handler = bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_PIXEL")
+        bpy.app.timers.register(request_plot_pressure, first_interval=0.001,
+                                persistent=True)
 
         def pump_captures():
             nonlocal visible_signature
@@ -405,6 +566,10 @@ def main():
                     if old["outcome"] == "pending" and old["accepted_ns"] < sample["accepted_ns"]:
                         old["outcome"] = "superseded"
                 sample["outcome"] = "displayed"
+                sample["first_matching_pixel_ns"] = capture["end_ns"]
+                sample["accepted_to_first_matching_pixel_seconds"] = (
+                    capture["end_ns"] - sample["accepted_ns"]
+                ) / 1e9
                 sample["capture"] = {**capture, "sample_id": sample["sample_id"],
                                      "signature": sig, "matches": True}
 
@@ -616,6 +781,97 @@ def main():
                 )
                 return
 
+            pressure_fixtures = (("grade_only", None),)
+            if not playback:
+                pressure_fixtures += (("grade_with_dependent_stack",
+                                       _add_dependent_stack(nodes, scene, grade, image)),)
+            report["profile"]["plot_pressure_fixtures"] = [name for name, _stack in pressure_fixtures]
+
+            for fixture, stack in pressure_fixtures:
+                report["profile"]["plot_pressure_active_stack"] = stack is not None
+                for control in controls:
+                    point = widgets[control]
+                    *offsets, final_offset = recipes[control]
+                    yield from baseline()
+                    yield from wait_palette(signature())
+                    yield from press(point)
+                    active = begin_plot_pressure(control, fixture)
+                    active["scenario"] = "plot_pressure"
+                    cadence_mode = "plot_pressure"
+                    start = time.perf_counter_ns()
+                    deadline = start + round(config.get("plot_pressure_duration", 2.) * 1e9)
+                    interval = max(0, round(config.get("interval_ms", 50.) * 1e6))
+                    next_event = start
+                    count = 0
+                    last_motion = None
+                    while time.perf_counter_ns() < deadline:
+                        now = time.perf_counter_ns()
+                        if now < next_event:
+                            yield min(.01, (next_event - now) / 1e9)
+                            continue
+                        offset = offsets[count % len(offsets)]
+                        previous_acceptances = native_acceptances
+                        send("MOUSEMOVE", "NOTHING", (point[0] + offset, point[1]),
+                             measured=True, requested_ns=next_event)
+                        count += 1
+                        last_motion = offset
+                        yield from wait_for(
+                            lambda: native_acceptances > previous_acceptances,
+                            "Plot-pressure drag motion was not accepted",
+                        )
+                        next_event = report["events"][-1]["injected_ns"] + interval
+                        now = time.perf_counter_ns()
+                        if interval and next_event < now:
+                            next_event += ((now - next_event) // interval + 1) * interval
+                        yield .001
+                    previous_acceptances = native_acceptances
+                    send("MOUSEMOVE", "NOTHING", (point[0] + final_offset, point[1]),
+                         measured=True)
+                    count += 1
+                    last_motion = final_offset
+                    yield from wait_for(
+                        lambda: native_acceptances > previous_acceptances,
+                        "Final plot-pressure drag value was not accepted",
+                    )
+                    release_ns = time.perf_counter_ns()
+                    send("LEFTMOUSE", "RELEASE", (point[0] + last_motion, point[1]))
+                    yield from wait_for(lambda: not state().gesture_active,
+                                        "Plot-pressure drag did not finish")
+                    final_sample = report["samples"][-1]
+                    yield from wait_for(
+                        lambda: final_sample.get("grade_publication_ns") is not None,
+                        "Final Grade publication did not become current during plot pressure",
+                    )
+                    yield from wait_for(
+                        lambda: final_sample["outcome"] == "displayed",
+                        "Final Grade image did not reach matching Shading viewport pixels",
+                    )
+                    capture = yield from wait_palette(
+                        final_sample["signature"], after_ns=release_ns,
+                    )
+                    run = end_plot_pressure(active, release_ns, capture)
+                    run["accepted_to_final_grade_publication_seconds"] = (
+                        final_sample["grade_publication_ns"] - final_sample["accepted_ns"]
+                    ) / 1e9
+                    run["accepted_to_final_pixel_seconds"] = (
+                        final_sample["accepted_to_first_matching_pixel_seconds"]
+                    )
+                    run["native_motion_events"] = count
+                    run["final_sample_id"] = final_sample["sample_id"]
+                    run["final_signature"] = final_sample["signature"]
+                    run["final_capture"] = {**capture,
+                                             "sample_id": final_sample["sample_id"],
+                                             "signature": final_sample["signature"],
+                                             "matches": True}
+                    run["cadence"] = cadence_summary(cadence_mode, start, release_ns, count)
+                    cadence_mode = None
+                    for sample in report["samples"]:
+                        if (sample.get("fixture") == fixture
+                                and sample["scenario"] == "plot_pressure"
+                                and sample["outcome"] == "pending"):
+                            sample["outcome"] = "superseded"
+                    save()
+
             for control in controls:
                 point = widgets[control]
                 *offsets, _final_offset = recipes[control]
@@ -726,6 +982,7 @@ def main():
                 error = state().error
                 if error is not None:
                     raise RuntimeError(error)
+                observe_grade_publication()
                 pump_captures()
                 return max(0., next(iterator))
             except StopIteration:
