@@ -2518,7 +2518,11 @@ def _preparation_turn_ready(source, lane):
 
 def _ensure_consistency_task(source, lane):
     key = _consistency_task_key(source)
-    if not _scheduler.has(key):
+    prerequisites = (
+        _consistency_keys(_stack_grade_users(source)) if lane == "lut" else ()
+    )
+    if (not _scheduler.has(key)
+            or _scheduler.prerequisites(key) != prerequisites):
         _scheduler.submit(
             key, "consistency", lambda: _advance_preparation(source, lane),
             ready=lambda: _preparation_turn_ready(source, lane),
@@ -2528,6 +2532,8 @@ def _ensure_consistency_task(source, lane):
             ),
             on_error=lambda error: _retry_preparation(source, lane, error),
             pause_group="stack-preparation" if lane == "lut" else None,
+            resources=("gpu",) if lane == "lut" else (),
+            prerequisites=prerequisites,
             promotion_satisfied=(
                 lambda: _stack_preview_current(source) if lane == "lut" else False
             ),
@@ -2574,6 +2580,34 @@ def _consistency_keys(nodes):
         _ensure_consistency_task(source, "lut" if record["stack"] else "grade")
         keys[key] = None
     return tuple(keys)
+
+
+def _stack_grade_users(source):
+    """Find direct outputs that must publish before a referencing Stack."""
+    users = {}
+    for record in _publication_records(source, "lut"):
+        node = record["node"]
+        try:
+            entries = tuple(
+                entry for entry in node.pg_stack_entries
+                if entry.enabled and entry.grade is not None
+            )
+        except (AttributeError, ReferenceError, RuntimeError, TypeError):
+            continue
+        for entry in entries:
+            grade = entry.grade
+            try:
+                consumers = _indexed_consumers(grade.as_pointer())
+            except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+                continue
+            for consumer in consumers:
+                try:
+                    if (_is_shared_grade_node(consumer)
+                            and consumer.pg_grade == grade):
+                        users[consumer.as_pointer()] = consumer
+                except (AttributeError, ReferenceError, RuntimeError, TypeError):
+                    continue
+    return tuple(users.values())
 
 
 def _resource_retirement_operations(resource, *, image=False):
@@ -3786,6 +3820,7 @@ def _grade_changed(grade):
         return
     grade_pointer = grade.as_pointer()
     users = []
+    stacks = []
     failures = []
     for node in _indexed_consumers(grade_pointer):
         try:
@@ -3796,13 +3831,7 @@ def _grade_changed(grade):
                 referenced = grade_is_referenced(
                     record["stack_entries"], grade_pointer,
                 )
-                failures.extend(
-                    (node, error) for error in _dispatch(
-                        node, node_policy.Event(
-                            "grade_changed", grade_referenced=referenced,
-                        ),
-                    )
-                )
+                stacks.append((node, referenced))
         except (AttributeError, ReferenceError, RuntimeError):
             continue
     refresh = []
@@ -3812,6 +3841,14 @@ def _grade_changed(grade):
         if not armed:
             refresh.append(node)
     failures.extend(_refresh_nodes(refresh))
+    for node, referenced in stacks:
+        failures.extend(
+            (node, error) for error in _dispatch(
+                node, node_policy.Event(
+                    "grade_changed", grade_referenced=referenced,
+                ),
+            )
+        )
     for failed_nodes, error in failures:
         print("Perceptual Grade kernel repair failed:", error)
 
@@ -6441,6 +6478,7 @@ def register_scope(create_job, *, scheduler=None):
         upstream_ready=_scope_upstream_ready,
         grade_signature=_settings_signature_for, preview_roles=_scope_preview_roles,
         scheduler=scheduler, consistency_keys=_consistency_keys,
+        resource_ready=_scope_plot_resource_ready,
     ), begin=_begin_gizmo_gesture, edit=_edit_gizmo_gesture,
         finish=_end_color_gesture, cancel=_cancel_color_gesture,
         linear_settings=_scope_linear_settings, tone_settings=_scope_tone_settings,
@@ -6492,6 +6530,13 @@ def _scope_upstream_ready(grades):
     if error is not None:
         raise RuntimeError(error)
     return current
+
+
+def _scope_plot_resource_ready():
+    if _preparation_runtime is None:
+        return True
+    _preparation_runtime.request_yield_lane("lut")
+    return _preparation_runtime.poll_yielded_lane("lut")
 
 
 def _scope_preview_roles(node, signature):

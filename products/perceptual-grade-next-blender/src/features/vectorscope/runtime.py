@@ -136,6 +136,18 @@ class _ScopeWatch:
     coverage_invariant: bool
     owner_kind: str
     has_render_layers: bool
+    target_grade_pointer: int | None = None
+    target_kernel_pointer: int | None = None
+    superseded_output_pointers: frozenset = frozenset()
+
+    @property
+    def output_only_pointers(self):
+        current = frozenset(
+            pointer for pointer in (self.target_grade_pointer,
+                                    self.target_kernel_pointer)
+            if pointer is not None
+        )
+        return current | self.superseded_output_pointers
 
 
 class ScopeRuntime:
@@ -145,7 +157,7 @@ class ScopeRuntime:
                  gate=None, upstream_ready=None, grade_signature=None,
                  preview_roles=None, preview_backend=None,
                  appearance_settle_seconds=0.15, clock=time.monotonic,
-                 scheduler=None, consistency_keys=None):
+                 scheduler=None, consistency_keys=None, resource_ready=None):
         self.snapshot_scope = snapshot_scope
         self.create_job = create_job
         self.linear_settings = linear_settings
@@ -162,6 +174,7 @@ class ScopeRuntime:
         # scope policy below still owns generation and publication decisions.
         self.coordinator = scheduler
         self.consistency_keys = consistency_keys
+        self.resource_ready = resource_ready
         self.scope_states = {}
         self.scheduler = policy.SchedulerState()
         self.demands = {}
@@ -349,17 +362,32 @@ class ScopeRuntime:
         task_key = self._task_key(key)
         editor_key = _editor_key(key)
         prerequisites = self._plot_prerequisites.get(key, ())
+        needs_gpu = self._capture_needs_gpu(key)
         self.coordinator.submit(
             task_key,
             "plot",
-            lambda key=key: self._advance_scheduled(key),
+            lambda key=key, needs_gpu=needs_gpu: self._advance_scheduled_with_resource(
+                key, needs_gpu,
+            ),
             on_pause=lambda key=key: self._pause_scheduled(key),
             on_error=lambda error, key=key: self._scheduled_error(key, error),
             pause_group="capture",
             ready=lambda key=key: self._task_ready(key),
             editor=editor_key,
             prerequisites=prerequisites,
+            resources=("gpu",) if needs_gpu else (),
         )
+
+    def _capture_needs_gpu(self, key):
+        ticket = self.demands.get(key)
+        return (ticket is not None
+                and self._cached_samples(ticket.capture_signature) is None)
+
+    def _advance_scheduled_with_resource(self, key, needs_gpu):
+        if (needs_gpu and self.resource_ready is not None
+                and not self.resource_ready()):
+            return 1 / 60
+        return self._advance_scheduled(key)
 
     def _task_ready(self, key):
         if self._paused_capture is not None:
@@ -380,7 +408,7 @@ class ScopeRuntime:
             if not self._shutting_down and self.coordinator.phase != "closed":
                 self.coordinator.submit(
                     self._retirement_task_key(), "lifecycle", self._retire_paused_capture,
-                    pause_group="capture",
+                    pause_group="capture", resources=("gpu",),
                 )
 
     def _retirement_task_key(self):
@@ -645,9 +673,18 @@ class ScopeRuntime:
             )
             self.coordinator.submit(
                 self._preview_task_key(key), "plot",
-                lambda: self._advance_preview(receipt, demand, node, peak_j),
+                lambda: self._advance_preview_with_resource(
+                    receipt, demand, node, peak_j,
+                ),
                 editor=key.editor, prerequisites=prerequisites,
+                resources=("gpu",),
             )
+
+    def _advance_preview_with_resource(self, receipt, demand, node, peak_j):
+        if self.resource_ready is not None and not self.resource_ready():
+            return 1 / 60
+        self._advance_preview(receipt, demand, node, peak_j)
+        return None
 
     def _advance_preview(self, receipt, demand, node, peak_j):
         """Read validated parameter images and evaluate the current GPU preview."""
@@ -672,8 +709,16 @@ class ScopeRuntime:
             self._warm_preview()
         elif (self.preview_backend is None
               and not self.coordinator.has(self._preview_task_key(key))):
-            self.coordinator.submit(self._preview_task_key(key), "plot", self._warm_preview,
-                                    editor=key.editor)
+            self.coordinator.submit(
+                self._preview_task_key(key), "plot", self._warm_preview_with_resource,
+                editor=key.editor, resources=("gpu",),
+            )
+
+    def _warm_preview_with_resource(self):
+        if self.resource_ready is not None and not self.resource_ready():
+            return 1 / 60
+        self._warm_preview()
+        return None
 
     def _evaluate_preview(self, receipt, demand, samples, roles, node, peak_j):
         started = self._clock()
@@ -783,6 +828,11 @@ class ScopeRuntime:
                         mesh_witnesses[pointer] = previous_meshes[pointer]
                     else:
                         mesh_witnesses[pointer] = self._mesh_witness(dependency)
+            input_dependencies = frozenset(watch.get("input_dependency_pointers", ()))
+            superseded_outputs = frozenset() if previous_watch is None else frozenset(
+                pointer for pointer in previous_watch.output_only_pointers
+                if pointer in pointers and pointer not in input_dependencies
+            )
             scope_watch = _ScopeWatch(
                 frozenset(pointer for pointer, kind in (
                     (int(item.as_pointer()), str(getattr(
@@ -796,6 +846,9 @@ class ScopeRuntime:
                 bool(watch.get("input_graph_covered", False)),
                 bool(watch.get("coverage_invariant", False)),
                 route["owner_kind"], bool(route.get("has_render_layers", False)),
+                watch.get("target_grade_pointer"),
+                watch.get("target_kernel_pointer"),
+                superseded_outputs,
             )
             with self._observations:
                 self.watches[key] = scope_watch
@@ -1083,11 +1136,17 @@ class ScopeRuntime:
 
                 matching = {pointer: identifiers[pointer]
                             for pointer in dependencies & identifiers.keys()}
-                invalidated = any(kind == "Image" and pointer in watch.images
-                                  for pointer, (kind, _value) in matching.items())
+                output_pointers = watch.output_only_pointers
+                matching = {pointer: value for pointer, value in matching.items()
+                            if pointer not in output_pointers}
+                changed = False
+                pixels_changed = False
                 current_meshes = dict(watch.mesh_witnesses)
                 for pointer, (kind, value) in matching.items():
                     if kind == "Image":
+                        if pointer in watch.images:
+                            changed = True
+                            pixels_changed = True
                         continue
                     if kind == "Mesh":
                         relevant = (watch.owner_kind in {"material", "world"}
@@ -1097,29 +1156,36 @@ class ScopeRuntime:
                             continue
                         previous = current_meshes.get(pointer)
                         if pointer not in current_meshes:
-                            invalidated = True
+                            changed = True
+                            pixels_changed = True
                             continue
                         current = self._mesh_witness(value)
                         if previous is None or current is None or current != previous:
-                            invalidated = True
+                            changed = True
+                            pixels_changed = True
                             current_meshes[pointer] = current
                         continue
                     if kind in {"Curve", "Curves", "PointCloud", "Volume"}:
                         if (watch.owner_kind in {"material", "world"}
                                 or watch.owner_kind == "compositor"
                                 and watch.has_render_layers):
-                            invalidated = True
+                            changed = True
+                            pixels_changed = True
                         continue
                     if watch.owner_kind in {"material", "world"}:
                         if not self._covered_shader_dependency(pointer, watch):
-                            invalidated = True
+                            changed = True
                     elif (watch.owner_kind == "compositor" and watch.has_render_layers
                           and not (watch.input_graph_covered
                                    and pointer in watch.input_tree_pointers)):
-                        invalidated = True
+                        changed = True
 
-                if invalidated:
-                    self.source_epochs[key] = next(self.epoch)
+                if changed:
+                    # Recheck semantic dependencies against the next frozen route.
+                    # Pixel payload changes that lack a complete route signature
+                    # also advance the capture epoch immediately.
+                    if pixels_changed:
+                        self.source_epochs[key] = next(self.epoch)
                     self._mark_source_changed(key)
                     affected.append(key)
                 if current_meshes != watch.mesh_witnesses:
@@ -1129,6 +1195,9 @@ class ScopeRuntime:
                         watch.input_graph_covered, watch.coverage_invariant,
                         watch.owner_kind,
                         watch.has_render_layers,
+                        watch.target_grade_pointer,
+                        watch.target_kernel_pointer,
+                        watch.superseded_output_pointers,
                     )
         return tuple(dict.fromkeys(_editor_key(key) for key in affected))
 

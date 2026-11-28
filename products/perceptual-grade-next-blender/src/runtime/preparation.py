@@ -298,20 +298,58 @@ class PreparationRuntime:
             with self._host_lock:
                 work = self._host_active
                 if (work is None or work.snapshot.request_signature != signature
-                        or work.yielding or work.job is None):
+                        or work.yielding):
                     return False
-                cancel = getattr(work.job, "cancel", None)
-                if not callable(cancel):
+                cancel = (None if work.job is None
+                          else getattr(work.job, "cancel", None))
+                if work.job is not None and not callable(cancel):
                     return False
                 work.yielding = True
-        try:
-            cancel()
-        except Exception:
-            with self._host_lock:
-                if self._host_active is work:
-                    work.yielding = False
-            raise
+        if cancel is not None:
+            try:
+                cancel()
+            except Exception:
+                with self._host_lock:
+                    if self._host_active is work:
+                        work.yielding = False
+                raise
         return True
+
+    def request_yield_lane(self, lane):
+        """Request cooperative retirement of the active job in one host lane."""
+        with self._host_lock:
+            work = self._host_active
+            if work is None or work.lane != lane:
+                return False
+            if work.yielding:
+                return True
+            cancel = (None if work.job is None
+                      else getattr(work.job, "cancel", None))
+            if work.job is not None and not callable(cancel):
+                return False
+            work.yielding = True
+        if cancel is not None:
+            try:
+                cancel()
+            except Exception:
+                with self._host_lock:
+                    if self._host_active is work:
+                        work.yielding = False
+                raise
+        return True
+
+    def poll_yielded_lane(self, lane):
+        """Retire a yielded host job without starting queued work for its lane."""
+        with self._host_lock:
+            work = self._host_active
+            if work is None or work.lane != lane:
+                return True
+            if not work.yielding:
+                return False
+        self.pump_main_thread((), preempt=False)
+        with self._host_lock:
+            work = self._host_active
+            return work is None or work.lane != lane
 
     def request(self, source, signature, payload, *, lane=None,
                 progressive=None, playback_session: Optional[int] = None):
@@ -641,6 +679,11 @@ class PreparationRuntime:
         try:
             if failure is not None and work.job is None:
                 raise PreparationCoordinatorError(failure)
+            if work.yielding and work.job is None:
+                self._retire_host_job(work)
+                if self._resume_host_work(work):
+                    return True
+                raise CancelledError("Host preparation yielded before job creation")
             if (preempt and failure is None and selected is not None
                     and signatures is not None and not work.yielding
                     and work.snapshot.request_signature not in signatures):

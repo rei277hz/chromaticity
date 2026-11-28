@@ -320,13 +320,28 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
     if watch is not None:
         owner_pointer = getattr(owner, "as_pointer", None)
         owner_tree_pointer = getattr(getattr(owner, "node_tree", None), "as_pointer", None)
+        grade_data = getattr(node, "pg_grade", None)
+        grade_data_pointer = getattr(grade_data, "as_pointer", None)
+        kernel = getattr(node, "node_tree", None)
+        kernel_pointer = getattr(kernel, "as_pointer", None)
+        target_grade_pointer = (None if grade_data_pointer is None
+                                else int(grade_data_pointer()))
+        target_kernel_pointer = (None if kernel_pointer is None
+                                 else int(kernel_pointer()))
+        if target_grade_pointer in walker.dependency_pointers:
+            target_grade_pointer = None
+        if target_kernel_pointer in walker.dependency_pointers:
+            target_kernel_pointer = None
         watch.update(
             input_graph_covered=input_graph_covered,
             coverage_invariant=coverage_invariant,
             input_tree_pointers=tuple(sorted(walker.input_tree_pointers)),
+            input_dependency_pointers=tuple(sorted(walker.dependency_pointers)),
             owner_pointer=None if owner_pointer is None else int(owner_pointer()),
             owner_tree_pointer=(None if owner_tree_pointer is None
                                 else int(owner_tree_pointer())),
+            target_grade_pointer=target_grade_pointer,
+            target_kernel_pointer=target_kernel_pointer,
         )
 
     route = dict(

@@ -132,6 +132,20 @@ class VectorscopeNativeTests(unittest.TestCase):
 
     def test_shader_grade_scope_captures_active_viewport_input(self):
         data, details = self.run_installed_case("vectorscope_shader_runner.py")
+        self.assertTrue(data.get("grade_stack_panel_publication_order"), details)
+        self.assertTrue(data.get("grade_stack_direct_publication_order"), details)
+        self.assertTrue(data.get("grade_stack_active_helper_yielded"), details)
+        self.assertEqual(data.get("grade_stack_drag_queued_input_captures"), 0, details)
+        self.assertEqual(data.get("grade_stack_drag_active_input_captures"), 0, details)
+        self.assertTrue(data.get("grade_stack_latest_result_current"), details)
+        for key in ("grade_stack_drag_queued_seconds", "grade_stack_drag_active_seconds"):
+            self.assertGreaterEqual(data.get(key, 0), 0, details)
+            self.assertLessEqual(data[key], 1.0, details)
+        print(
+            "Grade + Stack Linear drag timing - queued "
+            f"{data['grade_stack_drag_queued_seconds'] * 1000:.0f} ms, active helper "
+            f"{data['grade_stack_drag_active_seconds'] * 1000:.0f} ms"
+        )
         self.assertTrue(data.get("shader_aov_visible"), details)
         self.assertTrue(data.get("linear_edit_refreshed"), details)
         self.assertTrue(data.get("uv_edit_refreshed"), details)

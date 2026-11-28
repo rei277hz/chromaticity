@@ -60,6 +60,25 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(self.events, ["first", "replacement"])
 
+    def test_dependent_stack_waits_for_every_direct_grade_output(self):
+        for key in ("direct A", "direct B"):
+            self.submit(key, "consistency")
+        self.submit("dependent stack", "consistency",
+                    prerequisites=("direct A", "direct B"))
+        self.submit("unrelated stack", "consistency")
+        self.assertEqual(self.scheduler.prerequisites("dependent stack"),
+                         ("direct A", "direct B"))
+
+        self.advance(4)
+
+        self.assertEqual(self.events, [
+            "direct A", "direct B", "dependent stack", "unrelated stack",
+        ])
+        self.assertFalse(self.scheduler.has("dependent stack"))
+
+        self.submit("dependent stack", "consistency", prerequisites=("direct A",))
+        self.assertEqual(self.scheduler.prerequisites("dependent stack"), ("direct A",))
+
     def test_capture_yields_only_to_higher_priority_conflict(self):
         def bake():
             self.events.append("bake")
@@ -79,6 +98,37 @@ class SchedulerTests(unittest.TestCase):
         self.now = 1.0
         self.advance(1)
         self.assertEqual(self.events[-1], "bake")
+
+    def test_plot_preempts_stack_only_while_owning_shared_gpu_resource(self):
+        plot_ready = False
+
+        def stack():
+            self.events.append("stack")
+            return 0.1
+
+        def plot():
+            self.events.append("plot")
+            return None if plot_ready else 0.01
+
+        self.submit("stack", "consistency", action=stack,
+                    pause_group="stack-preparation", resources=("gpu",),
+                    on_pause=lambda: self.events.append("stack yield"))
+        self.advance(1)
+        self.submit("plot", "plot", action=plot, pause_group="capture",
+                    resources=("gpu",))
+
+        self.advance(1)
+        self.assertEqual(self.events, ["stack", "stack yield", "plot"])
+
+        plot_ready = True
+        self.now = 0.01
+        self.advance(1)
+        self.assertEqual(self.events[-1], "plot")
+        self.assertTrue(self.scheduler.has("stack"))
+
+        self.now = 0.1
+        self.advance(1)
+        self.assertEqual(self.events[-1], "stack")
 
     def test_promoted_preparation_keeps_shared_slot_between_polls(self):
         def background():

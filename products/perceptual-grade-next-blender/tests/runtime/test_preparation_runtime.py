@@ -451,6 +451,38 @@ class PreparationRuntimeTests(unittest.TestCase):
         self.assertTrue(runtime.is_running(source))
         runtime.close()
 
+    def test_poll_yielded_lane_retires_without_restarting_queued_stack_work(self):
+        retire = threading.Event()
+
+        class HeldJob:
+            def advance(self):
+                if not retire.is_set():
+                    return None
+                raise CancelledError("yielded Stack job retired")
+
+            def cancel(self):
+                pass
+
+            def close(self):
+                assert retire.is_set()
+
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, lambda *_args: HeldJob())
+        source = object()
+        runtime.request(source, "current", "current", lane="lut")
+        self.wait_host_work(runtime)
+        self.assertTrue(runtime.pump_main_thread())
+
+        self.assertTrue(runtime.request_yield_lane("lut"))
+        self.assertFalse(runtime.poll_yielded_lane("lut"))
+        retire.set()
+        self.assertTrue(runtime.poll_yielded_lane("lut"))
+        self.assertTrue(runtime.pending_for(source))
+        self.assertTrue(runtime.is_running(source))
+        with runtime._host_lock:
+            self.assertIsNone(runtime._host_active)
+            self.assertEqual(len(runtime._host_queue), 1)
+
     def test_polled_stack_advances_while_async_grade_is_pending(self):
         started_grade = threading.Event()
         release = threading.Event()

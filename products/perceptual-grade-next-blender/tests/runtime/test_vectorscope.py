@@ -451,6 +451,53 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(scheduler._tasks[scope_key].serial, original_serial)
         self.assertEqual(tuple(key for key, _token in runtime.queue), (1,))
 
+    def test_uncached_plot_waits_for_gpu_resource_and_cached_plot_runs_independently(self):
+        scheduler = self.scheduler()
+        resource_ready = Mock(side_effect=(False, True))
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: None, lambda: None,
+            create_job=Mock(), scheduler=scheduler, resource_ready=resource_ready,
+        )
+        runtime._advance_scheduled = Mock(return_value=None)
+        runtime._dispatch(1, self.policy.Event(
+            "request", capture_signature="uncached", source_signature="source",
+            analysis_signature="analysis",
+        ))
+        key = runtime._task_key(1)
+
+        self.assertEqual(scheduler._tasks[key].resources, ("gpu",))
+        scheduler.advance()
+        resource_ready.assert_called_once_with()
+        runtime._advance_scheduled.assert_not_called()
+        self.assertIs(scheduler._resource_owners["gpu"], scheduler._tasks[key])
+
+        scheduler.wake(key)
+        scheduler.advance()
+        runtime._advance_scheduled.assert_called_once_with(1)
+        self.assertNotIn("gpu", scheduler._resource_owners)
+
+        cached_scheduler = self.scheduler()
+        cached_ready = Mock(return_value=False)
+        cached_runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: None, lambda: None,
+            create_job=Mock(), scheduler=cached_scheduler,
+            resource_ready=cached_ready,
+        )
+        cached_runtime._advance_scheduled = Mock(return_value=None)
+        cached_runtime._remember_samples(
+            "cached", np.ones((1, 1, 4), dtype=np.float32),
+        )
+        cached_runtime._dispatch(2, self.policy.Event(
+            "request", capture_signature="cached", source_signature="source",
+            analysis_signature="analysis",
+        ))
+        cached_key = cached_runtime._task_key(2)
+
+        self.assertEqual(cached_scheduler._tasks[cached_key].resources, ())
+        cached_scheduler.advance()
+        cached_ready.assert_not_called()
+        cached_runtime._advance_scheduled.assert_called_once_with(2)
+
     def test_runtime_release_rejects_late_success_and_advances_queue(self):
         first, second = Mock(), Mock()
         pixels = np.ones((1, 1, 4), dtype=np.float32)
@@ -913,6 +960,47 @@ class VectorscopeTests(unittest.TestCase):
                               True, False, "material", False)
         runtime = self.make_runtime(unproven, (pointer,))
         self.assertEqual(runtime.invalidate(None, (tree,)), (1,))
+        self.assertEqual(runtime.source_epochs[1], 1)
+        self.assertEqual(runtime.revisions[1], 1)
+
+    def test_external_shader_tree_update_requests_route_recheck_without_forcing_recapture(self):
+        pointer = 29
+        watch = self.runtime._ScopeWatch(
+            frozenset(), {}, frozenset({23}), 31, 23,
+            True, True, "material", False,
+        )
+        runtime = self.make_runtime(watch, (pointer,))
+        tree = self.changed_id(pointer, "NodeTree")
+
+        self.assertEqual(runtime.invalidate(None, (tree,)), (1,))
+        self.assertEqual(runtime.source_epochs[1], 1)
+        self.assertEqual(runtime.revisions[1], 1)
+
+    def test_target_grade_and_kernel_updates_do_not_invalidate_input_capture(self):
+        watch_type = self.runtime._ScopeWatch
+        image_pointer = 43
+        target_grade_pointer = 47
+        target_kernel_pointer = 53
+        watch = watch_type(
+            frozenset({image_pointer}), {}, frozenset({41}), 31, 41,
+            True, True, "material", False,
+            target_grade_pointer, target_kernel_pointer,
+            frozenset({59}),
+        )
+        runtime = self.make_runtime(
+            watch, (image_pointer, target_grade_pointer, target_kernel_pointer, 59),
+        )
+        grade_data = self.changed_id(target_grade_pointer, "NodeTree")
+        kernel = self.changed_id(target_kernel_pointer, "NodeTree")
+        superseded_kernel = self.changed_id(59, "NodeTree")
+
+        self.assertEqual(runtime.invalidate(
+            None, (grade_data, kernel, superseded_kernel),
+        ), ())
+        self.assertEqual(runtime.source_epochs[1], 1)
+
+        image = self.changed_id(image_pointer, "Image")
+        self.assertEqual(runtime.invalidate(None, (image,)), (1,))
         self.assertEqual(runtime.source_epochs[1], 2)
 
     def test_mesh_witness_compares_only_on_geometry_updates_and_advances_baseline(self):

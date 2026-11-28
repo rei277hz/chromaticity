@@ -28,6 +28,7 @@ class _Task:
     editor: object
     prerequisites: tuple
     pause_group: object
+    resources: tuple
     serial: int
     due: float
     attempts: int = 0
@@ -47,6 +48,7 @@ class WorkScheduler:
         self._foreground = None
         self._group_owners = {}
         self._group_last = {}
+        self._resource_owners = {}
         self._running = None
         self._selecting = False
 
@@ -69,7 +71,7 @@ class WorkScheduler:
 
     def submit(self, key, kind, advance, *, ready=None, on_pause=None,
                on_error=None, editor=None, prerequisites=(), pause_group=None,
-               promotion_satisfied=None):
+               resources=(), promotion_satisfied=None):
         if not is_task_kind(kind):
             raise ValueError("Unknown scheduler task kind")
         if self.phase == "closed":
@@ -78,7 +80,8 @@ class WorkScheduler:
             raise TypeError("Scheduler task must be callable")
         self._serial += 1
         task = _Task(key, kind, advance, ready, on_pause, on_error, editor,
-                     tuple(prerequisites), pause_group, self._serial, self._clock(),
+                     tuple(prerequisites), pause_group, tuple(dict.fromkeys(resources)),
+                     self._serial, self._clock(),
                      promotion_satisfied=promotion_satisfied)
         previous = self._tasks.get(key)
         self._tasks[key] = task
@@ -133,6 +136,11 @@ class WorkScheduler:
     def pending(self):
         return tuple(self._tasks)
 
+    def prerequisites(self, key):
+        """Return the current dependency keys for a submitted task."""
+        task = self._tasks.get(key)
+        return () if task is None else task.prerequisites
+
     def is_promoted(self, key):
         """Whether a plot currently promotes this prerequisite key."""
         promoted = self._plot_prerequisites(tuple(self._tasks.values()))
@@ -145,8 +153,18 @@ class WorkScheduler:
             return True
         return False
 
+    def _release_resources(self, task):
+        released = False
+        for resource in task.resources:
+            if self._resource_owners.get(resource) is task:
+                del self._resource_owners[resource]
+                released = True
+        return released
+
     def _pause(self, task):
-        if self._release_group(task) and task.on_pause is not None:
+        released = self._release_group(task)
+        released = self._release_resources(task) or released
+        if released and task.on_pause is not None:
             try:
                 task.on_pause()
             except Exception as error:
@@ -238,6 +256,12 @@ class WorkScheduler:
                 if not self._can_pause(task, owner, priority,
                                        self._priority(owner, promoted)):
                     continue
+            if any(
+                    owner is not task and not self._can_pause(
+                        task, owner, priority, self._priority(owner, promoted),
+                    )
+                    for owner in self._resource_conflicts(task)):
+                continue
             if best is None or self._prefer_group_turn(task, selected, priority, best):
                 selected, best = task, priority
         return selected, best, promoted
@@ -258,6 +282,14 @@ class WorkScheduler:
             and candidate_priority.foreground == owner_priority.foreground
             and self._group_last.get(group) == owner.key
         )
+
+    def _resource_conflicts(self, task):
+        owners = {}
+        for resource in task.resources:
+            owner = self._resource_owners.get(resource)
+            if owner is not None and owner is not task:
+                owners[id(owner)] = owner
+        return tuple(owners.values())
 
     def _prefer_group_turn(self, candidate, incumbent, candidate_priority,
                            incumbent_priority):
@@ -286,6 +318,7 @@ class WorkScheduler:
             return
         if delay is None:
             self._release_group(task)
+            self._release_resources(task)
             del self._tasks[task.key]
         else:
             task.retry_at = None
@@ -342,6 +375,8 @@ class WorkScheduler:
             self._running = task
             if task.pause_group is not None:
                 self._group_owners[task.pause_group] = task
+            for resource in task.resources:
+                self._resource_owners[resource] = task
             try:
                 self._settle_phase(task, task.advance())
             except Exception as error:
@@ -358,9 +393,14 @@ class WorkScheduler:
             task, priority, promoted = self._choice(now)
             if task is None:
                 return None
-            owners = (tuple(self._group_owners.values())
-                      if task.kind in _CORRECTNESS_KINDS else
-                      (self._group_owners.get(task.pause_group),))
+            owners = (
+                (*self._group_owners.values(), *self._resource_owners.values())
+                if task.kind in _CORRECTNESS_KINDS
+                else (self._group_owners.get(task.pause_group),)
+            )
+            owners = tuple({id(owner): owner for owner in (
+                *owners, *self._resource_conflicts(task),
+            ) if owner is not None}.values())
             paused_owner = False
             for owner in owners:
                 if (owner is not None and owner is not task
@@ -384,3 +424,4 @@ class WorkScheduler:
         self._tasks.clear()
         self._group_owners.clear()
         self._group_last.clear()
+        self._resource_owners.clear()
