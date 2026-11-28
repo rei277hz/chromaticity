@@ -626,6 +626,7 @@ python_test(
     name = "color_stages",
     srcs = ["native/test_color_stages.py"],
     base_module = "tests.perceptual_grade_blender",
+    env = {"PG_COLOR_STAGE_GROUP": "all"},
     labels = ["native"],
     deps = [
         "//libraries/perceptual-grade-reference:model_code",
@@ -653,6 +654,7 @@ python_test(
     name = "persistent_color_stages",
     srcs = ["native/test_persistent_color_stages.py"],
     base_module = "tests.perceptual_grade_blender",
+    env = {"PG_COLOR_STAGE_GROUP": "all"},
     labels = ["native"],
     deps = [
         ":color_stage_test_sources",
@@ -664,6 +666,11 @@ python_test(
     name = "persistent",
     srcs = ["native/test_persistent.py"],
     base_module = "tests.perceptual_grade_blender",
+    env = {
+        "PG_PERSISTENT_GROUP": "all",
+        "PG_PERSISTENT_SPACE": "all",
+        "PG_PERSISTENT_CONTEXT": "all",
+    },
     labels = ["native"],
     deps = [
         "//libraries/perceptual-grade-reference:model_code",
@@ -674,6 +681,89 @@ python_test(
         "//third_party:numpy",
     ],
 )
+
+# CI shards keep the aggregate targets above available for local runs while
+# allowing the expensive native matrices to execute concurrently.
+_COLOR_STAGE_DEPS = [
+    "//libraries/perceptual-grade-reference:model_code",
+    "//products/perceptual-grade-next-blender:kernel_runtime",
+    "//products/perceptual-grade-next-blender/tools/reports:evaluation_sources",
+    "//third_party:bpy",
+    "//third_party:numpy",
+]
+
+[
+    python_test(
+        name = "color_stages_" + group,
+        srcs = ["native/test_color_stages.py"],
+        base_module = "tests.perceptual_grade_blender",
+        env = {"PG_COLOR_STAGE_GROUP": group},
+        labels = ["native", "ci_shard"],
+        deps = _COLOR_STAGE_DEPS,
+    )
+    for group in ("precision", "color", "state")
+]
+
+[
+    python_test(
+        name = "persistent_color_stages_" + group,
+        srcs = ["native/test_persistent_color_stages.py"],
+        base_module = "tests.perceptual_grade_blender",
+        env = {"PG_COLOR_STAGE_GROUP": group},
+        labels = ["native", "ci_shard"],
+        deps = [
+            ":color_stage_test_sources",
+            "//products/perceptual-grade-next-blender:template_build",
+        ],
+    )
+    for group in ("precision", "color", "state")
+]
+
+python_test(
+    name = "persistent_invariants",
+    srcs = ["native/test_persistent.py"],
+    base_module = "tests.perceptual_grade_blender",
+    env = {"PG_PERSISTENT_GROUP": "invariants"},
+    labels = ["native", "ci_shard"],
+    deps = [
+        "//libraries/perceptual-grade-reference:model_code",
+        "//products/perceptual-grade-next-blender:kernel_runtime",
+        "//products/perceptual-grade-next-blender:template_build",
+        "//products/perceptual-grade-next-blender/tools/reports:evaluation_sources",
+        "//third_party:bpy",
+        "//third_party:numpy",
+    ],
+)
+
+[
+    python_test(
+        name = "persistent_updates_" + name + "_" + context,
+        srcs = ["native/test_persistent.py"],
+        base_module = "tests.perceptual_grade_blender",
+        env = {
+            "PG_PERSISTENT_GROUP": "matrix",
+            "PG_PERSISTENT_SPACE": space,
+            "PG_PERSISTENT_CONTEXT": context,
+        },
+        labels = ["native", "ci_shard"],
+        deps = [
+            "//libraries/perceptual-grade-reference:model_code",
+            "//products/perceptual-grade-next-blender:kernel_runtime",
+            "//products/perceptual-grade-next-blender:template_build",
+            "//products/perceptual-grade-next-blender/tools/reports:evaluation_sources",
+            "//third_party:bpy",
+            "//third_party:numpy",
+        ],
+    )
+    for name, space, context in (
+        ("rec709", "Linear Rec.709", "shader"),
+        ("rec709", "Linear Rec.709", "compositor"),
+        ("rec2020", "Linear Rec.2020", "shader"),
+        ("rec2020", "Linear Rec.2020", "compositor"),
+        ("acescg", "ACEScg", "shader"),
+        ("acescg", "ACEScg", "compositor"),
+    )
+]
 
 python_test(
     name = "guards",

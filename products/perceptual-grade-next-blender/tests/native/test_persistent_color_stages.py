@@ -29,5 +29,9 @@ class PersistentColorStageTests(stages.ColorStageTests):
             stages.color_local.Graph, stages.prepare = cls.original_graph, cls.original_prepare
 
 
+def load_tests(loader, tests, pattern):
+    return stages.filter_test_suite(tests)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,6 @@
 """Native persistence, revision and update invariants."""
 from dataclasses import replace
+import os
 from pathlib import Path
 from unittest import mock
 import unittest
@@ -14,9 +15,44 @@ from tools.perceptual_grade.reports.native import NativeFixture
 from tools.perceptual_grade.reports.evaluate import assess
 
 
+_PERSISTENT_GROUPS = {
+    'invariants': {
+        'test_linear_edit_preserves_native_identity_and_fields',
+        'test_neutral_stages_bypass_helper_samplers_in_native_links',
+        'test_partial_write_rolls_back_and_stale_update_has_no_effect',
+        'test_partial_image_upload_restores_pixels_and_render',
+        'test_failed_restoration_retains_repair_debt',
+        'test_packed_tree_reopens_without_registration',
+    },
+    'matrix': {'test_updates_keep_authored_stages_all_spaces_and_contexts'},
+}
+
+
 class PersistentTests(unittest.TestCase):
     @classmethod
+    def persistent_matrix(cls):
+        """Return the requested native matrix slice, or the aggregate matrix."""
+        space = os.environ.get('PG_PERSISTENT_SPACE', 'all')
+        context = os.environ.get('PG_PERSISTENT_CONTEXT', 'all')
+        valid_spaces = ('all', *cases.SPACES)
+        valid_contexts = ('all', 'shader', 'compositor')
+        if space not in valid_spaces:
+            raise ValueError(
+                f'PG_PERSISTENT_SPACE must be one of {valid_spaces!r}, got {space!r}'
+            )
+        if context not in valid_contexts:
+            raise ValueError(
+                f'PG_PERSISTENT_CONTEXT must be one of {valid_contexts!r}, got {context!r}'
+            )
+        spaces = cases.SPACES if space == 'all' else (space,)
+        contexts = ('shader', 'compositor') if context == 'all' else (context,)
+        return spaces, contexts
+
+    @classmethod
     def setUpClass(cls):
+        # Validate matrix overrides before allocating Blender/reference state so
+        # a misspelled partition fails as a test configuration error.
+        cls.persistent_matrix()
         context=prepare()
         cls.boundary=prepare_boundary(context.fl,context.aw,context.gamma)
         cls.reset=prepare(full_fields=True,boundary=cls.boundary)
@@ -130,10 +166,11 @@ class PersistentTests(unittest.TestCase):
         # both precision policies, and the largest native stress cases.
         prepared={name:prepare(linear,tone,color=color,boundary=self.boundary,full_fields=True)
                   for name,linear,tone,color in selected}
-        for space in cases.SPACES:
+        spaces, contexts = self.persistent_matrix()
+        for space in spaces:
             values=full_cases.rgba(space,256)
             initial=replace(self.reset,linear=prepare_linear(LinearSettings(),space),space=space)
-            for context in ('shader','compositor'):
+            for context in contexts:
                 fixture=NativeFixture(initial,values,context,builder=build_persistent)
                 built=fixture.built;identity=self.identities(built)
                 try:
@@ -264,6 +301,46 @@ class PersistentTests(unittest.TestCase):
             for field in ('rgb','alpha','valid','margin','saturated'):
                 np.testing.assert_array_equal(after[field],before[field])
         finally:fixture.close()
+
+
+def load_tests(loader, tests, pattern):
+    available = set()
+
+    def collect_methods(suite):
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                collect_methods(test)
+            else:
+                method = getattr(test, '_testMethodName', None)
+                if method is not None:
+                    available.add(method)
+
+    collect_methods(tests)
+    grouped = set().union(*_PERSISTENT_GROUPS.values())
+    if available != grouped or sum(map(len, _PERSISTENT_GROUPS.values())) != len(grouped):
+        raise AssertionError(
+            f'Persistent shard groups do not cover exactly the discovered tests: '
+            f'discovered={sorted(available)!r}, grouped={sorted(grouped)!r}'
+        )
+
+    group = os.environ.get('PG_PERSISTENT_GROUP')
+    if group is None or group == 'all':
+        return tests
+    try:
+        selected = _PERSISTENT_GROUPS[group]
+    except KeyError as error:
+        raise ValueError('PG_PERSISTENT_GROUP must be one of all, invariants, matrix') from error
+
+    def filter_suite(suite):
+        result = unittest.TestSuite()
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                result.addTest(filter_suite(test))
+            elif getattr(test, '_testMethodName', None) in selected:
+                result.addTest(test)
+        return result
+
+    return filter_suite(tests)
 
 
 if __name__=='__main__':unittest.main()
