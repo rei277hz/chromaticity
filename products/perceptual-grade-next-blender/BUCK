@@ -488,7 +488,10 @@ invariant_proof(
 
 invariant_proof(
     name = "proof_scheduler",
-    required_mutations = ["ignore_class_order", "recovery_admits_bake"],
+    required_mutations = [
+        "ignore_class_order",
+        "recovery_admits_bake",
+    ],
     required_properties = [
         "render_precedes_plot",
         "newest_plot_generation_precedes_older_plot",

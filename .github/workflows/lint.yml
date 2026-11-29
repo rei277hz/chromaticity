@@ -27,6 +27,12 @@ jobs:
           formatters: "true"
       - run: python3 tools/ci/format.py
       - run: python3 tools/ci/format.py --starlark-lint
+      - name: Reject Debian snapshot package sources
+        run: |
+          if rg --hidden --glob '!.git/**' --glob '!buck-out/**' -n 'snapshot[.]debian[.]org' .; then
+            echo "Debian Snapshot URLs are not allowed in source files."
+            exit 1
+          fi
 
   graph:
     name: Next Blender target selection

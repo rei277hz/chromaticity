@@ -58,10 +58,10 @@ TEX_PACKAGES = {
         "sha256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f",
     },
     "libbrotli1": {
-        "version": "1.1.0-2+b7",
-        "filename": "libbrotli1_1.1.0-2+b7_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+b7_amd64.deb",
-        "sha256": "0fb79f88db210afbd69282ab9649e525f393ec6950ca34da1a6b359250b8d7db",
+        "version": "1.1.0-2+deb13u1",
+        "filename": "libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+        "sha256": "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9",
     },
     "libbz2_1_0": {
         "version": "1.0.8-6",
@@ -286,10 +286,10 @@ TEX_PACKAGES = {
         "sha256": "2e0c13c0ddbde12968c2c713c2e0474a5b78e90d5216031256a725e8c76aa31c",
     },
     "liblzma5": {
-        "version": "5.8.1-1+deb13u1",
-        "filename": "liblzma5_5.8.1-1+deb13u1_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u1_amd64.deb",
-        "sha256": "1cfcc6e0dc36f438a79b6e2189facdb9d150b08f57d190a60e01c98075c7f896",
+        "version": "5.8.1-1+deb13u2",
+        "filename": "liblzma5_5.8.1-1+deb13u2_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb",
+        "sha256": "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec",
     },
     "libmount1": {
         "version": "2.41.5-0+deb13u1",

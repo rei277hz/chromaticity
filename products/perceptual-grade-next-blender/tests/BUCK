@@ -698,7 +698,10 @@ _COLOR_STAGE_DEPS = [
         srcs = ["native/test_color_stages.py"],
         base_module = "tests.perceptual_grade_blender",
         env = {"PG_COLOR_STAGE_GROUP": group},
-        labels = ["native", "ci_shard"],
+        labels = [
+            "native",
+            "ci_shard",
+        ],
         deps = _COLOR_STAGE_DEPS,
     )
     for group in ("precision", "color", "state")
@@ -710,7 +713,10 @@ _COLOR_STAGE_DEPS = [
         srcs = ["native/test_persistent_color_stages.py"],
         base_module = "tests.perceptual_grade_blender",
         env = {"PG_COLOR_STAGE_GROUP": group},
-        labels = ["native", "ci_shard"],
+        labels = [
+            "native",
+            "ci_shard",
+        ],
         deps = [
             ":color_stage_test_sources",
             "//products/perceptual-grade-next-blender:template_build",
@@ -724,7 +730,10 @@ python_test(
     srcs = ["native/test_persistent.py"],
     base_module = "tests.perceptual_grade_blender",
     env = {"PG_PERSISTENT_GROUP": "invariants"},
-    labels = ["native", "ci_shard"],
+    labels = [
+        "native",
+        "ci_shard",
+    ],
     deps = [
         "//libraries/perceptual-grade-reference:model_code",
         "//products/perceptual-grade-next-blender:kernel_runtime",
@@ -745,7 +754,10 @@ python_test(
             "PG_PERSISTENT_SPACE": space,
             "PG_PERSISTENT_CONTEXT": context,
         },
-        labels = ["native", "ci_shard"],
+        labels = [
+            "native",
+            "ci_shard",
+        ],
         deps = [
             "//libraries/perceptual-grade-reference:model_code",
             "//products/perceptual-grade-next-blender:kernel_runtime",
