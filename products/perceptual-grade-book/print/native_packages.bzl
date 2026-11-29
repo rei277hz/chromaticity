@@ -16,9 +16,9 @@ NATIVE_PACKAGES = {
         "sha256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f",
     },
     "libbrotli1": {
-        "filename": "libbrotli1_1.1.0-2+b7_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+b7_amd64.deb",
-        "sha256": "0fb79f88db210afbd69282ab9649e525f393ec6950ca34da1a6b359250b8d7db",
+        "filename": "libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+        "sha256": "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9",
     },
     "libbz2": {
         "filename": "libbz2-1.0_1.0.8-6_amd64.deb",
@@ -46,9 +46,9 @@ NATIVE_PACKAGES = {
         "sha256": "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68",
     },
     "libfreetype6": {
-        "filename": "libfreetype6_2.13.3+dfsg-1+deb13u1_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u1_amd64.deb",
-        "sha256": "e4947f3291528f03d574f2b01d5c5fc45c58c47480f32888a5cdf0f231ab584e",
+        "filename": "libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb",
+        "sha256": "b57a449c874f2cc126a48149daa27b8d1a8935fbf1609ccfe28ca1610d00ee29",
     },
     "libfribidi0": {
         "filename": "libfribidi0_1.0.16-1_amd64.deb",
@@ -91,9 +91,9 @@ NATIVE_PACKAGES = {
         "sha256": "b506cf66f78ddf542ddb4bb4a68b3d748d41caa6e190e4480430a6630c1e5105",
     },
     "libpcre2": {
-        "filename": "libpcre2-8-0_10.46-1~deb13u2_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u2_amd64.deb",
-        "sha256": "1252b96a5bc44bb5db982bef8eb18e54f5047cede2aff641bce4f8e1edb91c3e",
+        "filename": "libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+        "sha256": "e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040",
     },
     "libpixman1": {
         "filename": "libpixman-1-0_0.44.0-3_amd64.deb",
@@ -131,8 +131,8 @@ NATIVE_PACKAGES = {
         "sha256": "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9",
     },
     "zlib1g": {
-        "filename": "zlib1g_1.3.dfsg+really1.3.1-1+b1_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+b1_amd64.deb",
-        "sha256": "015be740d6236ad114582dea500c1d907f29e16d6db00566ca32fb68d71ac90d",
+        "filename": "zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+        "sha256": "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb",
     },
 }

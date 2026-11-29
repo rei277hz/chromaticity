@@ -14,6 +14,7 @@ class WorkPriority:
     serial: int
     foreground: bool = False
     promoted: bool = False
+    preview_turn: bool = False
 
 
 def is_task_kind(kind: str) -> bool:
@@ -21,23 +22,25 @@ def is_task_kind(kind: str) -> bool:
             or kind == "consistency" or kind == "bake")
 
 
-def rank(kind: str, promoted: bool) -> int:
+def rank(kind: str, promoted: bool, preview_turn: bool = False) -> int:
     """Return the effective priority class without a mutable rank table."""
     if kind == "render":
         return 0
     if kind == "lifecycle":
         return 1
-    if kind == "plot" or kind == "consistency" and promoted:
+    if preview_turn:
         return 2
-    if kind == "consistency":
+    if kind == "plot" or kind == "consistency" and promoted:
         return 3
-    return 4
+    if kind == "consistency":
+        return 4
+    return 5
 
 
 def precedes(candidate: WorkPriority, incumbent: WorkPriority) -> bool:
     """Return whether candidate should be selected before incumbent."""
-    candidate_rank = rank(candidate.kind, candidate.promoted)
-    incumbent_rank = rank(incumbent.kind, incumbent.promoted)
+    candidate_rank = rank(candidate.kind, candidate.promoted, candidate.preview_turn)
+    incumbent_rank = rank(incumbent.kind, incumbent.promoted, incumbent.preview_turn)
     if candidate_rank != incumbent_rank:
         return candidate_rank < incumbent_rank
     if candidate.kind == "plot" or candidate.promoted:
@@ -49,7 +52,8 @@ def precedes(candidate: WorkPriority, incumbent: WorkPriority) -> bool:
 
 def may_preempt(candidate: WorkPriority, incumbent: WorkPriority) -> bool:
     """Authorize a cancellation request at the next worker checkpoint."""
-    if rank(candidate.kind, candidate.promoted) < rank(incumbent.kind, incumbent.promoted):
+    if rank(candidate.kind, candidate.promoted, candidate.preview_turn) < rank(
+            incumbent.kind, incumbent.promoted, incumbent.preview_turn):
         return True
     return ((candidate.kind == "plot" or candidate.promoted)
             and precedes(candidate, incumbent))

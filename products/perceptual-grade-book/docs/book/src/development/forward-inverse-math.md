@@ -23,19 +23,19 @@ x \xrightarrow{\text{Linear}} x_1
 \xrightarrow{\text{decode and export}} y.
 $$
 
-The selected settings use either the integrated Tone/Chroma map or the
-separate Tone and J/C controls. They are alternative control contracts. Warp
-and Adaptance follow either configuration. The reference API selects the
-integrated map by default. The detailed [Tone](../theory/tone.md),
-[Color](../theory/color.md), [H--K repair](../theory/hk-guard.md), and
-[Grade Stack](../guide/inverse-stack.md) chapters cover their respective user
-controls and runtime behavior.
+The reference default is Original Unified Chroma, which integrates Tone and
+chroma as 2–3A. Nondefault legacy Tone/J/C settings select a compatibility
+path. Optional Stage 3B ChartWarp follows 2–3A when configured. The detailed
+[Tone](../theory/tone.md), [Color](../theory/color.md),
+[H--K repair](../theory/hk-guard.md), and
+[Grade Stack](../guide/inverse-stack.md) chapters cover the model and product
+boundaries.
 
 | Product path | Forward operations | Inverse contract |
 | --- | --- | --- |
-| Analytic reference `Model` | Linear, appearance encoding, selected Tone/Chroma path, Color/Warp, H--K repair, decode, and reference RGB boundary handling | Full RGB inverse searches and forward-validates candidates. The integrated Tone/Chroma sub-map has a separate uniqueness proof. |
-| Blender Grade Stack | Ordered Grade entries in fixed AP1-D65 coordinates, then one sampled Stack LUT and the scene boundary | Per-entry inverse uses a bounded GPU solve where needed. The LUT records approximation residuals for affected vertices. |
-| Resolve DCTL chain | Linear, XYZ input, integrated Tone J/C, Warp, then XYZ output with H--K repair, Subtractive Density, and optional saturation compression | Tone J/C and Warp expose local Direction controls. |
+| Analytic reference `Model` | Linear, appearance encoding, default Original Unified Chroma 2–3A, optional Stage 3B ChartWarp, and reference RGB boundary handling | Full RGB inverse searches and forward-validates candidates. 2–3A has a uniqueness proof; optional Stage 3B has component monotonicity results and bounded scalar inverse routines. |
+| Blender Grade Stack | Ordered Grade entries in fixed AP1-D65 coordinates, then one sampled Stack LUT and the scene boundary | The Stack inverse uses a bounded 12-iteration damped fit where needed. The LUT records approximation residuals for affected vertices. |
+| Resolve DCTL chain | Linear, XYZ Input, integrated Tone J/C, Warp, then XYZ Output with H--K repair and optional output effects | Tone J/C and Warp expose local Direction controls implemented with bounded numerical solves. |
 
 ## Coordinates and carried state
 
@@ -121,52 +121,71 @@ defines those eccentricity and opponent terms in full.
 
 ## Integrated Tone and Chroma
 
-The reference's default 2–3A map first shapes chroma at the incoming (J_A),
-then remaps the H--K magnitude while preserving hue and saturation. Let
+The reference's default 2–3A map applies its Tone curve first, then evaluates
+both chroma maps at the resulting achromatic lightness. For input
+\((J_{A,0},a_0,b_0)\), let
 
 $$
-B_C=\frac{35}{75}\lvert J_A\rvert,\qquad
-R(C;L,H,k)=C\frac{Lk+HC}{k+C},
+C_0=\sqrt{a_0^2+b_0^2},\qquad
+M_0=\sqrt{J_{A,0}^2+66C_0}.
 $$
 
-where (L,H>0) are endpoint gains and (k\ge0) is the radial knee. For
-Muted/Vivid gains (g_m,g_v) in stops, the crossover (s_c\in[0,1])
-is expressed in raw input saturation (C/\lvert J_A\rvert) and defaults
-to 0.45.
-
 $$
-L=2^{g_m},\qquad H=2^{g_v},\qquad
-k=\lvert J_A\rvert s_c\sqrt{\frac{H}{L}},\qquad
-C_1=R(C;L,H,k).
+R(C;G_l,G_h,k)=C\frac{G_lk+G_hC}{k+C},
 $$
 
-At a positive crossover and nonzero (J_A), the curve applies the geometric
-mean gain (\sqrt{LH}) at (C=\lvert J_A\rvert s_c). When (k=0), the map is
-(R(C;L,H,0)=HC). Exact neutrals stay neutral. For positive (k), the gain
+The Tone map below supplies \(J_{A,T},C_T,a_T,b_T\) used by these chroma
+controls. Here \(C\) and the opponent direction refer to the post-Tone state.
+The radial map has positive endpoint gains \(G_l,G_h\) and knee \(k\ge0\).
+For Muted/Vivid gains \(g_m,g_v\) in stops, the saved Saturation Crossover
+coordinate (\xi_c\in[0,0.99]) defaults to 0.5. It uses the HDR Color Picker's
+compressed saturation representation. Decode it to the raw radius ratio
+
+$$
+\rho_c=\frac{34.09902169100728}{75}
+\frac{\xi_c}{\sqrt{1-\xi_c^2}},
+$$
+
+where the constant is `RADIUS_K` produced by
+`//libraries/hdr-color-picker-core:radius_fit`. The radial knee is
+
+$$
+G_l=2^{g_m},\qquad G_h=2^{g_v},\qquad
+k_c=\lvert J_{A,T}\rvert\rho_c\sqrt{\frac{G_h}{G_l}},\qquad
+C_1=R(C_T;G_l,G_h,k_c),
+$$
+
+At a positive crossover and nonzero \(J_{A,T}\), the curve applies the geometric
+mean gain \(\sqrt{G_lG_h}\) at \(C=|J_{A,T}|\rho_c\). When \(k_c=0\), the map is
+the linear gain \(G_h\). Exact neutrals stay neutral. For positive \(k_c\), the gain
 tends toward the Muted endpoint as chroma approaches zero.
 
 Shadow and Highlight Chroma apply a second radial map. Define
 
 $$
-u=\min\!\left(1,\left\lvert\frac{\lvert J_A\rvert}{J_c}-1\right\rvert\right),
+u=\min\!\left(1,\left\lvert\frac{\lvert J_{A,T}\rvert}{J_c}-1\right\rvert\right),
 \qquad s(u)=u^2(3-2u),
 $$
 
-where (J_c) is the Tone Crossover. The amount (d) is the Shadow setting
-below the crossover and the Highlight setting above it, multiplied by
-(s(u)). Then
+where \(J_c=100c_T\) is the Tone Crossover. Its normalized control
+\(c_T\in[0.1,1.4]\) defaults to \(0.45\). The amount \(d\) is the Shadow
+setting below the crossover and the Highlight setting above it, multiplied by
+\(s(u)\). Then
 
 $$
-C_2=R\!\left(C_1;1,2^d,\frac{B_C}{9}\right),\qquad
-(a_2,b_2)=\frac{C_2}{C}(a,b),
+k_T=\frac{35}{75}\frac{|J_{A,T}|}{9},\qquad
+C_2=R\!\left(C_1;1,2^d,k_T\right),\qquad
+(a_2,b_2)=\frac{C_2}{C_T}(a_T,b_T),
 $$
 
-with the zero-chroma case defined as ((a_2,b_2)=(0,0)). This fade reaches
+with the zero-chroma case defined as \((a_2,b_2)=(0,0)\). This fade reaches
 unity at the crossover and approaches the selected Shadow or Highlight amount
-away from it. Both chroma maps use the original (J_A).
+away from it. Both chroma maps use post-Tone \(J_{A,T}\); the second receives
+the first map's output \(C_1\).
 
-For source levels (x_i) and target levels (y_i), the Tone curve uses
-normalized, strictly increasing knots. Its slope and residual rises are
+Let \(x_i\) be the strictly increasing source knots after Black compression
+and normalization by the compressed Highlights anchor, and let \(y_i\) be
+their fixed normalized targets. The Tone curve slope and residual rises are
 
 $$
 m=\min_i\frac{y_{i+1}-y_i}{x_{i+1}-x_i},\qquad
@@ -184,41 +203,42 @@ K_i(t)=\int_0^t\left[
 F(t)=mt+\sum_i r_i\frac{K_i(t)}{K_i(1)}.
 $$
 
-The nonnegative residuals and positive (m) make (F) strictly increasing.
-Input Black compression first maps (z\ge0) to
+The nonnegative residuals and positive \(m\) make \(F\) strictly increasing.
+Input Black compression first maps normalized \(z\ge0\) to
 
 $$
 B_b(z)=z\frac{z+b}{z+2b},
 $$
 
-where (b) is the black parameter in normalized J, with identity when
-(b=0). The curve acts on the compressed H--K magnitude. If the requested
-output magnitude is (M_2), one positive ray gain gives
+where \(b\) is the black parameter in normalized J, with identity when
+\(b=0\). If \(S\) is the compressed normalized Highlights source anchor, the
+curve argument for input \(M_0\) is \(t=B_b(M_0/100)/S\), and its output
+magnitude is \(M_T=100F(t)\). One positive ray gain gives
 
 $$
-g=\frac{2M_2^2}
-{\operatorname{hypot}(66C,2J_A M_2)+66C},\qquad
-(J_{A,2},a_3,b_3)=g(J_A,a_2,b_2).
+g_T=\frac{2M_T^2}
+{\operatorname{hypot}(66C_0,2J_{A,0}M_T)+66C_0},\qquad
+(J_{A,T},a_T,b_T)=g_T(J_{A,0},a_0,b_0),\qquad C_T=g_TC_0.
 $$
 
-The same positive gain scales (C) and |(J_A)|, preserving
-modCAM16 saturation when (J_A\ne0). The zero denominator uses the black
-limit. Tone landmarks and effective peak selection are described in
+The same positive gain scales \(C_0\) and \(|J_{A,0}|\), preserving
+modCAM16 saturation when \(J_{A,0}\ne0\). The zero denominator uses the
+black limit. Tone landmarks and effective peak selection are described in
 [Saturation-preserving Tone](../theory/tone.md).
 
 ### Inverse of the integrated map
 
-For fixed (J_A), solving (y=R(C;L,H,k)) gives
+For fixed post-Tone \(J_{A,T}\), solving \(y=R(C;G_l,G_h,k)\) gives
 
 $$
-HC^2+(Lk-y)C-yk=0.
+G_hC^2+(G_lk-y)C-yk=0.
 $$
 
-When (L,H>0), its radial derivative is positive for (C\ge0). It has one
-nonnegative solution, including the (k=0) limit (C=y/H). The implementation
+When \(G_l,G_h>0\), its radial derivative is positive for \(C\ge0\). It has
+one nonnegative solution, including the \(k=0\) limit \(C=y/G_h\). The implementation
 uses a scaled, cancellation-resistant quadratic evaluation. The inverse undoes
-the Shadow/Highlight map, then the Muted/Vivid map, both at the preserved
-incoming (J_A).
+the Shadow/Highlight map, then the Muted/Vivid map, using \(J_{A,T}\). It then
+inverts Tone and recovers the input ray scale.
 
 Black compression is strictly increasing on (z\ge0), and the Tone curve
 has positive slope everywhere. Its inverse therefore has one nonnegative
@@ -229,53 +249,36 @@ The exact-real result is proved in
 `libraries/perceptual-grade-reference/proofs/PerceptualGrade/UnifiedChroma.lean`.
 The proof covers this integrated map and ends at its handoff to Color/Warp.
 
-## Color, Warp, and H--K repair
+## Stage 3B Warp and H--K boundaries
 
-The separate Tone/J/C configuration applies its J/C controls after Tone.
-Four tone-dependent coefficient rows weight low- and high-chroma drivers and
-the signed opponent axes. With (C=\operatorname{hypot}(a,b)) and
-(R=(35/75)\lvert J_A\rvert), define
+Stage 3B operates on signed appearance triples (J_A,a,b). Its four tonal rows
+use six Rec.709 hue handles. Hue rotations and positive cyclic gap ratios set
+the target hue ring; chroma stops and Scale stops are specified per handle;
+Adaptance has one a/b destination per tonal row. The reference's
+`ChartWarp` is optional. Resolve's Cone Warp DCTL follows this Stage 3B model.
+Blender's Stage 3 Warp is a separate TonalWeb and Adaptance implementation,
+described under [Product boundaries](#product-boundaries).
 
-$$
-V=\frac{C^2}{C^2+4},\qquad
-d_{\mathrm{low}}=V\frac{R^2}{C^2+R^2},\qquad
-d_{\mathrm{high}}=V\frac{C^2}{C^2+R^2},
-$$
-
-$$
-d_a=\frac{a}{\sqrt{C^2+4}},\qquad
-d_b=\frac{b}{\sqrt{C^2+4}}.
-$$
-
-The low/high weights sum to the neutral-visibility factor (V). At an exact
-neutral every driver is zero. The weighted lightness coefficients add to
-(H), and the weighted chroma coefficients plus Global Gain set one positive
-gain on ((a,b)). The four controls overlap smoothly through their coefficient
-curves. These separate J/C controls cannot be combined with nondefault
-integrated Tone/Chroma settings in the reference `Model`.
-
-The Warp web has four tonal rows and six Rec.709 hue handles. It maps hue by a
-periodic increasing curve and maps chroma by monotone radial fields with a
-neutral toe. Selective Adaptance then applies tone-dependent cone gains toward
-the authored neutral destinations. The [Color chapter](../theory/color.md)
-specifies the web interpolation, radial law, and response-gain equations.
-
-The reference order after the selected Tone/J/C path is
+The reference ChartWarp applies its components in this order:
 
 $$
-\text{Warp hue/chroma}
-\;\to\;\text{Adaptance}
-\;\to\;\text{H--K repair}
-\;\to\;\text{common positive Scale}.
+\text{hue/chroma web}\;\to\;\text{Adaptance}\;\to\;\text{radial Scale}.
 $$
 
-H--K repair uses the frozen post-Tone reference energy. For a nonnegative
-requested (H), it shares correction between a bounded lightness lift and
-chroma reduction while preserving hue. The final Scale multiplies
-((J_A,a,b)) by (\lambda>0) and (E) by (\lambda^2). Repair is not
-repeated during RGB decoding. Negative (H) follows the documented signed
-bypass. See [Bounded H--K guard](../theory/hk-guard.md) for its full formula,
-branch conditions, and cube-export rules.
+Tonal fields use a C² quintic interpolation between the four anchors. The hue
+map preserves cyclic order within each row and fades to identity at neutral.
+Chroma uses positive monotone radial maps with a neutral toe. Adaptance moves
+the opponent pair toward its tonal destination. Scale integrates positive
+tone- and hue-dependent slopes along the appearance ray, producing a strictly
+increasing radial map. See [Color](../theory/color.md) for the control layout
+and component contracts.
+
+The optional reference `ChartWarp` does not invoke the legacy internal H--K
+guard, even when `Model` is created with `hk_guard=True`. Its three maps are
+separate from H--K repair. Resolve performs H--K repair in XYZ Output after
+Warp; Blender's separate Stage 3 Warp has its own H--K guard. The legacy
+reference Color path retains its guarded ordering for compatibility. See
+[Bounded H--K guard](../theory/hk-guard.md) for the guard map and export cube.
 
 ## Product boundaries
 
@@ -287,12 +290,14 @@ appearance state and, when requested, applies the actual-decoder cube guard in
 ([0,1024]^3). That projection is lossy. Appearance-state Stack handoffs
 carry repaired state directly and avoid an intermediate RGB export.
 
-The Blender extension evaluates the same Tone/Chroma and Warp ordering in its prepared
-Grade kernel. A Stack composes entries in fixed AP1-D65 coordinates and
-samples the whole sequence once. Forward and inverse entries can hand off
-appearance state without decoding it between entries. Only final export uses
-the AP1 boundary. The [Stack guide](../guide/inverse-stack.md) describes its
-LUT lifecycle and user-visible approximation report.
+The Blender extension integrates Tone and Chroma in Stage 2. Its Stage 3 Warp
+uses the product's prepared TonalWeb and Adaptance fields with its own H--K
+guard; it is distinct from the reference `ChartWarp` and Resolve Cone Warp
+model. A Stack composes entries in fixed AP1-D65 coordinates and samples the
+whole sequence once. Forward and inverse entries can hand off appearance
+state without decoding it between entries. Only final export uses the AP1
+boundary. The [Stack guide](../guide/inverse-stack.md) describes its LUT
+lifecycle and user-visible approximation report.
 
 ### Resolve DCTL
 
@@ -310,11 +315,10 @@ Compression uses the resulting saturation and defaults to off.
 Resolve does not apply the Blender AP1 input repair or AP1 cube boundary.
 Signed and above-range XYZ values are retained by the cone chain.
 
-Resolve's Warp node places Scale before the final H--K repair in XYZ Output.
-The reference and Blender extension repair before their final positive Scale. This
-ordering difference is part of the product contract. It means a Color-node
-inverse must be evaluated within the matching Resolve chain, not substituted
-for the reference or Blender inverse.
+Resolve's Scale-before-repair ordering is part of its product contract. The
+optional reference ChartWarp has no internal H--K repair, and the Blender
+extension has its own adapter. A Color-node inverse must be evaluated within
+the matching product chain, not substituted for another product's inverse.
 
 ## Inverse contracts
 
@@ -337,24 +341,26 @@ claiming uniqueness.
 ### Blender Stack inverse
 
 The Stack inverse reverses Tone/Chroma analytically where possible. It uses
-the quadratic radial inverses and a bounded bisection for the Tone curve.
-Warp inversion then uses a bounded damped solve over its three appearance
-coordinates. Candidate states are checked against the complete forward Grade
-and the requested appearance or RGB target. A Stack LUT may therefore contain
-approximate inverse vertices. The product reports their count and worst
-residual instead of treating an approximation as an exact root.
+the quadratic radial inverses and a bounded bisection for the Tone curve. If
+the direct candidate does not reproduce the target closely enough, Blender
+uses a bounded 12-iteration damped fit over the three appearance coordinates
+at the input to its own Warp. It then undoes Tone/Chroma and validates each
+candidate through the complete forward Grade against the requested appearance
+or RGB target. A Stack LUT may therefore contain approximate inverse
+vertices. The product reports their count and worst residual instead of
+treating an approximation as an exact root.
 
-The integrated Tone/Chroma uniqueness proof does not extend through Warp,
-Adaptance, H--K repair, or AP1 cube projection. Those operations and the export
-boundary are part of the full Stack residual. A full Grade Stack inverse is
-not claimed globally unique.
+The 2–3A uniqueness proof is specific to signed appearance triples and does
+not by itself prove the full Blender Stack inverse unique. Blender's damped
+fit and the reference's full RGB inverse validate candidates against their
+complete forward paths; neither claims global uniqueness.
 
 ### Resolve DCTL Direction
 
 Tone J/C and Warp can be placed in inverse Direction. Their local inverse
-branches reverse their corresponding forward operations. Some components use
-bounded iteration, including Tone and Warp inversions in the Resolve product
-DCTLs.
+branches reverse their corresponding forward operations. Tone's softplus
+curve and Stage 3B Warp components use bounded numerical solves, including
+scalar bisections; these inverses are not closed-form analytic expressions.
 To undo the two appearance nodes, apply inverse Warp followed by inverse
 Tone J/C before XYZ Output. Final H--K repair, Subtractive Density, and
 optional saturation compression occur after those inverses.

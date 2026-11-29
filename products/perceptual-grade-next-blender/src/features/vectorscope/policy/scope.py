@@ -55,10 +55,6 @@ def display_current(published: bool, revision_matches: bool, source_valid: bool)
     return published and revision_matches and source_valid
 
 
-def preview_current(active: bool, revision_matches: bool, source_valid: bool) -> bool:
-    return active and revision_matches and source_valid
-
-
 @dataclass(frozen=True)
 class ScopeState:
     generation: int = 0
@@ -67,6 +63,8 @@ class ScopeState:
     source_signature: Optional[str] = None
     analysis_signature: Optional[str] = None
     source_generation: Optional[int] = None
+    desired_analysis_generation: Optional[int] = None
+    published_analysis_generation: Optional[int] = None
     revision: Optional[int] = None
     queued_generation: Optional[int] = None
     active_generation: Optional[int] = None
@@ -78,11 +76,6 @@ class ScopeState:
     published_source_generation: Optional[int] = None
     failure_revision: Optional[int] = None
     failure_error: Optional[str] = None
-    preview_revision: Optional[int] = None
-    preview_input_signature: Optional[str] = None
-    preview_published_input_signature: Optional[str] = None
-    preview_grade_signature: Optional[str] = None
-    preview_status: Literal["none", "pending", "preview", "unavailable"] = "none"
 
 
 @dataclass(frozen=True)
@@ -100,20 +93,20 @@ class State:
 class Event:
     kind: Literal[
         "request", "schedule", "started", "deferred", "capture_result",
-        "preview_request", "preview_result", "preview_withdraw",
+        "derived_request", "derived_result",
         "release", "unavailable", "reset",
     ]
     capture_signature: Optional[str] = None
     source_signature: Optional[str] = None
     analysis_signature: Optional[str] = None
+    source_generation: Optional[int] = None
+    analysis_generation: Optional[int] = None
     cache_available: bool = False
     ticket_generation: Optional[int] = None
     success: bool = False
     error: Optional[str] = None
     ready: bool = True
     revision: int = 0
-    preview_input_signature: Optional[str] = None
-    preview_grade_signature: Optional[str] = None
     allow_lagging: bool = True
     resume: bool = False
 
@@ -127,9 +120,7 @@ class Effects:
     retain_samples: bool = False
     clear: bool = False
     cancel: bool = False
-    evaluate_preview: bool = False
-    publish_preview: bool = False
-    clear_preview: bool = False
+    evaluate_derived: bool = False
 
 
 @dataclass(frozen=True)
@@ -164,27 +155,6 @@ def new_publication() -> PublicationState:
     return PublicationState(False, False, False, False)
 
 
-def _clear_preview(state: ScopeState) -> ScopeState:
-    return replace(
-        state,
-        preview_revision=None,
-        preview_input_signature=None,
-        preview_published_input_signature=None,
-        preview_grade_signature=None,
-        preview_status="none",
-    )
-
-
-def _withdraw_preview(state: ScopeState) -> ScopeState:
-    return replace(
-        state,
-        preview_revision=None,
-        preview_input_signature=state.preview_published_input_signature,
-        preview_grade_signature=None,
-        preview_status="none",
-    )
-
-
 def _clear_demand(state: ScopeState) -> ScopeState:
     return replace(
         state,
@@ -193,6 +163,7 @@ def _clear_demand(state: ScopeState) -> ScopeState:
         source_signature=None,
         analysis_signature=None,
         source_generation=None,
+        desired_analysis_generation=None,
         revision=None,
         queued_generation=None,
         waiting=False,
@@ -268,59 +239,138 @@ def step(state: State, event: Event) -> Transition:
             failure_revision=None,
             failure_error=None,
         )
-        if publish:
-            scope = _clear_preview(scope)
         return Transition(
             State(scope, scheduler),
             Effects(
                 enqueue=enqueue,
                 remove_queue=remove_queue and (event.cache_available or active_same_capture),
                 publish=publish,
-                clear_preview=publish,
             ),
         )
 
-    if event.kind == "preview_request":
-        same_preview = (
-            (scope.preview_status == "pending" or scope.preview_status == "preview")
-            and scope.preview_revision == event.revision
-            and scope.preview_input_signature == event.preview_input_signature
-            and scope.preview_grade_signature == event.preview_grade_signature
+    if event.kind == "derived_request":
+        same_demand = (
+            scope.desired_generation is not None
+            and scope.capture_signature == event.capture_signature
+            and scope.source_signature == event.source_signature
+            and scope.analysis_signature == event.analysis_signature
+            and (event.source_generation is None
+                 or scope.source_generation == event.source_generation)
+            and (event.analysis_generation is None
+                 or scope.desired_analysis_generation == event.analysis_generation)
+            and scope.revision == event.revision
         )
-        if same_preview:
-            return Transition(state, Effects())
+        if same_demand:
+            was_waiting = scope.waiting
+            scope = replace(scope, waiting=not event.ready)
+            return Transition(
+                State(scope, scheduler),
+                Effects(
+                    evaluate_derived=was_waiting and event.ready,
+                ),
+            )
+
+        generation = scope.generation + 1
+        same_source = (
+            scope.source_signature is not None
+            and scope.source_signature == event.source_signature
+            and (event.source_generation is None
+                 or scope.source_generation == event.source_generation)
+        )
+        source_generation = event.source_generation
+        if source_generation is None:
+            source_generation = (
+                scope.source_generation
+                if same_source and scope.source_generation is not None
+                else generation
+            )
+        analysis_generation = (
+            generation if event.analysis_generation is None else event.analysis_generation
+        )
         scope = replace(
             scope,
-            preview_revision=event.revision,
-            preview_input_signature=event.preview_input_signature,
-            preview_grade_signature=event.preview_grade_signature,
-            preview_status="pending",
+            generation=generation,
+            desired_generation=generation,
+            capture_signature=event.capture_signature,
+            source_signature=event.source_signature,
+            analysis_signature=event.analysis_signature,
+            source_generation=source_generation,
+            desired_analysis_generation=analysis_generation,
+            revision=event.revision,
+            queued_generation=None,
+            waiting=not event.ready,
+            failure_revision=None,
+            failure_error=None,
         )
-        return Transition(State(scope, scheduler), Effects(evaluate_preview=True))
-
-    if event.kind == "preview_withdraw":
-        if scope.preview_status == "none":
-            return Transition(state, Effects())
-        return Transition(State(_withdraw_preview(scope), scheduler), Effects())
-
-    if event.kind == "preview_result":
-        matching_preview = (
-            scope.preview_status == "pending"
-            and scope.preview_revision == event.revision
-            and scope.preview_input_signature == event.preview_input_signature
-            and scope.preview_grade_signature == event.preview_grade_signature
-        )
-        if not matching_preview or not event.ready:
-            return Transition(state, Effects())
-        preview_status = "preview" if event.success else "unavailable"
-        scope = replace(scope, preview_status=preview_status,
-                        preview_published_input_signature=(
-                            event.preview_input_signature if event.success
-                            else scope.preview_published_input_signature
-                        ))
         return Transition(
             State(scope, scheduler),
-            Effects(publish_preview=event.success),
+            Effects(evaluate_derived=event.ready),
+        )
+
+    if event.kind == "derived_result":
+        request_matches = (
+            event.ticket_generation is not None
+            and scope.desired_generation == event.ticket_generation
+            and scope.capture_signature == event.capture_signature
+            and scope.source_signature == event.source_signature
+            and scope.revision == event.revision
+        )
+        source_matches = (
+            event.source_generation is None
+            or scope.source_generation == event.source_generation
+        )
+        analysis_generation = (
+            scope.desired_analysis_generation
+            if event.analysis_generation is None else event.analysis_generation
+        )
+        generation_matches = (
+            analysis_generation is not None
+            and scope.desired_analysis_generation is not None
+            and analysis_generation <= scope.desired_analysis_generation
+        )
+        display_is_newer = (
+            scope.published_analysis_generation is not None
+            and analysis_generation is not None
+            and scope.published_analysis_generation > analysis_generation
+        )
+        current_result = (
+            generation_matches
+            and analysis_generation == scope.desired_analysis_generation
+            and scope.analysis_signature == event.analysis_signature
+        )
+        if (not request_matches or not source_matches or not generation_matches
+                or display_is_newer or not (event.success or current_result)):
+            return Transition(state, Effects())
+        failure_revision = scope.failure_revision
+        failure_error = scope.failure_error
+        if event.success:
+            failure_revision = None
+            failure_error = None
+            scope = replace(
+                scope,
+                published_capture_generation=event.ticket_generation,
+                published_current_generation=(
+                    event.ticket_generation if current_result else None
+                ),
+                published_source_generation=scope.source_generation,
+                published_analysis_generation=analysis_generation,
+                waiting=False if current_result else scope.waiting,
+                failure_revision=None,
+                failure_error=None,
+            )
+        else:
+            failure_revision = event.revision
+            failure_error = (event.error if event.error is not None
+                             else "Appearance evaluation failed")
+            scope = replace(
+                scope,
+                waiting=False,
+                failure_revision=failure_revision,
+                failure_error=failure_error,
+            )
+        return Transition(
+            State(scope, scheduler),
+            Effects(publish=event.success),
         )
 
     if event.kind == "schedule":
@@ -418,9 +468,6 @@ def step(state: State, event: Event) -> Transition:
             failure_revision=failure_revision,
             failure_error=failure_error,
         )
-        clear_preview = decision.publish and decision.current and event.success
-        if clear_preview:
-            scope = _clear_preview(scope)
         scheduler = replace(scheduler, busy=False)
         return Transition(
             State(scope, scheduler),
@@ -428,7 +475,6 @@ def step(state: State, event: Event) -> Transition:
                 remove_queue=remove_queue,
                 publish=decision.publish,
                 retain_samples=event.success and same_source,
-                clear_preview=clear_preview,
             ),
         )
 
@@ -451,17 +497,16 @@ def step(state: State, event: Event) -> Transition:
             published_capture_generation=None,
             published_current_generation=None,
             published_source_generation=None,
+            published_analysis_generation=None,
             failure_revision=event.revision if unavailable else None,
             failure_error=failure_error if unavailable else None,
             active_generation=active_generation,
         )
-        scope = _clear_preview(scope)
         return Transition(
             State(scope, scheduler),
             Effects(
                 remove_queue=queued_generation is not None,
                 clear=True,
-                clear_preview=True,
                 cancel=had_demand and active_generation is not None,
             ),
         )
@@ -475,17 +520,16 @@ def step(state: State, event: Event) -> Transition:
             published_capture_generation=None,
             published_current_generation=None,
             published_source_generation=None,
+            published_analysis_generation=None,
             failure_revision=None,
             failure_error=None,
             active_generation=active_generation,
         )
-        scope = _clear_preview(scope)
         return Transition(
             State(scope, scheduler),
             Effects(
                 remove_queue=queued_generation is not None,
                 clear=True,
-                clear_preview=True,
                 cancel=active_generation is not None,
             ),
         )
@@ -544,28 +588,15 @@ def project(input_state: ScopeState, appearance_state: ScopeState,
     if baked:
         return EditorReadout(True, input_readout.status, input_readout.error,
                              input_show_plot, "bake", None, False)
-    retained_any = (appearance_state.published_capture_generation is not None
-                    or appearance_state.preview_published_input_signature is not None)
+    retained_any = appearance_state.published_capture_generation is not None
     if not source_valid:
         return EditorReadout(True, input_readout.status, input_readout.error,
                              input_show_plot, "updating", None, retained_any)
 
     appearance_readout = status(appearance_state, appearance_revision, True)
-    retained_capture = (
-        appearance_state.published_capture_generation is not None
-        and appearance_state.published_source_generation is not None
-        and appearance_state.published_source_generation == appearance_state.source_generation
-    )
-    preview_retained = appearance_state.preview_published_input_signature is not None
-    preview_matches_input = (preview_retained
-                             and appearance_state.preview_published_input_signature
-                             == input_state.capture_signature)
-    retained_same_source = retained_capture or preview_matches_input
-    active_preview = appearance_state.preview_status == "preview"
-    preview_is_current = preview_current(
-        active_preview and preview_matches_input,
-        appearance_state.preview_revision == appearance_revision,
-        input_readout.status == "current",
+    source_capture_current = (
+        input_state.published_source_generation is not None
+        and input_state.published_source_generation == input_state.source_generation
     )
     if input_readout.status == "error" or appearance_readout.status == "error":
         return EditorReadout(
@@ -576,10 +607,9 @@ def project(input_state: ScopeState, appearance_state: ScopeState,
     if appearance_readout.status == "current":
         return EditorReadout(True, input_readout.status, input_readout.error,
                              input_show_plot, "current", None, True)
-    if preview_is_current:
+    if source_capture_current:
         return EditorReadout(True, input_readout.status, input_readout.error,
-                             input_show_plot, "preview", None, True)
-    appearance_status = "retained" if retained_same_source else "updating"
+                             input_show_plot, "retained", None, retained_any)
     return EditorReadout(True, input_readout.status, input_readout.error,
-                         input_show_plot, appearance_status, None,
+                         input_show_plot, "updating", None,
                          retained_any)

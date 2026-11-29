@@ -362,16 +362,36 @@ buck2 test --remote-only //products/perceptual-grade-next-blender/tests:grade_re
 Measure actual Shader slider updates against captured viewport pixels with:
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display --baseline products/perceptual-grade-next-blender/docs/performance/shader-display-baseline.json
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display
 ```
 
 This on-demand benchmark drives the Exposure and Tone Fit sidebar widgets and
 matches graded swatches in an external X11 capture. It records five fresh Blender
 sessions, 100 isolated updates per control per session, and continuous drags.
-The [measurement contract](docs/performance/shader-display.md) explains timing
+It also applies synthetic scheduler plot pressure in Grade-only and dependent
+Grade Stack fixtures. Those runs measure request replacement and Grade-to-pixel
+latency, without calculating a vectorscope. The 100 ms scheduler service turn
+does not promise Grade publication or matching pixels within 100 ms. The
+[measurement contract](docs/performance/shader-display.md) explains timing
 uncertainty, required environment compatibility, and how to update the baseline.
 Rerun it before changes that can affect Shader updates. Timing regressions warn;
 incorrect or incomplete pixel observations fail the measurement.
+
+Measure Appearance Distribution's warmed calculation cost separately from its
+full update latency:
+
+```sh
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:appearance_distribution_timing -- --output-dir /tmp/pg-appearance-calculation
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:appearance_distribution_e2e_timing -- --output-dir /tmp/pg-appearance-e2e
+```
+
+The end-to-end report times each Tone Fit value change through the first draw of
+the matching current Appearance Distribution trace. Grade edits use the cached
+pre-Grade input capture and bounded GPU evaluation, so the report requires zero
+appearance capture jobs after each edit. It compares a Grade-only scene with one
+containing a dependent Grade Stack and records source-capture and derived
+evaluation timing separately. Capture worker timing spans are recorded in JSON,
+and no performance threshold is applied.
 
 Measure comparable Compositor dragging against the live Viewer display with:
 

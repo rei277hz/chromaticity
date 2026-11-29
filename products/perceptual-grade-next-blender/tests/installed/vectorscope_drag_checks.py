@@ -78,7 +78,6 @@ def keyframes(tree):
 class ScopePointer:
     _MOVES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
     _EVENTS = _MOVES | {"LEFTMOUSE", "RIGHTMOUSE", "ESC", "R", "WINDOW_DEACTIVATE"}
-    _HOVER_ATTEMPTS = 3
     _HOVER_RETRY_INTERVAL = 0.25
     _HOVER_OFFSET = 8
 
@@ -89,16 +88,29 @@ class ScopePointer:
         self._injected = None
         self._acknowledged = None
         self._started = time.monotonic()
+        self._modal_router_tokens = set()
         router_cls = nodes.PG_OT_gesture_router
         interaction_cls = ui.Interaction
+        invoke = router_cls.invoke
         modal = router_cls.modal
+        cancel = router_cls.cancel
         press_plot = interaction_cls._press_plot
         cancel_drag = interaction_cls._cancel_drag
         self._originals = [
+            (router_cls, "invoke", invoke),
             (router_cls, "modal", modal),
+            (router_cls, "cancel", cancel),
             (interaction_cls, "_press_plot", press_plot),
             (interaction_cls, "_cancel_drag", cancel_drag),
         ]
+
+        def trace_invoke(router, context, event):
+            result = invoke(router, context, event)
+            if "RUNNING_MODAL" in result:
+                self._modal_router_tokens.add(router.observer_token)
+            else:
+                self._modal_router_tokens.discard(router.observer_token)
+            return result
 
         def trace_modal(router, context, event):
             if (self.window is None or router.window_key != self.window.as_pointer()
@@ -127,6 +139,10 @@ class ScopePointer:
                 if entry["xy"] == injected["xy"]:
                     injected["admission"] = entry["admission"]
             result = modal(router, context, event)
+            if "CANCELLED" in result or "FINISHED" in result:
+                self._modal_router_tokens.discard(router.token)
+            else:
+                self._modal_router_tokens.add(router.token)
             after = ui._interaction.drags.get(router.window_key)
             entry["result"] = sorted(result)
             if after is not before:
@@ -139,6 +155,10 @@ class ScopePointer:
                     and entry["admission"] == "current"):
                 self._acknowledged = entry
             return result
+
+        def trace_cancel(router, context):
+            self._modal_router_tokens.discard(router.observer_token)
+            return cancel(router, context)
 
         def trace_press_plot(interaction, window, event):
             result = press_plot(interaction, window, event)
@@ -181,7 +201,9 @@ class ScopePointer:
             return cancel_drag(interaction, window_key, before_frame_change=before_frame_change)
 
         # Blender captures the Python callback when the operator is registered.
+        router_cls.invoke = trace_invoke
         router_cls.modal = trace_modal
+        router_cls.cancel = trace_cancel
         interaction_cls._press_plot = trace_press_plot
         interaction_cls._cancel_drag = trace_cancel_drag
 
@@ -213,12 +235,21 @@ class ScopePointer:
     def event_at(self, kind, value, point, *, phase=None, attempt=None):
         x = self.region.x + round(point[0])
         y = self.region.y + round(point[1])
+        window_key = self.window.as_pointer()
+        observer_token = self.nodes._gesture_observer_token(window_key)
+        active_router_tokens = self._active_router_tokens()
+        assert observer_token is not None and observer_token in active_router_tokens, (
+            "Gizmo router modal operator was inactive at event injection",
+            observer_token, active_router_tokens,
+        )
         details = {
             "type": kind,
             "value": value,
             "xy": (x, y),
             "area": self.area.as_pointer(),
             "local_xy": point,
+            "observer_token": observer_token,
+            "active_router_tokens": active_router_tokens,
         }
         if attempt is not None:
             details["phase"] = phase
@@ -249,6 +280,9 @@ class ScopePointer:
     def _simulate_event(self, kind, value, x, y):
         self.window.event_simulate(type=kind, value=value, x=x, y=y)
 
+    def _active_router_tokens(self):
+        return tuple(sorted(self._modal_router_tokens))
+
     def _hover_away_point(self, point):
         x, y = map(round, point)
         away_x = x + self._HOVER_OFFSET
@@ -260,6 +294,8 @@ class ScopePointer:
     def _delivery_failure(self, injected):
         event = "press" if injected["type"] == "LEFTMOUSE" else "move"
         if "received_xy" not in injected:
+            if injected.get("observer_token") not in injected.get("active_router_tokens", ()):
+                return f"Gizmo modal operator was inactive during {event} injection"
             return f"Gizmo router did not receive {event}"
         if "admission" not in injected:
             return f"Gizmo router received {event} at different coordinates"
@@ -381,28 +417,35 @@ class ScopePointer:
     def move_to(self, point, control=None):
         window_key = self.window.as_pointer()
         deadline = time.monotonic() + 5
-        while self.nodes._gesture_observer_token(window_key) is None:
-            assert time.monotonic() < deadline, "The window gesture router did not register"
+        while True:
+            observer_token = self.nodes._gesture_observer_token(window_key)
+            active_tokens = self._active_router_tokens()
+            if observer_token is not None and observer_token in active_tokens:
+                break
+            assert time.monotonic() < deadline, (
+                "The window gesture router operator did not become active",
+                observer_token, active_tokens,
+            )
             yield .05
         away = self._hover_away_point(point)
         target_moves = []
         delivery_deadline = time.monotonic() + 5
-        for attempt in range(1, self._HOVER_ATTEMPTS + 1):
-            if time.monotonic() >= delivery_deadline:
-                break
+        attempt = 0
+        while time.monotonic() < delivery_deadline:
+            attempt += 1
             # Let Blender process the away move before queuing the target.
             self.event_at("MOUSEMOVE", "NOTHING", away,
                           phase="away", attempt=attempt)
-            yield .05
+            yield self._HOVER_RETRY_INTERVAL
             if time.monotonic() >= delivery_deadline:
                 break
             move = self.event_at("MOUSEMOVE", "NOTHING", point,
                                  phase="target", attempt=attempt)
             target_moves.append(move)
-            attempt_deadline = delivery_deadline
-            if attempt < self._HOVER_ATTEMPTS:
-                attempt_deadline = min(attempt_deadline,
-                                       time.monotonic() + self._HOVER_RETRY_INTERVAL)
+            attempt_deadline = min(
+                delivery_deadline,
+                time.monotonic() + self._HOVER_RETRY_INTERVAL,
+            )
             while self._acknowledged is None and time.monotonic() < attempt_deadline:
                 yield .05
             if self._acknowledged is not None:
@@ -523,6 +566,10 @@ class ScopePointer:
         start = self.peak()
         assert start is not None
         yield from self.press()
+        drag = self.ui._interaction.drags.get(self.window.as_pointer())
+        assert drag is not None and drag.mode == "scope", (
+            "Vectorscope source-white drag was unavailable", drag,
+        )
         self.event("MOUSEMOVE", "NOTHING", delta)
         deadline = time.monotonic() + 20.0
         while True:

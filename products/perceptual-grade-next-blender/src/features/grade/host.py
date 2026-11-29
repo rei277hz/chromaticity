@@ -75,6 +75,7 @@ from ..interaction import runtime as gesture_policy
 from . import color_authoring
 from ...runtime.preparation import PreparationCoordinatorError, PreparationRuntime
 from .preparation import GradePreparer
+from . import preparation_polling
 from .resources import (
     GradeResources, SIGNATURE as PARAMETER_SIGNATURE, OWNER as PARAMETER_OWNER,
     OWNER_NODE as PARAMETER_OWNER_NODE,
@@ -1553,11 +1554,10 @@ def _release_source(source):
     for key, token in tuple(_preparation_sources.items()):
         if token is source:
             del _preparation_sources[key]
-    if _preparation_runtime is not None:
-        _preparation_runtime.forget(source)
     _scheduled_preparations.pop(source, None)
-    if _scheduler is not None:
-        _scheduler.withdraw(_consistency_task_key(source))
+    preparation_polling.release_source(
+        source, _preparation_runtime, _scheduler,
+    )
     if _grade_resources is not None:
         _grade_resources.forget(source)
 
@@ -2431,7 +2431,7 @@ def _preparation_tick():
 
 
 def _consistency_task_key(source):
-    return ("grade-consistency", source)
+    return preparation_polling.consistency_task_key(source)
 
 
 def _node_kernel_current(node):
@@ -2518,7 +2518,11 @@ def _preparation_turn_ready(source, lane):
 
 def _ensure_consistency_task(source, lane):
     key = _consistency_task_key(source)
-    if not _scheduler.has(key):
+    prerequisites = (
+        _consistency_keys(_stack_grade_users(source)) if lane == "lut" else ()
+    )
+    if (not _scheduler.has(key)
+            or _scheduler.prerequisites(key) != prerequisites):
         _scheduler.submit(
             key, "consistency", lambda: _advance_preparation(source, lane),
             ready=lambda: _preparation_turn_ready(source, lane),
@@ -2527,10 +2531,13 @@ def _ensure_consistency_task(source, lane):
                 if lane == "lut" else None
             ),
             on_error=lambda error: _retry_preparation(source, lane, error),
-            pause_group="stack-preparation" if lane == "lut" else None,
+            pause_group="stack-preparation" if lane in {"grade", "lut"} else None,
+            resources=("gpu",) if lane == "lut" else (),
+            prerequisites=prerequisites,
             promotion_satisfied=(
                 lambda: _stack_preview_current(source) if lane == "lut" else False
             ),
+            image_preview=lane == "grade",
         )
     _scheduler.wake(key)
 
@@ -2574,6 +2581,34 @@ def _consistency_keys(nodes):
         _ensure_consistency_task(source, "lut" if record["stack"] else "grade")
         keys[key] = None
     return tuple(keys)
+
+
+def _stack_grade_users(source):
+    """Find direct outputs that must publish before a referencing Stack."""
+    users = {}
+    for record in _publication_records(source, "lut"):
+        node = record["node"]
+        try:
+            entries = tuple(
+                entry for entry in node.pg_stack_entries
+                if entry.enabled and entry.grade is not None
+            )
+        except (AttributeError, ReferenceError, RuntimeError, TypeError):
+            continue
+        for entry in entries:
+            grade = entry.grade
+            try:
+                consumers = _indexed_consumers(grade.as_pointer())
+            except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+                continue
+            for consumer in consumers:
+                try:
+                    if (_is_shared_grade_node(consumer)
+                            and consumer.pg_grade == grade):
+                        users[consumer.as_pointer()] = consumer
+                except (AttributeError, ReferenceError, RuntimeError, TypeError):
+                    continue
+    return tuple(users.values())
 
 
 def _resource_retirement_operations(resource, *, image=False):
@@ -3786,6 +3821,7 @@ def _grade_changed(grade):
         return
     grade_pointer = grade.as_pointer()
     users = []
+    stacks = []
     failures = []
     for node in _indexed_consumers(grade_pointer):
         try:
@@ -3796,13 +3832,7 @@ def _grade_changed(grade):
                 referenced = grade_is_referenced(
                     record["stack_entries"], grade_pointer,
                 )
-                failures.extend(
-                    (node, error) for error in _dispatch(
-                        node, node_policy.Event(
-                            "grade_changed", grade_referenced=referenced,
-                        ),
-                    )
-                )
+                stacks.append((node, referenced))
         except (AttributeError, ReferenceError, RuntimeError):
             continue
     refresh = []
@@ -3812,6 +3842,14 @@ def _grade_changed(grade):
         if not armed:
             refresh.append(node)
     failures.extend(_refresh_nodes(refresh))
+    for node, referenced in stacks:
+        failures.extend(
+            (node, error) for error in _dispatch(
+                node, node_policy.Event(
+                    "grade_changed", grade_referenced=referenced,
+                ),
+            )
+        )
     for failed_nodes, error in failures:
         print("Perceptual Grade kernel repair failed:", error)
 
@@ -4370,6 +4408,9 @@ def _advance_frame_reconciliation():
 def observe_scheduled_work():
     # A render worker can post a ticket while the host is between scheduler
     # turns. Only the host thread mutates the scheduler or Blender data.
+    preparation_polling.observe_orphaned_work(
+        _preparation_runtime, _scheduler,
+    )
     if _grade_resources is None:
         return
     if _grade_resources.gate.has_render_preflight and not _scheduler.has(_RENDER_TASK):
@@ -4642,13 +4683,9 @@ def _color_changed(settings, _context):
     if holder is None:
         return
     if holder.bl_idname == PGGradeData.bl_idname:
-        if not _frame_change_active:
-            vectorscope_ui.appearance_changed(holder)
         _grade_changed(holder)
         return
     if _is_per_node_grade_node(holder):
-        if not _frame_change_active:
-            vectorscope_ui.appearance_changed(holder)
         _per_node_grade_changed(holder)
         return
     if _is_shared_grade_node(holder) and holder.pg_grade is None:
@@ -6439,8 +6476,8 @@ def register_scope(create_job, *, scheduler=None):
         snapshot, _scope_linear_settings, _working_space,
         create_job=create_job, gate=_grade_publication_gate,
         upstream_ready=_scope_upstream_ready,
-        grade_signature=_settings_signature_for, preview_roles=_scope_preview_roles,
         scheduler=scheduler, consistency_keys=_consistency_keys,
+        resource_ready=_scope_plot_resource_ready,
     ), begin=_begin_gizmo_gesture, edit=_edit_gizmo_gesture,
         finish=_end_color_gesture, cancel=_cancel_color_gesture,
         linear_settings=_scope_linear_settings, tone_settings=_scope_tone_settings,
@@ -6494,25 +6531,11 @@ def _scope_upstream_ready(grades):
     return current
 
 
-def _scope_preview_roles(node, signature):
-    if _lifecycle.changing or _lifecycle.reset_pending or _frame_change_active:
-        return None
-    record = _node_stores.get(node.as_pointer())
-    if record is None:
-        return None
-    state = record["state"]
-    if (state.desired_signature != signature or state.applied_signature != signature
-            or state.applied_quality != "full" or not node_policy.output_allowed(state)):
-        return None
-    kernel = _kernel_for_node(node)
-    if not _kernel_is_current(kernel, node.id_data.bl_idname, signature, stack=False,
-                              validate_graph=False):
-        return None
-    active = kernel.get(PARAMETER_ACTIVE_BANK)
-    primary = kernel.get(PARAMETER_BANK_BINDINGS[active])
-    if not parameter_bundle_receipt_matches(primary):
-        return None
-    return parameter_bank_images(primary)
+def _scope_plot_resource_ready():
+    if _preparation_runtime is None:
+        return True
+    _preparation_runtime.request_yield_lane("lut")
+    return _preparation_runtime.poll_yielded_lane("lut")
 
 
 def _register():

@@ -1,6 +1,7 @@
 """Independent Color-stage oracle checks before either export guard."""
 from dataclasses import asdict, replace
 from functools import partial
+import os
 from pathlib import Path
 import hashlib
 import json
@@ -35,6 +36,70 @@ def local_precision_sources(stage, frozen):
     if stage != 'adaptance':
         return {}
     return {'Adaptance parameters': np.ones(len(frozen), dtype=bool)}
+
+
+_COLOR_STAGE_GROUPS = {
+    'precision': {
+        'test_local_precision_policy_tracks_compact_for_all_controls_and_heights',
+        'test_diagnostic_local_precision_keeps_finiteness_and_energy_sign_checks',
+    },
+    'color': {
+        'test_web_sector_seams_at_adjacent_float32_inputs',
+        'test_raw_color_against_independent_reference',
+        'test_isolated_color_at_identical_float32_inputs',
+        'test_isolated_sharp_control_boundaries',
+    },
+    'state': {
+        'test_saturated_raw_state_against_unchanged_float64_reference',
+        'test_accumulated_color_at_float32_inputs',
+        'test_each_substage_at_identical_float32_handoff',
+    },
+}
+
+
+def filter_test_suite(tests, env_name='PG_COLOR_STAGE_GROUP'):
+    """Filter a module suite for a CI shard, preserving all tests by default."""
+    available = set()
+
+    def collect_methods(suite):
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                collect_methods(test)
+            else:
+                method = getattr(test, '_testMethodName', None)
+                if method is not None:
+                    available.add(method)
+
+    collect_methods(tests)
+    grouped = set().union(*_COLOR_STAGE_GROUPS.values())
+    if available != grouped or sum(map(len, _COLOR_STAGE_GROUPS.values())) != len(grouped):
+        raise AssertionError(
+            f'Color-stage shard groups do not cover exactly the discovered tests: '
+            f'discovered={sorted(available)!r}, grouped={sorted(grouped)!r}'
+        )
+
+    group = os.environ.get(env_name)
+    if group is None or group == 'all':
+        return tests
+    try:
+        selected = _COLOR_STAGE_GROUPS[group]
+    except KeyError as error:
+        raise ValueError(f'{env_name} must be one of all, precision, color, state') from error
+
+    def filter_suite(suite):
+        result = unittest.TestSuite()
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                result.addTest(filter_suite(test))
+            elif getattr(test, '_testMethodName', None) in selected:
+                result.addTest(test)
+        return result
+
+    return filter_suite(tests)
+
+
+def load_tests(loader, tests, pattern):
+    return filter_test_suite(tests)
 
 
 class ColorStageTests(unittest.TestCase):

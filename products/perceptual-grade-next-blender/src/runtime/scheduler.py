@@ -13,6 +13,7 @@ from ..policy.scheduler import (
 
 
 _IDLE_INTERVAL = 0.008
+_PREVIEW_SERVICE_WINDOW = 0.1
 _CORRECTNESS_KINDS = ("render", "lifecycle")
 _LOG = logging.getLogger(__name__)
 
@@ -28,8 +29,10 @@ class _Task:
     editor: object
     prerequisites: tuple
     pause_group: object
+    resources: tuple
     serial: int
     due: float
+    image_preview: bool = False
     attempts: int = 0
     retry_at: Optional[float] = None
     promotion_satisfied: object = None
@@ -47,8 +50,13 @@ class WorkScheduler:
         self._foreground = None
         self._group_owners = {}
         self._group_last = {}
+        self._resource_owners = {}
         self._running = None
         self._selecting = False
+        self._preview_turn_key = None
+        self._preview_turn_deadline = None
+        self._preview_resume_key = None
+        self._plot_turn_due = False
 
     @property
     def phase(self):
@@ -62,6 +70,8 @@ class WorkScheduler:
         if phase not in {"ready", "starting", "recovering", "changing", "closed"}:
             raise ValueError("Unknown scheduler phase")
         self._state, _effects = step(self._state, Event(phase))
+        if phase != "ready":
+            self._clear_service_turns()
         self._wake()
 
     def focus(self, editor):
@@ -69,21 +79,26 @@ class WorkScheduler:
 
     def submit(self, key, kind, advance, *, ready=None, on_pause=None,
                on_error=None, editor=None, prerequisites=(), pause_group=None,
-               promotion_satisfied=None):
+               resources=(), promotion_satisfied=None, image_preview=False):
         if not is_task_kind(kind):
             raise ValueError("Unknown scheduler task kind")
         if self.phase == "closed":
             raise RuntimeError("Scheduler is closed")
         if not callable(advance):
             raise TypeError("Scheduler task must be callable")
+        if image_preview and kind != "consistency":
+            raise ValueError("Image preview service requires a consistency task")
         self._serial += 1
-        task = _Task(key, kind, advance, ready, on_pause, on_error, editor,
-                     tuple(prerequisites), pause_group, self._serial, self._clock(),
-                     promotion_satisfied=promotion_satisfied)
         previous = self._tasks.get(key)
+        task = _Task(key, kind, advance, ready, on_pause, on_error, editor,
+                     tuple(prerequisites), pause_group, tuple(dict.fromkeys(resources)),
+                     self._serial, self._clock(), image_preview=bool(image_preview),
+                     promotion_satisfied=promotion_satisfied)
         self._tasks[key] = task
         if previous is not None:
             self._pause(previous)
+            if self._preview_turn_key == key and not task.image_preview:
+                self._clear_service_turns()
             current = self._tasks.get(key)
             if current is not task:
                 return None if current is None else current.serial
@@ -96,7 +111,25 @@ class WorkScheduler:
             self._pause(task)
             if self._group_last.get(task.pause_group) == key:
                 self._group_last.pop(task.pause_group, None)
+            if self._preview_turn_key == key:
+                self._finish_preview_turn()
         return task is not None
+
+    def release_resources(self, key, resources):
+        """Release resources a running task no longer needs, preserving its priority."""
+        task = self._tasks.get(key)
+        if task is None:
+            return False
+        released = set(resources) & set(task.resources)
+        if not released:
+            return False
+        task.resources = tuple(resource for resource in task.resources
+                                if resource not in released)
+        for resource in released:
+            if self._resource_owners.get(resource) is task:
+                del self._resource_owners[resource]
+        self._wake()
+        return True
 
     def discard_ordinary(self):
         """Withdraw work whose demand will be replaced after lifecycle recovery."""
@@ -133,6 +166,11 @@ class WorkScheduler:
     def pending(self):
         return tuple(self._tasks)
 
+    def prerequisites(self, key):
+        """Return the current dependency keys for a submitted task."""
+        task = self._tasks.get(key)
+        return () if task is None else task.prerequisites
+
     def is_promoted(self, key):
         """Whether a plot currently promotes this prerequisite key."""
         promoted = self._plot_prerequisites(tuple(self._tasks.values()))
@@ -145,8 +183,18 @@ class WorkScheduler:
             return True
         return False
 
+    def _release_resources(self, task):
+        released = False
+        for resource in task.resources:
+            if self._resource_owners.get(resource) is task:
+                del self._resource_owners[resource]
+                released = True
+        return released
+
     def _pause(self, task):
-        if self._release_group(task) and task.on_pause is not None:
+        released = self._release_group(task)
+        released = self._release_resources(task) or released
+        if released and task.on_pause is not None:
             try:
                 task.on_pause()
             except Exception as error:
@@ -168,12 +216,54 @@ class WorkScheduler:
             task.due = task.retry_at
             self._report_failure(task, error)
 
-    def _priority(self, task, promoted):
+    def _priority(self, task, promoted, *, preview_turn=False):
         plot = promoted.get(task.key)
+        preview_turn = bool(preview_turn or self._is_preview_turn(task))
         if task.kind == "consistency" and plot is not None:
-            return WorkPriority(task.kind, plot.serial, plot.foreground, True)
+            return WorkPriority(task.kind, plot.serial, plot.foreground, True,
+                                preview_turn)
         foreground = task.editor is not None and task.editor == self._foreground
-        return WorkPriority(task.kind, task.serial, foreground)
+        return WorkPriority(task.kind, task.serial, foreground,
+                            preview_turn=preview_turn)
+
+    def _is_preview_turn(self, task):
+        return (
+            task.image_preview
+            and (task.key == self._preview_turn_key
+                 and self._preview_turn_deadline is not None
+                 and self._clock() < self._preview_turn_deadline
+                 or task.key == self._preview_resume_key)
+        )
+
+    def _finish_preview_turn(self):
+        key = self._preview_turn_key
+        self._preview_turn_key = None
+        self._preview_turn_deadline = None
+        self._preview_resume_key = None
+        if key is not None and any(task.kind == "plot" for task in self._tasks.values()):
+            self._plot_turn_due = True
+
+    def _clear_service_turns(self):
+        self._preview_turn_key = None
+        self._preview_turn_deadline = None
+        self._preview_resume_key = None
+        self._plot_turn_due = False
+
+    def _begin_preview_turn(self, task, now):
+        self._preview_turn_key = task.key
+        self._preview_turn_deadline = now + _PREVIEW_SERVICE_WINDOW
+        self._preview_resume_key = None
+
+    def _best_task(self, candidates, promoted):
+        selected = None
+        best = None
+        for task in candidates:
+            if self._tasks.get(task.key) is not task:
+                continue
+            priority = self._priority(task, promoted)
+            if best is None or self._prefer_group_turn(task, selected, priority, best):
+                selected, best = task, priority
+        return selected, best
 
     def _plot_prerequisites(self, tasks):
         anchor = None
@@ -227,10 +317,48 @@ class WorkScheduler:
     def _choice(self, now):
         tasks = tuple(task for task in self._tasks.values() if admitted(task.kind, self.phase))
         promoted = self._plot_prerequisites(tasks)
+
+        if self._preview_turn_key not in self._tasks:
+            self._preview_turn_key = None
+            self._preview_turn_deadline = None
+            self._preview_resume_key = None
+
+        runnable = tuple(task for task in tasks if self._runnable(task, now))
+        critical, priority = self._best_task(
+            (task for task in runnable if task.kind in _CORRECTNESS_KINDS), promoted,
+        )
+        if critical is not None:
+            return critical, priority, promoted
+
+        if self._plot_turn_due:
+            plot, priority = self._best_task(
+                (task for task in runnable if task.kind == "plot"), promoted,
+            )
+            if plot is not None:
+                return plot, priority, promoted
+            if not any(task.kind == "plot" for task in tasks):
+                self._plot_turn_due = False
+
+        resume = self._tasks.get(self._preview_resume_key)
+        if resume is not None and resume in runnable:
+            return resume, self._priority(resume, promoted, preview_turn=True), promoted
+
+        preview = self._tasks.get(self._preview_turn_key)
+        if preview is not None and self._is_preview_turn(preview) and preview in runnable:
+            return preview, self._priority(preview, promoted), promoted
+
+        if preview is None:
+            preview, _priority = self._best_task(
+                (task for task in runnable if task.image_preview), promoted,
+            )
+            if preview is not None:
+                self._begin_preview_turn(preview, now)
+                return preview, self._priority(preview, promoted), promoted
+
         selected = None
         best = None
-        for task in tasks:
-            if self._tasks.get(task.key) is not task or not self._runnable(task, now):
+        for task in runnable:
+            if self._tasks.get(task.key) is not task:
                 continue
             priority = self._priority(task, promoted)
             owner = self._group_owners.get(task.pause_group)
@@ -238,12 +366,49 @@ class WorkScheduler:
                 if not self._can_pause(task, owner, priority,
                                        self._priority(owner, promoted)):
                     continue
+            if any(
+                    owner is not task and not self._can_pause(
+                        task, owner, priority, self._priority(owner, promoted),
+                    )
+                    for owner in self._resource_conflicts(task)):
+                continue
             if best is None or self._prefer_group_turn(task, selected, priority, best):
                 selected, best = task, priority
         return selected, best, promoted
 
+    def _after_advance(self, task, delay):
+        now = self._clock()
+        if task.kind == "plot":
+            if self._plot_turn_due:
+                self._plot_turn_due = False
+            if self._preview_turn_key in self._tasks:
+                self._preview_resume_key = self._preview_turn_key
+            return
+
+        if not task.image_preview:
+            return
+        current = self._tasks.get(task.key)
+        if current is not None and current is not task and current.image_preview:
+            if self._preview_resume_key == task.key:
+                self._preview_resume_key = None
+            if (self._preview_turn_deadline is not None
+                    and now >= self._preview_turn_deadline
+                    and any(pending.kind == "plot" for pending in self._tasks.values())):
+                self._plot_turn_due = True
+            return
+        if self._preview_resume_key == task.key:
+            self._preview_resume_key = None
+        if delay is None:
+            self._finish_preview_turn()
+        elif (self._preview_turn_key == task.key
+              and self._preview_turn_deadline is not None
+              and now >= self._preview_turn_deadline
+              and any(pending.kind == "plot" for pending in self._tasks.values())):
+            self._plot_turn_due = True
+
     def _same_priority_class(self, left, right):
-        return rank(left.kind, left.promoted) == rank(right.kind, right.promoted)
+        return (rank(left.kind, left.promoted, left.preview_turn)
+                == rank(right.kind, right.promoted, right.preview_turn))
 
     def _can_pause(self, candidate, owner, candidate_priority, owner_priority):
         if may_preempt(candidate_priority, owner_priority):
@@ -258,6 +423,14 @@ class WorkScheduler:
             and candidate_priority.foreground == owner_priority.foreground
             and self._group_last.get(group) == owner.key
         )
+
+    def _resource_conflicts(self, task):
+        owners = {}
+        for resource in task.resources:
+            owner = self._resource_owners.get(resource)
+            if owner is not None and owner is not task:
+                owners[id(owner)] = owner
+        return tuple(owners.values())
 
     def _prefer_group_turn(self, candidate, incumbent, candidate_priority,
                            incumbent_priority):
@@ -286,6 +459,7 @@ class WorkScheduler:
             return
         if delay is None:
             self._release_group(task)
+            self._release_resources(task)
             del self._tasks[task.key]
         else:
             task.retry_at = None
@@ -342,8 +516,12 @@ class WorkScheduler:
             self._running = task
             if task.pause_group is not None:
                 self._group_owners[task.pause_group] = task
+            for resource in task.resources:
+                self._resource_owners[resource] = task
             try:
-                self._settle_phase(task, task.advance())
+                delay = task.advance()
+                self._settle_phase(task, delay)
+                self._after_advance(task, delay)
             except Exception as error:
                 self._pause(task)
                 self._backoff(task, error)
@@ -358,9 +536,14 @@ class WorkScheduler:
             task, priority, promoted = self._choice(now)
             if task is None:
                 return None
-            owners = (tuple(self._group_owners.values())
-                      if task.kind in _CORRECTNESS_KINDS else
-                      (self._group_owners.get(task.pause_group),))
+            owners = (
+                (*self._group_owners.values(), *self._resource_owners.values())
+                if task.kind in _CORRECTNESS_KINDS
+                else (self._group_owners.get(task.pause_group),)
+            )
+            owners = tuple({id(owner): owner for owner in (
+                *owners, *self._resource_conflicts(task),
+            ) if owner is not None}.values())
             paused_owner = False
             for owner in owners:
                 if (owner is not None and owner is not task
@@ -384,3 +567,5 @@ class WorkScheduler:
         self._tasks.clear()
         self._group_owners.clear()
         self._group_last.clear()
+        self._resource_owners.clear()
+        self._clear_service_turns()

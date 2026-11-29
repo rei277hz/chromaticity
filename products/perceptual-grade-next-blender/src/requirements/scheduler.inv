@@ -2,12 +2,16 @@
   "version": 1,
   "state": "State",
   "event": "Event",
-  "initializers": ["new"],
+  "initializers": [
+    "new"
+  ],
   "step": "step",
   "invariants": {},
   "contracts": {
     "retry_delay_ms": {
-      "requires": ["attempt >= 1"]
+      "requires": [
+        "attempt >= 1"
+      ]
     }
   },
   "properties": [
@@ -68,6 +72,30 @@
       "assert": "may_preempt(plot, consistency)"
     },
     {
+      "name": "preview_turn_precedes_plot",
+      "lets": {
+        "preview": "WorkPriority('consistency', 1, preview_turn=True)",
+        "plot": "WorkPriority('plot', 9)"
+      },
+      "assert": "precedes(preview, plot) and may_preempt(preview, plot)"
+    },
+    {
+      "name": "plot_cannot_preempt_preview_turn",
+      "lets": {
+        "preview": "WorkPriority('consistency', 1, preview_turn=True)",
+        "plot": "WorkPriority('plot', 9)"
+      },
+      "assert": "not may_preempt(plot, preview)"
+    },
+    {
+      "name": "render_can_preempt_preview_turn",
+      "lets": {
+        "render": "WorkPriority('render', 2)",
+        "preview": "WorkPriority('consistency', 1, preview_turn=True)"
+      },
+      "assert": "may_preempt(render, preview)"
+    },
+    {
       "name": "ordinary_work_is_fenced_during_recovery",
       "assert": "not admitted('plot', 'recovering') and not admitted('consistency', 'recovering') and not admitted('bake', 'recovering')"
     },
@@ -85,7 +113,9 @@
     },
     {
       "name": "closed_admission_is_terminal",
-      "variables": {"event": "Event"},
+      "variables": {
+        "event": "Event"
+      },
       "lets": {
         "closed": "step(new(), Event('closed'))[0]"
       },
@@ -93,7 +123,9 @@
     },
     {
       "name": "changed_host_data_fences_admission",
-      "variables": {"kind": "str"},
+      "variables": {
+        "kind": "str"
+      },
       "assert": "not admitted(kind, 'changing')"
     }
   ],
@@ -112,14 +144,18 @@
       "function": "precedes",
       "target": "candidate_rank < incumbent_rank",
       "replacement": "True",
-      "detects": ["property.render_precedes_plot"]
+      "detects": [
+        "property.render_precedes_plot"
+      ]
     },
     {
       "name": "recovery_admits_bake",
       "function": "step",
       "target": "state.phase == \"ready\"",
       "replacement": "True",
-      "detects": ["property.ordinary_work_is_fenced_during_recovery"]
+      "detects": [
+        "property.ordinary_work_is_fenced_during_recovery"
+      ]
     }
   ]
 }

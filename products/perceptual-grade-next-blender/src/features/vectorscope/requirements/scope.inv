@@ -9,6 +9,99 @@
   "invariants": {},
   "properties": [
     {
+      "name": "derived_request_does_not_enqueue_capture",
+      "variables": {
+        "state": "State"
+      },
+      "assume": [
+        "state.scope.desired_generation is None or state.scope.capture_signature != 'input' or state.scope.source_signature != 'input' or state.scope.analysis_signature != 'grade' or state.scope.revision != 1"
+      ],
+      "lets": {
+        "transition": "step(state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='grade', ready=True, revision=1))"
+      },
+      "assert": "transition.effects.evaluate_derived and not transition.effects.enqueue and transition.state.scope.queued_generation is None and transition.state.scheduler == state.scheduler"
+    },
+    {
+      "name": "stale_derived_result_is_inert",
+      "variables": {
+        "state": "State",
+        "generation": "int",
+        "capture": "str",
+        "source": "str",
+        "analysis": "str",
+        "revision": "int"
+      },
+      "assume": [
+        "state.scope.desired_generation is None or state.scope.desired_generation != generation"
+      ],
+      "lets": {
+        "transition": "step(state, Event('derived_result', ticket_generation=generation, capture_signature=capture, source_signature=source, analysis_signature=analysis, revision=revision, success=True))"
+      },
+      "assert": "transition == Transition(state, Effects())"
+    },
+    {
+      "name": "matching_derived_result_publishes_current",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "requested": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='grade', ready=True, revision=revision))",
+        "generation": "requested.state.scope.desired_generation",
+        "result": "step(requested.state, Event('derived_result', ticket_generation=generation, capture_signature='input', source_signature='input', analysis_signature='grade', revision=revision, success=True))"
+      },
+      "assert": "result.effects.publish and status(result.state.scope, revision, True).status == 'current'"
+    },
+    {
+      "name": "older_analysis_result_publishes_retained",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "first": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, ready=True, revision=revision))",
+        "latest": "step(first.state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=7, analysis_generation=2, ready=True, revision=revision + 1))",
+        "result": "step(latest.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, success=True, revision=revision + 1))"
+      },
+      "assert": "result.effects.publish and result.state.scope.published_analysis_generation == 1 and result.state.scope.published_current_generation is None and status(result.state.scope, revision + 1, True).status != 'current'"
+    },
+    {
+      "name": "different_source_generation_result_is_inert",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "first": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, ready=True, revision=revision))",
+        "latest": "step(first.state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=8, analysis_generation=2, ready=True, revision=revision + 1))",
+        "result": "step(latest.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, success=True, revision=revision + 1))"
+      },
+      "assert": "result == Transition(latest.state, Effects())"
+    },
+    {
+      "name": "older_than_displayed_analysis_result_is_inert",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "first": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, ready=True, revision=revision))",
+        "latest": "step(first.state, Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=7, analysis_generation=2, ready=True, revision=revision + 1))",
+        "displayed": "step(latest.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='latest', source_generation=7, analysis_generation=2, success=True, revision=revision + 1))",
+        "result": "step(displayed.state, Event('derived_result', ticket_generation=latest.state.scope.desired_generation, capture_signature='input', source_signature='input', analysis_signature='older', source_generation=7, analysis_generation=1, success=True, revision=revision + 1))"
+      },
+      "assert": "result == Transition(displayed.state, Effects())"
+    },
+    {
+      "name": "failed_derived_result_is_visible_and_not_published",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "requested": "step(initial_state(), Event('derived_request', capture_signature='input', source_signature='input', analysis_signature='grade', ready=True, revision=revision))",
+        "generation": "requested.state.scope.desired_generation",
+        "result": "step(requested.state, Event('derived_result', ticket_generation=generation, capture_signature='input', source_signature='input', analysis_signature='grade', revision=revision, error='GPU unavailable', success=False))",
+        "readout": "status(result.state.scope, revision, True)"
+      },
+      "assert": "not result.effects.publish and readout.status == 'error' and readout.error == 'GPU unavailable' and not readout.show_plot"
+    },
+    {
       "name": "stale_start_receipt_is_inert",
       "variables": {
         "state": "State",

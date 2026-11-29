@@ -3,7 +3,8 @@
 
 typedef struct {
     float chromaStops[4][6];
-    float hueDegrees[4][6];
+    float hueRotationDegrees[4];
+    float hueGapRatios[4][5];
     float scaleStops[4][6];
     float3 adaptanceTargets[4];
     float halfSaturation;
@@ -102,13 +103,6 @@ __DEVICE__ float pg_warp_attenuation(float chroma, float toe) {
     return t / _sqrtf(pg_hypot(c * c, t * t));
 }
 
-__DEVICE__ float pg_warp_radius_coefficient(float source, float target, float toe) {
-    float attenuation = pg_warp_attenuation(source, toe);
-    float ratio = target / source;
-    if (ratio >= 1.0f) return 1.0f + (ratio - 1.0f) / (1.0f - attenuation);
-    return (ratio - attenuation) / (1.0f - attenuation);
-}
-
 __DEVICE__ float pg_warp_radius_gain(float chroma, float coefficient, float toe) {
     float attenuation = pg_warp_attenuation(chroma, toe);
     if (coefficient < 1.0f) return coefficient + (1.0f - coefficient) * attenuation;
@@ -122,11 +116,9 @@ __DEVICE__ float pg_warp_radius_gain(float chroma, float coefficient, float toe)
     return 1.0f + (coefficient - 1.0f) * complement;
 }
 
-__DEVICE__ float pg_warp_radial_coefficient(PGWarpSector sector, PGWarpRing source,
-                                               PGWarpRing target, float toe) {
+__DEVICE__ float pg_warp_radial_coefficient(PGWarpSector sector, PGWarpRing stops) {
     int left = sector.index;
     int right = (left + 1) % 6;
-    float a = pg_warp_radius_coefficient(source.value[left], target.value[left], toe);
-    float b = pg_warp_radius_coefficient(source.value[right], target.value[right], toe);
-    return _expf(pg_warp_lerp(_logf(a), _logf(b), pg_smoother(sector.fraction)));
+    float amount = pg_warp_lerp(stops.value[left], stops.value[right], pg_smoother(sector.fraction));
+    return _exp2f(amount);
 }

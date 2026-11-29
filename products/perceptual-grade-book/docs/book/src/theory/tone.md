@@ -65,7 +65,7 @@ The gain is positive for a nonblack output, preserving the sign of \(J_A\), hue 
 
 <p class="figure-caption">This positive-branch example starts at \(H=100,\ C=20\). Preserving \(C/J_A\) holds saturation constant; squared-H chroma coupling instead changes saturation in proportion to mapped \(H\).</p>
 
-Reference Nits defaults to 203 and sets White’s neutral lightness. Highlights uses the effective peak, at least twice Reference Nits. After this remap, Color’s tone-dependent coefficients use the resulting magnitude \(M_2\). The complete analytic Model currently fixes Grade white to D65 and Reference Nits to 203; its lower-level Tone helper accepts a wider effective-reference range.
+Reference Nits defaults to 203 and sets White’s neutral lightness. Highlights uses the effective peak, at least twice Reference Nits. After this remap, Original Unified Chroma evaluates its saturation and tonal chroma controls at post-Tone \(J_A\). Optional Stage 3B rows also use \(|J_A|\). The legacy reference Color coefficient path uses the resulting magnitude \(M_2\) and remains for compatibility. The complete analytic Model currently fixes Grade white to D65 and Reference Nits to 203; its lower-level Tone helper accepts a wider effective-reference range.
 
 ## Targets and the effective configuration
 

@@ -488,7 +488,10 @@ invariant_proof(
 
 invariant_proof(
     name = "proof_scheduler",
-    required_mutations = ["ignore_class_order", "recovery_admits_bake"],
+    required_mutations = [
+        "ignore_class_order",
+        "recovery_admits_bake",
+    ],
     required_properties = [
         "render_precedes_plot",
         "newest_plot_generation_precedes_older_plot",
@@ -497,6 +500,9 @@ invariant_proof(
         "promoted_consistency_has_plot_rank",
         "promoted_consistency_does_not_precede_foreground_plot",
         "higher_priority_plot_can_pause_consistency",
+        "preview_turn_precedes_plot",
+        "plot_cannot_preempt_preview_turn",
+        "render_can_preempt_preview_turn",
         "ordinary_work_is_fenced_during_recovery",
         "startup_admits_consistency_but_fences_interactive_work",
         "render_is_admitted_during_recovery",
@@ -692,7 +698,6 @@ invariant_proof(
         "unmatched_receipt_is_admitted",
         "superseded_capture_overwrites_newer_display",
         "display_ignores_live_context",
-        "preview_ignores_revision",
     ],
     required_properties = [
         "unmatched_or_different_source_receipt_is_inert",
@@ -700,12 +705,9 @@ invariant_proof(
         "superseded_success_cannot_overwrite_newer_display",
         "only_exact_failure_is_visible",
         "display_current_requires_publication_and_live_source",
-        "preview_current_requires_matching_live_receipt",
     ],
     required_witnesses = [
-        "lagging_same_source_preview_is_reachable",
         "current_display_is_reachable",
-        "current_preview_is_reachable",
     ],
     requirements = "src/features/vectorscope/requirements/authority.inv",
     runtime_source = "features/vectorscope/policy/scope.py",
@@ -716,6 +718,13 @@ invariant_proof(
 invariant_proof(
     name = "proof_vectorscope_scope",
     required_properties = [
+        "derived_request_does_not_enqueue_capture",
+        "stale_derived_result_is_inert",
+        "matching_derived_result_publishes_current",
+        "older_analysis_result_publishes_retained",
+        "different_source_generation_result_is_inert",
+        "older_than_displayed_analysis_result_is_inert",
+        "failed_derived_result_is_visible_and_not_published",
         "stale_start_receipt_is_inert",
         "reset_retains_active_capture_for_cancellation",
         "busy_scheduler_rejects_start",

@@ -14,7 +14,7 @@ The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It i
 
 Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Chroma controls change the radius, Hue rotation turns the plane, and the directional pads use its signed \(a\) and \(b\) coordinates.
 
-In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. A Lightness J adjustment changes \(H\); a Chroma \(C\) adjustment changes the radius; selective Adaptance changes the opponent position and achromatic energy. Tonal selectors determine how strongly each operation acts. The [Warp saturation pad](color.md) uses a different, compact coordinate that also depends on achromatic energy.
+In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. Stage 3B Adaptance moves the opponent pair toward a tonal destination while leaving \(J_A\) fixed. The legacy reference Color path's selective cone Adaptance can also change signed energy. Product-specific control and boundary behavior is described in [Stage 3B Warp](color.md).
 
 $$
 H=J_{\mathrm{HK}}=\sqrt{J_A^2+66C}\quad (J_A\ge0),\qquad
@@ -41,8 +41,8 @@ The reference fixes \(Y_b=10\) on Colour's scale where the test white has \(Y_w=
 
 The complete analytic `Model` accepts Grade white D65 with Reference Nits 203, matching its cached boundary context. Its lower-level appearance and Tone helpers accept a wider effective reference range. Product controls may expose a different subset of those lower-level parameters.
 
-The distinction matters on the negative branch: Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Color's tonal selectors also use the post-Tone \(M\). Replacing that magnitude by signed \(H\) would change which tonal controls affect the color.
+The distinction matters on the negative branch: Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Original Unified Chroma and Stage 3B use post-Tone \(|J_A|\) for their tonal controls. The legacy reference Color coefficient path selects from post-Tone \(M\). Replacing one coordinate with another would change those legacy compatibility results.
 
-The [saturation-preserving tone curve](tone.md) remaps lightness while maintaining the tone-stage invariant. [Tone-shaped color operators](color.md) then blend adjustments across tonal regions. [Evaluation and interpolation](evaluation.md) follows the bounded H–K guard and the analytic, native and sampled implementations.
+The [saturation-preserving Tone and integrated Chroma model](tone.md) defines Stage 2. Optional [Stage 3B Warp](color.md) shapes hue, chroma, Adaptance and Scale. [Evaluation and interpolation](evaluation.md) follows the product-specific guard and the analytic, native and sampled implementations.
 
-Stage 3 in the reference evaluates J/C edits, Warp hue/chroma, selective Adaptance, H–K repair, then common positive Scale. With the default guard enabled, nonnegative-\(H\) requests are repaired and negative-\(H\) requests bypass repair; Scale multiplies either carried energy by \(\lambda^2\), preserving its sign. Appearance handoffs carry that post-policy state. Product export boundaries are described in [Architecture and runtime](../development/architecture.md). The [guard chapter](hk-guard.md) explains the nonnegative-energy guarantee and its branch conditions; [credits](../reference/credits.md) lists the model references.
+The default reference Stage 2 is Original Unified Chroma. Its legacy Tone/J/C settings remain a compatibility path. Optional reference Stage 3B ChartWarp operates on \((J_A,a,b)\) and does not invoke the legacy internal H–K guard. Product adapters have their own Warp and guard boundaries. The [guard chapter](hk-guard.md) explains the repair map and its guarantees; [Architecture and runtime](../development/architecture.md) describes where each product applies its boundaries.

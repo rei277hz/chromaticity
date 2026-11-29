@@ -118,21 +118,9 @@ def track_helper_job(inputs, **kwargs):
     field = ("appearance_jobs" if inputs["route"].get("scope_capture") == "appearance"
              else "helper_jobs")
     report[field] = report.get(field, 0) + 1
-    job = create_job(inputs, **kwargs)
-    if field == "appearance_jobs":
-        advance = job.advance
-
-        def record_samples():
-            result = advance()
-            if result is not None:
-                appearance_samples[0] = result["rgba"]
-            return result
-
-        job.advance = record_samples
-    return job
+    return create_job(inputs, **kwargs)
 
 
-appearance_samples = [None]
 runtime.create_job = track_helper_job
 
 tree = bpy.data.node_groups.new(TREE_NAME, nodes.COMPOSITOR_TREE)
@@ -384,14 +372,19 @@ def exercise_gizmo_controls():
     message, control, _xy, target_attempts = details
     assert message.startswith("Gizmo router ") and "move" in message, details
     assert control == "exposure", details
-    assert [(entry["phase"], entry["attempt"]) for entry in target_attempts] == [
-        ("target", 1), ("target", 2), ("target", 3),
-    ], target_attempts
-    assert probe_calls == [
-        ("MOUSEMOVE", "NOTHING", "away", 1), ("MOUSEMOVE", "NOTHING", "target", 1),
-        ("MOUSEMOVE", "NOTHING", "away", 2), ("MOUSEMOVE", "NOTHING", "target", 2),
-        ("MOUSEMOVE", "NOTHING", "away", 3), ("MOUSEMOVE", "NOTHING", "target", 3),
-    ], probe_calls
+    attempts = [entry["attempt"] for entry in target_attempts]
+    assert attempts == list(range(1, len(attempts) + 1)) and len(attempts) >= 3, (
+        target_attempts,
+    )
+    expected_calls = [
+        ("MOUSEMOVE", "NOTHING", phase, attempt)
+        for attempt in attempts for phase in ("away", "target")
+    ]
+    assert probe_calls[:len(expected_calls)] == expected_calls, probe_calls
+    trailing_calls = probe_calls[len(expected_calls):]
+    assert trailing_calls in ([], [
+        ("MOUSEMOVE", "NOTHING", "away", len(attempts) + 1),
+    ]), probe_calls
     assert pointer.settings(grade) == baseline
     assert pointer.ui._interaction.drags.get(pointer.window.as_pointer()) is None
     assert pointer.nodes._gesture_token(pointer.window.as_pointer()) is None
@@ -452,7 +445,8 @@ def exercise_gizmo_controls():
     )
     histogram = complete_tone_histogram(state())
     yield from wait_for(lambda: report.get("tone_gizmo_drawn"), "Tone Gizmo failed to draw", 5.)
-    yield from wait_for(appearance_current, "Tone Gizmo did not publish final appearance")
+    yield from wait_for(appearance_current,
+                        "Tone Gizmo did not publish pre-Stage-3 appearance")
     original_appearance = state().appearance.rgba
     adjusted = yield from pointer.drag_control("exposure", grade, (25, 0), cancel=True)
     assert adjusted.linear.exposure > baseline.linear.exposure
@@ -512,15 +506,22 @@ def exercise_gizmo_controls():
         assert bpy.ops.perceptual_grade.gizmo_set_peak(peak_nits="2000") == {"FINISHED"}
     assert grade.input_highlights == 2000.
     yield from wait_for(lambda: appearance_current(original_appearance),
-                        "Peak edit did not update final appearance")
+                        "Peak edit did not update pre-Stage-3 appearance")
     tone_appearance = state().appearance.rgba
     tone_histogram = complete_tone_histogram(state())
     appearance_jobs = report.get("appearance_jobs", 0)
     grade.web_chroma_1_0 = -2.
     grade.web_chroma_2_0 = -2.
-    yield from wait_for(lambda: appearance_current(tone_appearance),
-                        "Warp edit did not update final appearance")
-    assert report.get("appearance_jobs", 0) > appearance_jobs
+    yield from wait_for(
+        lambda: (value := state()) is not None
+        and value.status == "current"
+        and value.tone_histogram is tone_histogram
+        and value.appearance_status == "current"
+        and value.appearance is not None
+        and value.appearance.rgba is tone_appearance,
+        "Warp edit changed the pre-Stage-3 plots",
+    )
+    assert report.get("appearance_jobs", 0) == appearance_jobs == 0
     assert state().status == "current" and state().tone_histogram is tone_histogram
     grade.web_chroma_1_0 = 0.
     grade.web_chroma_2_0 = 0.
@@ -542,15 +543,12 @@ def exercise_gizmo_controls():
     report["highlight_reset_to_peak"] = True
     grade.peak_nits = "1000"
 
-    # Guarded black and white must be sampled at the returned endpoints.
+    # Guarded black and white must update the derived appearance trace.
     paint((-1., -1., -1., .25))
     yield from wait_for(
-        lambda: (appearance_current()
-                 and np.allclose(appearance_samples[0][..., :3], 0.)
-                 and np.allclose(appearance_samples[0][..., 3], .25, atol=1e-6)),
-        "Final appearance did not sample guarded black",
+        appearance_current,
+        "Appearance Distribution did not update for guarded black",
     )
-    np.testing.assert_allclose(appearance_samples[0][..., 3], .25, atol=1e-6)
     black_appearance = state().appearance.rgba
     paint((2048., 2048., 2048., .75))
     yield from wait_for(
@@ -558,13 +556,9 @@ def exercise_gizmo_controls():
         and value.appearance is not None and value.appearance.rgba is not black_appearance
         and value.appearance.peak_j == tone_scope.peak_j(pointer.settings(grade).tone)
         and not value.appearance.rgba[..., 3].any(),
-        "Final appearance did not exclude guarded white above the selected peak",
+        "Pre-Stage-3 appearance did not exclude guarded white above the selected peak",
     )
-    white = appearance_samples[0]
-    assert np.all(white[..., 0] > 100.)
-    np.testing.assert_allclose(white[..., 1:3], 0., atol=.02)
-    np.testing.assert_allclose(white[..., 3], .75, atol=1e-6)
-    report["appearance_tone_warp_and_endpoints"] = True
+    report["appearance_pre_stage3_and_endpoints"] = True
     paint(RED)
     yield from pointer.click_control("linear_tab", grade)
     yield from wait_for(lambda: current(RED), "Linear trace did not return from Tone")

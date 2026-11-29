@@ -26,6 +26,7 @@ component_library(
         "appearance.py": PREFIX + "appearance.py",
         "cube.py": PREFIX + "cube.py",
         "cube_guard.py": PREFIX + "cube_guard.py",
+        "chart_warp.py": PREFIX + "chart_warp.py",
         "export.py": PREFIX + "export.py",
         "grading.py": PREFIX + "grading.py",
         "model.py": PREFIX + "model.py",

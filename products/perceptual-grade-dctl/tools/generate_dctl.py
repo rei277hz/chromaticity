@@ -77,7 +77,6 @@ LGG_ADJUSTMENTS = ("Lift", "Gamma", "Gain")
 SATURATION_PIVOT = 35 / 75
 WEB_FIELDS = (
     ("chroma", "DCTLUI_SLIDER_FLOAT", 16, 0.001),
-    ("hue", "DCTLUI_SLIDER_INT", 360, 1),
     ("scale", "DCTLUI_SLIDER_FLOAT", 8, 0.01),
 )
 
@@ -90,6 +89,16 @@ def number(value):
 
 
 def web_controls():
+    for row in range(4):
+        yield dict(name=f"webhueRotation{row}", type="DCTLUI_SLIDER_INT", default=0,
+                   min=-180, max=180, step=1,
+                   label_id=f"control.web_hue_rotation_{row}.label",
+                   tooltip_id="tooltip.warp.hue_rotation")
+        for gap in range(5):
+            yield dict(name=f"webhueGap{row}{gap}", type="DCTLUI_SLIDER_INT", default=10,
+                       min=1, max=100, step=1,
+                       label_id=f"control.web_hue_gap_{row}_{gap}.label",
+                       tooltip_id="tooltip.warp.hue_gap")
     for row in range(4):
         for handle in range(6):
             for field, kind, limit, step in WEB_FIELDS:
@@ -378,12 +387,16 @@ def stage_call(stage, variant):
 
     # The controls are uniform for this pixel. Aggregate initialization also
     # gives Metal, CUDA and OpenCL a concrete private storage type.
-    arrays = []
-    for field, kind, _, _ in WEB_FIELDS:
-        cast = "(float)" if kind == "DCTLUI_SLIDER_INT" else ""
-        rows = ["{" + ", ".join(f"{cast}web{field}{row}{handle}" for handle in range(6)) + "}"
+    chroma_rows = ["{" + ", ".join(f"webchroma{row}{handle}" for handle in range(6)) + "}"
+                   for row in range(4)]
+    rotations = "{" + ", ".join(f"(float)webhueRotation{row}" for row in range(4)) + "}"
+    gap_rows = ["{" + ", ".join(f"((float)webhueGap{row}{gap} / 10.0f)" for gap in range(5)) + "}"
                 for row in range(4)]
-        arrays.append("{" + ",\n         ".join(rows) + "}")
+    scale_rows = ["{" + ", ".join(f"webscale{row}{handle}" for handle in range(6)) + "}"
+                  for row in range(4)]
+    arrays = ["{" + ",\n         ".join(chroma_rows) + "}", rotations,
+              "{" + ",\n         ".join(gap_rows) + "}",
+              "{" + ",\n         ".join(scale_rows) + "}"]
     centers = [f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH"]
     arrays.extend(["{" + ", ".join(centers) + "}", "adaptanceHalfSaturation"])
     setup = "    PGWarpSettings settings = {\n        " + ",\n        ".join(arrays) + "\n    };\n"

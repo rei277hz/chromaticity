@@ -9,8 +9,10 @@ from statistics import median
 SCHEMA = 1
 CONTROLS = ("exposure", "fit")
 SCENARIOS = ("isolated", "drag")
+OBSERVATION_SCENARIOS = (*SCENARIOS, "plot_pressure")
 METRICS = ("accepted_to_capture", "injected_to_capture")
-GROUP_METRICS = (*METRICS, "displayed_update_gap", "capture_gap")
+GROUP_METRICS = (*METRICS, "accepted_to_grade_publication",
+                 "accepted_to_first_matching_pixel", "displayed_update_gap", "capture_gap")
 STATISTICS = ("p50_seconds", "p95_seconds", "maximum_seconds")
 COMPARISON_STATISTICS = (*STATISTICS, "absolute_maximum_seconds")
 RATE_NAMES = ("accepted_per_second", "displayed_per_second", "superseded_per_second",
@@ -103,6 +105,133 @@ def _observer_cadence(session, prefix, errors):
     return rows
 
 
+def _plot_pressure_observations(session, prefix, errors, capture_set):
+    samples = session.get("samples", ())
+    by_id = {sample.get("sample_id"): sample for sample in samples
+             if isinstance(sample, dict)}
+    scenarios = session.get("plot_pressure_scenarios", [])
+    if not isinstance(scenarios, list):
+        errors.append(prefix + " plot_pressure_scenarios must be a list")
+        return []
+    rows = []
+    for index, scenario in enumerate(scenarios):
+        label = f"{prefix} plot-pressure scenario {index}"
+        if not isinstance(scenario, dict):
+            errors.append(label + " must be an object")
+            continue
+        fixture, control = scenario.get("fixture"), scenario.get("control")
+        if fixture not in ("grade_only", "grade_with_dependent_stack") or control not in CONTROLS:
+            errors.append(label + " has an unsupported fixture or control")
+            continue
+        counters = {}
+        for name in ("requests", "coalesced", "services", "pending_at_stop",
+                     "grade_publications", "pixel_updates", "superseded_edits"):
+            value = scenario.get(name)
+            if type(value) is not int or value < 0:
+                errors.append(label + " has invalid " + name)
+            else:
+                counters[name] = value
+        if counters and counters.get("requests") != (
+                counters.get("coalesced", 0) + counters.get("services", 0)
+                + counters.get("pending_at_stop", 0)):
+            errors.append(label + " plot requests are not accounted as coalesced, served, or pending")
+        sample_ids = scenario.get("sample_ids")
+        if (not isinstance(sample_ids, list) or not sample_ids
+                or any(type(value) is not int or value not in by_id for value in sample_ids)):
+            errors.append(label + " has invalid accepted sample identities")
+            selected_samples = []
+        else:
+            selected_samples = [by_id[value] for value in sample_ids]
+            if len(set(sample_ids)) != len(sample_ids):
+                errors.append(label + " reuses an accepted sample identity")
+        if any(sample.get("scenario") != "plot_pressure"
+               or sample.get("fixture") != fixture or sample.get("control") != control
+               for sample in selected_samples):
+            errors.append(label + " sample identities do not match its fixture")
+        published = [sample for sample in selected_samples
+                     if sample.get("grade_publication_ns") is not None]
+        displayed = [sample for sample in selected_samples
+                     if sample.get("outcome") == "displayed"]
+        grade_latencies = [sample["accepted_to_grade_publication_seconds"]
+                           for sample in published
+                           if sample.get("accepted_to_grade_publication_seconds") is not None]
+        pixel_latencies = [sample["accepted_to_first_matching_pixel_seconds"]
+                           for sample in displayed
+                           if sample.get("accepted_to_first_matching_pixel_seconds") is not None]
+        if len(published) != counters.get("grade_publications"):
+            errors.append(label + " Grade publication count does not match its samples")
+        if len(displayed) != counters.get("pixel_updates"):
+            errors.append(label + " pixel update count does not match its samples")
+        if sum(sample.get("outcome") == "superseded" for sample in selected_samples) != counters.get("superseded_edits"):
+            errors.append(label + " superseded edit count does not match its samples")
+
+        final_id = scenario.get("final_sample_id")
+        final_sample = by_id.get(final_id)
+        final_capture = scenario.get("final_capture")
+        release_ns = _timestamp(scenario.get("release_ns"), label + ".release_ns", errors)
+        final_end_ns = _timestamp(
+            scenario.get("final_capture_end_ns"), label + ".final_capture_end_ns", errors,
+        )
+        if (final_sample is None or final_sample not in selected_samples
+                or final_sample.get("outcome") != "displayed"):
+            errors.append(label + " has no displayed final Grade sample")
+        if not isinstance(final_capture, dict):
+            errors.append(label + " has no final matching-pixel witness")
+        else:
+            interval = _capture_interval(final_capture, label + " final_capture", errors)
+            if interval is not None:
+                if interval not in capture_set:
+                    errors.append(label + " final capture is absent from the session capture log")
+                if final_end_ns is not None and interval[1] != final_end_ns:
+                    errors.append(label + " final capture time does not match its receipt")
+                if final_sample is not None:
+                    for key in ("sample_id", "signature"):
+                        if final_capture.get(key) != final_sample.get(key):
+                            errors.append(label + " final capture " + key + " is stale")
+                    if (release_ns is not None and interval[0] < release_ns
+                            or final_capture.get("matches") is not True
+                            or not _finite_pixels(final_capture.get("observed"))):
+                        errors.append(label + " final pixels do not witness the released Grade")
+
+        for name in ("accepted_to_final_grade_publication_seconds",
+                     "accepted_to_final_pixel_seconds"):
+            value = scenario.get(name)
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not isfinite(value) or value < 0.):
+                errors.append(label + " has invalid " + name)
+        if final_sample is not None:
+            accepted_ns = _timestamp(final_sample.get("accepted_ns"),
+                                     label + ".final_sample.accepted_ns", errors)
+            publication_ns = _timestamp(final_sample.get("grade_publication_ns"),
+                                        label + ".final_sample.grade_publication_ns", errors)
+            if accepted_ns is not None and publication_ns is not None:
+                measured = (publication_ns - accepted_ns) / 1e9
+                if publication_ns < accepted_ns or abs(
+                        measured - scenario.get("accepted_to_final_grade_publication_seconds", -1.)) > 1e-9:
+                    errors.append(label + " Grade publication timing does not match its final sample")
+            pixel_seconds = final_sample.get("accepted_to_first_matching_pixel_seconds")
+            if (pixel_seconds is None or abs(
+                    pixel_seconds - scenario.get("accepted_to_final_pixel_seconds", -1.)) > 1e-9):
+                errors.append(label + " first-pixel timing does not match its final sample")
+        rows.append({
+            "fixture": fixture,
+            "control": control,
+            "requests": counters.get("requests", 0),
+            "coalesced": counters.get("coalesced", 0),
+            "services": counters.get("services", 0),
+            "updates_accepted": len(selected_samples),
+            "grade_publications": len(published),
+            "pixel_updates": len(displayed),
+            "superseded_edits": counters.get("superseded_edits", 0),
+            "grade_publication_latencies": grade_latencies,
+            "pixel_latencies": pixel_latencies,
+            "accepted_to_final_grade_publication_seconds": scenario.get(
+                "accepted_to_final_grade_publication_seconds"),
+            "accepted_to_final_pixel_seconds": scenario.get("accepted_to_final_pixel_seconds"),
+        })
+    return rows
+
+
 def _session_summary(session, ordinal, errors):
     prefix = f"session {ordinal}"
     if not isinstance(session, dict):
@@ -143,7 +272,7 @@ def _session_summary(session, ordinal, errors):
             errors.append(label + " must be an object")
             continue
         control, scenario = sample.get("control"), sample.get("scenario")
-        if control not in CONTROLS or scenario not in SCENARIOS:
+        if control not in CONTROLS or scenario not in OBSERVATION_SCENARIOS:
             errors.append(label + " has an unsupported control or scenario")
             continue
         group = groups.setdefault((control, scenario), {
@@ -213,6 +342,21 @@ def _session_summary(session, ordinal, errors):
             continue
         group["accepted_to_capture"].append((end - accepted) / 1e9)
         group["injected_to_capture"].append((end - injected) / 1e9)
+        for metric, field in (
+                ("accepted_to_grade_publication", "accepted_to_grade_publication_seconds"),
+                ("accepted_to_first_matching_pixel", "accepted_to_first_matching_pixel_seconds")):
+            value = sample.get(field)
+            if value is None:
+                required = (sample.get("grade_publication_ns") is not None
+                            if metric == "accepted_to_grade_publication"
+                            else outcome == "displayed")
+                if scenario == "plot_pressure" and required:
+                    errors.append(label + " is missing " + field)
+            elif (isinstance(value, bool) or not isinstance(value, (int, float))
+                  or not isfinite(value) or value < 0.):
+                errors.append(label + " has invalid " + field)
+            else:
+                group[metric].append(value)
         group["_displayed"].append(end)
         displayed.add((control, scenario, end))
     drag_groups, drag_windows = {}, {}
@@ -286,6 +430,9 @@ def _session_summary(session, ordinal, errors):
     return {
         "session": ordinal,
         "groups": rows,
+        "plot_pressure": _plot_pressure_observations(
+            session, prefix, errors, capture_set,
+        ),
         "drags": [{"control": control, "release_to_capture": summary(values)}
                   for control, values in drag_groups.items()],
         "capture_gap": summary(gaps),
@@ -313,6 +460,19 @@ def summarize_report(report):
         errors.append("Timing run has no sessions")
     results = [_session_summary(session, index, errors) for index, session in enumerate(sessions)]
     profile = report.get("profile", {})
+    if isinstance(profile, dict) and profile.get("plot_pressure") is True:
+        expected_pressure = {
+            (fixture, control)
+            for fixture in ("grade_only", "grade_with_dependent_stack")
+            for control in CONTROLS
+        }
+        for result in results:
+            present = {(row["fixture"], row["control"])
+                       for row in result["plot_pressure"]}
+            if present != expected_pressure:
+                errors.append(
+                    f"session {result['session']} has incomplete plot-pressure fixtures"
+                )
     if isinstance(profile, dict) and "controls" in profile:
         expected_controls = profile["controls"]
         expected_scenarios = profile.get("scenarios", SCENARIOS)
@@ -355,7 +515,7 @@ def summarize_report(report):
                     "draws_per_second": median(row["draws_per_second"] for row in selected),
                 })
     for control in CONTROLS:
-        for scenario in SCENARIOS:
+        for scenario in OBSERVATION_SCENARIOS:
             selected = [row for row in groups if (row["control"], row["scenario"]) == (control, scenario)]
             if not selected:
                 continue
@@ -366,6 +526,33 @@ def summarize_report(report):
                 **{name: _aggregate_metrics(selected, name) for name in GROUP_METRICS},
                 "rates": {name: median(row["rates"][name] for row in selected if row.get("rates") is not None)
                           for name in RATE_NAMES} if any(row.get("rates") is not None for row in selected) else None,
+            })
+    pressure_rows = [row for result in results for row in result["plot_pressure"]]
+    pressure_groups = []
+    for fixture in ("grade_only", "grade_with_dependent_stack"):
+        for control in CONTROLS:
+            selected = [row for row in pressure_rows
+                        if row["fixture"] == fixture and row["control"] == control]
+            if not selected:
+                continue
+            grade_latencies = [value for row in selected
+                               for value in row["grade_publication_latencies"]]
+            pixel_latencies = [value for row in selected for value in row["pixel_latencies"]]
+            pressure_groups.append({
+                "fixture": fixture,
+                "control": control,
+                "sessions": len(selected),
+                "accepted_updates": sum(row["updates_accepted"] for row in selected),
+                "displayed_updates": sum(row["pixel_updates"] for row in selected),
+                "grade_publications": sum(row["grade_publications"] for row in selected),
+                "superseded_edits": sum(row["superseded_edits"] for row in selected),
+                "plot_requests": sum(row["requests"] for row in selected),
+                "coalesced_requests": sum(row["coalesced"] for row in selected),
+                "plot_services": sum(row["services"] for row in selected),
+                "grade_publication_latency": summary(grade_latencies),
+                "pixel_latency": summary(pixel_latencies),
+                "grade_publication_within_100ms": sum(value <= .1 for value in grade_latencies),
+                "pixel_within_100ms": sum(value <= .1 for value in pixel_latencies),
             })
     return {
         "valid": not errors, "errors": errors, "sessions": results, "groups": aggregated,
@@ -378,7 +565,7 @@ def summarize_report(report):
         "capture_duration": _aggregate_metrics(results, "capture_duration"),
         "capture_count": sum(result["capture_count"] for result in results),
         "observer_cadence": observer_cadence,
-        "capture_duration": _aggregate_metrics(results, "capture_duration"),
+        "plot_pressure": pressure_groups,
     }
 
 
@@ -532,6 +719,34 @@ def write_report(output_dir, report, baseline=None):
                      f"{_milliseconds(row['displayed_update_gap'], 'p50_seconds')} / "
                      f"{_milliseconds(row['displayed_update_gap'], 'p95_seconds')} | "
                      f"{rate_text} | {fraction_text} |")
+    if report["summary"]["plot_pressure"]:
+        lines.extend((
+            "",
+            "Synthetic foreground plot pressure submits a same-key GPU plot task at the configured interval. "
+            "It measures scheduler admission and request replacement, not vectorscope calculation or actual Gizmo input.",
+            "",
+            "| Fixture | Control | Displayed / accepted | Plot requests | Coalesced | Plot services | "
+            "Grade publication p50 / p95 / max (ms) | First matching pixels p50 / p95 / max (ms) | "
+            "Grade / pixels within 100 ms |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        ))
+        for row in report["summary"]["plot_pressure"]:
+            grade = row["grade_publication_latency"]
+            pixels = row["pixel_latency"]
+            grade_text = "—" if grade is None else " / ".join(
+                f"{1000 * grade[key]:.3f}"
+                for key in ("p50_seconds", "p95_seconds", "maximum_seconds"))
+            pixel_text = "—" if pixels is None else " / ".join(
+                f"{1000 * pixels[key]:.3f}"
+                for key in ("p50_seconds", "p95_seconds", "maximum_seconds"))
+            grade_fraction = f"{row['grade_publication_within_100ms']} / {row['grade_publications']}"
+            pixel_fraction = f"{row['pixel_within_100ms']} / {row['displayed_updates']}"
+            lines.append(
+                f"| {row['fixture']} | {row['control']} | "
+                f"{row['displayed_updates']} / {row['accepted_updates']} | "
+                f"{row['plot_requests']} | {row['coalesced_requests']} | {row['plot_services']} | "
+                f"{grade_text} | {pixel_text} | {grade_fraction} / {pixel_fraction} |"
+            )
     for row in report["summary"]["drags"]:
         lines.extend(("", f"{row['control']} release to final capture p50 / p95: "
                       f"{_milliseconds(row['release_to_capture'], 'p50_seconds')} / "

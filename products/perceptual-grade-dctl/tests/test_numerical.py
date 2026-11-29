@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 from color_tools.perceptual_grade_reference.grading import Color, ColorSettings, Tone, ToneSettings
 from color_tools.perceptual_grade_reference.model import rgb_matrix
-from tests.support import cone_reference as cone, dctl_reference as reference
+from tests.support import cone_color, cone_reference as cone, dctl_reference as reference
 from tests.support import jc_global_shape, jc_prototype, jc_surface, oracle
 from tests.support.dctl import (
     ANCHOR_CENTER_PROTOTYPES, GAIN_PROTOTYPES, GLOBAL_SHAPE_PROTOTYPES, OVERLAP_PROTOTYPES,
@@ -23,9 +23,11 @@ for row, j, c in zip("SMWH", (.15, -.8, 1.2, .25), (.15, .3, -.4, .1)):
 
 WARP_CONTROLS = {f"web{family}{row}{handle}": value
                  for row in range(4) for handle in range(6)
-                 for family, value in (("hue", 3 * (handle - 2) + row),
-                                       ("chroma", .08 * (handle - 2) - row * .05),
+                 for family, value in (("chroma", .08 * (handle - 2) - row * .05),
                                        ("scale", .10 * (row - 1) + handle * .02))}
+WARP_CONTROLS |= {f"webhueRotation{row}": 3 - 2 * row for row in range(4)}
+WARP_CONTROLS |= {f"webhueGap{row}{gap}": 10 + (row + gap) % 4
+                  for row in range(4) for gap in range(5)}
 WARP_CONTROLS |= {f"tone{row}Adaptance{axis}": value for i, row in enumerate("SMWH")
                   for axis, value in (("A", i + 1.), ("B", -2.))}
 
@@ -1067,23 +1069,60 @@ class NumericalTests(unittest.TestCase):
                         self.assertGreater(np.max(abs(adjusted - wire)), .01)
                         self.assert_stage_close(oracle.run(stage, adjusted, second), wire)
 
-    def test_warp_hue_and_chroma_hit_edited_handles_at_fixed_ja(self):
+    def test_warp_hue_ring_and_chroma_slope_at_fixed_ja(self):
         for peak_index, peak in enumerate(reference.PEAKS):
             geometry = Color(ColorSettings(), Tone(ToneSettings(peak_nits=peak))).web.geometry
             for row, ja in enumerate(geometry.anchors):
                 with self.subTest(peak=peak, row=row):
                     chroma, hue = geometry.radii[row], geometry.angles[row]
-                    wire = cone.pack(ja, chroma * np.cos(hue), chroma * np.sin(hue))
                     controls = {name: value for name, value in WARP_CONTROLS.items()
                                 if name.startswith(("webhue", "webchroma"))}
+                    wire = cone.pack(ja, chroma * np.cos(hue), chroma * np.sin(hue))
                     adjusted = cone.enter(oracle.run("warp", wire, dict(controls, peakNits=peak_index)))
-                    expected_c = geometry.radii[row] * np.exp2([controls[f"webchroma{row}{i}"] for i in range(6)])
-                    expected_h = hue + np.deg2rad([controls[f"webhue{row}{i}"] for i in range(6)])
+                    ratios = [controls[f"webhueGap{row}{gap}"] / 10. for gap in range(5)]
+                    expected_h = cone_color.target_hue_angles(
+                        hue, controls[f"webhueRotation{row}"], ratios)
+                    toe = cone_color.warp_toe(geometry.radii[row][None, :])
+                    stops = np.array([controls[f"webchroma{row}{i}"] for i in range(6)])
+                    expected_c = cone_color.radial_map(chroma, np.exp2(stops), toe[0])
                     np.testing.assert_allclose(adjusted.ja, ja, atol=1.e-3)
                     np.testing.assert_allclose(adjusted.q[:, 1:],
                                                np.column_stack([expected_c * np.cos(expected_h),
                                                                 expected_c * np.sin(expected_h)]),
                                                rtol=3.e-4, atol=2.e-4)
+
+    def test_warp_control_bounds_keep_hue_and_chroma_maps_ordered(self):
+        for peak_index, peak in enumerate(reference.PEAKS):
+            geometry = Color(ColorSettings(), Tone(ToneSettings(peak_nits=peak))).web.geometry
+            hue_settings = {
+                f"webhueRotation{row}": -180 if row % 2 == 0 else 180
+                for row in range(4)
+            }
+            hue_settings.update({f"webhueGap{row}{gap}": 1 if (row + gap) % 2 == 0 else 100
+                                 for row in range(4) for gap in range(5)})
+            for row in range(4):
+                ratios = [hue_settings[f"webhueGap{row}{gap}"] / 10. for gap in range(5)]
+                target = cone_color.target_hue_angles(
+                    geometry.angles[row], hue_settings[f"webhueRotation{row}"], ratios)
+                gaps = np.diff(np.r_[target, target[0] + 2. * np.pi])
+                self.assertTrue(np.all(gaps > 0.))
+
+                toe = cone_color.warp_toe(geometry.radii[row][None, :])[0]
+                chroma = np.r_[0., np.geomspace(toe * 1.e-6, toe * 1.e6, 1001)]
+                for stops in (-16., 16.):
+                    mapped = cone_color.radial_map(chroma, np.exp2(stops), toe)
+                    self.assertTrue(np.all(np.diff(mapped) > 0.))
+                    self.assertEqual(mapped[0], 0.)
+
+            settings = dict(hue_settings)
+            settings.update({f"webchroma{row}{handle}": (-3. if (row + handle) % 2 else 3.)
+                             for row in range(4) for handle in range(6)})
+            wire = cone.pack([18., 32., 55., 70.], [1.2, -2., .7, -1.4], [.3, 1.1, -1.5, .8]).astype("f4")
+            with self.subTest(peak=peak):
+                forward = dict(settings, peakNits=peak_index)
+                actual = self.compare("warp", wire, forward)
+                restored = oracle.run("warp", actual, dict(forward, direction=1))
+                self.assert_stage_close(restored, wire)
 
     def test_warp_adaptance_moves_neutral_to_each_target_and_reach_reduces_shift(self):
         anchors = 100. * Tone(ToneSettings()).target[1:]
@@ -1191,7 +1230,8 @@ class NumericalTests(unittest.TestCase):
     def test_invalid_hues_and_poles_propagate_to_output_diagnostic(self):
         wire = cone.from_xyz(SAMPLES[:3])
         marker = np.tile([400., 0., 400.], (len(wire), 1))
-        np.testing.assert_array_equal(oracle.run("warp", wire, {"webhue20": 360}), marker)
+        np.testing.assert_array_equal(oracle.run("warp", wire, {"webhueRotation2": 181}), marker)
+        np.testing.assert_array_equal(oracle.run("warp", wire, {"webhueGap10": 0}), marker)
         np.testing.assert_array_equal(oracle.run("warp", wire, {"toneSAdaptanceA": 1.e6}), marker)
         for stage in (*STANDALONE_STAGES, "tone_jc", "warp"):
             with self.subTest(stage=stage):

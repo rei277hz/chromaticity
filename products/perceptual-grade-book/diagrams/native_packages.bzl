@@ -133,9 +133,9 @@ BROWSER_PACKAGES = {
         "sha256": "87fc2039ee89cff2b8010fa9535706b1def40031acfc52bf12197dcb3cb7b064"
     },
     "libnss3": {
-        "filename": "libnss3_3.110-1+deb13u4_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/n/nss/libnss3_3.110-1+deb13u4_amd64.deb",
-        "sha256": "8d20d0754039e15e9bd2c8484e98dc9c2982907d4f20834da29a9501913d00b5"
+        "filename": "libnss3_3.110-1+deb13u5_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/n/nss/libnss3_3.110-1+deb13u5_amd64.deb",
+        "sha256": "7059839165c39e734ff59c712fde83ef5ea01328872819dfbabd1c08e75f3116"
     },
     "libp11-kit0": {
         "filename": "libp11-kit0_0.25.5-3_amd64.deb",

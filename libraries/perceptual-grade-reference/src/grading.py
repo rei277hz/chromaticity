@@ -13,6 +13,7 @@ from ..perceptual_grade_core.model.tonal_web import WebSettings, TonalWeb
 from ..perceptual_grade_core.model.selective_adaptance import SelectiveAdaptance
 from ..perceptual_grade_core.model.hk_guard import guard, guard_scaled
 from .warp import GuardedWarpDisplay
+from .chart_warp import ChartWarp, Stage3BSettings
 from ..perceptual_grade_core.model.saturation import project, bounded_project, bounded_unproject
 
 # Derived by buck2 build //libraries/perceptual-grade-core:shadow_anchor.
@@ -43,12 +44,17 @@ class ColorSettings:
     global_gain: float = 0.
     adaptance_half_saturation: float = .25
     web: WebSettings = field(default_factory=WebSettings)
+    stage3b: Stage3BSettings | None = None
 
     def __post_init__(self):
         if isinstance(self.web, dict):
             object.__setattr__(self, 'web', WebSettings(**self.web))
         if not isinstance(self.web, WebSettings):
             raise ValueError('web must be WebSettings or a web settings object')
+        if isinstance(self.stage3b, dict):
+            object.__setattr__(self, 'stage3b', Stage3BSettings(**self.stage3b))
+        if self.stage3b is not None and not isinstance(self.stage3b, Stage3BSettings):
+            raise ValueError('stage3b must be Stage3BSettings or a settings object')
 
 
 def kernel(t, left, right, width):
@@ -273,11 +279,14 @@ class Color(GuardedWarpDisplay):
         self.settings, self.tone, self._boundary = settings, tone, boundary
         self.hk_guard = bool(hk_guard)
         self.web = TonalWeb(settings.web, tone, encoder=encode_cones)
+        self.chart_warp = ChartWarp(settings.stage3b, tone) if settings.stage3b is not None else None
         self.adaptation = SelectiveAdaptance(settings.adaptance, 100*np.asarray(tone.target[1:]),
                                              response_constants(tone.reference)[1], settings.adaptance_half_saturation,
                                              response_math=response_math)
-        self.active = self.web.active or any(np.any(getattr(settings, name)) for name in
-                                           ('lightness', 'chroma', 'adaptance', 'global_gain'))
+        self.active = (self.web.active or
+                       (self.chart_warp is not None and self.chart_warp.settings.active) or
+                       any(np.any(getattr(settings, name)) for name in
+                           ('lightness', 'chroma', 'adaptance', 'global_gain')))
 
     @property
     def boundary(self):
@@ -338,12 +347,16 @@ class Color(GuardedWarpDisplay):
             energy = np.where(np.all(out == q, axis=-1), energy, requested_energy(out, q, appearance.ja))
         else:
             out = q.copy()
+        if self.chart_warp is not None:
+            return self.chart_warp.forward_state(State(out, energy))
         return self.warp_state(State(out, energy), h, c, appearance.energy if hasattr(appearance, 'energy') else appearance.ja*abs(appearance.ja))
 
     def apply(self, appearance):
         return self.apply_state(appearance).q
 
     def scaled_apply_state(self, q, ja, carried_energy=None):
+        if self.chart_warp is not None and self.chart_warp.settings.active:
+            raise ValueError('Chart Stage 3B requires the float64 vector path')
         q, ja = list(map(S, q)), S(ja)
         p = self.settings
         energy = S(carried_energy) if carried_energy is not None else ja*abs(ja)

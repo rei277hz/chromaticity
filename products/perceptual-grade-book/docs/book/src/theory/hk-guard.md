@@ -1,6 +1,6 @@
 # Bounded H–K guard
 
-The analytic reference carries signed achromatic energy through Tone and Color. Color requests can cross into negative energy even when their signed lightness coordinate is nonnegative. With the default `hk_guard=True`, H–K repair shares the adjustment between a bounded increase in lightness and a reduction in chroma while preserving hue. It follows Adaptance and precedes the final positive Scale. Negative lightness takes a signed bypass; `hk_guard=False` is an unrepaired diagnostic mode.
+The reference's legacy Color path carries signed achromatic energy through Tone and Color. Its requests can cross into negative energy even when signed lightness is nonnegative. With `hk_guard=True`, H–K repair shares the adjustment between a bounded increase in lightness and a reduction in chroma while preserving hue. In that path it follows Adaptance and precedes the final positive Scale. Negative requested \(H\) takes a signed bypass; `hk_guard=False` is an unrepaired diagnostic mode. Optional reference Stage 3B ChartWarp does not invoke this internal guard. Resolve applies its H–K repair in XYZ Output after Warp.
 
 ## Set the energy knee
 
@@ -61,17 +61,17 @@ Explicit zero branches handle black and \(C=0\). Rounding protection bounds \(C_
 
 ## Carry energy through Scale and decoding
 
-The reference applies its common positive Scale after repair:
+The legacy reference Color path applies its common positive Scale after repair:
 
 $$
 (a_g,b_g,E_g)\mapsto(\lambda a_g,\lambda b_g,\lambda^2E_g),\qquad \lambda>0.
 $$
 
-The decoder receives the scaled energy directly. Reconstructing it from rounded appearance coordinates can erase a small positive achromatic component. The [Color chapter](color.md#saturation-pad-and-scale) shows why this common Scale leaves its compact saturation pad fixed.
+The decoder receives the scaled energy directly. Reconstructing it from rounded appearance coordinates can erase a small positive achromatic component. The transformation preserves the signed energy relation because Scale multiplies \((a,b)\) by \(\lambda\) and energy by \(\lambda^2\).
 
 Requests above the knee retain their coordinates and energy. Negative requested \(H\) bypasses repair and retains the signed state; the nonnegative-energy guarantee does not cover this branch. Nonfinite inputs are rejected. The signed decoder accepts finite signed energy when its cone responses satisfy \(\lvert r\rvert<400\). Positivity is a repair/export policy rather than a prerequisite for signed inverse evaluation.
 
-The repair equations are implemented by `libraries/perceptual-grade-core/src/perceptual_grade_core/model/hk_guard.py` and applied by `libraries/perceptual-grade-reference/src/grading.py`. [HKCubeLuminance.lean](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/HKCubeLuminance.lean) proves nonnegative repaired energy and achromatic lightness, including strict positivity under positive lightness and reference energy. [WarpRepairedScale.lean](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/WarpRepairedScale.lean) proves that positive Scale preserves these signs. The zero-reference counterexample shows why strict positivity cannot be claimed for every input.
+The repair equations are implemented by `libraries/perceptual-grade-core/src/perceptual_grade_core/model/hk_guard.py` and applied by the legacy reference Color path. [HKCubeLuminance.lean](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/HKCubeLuminance.lean) proves nonnegative repaired energy and achromatic lightness, including strict positivity under positive lightness and reference energy. [WarpRepairedScale.lean](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/WarpRepairedScale.lean) proves that positive Scale preserves these signs under its stated assumptions. The zero-reference counterexample shows why strict positivity cannot be claimed for every input.
 
 ## Project into the export cube
 

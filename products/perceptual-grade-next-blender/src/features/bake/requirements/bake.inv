@@ -103,7 +103,9 @@
     },
     {
       "name": "resume_requires_current_retired_request",
-      "variables": {"current": "Optional[str]"},
+      "variables": {
+        "current": "Optional[str]"
+      },
       "lets": {
         "paused": "State('pausing', 'a')",
         "resume": "step(paused, Event('cancelled', current_signature=current))"

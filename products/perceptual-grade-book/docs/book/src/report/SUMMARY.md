@@ -7,7 +7,7 @@
 - [Linear correction](theory/linear.md)
 - [Appearance coordinates and grading](theory/structure.md)
   - [Saturation-preserving tone curve](theory/tone.md)
-  - [Tone-shaped color operators](theory/color.md)
+  - [Stage 3B Warp](theory/color.md)
 - [Bounded H–K guard](theory/hk-guard.md)
 - [Evaluation and interpolation](theory/evaluation.md)
   - [Direct and sampled evaluation](theory/lut.md)

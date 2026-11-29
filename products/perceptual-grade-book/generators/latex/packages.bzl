@@ -58,10 +58,10 @@ TEX_PACKAGES = {
         "sha256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f",
     },
     "libbrotli1": {
-        "version": "1.1.0-2+b7",
-        "filename": "libbrotli1_1.1.0-2+b7_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+b7_amd64.deb",
-        "sha256": "0fb79f88db210afbd69282ab9649e525f393ec6950ca34da1a6b359250b8d7db",
+        "version": "1.1.0-2+deb13u1",
+        "filename": "libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+        "sha256": "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9",
     },
     "libbz2_1_0": {
         "version": "1.0.8-6",
@@ -70,10 +70,10 @@ TEX_PACKAGES = {
         "sha256": "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310",
     },
     "libc6": {
-        "version": "2.41-12+deb13u4",
-        "filename": "libc6_2.41-12+deb13u4_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u4_amd64.deb",
-        "sha256": "967aa62605721081c3eb2a17650611a792aa802d76a6511d1840242623d204c9",
+        "version": "2.41-12+deb13u5",
+        "filename": "libc6_2.41-12+deb13u5_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb",
+        "sha256": "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf",
     },
     "libcap2": {
         "version": "1:2.75-10+deb13u1+b3",
@@ -124,10 +124,10 @@ TEX_PACKAGES = {
         "sha256": "7ae91ec59857cc8e375eb2bdd371a4a69daea38f7787d06d474a847867d852b1",
     },
     "libfreetype6": {
-        "version": "2.13.3+dfsg-1+deb13u1",
-        "filename": "libfreetype6_2.13.3+dfsg-1+deb13u1_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u1_amd64.deb",
-        "sha256": "e4947f3291528f03d574f2b01d5c5fc45c58c47480f32888a5cdf0f231ab584e",
+        "version": "2.13.3+dfsg-1+deb13u2",
+        "filename": "libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb",
+        "sha256": "b57a449c874f2cc126a48149daa27b8d1a8935fbf1609ccfe28ca1610d00ee29",
     },
     "libgcc_s1": {
         "version": "14.2.0-19",
@@ -286,10 +286,10 @@ TEX_PACKAGES = {
         "sha256": "2e0c13c0ddbde12968c2c713c2e0474a5b78e90d5216031256a725e8c76aa31c",
     },
     "liblzma5": {
-        "version": "5.8.1-1+deb13u1",
-        "filename": "liblzma5_5.8.1-1+deb13u1_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u1_amd64.deb",
-        "sha256": "1cfcc6e0dc36f438a79b6e2189facdb9d150b08f57d190a60e01c98075c7f896",
+        "version": "5.8.1-1+deb13u2",
+        "filename": "liblzma5_5.8.1-1+deb13u2_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb",
+        "sha256": "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec",
     },
     "libmount1": {
         "version": "2.41.5-0+deb13u1",
@@ -322,10 +322,10 @@ TEX_PACKAGES = {
         "sha256": "59a0dfce63ebc91dad24a5237d7f8c22b93d990b00c7fdc2f4edc9fa4ebb07e1",
     },
     "libpcre2_8_0": {
-        "version": "10.46-1~deb13u2",
-        "filename": "libpcre2-8-0_10.46-1~deb13u2_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u2_amd64.deb",
-        "sha256": "1252b96a5bc44bb5db982bef8eb18e54f5047cede2aff641bce4f8e1edb91c3e",
+        "version": "10.46-1~deb13u3",
+        "filename": "libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+        "sha256": "e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040",
     },
     "libpng16_16t64": {
         "version": "1.6.48-1+deb13u6",
@@ -514,9 +514,9 @@ TEX_PACKAGES = {
         "sha256": "7a51d3e9f389e98d246e0ad49c181621751a3a1cdd858ca4324e6a57d8e54e10",
     },
     "zlib1g": {
-        "version": "1:1.3.dfsg+really1.3.1-1+b1",
-        "filename": "zlib1g_1.3.dfsg+really1.3.1-1+b1_amd64.deb",
-        "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+b1_amd64.deb",
-        "sha256": "015be740d6236ad114582dea500c1d907f29e16d6db00566ca32fb68d71ac90d",
+        "version": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+        "filename": "zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+        "sha256": "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb",
     },
 }

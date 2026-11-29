@@ -161,12 +161,10 @@ def _vectorscope_coverage_invariant(owner, node):
 
 
 def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None,
-                         upstream_grades=None, watch=None, scope_capture="input"):
+                         upstream_grades=None, watch=None):
     """Freeze a Grade scope capture and its render-domain identity."""
     import bpy
 
-    if scope_capture not in {"input", "appearance"}:
-        raise ValueError("Vectorscope capture kind is not supported")
     tree_type = getattr(getattr(node, "id_data", None), "bl_idname", None)
     if getattr(node, "bl_idname", None) not in GRADE_TYPES | PER_NODE_TYPES:
         raise RouteBlocked("target", "Vectorscope requires a Grade node")
@@ -320,13 +318,28 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
     if watch is not None:
         owner_pointer = getattr(owner, "as_pointer", None)
         owner_tree_pointer = getattr(getattr(owner, "node_tree", None), "as_pointer", None)
+        grade_data = getattr(node, "pg_grade", None)
+        grade_data_pointer = getattr(grade_data, "as_pointer", None)
+        kernel = getattr(node, "node_tree", None)
+        kernel_pointer = getattr(kernel, "as_pointer", None)
+        target_grade_pointer = (None if grade_data_pointer is None
+                                else int(grade_data_pointer()))
+        target_kernel_pointer = (None if kernel_pointer is None
+                                 else int(kernel_pointer()))
+        if target_grade_pointer in walker.dependency_pointers:
+            target_grade_pointer = None
+        if target_kernel_pointer in walker.dependency_pointers:
+            target_kernel_pointer = None
         watch.update(
             input_graph_covered=input_graph_covered,
             coverage_invariant=coverage_invariant,
             input_tree_pointers=tuple(sorted(walker.input_tree_pointers)),
+            input_dependency_pointers=tuple(sorted(walker.dependency_pointers)),
             owner_pointer=None if owner_pointer is None else int(owner_pointer()),
             owner_tree_pointer=(None if owner_tree_pointer is None
                                 else int(owner_tree_pointer())),
+            target_grade_pointer=target_grade_pointer,
+            target_kernel_pointer=target_kernel_pointer,
         )
 
     route = dict(
@@ -342,8 +355,6 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
         width=width, height=height, view=view, images=still_images,
         dynamic_images=dynamic_images,
     )
-    if scope_capture == "appearance":
-        route["scope_capture"] = scope_capture
     structural_graph, image_sources = _vectorscope_structural_graph(input_graph, input_images)
     source_observation = (
         "pg-vectorscope-source-v1", kind, route["owner_key"], route["root_key"],
@@ -353,7 +364,6 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
     route["source_signature"] = digest(source_observation)
     route["capture_signature"] = digest((
         "pg-vectorscope-capture-v1", route["source_signature"],
-        route.get("scope_capture", "input"),
         route["frame"], route["subframe"], view, scene_observation,
         coverage_invariant, input_graph, input_images,
     ))

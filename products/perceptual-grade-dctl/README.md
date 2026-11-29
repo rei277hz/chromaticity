@@ -9,7 +9,7 @@ Tone and Color J/C and Warp. XYZ Output decodes the responses to linear XYZ D65.
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
 | `Perceptual-Grade-2-3A-Cone-Tone-JC.dctl` | Tone curve, unified C Muted and C Vivid gains, shadow and highlight chroma shaping, direction |
-| `Perceptual-Grade-3B-Cone-Warp.dctl` | Chroma, integer hue and scale on six Rec.709 handles across four tonal rows, four Adaptance centers, half saturation, direction |
+| `Perceptual-Grade-3B-Cone-Warp.dctl` | Chroma slope, hue rotation and gap ratios, Scale on six Rec.709 handles across four tonal rows, four Adaptance centers, half saturation, direction |
 | `Perceptual-Grade-4-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression, and decode to linear XYZ D65 |
 
 ## Install and use
@@ -46,8 +46,9 @@ To undo both within the same cone chain, place their copies between Forward
 Warp and XYZ Output, in the order Warp **Inverse** → Tone J/C **Inverse**, with
 matching settings and Peak Nits.
 
-Warp uses 57 floating-point sliders and 24 integer hue sliders in degrees.
-That keeps the floating-point sliders within Resolve's limit of 64 per DCTL.
+Warp uses 57 floating-point sliders and 24 integer controls for hue rotation and
+gap ratios. That keeps the floating-point sliders within Resolve's limit of 64
+per DCTL.
 
 XYZ Output preserves signed and HDR values, including values above 1024. The
 Resolve chain omits the input RGB repair and AP1-D65 boundary mapping used

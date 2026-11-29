@@ -1,4 +1,4 @@
-"""Isolated capture of a Grade's input or guarded final appearance."""
+"""Isolated capture of a Grade's input."""
 
 from pathlib import Path
 import tempfile
@@ -98,21 +98,6 @@ def _expose_output(tree, parents, source, socket_type, prefix):
         source = _socket(group.outputs, field.identifier)
         tree = parent
     return source
-
-
-def _appearance_outputs(root, group_path, node_name):
-    """Expose Grade's guarded final-appearance tap through private copies."""
-    from ..grade import appearance_endpoint
-
-    tree, parents, target = _occurrence(root, group_path, node_name)
-    kernel, outputs, grade_parents = appearance_endpoint.resolve(tree, target)
-    parents.extend(grade_parents)
-    fields = (
-        (outputs[0], "NodeSocketColor", "Appearance "),
-        (outputs[1], "NodeSocketFloat", "Appearance Alpha "),
-    )
-    return tuple(_expose_output(kernel, parents, source, socket_type, prefix)
-                 for source, socket_type, prefix in fields)
 
 
 def _socket(sockets, name):
@@ -292,8 +277,6 @@ def _read_buffer(image):
 def _raw_compositor_image(route, scene):
     """Resolve the connected Image when Blender uses its raw channels."""
     import bpy
-    if route.get("scope_capture") == "appearance":
-        return None
     tree = compositor_root(bpy, scene, route)
     for name in tuple(route.get("group_path", ())):
         group = tree.nodes.get(str(name))
@@ -327,7 +310,7 @@ def capture_loaded_image(route):
     """Read a bounded, already loaded input without freezing a scene snapshot."""
     import bpy
 
-    if route["owner_kind"] != "compositor" or route.get("scope_capture") == "appearance":
+    if route["owner_kind"] != "compositor":
         return None
     scene = route_datablock(bpy, bpy.data.scenes, route, "scene")
     if scene is None:
@@ -378,15 +361,7 @@ def _compositor_capture(route, scene, context):
     root = compositor_root(bpy, scene, route)
     tree = root.copy()
     path, target = route.get("group_path", ()), route["node_name"]
-    if route.get("scope_capture") == "appearance":
-        packed, opacity = _appearance_outputs(tree, path, target)
-        restore = tree.nodes.new("CompositorNodeSetAlpha")
-        restore.inputs["Type"].default_value = "Replace Alpha"
-        tree.links.new(packed, restore.inputs["Image"])
-        tree.links.new(opacity, restore.inputs["Alpha"])
-        output = restore.outputs["Image"]
-    else:
-        output, = _sources(tree, path, target, route.get("socket_name", "Color"))
+    output, = _sources(tree, path, target, route.get("socket_name", "Color"))
     for node in tuple(tree.nodes):
         if node.bl_idname in {"NodeGroupOutput", "CompositorNodeViewer", "CompositorNodeOutputFile"}:
             tree.nodes.remove(node)
@@ -517,12 +492,11 @@ def _aov(view_layer, tree, name, output=None, *, value=False):
         tree.links.new(output, destination)
 
 
-def _resolve_shader_aovs(rgba, alpha, mask, *, appearance):
+def _resolve_shader_aovs(rgba, alpha, mask):
     coverage = np.clip(mask, 0.0, 1.0)
     opacity = np.clip(alpha, 0.0, coverage)
-    weight = opacity if appearance else coverage
-    visible = weight > 1e-8
-    np.divide(rgba[..., :3], weight[..., None], out=rgba[..., :3],
+    visible = coverage > 1e-8
+    np.divide(rgba[..., :3], coverage[..., None], out=rgba[..., :3],
               where=visible[..., None])
     rgba[..., :3][~visible] = 0.0
     rgba[..., 3] = opacity
@@ -559,12 +533,8 @@ def _shader_capture(route, scene, view_layer, context):
     token = uuid4().hex
     color_name, mask_name = "PGVectorscopeColor_" + token, "PGVectorscopeMask_" + token
     path, target = route.get("group_path", ()), route["node_name"]
-    appearance = route.get("scope_capture") == "appearance"
-    if appearance:
-        output, alpha_output = _appearance_outputs(owner.node_tree, path, target)
-    else:
-        output, alpha_output = _sources(owner.node_tree, path, target,
-                                        route.get("socket_name", "Color"), "Alpha")
+    output, alpha_output = _sources(owner.node_tree, path, target,
+                                    route.get("socket_name", "Color"), "Alpha")
     _aov(view_layer, owner.node_tree, color_name, output)
     alpha_name = "PGVectorscopeAlpha_" + token
     _aov(view_layer, owner.node_tree, alpha_name, alpha_output, value=True)
@@ -603,7 +573,7 @@ def _shader_capture(route, scene, view_layer, context):
             rgba = _read_image(color_files[0], (width, height))
             alpha = _read_image(alpha_files[0], (width, height))[..., 0]
             mask = _read_image(mask_files[0], (width, height))[..., 0]
-        return _resolve_shader_aovs(rgba, alpha, mask, appearance=appearance)
+        return _resolve_shader_aovs(rgba, alpha, mask)
 
 
 def capture(inputs, context):
@@ -616,8 +586,6 @@ def capture(inputs, context):
     route = inputs["route"]
     if not isinstance(route, dict) or not isinstance(route.get("view"), dict):
         raise TypeError("Vectorscope capture requires a frozen route and view")
-    if route.get("scope_capture", "input") not in {"input", "appearance"}:
-        raise ValueError("Vectorscope capture kind is not supported")
     with context.measure("capture_snapshot_open"):
         open_snapshot(inputs)
     scene = route_datablock(bpy, bpy.data.scenes, route, "scene")

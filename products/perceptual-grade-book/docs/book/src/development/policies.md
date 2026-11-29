@@ -241,9 +241,20 @@ call before the runtime returns the complete parameter bundle.
 `src/runtime/scheduler.py`. The scheduler admits and orders host-thread work.
 Feature owners still run their worker lanes and retain authority over source
 signatures, publication, and rollback. Render preflight and lifecycle recovery
-remain correctness work. A foreground plot is selected before unrelated Grade
-consistency or Bake work, and the Grade tasks required by that plot are
-promoted until the exact plot can run. Plot generations are latest-only.
+remain correctness work. Its priority order is exact render preflight,
+lifecycle work, a direct Grade image-preview service turn, plots and their
+required promoted consistency, ordinary consistency, then Bake. Plot
+generations are latest-only. Foreground plots win ties, followed by the newest
+request. Only consistency tasks required by the selected plot are promoted.
+
+When a direct Grade image preview and a plot are both pending, the preview gets
+a bounded 100 ms service window. New plot requests cannot displace the direct
+Grade task during that window. A ready plot then receives a turn before the
+preview resumes, unless render or lifecycle work is ready. The window bounds
+scheduler preference. Image publication still depends on preparation and on
+Blender permitting the write. A dependent Stack LUT task lists the affected
+direct Grade publication tasks as prerequisites, so an edit reaches those
+Grade nodes before their dependent Stack.
 
 Initial extension enable uses a `starting` phase. It permits Grade consistency
 and exact render work while fencing plot captures and manual Bake. The startup
@@ -254,11 +265,10 @@ old task demand, repair Grade kernels before Bake output reconciliation, and
 admit plots only after the saved project is coherent. Exact render preflight
 can establish consistency for its own scene and frame during that fence.
 
-Appearance Distribution can publish a bounded GPU preview from current input
-samples and validated Grade parameter images. Exact capture remains queued to
-replace that preview after the controls settle. A retained trace remains
-visible while either replacement is being prepared, with its freshness
-reported separately.
+When the scope has matching cached input pixels, its plot task can run while
+Grade and Stack kernel updates are pending. On a cache miss, the scheduler can
+promote the upstream consistency tasks needed for a fresh capture. The Live
+Grade scopes section below follows both paths through analysis and publication.
 
 The host scheduler advances one bounded unit at a time. A higher-priority task
 may request cancellation at a worker checkpoint, while the feature owning the
@@ -271,6 +281,26 @@ plots.
 The scalar policy proof is paired with scheduler selection, coalescing,
 startup and recovery admission, synchronous render dispatch, and source-scoped
 preparation tests. Runtime ordering tests do not import Blender.
+
+### Poll ownership and missing-poll regressions
+
+A task must remain registered until its physical work retires or its result is
+published. Removing a source's ordinary consistency task does not imply that a
+running Stack LUT job has stopped. When its last source is forgotten, the
+runtime registers a scheduler-owned retirement poll, cancels the orphaned job,
+and keeps polling it until the GPU lane is released. A shared job stays with
+its remaining source when only one subscriber is forgotten. The regression
+tests are `test_forgotten_active_lut_job_gets_scheduler_owned_retirement_poll`
+and `test_shared_lut_job_stays_with_remaining_source_after_first_source_forget`.
+
+Vectorscope CPU analysis has the same poll-ownership requirement. Its Future
+runs on the single-worker executor, but completion is observed and published
+on Blender's main thread. If an in-flight analysis loses its scheduler task,
+the next poll re-registers it. Lifecycle recovery retires obsolete analysis
+without publishing it. The regression tests are
+`test_poll_restores_scheduler_task_for_in_flight_analysis`,
+`test_lifecycle_recovery_retires_stale_analysis_without_publication`, and
+`test_pixel_analysis_runs_off_main_thread_and_publishes_on_main`.
 
 ## Node output policy
 
@@ -1036,19 +1066,22 @@ Compositor tree or Shader AOVs with the active viewport projection. Bake and the
 scopes share a native capture helper and submit independent jobs. Each feature
 keeps its snapshot files until its job retires.
 
-The scope policy distinguishes structural source identity, capture identity,
-and analysis identity. A Linear or Tone edit can reuse matching input samples.
-Frame, viewport, and upstream changes can require a fresh capture. Property
-and dependency callbacks invalidate the affected readouts immediately. The
-timer reconciles the invalidation against the observed demand and schedules
-the first ready request in capture queue order.
+The scope tracks source identity separately from the analysis requested for
+those pixels. A Linear or Tone edit reuses matching Grade input samples. A
+frame change, viewport change, or upstream edit can require a fresh capture.
+The host scheduler selects eligible plot work by foreground editor and then
+request priority. Repeated edits replace the queued analysis for that editor.
 
-The renderer reads the policy's display status. A complete Linear or Tone
-result from the same source can remain visible as Updating. Appearance
-Distribution shows an exact current capture or an explicitly labeled drag
-preview with matching input and Grade receipts. A retired request cannot update
-a reopened editor. White drag keeps the input receipt and samples captured at
-the start of the gesture while its own edits change the analysis.
+After capture releases its GPU resources, one CPU worker evaluates Stages 1
+and 2 on the samples and computes the Tone Curve histogram and Appearance
+Distribution from the same appearance, before Adaptance and Warp. Blender's
+main thread polls the worker and publishes complete results. During continuous
+edits, a completed distribution for the same source generation may advance
+the displayed trace while a newer analysis is queued. Only a result matching
+current demand becomes current. A completion from an obsolete source or
+older than the displayed generation cannot overwrite the plot. White drag
+retains its starting input receipt and samples while its edits change the
+analysis.
 
 The Linear analysis plots alpha-weighted Rec.709 Cb/Cr density. The focused
 tests cover histogram coordinates, sample filtering, and receipt ordering.
@@ -1063,6 +1096,11 @@ behavior. For example:
 
 * `src/requirements/preparation.inv` proves latest-demand replacement and receipt
   correlation; it does not prove executor cancellation.
+* `src/requirements/scheduler.inv` checks scalar priority comparisons,
+  preemption, lifecycle admission, and bounded retry delays. Runtime tests
+  exercise selection among queued tasks, resource ownership, and completion
+  polling. Installed Blender tests exercise publication and recovery with
+  real Grade and Stack nodes.
 * `src/features/grade/requirements/color_authoring.inv` proves scalar ownership and capture/clear
   admission. Exact floating-point baselines, cyclic geometry, closest-angle
   projection, and radial Adaptance limiting belong to the runtime tests.
@@ -1088,9 +1126,8 @@ behavior. For example:
   Blender's live scene observations or exclusive host-scope premises.
 * `src/features/vectorscope/requirements/authority.inv` proves scalar
   publication conditions. `scope.inv` proves per-scope freshness and active
-  capture admission. The runtime owns editor-keyed storage and FIFO queue
-  ordering, establishes capture identity, completes density analysis, and
-  applies policy effects.
+  capture admission. The runtime owns editor-keyed storage, establishes
+  capture identity, and applies publication effects on Blender's main thread.
 * `src/features/bake/requirements/bake.inv` proves bounded queue capacity, signature admission,
   current-input checks, stale-result discard, cancellation, publication and
   activation rollback, and the derived live/baked/error output policy.

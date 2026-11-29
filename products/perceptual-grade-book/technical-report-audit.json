@@ -36,6 +36,7 @@
       "review": "Explains the saturation-preserving Tone curve, landmark construction, and product-specific evaluation boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/grading.py",
+        "libraries/perceptual-grade-reference/src/unified_chroma.py",
         "products/perceptual-grade-next-blender/src/kernel/tone_ui.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_tone_ui.py"
       ]
@@ -43,28 +44,21 @@
     {
       "path": "theory/color.md",
       "scope": "shared",
-      "review": "Defines current Color J/C, Adaptance, Warp, H-K repair, and Scale behavior, including the distinct Resolve and Blender export orders.",
+      "review": "Defines optional Stage 3B ChartWarp controls, component order, bounded inverse routines, proof scope, and the separate H-K and product boundaries.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/warp.py",
+        "libraries/perceptual-grade-reference/src/chart_warp.py",
+        "libraries/perceptual-grade-reference/src/grading.py",
         "products/perceptual-grade-next-blender/src/kernel/color_prepare.py",
         "products/perceptual-grade-next-blender/src/kernel/color_resolution.py",
-        "products/perceptual-grade-next-blender/src/features/grade/color_authoring.py",
-        "products/perceptual-grade-next-blender/src/kernel/stage2_parameters.py",
-        "products/perceptual-grade-next-blender/tools/template_build/color_graph.py",
         "products/perceptual-grade-next-blender/src/features/grade/host.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_color_preparation.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_color_resolution.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_color_authoring.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_color_transport.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_stage2_parameters.py",
-        "products/perceptual-grade-next-blender/tests/native/test_color_templates.py",
         "products/perceptual-grade-next-blender/tests/native/test_full.py"
       ]
     },
     {
       "path": "theory/evaluation.md",
       "scope": "shared",
-      "review": "Describes direct and prepared evaluation, Stack sampling, carried appearance state, and product boundary behavior.",
+      "review": "Describes Stage 3B and legacy guard routes, Stack appearance handoffs, and distinct reference, Blender, and Resolve export boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/grading.py",
         "products/perceptual-grade-next-blender/tools/template_build/color_graph.py",
@@ -77,7 +71,7 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies bounded H-K repair and its mathematical guarantees at reference, Blender, and Resolve boundaries.",
+      "review": "Specifies the legacy reference H-K repair map, its mathematical guarantees, and product-specific guard placement.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/cube_guard.py",
         "products/perceptual-grade-next-blender/src/kernel/lut.py",
@@ -105,14 +99,19 @@
       "review": "Documents current Blender feature ownership, runtime composition, lifecycle coordination, and publication boundaries.",
       "evidence": [
         "products/perceptual-grade-next-blender/src/features/grade/host.py",
+        "products/perceptual-grade-next-blender/src/runtime/scheduler.py",
+        "products/perceptual-grade-next-blender/src/features/vectorscope/runtime.py",
         "products/perceptual-grade-next-blender/src/runtime/preparation.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_preparation_runtime.py"
+        "products/perceptual-grade-next-blender/tests/runtime/test_preparation_runtime.py",
+        "products/perceptual-grade-next-blender/tests/runtime/test_scheduler.py",
+        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py",
+        "products/perceptual-grade-next-blender/tests/native/test_full.py"
       ]
     },
     {
       "path": "development/policies.md",
       "scope": "blender",
-      "review": "Documents current Blender policy machines and effect consumers for Grade authoring, lifecycle, rendering, baking, interaction, and Vectorscope.",
+      "review": "Documents Blender policy contracts, central task priority, recovery, and the scheduler polling regressions for Stack LUT retirement and Vectorscope analysis.",
       "evidence": [
         "products/perceptual-grade-next-blender/src/features/grade/policy/color_authoring.py",
         "products/perceptual-grade-next-blender/src/features/grade/requirements/color_authoring.inv",
@@ -255,9 +254,11 @@
     {
       "path": "development/forward-inverse-math.md",
       "scope": "shared",
-      "review": "Specifies forward and inverse contracts for the analytic reference, Blender Stack, and Resolve DCTL chain, including their different export boundaries.",
+      "review": "Specifies Original Unified Chroma, optional Stage 3B, inverse solver and proof scopes, and distinct reference, Blender Stack, and Resolve DCTL boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/grading.py",
+        "libraries/perceptual-grade-reference/src/unified_chroma.py",
+        "libraries/perceptual-grade-reference/src/chart_warp.py",
         "libraries/perceptual-grade-reference/src/inverse.py",
         "products/perceptual-grade-next-blender/src/kernel/color_resolution.py",
         "products/perceptual-grade-next-blender/src/features/grade/color_authoring.py",
@@ -350,6 +351,7 @@
         "products/perceptual-grade-next-blender/tests/runtime/test_scheduler.py",
         "products/perceptual-grade-next-blender/tests/runtime/test_scheduler_render.py",
         "products/perceptual-grade-next-blender/tests/runtime/test_preparation_runtime.py",
+        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py",
         "products/perceptual-grade-next-blender/tests/installed/test_installed.py"
       ]
     },
