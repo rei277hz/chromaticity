@@ -78,7 +78,6 @@ def keyframes(tree):
 class ScopePointer:
     _MOVES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
     _EVENTS = _MOVES | {"LEFTMOUSE", "RIGHTMOUSE", "ESC", "R", "WINDOW_DEACTIVATE"}
-    _HOVER_ATTEMPTS = 3
     _HOVER_RETRY_INTERVAL = 0.25
     _HOVER_OFFSET = 8
 
@@ -387,22 +386,22 @@ class ScopePointer:
         away = self._hover_away_point(point)
         target_moves = []
         delivery_deadline = time.monotonic() + 5
-        for attempt in range(1, self._HOVER_ATTEMPTS + 1):
-            if time.monotonic() >= delivery_deadline:
-                break
+        attempt = 0
+        while time.monotonic() < delivery_deadline:
+            attempt += 1
             # Let Blender process the away move before queuing the target.
             self.event_at("MOUSEMOVE", "NOTHING", away,
                           phase="away", attempt=attempt)
-            yield .05
+            yield self._HOVER_RETRY_INTERVAL
             if time.monotonic() >= delivery_deadline:
                 break
             move = self.event_at("MOUSEMOVE", "NOTHING", point,
                                  phase="target", attempt=attempt)
             target_moves.append(move)
-            attempt_deadline = delivery_deadline
-            if attempt < self._HOVER_ATTEMPTS:
-                attempt_deadline = min(attempt_deadline,
-                                       time.monotonic() + self._HOVER_RETRY_INTERVAL)
+            attempt_deadline = min(
+                delivery_deadline,
+                time.monotonic() + self._HOVER_RETRY_INTERVAL,
+            )
             while self._acknowledged is None and time.monotonic() < attempt_deadline:
                 yield .05
             if self._acknowledged is not None:

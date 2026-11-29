@@ -1053,6 +1053,27 @@ class BakeRouteTests(unittest.TestCase):
         self.assertEqual(before["source_signature"], after["source_signature"])
         self.assertNotEqual(before["capture_signature"], after["capture_signature"])
 
+    def test_vectorscope_compositor_grade_edits_preserve_input_signatures(self):
+        tree = Tree("Compositor", "CompositorNodeTree")
+        self.scene.compositing_node_group = tree
+        self.scene.view_layers = Collection((ID("View Layer"),))
+        target = self.make_grade(tree, kind="PGCompositorGradePerNode")
+        target.inputs.get("Color").type = "RGBA"
+        source = Node(tree, "CompositorNodeRGB", outputs=(("Image", None),))
+        link(source, "Image", target, "Color")
+        context = SimpleNamespace(
+            scene=self.scene, object=None,
+            space_data=SimpleNamespace(id=self.scene, node_tree=tree, path=()),
+        )
+
+        before = self.scope.describe_vectorscope(target, context)
+        target.pg_grade.pg_linear.exposure = 1.0
+        target.pg_grade.pg_tone.peak_nits = "2000"
+        after = self.scope.describe_vectorscope(target, context)
+
+        self.assertEqual(before["source_signature"], after["source_signature"])
+        self.assertEqual(before["capture_signature"], after["capture_signature"])
+
     def test_vectorscope_compositor_omits_active_context_object_dependency(self):
         tree = Tree("Compositor", "CompositorNodeTree")
         self.scene.compositing_node_group = tree

@@ -327,6 +327,11 @@ class BakeManager:
 
     def _finish_active(self, entry, result):
         self.active = None
+        if entry["state"].phase == "cancelling":
+            effects = self._event(entry, bake_policy.Event("cancelled"))
+            if effects.action == "retire":
+                self._retire(entry)
+            return
         if isinstance(result, CancelledError):
             phase = entry["state"].phase
             effects = self._event(entry, bake_policy.Event(

@@ -115,6 +115,22 @@ class WorkScheduler:
                 self._finish_preview_turn()
         return task is not None
 
+    def release_resources(self, key, resources):
+        """Release resources a running task no longer needs, preserving its priority."""
+        task = self._tasks.get(key)
+        if task is None:
+            return False
+        released = set(resources) & set(task.resources)
+        if not released:
+            return False
+        task.resources = tuple(resource for resource in task.resources
+                                if resource not in released)
+        for resource in released:
+            if self._resource_owners.get(resource) is task:
+                del self._resource_owners[resource]
+        self._wake()
+        return True
+
     def discard_ordinary(self):
         """Withdraw work whose demand will be replaced after lifecycle recovery."""
         for key, task in tuple(self._tasks.items()):

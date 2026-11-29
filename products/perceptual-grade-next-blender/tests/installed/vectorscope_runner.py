@@ -372,14 +372,19 @@ def exercise_gizmo_controls():
     message, control, _xy, target_attempts = details
     assert message.startswith("Gizmo router ") and "move" in message, details
     assert control == "exposure", details
-    assert [(entry["phase"], entry["attempt"]) for entry in target_attempts] == [
-        ("target", 1), ("target", 2), ("target", 3),
-    ], target_attempts
-    assert probe_calls == [
-        ("MOUSEMOVE", "NOTHING", "away", 1), ("MOUSEMOVE", "NOTHING", "target", 1),
-        ("MOUSEMOVE", "NOTHING", "away", 2), ("MOUSEMOVE", "NOTHING", "target", 2),
-        ("MOUSEMOVE", "NOTHING", "away", 3), ("MOUSEMOVE", "NOTHING", "target", 3),
-    ], probe_calls
+    attempts = [entry["attempt"] for entry in target_attempts]
+    assert attempts == list(range(1, len(attempts) + 1)) and len(attempts) >= 3, (
+        target_attempts,
+    )
+    expected_calls = [
+        ("MOUSEMOVE", "NOTHING", phase, attempt)
+        for attempt in attempts for phase in ("away", "target")
+    ]
+    assert probe_calls[:len(expected_calls)] == expected_calls, probe_calls
+    trailing_calls = probe_calls[len(expected_calls):]
+    assert trailing_calls in ([], [
+        ("MOUSEMOVE", "NOTHING", "away", len(attempts) + 1),
+    ]), probe_calls
     assert pointer.settings(grade) == baseline
     assert pointer.ui._interaction.drags.get(pointer.window.as_pointer()) is None
     assert pointer.nodes._gesture_token(pointer.window.as_pointer()) is None

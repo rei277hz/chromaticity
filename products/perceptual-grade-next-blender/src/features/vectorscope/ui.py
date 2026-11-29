@@ -206,8 +206,7 @@ def _tick():
     for key in _last_view.keys() - live_windows:
         del _last_view[key]
     _interaction.reconcile_windows(live_windows)
-    active = (_runtime.poll() if _runtime.coordinator is None
-              else bool(_runtime.active is not None or _runtime.queued))
+    active = _runtime.poll()
     for key, window, area, node, previous in observed:
         current = _readout(key, node, window.scene)
         if _display_changed(previous, current):

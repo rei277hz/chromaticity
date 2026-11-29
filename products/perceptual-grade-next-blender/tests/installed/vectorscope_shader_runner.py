@@ -141,6 +141,54 @@ def state():
         return vectorscope_ui.display_state(bpy.context)
 
 
+def runtime_diagnostics():
+    runtime = vectorscope_ui._runtime
+    active = runtime.active
+    analysis_active = runtime.analysis_active
+    ticket = (active.ticket if active is not None else
+              analysis_active.ticket if analysis_active is not None else None)
+    task_key = None if ticket is None else runtime._task_key(ticket.key)
+    task = (None if task_key is None or runtime.coordinator is None
+            else runtime.coordinator._tasks.get(task_key))
+    job = None if active is None else active.job
+    helper = None if job is None else job.runtime
+    probe_job = None if job is None else job.probe._job
+    capture_job = None if job is None or job.handle is None else job.handle._job
+    helper_log = None if helper is None else helper._log_path
+    log_tail = None
+    if helper_log is not None and helper_log.is_file():
+        with helper_log.open("rb") as stream:
+            stream.seek(max(0, helper_log.stat().st_size - 8000))
+            log_tail = stream.read().decode(errors="replace")
+    return {
+        "active_capture": None if active is None else {
+            "source": active.source,
+            "generation": active.ticket.generation,
+            "job_cancelled": job.cancelled,
+            "probe_state": None if probe_job is None else probe_job.state,
+            "capture_state": None if capture_job is None else capture_job.state,
+            "helper_phase": None if helper is None else helper.phase,
+            "helper_process_exit": (None if helper is None or helper._process is None
+                                    else helper._process.poll()),
+            "helper_log_tail": log_tail,
+        },
+        "active_analysis": None if analysis_active is None else {
+            "generation": analysis_active.ticket.generation,
+            "future_done": analysis_active.future.done(),
+        },
+        "queued_generations": {
+            str(key): value[1].generation for key, value in runtime.queued.items()
+        },
+        "scheduler_phase": (None if runtime.coordinator is None
+                            else runtime.coordinator.phase),
+        "scheduler_task": None if task is None else {
+            "due": task.due,
+            "resources": task.resources,
+            "attempts": task.attempts,
+        },
+    }
+
+
 def wait_for(predicate, message, timeout=120.0):
     checkpoint(message)
     deadline = time.monotonic() + timeout
@@ -158,6 +206,7 @@ def wait_for(predicate, message, timeout=120.0):
                 "trace_nonzero": (0 if trace is None
                                   else int(np.count_nonzero(trace[..., 3]))),
                 "trace_max": 0.0 if trace is None else float(trace[..., 3].max()),
+                "runtime": runtime_diagnostics(),
             }
             assert False, (message, summary)
         yield 0.05
@@ -640,9 +689,20 @@ def scenario():
         published_at = measure["published_at"]
         assert published_at is not None, (label, "no current plot publication receipt")
         direct_publications = measure["direct_publications_ns"]
-        assert set(direct_publications) == {node.as_pointer() for node in direct_nodes}, (
+        expected_direct_nodes = {node.as_pointer() for node in direct_nodes}
+        while (set(direct_publications) != expected_direct_nodes
+               and time.monotonic() < deadline):
+            assert nodes._gesture_token(window.as_pointer()) is not None, (
+                label, "Gizmo drag ended before direct Grade publication",
+            )
+            assert not measure["stack_started_early"], (
+                label, "Stack helper started before direct Grade publication", stack_jobs,
+            )
+            yield 0.01
+        assert set(direct_publications) == expected_direct_nodes, (
             label, "direct Grade outputs did not publish during the Gizmo drag",
             measure, kernel_publications,
+            {key: task.kind for key, task in scheduler_runtime.coordinator._tasks.items()},
         )
         assert measure["accepted_at_ns"] is not None, (
             label, "Grade input acceptance was not timestamped",

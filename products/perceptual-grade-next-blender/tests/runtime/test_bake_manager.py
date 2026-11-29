@@ -445,6 +445,29 @@ class BakeManagerTests(unittest.TestCase):
         self.assertFalse(self.manager.jobs)
         self.assertFalse(self.events)
 
+    def test_cancelled_helper_completion_retires_without_resolving_node_signature(self):
+        completions = (
+            (1, {"request_signature": "source-1"}),
+            (2, RuntimeError("helper failed")),
+        )
+        for node_key, result in completions:
+            with self.subTest(result_type=type(result).__name__):
+                entry = self.request(self.node(node_key))
+                self.manager.poll()
+                job = entry["job"]
+                root = entry["root"]
+
+                self.assertTrue(self.manager.withdraw(entry["node_key"]))
+                self.assertEqual(entry["state"].phase, "cancelling")
+                entry["current_signature"] = lambda *_args: self.fail(
+                    "cancelled completion must not resolve the node signature")
+
+                self.complete(job=job, result=result)
+
+                self.assertFalse(root.exists())
+                self.assertNotIn(node_key, self.manager.jobs)
+                self.assertFalse(self.events)
+
     def test_queued_signature_change_is_discarded_without_helper_submission(self):
         entry = self.request(self.node(1))
         self.signatures[1] = "changed"

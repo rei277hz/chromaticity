@@ -60,6 +60,22 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(self.events, ["first", "replacement"])
 
+    def test_running_task_releases_finished_resource_without_losing_priority(self):
+        def analyze_pixels():
+            self.scheduler.release_resources("scope", ("gpu",))
+            return 0.1
+
+        self.submit("scope", "plot", action=analyze_pixels,
+                    pause_group="capture", resources=("gpu",))
+        key = "scope"
+        serial = self.scheduler._tasks[key].serial
+        self.scheduler.advance()
+
+        task = self.scheduler._tasks[key]
+        self.assertEqual(task.serial, serial)
+        self.assertEqual(task.resources, ())
+        self.assertNotIn("gpu", self.scheduler._resource_owners)
+
     def test_dependent_stack_waits_for_every_direct_grade_output(self):
         for key in ("direct A", "direct B"):
             self.submit(key, "consistency")

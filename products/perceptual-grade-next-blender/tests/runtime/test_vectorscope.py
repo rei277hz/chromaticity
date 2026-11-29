@@ -1,17 +1,37 @@
 """Verify the vectorscope's installed analysis and receipt decisions."""
 
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 import importlib
 from importlib.resources import files
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
 import numpy as np
+
+
+class ImmediateExecutor:
+    """Keep scalar runtime tests deterministic; async behavior has focused tests."""
+
+    def __init__(self, **_options):
+        pass
+
+    def submit(self, function, *args, **kwargs):
+        future = Future()
+        try:
+            future.set_result(function(*args, **kwargs))
+        except BaseException as error:
+            future.set_exception(error)
+        return future
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        return None
 
 
 class VectorscopeTests(unittest.TestCase):
@@ -30,6 +50,8 @@ class VectorscopeTests(unittest.TestCase):
         scope = package_name + ".features.vectorscope."
         cls.policy = importlib.import_module(scope + "policy.scope")
         cls.runtime = importlib.import_module(scope + "runtime")
+        cls.thread_pool_executor = cls.runtime.ThreadPoolExecutor
+        cls.runtime.ThreadPoolExecutor = ImmediateExecutor
         cls.scheduler = importlib.import_module(package_name + ".runtime.scheduler").WorkScheduler
         cls.analysis = importlib.import_module(scope + "analysis")
         cls.appearance_scope = importlib.import_module(scope + "appearance_scope")
@@ -435,6 +457,313 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual((status, error), ("current", None))
         self.assertEqual(trace.shape, (self.analysis.SIZE, self.analysis.SIZE, 4))
         runtime.create_job.assert_not_called()
+
+    def test_cpu_analysis_publishes_without_waiting_for_gpu_readiness(self):
+        class PendingExecutor:
+            def __init__(self):
+                self.futures = []
+
+            def submit(self, _function, *_args, **_kwargs):
+                future = Future()
+                self.futures.append(future)
+                return future
+
+            def shutdown(self, wait=True, cancel_futures=False):
+                return None
+
+        pixels = np.ones((4, 4, 4), dtype=np.float32)
+        now = [0.0]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        resource_ready = Mock(return_value=True)
+        executor = PendingExecutor()
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+            resource_ready=resource_ready, analysis_executor=executor,
+        )
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+            self.observe(runtime, node)
+            scheduler.advance()
+            self.assertIsNotNone(runtime.analysis_active)
+            self.assertEqual(scheduler._tasks[runtime._task_key(1)].resources, ())
+
+            executor.futures[0].set_result(self.runtime._analyze_pixels(
+                runtime.payloads[1].linear, runtime.payloads[1].tone, pixels,
+            ))
+            resource_ready.return_value = False
+            now[0] += 0.02
+            scheduler.advance()
+
+        self.assertEqual(resource_ready.call_count, 1)
+        self.assertIsNone(runtime.analysis_active)
+        self.assertEqual(runtime._scope_state(1).published_current_generation,
+                         runtime.demands[1].generation)
+
+    def test_same_capture_edit_keeps_scheduler_task_for_active_analysis(self):
+        class PendingExecutor:
+            def __init__(self):
+                self.futures = []
+
+            def submit(self, _function, *_args, **_kwargs):
+                future = Future()
+                self.futures.append(future)
+                return future
+
+            def shutdown(self, wait=True, cancel_futures=False):
+                return None
+
+        pixels = np.ones((4, 4, 4), dtype=np.float32)
+        now = [0.0]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        executor = PendingExecutor()
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+            analysis_executor=executor,
+        )
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        first_tone = self.kernel.ToneSettings(peak_nits=1000)
+        next_tone = self.kernel.ToneSettings(peak_nits=2000)
+        key = runtime._task_key(1)
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+            self.observe(runtime, node, tone=first_tone)
+            scheduler.advance()
+            first_payload = runtime.payloads[1]
+            self.assertIsNotNone(runtime.analysis_active)
+            self.assertIn(1, runtime.queued)
+
+            self.observe(runtime, node, tone=next_tone)
+
+            self.assertNotIn(1, runtime.queued)
+            self.assertTrue(scheduler.has(key))
+            executor.futures[0].set_result(self.runtime._analyze_pixels(
+                first_payload.linear, first_payload.tone, pixels,
+            ))
+            now[0] += 0.02
+            scheduler.advance()
+            scheduler.advance()
+
+        self.assertEqual(len(executor.futures), 2)
+        self.assertIsNotNone(runtime.analysis_active)
+        self.assertEqual(runtime.analysis_active.ticket.analysis_signature,
+                         runtime.demands[1].analysis_signature)
+        self.assertTrue(scheduler.has(key))
+        runtime.finish_shutdown()
+
+    def test_poll_restores_scheduler_task_for_in_flight_analysis(self):
+        class PendingExecutor:
+            def __init__(self):
+                self.future = Future()
+
+            def submit(self, _function, *_args, **_kwargs):
+                return self.future
+
+            def shutdown(self, wait=True, cancel_futures=False):
+                return None
+
+        pixels = np.ones((4, 4, 4), dtype=np.float32)
+        scheduler = self.scheduler()
+        executor = PendingExecutor()
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+            analysis_executor=executor,
+        )
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        key = runtime._task_key(1)
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+            self.observe(runtime, node)
+            scheduler.advance()
+            self.assertIsNotNone(runtime.analysis_active)
+
+            scheduler.discard_ordinary()
+            self.assertFalse(scheduler.has(key))
+            executor.future.set_result(SimpleNamespace(
+                value=SimpleNamespace(input_plot=pixels, appearance=None),
+                timings=(), started=0, finished=0,
+            ))
+
+            self.assertTrue(runtime.poll())
+            self.assertTrue(scheduler.has(key))
+            self.assertEqual(scheduler._tasks[key].resources, ())
+            scheduler.advance()
+
+        self.assertIsNone(runtime.analysis_active)
+        self.assertEqual(runtime._scope_state(1).published_current_generation,
+                         runtime.demands[1].generation)
+        runtime.finish_shutdown()
+
+    def test_lifecycle_recovery_retires_stale_analysis_without_publication(self):
+        class PendingExecutor:
+            def __init__(self):
+                self.future = Future()
+
+            def submit(self, _function, *_args, **_kwargs):
+                return self.future
+
+            def shutdown(self, wait=True, cancel_futures=False):
+                return None
+
+        pixels = np.ones((4, 4, 4), dtype=np.float32)
+        now = [0.0]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        executor = PendingExecutor()
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+            analysis_executor=executor,
+        )
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        key = runtime._task_key(1)
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+            self.observe(runtime, node)
+            scheduler.advance()
+            self.assertIsNotNone(runtime.analysis_active)
+            self.assertTrue(executor.future.set_running_or_notify_cancel())
+
+            scheduler.set_phase("changing")
+            scheduler.discard_ordinary()
+            self.assertFalse(scheduler.has(key))
+            runtime.reset()
+
+            self.assertTrue(scheduler.has(key))
+            self.assertEqual(scheduler._tasks[key].resources, ())
+            scheduler.set_phase("ready")
+            executor.future.set_result(SimpleNamespace(
+                value=SimpleNamespace(input_plot=None, appearance=None),
+                timings=(), started=0, finished=0,
+            ))
+            now[0] += 0.02
+            scheduler.advance()
+
+        self.assertIsNone(runtime.analysis_active)
+        self.assertFalse(scheduler.has(key))
+        self.assertNotIn(1, runtime.displays)
+        self.assertIsNone(runtime._scope_state(1).desired_generation)
+        runtime.finish_shutdown()
+
+    def test_pixel_analysis_runs_off_main_thread_and_publishes_on_main(self):
+        pixels = np.ones((8, 8, 4), dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        executor = self.thread_pool_executor(
+            max_workers=1, thread_name_prefix="vectorscope-test",
+        )
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=Mock(),
+            analysis_executor=executor,
+        )
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        entered = threading.Event()
+        resume = threading.Event()
+        worker_threads = []
+        publication_threads = []
+        analyze_pixels = self.runtime._analyze_pixels
+
+        def blocked_analysis(linear, tone, samples):
+            worker_threads.append(threading.get_ident())
+            entered.set()
+            if not resume.wait(5):
+                raise TimeoutError("test analysis worker was not released")
+            return analyze_pixels(linear, tone, samples)
+
+        runtime.on_display = lambda _editors: publication_threads.append(
+            threading.get_ident(),
+        )
+        try:
+            with (patch.object(self.runtime.routes, "describe_vectorscope",
+                               return_value=route),
+                  patch.object(self.runtime, "capture_loaded_image", return_value=pixels),
+                  patch.object(self.runtime, "_analyze_pixels",
+                               side_effect=blocked_analysis)):
+                self.observe(runtime, node)
+                self.assertTrue(runtime.poll())
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(runtime.poll())
+                self.assertEqual(self.input_result(self.observe(runtime, node))[1],
+                                 "updating")
+                main_thread = threading.get_ident()
+                self.assertEqual(len(worker_threads), 1)
+                self.assertNotEqual(worker_threads[0], main_thread)
+
+                resume.set()
+                runtime.analysis_active.future.result(timeout=5)
+                self.assertFalse(runtime.poll())
+                trace, status, error = self.input_result(self.observe(runtime, node))
+
+            self.assertEqual((status, error), ("current", None))
+            self.assertEqual(trace.shape, (self.analysis.SIZE, self.analysis.SIZE, 4))
+            self.assertTrue(publication_threads)
+            self.assertEqual(set(publication_threads), {main_thread})
+        finally:
+            resume.set()
+            if runtime.analysis_active is not None:
+                runtime.analysis_active.future.result(timeout=5)
+            runtime.finish_shutdown()
+
+    def test_released_scope_discards_late_analysis_completion(self):
+        pixels = np.ones((8, 8, 4), dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        executor = self.thread_pool_executor(
+            max_workers=1, thread_name_prefix="vectorscope-test",
+        )
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=Mock(),
+            analysis_executor=executor,
+        )
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        entered = threading.Event()
+        resume = threading.Event()
+        analyze_pixels = self.runtime._analyze_pixels
+
+        def blocked_analysis(linear, tone, samples):
+            entered.set()
+            if not resume.wait(5):
+                raise TimeoutError("test analysis worker was not released")
+            return analyze_pixels(linear, tone, samples)
+
+        try:
+            with (patch.object(self.runtime.routes, "describe_vectorscope",
+                               return_value=route),
+                  patch.object(self.runtime, "capture_loaded_image", return_value=pixels),
+                  patch.object(self.runtime, "_analyze_pixels",
+                               side_effect=blocked_analysis)):
+                self.observe(runtime, node)
+                self.assertTrue(runtime.poll())
+                self.assertTrue(entered.wait(1))
+                runtime.release(1)
+                resume.set()
+                runtime.analysis_active.future.result(timeout=5)
+                self.assertFalse(runtime.poll())
+                self.assertNotIn(1, runtime.displays)
+                self.assertFalse(runtime.scheduler.busy)
+        finally:
+            resume.set()
+            if runtime.analysis_active is not None:
+                runtime.analysis_active.future.result(timeout=5)
+            runtime.finish_shutdown()
 
     def test_retired_capture_keeps_its_original_plot_priority(self):
         scheduler = self.scheduler()
