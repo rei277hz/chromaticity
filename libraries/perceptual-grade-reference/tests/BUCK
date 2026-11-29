@@ -33,6 +33,16 @@ python_test(
     deps = ["//products/perceptual-grade-dctl/tests:support"],
 )
 
+python_test(
+    name = "chart_warp",
+    srcs = ["test_chart_warp.py"],
+    base_module = "tests.reference",
+    deps = [
+        "//libraries/perceptual-grade-reference:runtime",
+        "//products/perceptual-grade-dctl/tests:support",
+    ],
+)
+
 python_library(
     name = "legacy_capacity_support",
     srcs = {"legacy_capacity.py": "support/legacy_capacity.py"},

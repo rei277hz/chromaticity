@@ -234,6 +234,9 @@ class Model:
 
     def grade_state(self, state):
         """Grade through pre-Scale H-K repair; hand off before cube export."""
+        if (self.color.chart_warp is not None and self.color.chart_warp.settings.active and
+                state.q.dtype == object):
+            raise ValueError('Chart Stage 3B requires finite float64 appearance state')
         stage = self._tone_stage
         if state.q.dtype!=object and self.vector_controls:
             tone=stage.apply_state(state) if self.tone_chroma is not None else stage.apply(state)
