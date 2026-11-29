@@ -818,6 +818,18 @@ def scenario():
     nodes._grade_changed = original_grade_changed
     nodes._publish_grade_parameters = original_publish_grade_parameters
 
+    # A uniform blue source has no reliable white-drag response after the
+    # active handle edit. Give the cohort two visible chroma samples first.
+    for loop, item in zip(mesh.loops, uv.uv):
+        item.vector = (0.25 if mesh.vertices[loop.vertex_index].co.x < 0 else 0.75, 0.5)
+    mesh.update()
+    mesh.update_tag()
+    yield from wait_for(
+        lambda: (payload := scheduler_runtime.payloads.get(scope_editor_key)) is not None
+        and mixed_peaks(state(), payload.linear) is not None,
+        "Shared Shader scope did not plot both chroma samples before source-white drag",
+    )
+
     captures = len(capture_jobs)
     baseline = pointer.settings(grade)
     checkpoint("native shared Shader drag")

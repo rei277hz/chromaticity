@@ -522,6 +522,10 @@ class ScopePointer:
         start = self.peak()
         assert start is not None
         yield from self.press()
+        drag = self.ui._interaction.drags.get(self.window.as_pointer())
+        assert drag is not None and drag.mode == "scope", (
+            "Vectorscope source-white drag was unavailable", drag,
+        )
         self.event("MOUSEMOVE", "NOTHING", delta)
         deadline = time.monotonic() + 20.0
         while True:
