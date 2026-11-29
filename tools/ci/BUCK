@@ -1,3 +1,34 @@
+load(":debian_package_urls.bzl", "DEBIAN_PACKAGE_URL_PINS")
+
+DEBIAN_PACKAGE_URL_PIN_KEYS = sorted(DEBIAN_PACKAGE_URL_PINS.keys())
+DEBIAN_PACKAGE_URL_TARGETS = [
+    {
+        "name": "debian_package_url_" + str(index),
+        "url": DEBIAN_PACKAGE_URL_PINS[DEBIAN_PACKAGE_URL_PIN_KEYS[index]]["url"],
+        "sha256": DEBIAN_PACKAGE_URL_PINS[DEBIAN_PACKAGE_URL_PIN_KEYS[index]]["sha256"],
+    }
+    for index in range(len(DEBIAN_PACKAGE_URL_PIN_KEYS))
+]
+
+[
+    http_file(
+        name = spec["name"],
+        out = spec["url"].split("/")[-1],
+        urls = [spec["url"]],
+        sha256 = spec["sha256"],
+    )
+    for spec in DEBIAN_PACKAGE_URL_TARGETS
+]
+
+filegroup(
+    name = "debian_package_url_preflight",
+    srcs = {
+        spec["name"] + ".deb": ":" + spec["name"]
+        for spec in DEBIAN_PACKAGE_URL_TARGETS
+    },
+    visibility = ["PUBLIC"],
+)
+
 sh_binary(
     name = "format_fix",
     main = "format_fix.sh",
