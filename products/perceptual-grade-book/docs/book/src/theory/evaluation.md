@@ -9,19 +9,18 @@ coordinates.
 
 ## From appearance to RGB
 
-In the reference, Stage 3 applies the tonal J/C controls and Warp, then
-selective Adaptance, H–K repair, and common positive Scale. For a repaired
-point, Scale sends \((a,b,E)\) to \((\lambda a,\lambda b,\lambda^2E)\), with
-\(\lambda>0\). The saturation-pad point
-\((a,b)/\sqrt{C^2+|E|}\) remains fixed. On the nonnegative-H repair branch,
-\(E\ge0\), and the resulting H–K height increases strictly for every
-nonblack point.
+The reference default applies Original Unified Chroma in Stage 2. Its legacy
+Color path performs Warp, selective Adaptance, H–K repair and common positive
+Scale. When optional Stage 3B `ChartWarp` is configured, it applies its own
+web, Adaptance and integrated radial Scale and does not invoke the legacy
+internal H–K guard, even when `hk_guard=True`. `ChartWarp` and the legacy
+guarded Color path are distinct model routes.
 
-`Model.grade_state` returns this repaired, scaled appearance. A
-forward-to-inverse Stack handoff carries it directly without RGB projection.
-`release_state(..., guard=False)` decodes the supplied state;
-`guard=True` applies the reference export-cube guard. H–K repair is not
-idempotent and is not repeated at RGB export.
+Resolve places Scale in Warp and performs H–K repair in XYZ Output. Blender
+uses its own Stage 3 adapter. `release_state(..., guard=True)` applies the
+reference export-cube guard; it is distinct from appearance-space H–K repair.
+Forward-to-inverse Stack handoffs carry appearance state without RGB
+projection.
 
 The Resolve chain has its own stage boundary. Warp applies Scale, then XYZ
 Output performs H–K repair before decoding to scene-linear XYZ D65. This

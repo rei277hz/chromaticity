@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="770" viewBox="0 0 1200 770" role="img" aria-labelledby="title desc">
 <title id="title">Perceptual Grade model, Blender runtime, and Resolve DCTL flow</title>
-<desc id="desc">The analytic reference supplies two product paths. Blender resolves Grade settings, prepares and publishes native resources, and evaluates Grade or Stack graphs. Bake and Vectorscope have feature-owned capture paths. Resolve builds six localized DCTL stages that execute in a serial node chain and return scene-linear XYZ D65.</desc>
+<desc id="desc">The analytic reference supplies two product paths. Blender resolves Grade settings, prepares and publishes native resources, and evaluates Grade or Stack graphs. Bake and Vectorscope have feature-owned capture paths. Resolve builds five localized DCTL files that execute in a serial node chain and return scene-linear XYZ D65.</desc>
 <defs>
   <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#72736d"/></marker>
   <marker id="arrow-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10" fill="none" stroke="#72736d" stroke-width="1.5"/></marker>
@@ -45,7 +45,7 @@
   <text x="900" y="446" font-size="14" fill="#68706a">Builds localized Resolve entry points</text>
   <rect x="695" y="510" width="410" height="90" rx="6" fill="#fff" stroke="#9ca8a0"/>
   <text x="900" y="540" font-size="19">Serial DCTL stages</text>
-  <text x="900" y="565" font-size="14" fill="#68706a">Linear → XYZ Input → Tone → Color J/C</text>
+  <text x="900" y="565" font-size="14" fill="#68706a">Linear → XYZ Input → Integrated Tone/J-C</text>
   <text x="900" y="586" font-size="14" fill="#68706a">→ Warp → XYZ Output</text>
   <rect x="695" y="645" width="410" height="60" rx="6" fill="#e3efea" stroke="#46816f" stroke-width="2"/>
   <text x="900" y="682" font-size="18">H-K repair → scene-linear XYZ D65</text>

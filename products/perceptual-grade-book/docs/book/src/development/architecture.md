@@ -22,7 +22,7 @@ supports.
 Stage ordering is explicit in both products. Blender evaluates Linear, Tone,
 and Color through a native Grade graph or a complete Stack LUT. The Resolve
 chain applies Linear, converts scene-linear XYZ D65 into signed cone responses,
-applies Tone and the two Color stages, then repairs H–K and decodes back to
+applies integrated Tone/J-C and Warp, then repairs H–K and decodes back to
 scene-linear XYZ D65. Resolve keeps signed and HDR values in its XYZ domain.
 
 ## Blender runtime
@@ -31,7 +31,7 @@ scene-linear XYZ D65. Resolve keeps signed and HDR values in its XYZ domain.
 |---|---|---|
 | Composition and public API | `src/__init__.py`, `src/application.py` | Add-on registration, shared callback router, feature startup, and ordered shutdown |
 | Host callbacks | `src/host/callbacks.py` | Feature-owned Blender handlers and timers, with retryable removal |
-| Grade | `src/features/grade/` | Authoritative settings, color authoring, preparation, parameter-bank publication, native nodes, and final-appearance endpoint |
+| Grade | `src/features/grade/` | Authoritative settings, color authoring, preparation, parameter-bank publication, and native Grade and Stack nodes |
 | Bake | `src/features/bake/` | Route eligibility, freshness, capture jobs, image publication, and graph wrappers |
 | Vectorscope | `src/features/vectorscope/` | Capture demand, source routes, freshness, analysis, editor interaction, and drawing |
 | Gestures | `src/features/interaction/` | Shared gesture admission and coordination for Grade controls and the Gizmo |
@@ -52,12 +52,27 @@ preflight reconciles the current settings with the installed kernel before
 evaluation. A current failure selects the visible error path and
 alpha-preserving magenta output.
 
-Bake and Vectorscope share capture primitives, while each feature owns its
-eligibility rules and freshness decisions. Bake freezes a supported input and
-settings snapshot before its worker evaluates the native graph. Vectorscope
-uses the Grade-owned final-appearance endpoint and publishes analysis only
-when the capture still matches current demand. The shared graph walker
-provides observations and fingerprints, not feature policy.
+Bake and Vectorscope share capture primitives and a graph walker that supplies
+source observations and fingerprints. Bake freezes a supported input and
+settings snapshot for its worker. Vectorscope captures the Grade input and
+retains samples for later analysis. Each feature decides when its source is
+eligible, whether a result is fresh, and which results it may publish.
+
+One host-thread scheduler admits renders, lifecycle recovery, Grade image
+previews, plots, consistency work, and Bake. Its ordering is exact render
+preflight, lifecycle work, a bounded Grade image-preview service turn, plots
+and only their required promoted consistency, ordinary consistency, then
+Bake. A waiting plot receives a turn after the preview's 100 ms service
+window, before that preview resumes, unless render or lifecycle work is ready.
+Foreground plots win ties, followed by the newest request. The scheduler
+dispatches work on Blender's main thread. Feature owners manage the workers
+and consume their completion receipts.
+
+Appearance Distribution and the Tone Curve histogram share a single evaluation
+of Stages 1 and 2 on cached Grade input pixels. Linear or Tone edits reuse
+those samples. GPU capture resources are released before a CPU worker computes
+the plots. A scheduler poll on Blender's main thread delivers the completed
+result to the scope policy for publication.
 
 Policy modules reduce events into state and authorized effects. Runtime
 adapters execute those effects against Blender and return receipts where later
@@ -68,8 +83,8 @@ individual lifecycle contracts.
 ## Resolve DCTL product
 
 The DCTL build assembles shared `.dctlh` fragments with localized control
-declarations. Its product target emits five English files and five Simplified
-Chinese files.
+declarations. Its product target emits five English DCTL files and five
+Simplified Chinese DCTL files.
 
 | Position | DCTL | Boundary |
 |---|---|---|
@@ -86,7 +101,7 @@ entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
-Resolve users place the five stages on serial nodes in the listed order. Its
+Resolve users place the five DCTL files on serial nodes in the listed order. Its
 input and output boundaries accept scene-linear XYZ D65. The chain does not
 apply Blender's RGB repair or AP1-D65 boundary mapping. After Warp, XYZ Output
 performs H–K repair, applies Subtractive Density to achromatic lightness, then
