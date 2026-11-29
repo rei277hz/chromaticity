@@ -288,6 +288,26 @@ class PreparationRuntime:
                     or any(job[0] == name for job in self._jobs)
                     or host_busy)
 
+    def has_orphaned_host_work(self):
+        """Whether an active host job has no remaining request-signature demand."""
+        with self._lock:
+            with self._host_lock:
+                work = self._host_active
+                return (work is not None
+                        and not self._has_demand_locked(
+                            work.snapshot.request_signature))
+
+    def poll_orphaned_host_work(self):
+        """Advance only an active host job whose request is no longer demanded.
+
+        Passing an empty source selection prevents this poll from starting queued
+        work. A request arriving before the poll makes the job owned again.
+        """
+        if not self.has_orphaned_host_work():
+            return False
+        self.pump_main_thread((), preempt=False)
+        return self.has_orphaned_host_work()
+
     def request_yield(self, source):
         """Request cooperative retirement of this source's active host job."""
         with self._lock:

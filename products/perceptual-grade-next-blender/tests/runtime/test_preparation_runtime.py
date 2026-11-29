@@ -38,6 +38,10 @@ class PreparationRuntimeTests(unittest.TestCase):
             archive.extractall(package)
         sys.path.insert(0, str(root))
         cls.runtime_module = importlib.import_module("grade_runtime_test.runtime.preparation")
+        cls.scheduler_module = importlib.import_module("grade_runtime_test.runtime.scheduler")
+        cls.polling_module = importlib.import_module(
+            "grade_runtime_test.features.grade.preparation_polling"
+        )
 
     @classmethod
     def tearDownClass(cls):
@@ -91,6 +95,138 @@ class PreparationRuntimeTests(unittest.TestCase):
                     return
             time.sleep(.001)
         self.fail("main-thread preparation was not queued")
+
+    def schedule_lut_source(self, scheduler, runtime, source, publications):
+        def advance():
+            runtime.pump_main_thread((source,))
+            publications.extend(runtime.collect((source,)))
+            return (0.01 if runtime.pending_for(source)
+                    or runtime.lane_busy("lut") else None)
+
+        scheduler.submit(
+            self.polling_module.consistency_task_key(source),
+            "consistency",
+            advance,
+            on_pause=lambda: runtime.request_yield(source),
+            pause_group="stack-preparation",
+            resources=("gpu",),
+        )
+
+    def test_forgotten_active_lut_job_gets_scheduler_owned_retirement_poll(self):
+        class Job:
+            def __init__(self):
+                self.advances = 0
+                self.cancel_calls = 0
+                self.close_calls = 0
+
+            def advance(self):
+                self.advances += 1
+                if self.advances == 1:
+                    return "preview", "preview"
+                if not self.cancel_calls:
+                    raise AssertionError("orphaned preview job was not cancelled")
+                return "full", "discarded"
+
+            def cancel(self):
+                self.cancel_calls += 1
+
+            def close(self):
+                self.close_calls += 1
+
+        job = Job()
+        runtime = self.runtime()
+        runtime.register_polled_lane(
+            "lut", SimpleNamespace(create_job=lambda *_args: job, close=lambda: None),
+            progressive=True,
+        )
+        scheduler = self.scheduler_module.WorkScheduler()
+        source = object()
+        publications = []
+        runtime.request(source, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        self.schedule_lut_source(scheduler, runtime, source, publications)
+        scheduler.advance()
+        self.assertEqual(job.advances, 1)
+        self.assertEqual([item.quality for item in publications], ["preview"])
+
+        self.polling_module.release_source(source, runtime, scheduler)
+        self.polling_module.observe_orphaned_work(runtime, scheduler)
+        retirement_key = ("grade", "preparation-retirement")
+        self.assertTrue(scheduler.has(retirement_key))
+
+        scheduler.advance()
+
+        self.assertEqual(job.cancel_calls, 1)
+        self.assertEqual(job.close_calls, 1)
+        self.assertFalse(scheduler.has(retirement_key))
+        self.assertEqual(runtime.collect((source,)), ())
+        self.assertFalse(runtime.has_orphaned_host_work())
+        with runtime._host_lock:
+            self.assertIsNone(runtime._host_active)
+
+    def test_shared_lut_job_stays_with_remaining_source_after_first_source_forget(self):
+        class Job:
+            def __init__(self):
+                self.advances = 0
+                self.cancel_calls = 0
+                self.close_calls = 0
+
+            def advance(self):
+                self.advances += 1
+                if self.advances == 1:
+                    return "preview", "preview"
+                return "full", "shared result"
+
+            def cancel(self):
+                self.cancel_calls += 1
+
+            def close(self):
+                self.close_calls += 1
+
+        job = Job()
+        created = []
+
+        def create_job(*_args):
+            created.append("created")
+            return job
+
+        runtime = self.runtime()
+        runtime.register_polled_lane(
+            "lut", SimpleNamespace(create_job=create_job, close=lambda: None),
+            progressive=True,
+        )
+        scheduler = self.scheduler_module.WorkScheduler()
+        first, remaining = object(), object()
+        first_publications, remaining_publications = [], []
+        runtime.request(first, "same", "same", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.request(remaining, "same", "same", lane="lut")
+        self.schedule_lut_source(scheduler, runtime, first, first_publications)
+        self.schedule_lut_source(scheduler, runtime, remaining, remaining_publications)
+        scheduler.advance()
+        self.assertEqual(job.advances, 1)
+
+        self.polling_module.release_source(first, runtime, scheduler)
+        self.polling_module.observe_orphaned_work(runtime, scheduler)
+        retirement_key = ("grade", "preparation-retirement")
+        self.assertFalse(scheduler.has(retirement_key))
+
+        deadline = time.monotonic() + 10
+        while (not any(item.quality == "full" for item in remaining_publications)
+               and time.monotonic() < deadline):
+            scheduler.advance()
+            time.sleep(0.001)
+
+        self.assertEqual(len(created), 1)
+        self.assertEqual(job.cancel_calls, 0)
+        self.assertEqual(job.close_calls, 1)
+        self.assertEqual(
+            (remaining_publications[-1].signature,
+             remaining_publications[-1].prepared,
+             remaining_publications[-1].quality),
+            ("same", "shared result", "full"),
+        )
+        self.assertEqual(runtime.collect((first,)), ())
 
     def test_observer_failure_does_not_change_success_failure_or_recovery(self):
         observed = []

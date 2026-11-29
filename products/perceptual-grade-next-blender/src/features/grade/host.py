@@ -75,6 +75,7 @@ from ..interaction import runtime as gesture_policy
 from . import color_authoring
 from ...runtime.preparation import PreparationCoordinatorError, PreparationRuntime
 from .preparation import GradePreparer
+from . import preparation_polling
 from .resources import (
     GradeResources, SIGNATURE as PARAMETER_SIGNATURE, OWNER as PARAMETER_OWNER,
     OWNER_NODE as PARAMETER_OWNER_NODE,
@@ -1553,11 +1554,10 @@ def _release_source(source):
     for key, token in tuple(_preparation_sources.items()):
         if token is source:
             del _preparation_sources[key]
-    if _preparation_runtime is not None:
-        _preparation_runtime.forget(source)
     _scheduled_preparations.pop(source, None)
-    if _scheduler is not None:
-        _scheduler.withdraw(_consistency_task_key(source))
+    preparation_polling.release_source(
+        source, _preparation_runtime, _scheduler,
+    )
     if _grade_resources is not None:
         _grade_resources.forget(source)
 
@@ -2431,7 +2431,7 @@ def _preparation_tick():
 
 
 def _consistency_task_key(source):
-    return ("grade-consistency", source)
+    return preparation_polling.consistency_task_key(source)
 
 
 def _node_kernel_current(node):
@@ -4408,6 +4408,9 @@ def _advance_frame_reconciliation():
 def observe_scheduled_work():
     # A render worker can post a ticket while the host is between scheduler
     # turns. Only the host thread mutates the scheduler or Blender data.
+    preparation_polling.observe_orphaned_work(
+        _preparation_runtime, _scheduler,
+    )
     if _grade_resources is None:
         return
     if _grade_resources.gate.has_render_preflight and not _scheduler.has(_RENDER_TASK):
