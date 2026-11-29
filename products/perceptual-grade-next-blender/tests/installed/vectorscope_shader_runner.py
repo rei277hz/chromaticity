@@ -437,6 +437,9 @@ def scenario():
                 and owner.as_pointer() == shared.pg_grade.as_pointer()
                 and active_drag_measure["accepted_at_ns"] is None):
             active_drag_measure["accepted_at_ns"] = time.monotonic_ns()
+            active_drag_measure["accepted_signature"] = (
+                nodes._settings_signature_for(shared)
+            )
         return original_grade_changed(owner)
 
     def track_kernel_publication(node, kernel, *args, **kwargs):
@@ -502,8 +505,10 @@ def scenario():
                 "time": timestamp,
             })
             if (active_drag_measure is not None
-                    and active_drag_measure["published_at"] is None):
+                    and active_drag_measure["published_at_ns"] is None
+                    and settings_signature == active_drag_measure["accepted_signature"]):
                 active_drag_measure["published_at"] = timestamp
+                active_drag_measure["published_at_ns"] = time.monotonic_ns()
         return effects
 
     scheduler_runtime._dispatch = track_scope_publication
@@ -596,8 +601,9 @@ def scenario():
         start = pointer.control_point("R", shared)
         yield from pointer.press_at(start, "R", shared)
         measure = {
-            "published_at": None, "stack_started_early": False,
-            "accepted_at_ns": None, "direct_publications_ns": {},
+            "published_at": None, "published_at_ns": None,
+            "stack_started_early": False, "accepted_at_ns": None,
+            "accepted_signature": None, "direct_publications_ns": {},
         }
         active_drag_measure = measure
         end = tuple(value + change for value, change in zip(start, delta))
@@ -622,11 +628,16 @@ def scenario():
         assert changed.linear != before.linear, (
             label, "native move did not edit the shared Grade",
         )
+        accepted_at_ns = measure["accepted_at_ns"]
+        assert accepted_at_ns is not None, (
+            label, "Grade input acceptance was not timestamped",
+        )
+        plot_deadline_ns = accepted_at_ns + 1_000_000_000
+        direct_deadline_ns = accepted_at_ns + 1_000_000_000
         assert nodes._gesture_token(window.as_pointer()) is not None, (
             label, "Linear Gizmo drag ended before the plot update",
         )
-        deadline = delivered_at + 1.0
-        while not current(previous_trace):
+        while measure["published_at_ns"] is None:
             ticket = runtime.demands.get(scope_editor_key)
             preparation = nodes._preparation_runtime
             with preparation._host_lock:
@@ -679,19 +690,33 @@ def scenario():
                 )),
                 "source_epoch": scheduler_runtime.source_epochs.get(scope_editor_key),
                 "invalidations": scope_invalidations[-5:],
+                "accepted_signature": measure["accepted_signature"],
+                "elapsed_since_acceptance_seconds": (
+                    time.monotonic_ns() - accepted_at_ns
+                ) / 1e9,
             }
-            assert time.monotonic() < deadline, (
+            assert time.monotonic_ns() < plot_deadline_ns, (
                 label, "matching vectorscope trace missed the one-second bound",
                 diagnostics, pointer.diagnostics(), stack_jobs,
             )
             assert nodes._gesture_token(window.as_pointer()) is not None
             yield 0.01
+        assert current(previous_trace), (
+            label, "matching vectorscope publication did not update the visible trace",
+        )
         published_at = measure["published_at"]
+        published_at_ns = measure["published_at_ns"]
         assert published_at is not None, (label, "no current plot publication receipt")
+        assert published_at_ns is not None
+        elapsed = (published_at_ns - accepted_at_ns) / 1e9
+        assert 0.0 <= elapsed <= 1.0, (
+            label, "Grade-acceptance-to-vectorscope-publication exceeded one second",
+            elapsed,
+        )
         direct_publications = measure["direct_publications_ns"]
         expected_direct_nodes = {node.as_pointer() for node in direct_nodes}
         while (set(direct_publications) != expected_direct_nodes
-               and time.monotonic() < deadline):
+               and time.monotonic_ns() < direct_deadline_ns):
             assert nodes._gesture_token(window.as_pointer()) is not None, (
                 label, "Gizmo drag ended before direct Grade publication",
             )
@@ -704,15 +729,13 @@ def scenario():
             measure, kernel_publications,
             {key: task.kind for key, task in scheduler_runtime.coordinator._tasks.items()},
         )
-        assert measure["accepted_at_ns"] is not None, (
-            label, "Grade input acceptance was not timestamped",
-        )
         measure["direct_publication_seconds"] = (
-            max(direct_publications.values()) - measure["accepted_at_ns"]
+            max(direct_publications.values()) - accepted_at_ns
         ) / 1e9
-        # Publication can run in the same timer pass that acknowledges delivery.
-        elapsed = max(0.0, published_at - delivered_at)
-        assert elapsed <= 1.0, (label, elapsed)
+        assert measure["direct_publication_seconds"] <= 1.0, (
+            label, "direct Grade outputs missed their separate one-second bound",
+            measure["direct_publication_seconds"],
+        )
         active_helper_progress = False
         active_helper_yielded = False
         if held_stack_job is not None and held_stack_job.started:
