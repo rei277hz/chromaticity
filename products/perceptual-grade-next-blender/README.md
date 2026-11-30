@@ -66,8 +66,8 @@ A Grade appends its complete Linear/Tone/Color graph from the bundled native tem
 library once per tree type. Working-space-dependent output conversion is bound
 through the parameter image. Each of two fixed banks owns four RGBA32F helper
 images for scalar/Tone parameters, Web parameters, Web toes, and Adaptance
-parameters. One complete bank is 3,179,152 bytes. The pair uses 6,358,304 bytes
-(about 6.06 MiB), excluding the shared boundary image. All Shader and Compositor
+parameters. One complete bank is 5,276,304 bytes. The pair uses 10,552,608 bytes
+(about 10.06 MiB), excluding the shared boundary image. All Shader and Compositor
 nodes using one Grade share these banks. Every role of the inactive bank is
 staged and checked in one admitted publication scope before the shared selector
 switches. An unchanged role can reuse a candidate image with the matching clean
@@ -79,7 +79,7 @@ contain the Linear matrix's red/blue columns and neutral row sums; slots 260–2
 contain the Tone scalars and domain; slots 262–264 contain the output conversion
 matrix rows. Further slots carry Stage 3 flags, scalars, and field domains;
 one texel holds the four tonal anchors. Parameter schema 7 uses the 512×1 scalar image
-and two texels for Unified Chroma controls. Field layout schema 10 packs the
+and two texels for Unified Chroma controls. Field layout schema 11 packs the
 four Scale anchor rings into the Web atlas padding. The Adaptance field stores
 two opponent targets in 65,536 cells in an 8193×8 RGBA32F image
 (1,048,704 bytes per bank).

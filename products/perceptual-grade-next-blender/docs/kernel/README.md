@@ -2,10 +2,10 @@
 
 ## Unified Chroma and chart-space Warp
 
-Field layout schema 10 and parameter schema 7 pack Stage 2's Unified Chroma
+Field layout schema 11 and parameter schema 7 pack Stage 2's Unified Chroma
 parameters into the 512 × 1 RGBA32F scalar/Tone image. Stage 3 uses
 three field images for Web parameters, Web toes, and Compact Adaptance. A
-complete bank is 3,179,152 bytes. The two banks use 6,358,304 bytes, excluding
+complete bank is 5,276,304 bytes. The two banks use 10,552,608 bytes, excluding
 the shared output-boundary image. The Web field includes fixed Scale records
 in its padding. The 65,536-cell Adaptance field stores opponent targets in
 chart coordinates.

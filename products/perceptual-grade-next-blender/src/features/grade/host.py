@@ -4112,10 +4112,12 @@ def _startup_reconcile_tick():
     if _scheduler is None:
         _bake.reconcile()
     elif _scheduler.has(_STARTUP_TASK):
+        if _frame_reconcile_scenes and not _frame_change_active:
+            _reconcile_pending_frames()
         if not _startup_grades_current():
             _scheduler.submit(
                 _STARTUP_TASK, "lifecycle", _startup_reconcile_tick,
-                ready=_startup_grades_current,
+                ready=_startup_reconcile_ready,
             )
             return None
         _bake.reconcile()
@@ -4141,6 +4143,15 @@ def _startup_bake_pending():
 
 def _startup_grades_current():
     return all(_node_kernel_current(node) for node in _all_grade_nodes())
+
+
+def _startup_reconcile_ready():
+    if not _startup_task_ready():
+        return False
+    if _startup_grades_current():
+        return True
+    return (_frame_reconcile_scenes and not _frame_change_active
+            and _grade_resources is not None and not _grade_resources.gate.blocked())
 
 
 def _finish_startup_reconciliation():

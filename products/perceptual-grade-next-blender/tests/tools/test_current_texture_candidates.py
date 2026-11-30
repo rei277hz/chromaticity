@@ -22,7 +22,7 @@ class CurrentTextureCandidatesTests(unittest.TestCase):
     def test_baseline_is_current_and_selection_only_reduces(self):
         layout = candidates.baseline_layout(self.base)
         self.assertEqual({key: value for key, value in layout.items() if key != 'Output boundary'},
-                         {'Tone':256, 'Web parameters':4096,
+                         {'Tone':256, 'Web parameters':8192,
                           'Web toes':1536, 'Adaptance parameters':65536})
         self.assertEqual((layout['Output boundary']['width'], layout['Output boundary']['height']), (513,321))
         specs = candidates.selection()

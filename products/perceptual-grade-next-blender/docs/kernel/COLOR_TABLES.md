@@ -2,7 +2,7 @@
 
 ## Current Stage 2/3B contract
 
-Next uses field layout schema 10 and parameter schema 7. Stage 2 applies the
+Next uses field layout schema 11 and parameter schema 7. Stage 2 applies the
 full H–K Tone curve, then Unified Chroma. Its controls include Black Compression,
 Muted/Vivid, the compressed Saturation Crossover, Shadow/Highlight Chroma, and
 the normalized output-neutral C Tone Crossover. H–K influence is fixed at 1.0.
@@ -11,9 +11,9 @@ radial Scale. Its real-valued chart map is bijective before the downstream H–K
 export repair.
 
 The 512 x 1 scalar/Tone image packs two texels of Unified Chroma controls. The
-other three role images contain Web parameters (4097 x 32), Web toes
+other three role images contain Web parameters (8193 x 32), Web toes
 (1537 x 1), and Compact Adaptance (8193 x 8). A complete four-role bank is
-3,179,152 bytes. Two banks use 6,358,304 bytes, excluding the shared boundary.
+5,276,304 bytes. Two banks use 10,552,608 bytes, excluding the shared boundary.
 The Web atlas uses its first padding row for four fixed Scale rings. Each ring
 stores six hue edges and one record per sector with its left edge, width, and
 endpoint Scale stops. The toe atlas supplies the shared hue/chroma toe. The
