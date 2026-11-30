@@ -83,6 +83,24 @@ requirements with Z3, and Lean verifies color mathematics. Native behavior and
 physical-device acceptance require separate evidence. See the
 [verification guide](tools/verification/README.md) for targets and limits.
 
+### Perceptual Grade release attachments
+
+Build from the revision selected for the release. Use the same tag for the Buck
+config and output directory.
+
+```sh
+release_tag=v0.1.0-alpha
+buck2 build --remote-only //:perceptual_grade_release \
+  -c "perceptual_grade_release.tag=$release_tag" \
+  --out "buck-out/releases/$release_tag"
+```
+
+The directory contains `perceptual_grade-<tag>.zip` for Blender and
+`perceptual_grade_dctl-<tag>.zip` for DaVinci Resolve. The DCTL archive contains
+the five standard files for each language under `en/` and `zh-Hans/`, with both
+license files at the root. The tag labels the attachments, and their internal
+versions come from the individual products.
+
 ## Development documentation
 
 | Guide | Contents |
