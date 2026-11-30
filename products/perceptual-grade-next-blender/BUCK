@@ -493,6 +493,7 @@ invariant_proof(
         "recovery_admits_bake",
     ],
     required_properties = [
+        "frame_reconciliation_precedes_preview_and_yields_to_recovery",
         "render_precedes_plot",
         "newest_plot_generation_precedes_older_plot",
         "consistency_precedes_bake",
@@ -718,6 +719,8 @@ invariant_proof(
 invariant_proof(
     name = "proof_vectorscope_scope",
     required_properties = [
+        "frozen_playback_analysis_is_presented_as_updating",
+        "stopping_playback_withdraws_demand_and_retains_last_display",
         "derived_request_does_not_enqueue_capture",
         "stale_derived_result_is_inert",
         "matching_derived_result_publishes_current",

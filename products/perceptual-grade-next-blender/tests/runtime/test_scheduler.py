@@ -50,6 +50,93 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(self.events, ["latest", "background"])
 
+    def test_playback_boundary_uses_quiescent_window_for_frame_then_grade(self):
+        self.submit("scope", "plot")
+        self.submit("frame", "frame", action=lambda: self.events.append("frame"))
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("grade") or 0.1)
+        self.scheduler.service_playback_frame("frame")
+        self.assertEqual(self.events, ["frame", "grade"])
+
+        # A normal poll is not due yet, but the next frame is a publication window.
+        self.submit("frame", "frame")
+        self.scheduler.service_playback_frame("frame")
+        self.assertEqual(self.events, ["frame", "grade", "frame", "grade"])
+        self.submit("render", "render")
+        self.scheduler.service_playback_frame("frame")
+        self.assertEqual(self.events[-1], "grade")
+        self.advance(1)
+        self.assertEqual(self.events[-1], "render")
+
+    def test_boundary_cannot_overtake_a_deferred_frame_or_run_other_features(self):
+        calls = []
+        self.submit("frame", "frame", action=lambda: calls.append("frame") or 0.02)
+        self.submit("grade", "consistency", image_preview=True)
+        self.submit("scope", "plot")
+        self.scheduler.service_playback_frame("frame")
+        self.scheduler.service_playback_frame("frame")
+        self.assertEqual(calls, ["frame", "frame"])
+        self.assertEqual(self.events, [])
+
+    def test_one_shot_capture_requires_ready_existing_plot_without_conflicts(self):
+        self.submit("analysis", "plot")
+        self.assertFalse(self.scheduler.dispatch_playback_capture("analysis"))
+        self.submit("capture", "plot", playback_capture=True, resources=("gpu",))
+        self.submit("render", "render")
+        self.assertFalse(self.scheduler.dispatch_playback_capture("capture"))
+        self.advance(1)
+        self.submit("unrelated Grade", "consistency")
+        self.assertTrue(self.scheduler.dispatch_playback_capture("capture"))
+        self.assertFalse(self.scheduler.dispatch_playback_capture("capture"))
+        self.assertEqual(self.events, ["render", "capture"])
+
+    def test_playback_scope_finishes_one_job_then_grade_resumes(self):
+        active = [False]
+        receipt = [False]
+
+        def scope():
+            self.events.append("scope")
+            active[0] = not active[0]
+            return 0.02
+
+        self.submit("scope", "plot", action=scope, playback_scope=True,
+                    playback_scope_active=lambda: active[0])
+        self.submit("grade", "consistency", image_preview=True,
+                    receipt_ready=lambda: receipt[0],
+                    action=lambda: self.events.append("grade") or 0.0)
+        self.advance(1)
+        self.now = 0.11
+        self.advance(1)
+        self.submit("frame", "frame")
+        self.scheduler.service_playback_frame("frame")
+        self.advance(1)
+        self.assertEqual(self.events, ["grade", "scope", "frame"])
+
+        receipt[0] = True
+        self.scheduler.service_playback_frame("frame")
+        self.assertTrue(self.scheduler.playback_analysis_active)
+        self.assertEqual(self.events[-1], "grade")
+        receipt[0] = False
+        self.now = 0.14
+        self.advance(2)
+        self.assertEqual(
+            self.events, ["grade", "scope", "frame", "grade", "scope", "grade"],
+        )
+
+    def test_completed_playback_preview_yields_to_another_grade(self):
+        def first_grade():
+            self.events.append("first")
+            self.scheduler.yield_preview_to_waiting_task()
+            return 0.01
+
+        self.submit("first", "consistency", action=first_grade,
+                    image_preview=True)
+        self.submit("second", "consistency", image_preview=True)
+
+        self.advance(2)
+
+        self.assertEqual(self.events, ["first", "second"])
+
     def test_reentrant_replacement_survives_completion(self):
         def first():
             self.events.append("first")

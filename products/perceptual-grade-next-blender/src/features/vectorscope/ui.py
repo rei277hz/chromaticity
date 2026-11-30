@@ -269,6 +269,32 @@ def pointer_event(window, event):
     return consumed
 
 
+def playback_begin(scene_pointer):
+    if _runtime is not None and not _shutting_down:
+        _tag_redraw(_runtime.playback_begin(scene_pointer))
+
+
+def playback_end(scene_pointer):
+    if _runtime is not None and not _shutting_down:
+        keys = _runtime.playback_end(scene_pointer)
+        if keys and threading.current_thread() is threading.main_thread():
+            # Queue stopped-frame demand even if playback restarts before the
+            # next editor timer. The scheduler still owns capture admission.
+            manager = bpy.context.window_manager
+            for window in manager.windows if manager is not None else ():
+                if window.screen is None or window.scene.as_pointer() != scene_pointer:
+                    continue
+                for area in window.screen.areas:
+                    key = editor.key(window, area)
+                    if key not in keys or key not in _editors:
+                        continue
+                    node = editor.selected(area.spaces.active)
+                    region = next(iter(editor.view_regions(area)), None)
+                    if node is not None and region is not None:
+                        _observe(key, window, area, region, node)
+        _tag_redraw(keys)
+
+
 def frame_change_pre(scene):
     if _runtime is not None and not _shutting_down:
         scene_pointer = scene.as_pointer()

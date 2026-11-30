@@ -143,6 +143,8 @@ def _run_session(args, binary, runner, fixture, repository, directory, ordinal):
                          if path and Path(path).is_dir()],
         "session": ordinal,
         "playback": getattr(args, "playback", False),
+        "material_playback": getattr(args, "material_playback", False),
+        "gizmo": getattr(args, "gizmo", False),
         "controls": list(CONTROLS),
         "samples": args.samples,
         "drag_duration": args.drag_duration,

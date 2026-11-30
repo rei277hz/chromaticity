@@ -360,15 +360,14 @@ class ScopePointer:
     def appearance_gain_point(self, control, node, box=None):
         """Choose an interior point in one appearance gain's active region."""
         box = self.box() if box is None else box
+        geometry = self.ui.editor.geometry
         rect = box["appearance"]
         tone = self.settings(node).tone
         scale = box["scale"]
         x, y, width, height = rect
-        saturation_x, _ = self.ui.editor.geometry.saturation_crossover_point(
-            rect, tone.saturation_crossover,
-        )
-        (_tone_x, tone_y), _pinned = self.ui.editor.geometry.tone_crossover_point(
-            rect, self.ui.editor.geometry.tone_peak_j(tone), tone.tone_crossover,
+        saturation_x = geometry.saturation_crossover_guide_x(rect, tone)
+        (_tone_x, tone_y), _pinned = geometry.tone_crossover_point(
+            rect, geometry.tone_peak_j(tone), tone.tone_crossover,
         )
         inset = 2.5 * scale
         guide_clearance = 6. * scale
@@ -386,14 +385,10 @@ class ScopePointer:
             right_segment = (saturation_x + guide_clearance, x + width - inset)
             x0, x1 = max((left_segment, right_segment), key=lambda segment: segment[1] - segment[0])
             point_x = (x0 + x1) * .5
-            strip = self.ui.editor.geometry.appearance_gain_strips(
-                rect, tone_y, scale,
-            )[control]
+            strip = geometry.appearance_gain_strips(rect, tone_y, scale)[control]
             point = (point_x, strip[1] + strip[3] * .5)
 
-        active = self.ui.editor.geometry.appearance_control_at(
-            rect, tone, point, scale,
-        )
+        active = geometry.appearance_control_at(rect, tone, point, scale)
         assert active == control, (control, point, active, rect, saturation_x, tone_y)
         return point
 

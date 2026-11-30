@@ -1,24 +1,62 @@
 # Native Color parameter fields
 
-## Current Stage 2/3 contract
+## Current Stage 2/3B contract
 
-Next uses field layout schema 7 and parameter schema 6. Stage 2 applies the
+Next uses field layout schema 11 and parameter schema 7. Stage 2 applies the
 full H–K Tone curve, then Unified Chroma. Its controls include Black Compression,
 Muted/Vivid, the compressed Saturation Crossover, Shadow/Highlight Chroma, and
 the normalized output-neutral C Tone Crossover. H–K influence is fixed at 1.0.
-Stage 3 applies Warp and Adaptance.
+Stage 3B applies chart-space Warp hue and chroma, Adaptance, then integrated
+radial Scale. Its real-valued chart map is bijective before the downstream H–K
+export repair.
 
 The 512 x 1 scalar/Tone image packs two texels of Unified Chroma controls. The
-other three role images contain Web parameters (4097 x 32), Web toes
+other three role images contain Web parameters (8193 x 32), Web toes
 (1537 x 1), and Compact Adaptance (8193 x 8). A complete four-role bank is
-3,179,152 bytes. Two banks use 6,358,304 bytes, excluding the shared boundary.
-The Stack uses composition schema 5 and inverse schema 3. Its inverse solves
-Warp, analytically inverts the Unified Chroma radial maps, bisects the packed
-Tone curve, and analytically inverts Black Compression.
+5,276,304 bytes. Two banks use 10,552,608 bytes, excluding the shared boundary.
+The Web atlas uses its first padding row for four fixed Scale rings. Each ring
+stores six hue edges and one record per sector with its left edge, width, and
+endpoint Scale stops. The toe atlas supplies the shared hue/chroma toe. The
+Adaptance atlas supplies `a` and `b` targets.
 
 See [`src/kernel/layouts.py`](../../src/kernel/layouts.py) and
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py)
 for the current field layouts and four-role bank contract.
+
+### Stage 3B inversion
+
+1. **Warp** leaves `J_A` fixed. At fixed incoming chroma, the hue lift blends
+   the identity with a strictly increasing cyclic spline. The authored 4°
+   gap keeps the target handles ordered over the full turn. At fixed output
+   hue, the chroma derivative is
+   `g + (1 − g) toe⁵ / (C⁴ + toe⁴)^(5/4)`, with `g = 2^stops > 0`. The
+   chroma map starts at zero and grows without bound. Recover incoming chroma
+   first, then invert the hue lift at that chroma. A neutral has a single
+   opponent-plane coordinate and stays neutral through Warp.
+2. **Adaptance** holds `J_A` and the coordinate perpendicular to the target
+   fixed. If `u` is the coordinate along the target, `v` is the perpendicular
+   coordinate, and `K = halfSaturation × |J_A|`, the integral coordinate has
+   derivative `K⁴ + (u² + v²)²`. It is strictly increasing and unbounded in
+   both directions for active slices. Subtract the calibrated travel in that
+   integral coordinate to undo the move. Zero targets and `J_A = 0` are
+   identity slices. The native graph approximates the integral's inverse
+   with 24 bisection steps.
+3. **Scale** holds the direction in `(J_A,a,b)` fixed. For radius `r`, let
+   `j = |J_A|/r` and `c = C/r`. The four knot radii solve
+   `j²r² + 66cr = anchor²`, so the tone order is also the radius order.
+   Each slider sets a positive local slope after the neutral fade. Between
+   knots the slope is a smoothstep blend of the two positive endpoint slopes.
+   The output radius is the integral of this slope from zero to `r`.
+   Even with raised red Shadows and lowered red Midtones, the difference
+   between their output radii is the integral of a positive slope over the
+   intervening radii. At fixed direction the integral starts at zero and
+   grows without bound, giving one inverse radius. Neutral rays are identity.
+
+The inverse traverses Scale, Adaptance, then Warp. This result concerns the
+real-valued equations. The emitted graph approximates them with packed
+parameter fields and finite-precision arithmetic. H–K export repair can
+map distinct chart points with `H = 0`, `C > 0`, and
+`J_A = −sqrt(198C)` to the origin. Output projection can also merge values.
 
 ## Historical schema-6 contract — 2026-11-17
 

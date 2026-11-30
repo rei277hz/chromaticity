@@ -12,7 +12,8 @@ from ..color_core import linear as color_linear
 from ..color_core.modcam16 import encode_cones, eccentricity, INVERSE, GAMMA
 from .settings import ColorSettings
 from .tables import readonly
-from .layouts import FIELD_CELLS, LAYOUT_SCHEMA, packed_shape, supported_cells
+from .layouts import (FIELD_CELLS, LAYOUT_SCHEMA, WEB_PARAMETER_ROWS,
+                      WEB_SCALE_RING_TEXELS, packed_shape, supported_cells)
 
 COLOR_TABLE_ERROR_LIMIT = 1e-5
 FLOAT_MAX = float(np.finfo(np.float32).max)
@@ -161,6 +162,13 @@ class PreparedColor:
         range keeps native saturation operations; it never rejects controls.
         """
         h0 = max(0., float(post_tone_h_bound))
+        if self.active:
+            return dict(H=math.inf, C=math.inf, energy=math.inf, response=math.inf,
+                        parameter=math.inf, small_arithmetic=False,
+                        **dict.fromkeys(('pre_adaptance_H', 'pre_adaptance_C',
+                                         'pre_adaptance_energy', 'input_response',
+                                         'transformed_response', 'post_adaptance_H',
+                                         'post_adaptance_C', 'post_adaptance_energy'), math.inf))
         try:
             h = h0
             web_gain, scale = 1., 1.
@@ -238,19 +246,10 @@ class PreparedColor:
                                          'input_response', 'transformed_response', 'post_adaptance_H',
                                          'post_adaptance_C', 'post_adaptance_energy'), math.inf))
 
-    def adaptation_parameters(self, h):
+    def adaptance_targets(self, h):
         h = np.asarray(h, float)
-        logs = cardinal_values(h, self.anchors, self.log_gains)
-        m = np.exp(logs)
-        r0 = self.aw/3.05*(h/100.)**(1/GAMMA)
-        t = np.minimum(r0/400., 1.)[..., None]
-        ratio = m/((1-t)+m*t)
-        outside = r0 > 400.
-        if np.any(outside):
-            ratio = np.array(ratio, copy=True)
-            ratio[outside] = response_transform(r0[outside, None], m[outside])/r0[outside, None]
-        k = 3.05/(ratio @ np.array((2., 1., .05)))
-        return logs, k
+        targets = cardinal_values(h, self.anchors, np.asarray(self.settings.adaptance))
+        return targets * smoother(h / self.anchors[0])[..., None]
 
     def web_parameters(self, h):
         if self.geometry is None:
@@ -263,36 +262,20 @@ class PreparedColor:
         angles = blend(self.geometry.angles)
         radii = np.exp(blend(np.log(self.geometry.radii)))
         target_angles = angles+np.deg2rad(blend(self.settings.web.hue_degrees))
-        with np.errstate(over='ignore', under='ignore'):
-            target_radii = radii*np.exp2(blend(self.settings.web.log_chroma))
-            scales = np.exp2(blend(self.settings.web.log_scale))
-            final_radii = target_radii*scales
         gaps = np.diff(np.concatenate((target_angles, target_angles[..., :1]+TAU), axis=-1), axis=-1)
-        if np.any(gaps <= 1.e-8) or not np.isfinite(target_angles).all():
-            raise ValueError('Web target hues must preserve strict cyclic order')
-        if any(np.any(v <= 0) or not np.isfinite(v).all() for v in (radii, target_radii, scales, final_radii)):
-            raise ValueError('Web target radii and scales must be finite and positive')
-        angular_toe, chroma_toe, scale_toe = _toe(radii), _toe(radii, target_radii), _toe(target_radii, final_radii)
-        gc = radial_coefficient(radii, target_radii, chroma_toe[..., None])
-        gs = radial_coefficient(target_radii, final_radii, scale_toe[..., None])
-        if any(np.any(v <= 0) or not np.isfinite(v).all() for v in (angular_toe, chroma_toe, scale_toe, gc, gs)):
-            raise ValueError('Web controls exceed the finite geometry coefficient range')
-        source_width = np.diff(np.concatenate((angles, angles[..., :1]+TAU), axis=-1), axis=-1)
-        slopes = gaps/source_width
-        previous = np.roll(slopes, 1, axis=-1)
-        small = np.minimum(slopes, previous)
-        derivatives = small/(.5*((small/slopes)**4+(small/previous)**4))**.25
-        return dict(angles=angles, radii=radii, target_angles=target_angles, target_radii=target_radii,
-                    scales=scales, angular_toe=angular_toe, chroma_toe=chroma_toe, scale_toe=scale_toe,
-                    chroma_coefficients=gc, scale_coefficients=gs, angular_derivatives=derivatives)
+        if (np.any(gaps < np.deg2rad(4.) - 1.e-8)
+                or not np.isfinite(target_angles).all()):
+            raise ValueError('Web target hues must preserve a 4 degree cyclic gap')
+        return dict(angles=angles, radii=radii, target_angles=target_angles,
+                    chroma_stops=blend(self.settings.web.log_chroma),
+                    scale_stops=blend(self.settings.web.log_scale))
 
     def web_toes(self, h):
         """Exact positive toe fields without unrelated angular preparation."""
         h = np.asarray(h, float)
         radii = np.exp(cardinal_values(h, self.anchors, np.log(self.geometry.radii)))
-        targets = radii*np.exp2(cardinal_values(h, self.anchors, self.settings.web.log_chroma))
-        scales = np.exp2(cardinal_values(h, self.anchors, self.settings.web.log_scale))
-        return np.stack((_toe(radii), _toe(radii, targets), _toe(targets, targets*scales)), axis=-1)
+        toe = _toe(radii)
+        return np.stack((toe, toe, toe), axis=-1)
 
 
 @dataclass(frozen=True)
@@ -390,7 +373,7 @@ def _table_probes(cells, knots):
 
 def _generate_field(name, evaluator, fields, mapping, domain, knots=(), scales=None, min_cells=2048,
                     relative_columns=(), relative_limit=1e-6, absolute_columns=(), absolute_limit=3e-6,
-                    max_cells=131072, *, cells=None):
+                    max_cells=131072, *, cells=None, fixed_texels=None):
     """Generate one fixed field. No resolution search or dense accuracy gate."""
     cells = FIELD_CELLS[name] if cells is None else int(cells)
     if cells not in supported_cells(name):
@@ -417,6 +400,13 @@ def _generate_field(name, evaluator, fields, mapping, domain, knots=(), scales=N
         # normalized Y coordinate. Otherwise hardware bilinear sampling
         # can leak unrelated neighboring parameter rows into the result.
         pixels = np.pad(pixels, ((0, physical_height-pixels.shape[0]), (0, 0), (0, 0)))
+    if fixed_texels is not None:
+        fixed_texels = np.asarray(fixed_texels, dtype=np.float32)
+        if fixed_texels.ndim != 2 or fixed_texels.shape[1] != 4:
+            raise ValueError('Fixed field texels must be [texels, RGBA]')
+        if fixed_texels.shape[0] > segment_cells + 1 or rows*segments >= physical_height:
+            raise ValueError('Fixed field texels exceed packed field padding')
+        pixels[rows*segments, :len(fixed_texels)] = np.clip(fixed_texels, -FLOAT_MAX, FLOAT_MAX)
     conditioning = np.ones(values.shape[1]) if scales is None else np.asarray(scales, float)
     if conditioning.shape != (values.shape[1],) or np.any(conditioning < 1):
         raise ValueError('Parameter field conditioning must provide one positive scale per channel')
@@ -499,7 +489,7 @@ def _field_passed(table):
 
 def _build_field(name, evaluator, fields, mapping, domain, knots=(), scales=None, min_cells=2048,
                  relative_columns=(), relative_limit=1e-6, absolute_columns=(), absolute_limit=3e-6,
-                 max_cells=131072):
+                 max_cells=131072, *, fixed_texels=None):
     """Development-only smallest-passing resolution search."""
     attempts = []
     last = None
@@ -508,7 +498,8 @@ def _build_field(name, evaluator, fields, mapping, domain, knots=(), scales=None
             continue
         table = _generate_field(name, evaluator, fields, mapping, domain, knots, scales,
                                 relative_columns=relative_columns, relative_limit=relative_limit,
-                                absolute_columns=absolute_columns, absolute_limit=absolute_limit, cells=cells)
+                                absolute_columns=absolute_columns, absolute_limit=absolute_limit,
+                                cells=cells, fixed_texels=fixed_texels)
         last = _audit_field(table, evaluator, knots, stop_on_failure=True)
         attempts.append(dict(cells=cells, passed=_field_passed(last), max_error=last.max_error,
                              relative_error=last.max_relative_interpolation_error,
@@ -549,52 +540,64 @@ def _prepare_tables(prepared, *, builder=_generate_field, previous=None):
                 return existing[name]
             return generate(name, *args, **kwargs)
     if prepared.full_fields or prepared.web_active:
-        anchor_angles = prepared.web_parameters(prepared.anchors)['target_angles']
-        # A constant whole-turn shift per handle keeps its left endpoint near
-        # the principal atan2 range without introducing a tonal discontinuity.
-        mid_angles = (np.min(anchor_angles, axis=0)+np.max(anchor_angles, axis=0))/2
-        radial_shifts = TAU*np.floor(mid_angles/TAU+.5)
         def values(x):
             p = prepared.web_parameters(x*prepared.high)
-            data = np.zeros(x.shape+(29, 4))
-            flat = data.reshape(x.shape+(116,))
+            data = np.zeros(x.shape+(WEB_PARAMETER_ROWS, 4))
+            flat = data.reshape(x.shape+(4*WEB_PARAMETER_ROWS,))
             flat[..., :6] = p['angles']
             flat[..., 8:14] = p['target_angles']
-            src = np.concatenate((p['angles'], p['angles'][..., :1]+TAU), -1)
-            dst = np.concatenate((p['target_angles'], p['target_angles'][..., :1]+TAU), -1)
-            gc, gs = np.log(p['chroma_coefficients']), np.log(p['scale_coefficients'])
+            source = np.concatenate((p['angles'], p['angles'][..., :1]+TAU), axis=-1)
+            target = np.concatenate((p['target_angles'], p['target_angles'][..., :1]+TAU), axis=-1)
+            widths = np.diff(source, axis=-1)
+            gaps = np.diff(target, axis=-1)
+            slopes = gaps/widths
+            previous_slopes = np.roll(slopes, 1, axis=-1)
+            minimum = np.minimum(slopes, previous_slopes)
+            derivatives = minimum/(.5*((minimum/slopes)**4+
+                                       (minimum/previous_slopes)**4))**.25
             for i in range(6):
                 following = (i+1) % 6
-                width = src[..., i+1]-src[..., i]
-                delta = dst[..., i+1]-dst[..., i]
-                d0, d1 = width*p['angular_derivatives'][..., i], width*p['angular_derivatives'][..., following]
-                data[..., 5+2*i, :] = np.stack((src[..., i], width, dst[..., i], d0), -1)
-                data[..., 6+2*i, :3] = np.stack((10*delta-6*d0-4*d1,
-                                               -15*delta+8*d0+7*d1, 6*delta-3*d0-3*d1), -1)
-                data[..., 17+2*i, :] = np.stack((dst[..., i]-radial_shifts[i], delta,
-                                                gc[..., i], gc[..., following]), -1)
-                data[..., 18+2*i, :2] = np.stack((gs[..., i], gs[..., following]), -1)
+                left_tangent = widths[..., i]*derivatives[..., i]
+                right_tangent = widths[..., i]*derivatives[..., following]
+                left_edit = left_tangent-gaps[..., i]
+                right_edit = right_tangent-gaps[..., i]
+                # Factor the quintic's difference from the linear chord by
+                # u*(1-u) to preserve the sampled cyclic endpoints exactly.
+                data[..., 5+2*i, :] = np.stack((source[..., i], source[..., i+1],
+                                               target[..., i], target[..., i+1]), axis=-1)
+                data[..., 6+2*i, :3] = np.stack((left_edit, -5*left_edit-4*right_edit,
+                                                 3*(left_edit+right_edit)), axis=-1)
+                for row, field in ((17+2*i, 'chroma_stops'), (18+2*i, 'scale_stops')):
+                    data[..., row, :] = np.stack((target[..., i], target[..., i+1],
+                                                  p[field][..., i], p[field][..., following]), axis=-1)
             return flat
         fields = {'angles': range(6), 'target_angles': range(8, 14)}
-        # Log radial coefficients stay within log(1/.9) of the authored log
-        # ratio: the prepared toe is at most one tenth of either endpoint.
-        # These per-handle scales are derived from settings, never from probes.
-        gc_scale = 1+math.log(2)*np.max(abs(np.asarray(prepared.settings.web.log_chroma)), axis=0)-math.log(.9)
-        gs_scale = 1+math.log(2)*np.max(abs(np.asarray(prepared.settings.web.log_scale)), axis=0)-math.log(.9)
-        scales = np.ones((29, 4))
+        scales = np.ones((WEB_PARAMETER_ROWS, 4))
+        chroma_scales = 1+np.max(abs(np.asarray(prepared.settings.web.log_chroma)), axis=0)
+        scale_scales = 1+np.max(abs(np.asarray(prepared.settings.web.log_scale)), axis=0)
         for i in range(6):
-            scales[17+2*i, 2:] = gc_scale[[i, (i+1)%6]]
-            scales[18+2*i, :2] = gs_scale[[i, (i+1)%6]]
-        fields['log_chroma_coefficients'] = tuple(4*(17+2*i)+2 for i in range(6))
-        fields['log_scale_coefficients'] = tuple(4*(18+2*i) for i in range(6))
-        # Exponentiation makes absolute log interpolation error significant,
-        # including a zero crossing between opposite authored stop values.
+            following = (i+1) % 6
+            scales[17+2*i, 2:] = chroma_scales[[i, following]]
+            scales[18+2*i, 2:] = scale_scales[[i, following]]
+        fields['chroma_stops'] = tuple(4*(17+2*i)+2 for i in range(6))
+        fields['scale_stops'] = tuple(4*(18+2*i)+2 for i in range(6))
         log_columns = tuple(column for i in range(6)
                             for column in (4*(17+2*i)+2, 4*(17+2*i)+3,
-                                           4*(18+2*i), 4*(18+2*i)+1))
+                                           4*(18+2*i)+2, 4*(18+2*i)+3))
+        # Scale uses exact anchor rings. Each fixed record contains two hue
+        # edge texels and six sector texels with a cyclic endpoint/width.
+        anchor_angles = prepared.web_parameters(prepared.anchors)['target_angles']
+        anchor_stops = np.asarray(prepared.settings.web.log_scale)
+        cyclic_angles = np.concatenate((anchor_angles, anchor_angles[:, :1]+TAU), axis=-1)
+        anchor_texels = np.zeros((len(prepared.anchors), WEB_SCALE_RING_TEXELS, 4))
+        anchor_texels[:, :2, :3] = anchor_angles.reshape(-1, 2, 3)
+        anchor_texels[:, 2:, 0] = cyclic_angles[:, :-1]
+        anchor_texels[:, 2:, 1] = np.diff(cyclic_angles, axis=-1)
+        anchor_texels[:, 2:, 2] = anchor_stops
+        anchor_texels[:, 2:, 3] = np.roll(anchor_stops, -1, axis=-1)
         web = builder('Web parameters', values, fields, 'linear', prepared.high,
                            prepared.anchors/prepared.high, scales.ravel(),
-                           absolute_columns=log_columns)
+                           absolute_columns=log_columns, fixed_texels=anchor_texels.reshape(-1, 4))
         def toe_values(x):
             toes = prepared.web_toes(x*prepared.high)
             return np.concatenate((toes, np.zeros(x.shape+(1,))), axis=-1)
@@ -604,21 +607,16 @@ def _prepare_tables(prepared, *, builder=_generate_field, previous=None):
             relative_columns=(0, 1, 2), max_cells=524288)
     if prepared.full_fields or prepared.adaptance_active:
         def values(x):
-            h = _compact_height(x, prepared.aw)
-            # At compact infinity the calibrated logs are constant and the
-            # algebraic exterior response ratio is exactly exp(-2*logs).
-            interior = x < 1
-            logs = np.broadcast_to(prepared.log_gains[-1], x.shape+(3,)).copy()
-            k = np.full(x.shape, 3.05/np.dot(np.exp(-2*prepared.log_gains[-1]), (2., 1., .05)))
-            if np.any(interior):
-                logs[interior], k[interior] = prepared.adaptation_parameters(h[interior])
-            return np.concatenate((logs, np.log(k)[..., None]), axis=-1)
+            h = np.where(x < 1., _compact_height(np.minimum(x, np.nextafter(1., 0.)), prepared.aw),
+                         prepared.anchors[-1])
+            result = np.zeros(x.shape+(4,))
+            result[..., :2] = prepared.adaptance_targets(h)
+            return result
         s = math.sqrt(prepared.aw/(3.05*400))*np.power(prepared.anchors/100, 1/(2*GAMMA))
         adaptance = builder('Adaptance parameters', values,
-                                {'log_gains': range(3), 'log_k': (3,)},
+                                {'chart_targets': range(2)},
                                 'response_compact', 0., np.r_[s/(1+s), .5],
-                                1+np.r_[np.max(abs(prepared.log_gains), axis=0),
-                                        2*np.max(abs(prepared.log_gains))])
+                                np.array((101., 101., 1., 1.)))
     return replace(prepared, web_table=web, web_toe_table=web_toe,
                    adaptance_table=adaptance)
 
@@ -629,6 +627,8 @@ def _prepare_color_parameters(settings, tone, *, full_fields=False, previous=Non
     adaptance = np.asarray(settings.adaptance, float)
     if adaptance.shape != (4, 2) or not np.isfinite(adaptance).all():
         raise ValueError('Adaptance must be finite with shape (4, 2)')
+    if np.any(adaptance < -100.) or np.any(adaptance > 100.):
+        raise ValueError('Adaptance chart targets must be in [-100, 100]')
     for name in ('log_chroma', 'hue_degrees', 'log_scale'):
         array = np.asarray(getattr(settings.web, name), float)
         if array.shape != (4, 6) or not np.isfinite(array).all():
@@ -644,7 +644,7 @@ def _prepare_color_parameters(settings, tone, *, full_fields=False, previous=Non
             and all(_runtime_layout_matches(table) for table in previous.tables)):
         return previous
     logs = (previous.log_gains if same_context and settings.adaptance == previous.settings.adaptance
-            else readonly(adaptation_log_gains(settings.adaptance, anchors, tone.aw)))
+            else readonly(np.zeros((4, 3))))
     geometry = None
     if full_fields or settings.web.active:
         geometry = (previous.geometry if same_context and previous.geometry is not None

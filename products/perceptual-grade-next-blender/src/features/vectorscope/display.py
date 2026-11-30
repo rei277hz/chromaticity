@@ -336,12 +336,13 @@ def _draw_appearance(box, state, key, peak_j, tone, active_control):
     compact = height < 55 * scale
     appearance = None if state is None else state.appearance
     status = None if state is None else state.appearance_status
-    saturation_marker = geometry.saturation_crossover_point(rect, tone.saturation_crossover)
+    saturation_handle = geometry.saturation_crossover_point(rect, tone.saturation_crossover)
+    saturation_guide_x = geometry.saturation_crossover_guide_x(rect, tone)
     tone_marker, above_peak = geometry.tone_crossover_point(rect, peak_j, tone.tone_crossover)
     _fill(rect, _PALETTE["plot"])
     if active_control in geometry.APPEARANCE_GAIN_FIELDS:
         highlighted = geometry.appearance_gain_regions(
-            rect, saturation_marker[0], tone_marker[1],
+            rect, saturation_guide_x, tone_marker[1],
         )[active_control]
         if highlighted[2] > 0. and highlighted[3] > 0.:
             _fill(highlighted, _PALETTE["plot_highlight"])
@@ -410,11 +411,11 @@ def _draw_appearance(box, state, key, peak_j, tone, active_control):
     saturation_stroke = (1.5 if saturation_active else 1.) * scale
     dash = 5 * scale
     segments = [point for start in np.arange(y, top, 2 * dash)
-                for point in ((saturation_marker[0], start),
-                              (saturation_marker[0], min(start + dash, top)))]
+                for point in ((saturation_guide_x, start),
+                              (saturation_guide_x, min(start + dash, top)))]
     _lines(segments, saturation_color, saturation_stroke)
     radius = geometry.CROSSOVER_HANDLE_RADIUS * scale
-    marker_x, marker_y = saturation_marker
+    marker_x, marker_y = saturation_handle
     handle = ((marker_x - radius, marker_y), (marker_x, marker_y + radius),
               (marker_x + radius, marker_y), (marker_x, marker_y - radius))
     _lines([point for edge in zip(handle, handle[1:] + handle[:1]) for point in edge],

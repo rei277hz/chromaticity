@@ -1,19 +1,11 @@
 """Retain every independent local Color gate for the persistent graph builder."""
 from functools import partial
-from pathlib import Path
-import hashlib
-import unittest
-
 from color_tools.template_build.persistent import _PersistentGraph
 from . import test_color_stages as stages
+import unittest
 
 
 class PersistentColorStageTests(stages.ColorStageTests):
-    @classmethod
-    def source_identity(cls):
-        return dict(super().source_identity(), persistent_test_sha256=
-                    hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
-
     @classmethod
     def setUpClass(cls):
         cls.original_graph, cls.original_prepare = stages.color_local.Graph, stages.prepare

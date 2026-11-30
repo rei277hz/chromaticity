@@ -12,8 +12,12 @@ import numpy as np
 
 from .graph import (Graph, BuiltGrade, AppearanceSockets, DecodeSockets,
                     FLOAT_MAX, TREE_TYPES, _interface, _socket, count_nodes)
-from .color_graph import ColorSockets, INVERSE, TAU, SQRT_HK
 from .guard_graph import hk_guard, output_guard
+
+
+def _active(values):
+    return any(value != 0 for row in values for value in row)
+
 from ..kernel.layouts import LAYOUT_SCHEMA
 from ..kernel.color_prepare import _validate_color_schema
 
@@ -29,10 +33,6 @@ class _Binding:
     def as_pointer(self):
         # Graph caches identify the semantic binding, never its initial value.
         return -id(self)
-
-
-def _active(values):
-    return any(value != 0 for row in values for value in row)
 
 
 def _resolve(value, prepared):
@@ -61,6 +61,8 @@ class _Matrix:
 
 
 class _PersistentGraph(Graph):
+    _color_full_topology = True
+
     def __init__(self, tree, prepared, candidate_identity=None):
         super().__init__(tree, prepared)
         self.candidate_identity = candidate_identity
@@ -80,9 +82,31 @@ class _PersistentGraph(Graph):
             linear_to_cones=_Matrix(self, lambda p:p.linear_to_cones),
             from_cones=_Matrix(self, lambda p: p.from_cones), boundary=prepared.boundary)
         color = SimpleNamespace(active=True)
+        color.anchors = tuple(self.parameter(f'color.anchor_{index}',
+            lambda p, index=index: float(p.color.anchors[index])) for index in range(4))
+        color.settings = SimpleNamespace(
+            adaptance=self.parameter('color.adaptance', lambda p: p.color.settings.adaptance),
+            web=self.parameter('color.web', lambda p: p.color.settings.web),
+        )
         for name in FIELD_NAMES:
             setattr(color, name, self._table(name))
         self.prepared.color = color
+
+    def _color_setting(self, name):
+        return self.parameter('color.' + name,
+            lambda p, name=name: getattr(p.color.settings, name))
+
+    def _color_enabled(self, name):
+        if name == 'active':
+            return self.route(lambda p: p.color.active, 1., 0.)
+        if name == 'web':
+            return self.route(lambda p: p.color.web_active, 1., 0.)
+        if name == 'adaptance':
+            return self.route(lambda p: p.color.adaptance_active, 1., 0.)
+        if name in ('hue_degrees', 'log_chroma', 'log_scale'):
+            return self.route(lambda p, name=name: any(
+                value != 0. for row in getattr(p.color.settings.web, name) for value in row), 1., 0.)
+        return 0.
 
     def parameter(self, name, getter):
         if name not in self.uniforms:
@@ -128,50 +152,26 @@ class _PersistentGraph(Graph):
             return yes
         return _Binding(lambda p: yes if predicate(p) else no)
 
-    def route_state(self, predicate, yes, no):
-        # Explicitly materialize lazy carried values before construction ends.
-        if isinstance(yes, AppearanceSockets):
-            names = ('J_A', 'raw_a', 'raw_b', 'achromatic', 'factor', 'chroma')
-            return AppearanceSockets(self, *(self.route(predicate, getattr(yes,n), getattr(no,n)) for n in names))
-        return replace(yes, **{name:self.route(predicate, getattr(yes,name), getattr(no,name))
-            for name in ('H','a','b','energy','saturated')},
-            chroma_value=self.route(predicate, yes.chroma, no.chroma),
-            offset_value=self.route(predicate, yes.offset, no.offset),
-            ja_value=self.route(predicate, yes.J_A, no.J_A))
+    def select(self, condition, yes, no):
+        if isinstance(condition, _Binding):
+            return self.route(lambda p: _resolve(condition, p), yes, no)
+        return super().select(condition, yes, no)
 
     def _bounds(self, prepared):
-        key=(id(prepared.tone),id(prepared.color))
-        if self._bound_cache is None or self._bound_cache[0]!=key:
-            rho = sum(math.hypot(a,b) for a,b in ((.0582,.1475),(.0258,.0308),(.1347,.0385),(.0289,.0096)))
+        key = id(prepared.tone), id(prepared.color)
+        if self._bound_cache is None or self._bound_cache[0] != key:
+            rho = sum(math.hypot(a, b) for a, b in
+                      ((.0582, .1475), (.0258, .0308), (.1347, .0385), (.0289, .0096)))
             ja = 100*(1220/prepared.aw)**prepared.gamma
-            c = 1204*(1+rho)/prepared.aw*400*math.hypot(24/11,4/9)
+            c = 1204*(1+rho)/prepared.aw*400*math.hypot(24/11, 4/9)
             source_height = math.hypot(ja, math.sqrt(66*c))
             height = (float(prepared.tone.remap(source_height))
                       * math.sqrt(prepared.tone.maximum_chroma_gain))
-            pixels=prepared.color.adaptance_table.pixels
-            self._bound_cache = key, prepared.color.finite_bounds(height), height, {
-                'log_bound':float(abs(pixels[...,:3]).max()),
-                'max_log':max(0.,float(pixels[...,:3].max())),
-                'max_k':max(0.,float(pixels[...,3].max())),
-            }
+            self._bound_cache = key, prepared.color.finite_bounds(height)
         return self._bound_cache[1]
-
-    def fact(self,prepared,name):
-        self._bounds(prepared)
-        return self._bound_cache[3][name]
 
     def bounded(self, *names, limit=2.**120):
         return lambda p: all(math.isfinite(self._bounds(p)[n]) and self._bounds(p)[n] < limit for n in names)
-
-    def _squares_safe(self, p):
-        self._bounds(p)
-        return self._bound_cache[2] < math.sqrt(66.)*2.**29
-
-    @property
-    def _color_source_squares_safe(self): return self._legacy_safe
-
-    @property
-    def _color_safe(self): return self._legacy_safe
 
     def _color_bounded(self, *names, limit=2.**120):
         return self._legacy_safe(names,limit) if callable(self._legacy_safe) else self._legacy_safe
@@ -252,7 +252,10 @@ class _PersistentGraph(Graph):
         return (*gains, active, *stops)
 
     def tone_curve(self, state):
-        return self.route_state(lambda p: p.tone.active, super().tone_curve(state), state)
+        toned = super().tone_curve(state)
+        names = ('J_A', 'raw_a', 'raw_b', 'achromatic', 'factor', 'chroma')
+        return AppearanceSockets(self, *(self.route(lambda p: p.tone.active,
+            getattr(toned, name), getattr(state, name)) for name in names))
 
     def _color_norm_result(self,a,b):
         direct=self.sqrt(self.madd(a,a,self.mul(b,b)))
@@ -262,183 +265,11 @@ class _PersistentGraph(Graph):
         safe=self.bounded('C','pre_adaptance_C')
         return self.route(safe,value,result),self.route(safe,0.,flag)
 
-    def _color_mul(self,a,b,bound='C'):
-        value=self.mul(a,b); result,flag=self.saturate(value); safe=self.bounded(bound)
-        return self.route(safe,value,result),self.route(safe,0.,flag)
-
-    def _color_positive_mul(self,a,b,bound='C'):
-        value=self.mul(a,b); result,flag=self._color_positive_saturate(value); safe=self.bounded(bound)
-        return self.route(safe,value,result),self.route(safe,0.,flag)
-
-    def _color_vsat(self,value,bound='response'):
-        result,flag=self.vsaturate(value); safe=self.bounded(bound)
-        return self.route(safe,value,result),self.route(safe,0.,flag)
-
-    def _color_sat(self,value):
-        result,flag=self.saturate(value)
-        safe=self.bounded('H','C','energy','response','parameter',limit=2.**58)
-        return self.route(safe,value,result),self.route(safe,0.,flag)
-
     def _color_magnitude(self,energy,chroma):
         simple=self.sqrt(self.madd(66.,chroma,self.abs(energy)))
         scale=self.maximum(self.abs(energy),chroma)
         stable=self.mul(self.sqrt(scale),self.sqrt(self.madd(66.,self.div(chroma,scale),self.div(self.abs(energy),scale))))
         return self.route(self.bounded('C','pre_adaptance_C',limit=2.**96),simple,stable)
-
-    def _color_exp(self,value,upper,base=math.e):
-        exponential=self.op('EXPONENT',value) if base==math.e else self.power(base,value)
-        result,flag=self._color_positive_saturate(exponential)
-        safe=lambda p:float(_resolve(upper,p))*math.log(base)<88.
-        return self.route(safe,exponential,result),self.route(safe,0.,flag)
-
-    def _color_web(self,state):
-        table=self.prepared.color.web_table;toe_table=self.prepared.color.web_toe_table
-        x=self._color_height(table,state.tonal_h)
-        toes=self.sample_field(toe_table,self._color_height(toe_table,state.tonal_h),0)
-        angle=self.op('ARCTAN2',state.b,state.a);c=state.chroma
-        angles=self._color_field(table,x,'angles');local,index=self._color_sector(angle,angles)
-        row=self.madd(2.,index,table.angular_row)
-        left,width,target,slope=self.sample_field(table,x,row)
-        c3,c4,c5,_=self.sample_field(table,x,self.add(row,1.))
-        u=self.div(self.sub(local,left),width)
-        value=self.madd(u,self.add(slope,self.mul(self.mul(u,u),self.madd(u,self.madd(u,c5,c4),c3))),target)
-        fade=self._color_smoother(self.div(c,toes[0]))
-        hue=lambda p:_active(p.color.settings.web.hue_degrees)
-        out_angle=self.route(hue,self.madd(fade,self.sub(value,local),angle),angle)
-        targets=self._color_field(table,x,'target_angles');local,index=self._color_sector(out_angle,targets)
-        row=self.madd(2.,index,table.radial_row)
-        left,width,gc0,gc1=self.sample_field(table,x,row)
-        delta=self.op('FLOORED_MODULO',self.sub(out_angle,left),TAU)
-        delta=self.select(self.lt(self.mul(.5,self.add(width,TAU)),delta),0.,delta)
-        blend=self._color_smoother(self.div(delta,width))
-        chroma_log=self.madd(blend,self.sub(gc1,gc0),gc0)
-        gs0,gs1,_,_=self.sample_field(table,x,self.add(row,1.))
-        scale_log=self.madd(blend,self.sub(gs1,gs0),gs0)
-        chroma_active=lambda p:_active(p.color.settings.web.log_chroma)
-        scale_active=lambda p:_active(p.color.settings.web.log_scale)
-        cu=self.parameter('web_chroma_upper',lambda p:max(0.,math.log(2.)*max(v for row in p.color.settings.web.log_chroma for v in row)-math.log(.9)))
-        su=self.parameter('web_scale_upper',lambda p:max(0.,math.log(2.)*max(v for row in p.color.settings.web.log_scale for v in row)-math.log(.9)))
-        gc,fg=self._color_exp(chroma_log,cu);calculated,fc=self._color_radial(c,gc,toes[1])
-        c1=self.route(chroma_active,calculated,c)
-        flag=self.route(chroma_active,self._color_flag(state.saturated,fg,fc),state.saturated)
-        gs,fg=self._color_exp(scale_log,su);c2,fc=self._color_radial(c1,gs,toes[2])
-        scale=self.route(scale_active,self.select(self.lt(0.,c1),self.div(c2,c1),1.),1.)
-        scale_flag=self.route(scale_active,self._color_flag(fg,fc),0.)
-        radial=self.select(self.lt(0.,c),self.div(c1,c),1.)
-        radial_a,radial_b=self.mul(state.a,radial),self.mul(state.b,radial)
-        same=self.op('COMPARE',out_angle,angle,0.)
-        a=self.route(hue,self.select(same,radial_a,self.mul(c1,self.op('COSINE',out_angle))),radial_a)
-        b=self.route(hue,self.select(same,radial_b,self.mul(c1,self.op('SINE',out_angle))),radial_b)
-        energy,fe,offset=self._color_carry(state,state.H,c1)
-        changed=replace(state,a=a,b=b,energy=self.route(chroma_active,energy,state.energy),
-            saturated=self.route(chroma_active,self._color_flag(flag,fe),flag),chroma_value=c1,
-            offset_value=self.route(chroma_active,offset,state.offset),ja_value=None)
-        moved=self.lt(0.,self.abs(self.sub(c1,c)))
-        changed=replace(changed,ja_value=self.select(moved,changed.J_A,state.J_A))
-        return self.route_state(lambda p:p.color.web_active,changed,state),scale,scale_flag
-
-    def _color_response_delta(self,responses,logs,gains,log_bound):
-        stable=self._legacy(True,super()._color_response_delta,responses,logs,gains,math.inf)
-        robust=self._legacy(False,super()._color_response_delta,responses,logs,gains,math.inf)
-        choice=self.bounded('transformed_response')
-        return tuple(self.route(choice,a,b) for a,b in zip(stable,robust))
-
-    def _color_adaptance_controls(self):
-        anchors=tuple(self.parameter(f'adaptance_anchor_{index}',
-            lambda p,index=index:float(p.color.anchors[index])) for index in range(4))
-        flags=tuple(self.parameter(f'adaptance_support_{index}',
-            lambda p,index=index:float(any(value != 0. for value in p.color.settings.adaptance[index])))
-            for index in range(4))
-        return anchors,flags
-
-    def _color_adaptance(self,state):
-        table=self.prepared.color.adaptance_table
-        s=self.mul(math.sqrt(self.prepared.aw/(3.05*400.)),self.power(self.mul(.01,state.tonal_h),1/(2*self.prepared.gamma)))
-        support=self._color_adaptance_support(state.tonal_h)
-        chosen=tuple(self.mul(support,value) for value in self.sample_field(table,self.mul(table.cells,self.div(s,self.add(1.,s))),0))
-        half=self.parameter('adaptance_half',lambda p:p.color.settings.adaptance_half_saturation)
-        half2=self.parameter('adaptance_half2',lambda p:p.color.settings.adaptance_half_saturation**2)
-        a2=self.mul(half2,self.abs(state.source_energy));c2=self.mul(state.source_chroma,state.source_chroma)
-        scale=self.maximum(a2,c2);an,cn=self.div(a2,scale),self.div(c2,scale)
-        simple=(self.mul(an,an),self.mul(cn,cn))
-        a=self.mul(half,self.sqrt(self.abs(state.source_energy)));scale=self.maximum(a,state.source_chroma)
-        an,cn=self.div(a,scale),self.div(state.source_chroma,scale);a2,c2=self.mul(an,an),self.mul(cn,cn)
-        a4,c4=(self.route(self._squares_safe,x,y) for x,y in zip(simple,(self.mul(a2,a2),self.mul(c2,c2))))
-        reach=self.select(self.lt(0.,state.source_chroma),self.div(a4,self.add(a4,c4)),1.)
-        logs=self.vscale(self.vector(chosen[:3]),reach)
-        scalar=self.vector(tuple(self.op('EXPONENT',v) for v in self.split(logs)))
-        vector=self.vop('POWER',(math.e,)*3,logs)
-        gain=self.route(lambda p:self.fact(p,'log_bound')>1,scalar,vector)
-        saturated,gf=self.vsaturate(gain)
-        overflow=lambda p:self.fact(p,'max_log')>=88.
-        gain=self.route(overflow,saturated,gain);gf=self.route(overflow,gf,0.)
-        upper=self.parameter('adaptance_k_upper',lambda p:self.fact(p,'max_k'))
-        factor_log=self.mul(reach,chosen[3])
-        factor,ff=self._color_exp(factor_log,upper)
-        es=self._eccentricity(state.a,state.b,robust=False)[0]
-        er=self._eccentricity(state.a,state.b,robust=True)[0]
-        eccentricity=self.route(self.bounded('pre_adaptance_C',limit=2.**58),es,er)
-        input_eccentricity=eccentricity
-        opponent_scale=self.div(self.prepared.aw/1204.,eccentricity)
-        achromatic=self.mul(self.prepared.aw/100.**(1/self.prepared.gamma),self.mul(self.sign(state.energy),self.power(self.abs(state.energy),1/(2*self.prepared.gamma))))
-        opponent=self.vadd(self.vscale(tuple(row[1] for row in INVERSE),state.a),self.vscale(tuple(row[2] for row in INVERSE),state.b))
-        neutral_response=self.mul(1/3.05,achromatic)
-        response,rf=self._color_vsat(self.vop('MULTIPLY_ADD',opponent,self.vector((opponent_scale,)*3),self.vector((neutral_response,)*3)),'input_response')
-        delta,tf=self._color_response_delta(response,logs,gain,math.inf)
-        absolute=self.split(self.vop('ABSOLUTE',delta));m=self.maximum(absolute[0],self.maximum(*absolute[1:]))
-        bounded=self.bounded('response');magnitude=self.route(bounded,1.,m)
-        normalized=self.route(bounded,delta,self.vdiv(delta,self.vector((m,)*3)))
-        r,g,b=self.split(normalized)
-        da,fac=self._color_mul(magnitude,self.madd(2.,r,self.madd(.05,b,g)),'response')
-        un=self.madd(1/11,self.sub(b,g),self.sub(r,g));wn=self.div(self.add(self.sub(r,b),self.sub(g,b)),9.)
-        du,fu=self._color_mul(magnitude,un,'response');dw,fw=self._color_mul(magnitude,wn,'response')
-        ac=self.add(achromatic,da);u=self.madd(state.a,opponent_scale,du);w=self.madd(state.b,opponent_scale,dw)
-        flags=[state.saturated,ff,tf,rf,gf,fac,fu,fw]
-        def sat_optional(value):
-            safe,flag=self.saturate(value);flags.append(self.route(bounded,0.,flag));return self.route(bounded,value,safe)
-        ac,u,w=map(sat_optional,(ac,u,w))
-        ac,fa=self._color_mul(ac,factor,'response');u,fu=self._color_mul(u,factor,'response');w,fw=self._color_mul(w,factor,'response')
-        flags.extend((fa,fu,fw))
-        es=self._eccentricity(u,w,robust=False)[0];er=self._eccentricity(u,w,robust=True)[0]
-        eccentricity=self.route(self.bounded('response',limit=2.**58),es,er)
-        chroma_factor=self.mul(1204/self.prepared.aw,eccentricity)
-        a,fa=self._color_mul(u,chroma_factor);b,fb=self._color_mul(w,chroma_factor)
-        ja,fj=self._color_positive_mul(100.,self.power(self.div(self.abs(ac),self.prepared.aw),self.prepared.gamma),'post_adaptance_H')
-        energy,fe=self._color_positive_mul(ja,ja,'post_adaptance_energy');energy=self.mul(self.sign(ac),energy)
-        neutral=self.mul(self.sub(1.,self.lt(0.,state.source_chroma)),self.sub(1.,self.lt(0.,state.chroma)))
-        energy=self.safe_select(neutral,state.energy,energy)
-        chroma,fc=self._color_norm_result(a,b);height=self._color_h(energy,chroma)
-        height=self._color_adaptance_height(state,height,achromatic,opponent_scale,
-            input_eccentricity,da,du,dw,factor_log)
-        log_components=self.split(self.vop('ABSOLUTE',logs))
-        changed_log=self.maximum(self.abs(factor_log),self.maximum(log_components[0],
-            self.maximum(log_components[1],log_components[2])))
-        active=self.mul(self.lt(0.,changed_log),self.lt(0.,state.tonal_h))
-        changed=self._color_flag(*flags,fa,fb,fj,fe,fc)
-        result=replace(state,H=self.safe_select(active,height,state.H),a=self.safe_select(active,a,state.a),b=self.safe_select(active,b,state.b),
-            energy=self.safe_select(active,energy,state.energy),chroma_value=self.select(active,chroma,state.chroma),offset_value=None,
-            ja_value=self.safe_select(active,self.safe_select(neutral,state.J_A,self.mul(self.sign(ac),ja)),state.J_A),
-            saturated=self._color_flag(state.saturated,self.mul(active,changed)))
-        return self.route_state(lambda p:p.color.adaptance_active,result,state)
-
-    def color(self,appearance,*,guarded=False):
-        original=self._color_input(appearance)
-        state,scale,flag=self._color_web(original)
-        state=self._color_adaptance(state)
-        state=self.route_state(lambda p:p.color.active,state,original)
-        if guarded:
-            repaired=self.hk_guard(state)
-            # Preserve frozen Color selectors and its rationalized-offset
-            # contract while replacing only the repaired handoff values.
-            state=replace(state,H=repaired.H,a=repaired.a,b=repaired.b,
-                energy=repaired.energy,saturated=repaired.saturated,
-                chroma_value=repaired.chroma,offset_value=None,ja_value=repaired.J_A)
-        result=self._color_scale(state,scale,flag)
-        return self.route_state(lambda p:_active(p.color.settings.web.log_scale),result,state)
-
-    def color_and_guard(self, appearance):
-        """Run the persistent Color path with H-K repair before final Scale."""
-        return self.color(appearance, guarded=True)
 
     def hk_guard(self,state):
         # Both precision variants remain permanently present; native rewiring
@@ -446,10 +277,8 @@ class _PersistentGraph(Graph):
         safe=self._legacy(True,hk_guard,self,state)
         mixed=self._legacy(lambda names,limit:limit==2.**60,hk_guard,self,state)
         robust=self._legacy(False,hk_guard,self,state)
-        # Repair runs after Adaptance and before Scale, so its policy uses
-        # those stage bounds rather than the final scaled output bounds.
-        small=lambda p:self.bounded('post_adaptance_H',limit=2.**28)(p) and self.bounded('post_adaptance_energy','post_adaptance_C',limit=2.**58)(p)
-        square=self.bounded('post_adaptance_H',limit=2.**60)
+        small=lambda p:self.bounded('H',limit=2.**28)(p) and self.bounded('energy','C',limit=2.**58)(p)
+        square=self.bounded('H',limit=2.**60)
         def choose(a,b,c):return self.route(small,a,self.route(square,b,c))
         return replace(safe,**{n:choose(getattr(safe,n),getattr(mixed,n),getattr(robust,n))
             for n in ('H','a','b','energy','saturated')},chroma_value=choose(safe.chroma,mixed.chroma,robust.chroma),

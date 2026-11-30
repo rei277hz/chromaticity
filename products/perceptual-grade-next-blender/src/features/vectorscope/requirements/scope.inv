@@ -9,6 +9,28 @@
   "invariants": {},
   "properties": [
     {
+      "name": "frozen_playback_analysis_is_presented_as_updating",
+      "variables": {
+        "visible": "bool",
+        "has_input": "bool",
+        "has_appearance": "bool"
+      },
+      "lets": {
+        "readout": "EditorReadout(visible, 'current', None, has_input, 'current', None, has_appearance)"
+      },
+      "assert": "playback_readout(readout) == EditorReadout(visible, 'updating', None, has_input, 'updating', None, has_appearance)"
+    },
+    {
+      "name": "stopping_playback_withdraws_demand_and_retains_last_display",
+      "variables": {
+        "state": "State"
+      },
+      "lets": {
+        "stopped": "step(state, Event('playback_end'))"
+      },
+      "assert": "stopped.state.scope.desired_generation is None and stopped.state.scope.published_current_generation is None and stopped.state.scope.published_capture_generation == state.scope.published_capture_generation and not stopped.effects.clear and not stopped.effects.start"
+    },
+    {
       "name": "derived_request_does_not_enqueue_capture",
       "variables": {
         "state": "State"

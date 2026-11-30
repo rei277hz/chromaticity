@@ -56,13 +56,29 @@ direction. Drag either color handle to adjust the pair's spread and heading.
 Each handle has a vertical balance slider. Dragging it upward increases that
 side's balance and lowers the opposite slider by the same amount.
 
-Left-drag anywhere in a current plot to steer its cloud in the pointer
-direction. The gesture follows a fixed, alpha-weighted set of representative
-pixels and edits only `source_x` and `source_y`. A click or movement below
-three UI-scaled pixels leaves the settings untouched. Release confirms one
+Left-drag anywhere in a current plot to steer its white-balance target in the
+pointer direction. Linear scope analysis uses a Gray-Edge estimate to locate a
+likely neutral cluster. It chooses the strongest supported density peak
+consistent with that estimate. When the image offers too little edge or cluster
+support, a Gray-World fallback represents the image as a whole. A black capture
+offers no white drag. The gesture holds up to 256 representative pixels from
+the current analysis and edits only `source_x` and `source_y`. A click or movement
+below three UI-scaled pixels leaves the settings untouched. Release confirms one
 undo step. With Auto Key enabled, a per-node Grade keys changed coordinates
 at the press frame. Escape, right-click, a frame or source change, or switching
 the selected node or Grade cancels the drag and restores its original owner.
+
+Gray-Edge estimates the illuminant from differences between neighboring
+scene-linear RGB pixels. The eighth-power pooling takes inspiration from
+darktable's experimental detector, which is disabled in its 5.4 release.
+The estimate guides the choice of a target for the manual gesture.
+[Edge-Based Color Constancy](https://doi.org/10.1109/TIP.2007.901808) ·
+[darktable source](https://github.com/darktable-org/darktable/blob/release-5.4.0/src/iop/channelmixerrgb.c#L1001-L1165)
+· [darktable build flag](https://github.com/darktable-org/darktable/blob/release-5.4.0/src/iop/channelmixerrgb.c#L36-L39).
+Camera auto-white-balance algorithms vary by manufacturer. Darktable documents
+metadata, neutral-patch, and Gray-World options. Its Gray-World method assumes
+the scene average is neutral.
+[Color Calibration](https://docs.darktable.org/usermanual/5.6/en/module-reference/processing-modules/color-calibration/)
 
 The Compositor scope samples compatible loaded Image buffers directly and
 evaluates processed sources in an isolated copy. The Shader scope samples
@@ -72,9 +88,12 @@ bounded to 512 pixels per edge. Larger buffers are averaged by area and
 alpha so narrow features contribute to the reduced pixels. Linear edits
 recompute the trace from cached RGBA while the capture remains current.
 The scope updates when the frame, source pixels, geometry, or viewport
-changes. During playback, a complete capture of the same source can remain
-visible with **Updating** as newer frames are captured. Capture failures and
-unavailable contexts appear in the scope.
+changes. During playback, an open Gizmo reuses one compatible capture from
+the start of playback and recalculates its plots with the Grade settings at
+the playhead. The plots show **Updating** because their source pixels are
+frozen. A Gizmo opened during playback waits for the stopped-frame capture.
+Stopping playback refreshes the source pixels for the selected frame.
+Capture failures and unavailable contexts appear in the scope.
 
 ## Tone Appearance Distribution
 
@@ -94,17 +113,19 @@ The numerator is the fitted `K` from `//libraries/hdr-color-picker-core:radius_f
 Ticks display the compressed coordinate. Black is at zero and infinite
 saturation is at the right edge, labeled `1`.
 
-Drag the dashed cyan guide or the rhombus at its bottom end to adjust
-Saturation Crossover. Its value is the compressed coordinate, with a default
-of `0.5` and range of `0–0.99`. Tone correction runs first, then all four
-chroma controls operate on the corrected appearance. Muted and Vivid gains use
-the compressed saturation coordinate. Drag the dashed orange guide or the
-circle at its left end to adjust C Tone Crossover. It specifies normalized
-output-neutral lightness where Shadow Chroma and Highlight Chroma reach zero,
-with a default of `0.45` and range of `0.1–1.4`. A value of `1` corresponds to
-neutral output J of 100. Gain transitions use post-Tone `abs(J_A)`.
+Drag the dashed cyan guide or its rhombus handle horizontally to adjust
+Saturation Crossover. The rhombus marks the stored compressed coordinate,
+with a default of `0.5` and range of `0–0.99`. The dashed guide marks where
+that crossover lands after Muted and Vivid gains. Tone correction runs first,
+then all four chroma controls operate on the corrected appearance.
 
-Hover the plot body to highlight C Muted Gain left of the Saturation Crossover
+Drag the dashed orange guide or the circle at its left end to adjust C Tone
+Crossover. It specifies normalized output-neutral lightness where Shadow
+Chroma and Highlight Chroma reach zero, with a default of `0.45` and range of
+`0.1–1.4`. A value of `1` corresponds to neutral output J of 100. Gain
+transitions use post-Tone `abs(J_A)`.
+
+Hover the plot body to highlight C Muted Gain left of the dashed cyan guide
 or C Vivid Gain to its right. The top and bottom 12% of the plot select
 Highlight Chroma above C Tone Crossover and Shadow Chroma below it, with
 shorter entry zones when the guide is close to an edge. Crossover guides

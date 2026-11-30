@@ -23,7 +23,7 @@ class WebToeLocalTests(unittest.TestCase):
                              margin=np.ones(1), saturated=np.zeros(1))
 
     def measure(self, actual):
-        return local_result(actual, self.baseline, self.expected, self.expected, np.ones(1), 1e-5)
+        return local_result(actual, self.baseline, self.expected, self.expected, 1e-5)
 
     def test_large_precision_error_remains_visible_without_becoming_safety_failure(self):
         actual = {key:value.copy() for key,value in self.baseline.items()}
@@ -33,7 +33,7 @@ class WebToeLocalTests(unittest.TestCase):
         self.assertFalse(row['raw_precision_passed'])
         self.assertTrue(row['safety_passed'])
         self.assertGreater(row['state']['ab'], row['state_error_limit'])
-        self.assertGreater(row['scale_relative_error'], row['scale_relative_error_limit'])
+        self.assertNotIn('scale_relative_error', row)
         self.assertFalse(row['decode_validity_checked'])
 
     def test_sign_and_saturation_changes_still_reject_local_safety(self):

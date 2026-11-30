@@ -5,21 +5,19 @@ H-K decisions remain the actual build-only implementation under test. It is
 not a product pixel evaluator or a replacement for native graph acceptance.
 """
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 import math
 from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
-from color_tools.kernel import prepare
+from color_tools.kernel import ColorSettings, WebSettings, prepare
 from color_tools.template_build.graph import Graph
-from color_tools.template_build.color_graph import ColorSockets
+from color_tools.template_build.color_graph import ChartSockets, ColorSockets
 from color_tools.template_build.guard_graph import _retained_tone_responses
-from color_tools.kernel import ColorSettings
 from color_tools.kernel.settings import SPACES
-from color_tools.perceptual_grade_reference import grading, model
-from color_tools.perceptual_grade_reference.cube_guard import guard as cube_guard
+from color_tools.perceptual_grade_reference.chart_warp import ChartWarp, Stage3BSettings
 from tools.perceptual_grade.reports import full_cases, oracle
 
 
@@ -115,6 +113,33 @@ def input_state(graph, toned):
 
 
 class ColorTransportTests(unittest.TestCase):
+    def test_tiny_chart_radii_keep_scale_ordered(self):
+        controls = WebSettings(log_scale=((-8.,) * 6,) * 4)
+        settings = ColorSettings(web=controls)
+        prepared = prepare(color=settings, full_fields=True)
+        graph = FloatGraph(prepared)
+        radii = np.array((5e-32, 6e-32, 7e-32, 8e-32), dtype=np.float32)
+        chart = ChartSockets(graph, np.zeros_like(radii), radii, 0., 0., radii)
+        mapped = graph._chart_scale(chart)
+        mapped_radii = graph.hypot(mapped.a, mapped.b)
+
+        self.assertTrue(np.all(np.diff(mapped_radii) > 0.))
+        np.testing.assert_allclose(mapped_radii, radii / 256., rtol=2e-6, atol=0.)
+
+    def test_opposing_scale_rows_keep_chart_rays_ordered(self):
+        settings = ColorSettings(web=WebSettings(
+            log_scale=((8.,) * 6, (-8.,) * 6, (8.,) * 6, (-8.,) * 6)))
+        graph = FloatGraph(prepare(color=settings, full_fields=True))
+        radii = np.geomspace(5e-32, 1e4, 1024).astype(np.float32)
+        direction = np.asarray((.6, .48, .64), dtype=np.float32)
+        direction /= np.linalg.norm(direction)
+        chart = radii[:, None] * direction
+        mapped = graph._chart_scale(ChartSockets(
+            graph, chart[:, 0], chart[:, 1], chart[:, 2], 0.))
+        mapped_radii = graph.hypot(mapped.ja, graph.hypot(mapped.a, mapped.b))
+
+        self.assertTrue(np.all(np.diff(mapped_radii) > 0.))
+
     def test_retained_tone_decode_requires_semantic_color_and_hk_identity(self):
         class ResponseGraph(FloatGraph):
             flags = {}
@@ -139,12 +164,13 @@ class ColorTransportTests(unittest.TestCase):
                 retain, _ = _retained_tone_responses(graph, tone)
                 np.testing.assert_array_equal(retain, 0.)
 
-    def test_unchanged_half_energy_keeps_original_achromatic_coordinate(self):
+    def test_chart_handoff_retains_signed_ja_when_half_energy_rounds_to_zero(self):
         class HalfGraph(FloatGraph):
             @staticmethod
             def f(value):
-                # The live GPU's half-image stores truncate these carriers.
-                # Keep arithmetic in float32, then materialize that half value.
+                # Compositor GPU Auto can carry these values through binary16.
+                # Do not round away a representable value when the half-way
+                # conversion overshoots it.
                 source = np.asarray(value, dtype=np.float32)
                 with np.errstate(all="ignore"):
                     rounded = source.astype(np.float16)
@@ -160,62 +186,41 @@ class ColorTransportTests(unittest.TestCase):
             def _color_bounded(self, *_names, **_kwargs):
                 return False
 
-        graph = HalfGraph(prepare())
-        ja = graph.f(522.)  # Measured live GPU Auto post-Tone coordinate.
+        settings = ColorSettings(web=WebSettings(
+            log_scale=((1.,) * 6,) * 4))
+        graph = HalfGraph(prepare(color=settings))
+        ja = graph.f(522.)
         normalized = graph.div(ja, 64.)
         energy = graph.mul(normalized, normalized)
-        state = ColorSockets(graph, ja, 0., 0., energy, energy, ja, 0., energy,
-                             chroma_value=0., ja_value=ja)
-        with np.errstate(all="ignore"):
-            self.assertNotEqual(replace(state, ja_value=None).J_A, ja)
-            self.assertEqual(state.J_A, ja)
-            self.assertEqual(graph.hk_guard(state).J_A, ja)
-            changed = graph._color_scale(state, 2.)
-            self.assertEqual(changed.J_A, graph.mul(ja, 2.))
+        self.assertNotEqual(energy, 0.)
 
-            tiny_ja = graph.f(.001)
-            tiny_energy = graph.mul(graph.div(tiny_ja, 64.), graph.div(tiny_ja, 64.))
-            self.assertEqual(tiny_energy, 0.)
-            tiny = replace(state, H=tiny_ja, energy=tiny_energy,
-                           reference_energy=tiny_energy, ja_value=tiny_ja)
-            scaled = graph._color_scale(tiny, 2.)
-            self.assertEqual(scaled.energy, tiny_energy)
-            self.assertEqual(scaled.J_A, graph.mul(tiny_ja, 2.))
-            self.assertNotEqual(scaled.J_A, tiny.J_A)
+        source = ColorSockets(graph, ja, 0., 100., energy, energy, ja, 100., energy,
+                              chroma_value=100., ja_value=ja)
+        chart = ChartSockets(graph, source.J_A, source.a, source.b, 0., 100.)
+        mapped = graph._chart_scale(chart)
+        self.assertNotEqual(mapped.ja, ja)
+        handed = graph._chart_state(source, mapped.ja, mapped.a, mapped.b,
+                                    mapped.saturated)
+        self.assertEqual(handed.J_A, mapped.ja)
+        self.assertNotEqual(handed.J_A, replace(handed, ja_value=None).J_A)
 
-    def test_unselected_small_change_height_candidate_stays_finite(self):
-        class EagerMixGraph(FloatGraph):
-            def select(self, condition, yes, no):
-                # Native Mix can evaluate both branches and propagate a NaN
-                # from an unselected candidate through zero multiplication.
-                values = (self.f(yes), self.f(no))
-                for value in values:
-                    if not np.isfinite(value).all():
-                        raise AssertionError("Nonfinite eager Mix candidate")
-                return super().select(condition, *values)
+        tiny_ja = graph.f(.001)
+        tiny_normalized = graph.div(tiny_ja, 64.)
+        tiny_energy = graph.mul(tiny_normalized, tiny_normalized)
+        self.assertEqual(tiny_energy, 0.)
+        tiny_source = replace(source, H=tiny_ja, a=0., b=0., energy=tiny_energy,
+                              reference_energy=tiny_energy, source_chroma=0.,
+                              chroma_value=0., ja_value=tiny_ja)
+        tiny_chart = ChartSockets(graph, tiny_source.J_A, 0., 0., 0., 0.)
+        tiny_mapped = graph._chart_scale(tiny_chart)
+        tiny_handoff = graph._chart_state(tiny_source, tiny_mapped.ja,
+                                          tiny_mapped.a, tiny_mapped.b,
+                                          tiny_mapped.saturated)
+        self.assertEqual(tiny_handoff.J_A, tiny_mapped.ja)
+        self.assertNotEqual(tiny_handoff.J_A,
+                            replace(tiny_handoff, ja_value=None).J_A)
 
-        graph = EagerMixGraph(prepare())
-        state = ColorSockets(graph, 10., .6, .8, -1., -1., 10., 1., -1.,
-                             chroma_value=1.)
-        for opponent_scale in (1., 1e-20):
-            with self.subTest(opponent_scale=opponent_scale):
-                result = graph._color_adaptance_height(state, 7., 1e-30,
-                    opponent_scale, 1., 1e38, 1e38, -1e38, 0.)
-                self.assertEqual(result, 7.)
-
-    def test_adaptance_support_preserves_exact_zero_intervals_and_anchor_values(self):
-        for bits in range(16):
-            flags = np.array(tuple(float(bool(bits & (1 << index))) for index in range(4)))
-            rows = tuple((flag * 1e-20, 0.) for flag in flags)
-            prepared = prepare(color=ColorSettings(adaptance=rows))
-            graph = FloatGraph(prepared)
-            anchors = np.asarray(prepared.color.anchors, np.float32)
-            heights = np.r_[0., anchors, (anchors[:-1] + anchors[1:]) / 2., anchors[-1] * 2.]
-            expected = np.r_[flags[0], flags, np.maximum(flags[:-1], flags[1:]), flags[-1]]
-            with self.subTest(active_rows=bits):
-                np.testing.assert_array_equal(graph._color_adaptance_support(heights), expected)
-
-    def test_extreme_stage_transport_matches_independent_guard_before_scale(self):
+    def test_extreme_chart_transport_matches_reference_before_hk_repair(self):
         corpus = [row for row in full_cases.grades()
                   if row[0] in ("saturation", "all_active_saturation")]
         corpus += [row for row in full_cases.ui_boundaries()
@@ -224,34 +229,46 @@ class ColorTransportTests(unittest.TestCase):
             for name, linear, tone, color in corpus:
                 with self.subTest(case=name, space=space):
                     values = full_cases.rgba(space, 256)[:, :3]
-                    expected = oracle.evaluate_full(values, linear, tone, color, space)
-                    lp, tp = oracle.parameters(linear, tone)
-                    reference = model.Model(model.Settings(linear=lp, tone=tp,
-                        color=grading.ColorSettings(**asdict(color))), space)
+                    expected = oracle.evaluate(values, linear, tone, space)
                     prepared = prepare(linear, tone, space, color=color)
                     graph = FloatGraph(prepared)
                     state = input_state(graph, expected["tone"])
-                    state, scale, scale_flag = graph._color_web(state)
-                    before_adaptance = state
-                    state = graph._color_adaptance(state)
-                    inactive = graph._color_adaptance_support(state.tonal_h) == 0.
-                    for field in ("H", "a", "b", "energy"):
-                        value = getattr(state, field)
-                        self.assertTrue(np.isfinite(value).all(), field)
-                        np.testing.assert_array_equal(value[inactive],
-                            getattr(before_adaptance, field)[inactive], err_msg=field)
-                    repaired = graph.hk_guard(state)
-                    state = replace(state, H=repaired.H, a=repaired.a, b=repaired.b,
-                        energy=repaired.energy, chroma_value=repaired.chroma, offset_value=None,
-                        ja_value=repaired.J_A)
-                    actual = graph._color_scale(state, scale, scale_flag)
-                    self.assertTrue(np.isfinite(actual.q).all())
-                    self.assertTrue(np.isfinite(actual.energy).all())
-                    _, _, native = cube_guard(oracle.exact_boundary(reference), actual.q.astype(float),
-                                               actual.energy.astype(float))
-                    output = native[..., 1, None] + (native - native[..., 1, None]) @ expected["to_scene"].T
-                    result = oracle.metrics(output, expected["rgb"])
-                    self.assertLessEqual(result["max_normalized"], 1e-4, result)
+                    resolved = prepared.color.settings
+                    settings = Stage3BSettings(
+                        chroma_stops=resolved.web.log_chroma,
+                        hue_rotation=tuple(1. if any(row) else 0.
+                                           for row in resolved.web.hue_degrees),
+                        scale_stops=resolved.web.log_scale,
+                        adaptance=resolved.adaptance,
+                        half_saturation=resolved.adaptance_half_saturation,
+                    )
+                    warp = ChartWarp(settings, oracle.reference_chroma(tone).tone)
+                    warp.target_rings = np.asarray(prepared.color.web_parameters(
+                        prepared.color.anchors)["target_angles"])
+                    source = np.column_stack((state.J_A, state.a, state.b)).astype(float)
+                    expected_chart = warp.apply_chart(source)
+                    appearance = SimpleNamespace(
+                        graph=graph, H=state.H, a=state.a, b=state.b,
+                        energy=state.energy, magnitude=state.tonal_h,
+                        chroma=state.chroma, J_A=state.J_A,
+                    )
+                    actual = graph.color(appearance)
+                    actual_chart = np.column_stack((actual.J_A, actual.a, actual.b)).astype(float)
+                    ab_difference = np.hypot(actual_chart[:, 1]-expected_chart[:, 1],
+                                             actual_chart[:, 2]-expected_chart[:, 2])
+                    ab_magnitude = np.hypot(expected_chart[:, 1], expected_chart[:, 2])
+                    ab_error = ab_difference/(1.+ab_magnitude)
+                    ja_error = abs(actual_chart[:, 0]-expected_chart[:, 0]) / \
+                        (1.+abs(expected_chart[:, 0]))
+                    normalized_error = np.maximum(ab_error, ja_error)
+                    error = np.max(normalized_error, initial=0.)
+                    worst = int(np.argmax(normalized_error))
+                    witness = (source[worst].tolist(), actual_chart[worst].tolist(),
+                               expected_chart[worst].tolist())
+                    self.assertLessEqual(error, 2e-4, (name, error, witness))
+                    repaired = graph.hk_guard(actual)
+                    self.assertTrue(np.isfinite(repaired.q).all())
+                    self.assertTrue(np.isfinite(repaired.energy).all())
 
 
 if __name__ == "__main__":

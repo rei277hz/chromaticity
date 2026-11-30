@@ -150,16 +150,16 @@ class ColorAuthoringTests(unittest.TestCase):
         self.assertEqual(self.settings, Settings())
         self.assertEqual(self.claims, authoring.EMPTY_CLAIMS)
 
-    def test_adaptance_edit_limits_both_axes_preserving_direction(self):
+    def test_adaptance_edit_preserves_chart_targets_within_authoring_range(self):
         rows = ((3., 4.),) + ((0., 0.),) * 3
         settings = replace(self.settings, color=ColorSettings(adaptance=rows))
-        effects = authoring.edit_adaptance(settings, self.claims, 0, 0, 1.e6)
+        effects = authoring.edit_adaptance(settings, self.claims, 0, 0, 99.9)
         pair = effects.settings.color.adaptance[0]
-        self.assertLess(pair[0], 1.e6)
-        self.assertLess(pair[1], 4.)
-        self.assertAlmostEqual(pair[1] / pair[0], 4.e-6, delta=1.e-12)
+        self.assertEqual(pair, (float32(99.9), 4.))
         self.assertIsNone(effects.claims)
         self.assertEqual(resolve_settings(effects.settings), effects.settings)
+        with self.assertRaises(ValueError):
+            authoring.edit_adaptance(settings, self.claims, 0, 0, 100.1)
 
     def test_real_geometry_edits_remain_valid_at_all_peaks(self):
         self.patcher.stop()

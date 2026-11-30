@@ -33,6 +33,8 @@ class ParameterColorGraph(ColorGraph):
         return self._color_lanes(COLOR_SCALARS_SLOT)[index]
 
     def _color_enabled(self, name):
+        if name == 'active':
+            return self._color_lanes(WEB_FLAGS_SLOT)[3]
         if name in ('adaptance', 'web'):
             return self._color_lanes(COLOR_FLAGS_SLOT)[
                 ('adaptance', 'web').index(name) + 2
@@ -45,6 +47,9 @@ class ParameterColorGraph(ColorGraph):
         return (self._color_lanes(ADAPTANCE_ANCHORS_SLOT),
                 self._color_lanes(ADAPTANCE_SUPPORT_SLOT))
 
+    def _color_anchors(self):
+        return self._color_lanes(ADAPTANCE_ANCHORS_SLOT)
+
     def _color_height(self, table, h):
         high = self._color_lanes(COLOR_SCALARS_SLOT)[2]
         return self.mul(table.cells, self.clamp(self.div(h, high)))
@@ -52,7 +57,8 @@ class ParameterColorGraph(ColorGraph):
     def sample_field(self, table, coordinate, row, *, interpolation='Linear'):
         for role, name in COLOR_ROLE_FIELDS.items():
             if table is getattr(self.prepared.color, name):
-                return self.parameters.sample_field(role, table, coordinate, row)
+                return self.parameters.sample_field(role, table, coordinate, row,
+                                                    interpolation=interpolation)
         return super().sample_field(table, coordinate, row, interpolation=interpolation)
 
     @property

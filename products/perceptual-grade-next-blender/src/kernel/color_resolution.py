@@ -15,7 +15,7 @@ from .color_prepare import web_geometry
 from .settings import LOW_Y, Settings
 
 
-COLOR_RESOLUTION_SCHEMA = 1
+COLOR_RESOLUTION_SCHEMA = 2
 HUE_MIN_GAP = 4.0
 HUE_REPAIR_GAP = 4.0001
 ADAPTANCE_MARGIN = 2. ** -16
@@ -225,8 +225,7 @@ def resolve_settings(settings):
     color = settings.color
     if len(color.adaptance) != 4 or len(color.web.hue_degrees) != 4:
         raise ValueError("Color resolution requires four tonal rows")
-    adapted = tuple(limit_adaptance_pair(pair, anchor, aw)
-                    for pair, anchor in zip(color.adaptance, anchors))
+    adapted = _finite_adaptance(color.adaptance)
     hues = []
     bounds = {index: (-360., 360.) for index in range(_HUE_COUNT)}
     for source, offsets in zip(angles, color.web.hue_degrees):
@@ -245,3 +244,11 @@ def resolve_settings(settings):
         return settings
     return replace(settings, color=replace(color, adaptance=adapted,
                    web=replace(color.web, hue_degrees=hues)))
+
+
+def _finite_adaptance(values):
+    values = np.asarray(values, dtype=np.float64)
+    if values.shape != (4, 2) or not np.isfinite(values).all():
+        raise ValueError("Adaptance targets must be finite with shape (4, 2)")
+    values = np.clip(values, -100., 100.)
+    return tuple(tuple(float(value) for value in row) for row in values)

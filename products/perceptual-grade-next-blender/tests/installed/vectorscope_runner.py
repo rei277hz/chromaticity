@@ -607,13 +607,29 @@ def exercise_fit_reset():
 def exercise_saturation_crossover():
     """Exercise the Appearance Distribution's saturation crossover."""
     window_key = window.as_pointer()
-    default = grade.saturation_crossover
+    geometry = vectorscope_ui.editor.geometry
+    original = pointer.settings(grade).tone
     grade.saturation_crossover = .7
+    handle = pointer.control_point("saturation_crossover", grade)
+    grade.muted_gain = -2.
+    grade.vivid_gain = .5
     before = pointer.settings(grade)
-    _, y, width, height = pointer.box()["appearance"]
-    start = pointer.control_point("saturation_crossover", grade)
-    # Press off the line's center to distinguish relative drag from click-to-set.
-    start = start[0] + 2, y + height / 2
+    rect = pointer.box()["appearance"]
+    _, y, width, height = rect
+    guide_x = geometry.saturation_crossover_guide_x(rect, before.tone)
+    assert abs(guide_x - handle[0]) > 6.
+    assert pointer.control_point("saturation_crossover", grade) == handle
+
+    # The diamond tracks the input saturation coordinate directly.
+    edited = yield from pointer.drag_control("saturation_crossover", grade, (12, 0), cancel=True)
+    expected_value = before.tone.saturation_crossover + 12 / width
+    assert abs(edited.tone.saturation_crossover - expected_value) < 1e-6
+    assert edited == replace(before, tone=replace(
+        before.tone, saturation_crossover=edited.tone.saturation_crossover,
+    ))
+
+    # Grabbing the dashed guide keeps the pointer's offset from the line.
+    start = guide_x + 2, y + height / 2
     yield from pointer.press_at(start, "saturation_crossover", grade)
     assert vectorscope_ui._interaction.hover_cursors[window_key][1] == "SCROLL_X"
     assert pointer.settings(grade) == before
@@ -621,28 +637,31 @@ def exercise_saturation_crossover():
     pointer.event_at("MOUSEMOVE", "NOTHING", moved)
     yield from wait_for(lambda: grade.saturation_crossover < before.tone.saturation_crossover,
                         "Saturation crossover drag did not update the sidebar property", 5.)
-    edited = grade.saturation_crossover
-    old = before.tone.saturation_crossover
-    expected_value = max(0., old - 24 / width)
-    assert abs(edited - expected_value) < 1e-6, (edited, expected_value)
-    assert pointer.settings(grade) == replace(
-        before, tone=replace(before.tone, saturation_crossover=edited),
-    )
+    edited = pointer.settings(grade)
+    assert abs(geometry.saturation_crossover_guide_x(rect, edited.tone) - (guide_x - 24)) < 1e-4
+    assert edited == replace(before, tone=replace(
+        before.tone, saturation_crossover=edited.tone.saturation_crossover,
+    ))
     report["saturation_crossover_sidebar_sync"] = True
 
     yield from pointer.reset_drag_at(moved)
-    assert grade.saturation_crossover == default
+    assert grade.saturation_crossover == original.saturation_crossover
+    reset_guide_x = geometry.saturation_crossover_guide_x(rect, pointer.settings(grade).tone)
     continued = moved[0] + 12, moved[1]
     pointer.event_at("MOUSEMOVE", "NOTHING", continued)
-    yield from wait_for(lambda: grade.saturation_crossover > default,
+    yield from wait_for(lambda: grade.saturation_crossover > original.saturation_crossover,
                         "Saturation crossover drag did not rebase on reset", 5.)
+    continued_guide_x = geometry.saturation_crossover_guide_x(rect, pointer.settings(grade).tone)
+    assert abs(continued_guide_x - (reset_guide_x + 12)) < 1e-4
     pointer.event_at("ESC", "PRESS", continued)
     pointer.event_at("ESC", "RELEASE", continued)
     pointer.event_at("LEFTMOUSE", "RELEASE", continued)
     yield from wait_for(lambda: nodes._gesture_token(window_key) is None,
                         "Saturation crossover drag did not cancel", 5.)
     assert pointer.settings(grade) == before
-    grade.saturation_crossover = default
+    grade.saturation_crossover = original.saturation_crossover
+    grade.muted_gain = original.muted_gain
+    grade.vivid_gain = original.vivid_gain
     report["saturation_crossover_reset_and_cancel"] = True
 
 
@@ -654,7 +673,10 @@ def exercise_tone_crossover():
     grade.saturation_crossover = 0.
     grade.tone_crossover = .60
     before = pointer.settings(grade)
-    saturation_x, _ = pointer.control_point("saturation_crossover", grade)
+    plot = pointer.box()["appearance"]
+    saturation_x = vectorscope_ui.editor.geometry.saturation_crossover_guide_x(
+        plot, before.tone,
+    )
     _, tone_y = pointer.control_point("tone_crossover", grade)
     intersection = saturation_x, tone_y
     yield from pointer.press_at(intersection, "tone_crossover", grade)

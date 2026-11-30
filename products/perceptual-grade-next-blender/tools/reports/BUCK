@@ -441,8 +441,21 @@ python_binary(
         tool = ":playback_timing",
         visibility = ["PUBLIC"],
     )
-    for surface in ("shader", "compositor")
+    for surface in ("shader", "compositor", "material")
 ]
+
+generate(
+    name = "material_gizmo_playback_timing",
+    args = [
+        "--surface",
+        "material",
+        "--gizmo",
+        "on",
+    ],
+    outputs = {"json": "report.json"},
+    tool = ":playback_timing",
+    visibility = ["PUBLIC"],
+)
 
 python_library(
     name = "vectorscope_latency_sources",

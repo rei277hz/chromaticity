@@ -8,6 +8,7 @@ layouts, thresholds and the reference equations are never changed.
 from __future__ import annotations
 
 import argparse
+from copy import copy
 from dataclasses import asdict
 import hashlib
 import importlib
@@ -18,14 +19,14 @@ import sys
 import time
 
 import numpy as np
-from color_tools.perceptual_grade_reference import grading, model
+from color_tools.perceptual_grade_reference import appearance, model
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
 from color_tools.perceptual_grade_reference.cube_guard import guard as cube_guard
 from color_tools.perceptual_grade_core.model.hk_guard import guard as hk_guard
 from . import cases, full_cases, oracle
 
 STAGES = ('linear_encoder', 'tone', 'web_parameters', 'web_toes',
-          'web', 'adaptance', 'hk', 'final_scale', 'boundary')
+          'web', 'adaptance', 'final_scale', 'hk', 'boundary')
 DEFAULT_CASES = ('all_active', 'saturation', 'all_active_saturation',
                  'web_alternating_extremes',
                  'all_families_max', 'all_families_max_active_tail')
@@ -52,10 +53,10 @@ def source_hashes():
              'color_tools.perceptual_grade_reference.responses',
              'color_tools.perceptual_grade_reference.grading',
              'color_tools.perceptual_grade_reference.model',
+             'color_tools.perceptual_grade_reference.chart_warp',
              'color_tools.perceptual_grade_reference.cube',
              'color_tools.perceptual_grade_reference.cube_guard',
              'color_tools.perceptual_grade_core.model.tonal_web',
-             'color_tools.perceptual_grade_core.model.selective_adaptance',
              'color_tools.perceptual_grade_core.model.hk_guard',
              'color_tools.color_core.scaled',
              __package__+'.cases', __package__+'.full_cases', __package__+'.oracle')
@@ -174,13 +175,8 @@ def _perturb(expected, source, mode, amplitude, sign, *, boundary=False):
     return actual, clipping, dose
 
 
-def compose(reference, tone, encoded, *, stage=None, mode=None, amplitude=0., sign=1):
-    """Compose exact reference stages with one optional post-stage injection.
-
-    Web's transform callback preserves its pre-Adaptance scale selection
-    and places H-K repair before final Scale.
-    """
-    color = reference.color
+def compose(reference, tone, warp, encoded, *, stage=None, mode=None, amplitude=0., sign=1):
+    """Compose exact reference stages with one optional post-stage injection."""
     source = _state(encoded.q, encoded.ja*abs(encoded.ja))
     captured = {}
 
@@ -193,59 +189,47 @@ def compose(reference, tone, encoded, *, stage=None, mode=None, amplitude=0., si
                         clipped_to_float32_samples=clipped, h_dose_realization=dose)
         return changed
 
-    source = handoff('linear_encoder', source, source)
-    toned = tone.apply(source)
+    def chart(state):
+        return np.column_stack((state.ja, state.q[:, 1:]))
+
+    def chart_handoff(name, previous, expected):
+        if stage != name:
+            return expected
+        return chart(handoff(name, warp._state(previous), warp._state(expected)))
+
+    if stage == 'linear_encoder':
+        changed = handoff('linear_encoder', source, source)
+        source = changed
+        tone_input = appearance.Appearance(changed.q, changed.ja)
+    else:
+        tone_input = encoded
+    toned = tone.apply(tone_input)
     tone_state = handoff('tone', source, _state(toned.q, toned.ja*abs(toned.ja)))
-    c0 = np.hypot(tone_state.q[:, 1], tone_state.q[:, 2])
-    h0 = np.hypot(tone_state.ja, np.sqrt(66*c0))
-    e0 = tone_state.energy
-    repaired = []
-    baseline_web_capture = {}
-    original_parameters = color.web.parameters
-    def capture_web(q, energy):
-        baseline_web_capture['state'] = _state(q, energy)
-        return q, energy
-
-    color.web.apply(tone_state.q, tone_state.energy, h0, transform=capture_web)
+    initial = chart(tone_state)
+    web = warp._web(initial, inverse=False)
     if stage in ('web_parameters', 'web_toes'):
-        base_parameters = original_parameters
+        candidate = copy(warp)
 
-        def candidate_parameters(height):
-            result = {key: np.array(value, copy=True) if isinstance(value, np.ndarray) else value
-                      for key, value in base_parameters(height).items()}
+        def candidate_parameters(ja):
+            source_angles, target_angles, chroma_stops, toe = warp._web_parameters(ja)
             if stage == 'web_parameters':
-                result['target_angles'] = result['target_angles'] + sign*amplitude
-                result['chroma_coefficients'] = result['chroma_coefficients']*np.exp(sign*amplitude)
-                result['scale_coefficients'] = result['scale_coefficients']*np.exp(sign*amplitude)
+                target_angles = target_angles + sign*amplitude
+                chroma_stops = chroma_stops + sign*amplitude/np.log(2.)
             else:
-                for name in ('angular_toe', 'chroma_toe', 'scale_toe'):
-                    result[name] = result[name]*np.exp(sign*amplitude)
-            return result
+                toe = toe * np.exp(sign*amplitude)
+            return source_angles, target_angles, chroma_stops, toe
 
-        # A private per-instance override exercises the same reference web
-        # equations with altered generated parameters; no production constant
-        # or shared class method is changed.
-        color.web.parameters = candidate_parameters
-
-    def adapt(q, energy):
-        web = _state(q, energy)
-        if stage == 'web':
-            web = handoff('web', tone_state, web)
-        elif stage in ('web_parameters', 'web_toes'):
-            captured.update(source=tone_state, expected=baseline_web_capture['state'], actual=web,
-                            clipped_to_float32_samples=0)
-        aq, ae = color.adaptation.apply(web.q, web.energy, h0, c0, e0)
-        result = handoff('adaptance', web, _state(aq, ae))
-        q, energy = hk_guard(result.q, result.energy, e0)
-        guarded = handoff('hk', result, _state(q, energy))
-        repaired.append(guarded)
-        return guarded.q, guarded.energy
-
-    try:
-        q, energy = color.web.apply(tone_state.q, tone_state.energy, h0, transform=adapt)
-    finally:
-        color.web.parameters = original_parameters
-    guarded = handoff('final_scale', repaired[0], _state(q, energy))
+        candidate._web_parameters = candidate_parameters
+        perturbed = candidate._web(initial, inverse=False)
+        captured.update(source=tone_state, expected=warp._state(web), actual=warp._state(perturbed),
+                        clipped_to_float32_samples=0)
+        web = perturbed
+    web = chart_handoff('web', initial, web)
+    adapted = chart_handoff('adaptance', web, warp._adaptance(web, inverse=False))
+    scaled = chart_handoff('final_scale', adapted, warp._scale(adapted, inverse=False))
+    graded = warp._state(scaled) if warp.settings.active or stage is not None else tone_state
+    q, energy = hk_guard(graded.q, graded.energy, tone_state.energy)
+    guarded = handoff('hk', graded, _state(q, energy))
     boundary = oracle.exact_boundary(reference)
     q, energy, native = cube_guard(boundary, guarded.q, guarded.energy)
     projected = handoff('boundary', guarded, _state(q, energy))
@@ -350,13 +334,12 @@ def run(output_dir, *, samples=256, amplitudes=(1e-5, 1e-3, 1e-2),
     for space in spaces:
         values = full_cases.rgba(space, samples)
         for name, linear, tone, color in corpus:
-            lp, tp = oracle.parameters(linear, tone)
-            reference = model.Model(model.Settings(linear=lp,
-                tone=tp, color=grading.ColorSettings(**asdict(color))),
-                space, hk_guard=False)
+            lp, _ = oracle.parameters(linear, tone)
             tone_stage = oracle.reference_chroma(tone)
+            reference = model.Model(model.Settings(linear=lp, tone_chroma=tone_stage.settings), space)
+            warp = oracle.chart_warp(tone, color)
             expected = oracle.evaluate_full(values[:, :3], linear, tone, color, space)
-            baseline = compose(reference, tone_stage, expected['encoded'])
+            baseline = compose(reference, tone_stage, warp, expected['encoded'])
             agreement, _ = _metrics(baseline['rgb'], expected['rgb'])
             if not agreement['finite'] or agreement['max_normalized'] > 1e-10:
                 raise AssertionError(f'Unperturbed decomposition differs from full oracle: {name}/{space}: {agreement}')
@@ -371,8 +354,8 @@ def run(output_dir, *, samples=256, amplitudes=(1e-5, 1e-3, 1e-2),
                     for amplitude, sign in experiments:
                         try:
                             with np.errstate(over='raise', invalid='raise', divide='raise'):
-                                candidate = compose(reference, tone_stage, expected['encoded'], stage=stage, mode=mode,
-                                                    amplitude=amplitude, sign=sign)
+                                candidate = compose(reference, tone_stage, warp, expected['encoded'],
+                                                    stage=stage, mode=mode, amplitude=amplitude, sign=sign)
                                 row = _row(name, space, values, baseline, expected['rgb'], candidate,
                                            stage, mode, amplitude, sign)
                         except (ArithmeticError, ValueError) as error:
@@ -392,15 +375,14 @@ def run(output_dir, *, samples=256, amplitudes=(1e-5, 1e-3, 1e-2),
         baselines=baselines, rows=rows,
         contract=('One post-stage H, a, b or carried-energy perturbation at a time, with +/- amplitude '
                   'in conditioned Color-state diagnostic units (also used here to compare Tone and H-K). '
-                  'Web-parameter experiments apply a uniform target-angle error in radians and absolute '
-                  'log errors to both radial coefficient families. Web-toe experiments apply the same '
-                  'log-relative error to all three positive toes. The parameter functions are restored '
-                  'after each experiment; local metrics separately measure the resulting Web state. '
+                  'Web-parameter experiments apply a uniform target-angle error in radians and a '
+                  'log-relative error to the active chroma gain. Web-toe experiments apply a '
+                  'log-relative error to the shared angular and radial toe. '
                   'The 1e-5 diagnostic comparison threshold is not the original Tone scalar or H-K '
                   'coordinate gate. Every modified H/a/b/energy handoff restores the signed H-K identity. '
                   'Boundary uses the original radius units. Float32 mode rounds/clamps carried opponent/energy values then restores H; it is not a native-graph simulation. '
-                  'Frozen post-Tone selectors are preserved '
-                  'after Color begins. Boundary mode perturbs the returned radius and decodes without '
+                  'H-K repair follows Web, Adaptance and Scale and uses post-Tone reference energy. '
+                  'Boundary mode perturbs the returned radius and decodes without '
                   'a second guard; illegal and pole results remain failures. The unperturbed decomposition '
                   'must match the independent full oracle within 1e-10 normalized RGB.'),
         limitations=('Controlled state perturbations do not establish attainable table errors, model all '

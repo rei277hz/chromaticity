@@ -62,6 +62,7 @@ class _Drag:
     token: int | None = None
     panel_position: tuple | None = None
     panel_size: float | tuple | None = None
+    saturation_segment: bool = False
 
 
 def _tone_hit(rect, point, model, selected, scale, peak_j):
@@ -321,8 +322,8 @@ class Interaction:
         inputs = self.runtime.begin_white_drag(key, node, frame=frame)
         if inputs is None:
             return None
-        receipt, rgba, linear, space = inputs
-        model = WhiteDrag.from_capture(rgba, linear, space)
+        receipt, white_target, linear, space = inputs
+        model = WhiteDrag.from_target(white_target, linear, space)
         return None if model is None else _WhiteControl(receipt, model, linear)
 
     def _press_control(self, key, node, box, point, origin, frame):
@@ -348,10 +349,16 @@ class Interaction:
         else:
             rect = box["scope"] if mode in HANDLE_AXES else box.get(mode, box["rect"])
         resizing = mode.startswith("resize_")
+        saturation_segment = (
+            mode == "saturation_crossover" and geometry.saturation_crossover_hit(
+                rect, self.callbacks.tone_settings(node), point, box["scale"],
+            ) == "segment"
+        )
         return _Drag(key, editor.binding(node), frame, mode, rect, origin, box["scale"],
                      fields, values, white,
                      panel_position=self.editors[key].position if mode == "header" or resizing else None,
-                     panel_size=self.editors[key].sizes.get(self.editors[key].stage) if resizing else None)
+                     panel_size=self.editors[key].sizes.get(self.editors[key].stage) if resizing else None,
+                     saturation_segment=saturation_segment)
 
     def _plot_at(self, window, mouse):
         for area in window.screen.areas:
@@ -430,6 +437,10 @@ class Interaction:
         if drag.mode in geometry.APPEARANCE_GAIN_FIELDS:
             return (geometry.drag_appearance_gain(drag.rect, drag.mode, drag.values[0], dx),)
         if drag.mode == "saturation_crossover":
+            if drag.saturation_segment:
+                return (geometry.drag_saturation_crossover_guide(
+                    drag.rect, self.callbacks.tone_settings(node), drag.values[0], dx,
+                ),)
             return (geometry.drag_saturation_crossover(drag.rect, drag.values[0], dx),)
         if drag.mode == "tone_crossover":
             return (geometry.drag_tone_crossover(

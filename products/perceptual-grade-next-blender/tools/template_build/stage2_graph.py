@@ -3,7 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
-from .graph import FLOAT_MAX, Graph, BuiltGrade, TREE_TYPES, count_nodes
+from .graph import FLOAT_MAX, Graph, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .parameter_color import ParameterColorGraph
 from .guard_graph import compositor_stage2_output_guard, returned_appearance
 from ..kernel.color_prepare import prepare_color
@@ -76,6 +76,7 @@ class ParameterBindings:
         self.bundles = tuple(parameter_bank_images(image) for image in images)
         self.active_bank = active_bank
         self.sample_id = 0
+        self.scalar_samples = {}
         selector_type = ("ShaderNodeValue" if graph.tree.bl_idname == "ShaderNodeTree"
                          else "ShaderNodeMath")
         self.selector_node = graph.node(selector_type, "Grade parameter bank selector")
@@ -108,8 +109,10 @@ class ParameterBindings:
         self.domain = graph.split(self.sample(TONE_DOMAIN_SLOT)[0])[0]
 
     def sample(self, slot):
-        uv = self.graph.vector(((slot + .5) / PARAMETER_SHAPE[1], .5, 1.))
-        return self.sample_uv(uv, label=f"Grade parameter slot {slot}")
+        if slot not in self.scalar_samples:
+            uv = self.graph.vector(((slot + .5) / PARAMETER_SHAPE[1], .5, 1.))
+            self.scalar_samples[slot] = self.sample_uv(uv, label=f"Grade parameter slot {slot}")
+        return self.scalar_samples[slot]
 
     @staticmethod
     def _tag_reader(node, bank, role):
@@ -180,10 +183,19 @@ class ParameterBindings:
         set_alpha[PARAMETER_SAMPLE_ROLE] = role
         return set_alpha.outputs["Image"], selected[3]
 
-    def sample_field(self, role, table, coordinate, row):
-        """Interpolate nearest level-zero texels along the field's scalar axis."""
+    def sample_field(self, role, table, coordinate, row, *, interpolation='Linear'):
+        """Read discrete records or interpolate along the field's scalar axis."""
         graph = self.graph
         height, width, _ = table.pixels.shape
+
+        def sample(x):
+            uv = graph.vector((graph.madd(1. / width, x, .5 / width),
+                               graph.madd(1. / height, row, .5 / height), 1.))
+            color, alpha = self.sample_uv(uv, role=role, label='Grade ' + role)
+            return (*graph.split(color), alpha)
+
+        if interpolation == 'Closest':
+            return sample(coordinate)
         if table.segments > 1:
             segment = graph.minimum(table.segments - 1,
                 graph.op('FLOOR', graph.div(coordinate, table.segment_cells)))
@@ -193,13 +205,6 @@ class ParameterBindings:
         low = graph.op('FLOOR', coordinate)
         high = graph.minimum(width - 1., graph.add(low, 1.))
         fraction = graph.sub(coordinate, low)
-
-        def sample(x):
-            uv = graph.vector((graph.madd(1. / width, x, .5 / width),
-                               graph.madd(1. / height, row, .5 / height), 1.))
-            color, alpha = self.sample_uv(uv, role=role, label='Grade ' + role)
-            return (*graph.split(color), alpha)
-
         left, right = sample(low), sample(high)
         return tuple(graph.madd(fraction, graph.sub(b, a), a)
                      for a, b in zip(left, right))
@@ -347,6 +352,21 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                     if image == candidate:
                         graph.parameters._tag_reader(node, bank, role)
                         break
+        private_roots = tuple(
+            node for node in tree.nodes if node.get(TEMPLATE_SLOT)
+        )
+        readers = tuple(
+            node for node in tree.nodes if node.get(PARAMETER_READER)
+        )
+        sample_groups = {}
+        for node in tree.nodes:
+            sample_id = node.get(PARAMETER_SAMPLE_ID)
+            if sample_id is not None:
+                sample_groups.setdefault(sample_id, []).append(node)
+        _prune_unused(
+            tree, output, extra_roots=private_roots, retained_nodes=readers,
+            paired_groups=tuple(tuple(nodes) for nodes in sample_groups.values()),
+        )
         tree["_perceptual_grade_stage2_complete"] = True
         return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups),
                           prepared, count_nodes(tree, graph.images),

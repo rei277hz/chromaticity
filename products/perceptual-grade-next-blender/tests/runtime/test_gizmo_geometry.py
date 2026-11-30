@@ -1,5 +1,6 @@
 """Check the installed Gizmo layout and vectorscope handle geometry."""
 
+from dataclasses import replace
 import importlib
 from functools import partial
 from importlib.resources import files
@@ -102,16 +103,52 @@ class GizmoGeometryTests(unittest.TestCase):
                 rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
                 x, y, plot_width, plot_height = rect
                 for value in values:
+                    tone = self.settings.ToneSettings(saturation_crossover=value)
                     marker = self.geometry.saturation_crossover_point(rect, value)
                     self.assertAlmostEqual(marker[0], x + plot_width * value)
                     self.assertEqual(marker[1], y)
+                    guide_x = self.geometry.saturation_crossover_guide_x(rect, tone)
+                    self.assertEqual(guide_x, marker[0])
                     direction = 1. if value <= .5 else -1.
-                    for point in ((marker[0] + direction * 4 * scale, y + plot_height / 2),
-                                  (marker[0], marker[1] - 4 * scale)):
-                        self.assertTrue(self.geometry.saturation_crossover_hit(rect, value, point, scale))
+                    hit = self.geometry.saturation_crossover_hit
+                    self.assertEqual(hit(rect, tone, marker, scale), "handle")
+                    self.assertEqual(hit(rect, tone, (marker[0], y - 4 * scale), scale), "handle")
+                    near_guide = marker[0] + direction * 4 * scale, y + plot_height / 2
+                    self.assertEqual(hit(rect, tone, near_guide, scale), "segment")
                     for point in ((marker[0] + direction * 6 * scale, y + plot_height / 2),
                                   (marker[0], y + plot_height + scale)):
-                        self.assertFalse(self.geometry.saturation_crossover_hit(rect, value, point, scale))
+                        self.assertIsNone(hit(rect, tone, point, scale))
+
+    def test_saturation_crossover_guide_tracks_the_chroma_map_at_the_crossover(self):
+        rect = (10., 20., 180., 90.)
+        x, y, width, height = rect
+        value = .5
+        lightness = 65.
+        saturation = self.settings.SATURATION_AXIS_SCALE * value / math.sqrt(1. - value**2)
+        chroma = lightness * saturation
+        for muted, vivid in ((2., 0.), (0., 2.), (-3., 1.), (2., -2.)):
+            with self.subTest(muted=muted, vivid=vivid):
+                tone = self.settings.ToneSettings(muted_gain=muted, vivid_gain=vivid)
+                gain = self.geometry.tone_model(tone).chroma_gain(lightness, chroma)
+                expected = self.appearance_scope.saturation_position(chroma * gain / lightness)
+                guide_x = self.geometry.saturation_crossover_guide_x(rect, tone)
+                self.assertAlmostEqual(guide_x, x + width * expected)
+                self.assertEqual(self.geometry.saturation_crossover_guide_x(
+                    rect, replace(tone, saturation_crossover=0.),
+                ), x)
+                handle = self.geometry.saturation_crossover_point(rect, value)
+                self.assertEqual(self.geometry.saturation_crossover_hit(rect, tone, handle, 1.),
+                                 "handle")
+                body_y = y + height / 2
+                self.assertEqual(self.geometry.saturation_crossover_hit(
+                    rect, tone, (guide_x, body_y), 1.,
+                ), "segment")
+                if muted + vivid != 0.:
+                    self.assertIsNone(self.geometry.saturation_crossover_hit(
+                        rect, tone, (handle[0], body_y), 1.,
+                    ))
+                else:
+                    self.assertEqual(guide_x, handle[0])
 
     def test_saturation_crossover_drag_clamps_to_finite_range(self):
         rect = (10., 20., 180., 90.)
@@ -125,6 +162,22 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(drag(rect, default, -180.), 0.)
         self.assertEqual(drag(rect, default, 180.), .99)
         self.assertEqual(drag(rect, default, 0.), default)
+
+    def test_saturation_crossover_guide_drag_follows_relative_plot_motion(self):
+        rect = (10., 20., 180., 90.)
+        position = self.geometry.saturation_crossover_guide_x
+        drag = self.geometry.drag_saturation_crossover_guide
+        for muted, vivid in ((-4., -4.), (0., 0.), (-1., 3.), (4., 4.)):
+            tone = self.settings.ToneSettings(muted_gain=muted, vivid_gain=vivid)
+            for start in (0., .5, .99):
+                starting_x = position(rect, replace(tone, saturation_crossover=start))
+                for end in (0., .25, .75, .99):
+                    with self.subTest(muted=muted, vivid=vivid, start=start, end=end):
+                        dx = position(rect, replace(tone, saturation_crossover=end)) - starting_x
+                        self.assertAlmostEqual(drag(rect, tone, start, dx), end)
+                self.assertEqual(drag(rect, tone, start, 0.), start)
+            self.assertEqual(drag(rect, tone, .5, -rect[2]), 0.)
+            self.assertEqual(drag(rect, tone, .5, rect[2]), .99)
 
     def test_tone_crossover_uses_normalized_output_lightness_for_position_and_drag(self):
         tone = self.settings.ToneSettings(peak_nits=2000.)
@@ -177,14 +230,14 @@ class GizmoGeometryTests(unittest.TestCase):
             ),
             "tone_crossover",
         )
-        other = self.settings.ToneSettings()
+        other = self.settings.ToneSettings(muted_gain=2.)
         other_marker, _ = self.geometry.tone_crossover_point(
             rect, self.geometry.tone_peak_j(other), other.tone_crossover,
         )
-        other_saturation = self.geometry.saturation_crossover_point(rect, other.saturation_crossover)
+        saturation_x = self.geometry.saturation_crossover_guide_x(rect, other)
         self.assertEqual(
             self.geometry.appearance_control_at(
-                rect, other, (other_saturation[0], other_marker[1]), 1.,
+                rect, other, (saturation_x, other_marker[1]), 1.,
             ),
             "saturation_crossover",
         )
@@ -192,12 +245,10 @@ class GizmoGeometryTests(unittest.TestCase):
     def test_appearance_gain_hover_regions_and_horizontal_priority(self):
         for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (1600, 1200, 2.)):
             with self.subTest(width=width, height=height, scale=scale):
-                tone = self.settings.ToneSettings()
+                tone = self.settings.ToneSettings(muted_gain=2.)
                 rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
                 x, y, plot_width, plot_height = rect
-                saturation_x, _ = self.geometry.saturation_crossover_point(
-                    rect, tone.saturation_crossover,
-                )
+                saturation_x = self.geometry.saturation_crossover_guide_x(rect, tone)
                 (_, tone_y), _ = self.geometry.tone_crossover_point(
                     rect, self.geometry.tone_peak_j(tone), tone.tone_crossover,
                 )
@@ -215,6 +266,11 @@ class GizmoGeometryTests(unittest.TestCase):
                                  "muted_gain")
                 self.assertEqual(self.geometry.appearance_control_at(rect, tone, vivid, scale),
                                  "vivid_gain")
+                handle_x = self.geometry.saturation_crossover_point(rect, tone.saturation_crossover)[0]
+                self.assertEqual(
+                    self.geometry.appearance_control_at(rect, tone, (handle_x, body_y), scale),
+                    "muted_gain",
+                )
 
                 # Moving vertically through the plot body preserves the horizontal selection.
                 right_body = (vivid[0], y + plot_height * .85)
@@ -249,7 +305,7 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertIn("shadow_chroma", strips)
 
     def test_appearance_draws_background_grid_trace_and_crossover_guides(self):
-        tone = self.settings.ToneSettings()
+        tone = self.settings.ToneSettings(muted_gain=2.)
         box = self.geometry.layout("TONE", 1200, 900)
         rect = box["appearance"]
         x, y, width, height = rect
@@ -266,8 +322,9 @@ class GizmoGeometryTests(unittest.TestCase):
             display._draw_appearance(box, state, "grade", peak_j, tone, "muted_gain")
 
         self.assertEqual(draw.fill.call_args_list[0].args, (rect, colors["plot"]))
+        guide_x = self.geometry.saturation_crossover_guide_x(rect, tone)
         self.assertEqual(draw.fill.call_args_list[1].args,
-                         ((x, y, width * .5, height), colors["plot_highlight"]))
+                         ((x, y, guide_x - x, height), colors["plot_highlight"]))
         self.assertGreater(colors["plot_highlight"][0], colors["plot"][0])
         self.assertEqual(colors["plot_highlight"][3], 1.)
         edge_indicators = [call.args for call in draw.lines.call_args_list
@@ -288,8 +345,8 @@ class GizmoGeometryTests(unittest.TestCase):
         segments = [call.args[0] for call in draw.lines.call_args_list
                     if call.args[1][:3] == colors["C"][:3]]
         marker_x = x + width * .5
-        self.assertEqual(segments[0][:4], [(marker_x, y), (marker_x, y + 5.),
-                                           (marker_x, y + 10.), (marker_x, y + 15.)])
+        self.assertEqual(segments[0][:4], [(guide_x, y), (guide_x, y + 5.),
+                                           (guide_x, y + 10.), (guide_x, y + 15.)])
         radius = self.geometry.CROSSOVER_HANDLE_RADIUS
         self.assertEqual(set(segments[1]), {(marker_x - radius, y), (marker_x, y + radius),
                                             (marker_x + radius, y), (marker_x, y - radius)})

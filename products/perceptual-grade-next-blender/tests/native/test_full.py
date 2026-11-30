@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 import time
 from unittest import mock
@@ -18,6 +19,8 @@ from tools.perceptual_grade.reports import cases, full_cases, oracle
 from tools.perceptual_grade.reports.evaluate import assess
 from tools.perceptual_grade.reports.full_evaluate import _table_checks
 from tools.perceptual_grade.reports.native import NativeFixture
+from tools.perceptual_grade.reports.color_local import stage_builder
+from color_tools.perceptual_grade_reference.responses import State, signed_hk
 
 
 def selected_contexts():
@@ -53,27 +56,6 @@ def parameter_row_group(prepared, tree_type):
         graph.connect(value, output.inputs[name])
     return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups), prepared,
                       count_nodes(tree, graph.images))
-
-
-def alpha_passthrough_group(prepared, tree_type):
-    """Calibrate shader alpha readback without exercising Grade math."""
-    if tree_type != 'ShaderNodeTree':
-        raise ValueError('Alpha pass-through calibration requires a Shader tree')
-    tree = bpy.data.node_groups.new('Alpha pass-through calibration', tree_type)
-    for name, direction, kind in (
-            ('Color', 'INPUT', 'NodeSocketColor'), ('Alpha', 'INPUT', 'NodeSocketFloat'),
-            ('Color', 'OUTPUT', 'NodeSocketColor'), ('Alpha', 'OUTPUT', 'NodeSocketFloat'),
-            ('Decode Valid', 'OUTPUT', 'NodeSocketFloat'), ('Pole Margin', 'OUTPUT', 'NodeSocketFloat'),
-            ('Saturated', 'OUTPUT', 'NodeSocketFloat')):
-        tree.interface.new_socket(name=name, in_out=direction, socket_type=kind)
-    source, output = tree.nodes.new('NodeGroupInput'), tree.nodes.new('NodeGroupOutput')
-    graph = Graph(tree, prepared)
-    graph.connect(source.outputs['Color'], output.inputs['Color'])
-    graph.connect(source.outputs['Alpha'], output.inputs['Alpha'])
-    graph.connect(1., output.inputs['Decode Valid'])
-    graph.connect(0., output.inputs['Pole Margin'])
-    graph.connect(0., output.inputs['Saturated'])
-    return BuiltGrade(tree, (), (), prepared, count_nodes(tree))
 
 
 class FullGradeTests(unittest.TestCase):
@@ -160,44 +142,45 @@ class FullGradeTests(unittest.TestCase):
                                 total_native_seconds=time.perf_counter()-case_started,
                             )), flush=True)
 
-    def test_guarded_output_after_final_scale_overflows_energy(self):
+    def test_chart_scale_energy_overflow_preserves_sign(self):
         linear, tone = LinearSettings(), ToneSettings()
-        # This portable control value puts the post-repair energy beyond
-        # float32 while the independent reference still represents it.
-        color = ColorSettings(web=WebSettings(log_scale=((64.,) * 6,) * 4))
-        alpha_control_checked = False
-        for space in cases.SPACES:
-            # A 16x16 render keeps UV sampling stable while repeating the same
-            # overflow samples in a square fixture.
-            colors = np.tile(full_cases.rgba(space, 256)[-4:], (32, 1))
-            values = np.concatenate((colors, np.column_stack((-colors[:, :3], colors[:, 3]))))
-            prepared = prepare(linear, tone, space, color=color, boundary=self.boundary)
-            expected = oracle.evaluate_full(values[:, :3], linear, tone, color, space)
-            energy = expected['color'].energy
-            limit = np.finfo(np.float32).max
-            self.assertTrue(np.isfinite(energy).all())
-            self.assertTrue(np.all(energy[:len(colors)] > limit), energy)
-            self.assertTrue(np.all(energy[len(colors):] < -limit), energy)
-            if 'shader' in selected_contexts() and not alpha_control_checked:
-                fixture = NativeFixture(prepared, values, 'shader', threads=2,
-                                        builder=alpha_passthrough_group)
+        # Use the largest supported Stage 3B Scale control. Large finite direct
+        # chart inputs make its post-Scale energy exceed float32 without asking
+        # the public settings model to accept an unsupported stop value.
+        color = ColorSettings(web=WebSettings(log_scale=((8.,) * 6,) * 4))
+        prepared = prepare(linear, tone, color=color, boundary=self.boundary)
+        ja = 1.e18
+        chroma = .6 * ja
+        angle = np.arange(4) * np.pi / 2
+        rows = []
+        for sign in (1., -1.):
+            signed_ja = sign * ja
+            energy = signed_ja * abs(signed_ja)
+            for hue in angle:
+                a, b = chroma * np.cos(hue), chroma * np.sin(hue)
+                rows.append((signed_hk(signed_ja, chroma), a, b, energy))
+        values = np.tile(np.asarray(rows, dtype=np.float32), (32, 1))
+        source = State(values[:, :3].astype(np.float64), values[:, 3].astype(np.float64))
+        expected = oracle.chart_warp(tone, color).forward_state(source)
+        limit = np.finfo(np.float32).max
+        self.assertTrue(np.all(np.abs(expected.energy) > limit))
+
+        for context in selected_contexts():
+            with self.subTest(context=context):
+                fixture = NativeFixture(prepared, values, context, threads=2,
+                    builder=partial(stage_builder, isolated=True, stage='scale'))
                 try:
                     actual = fixture.render()
-                    np.testing.assert_array_equal(actual['alpha'], values[:, 3])
+                    np.testing.assert_array_equal(actual['saturated'], 1.)
+                    np.testing.assert_array_equal(np.sign(actual['valid']),
+                                                  np.sign(expected.energy))
+                    np.testing.assert_array_equal(np.abs(actual['valid']), limit)
+                    np.testing.assert_allclose(actual['rgb'][:, 1:], expected.q[:, 1:],
+                                              rtol=2e-5, atol=1e-4)
+                    np.testing.assert_allclose(actual['alpha'], np.hypot(*expected.q[:, 1:].T),
+                                              rtol=2e-5, atol=1e-4)
                 finally:
                     fixture.close()
-                alpha_control_checked = True
-            for context in selected_contexts():
-                with self.subTest(space=space, context=context):
-                    fixture = NativeFixture(prepared, values, context, threads=2)
-                    try:
-                        actual = fixture.render()
-                        np.testing.assert_array_equal(actual['saturated'], 1.)
-                        np.testing.assert_array_equal(actual['alpha'], values[:, 3])
-                        result = assess(actual, expected, values)
-                        self.assertTrue(result['passed'], result)
-                    finally:
-                        fixture.close()
 
     def test_oversized_graphs_and_construction_cleanup(self):
         prepared = prepare(color=ColorSettings(web=WebSettings(hue_degrees=((1.,)*6,)*4)),

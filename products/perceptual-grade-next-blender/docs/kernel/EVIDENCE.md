@@ -65,7 +65,7 @@ See the [product README](../../README.md) and
 [Technical Report](../../../perceptual-grade-book/docs/book/src/development/next-policies.md)
 for current publication and output behavior.
 
-## Current Stage 2/3 contract
+## Stage 2/3 contract at schema-6 acceptance
 
 Next uses field layout schema 7 and parameter schema 6. Stage 2 applies the
 full H–K Tone curve and then Unified Chroma. Saturation Crossover uses the
@@ -86,8 +86,8 @@ The authoritative layouts are in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py); the four-role bank
 contract is in
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
-The records above retain their original source identities and certify schema 6.
-They do not certify the schema-7 integration.
+The records below retain their original source identities and certify schema 6.
+They do not certify the current schema-10 Stage 3B implementation.
 
 All studies below retain their original source identities, numeric results,
 failure witnesses and receipt paths. References to “current” within those

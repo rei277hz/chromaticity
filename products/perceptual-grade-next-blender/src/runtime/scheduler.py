@@ -33,6 +33,10 @@ class _Task:
     serial: int
     due: float
     image_preview: bool = False
+    receipt_ready: object = None
+    playback_capture: bool = False
+    playback_scope: bool = False
+    playback_scope_active: object = None
     attempts: int = 0
     retry_at: Optional[float] = None
     promotion_satisfied: object = None
@@ -57,6 +61,7 @@ class WorkScheduler:
         self._preview_turn_deadline = None
         self._preview_resume_key = None
         self._plot_turn_due = False
+        self._scope_turn = None
 
     @property
     def phase(self):
@@ -79,7 +84,8 @@ class WorkScheduler:
 
     def submit(self, key, kind, advance, *, ready=None, on_pause=None,
                on_error=None, editor=None, prerequisites=(), pause_group=None,
-               resources=(), promotion_satisfied=None, image_preview=False):
+               resources=(), promotion_satisfied=None, image_preview=False, receipt_ready=None,
+               playback_capture=False, playback_scope=False, playback_scope_active=None):
         if not is_task_kind(kind):
             raise ValueError("Unknown scheduler task kind")
         if self.phase == "closed":
@@ -88,15 +94,24 @@ class WorkScheduler:
             raise TypeError("Scheduler task must be callable")
         if image_preview and kind != "consistency":
             raise ValueError("Image preview service requires a consistency task")
+        if ((playback_capture or playback_scope or playback_scope_active is not None)
+                and kind != "plot"):
+            raise ValueError("Playback scope service requires a plot task")
         self._serial += 1
         previous = self._tasks.get(key)
         task = _Task(key, kind, advance, ready, on_pause, on_error, editor,
                      tuple(prerequisites), pause_group, tuple(dict.fromkeys(resources)),
                      self._serial, self._clock(), image_preview=bool(image_preview),
-                     promotion_satisfied=promotion_satisfied)
+                     receipt_ready=receipt_ready,
+                     playback_capture=playback_capture,
+                     promotion_satisfied=promotion_satisfied,
+                     playback_scope=playback_scope,
+                     playback_scope_active=playback_scope_active)
         self._tasks[key] = task
         if previous is not None:
             self._pause(previous)
+            if self._scope_turn is previous:
+                self._scope_turn = None
             if self._preview_turn_key == key and not task.image_preview:
                 self._clear_service_turns()
             current = self._tasks.get(key)
@@ -109,6 +124,8 @@ class WorkScheduler:
         task = self._tasks.pop(key, None)
         if task is not None:
             self._pause(task)
+            if self._scope_turn is task:
+                self._scope_turn = None
             if self._group_last.get(task.pause_group) == key:
                 self._group_last.pop(task.pause_group, None)
             if self._preview_turn_key == key:
@@ -154,8 +171,35 @@ class WorkScheduler:
     def has(self, key):
         return key in self._tasks
 
+    @property
+    def playback_analysis_active(self):
+        """Hold new ordinary previews until the granted analysis finishes."""
+        return self._scope_turn is not None
+
+    def mark_playback_scope(self, key, enabled):
+        """Pin a preexisting plot without replacing or pausing its capture."""
+        task = self._tasks.get(key)
+        if task is not None and task.kind == "plot":
+            task.playback_scope = enabled
+            if not enabled and self._scope_turn is task:
+                self._scope_turn = None
+
     def has_work(self):
         return bool(self._tasks)
+
+    def yield_preview_to_waiting_task(self):
+        """Move the running preview's successor behind other previews."""
+        task = self._running
+        if (task is None or not task.image_preview or self._tasks.get(task.key) is not task
+                or not any(other is not task and other.image_preview
+                           for other in self._tasks.values())):
+            return False
+        self._serial += 1
+        task.serial = self._serial
+        self._release_group(task)
+        if self._preview_turn_key == task.key:
+            self._finish_preview_turn()
+        return True
 
     def has_kind(self, kind):
         """Return whether an admitted or queued task has this work class."""
@@ -248,6 +292,7 @@ class WorkScheduler:
         self._preview_turn_deadline = None
         self._preview_resume_key = None
         self._plot_turn_due = False
+        self._scope_turn = None
 
     def _begin_preview_turn(self, task, now):
         self._preview_turn_key = task.key
@@ -301,8 +346,10 @@ class WorkScheduler:
             self._backoff(task, error)
             return False
 
-    def _runnable(self, task, now):
-        if task.due > now:
+    def _runnable(self, task, now, *, frame_boundary=False):
+        # A frame callback can be the only quiescent publication window.
+        # Normal polling delays need not consume it; failed work keeps its backoff.
+        if task.due > now and not (frame_boundary and task.retry_at is None):
             return False
         if any(key in self._tasks for key in task.prerequisites):
             return False
@@ -314,7 +361,16 @@ class WorkScheduler:
             self._backoff(task, error)
             return False
 
-    def _choice(self, now):
+    def _ready_receipt(self, task):
+        if not task.image_preview or task.receipt_ready is None:
+            return False
+        try:
+            return bool(task.receipt_ready())
+        except Exception as error:
+            self._backoff(task, error)
+            return False
+
+    def _choice(self, now, *, boundary=False):
         tasks = tuple(task for task in self._tasks.values() if admitted(task.kind, self.phase))
         promoted = self._plot_prerequisites(tasks)
 
@@ -323,14 +379,33 @@ class WorkScheduler:
             self._preview_turn_deadline = None
             self._preview_resume_key = None
 
-        runnable = tuple(task for task in tasks if self._runnable(task, now))
+        runnable = tuple(task for task in tasks
+                         if (not boundary or task.kind in _CORRECTNESS_KINDS
+                             or task.kind == "frame" or task.image_preview)
+                         and self._runnable(
+                             task, now, frame_boundary=boundary and (
+                                 task.kind == "frame" or task.image_preview)))
         critical, priority = self._best_task(
             (task for task in runnable if task.kind in _CORRECTNESS_KINDS), promoted,
         )
         if critical is not None:
-            return critical, priority, promoted
+            return (None if boundary else critical), priority, promoted
 
-        if self._plot_turn_due:
+        frame, priority = self._best_task(
+            (task for task in runnable if task.kind == "frame"), promoted)
+        if frame is not None:
+            return frame, priority, promoted
+
+        if self._scope_turn is not None:
+            scope = self._scope_turn
+            if self._tasks.get(scope.key) is scope and scope.playback_scope:
+                if scope in runnable:
+                    return scope, self._priority(scope, promoted), promoted
+                runnable = tuple(task for task in runnable if self._ready_receipt(task))
+            else:
+                self._scope_turn = None
+
+        if self._plot_turn_due and not boundary:
             plot, priority = self._best_task(
                 (task for task in runnable if task.kind == "plot"), promoted,
             )
@@ -379,9 +454,15 @@ class WorkScheduler:
     def _after_advance(self, task, delay):
         now = self._clock()
         if task.kind == "plot":
+            if (self._tasks.get(task.key) is task and task.playback_scope
+                    and task.playback_scope_active is not None
+                    and task.playback_scope_active()):
+                self._scope_turn = task
+            elif self._scope_turn is task:
+                self._scope_turn = None
             if self._plot_turn_due:
                 self._plot_turn_due = False
-            if self._preview_turn_key in self._tasks:
+            if self._scope_turn is None and self._preview_turn_key in self._tasks:
                 self._preview_resume_key = self._preview_turn_key
             return
 
@@ -512,6 +593,10 @@ class WorkScheduler:
         if task is None:
             return self._next_delay(now)
 
+        self._run_task(task)
+        return self._next_delay(self._clock())
+
+    def _run_task(self, task):
         if self._admission_current(task):
             self._running = task
             if task.pause_group is not None:
@@ -529,11 +614,53 @@ class WorkScheduler:
                 if task.pause_group is not None:
                     self._group_last[task.pause_group] = task.key
                 self._running = None
-        return self._next_delay(self._clock())
 
-    def _select_after_preemption(self, now):
+    def _can_dispatch_playback(self):
+        return (threading.current_thread() is threading.main_thread()
+                and self.phase == "ready"
+                and self._running is None and not self._selecting)
+
+    def dispatch_playback_capture(self, key):
+        """Offer one already queued scope its final pre-playback capture turn."""
+        if not self._can_dispatch_playback():
+            return False
+        self._selecting = True
+        try:
+            now = self._clock()
+            task = self._tasks.get(key)
+            if (task is None or not task.playback_capture or not self._runnable(task, now)
+                    or self._group_owners.get(task.pause_group) is not None
+                    or self._resource_conflicts(task)
+                    or any(other.kind in _CORRECTNESS_KINDS
+                           and self._runnable(other, now)
+                           for other in tuple(self._tasks.values()))):
+                return False
+        finally:
+            self._selecting = False
+        if not self._admission_current(task):
+            return False
+        self._run_task(task)
+        return True
+
+    def service_playback_frame(self, frame_key):
+        """Reconcile evaluated demand and service one Grade without waiting."""
+        for _ in range(2):
+            if not self._can_dispatch_playback():
+                return
+            self._selecting = True
+            try:
+                task = self._select_after_preemption(self._clock(), boundary=True)
+            finally:
+                self._selecting = False
+            if task is None:
+                return
+            self._run_task(task)
+            if task.key != frame_key or self.has(frame_key):
+                return
+
+    def _select_after_preemption(self, now, *, boundary=False):
         while True:
-            task, priority, promoted = self._choice(now)
+            task, priority, promoted = self._choice(now, boundary=boundary)
             if task is None:
                 return None
             owners = (

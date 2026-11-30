@@ -7,7 +7,7 @@ import numpy as np
 from color_tools.kernel import ColorSettings, WebSettings, ToneSettings, prepare as runtime_prepare
 from color_tools.kernel.color_prepare import (
     COLOR_TABLE_ERROR_LIMIT, _audit_field, _generate_field, _prepare_tables, audit_color)
-from color_tools.kernel.layouts import FIELD_LATTICE, supported_cells
+from color_tools.kernel.layouts import FIELD_LATTICE, WEB_SCALE_RING_TEXELS, supported_cells
 from color_tools.perceptual_grade_reference.grading import (
     Color, ColorSettings as ReferenceColor, Tone, ToneSettings as ReferenceTone)
 from tools.perceptual_grade.reports.gate_policy import (
@@ -124,8 +124,8 @@ class ColorPreparationTests(unittest.TestCase):
         current = _prepare_color_parameters(settings, tone, full_fields=True)
         built = _prepare_tables(current)
         self.assertEqual(built.web_table.cells, FIELD_CELLS['Web parameters'])
-        self.assertEqual(tuple(built.web_table.pixels.shape), (32, 4097, 4))
-        self.assertEqual(built.web_table.pixels.nbytes, 2097664)
+        self.assertEqual(tuple(built.web_table.pixels.shape), (32, 8193, 4))
+        self.assertEqual(built.web_table.pixels.nbytes, 4194816)
         self.assertEqual(built.adaptance_table.cells, 65536)
         self.assertEqual(built.adaptance_table.pixels.shape, (8, 8193, 4))
         self.assertEqual(built.adaptance_table.pixels.nbytes, 1048704)
@@ -171,86 +171,104 @@ class ColorPreparationTests(unittest.TestCase):
             np.testing.assert_allclose(prepared.geometry.q, expected.web.geometry.q, rtol=2e-13, atol=2e-12)
             h = np.r_[0., prepared.anchors, np.linspace(0., 2*prepared.high, 1001)]
             actual = prepared.web_parameters(h)
-            for name, reference in expected.web.parameters(h).items():
-                np.testing.assert_allclose(actual[name], reference, rtol=2e-13, atol=2e-12)
-            np.testing.assert_array_equal(prepared.web_toes(h),
-                np.stack((actual['angular_toe'], actual['chroma_toe'], actual['scale_toe']), axis=-1))
+            gaps = np.diff(np.concatenate((actual['target_angles'],
+                actual['target_angles'][..., :1]+2*np.pi), axis=-1), axis=-1)
+            self.assertTrue(np.all(gaps >= np.deg2rad(4.) - 1.e-8))
+            np.testing.assert_allclose(actual['chroma_stops'],
+                np.broadcast_to(np.asarray(settings.web.log_chroma)[0], actual['chroma_stops'].shape),
+                rtol=0., atol=1.e-12)
+            np.testing.assert_allclose(actual['scale_stops'],
+                np.broadcast_to(np.asarray(settings.web.log_scale)[0], actual['scale_stops'].shape),
+                rtol=0., atol=1.e-12)
+            toes = prepared.web_toes(h)
+            np.testing.assert_array_equal(toes[..., 0], toes[..., 1])
+            np.testing.assert_array_equal(toes[..., 0], toes[..., 2])
             table = prepared.web_table
             self.assertEqual(table.semantic_rows, 29)
             self.assertEqual(table.pixels.shape[0], 32*table.segments)
             self.assertEqual((table.angular_row, table.radial_row), (5, 17))
+            atlas = table.pixels[table.semantic_rows*table.segments]
+            anchor_angles = prepared.web_parameters(prepared.anchors)['target_angles']
+            anchor_stops = np.asarray(settings.web.log_scale)
+            for ring in range(4):
+                offset = ring*WEB_SCALE_RING_TEXELS
+                np.testing.assert_allclose(
+                    np.r_[atlas[offset, :3], atlas[offset+1, :3]],
+                    anchor_angles[ring], rtol=0., atol=2e-6)
+                cyclic = np.r_[anchor_angles[ring], anchor_angles[ring, 0]+2*np.pi]
+                records = atlas[offset+2:offset+WEB_SCALE_RING_TEXELS]
+                np.testing.assert_allclose(records[:, 0], cyclic[:-1], rtol=0., atol=2e-6)
+                np.testing.assert_allclose(records[:, 1], np.diff(cyclic), rtol=0., atol=2e-6)
+                np.testing.assert_allclose(records[:, 2], anchor_stops[ring], rtol=0., atol=2e-6)
+                np.testing.assert_allclose(records[:, 3], np.roll(anchor_stops[ring], -1), rtol=0., atol=2e-6)
             self.check_field_audit(table, settings)
             self.assertLessEqual(table.max_absolute_interpolation_error, 3e-6)
             self.assertTrue(prepared.web_toe_table.audit_complete)
             self.assertTrue(np.isfinite(prepared.web_toe_table.max_relative_interpolation_error))
             self.assertLessEqual(legacy_toe(prepared).max_relative_interpolation_error, 1e-6)
 
-    def test_adaptance_calibration_and_compact_infinite_tail(self):
+    def test_packed_web_angular_sectors_preserve_monotonicity_and_continuity(self):
+        settings = ColorSettings(web=WebSettings(
+            hue_degrees=((7., -5., 5., -4., 4., -3.),
+                         (-5., 7., -4., 5., -5., 4.),
+                         (4., -4., 7., -5., 5., -4.),
+                         (-7., 5., -5., 5., -4., 4.))))
+        prepared = runtime_prepare(color=settings).color
+        table = prepared.web_table
+        heights = np.r_[prepared.anchors, (prepared.anchors[:-1]+prepared.anchors[1:])/2]
+        pixels = table.evaluate(table.coordinate(heights))
+        sector_rows = table.angular_row+2*np.arange(6)
+        left_source, right_source, left_target, right_target = pixels[:, sector_rows].transpose(2, 0, 1)
+        np.testing.assert_array_equal(left_source[:, 1:], right_source[:, :-1])
+        np.testing.assert_array_equal(left_target[:, 1:], right_target[:, :-1])
+        np.testing.assert_allclose(right_source[:, -1], left_source[:, 0]+2*np.pi, rtol=0., atol=2e-6)
+        np.testing.assert_allclose(right_target[:, -1], left_target[:, 0]+2*np.pi, rtol=0., atol=2e-6)
+        self.assertTrue(np.all(right_source > left_source))
+        gaps = right_target-left_target
+        coefficients = pixels[:, sector_rows+1, :3]
+        left_tangent = gaps + coefficients[..., 0]
+        right_tangent = gaps + coefficients[..., 2]/3. - coefficients[..., 0]
+        # Interior derivative control of the quintic in Bernstein form.
+        self.assertTrue(np.all(5*gaps-2*(left_tangent+right_tangent) > 0.))
+        self.assertTrue(np.all(left_tangent > 0.))
+        self.assertTrue(np.all(right_tangent > 0.))
+
+    def test_adaptance_chart_targets_use_compact_infinite_tail(self):
         settings = ColorSettings(adaptance=((2, -3), (4, 1), (-2, 5), (4, -1)))
-        prepared, expected = prepare(color=settings).color, oracle(settings)
-        np.testing.assert_array_equal(prepared.log_gains, expected.adaptation.log_gains)
+        prepared = prepare(color=settings).color
+        np.testing.assert_array_equal(prepared.log_gains, 0.)
         h = np.r_[0., prepared.anchors, np.geomspace(1e-10, 1e25, 2049)]
-        logs, k = prepared.adaptation_parameters(h)
-        ref_logs, ref_k = expected.adaptation.parameters(h)
-        np.testing.assert_allclose(logs, ref_logs, rtol=3e-15, atol=3e-15)
-        np.testing.assert_allclose(k, ref_k, rtol=3e-15, atol=3e-15)
+        targets = prepared.adaptance_targets(h)
         table = prepared.adaptance_table
         self.check_field_audit(table, settings)
         x = table.coordinate(h, prepared.aw)
-        for name, expected in (('log_gains', logs), ('log_k', np.log(k))):
-            actual = table.field(name, x)
-            scale = table.scales[0, :3] if name == 'log_gains' else table.scales[0, 3]
-            error = float(np.max(abs(actual-expected)/np.maximum(1+abs(expected), scale)))
-            print(json.dumps(dict(kind='compact_adaptance_sampled_scalar', field=name,
-                conditioned_error=error, error_limit=COLOR_TABLE_ERROR_LIMIT,
-                scalar_precision=texture_admission_policy(table.name)['scalar_precision'])), flush=True)
-            self.assertTrue(np.isfinite(actual).all())
-            if texture_admission_policy(table.name)['scalar_precision'] == 'required':
-                self.assertLessEqual(error, COLOR_TABLE_ERROR_LIMIT)
-        endpoint = table.field('log_k', 1., dtype=np.float64)
-        limit = np.log(3.05/np.dot(np.exp(-2*prepared.log_gains[-1]), (2, 1, .05)))
-        self.assertAlmostEqual(float(endpoint), float(limit), places=7)
+        actual = table.field('chart_targets', x)
+        self.assertTrue(np.isfinite(actual).all())
+        np.testing.assert_allclose(actual, targets, rtol=2e-5, atol=2e-5)
+        np.testing.assert_allclose(table.field('chart_targets', 1.), settings.adaptance[-1],
+                                   rtol=0., atol=2e-5)
 
-    def test_large_adaptance_uses_fixed_compact_gains_and_exterior_normalization(self):
-        settings = ColorSettings(adaptance=((-260.8694152832031, 0.), (0., 0.), (0., 0.), (4., -1.)))
+    def test_large_adaptance_targets_use_fixed_compact_field(self):
+        settings = ColorSettings(adaptance=((-100., 0.), (0., 0.), (0., 0.), (4., -1.)))
         prepared = prepare(color=settings).color
         compact = prepared.adaptance_table
         self.assertFalse(hasattr(prepared, 'adaptance_interior_table'))
         self.assertEqual([table.name for table in prepared.tables], ['Adaptance parameters'])
         self.assertEqual(compact.mapping, 'response_compact')
         self.assertEqual(compact.cells, 65536)
-        # Retain the frozen near-pole witness as a raw Compact diagnostic.
-        # The fixed layout retains strict extreme-grade final-output gates;
-        # this diagnostic does not restore the removed representation.
         h = np.array((47.1189113567, 20.4547993876, 48.6231110572))
-        logs, k = prepared.adaptation_parameters(h)
-        exact = np.column_stack((logs, np.log(k)))
-        actual = compact.evaluate(compact.coordinate(h, prepared.aw))[:, 0]
-        error = float(np.max(abs(actual-exact)/(1+abs(exact))))
-        print(json.dumps(dict(kind='compact_adaptance_strong_scalar', conditioned_error=error,
-            error_limit=COLOR_TABLE_ERROR_LIMIT,
-            scalar_precision=texture_admission_policy(compact.name)['scalar_precision'])), flush=True)
-        self.assertTrue(np.isfinite(actual).all())
-        self.assertTrue(np.isfinite(error))
+        expected = prepared.adaptance_targets(h)
+        actual = compact.field('chart_targets', compact.coordinate(h, prepared.aw))
+        np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-5)
         h = np.array((prepared.high, prepared.high*1000, 1e25))
-        logs, k = prepared.adaptation_parameters(h)
-        np.testing.assert_allclose(compact.field('log_gains', compact.coordinate(h, prepared.aw)), logs,
-                                   rtol=2e-7, atol=2e-8)
-        # The same Compact table supplies normalization throughout the tail.
-        normalizer = compact.field('log_k', compact.coordinate(h, prepared.aw))
-        error = float(np.max(abs(normalizer-np.log(k))/(1+abs(np.log(k)))))
-        print(json.dumps(dict(kind='compact_adaptance_tail_scalar', conditioned_error=error,
-            error_limit=COLOR_TABLE_ERROR_LIMIT,
-            scalar_precision=texture_admission_policy(compact.name)['scalar_precision'])), flush=True)
-        self.assertTrue(np.isfinite(normalizer).all())
-        if texture_admission_policy(compact.name)['scalar_precision'] == 'required':
-            self.assertLess(error, COLOR_TABLE_ERROR_LIMIT)
-        self.assertGreater(abs(np.log(k[-1])-np.log(k[0])), 1e-5)
+        np.testing.assert_allclose(compact.field('chart_targets', compact.coordinate(h, prepared.aw)),
+                                   np.broadcast_to(settings.adaptance[-1], (len(h), 2)),
+                                   rtol=0., atol=2e-5)
 
     def test_extreme_web_and_valid_near_pole_adaptance_remain_preparable(self):
         rows = np.array([[(-1.)**(i+j) for j in range(6)] for i in range(4)])
         cases = (ColorSettings(web=WebSettings(log_chroma=16*rows, log_scale=8*rows)),
-                 ColorSettings(adaptance=((-260.8694152832031, 0.), (0., 0.), (0., 0.), (0., 0.))))
+                 ColorSettings(adaptance=((-100., 0.), (0., 0.), (0., 0.), (0., 0.))))
         for settings in cases:
             prepared = prepare(color=settings).color
             if prepared.web_table is not None:
@@ -264,8 +282,8 @@ class ColorPreparationTests(unittest.TestCase):
                 # as the complete scalar audit for this extreme control case.
                 h = np.float32((prepared.anchors[0]+prepared.anchors[1])/2)
                 parameters = prepared.web_parameters(float(h))
-                sampled = table.field('log_scale_coefficients', table.coordinate(h))
-                self.assertLessEqual(np.max(abs(sampled-np.log(parameters['scale_coefficients']))),
+                sampled = table.field('scale_stops', table.coordinate(h))
+                self.assertLessEqual(np.max(abs(sampled-parameters['scale_stops'])),
                                      limits['absolute_interpolation'])
             for table in prepared.tables:
                 self.assertTrue(np.isfinite(table.pixels).all())

@@ -18,10 +18,11 @@ The [Perceptual Grade handbook](../perceptual-grade-book/README.md) follows the
 latest mathematical reference in English and Simplified Chinese, with HTML,
 PDF, and EPUB editions. Its bilingual User Manual describes current Next
 behavior. Stage 2 supplies Tone, Black Compression, and Unified Chroma
-controls. Stage 3 contains Warp and
-selective Adaptance controls; the draggable Warp diagram is deferred.
-Warp hue is displayed as its stored degree offset. All Grade paths follow the
-reference's Adaptance → H–K repair → common positive Scale order.
+controls. Stage 3B applies hue and chroma Warp, selective Adaptance, and
+integrated Scale in the `(J_A, a, b)` chart. Warp hue displays the stored degree
+offset with a fixed 4° minimum gap between handles. The existing Scale sliders
+set local radial slopes from −8 to +8 stops. The real-valued chart map is
+bijective before H–K export repair and output-boundary projection.
 The Tone Gizmo edits its four Tone anchors, Fit, and Peak. Black Compression
 and the Unified Chroma sliders are in the Stage 2 sidebar. Previously saved
 Grades retain their four Tone anchors, Fit, Peak, and Warp settings. Retired
@@ -36,9 +37,8 @@ from `0` to `0.99` and defaults to `0.5`. **C Tone Crossover** is normalized out
 neutral J, where `1` means `J=100`. It ranges from `0.1` to `1.4` and defaults
 to `0.45`. Shadow and Highlight Chroma meet at that output-lightness point.
 
-Adaptance drags use 0.01 increments and tonal soft spans of ±4, ±10, ±20,
-and ±25. Finite requests beyond the physical response domain are limited
-radially, preserving the a/b tint direction. Warp hue edits maintain at least
+Adaptance target sliders use 0.1 increments across −100 to +100 in each
+opponent coordinate. Warp hue edits maintain at least
 4° between cyclic target angles by pushing neighbors. Returning the initiating
 handle restores its neighbors toward their saved positions until blocked. A
 manual edit detaches only that handle. A new push transfers ownership using
@@ -48,8 +48,8 @@ changes expire per-node claims; shared Grade claims remain. Animated samples
 resolve through the same immutable settings boundary for Grade and Stack,
 without rewriting RNA or keyframes; Limited identifies raw/effective differences.
 Tone Peak edits clear claims and revalidate hue and Adaptance together.
-Settings-resolution schema 1 versions derived signatures independently of the
-unchanged template topology and texture schemas. Authoring provenance never
+Settings-resolution schema 2 versions derived signatures independently of the
+template and texture schemas. Authoring provenance never
 enters those signatures; bake freshness still includes the raw control values.
 
 A private asyncio loop owns the preparation schedulers. Each shared
@@ -66,8 +66,8 @@ A Grade appends its complete Linear/Tone/Color graph from the bundled native tem
 library once per tree type. Working-space-dependent output conversion is bound
 through the parameter image. Each of two fixed banks owns four RGBA32F helper
 images for scalar/Tone parameters, Web parameters, Web toes, and Adaptance
-parameters. One complete bank is 3,179,152 bytes. The pair uses 6,358,304 bytes
-(about 6.06 MiB), excluding the shared boundary image. All Shader and Compositor
+parameters. One complete bank is 5,276,304 bytes. The pair uses 10,552,608 bytes
+(about 10.06 MiB), excluding the shared boundary image. All Shader and Compositor
 nodes using one Grade share these banks. Every role of the inactive bank is
 staged and checked in one admitted publication scope before the shared selector
 switches. An unchanged role can reuse a candidate image with the matching clean
@@ -78,16 +78,11 @@ Slots 0–256 contain the Tone endpoint value, slope, and curvature; slots 257�
 contain the Linear matrix's red/blue columns and neutral row sums; slots 260–261
 contain the Tone scalars and domain; slots 262–264 contain the output conversion
 matrix rows. Further slots carry Stage 3 flags, scalars, and field domains;
-two texels hold the tonal anchors and authored Adaptance-row activity flags.
-These preserve exact-zero cardinal support across atlas interpolation without
-tolerance-based suppression. Parameter schema 6 retains the 512×1 scalar image
-and packs the Unified Chroma controls into two texels. The other role images
-carry the prepared Warp data. Fixed texture
-samples read these values instead of baking them into socket defaults. The
-Adaptance field uses 65,536 cells in an 8193×8 RGBA32F image
-(1,048,704 bytes per bank). This fixed resolution meets the extreme-grade
-RGB gate near exact-zero cardinal support with Original Unified Chroma.
-Field layout schema is 7.
+one texel holds the four tonal anchors. Parameter schema 7 uses the 512×1 scalar image
+and two texels for Unified Chroma controls. Field layout schema 11 packs the
+four Scale anchor rings into the Web atlas padding. The Adaptance field stores
+two opponent targets in 65,536 cells in an 8193×8 RGBA32F image
+(1,048,704 bytes per bank).
 The boundary texture and viewing constants remain shared across working spaces.
 Publication packs a complete inactive bank before changing the marked selector.
 A failed transaction restores the previous selector and metadata; any failure to
@@ -98,11 +93,10 @@ recovery first revokes the Grade output and proceeds to rewrite both banks only
 after the fail-closed receipt succeeds.
 
 Compositor Grade graphs retain the Scene's GPU Auto or Full precision selection.
-Stage 3 carries signed energy divided by 4096 and carries J_A explicitly.
-Disabled stages and inactive H-K repair preserve J_A; positive Scale multiplies
-it directly, alongside Scale squared on energy. Changed energy can still recover
-J_A through its signed square root scaled by 64. This avoids an unscaled squared-
-energy image and redundant half-precision round trips at output projection.
+Stage 3B carries `J_A` explicitly and reconstructs signed energy divided by 4096
+after Scale. H–K export repair then uses that state and the frozen post-Tone
+reference energy. The explicit `J_A` avoids losing small nonzero values when
+squared energy rounds to zero under GPU Auto precision.
 When all authored Color families are inactive and H-K is provably inactive
 (`J_A >= 0` or reflected `H < 0`), output projection can retain Tone's raw
 response basis. It still checks actual AP1 cube legality and endpoint policy.
@@ -453,13 +447,10 @@ data without changing template topology. Live kernels and bake Images remain
 runtime resources. Missing or incompatible assets produce a visible error and
 the existing alpha-preserving magenta output.
 
-The final measured 12-group `.blend` is **3,688,385 bytes**; its runtime manifest is
-**9,464 bytes**, and the Stack shader is **67,226 bytes**. These are raw asset
-sizes before ZIP compression. The **7,896,941-byte** detailed structure report
-is build-only and is excluded from the extension ZIP. Stored Grade Shader and
-Compositor kernels contain 1,795/3,042 nodes and 3,099/5,402 links; Stack kernels
-contain 214/238 nodes and 320/356 links. These inventories do not measure
-evaluation speed.
+The generated Grade Shader and Compositor kernels contain 1,706 and 2,824
+nodes, with 3,030 and 5,115 links, respectively. The Stack kernels contain 214
+and 238 nodes, with 320 and 356 links. The detailed structure report is a
+build-only asset.
 
 The installed product and installed tests consume those exact generated
 resources. The long graph emitters live under `tools/template_build/` and are

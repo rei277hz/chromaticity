@@ -1,4 +1,4 @@
-"""Current reference stage composition, with no input repair or export guards.
+"""Current reference stage composition for raw inputs and guarded exports.
 
 This module belongs exclusively to evaluation. Its equations and adapters come
 from the reference package, never from the node implementation under test.
@@ -8,6 +8,7 @@ import numpy as np
 from color_tools.perceptual_grade_reference import model, grading, appearance
 from color_tools.perceptual_grade_reference.responses import INVERSE, GAMMA, eccentricity
 from color_tools.perceptual_grade_reference.unified_chroma import UnifiedChroma, UnifiedChromaSettings
+from color_tools.perceptual_grade_reference.chart_warp import ChartWarp, Stage3BSettings
 
 
 def parameters(linear, tone):
@@ -93,22 +94,22 @@ def evaluate_full(rgb, linear, tone, color, space):
     Deliberately compose the reference's stage APIs rather than Model.forward,
     whose entry adapter includes the excluded LUT input projection.
 
-    The reference Color stage owns the H-K-before-Scale policy. This oracle
-    delegates that complete Stage 3 transition to its guarded implementation,
-    then applies only the independent RGB cube containment at export.
+    Export applies H-K repair and RGB cube containment after Stage 3B.
     """
     from color_tools.perceptual_grade_reference.cube_guard import guard as cube_guard
     lp, _ = parameters(linear, tone)
-    cp = grading.ColorSettings(**asdict(color))
     reference = model.Model(model.Settings(
-        linear=lp, color=cp, tone_chroma=reference_chroma(tone).settings,
+        linear=lp, tone_chroma=reference_chroma(tone).settings,
     ), space)
     before = evaluate(rgb, linear, tone, space)
     toned = before['tone']
-    graded = reference.color.apply_state(toned)
+    graded = apply_stage3b(toned, tone, color)
     reference_energy = toned.ja*abs(toned.ja)
     boundary = exact_boundary(reference)
-    bq, be, native = cube_guard(boundary, graded.q, graded.energy)
+    repaired_q, repaired_energy = grading.guard(
+        graded.q, graded.energy, reference_energy,
+    )
+    bq, be, native = cube_guard(boundary, repaired_q, repaired_energy)
     to_scene = reference.xyz_to_rgb @ reference.cones_to_xyz @ np.linalg.inv(boundary.matrix)
     # Preserve the neutral contribution, as the native adapter does.
     output = native[..., 1, None]+(native-native[..., 1, None]) @ to_scene.T
@@ -117,10 +118,36 @@ def evaluate_full(rgb, linear, tone, color, space):
     valid = np.isfinite(output).all(axis=-1) & (margin > 0)
     return dict(rgb=output, linear=before['linear'], encoded=before['encoded'], tone=toned,
                 color=graded, reference_energy=reference_energy,
-                hk_q=graded.q, hk_energy=graded.energy,
+                hk_q=repaired_q, hk_energy=repaired_energy,
                 boundary_q=bq, boundary_energy=be, native_rgb=native, to_scene=to_scene,
                 responses=responses, valid=valid, margin=margin,
                 well_conditioned=valid.copy(), guarded=True)
+
+
+def chart_warp(tone, color):
+    """Apply Blender's per-hue offsets to the independent chart model."""
+    from color_tools.kernel.color_resolution import resolve_settings
+    from color_tools.kernel.settings import Settings
+
+    resolved = resolve_settings(Settings(tone=tone, color=color)).color
+    settings = Stage3BSettings(
+        chroma_stops=resolved.web.log_chroma,
+        hue_rotation=tuple(1. if any(row) else 0. for row in resolved.web.hue_degrees),
+        scale_stops=resolved.web.log_scale,
+        adaptance=resolved.adaptance,
+        half_saturation=resolved.adaptance_half_saturation,
+    )
+    warp = ChartWarp(settings, reference_chroma(tone).tone)
+    warp.target_rings = warp.geometry.angles + np.deg2rad(resolved.web.hue_degrees)
+    return warp
+
+
+def apply_stage3b(toned, tone, color):
+    """Evaluate the raw chart map on an appearance state after Tone."""
+    from color_tools.perceptual_grade_reference.responses import State
+
+    energy = toned.ja * abs(toned.ja)
+    return chart_warp(tone, color).forward_state(State(toned.q, energy))
 
 
 def exact_boundary(reference):
