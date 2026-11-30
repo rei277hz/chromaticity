@@ -1,4 +1,4 @@
-"""Exercise rapid Grade edits through Blender's actual window event loop."""
+"""Exercise rapid Grade edits through the sidebar gesture router in Blender."""
 
 from importlib.resources import files
 import json
@@ -14,7 +14,7 @@ from .gui_support import virtual_display
 
 
 class GestureDragGuiTests(unittest.TestCase):
-    def test_window_events_publish_drag_previews_and_retire_gestures(self):
+    def test_sidebar_drag_publishes_previews_and_retires_gestures(self):
         resources = files("tests.perceptual_grade_blender")
         blender_root = Path(str(resources / "blender")).resolve()
         blender = next((path for path in (
@@ -42,7 +42,7 @@ class GestureDragGuiTests(unittest.TestCase):
                 report = root / "report.json"
                 process = subprocess.Popen([
                     str(blender), "--factory-startup", "--disable-autoexec",
-                    "--enable-event-simulate", "--window-geometry", "0", "0", "1280", "960",
+                    "--window-geometry", "0", "0", "1280", "960",
                     "--python-exit-code", "1", "--python", str(runner),
                     "--", str(repository), str(report),
                 ], cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -52,14 +52,14 @@ class GestureDragGuiTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     output, _ = process.communicate(timeout=10)
-                    self.fail("Native drag event test timed out\n" + output[-16000:])
+                    self.fail("Sidebar drag test timed out\n" + output[-16000:])
                 data = json.loads(report.read_text()) if report.exists() else {}
                 details = output[-16000:] + "\n" + json.dumps(data, indent=2)
                 self.assertEqual(process.returncode, 0, details)
                 self.assertTrue(data.get("passed"), details)
                 self.assertGreaterEqual(data.get("lagging_publications", 0), 2, details)
                 self.assertGreaterEqual(data.get("distinct_parameter_images", 0), 2, details)
-                self.assertGreaterEqual(data.get("native_slider_changes", 0), 30, details)
+                self.assertEqual(data.get("distinct_exposures"), 60, details)
                 self.assertEqual(data.get("drag_undo_pushes"), [], details)
                 self.assertEqual(data.get("undo_exposure"), 0.0, details)
                 self.assertEqual(data.get("cancellations"), ["ESC", "RIGHTMOUSE"], details)

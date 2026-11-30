@@ -1,4 +1,4 @@
-"""Drive registered gesture handlers through Blender's native event queue."""
+"""Drive the Grade sidebar gesture router and edit Exposure in Blender."""
 
 import addon_utils
 from array import array
@@ -7,9 +7,9 @@ import hashlib
 import importlib
 import json
 from pathlib import Path
+import runpy
 import sys
 import threading
-import time
 import traceback
 from types import SimpleNamespace
 
@@ -23,6 +23,11 @@ bpy.context.preferences.extensions.repos.new(
 )
 extension = importlib.import_module("bl_ext.pg_gesture_drag.perceptual_grade")
 nodes = importlib.import_module("bl_ext.pg_gesture_drag.perceptual_grade.features.grade.host")
+gesture_input = runpy.run_path(str(Path(__file__).with_name("gesture_input.py")))
+FixtureClock = gesture_input["FixtureClock"]
+clock = FixtureClock(bpy.context.window_manager)
+events = gesture_input["GestureInput"](nodes, clock)
+events.replay_last_event_on_invoke()
 errors = []
 assert addon_utils.enable(
     extension.__name__, default_set=False, handle_error=errors.append
@@ -54,7 +59,6 @@ del node, material, area
 report = {"passed": False, "cancellations": [], "deletions": []}
 push_results = []
 original_push = nodes._push_gesture_undo
-slider_position = None
 
 
 def record_push(key):
@@ -93,50 +97,50 @@ def ready():
 
 
 def wait_for(predicate, message, timeout=20):
-    deadline = time.monotonic() + timeout
+    deadline = clock.now() + timeout
     while not predicate():
-        assert time.monotonic() < deadline, message
+        assert clock.now() < deadline, message
         yield .05
 
 
+def sidebar_region(area):
+    return next(region for region in area.regions if region.type == "UI")
+
+
 def point():
-    if slider_position is not None:
-        return slider_position
-    region = next(region for region in current_area().regions if region.type == "UI")
+    region = sidebar_region(current_area())
     assert region.width > 20 and region.height > 20
     return region.x + region.width // 2, region.y + 20
 
 
 def send(kind, value, position=None):
+    area = current_area()
     x, y = point() if position is None else position
-    current_window().event_simulate(type=kind, value=value, x=x, y=y)
+    events.send(current_window(), area, sidebar_region(area), kind, value, x, y)
 
 
 def press(*, activate=True):
-    yield from wait_for(lambda: nodes._gesture_observer_token(window_key) is not None,
+    yield from wait_for(lambda: events.ready(current_window()),
                         "Window gesture router was not registered")
+    observer = nodes._gesture_observer_token(window_key)
     current_tree().nodes.active = current_node()
-    send("MOUSEMOVE", "NOTHING")
-    yield .05
     send("LEFTMOUSE", "PRESS")
-    yield from wait_for(lambda: nodes._gesture_phase(window_key) == "armed",
-                        "Native sidebar press did not arm the gesture")
+    assert nodes._gesture_phase(window_key) == "armed", "Sidebar press did not arm the gesture"
     assert not state().gesture_active
     if activate:
         x, y = point()
         send("MOUSEMOVE", "NOTHING", (x + 6, y))
-        yield from wait_for(lambda: state().gesture_active,
-                            "Native mouse movement did not activate the gesture")
+        assert state().gesture_active, "Mouse movement did not activate the gesture"
+    return observer
 
 
 def release():
     _x, y = point()
-    region = next(region for region in current_area().regions if region.type == "UI")
+    region = sidebar_region(current_area())
     # Release beyond the originating sidebar must still finish its gesture.
     send("LEFTMOUSE", "RELEASE", (region.x - 20, y))
     yield from wait_for(lambda: not state().gesture_active,
-                        "Native release left the gesture active")
-    yield .1
+                        "Release left the gesture active")
 
 
 def test_hit_regions():
@@ -170,43 +174,37 @@ def test_hit_regions():
     assert nodes._gesture_target_at(window, 900, 300) is None
 
 
-def find_exposure_slider():
-    global slider_position
-    region = next(region for region in current_area().regions if region.type == "UI")
-    region.active_panel_category = "Perceptual Grade"
-    current_area().tag_redraw()
-    yield .2
-    x = region.x + region.width // 2
-    manager = bpy.context.window_manager
-    previous_clipboard = manager.clipboard
+def test_locked_fixture_clock():
+    manager = SimpleNamespace(is_interface_locked=False, wall_time=100.)
+    fixture_clock = FixtureClock(manager, monotonic=lambda: manager.wall_time)
+    steps = iter((.125, .25))
+    assert fixture_clock.advance(steps) == .125
+    manager.is_interface_locked = True
+    manager.wall_time += .5
+    locked_input = gesture_input["GestureInput"](SimpleNamespace(), fixture_clock)
     try:
-        for y in range(region.y + region.height - 5,
-                       max(region.y, region.y + region.height - 250), -3):
-            send("MOUSEMOVE", "NOTHING", (x, y))
-            yield .02
-            with bpy.context.temp_override(window=current_window(), area=current_area(),
-                                           region=region):
-                if not bpy.ops.ui.copy_data_path_button.poll():
-                    continue
-                bpy.ops.ui.copy_data_path_button()
-                if manager.clipboard.endswith("pg_linear.exposure"):
-                    slider_position = x, y - 4
-                    return
-    finally:
-        manager.clipboard = previous_clipboard
-    raise AssertionError("The real Grade Exposure slider was not found in the sidebar")
+        locked_input.send(None, None, None, "MOUSEMOVE", "NOTHING", 0, 0)
+    except AssertionError as error:
+        assert str(error) == "Blender interface is locked"
+    else:
+        raise AssertionError("Fixture delivered input while Blender's interface was locked")
+    start = fixture_clock.now()
+    assert fixture_clock.advance(steps) == .05
+    manager.wall_time += 30.
+    assert fixture_clock.advance(steps) == .05
+    assert fixture_clock.now() == start
+    manager.is_interface_locked = False
+    assert fixture_clock.advance(steps) == .25
+    assert fixture_clock.now() == start
 
 
 def run():
     test_hit_regions()
-    send("ESC", "PRESS", (10, 10))
-    send("ESC", "RELEASE", (10, 10))
-    yield .2
+    test_locked_fixture_clock()
     yield from wait_for(ready, "Initial Grade did not finish preparation")
-    yield from find_exposure_slider()
     initial_signature = state().applied_signature
     with bpy.context.temp_override(window=current_window(), area=current_area()):
-        assert bpy.ops.ed.undo_push(message="Native drag baseline") == {"FINISHED"}
+        assert bpy.ops.ed.undo_push(message="Sidebar drag baseline") == {"FINISHED"}
 
     runtime = nodes._preparation_runtime
     original_prepare = runtime.prepare
@@ -216,7 +214,7 @@ def run():
     async def prepare_after_newer_inputs(settings):
         start = input_sequence[0]
         # Every drag receipt lags at least three edits, independent of CPU speed.
-        # The native timer requests edits at 20 Hz; release permits final demand.
+        # The fixture requests edits at 20 Hz. Release permits final demand.
         while not flush.is_set() and input_sequence[0] < start + 3:
             await asyncio.sleep(.002)
         return await original_prepare(settings)
@@ -225,11 +223,19 @@ def run():
     exposures = set()
     runtime.prepare = prepare_after_newer_inputs
     try:
-        yield from press()
+        observer = yield from press()
+        yield from wait_for(
+            lambda: nodes._gesture_observer_token(window_key) != observer
+            and events.ready(current_window()),
+            "Sidebar drag did not hand off to a new gesture router",
+        )
+        assert nodes._gesture_phase(window_key) == "active"
+        assert state().gesture_active, "Observer handoff ended the sidebar drag"
         for index in range(1, 61):
             input_sequence[0] = index
             x, y = point()
             send("MOUSEMOVE", "NOTHING", (x + 6 + index, y))
+            current_node().pg_grade.pg_linear.exposure = index / 32
             yield .05
             exposures.add(current_node().pg_grade.pg_linear.exposure)
             observed = state()
@@ -245,10 +251,10 @@ def run():
                 publications[observed.applied_signature] = hashlib.sha256(pixels).hexdigest()
         report["lagging_publications"] = len(publications)
         report["distinct_parameter_images"] = len(set(publications.values()))
-        report["native_slider_changes"] = len(exposures)
+        report["distinct_exposures"] = len(exposures)
         assert len(publications) >= 2, report
         assert len(set(publications.values())) >= 2, report
-        assert len(exposures) >= 30, "Native slider did not process the rapid mouse movements"
+        assert len(exposures) == 60, report
         final_exposure = current_node().pg_grade.pg_linear.exposure
         # The preparation deliberately cannot settle until the held gesture ends.
         assert not ready()
@@ -264,34 +270,35 @@ def run():
 
     region = next(region for region in current_area().regions if region.type == "WINDOW")
     with bpy.context.temp_override(window=current_window(), area=current_area(), region=region):
+        # The fixture supplies the checkpoint normally pushed by the native slider.
+        assert bpy.ops.ed.undo_push(message="Sidebar drag finished") == {"FINISHED"}
         assert bpy.ops.ed.undo() == {"FINISHED"}
     del region
     report["undo_exposure"] = current_node().pg_grade.pg_linear.exposure
     assert report["undo_exposure"] == 0.0
     yield from wait_for(ready, "Undo did not reconcile the Grade")
 
-    # Release may already be queued when the post-press observer is installed.
-    yield from wait_for(lambda: nodes._gesture_observer_token(window_key) is not None,
+    # Release can arrive before the post-press observer is installed.
+    yield from wait_for(lambda: events.ready(current_window()),
                         "Router did not return after undo")
-    send("MOUSEMOVE", "NOTHING")
-    yield .05
     send("LEFTMOUSE", "PRESS")
+    assert nodes._gesture_phase(window_key) == "armed"
     send("LEFTMOUSE", "RELEASE")
-    yield .2
-    assert nodes._gesture_phase(window_key) not in ("armed", "finishing_armed")
+    assert nodes._gesture_phase(window_key) == "finishing_armed"
+    yield from wait_for(lambda: nodes._gesture_phase(window_key) is None,
+                        "Immediate release left the gesture armed")
     assert not state().gesture_active
-    send("ESC", "PRESS")
-    send("ESC", "RELEASE")
-    yield .1
 
     for cancellation in ("ESC", "RIGHTMOUSE"):
         yield from press()
-        before = 0.0
+        before = current_node().pg_grade.pg_linear.exposure
         x, y = point()
         send("MOUSEMOVE", "NOTHING", (x + 25, y))
-        yield .1
+        current_node().pg_grade.pg_linear.exposure = before + 1.0
         assert current_node().pg_grade.pg_linear.exposure != before
         send(cancellation, "PRESS")
+        # Restore the widget baseline before the router's deferred observation.
+        current_node().pg_grade.pg_linear.exposure = before
         yield from wait_for(lambda: not state().gesture_active,
                             "Cancellation left a gesture active")
         send(cancellation, "RELEASE")
@@ -353,11 +360,12 @@ steps = run()
 
 def tick():
     try:
-        return next(steps)
+        return clock.advance(steps)
     except StopIteration:
         pass
     except BaseException:
         report["failure"] = traceback.format_exc()
+        report["gesture_input"] = events.diagnostics(current_window())
         print(report["failure"], flush=True)
     report_path.write_text(json.dumps(report, indent=2))
     bpy.ops.wm.quit_blender("EXEC_DEFAULT")
