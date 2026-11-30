@@ -614,7 +614,7 @@ class Graph(ColorGraph):
         """Read an RGBA field using floating pixel coordinates (centers at integers)."""
         height, width, _ = table.pixels.shape
         segments = getattr(table, 'segments', 1)
-        if segments > 1:
+        if segments > 1 and interpolation == 'Linear':
             cells = table.segment_cells
             segment = self.minimum(segments-1, self.op('FLOOR', self.div(coordinate, cells)))
             coordinate = self.sub(coordinate, self.mul(segment, cells))
@@ -817,7 +817,7 @@ def _interface(tree, name, direction, kind):
     return socket
 
 
-def _prune_unused(tree, output):
+def _prune_unused(tree, output, *, extra_roots=(), retained_nodes=(), paired_groups=()):
     """Remove unused emitted intermediates from a newly owned wrapper only.
 
     Reusable stage builders retain every requested socket. The finalized RGB
@@ -826,13 +826,23 @@ def _prune_unused(tree, output):
     inputs = {}
     for link in tree.links:
         inputs.setdefault(link.to_node.as_pointer(), []).append(link.from_node)
-    needed, pending = set(), [output]
+    # Private output taps and any live receipt pair keep their full upstream
+    # expressions. Isolated reader nodes can be retained without keeping
+    # unused UV and interpolation work attached to their inputs.
+    paired_by_pointer = {
+        node.as_pointer(): group
+        for group in paired_groups
+        for node in group
+    }
+    needed, pending = set(), [output, *extra_roots]
     while pending:
         node = pending.pop()
         pointer = node.as_pointer()
         if pointer not in needed:
             needed.add(pointer)
             pending.extend(inputs.get(pointer, ()))
+            pending.extend(paired_by_pointer.get(pointer, ()))
+    needed.update(node.as_pointer() for node in retained_nodes)
     for node in tuple(tree.nodes):
         if node.as_pointer() not in needed:
             tree.nodes.remove(node)

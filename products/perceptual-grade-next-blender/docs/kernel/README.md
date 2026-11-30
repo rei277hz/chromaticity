@@ -1,14 +1,14 @@
 # Perceptual Grade native nodes
 
-## Original Unified Chroma and Warp
+## Unified Chroma and chart-space Warp
 
-Field layout schema 7 and parameter schema 6 pack Stage 2's Unified Chroma
+Field layout schema 10 and parameter schema 7 pack Stage 2's Unified Chroma
 parameters into the 512 × 1 RGBA32F scalar/Tone image. Stage 3 uses
 three field images for Web parameters, Web toes, and Compact Adaptance. A
 complete bank is 3,179,152 bytes. The two banks use 6,358,304 bytes, excluding
-the shared output-boundary image. The Warp geometry and pre-Scale H–K repair
-use the post-Tone appearance state. The 65,536-cell Compact Adaptance field
-preserves the extreme-grade RGB tolerance with the new Stage 2 math.
+the shared output-boundary image. The Web field includes fixed Scale records
+in its padding. The 65,536-cell Adaptance field stores opponent targets in
+chart coordinates.
 
 The layouts and bank contracts are defined in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py) and
@@ -24,10 +24,11 @@ excluding the shared output-boundary image. Runtime never chooses a smaller
 Adaptance layout from the authored settings. The other fixed role dimensions
 remain scalar/Tone 512 × 1, Color 8193 × 2, Web 4097 × 32 and toes 1537 × 1.
 
-The Stage 3 implementation preserves exact-zero Adaptance support, stable
-reflected-H response differences, and reference H–K repair **before** the final
-Web Scale. It carries J_A explicitly through disabled stages and inactive
-repair; positive Scale multiplies J_A directly and energy by its square.
+The historical Stage 3 implementation preserved exact-zero Adaptance support,
+stable reflected-H response differences, and reference H–K repair before the
+final Web Scale. Current Stage 3B uses chart-space Web → Adaptance → integrated
+Scale, carries J_A explicitly, and applies H–K repair at export after the chart
+map. Positive Scale multiplies J_A and chroma by one common ray gain.
 The production Compositor can retain Tone's response basis only when Color is
 inactive and H–K is provably inactive, retaining actual cube legality and
 endpoint policy. Uniform output conversion composes before spatial decode.
@@ -363,25 +364,20 @@ chromatic inputs. The subsequent tonal gain uses post-Tone `|J_A|/100` with a
 crossover from `0.1` to `1.4` and retains its near-gray fade knee of
 `(35/75) * |J_A| / 9`.
 
-Stage 3 applies the six-handle tonal Web, selective Adaptance, and Web final
-scale. Its tonal selectors use the post-Tone state. Signed energy is carried
-independently, preserving negative and cancellation-sensitive states. The
-[field specification](COLOR_TABLES.md) records parameter packing and the
-Grade Stack inverse order.
+Stage 3B applies the six-handle tonal Web, selective Adaptance, and integrated
+Scale in the signed `(J_A, a, b)` chart. Web and Adaptance use `|J_A|` as their
+tonal selector and preserve it. Scale holds the chart direction fixed as it
+integrates positive slopes along the radius from the origin. The real-valued
+map has a unique inverse on the chart. [Field specification](COLOR_TABLES.md)
 
-Adaptance uses the fixed 65,536-cell Compact field for all adjustments, including
-strong centers. The same four stored functions supply both graph builders:
-three internal response log gains and log normalization. Its bounded
-coordinate map covers the full tonal range and retains the analytic exterior
-tail. Authored center positions and reference calibration equations are
-unchanged. The one semantic row spans eight 8193-pixel physical rows, and
-scalar metadata preserves exact-zero support at inactive anchors and spans.
-No Interior texture or gain-dependent texture route remains.
+Adaptance uses the fixed 65,536-cell field to read its tonal `(a, b)` target.
+The one semantic row spans eight 8193-pixel physical rows. Its bounded
+coordinate map covers the full tonal range, including the constant highlight
+tail. The graph integrates motion parallel to that target, with less movement
+at higher chroma.
 
-H–K repair runs once after Adaptance and before the final Web Scale, using
-frozen post-Tone reference energy. Scale then multiplies the repaired opponent
-coordinates and its square multiplies the repaired energy; no second H–K
-repair follows Scale. The separate output boundary guard preserves
+H–K export repair runs once after Scale and uses frozen post-Tone reference
+energy. A subsequent output boundary guard preserves
 legal decoded values and otherwise projects at fixed achromatic energy and hue
 using packed geometry seeds, native decoder corrections and a decoded legality
 check. The [boundary specification](BOUNDARY.md) records the seed, safeguarded

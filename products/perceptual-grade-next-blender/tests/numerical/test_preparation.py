@@ -286,7 +286,7 @@ class FixedRuntimePreparationTests(unittest.TestCase):
     def test_same_size_prior_schema_fields_are_regenerated(self):
         from color_tools.kernel.layouts import LAYOUT_SCHEMA
         baseline = prepare(full_fields=True)
-        self.assertEqual(LAYOUT_SCHEMA, 7)
+        self.assertEqual(LAYOUT_SCHEMA, 10)
         for attribute in ('adaptance_table', 'web_table', 'web_toe_table'):
             with self.subTest(attribute=attribute):
                 expected = getattr(baseline.color, attribute)
@@ -309,16 +309,16 @@ class FixedRuntimePreparationTests(unittest.TestCase):
                 prior = replace(baseline, color=old_color)
                 refreshed = prepare_update(Settings(), prior)
                 self.assertIsNot(refreshed.color, old_color)
-                self.assertEqual(refreshed.color.layout_schema, 7)
+                self.assertEqual(refreshed.color.layout_schema, 10)
                 self.assertFalse(hasattr(refreshed.color, 'adaptance_interior_table'))
 
     def test_strong_controls_keep_one_fixed_adaptance_field(self):
         neutral = prepare(full_fields=True)
         for tail in ((0., 0.), (4., -1.)):
-            settings = ColorSettings(adaptance=((-260.8694152832031, 0.),
+            settings = ColorSettings(adaptance=((-100., 0.),
                 (0., 0.), (0., 0.), tail))
             current = prepare_update(Settings(color=settings), neutral)
-            self.assertGreater(float(np.max(abs(current.color.log_gains))), 1.)
+            np.testing.assert_array_equal(current.color.log_gains, 0.)
             self.assertFalse(hasattr(current.color, 'adaptance_interior_table'))
             self.assertEqual(len(current.color.tables), 3)
             self.assertEqual(current.color.adaptance_table.cells, 65536)

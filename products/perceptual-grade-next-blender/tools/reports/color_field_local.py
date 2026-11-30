@@ -1,8 +1,7 @@
 """CPU local-stage diagnostics for smaller compact Adaptance fields.
 
 Each native layout receives the same independently rounded float32 stage input
-and frozen selectors. This is an accuracy report, not a performance benchmark;
-it does not alter runtime layouts or the scalar/local acceptance policies.
+for comparison with the chart Adaptance reference.
 """
 import argparse
 from dataclasses import asdict
@@ -19,7 +18,6 @@ import numpy as np
 
 from color_tools.kernel import prepare
 from color_tools.kernel.layouts import FIELD_CELLS, supported_cells
-from color_tools.perceptual_grade_reference import grading
 from color_tools.perceptual_grade_reference.responses import State
 from . import cases, full_cases, oracle
 from .evaluate import evidence_hashes
@@ -53,11 +51,10 @@ def _identity():
         for module in modules})
 
 
-def _witness(index, inputs, frozen, source, expected, actual, errors):
+def _witness(index, inputs, source, expected, actual, errors):
     if index is None:
         return None
     return dict(index=int(index), input=inputs[index].tolist(),
-                frozen=frozen[index].tolist(),
                 reference_input=source.q[index].tolist(),
                 input_energy=float(source.energy[index]),
                 reference_q=expected.q[index].tolist(),
@@ -68,7 +65,7 @@ def _witness(index, inputs, frozen, source, expected, actual, errors):
                 errors={name: float(value[index]) for name, value in errors.items()})
 
 
-def _assessment(actual, source, expected, inputs, frozen, case):
+def _assessment(actual, source, expected, inputs, case):
     """Retain the existing identical-handoff gate and its comparison masks."""
     limit = np.finfo(np.float32).max
     ci = np.hypot(source.q[:, 1], source.q[:, 2])
@@ -121,7 +118,7 @@ def _assessment(actual, source, expected, inputs, frozen, case):
     for name, values in errors.items():
         indices = np.flatnonzero(finite & np.isfinite(values))
         index = int(indices[np.argmax(values[indices])]) if len(indices) else None
-        worst[name] = _witness(index, inputs, frozen, source, expected, actual, errors)
+        worst[name] = _witness(index, inputs, source, expected, actual, errors)
     return dict(state=state, all_state=all_state, finite_samples=int(finite.sum()),
                 state_error_limit=LOCAL_LIMIT, precision_passed=precision_passed,
                 safety_passed=safety_passed, local_passed=bool(precision_passed and safety_passed),
@@ -165,12 +162,12 @@ def _native_image(fixture, table):
                 colorspace=image.colorspace_settings.name, alpha_mode=image.alpha_mode)
 
 
-def _render(prepared, role, stage, inputs, frozen, source, expected, context, case, threads):
-    from .color_local import stage_builder, connect_frozen
+def _render(prepared, role, stage, inputs, source, expected, context, case, threads):
+    from .color_local import stage_builder
     from .native import NativeFixture
     fixture = NativeFixture(prepared, inputs, context, engine='CYCLES', device='CPU',
         precision='FULL', threads=threads,
-        builder=partial(stage_builder, isolated=True, stage=stage, local=True))
+        builder=partial(stage_builder, isolated=True, stage=stage))
     try:
         execution = dict(backend='cpu', engine=fixture.scene.render.engine,
             compositor_device=fixture.scene.render.compositor_device,
@@ -182,9 +179,8 @@ def _render(prepared, role, stage, inputs, frozen, source, expected, context, ca
             return None, dict(status='not_sampled', execution=execution,
                 reason='The active local stage omits this field in its selected precision path.',
                 native_image_names=[image.name for image in fixture.built.images])
-        connect_frozen(fixture, frozen)
         actual = fixture.render()
-        assessment = _assessment(actual, source, expected, inputs, frozen, case)
+        assessment = _assessment(actual, source, expected, inputs, case)
         return actual, dict(status='measured', execution=execution, image=image,
                             stats=actual['stats'], **assessment)
     finally:
@@ -247,7 +243,7 @@ def run(output_dir, *, fields=tuple(DEFAULT_CELLS), cells=None, selected_cases=D
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     identities = _identity()
-    report = dict(schema=1, **identities,
+    report = dict(schema=2, **identities,
         scope='Finite retained CPU local-stage corpus at identical float32 handoffs; no runtime changes',
         request=dict(fields=list(fields), cells={role: list(sizes) for role, sizes in selection.items()},
             cases=list(selected_cases), spaces=list(spaces), contexts=list(CONTEXTS),
@@ -261,7 +257,7 @@ def run(output_dir, *, fields=tuple(DEFAULT_CELLS), cells=None, selected_cases=D
         limitations=['This finite local-stage corpus does not establish continuous-control or full-grade acceptance.',
             'Scalar audits preserve their original early-stop failures and limits; partial witnesses are not global maxima.',
             'An omitted compact field is explicitly not sampled and supplies no evidence for its layout.',
-            'Every candidate uses the same independently rounded reference-stage input and frozen selectors as its baseline.',
+            'Every candidate uses the same independently rounded reference-stage input as its baseline.',
             'Raw full-state errors and native saturation masks are retained alongside the unchanged finite-state comparison mask.',
             'The local-stage graph node count is diagnostic and cannot establish the complete Grade node budget.',
             'This accuracy run makes no timing claim.'], baselines=[], rows=[], complete=False)
@@ -275,14 +271,12 @@ def run(output_dir, *, fields=tuple(DEFAULT_CELLS), cells=None, selected_cases=D
         _, linear, tone, color = corpus[case]
         for space in spaces:
             prepared = prepare(linear, tone, space, color=color, full_fields=full_fields)
-            reference = grading.Color(grading.ColorSettings(**asdict(color)),
-                                      oracle.reference_chroma(tone).tone,
-                                      hk_guard=False)
+            reference = oracle.chart_warp(tone, color)
             values = full_cases.rgba(space, SAMPLES)
             tone_state = oracle.evaluate(values[:, :3], linear, tone, space)['tone']
             initial = State(tone_state.q, tone_state.ja*abs(tone_state.ja))
-            frames = {stage: (source, expected, frozen.copy())
-                      for stage, source, expected, frozen, _ in local_color_frames(reference, initial)}
+            frames = {stage: (source, expected)
+                      for stage, source, expected in local_color_frames(reference, initial)}
             for role in fields:
                 stage = STAGES[role]
                 base_key = dict(case=case, space=space, role=role, stage=stage,
@@ -307,10 +301,9 @@ def run(output_dir, *, fields=tuple(DEFAULT_CELLS), cells=None, selected_cases=D
                                 status='not_sampled', reason=reason))
                     checkpoint()
                     continue
-                source, expected, frozen = frames[stage]
+                source, expected = frames[stage]
                 inputs, source = rounded_state(source)
                 base_key.update(input_state_sha256=_hash(inputs.tobytes()),
-                    frozen_sha256=_hash(frozen.tobytes()),
                     reference_q_sha256=_hash(np.asarray(expected.q).tobytes()),
                     reference_energy_sha256=_hash(np.asarray(expected.energy).tobytes()))
                 baseline_prepared, baseline_texture = _candidate(prepared, role, FIELD_CELLS[role])
@@ -319,14 +312,14 @@ def run(output_dir, *, fields=tuple(DEFAULT_CELLS), cells=None, selected_cases=D
                     raise AssertionError('Audited baseline differs from the current runtime field')
                 candidates = [(size, *_candidate(prepared, role, size)) for size in selection[role]]
                 for context in CONTEXTS:
-                    baseline, result = _render(baseline_prepared, role, stage, inputs, frozen,
+                    baseline, result = _render(baseline_prepared, role, stage, inputs,
                         source, expected, context, case, THREADS)
                     baseline_row = dict(**base_key, context=context, baseline=True,
                         cells=FIELD_CELLS[role], texture=baseline_texture, **result)
                     report['baselines'].append(baseline_row)
                     checkpoint()
                     for size, candidate, texture in candidates:
-                        actual, result = _render(candidate, role, stage, inputs, frozen,
+                        actual, result = _render(candidate, role, stage, inputs,
                             source, expected, context, case, THREADS)
                         row = dict(**base_key, context=context, cells=size, texture=texture, **result)
                         if actual is not None and baseline is not None:

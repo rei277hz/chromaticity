@@ -290,13 +290,13 @@ pump_frame_reconciliation(scene_identity)
 assert nodes._hue_claims(shared_claim_grade.pg_color) == shared_claims
 bpy.data.node_groups.remove(shared_claim_grade)
 
-# Invalid native animation samples resolve only in immutable evaluation
-# snapshots. RNA, saved keyframes, and editing provenance stay untouched.
+# Hue rings resolve into an ordered snapshot. Adaptance samples retain their
+# chart-space targets within the authored range, with keyframes untouched.
 with nodes._suspend(shader_node), nodes._suspend(compositor_node):
     shader_node.web_hue_3_0 = 360.0
     shader_node.web_hue_3_1 = -360.0
-    compositor_node.adaptance_a_3 = 1000000.0
-    compositor_node.adaptance_b_3 = -1000000.0
+    compositor_node.adaptance_a_3 = 100.0
+    compositor_node.adaptance_b_3 = -100.0
 temporary_curves = []
 for target, names in ((shader_node, ("web_hue_3_0", "web_hue_3_1")),
                       (compositor_node, ("adaptance_a_3", "adaptance_b_3"))):
@@ -312,7 +312,7 @@ raw_compositor = nodes._raw_grade_settings(compositor_node, "Linear Rec.709")
 key_values = tuple(tuple(tuple(point.co) for point in curve.keyframe_points)
                    for _bag, curve in temporary_curves)
 assert nodes._settings_for_node(shader_node, "Linear Rec.709") != raw_shader
-assert nodes._settings_for_node(compositor_node, "Linear Rec.709") != raw_compositor
+assert nodes._settings_for_node(compositor_node, "Linear Rec.709") == raw_compositor
 assert nodes._raw_grade_settings(shader_node, "Linear Rec.709") == raw_shader
 assert nodes._raw_grade_settings(compositor_node, "Linear Rec.709") == raw_compositor
 assert key_values == tuple(tuple(tuple(point.co) for point in curve.keyframe_points)

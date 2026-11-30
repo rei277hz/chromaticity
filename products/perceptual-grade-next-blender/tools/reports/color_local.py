@@ -1,14 +1,15 @@
 """Shared native local-Color fixtures and independent float32 handoffs."""
-from dataclasses import replace
 from types import SimpleNamespace
 import numpy as np
-import bpy
 from color_tools.template_build.graph import Graph, BuiltGrade, count_nodes
-from color_tools.perceptual_grade_reference.responses import State, signed_hk
-from .native import _image
+from color_tools.template_build.color_graph import ChartSockets
+from color_tools.perceptual_grade_reference.chart_warp import ChartWarp
+from color_tools.perceptual_grade_reference.responses import State
 
 
-def stage_builder(prepared, tree_type, *, isolated=False, stage='color', local=False):
+def stage_builder(prepared, tree_type, *, isolated=False, stage='color'):
+    import bpy
+
     tree = bpy.data.node_groups.new('Raw Color acceptance', tree_type)
     for name, direction, kind in (
             ('Color', 'INPUT', 'NodeSocketColor'), ('Alpha', 'INPUT', 'NodeSocketFloat'),
@@ -16,9 +17,6 @@ def stage_builder(prepared, tree_type, *, isolated=False, stage='color', local=F
             ('Decode Valid', 'OUTPUT', 'NodeSocketFloat'), ('Pole Margin', 'OUTPUT', 'NodeSocketFloat'),
             ('Saturated', 'OUTPUT', 'NodeSocketFloat')):
         tree.interface.new_socket(name=name, in_out=direction, socket_type=kind)
-    if local:
-        tree.interface.new_socket(name='Frozen', in_out='INPUT', socket_type='NodeSocketColor')
-        tree.interface.new_socket(name='Scale', in_out='INPUT', socket_type='NodeSocketFloat')
     graph = Graph(tree, prepared)
     source, output = graph.node('NodeGroupInput'), graph.node('NodeGroupOutput')
     if isolated:
@@ -30,78 +28,35 @@ def stage_builder(prepared, tree_type, *, isolated=False, stage='color', local=F
             separate.mode = 'RGB'
             graph.connect(source.outputs['Color'], separate.inputs['Image'])
             energy = separate.outputs['Alpha']
-        # These fixtures are post-Tone states, whose proven finite bounds use
-        # the same direct magnitude algebra as the real appearance handoff.
-        chroma = (graph._color_norm(a, b) if local else
-                  graph.sqrt(graph.madd(a, a, graph.mul(b, b))))
-        magnitude = (graph._color_magnitude(energy, chroma) if local else
-                     graph.sqrt(graph.madd(66., chroma, graph.abs(energy))))
-        # The isolated image carries rounded signed energy independently of H;
-        # reconstructing J_A from H/chroma would lose small nonzero values.
+        chroma = graph._color_norm(a, b)
+        magnitude = graph._color_magnitude(energy, chroma)
         ja = graph.mul(graph.sign(energy), graph.sqrt(graph.abs(energy)))
         appearance = SimpleNamespace(graph=graph, H=h, a=a, b=b, energy=energy,
                                      chroma=chroma, magnitude=magnitude, J_A=ja)
     else:
         appearance = graph.tone(graph.encode_cones(
             graph.matrix(source.outputs['Color'], prepared.linear_to_cones)))
-    scale = 1.
-    if local:
-        h0, c0, e0 = graph.split(source.outputs['Frozen'])
-        state = replace(graph._color_input(appearance), tonal_h=h0,
-                        source_chroma=c0, source_energy=e0, reference_energy=e0)
-        if stage == 'web':
-            state, scale, scale_flag = graph._color_web(state)
-            state = replace(state, saturated=graph._color_flag(state.saturated, scale_flag))
-        elif stage == 'adaptance':
-            state = graph._color_adaptance(state)
-        elif stage == 'scale':
-            if tree_type == 'CompositorNodeTree':
-                separate = graph.node('CompositorNodeSeparateColor')
-                separate.mode = 'RGB'
-                graph.connect(source.outputs['Frozen'], separate.inputs['Image'])
-                scale = separate.outputs['Alpha']
-            else:
-                scale = source.outputs['Scale']
-            state = graph._color_scale(state, scale)
-        else:
-            raise ValueError(stage)
-    elif stage == 'color':
+    if stage == 'color':
         state = graph.color(appearance)
     else:
-        state, _, _ = graph._color_web(graph._color_input(appearance))
-        if stage == 'adaptance':
-            state = graph._color_adaptance(state)
+        original = graph._color_input(appearance)
+        chart = ChartSockets(graph, original.J_A, original.a, original.b,
+                             original.saturated, original.chroma)
+        if stage == 'web':
+            chart = graph._chart_web(chart)
+        elif stage == 'adaptance':
+            chart = graph._chart_adaptance(chart)
+        elif stage == 'scale':
+            chart = graph._chart_scale(chart)
+        else:
+            raise ValueError(stage)
+        state = graph._chart_state(original, chart.ja, chart.a, chart.b, chart.saturated)
     for value, name in ((state.q, 'Color'), (state.chroma, 'Alpha'),
-                        (state.energy, 'Decode Valid'), (scale if local else state.reference_energy, 'Pole Margin'),
+                        (state.energy, 'Decode Valid'), (state.reference_energy, 'Pole Margin'),
                         (state.saturated, 'Saturated')):
         graph.connect(value, output.inputs[name])
     return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups), prepared,
                       count_nodes(tree, graph.images))
-
-
-def connect_frozen(fixture, frozen):
-    """Fixture-only second float image carrying frozen selectors and scale."""
-    padded = np.zeros((fixture.width*fixture.height, 4), np.float32)
-    padded[:fixture.count] = frozen
-    image = _image(bpy, 'Frozen Color selectors', padded, fixture.width, fixture.height)
-    if fixture.context == 'compositor':
-        tree = fixture.comp
-        sample = tree.nodes.new('CompositorNodeImage')
-        sample.image = image
-        color = sample.outputs['Image']
-    else:
-        tree = next(material.node_tree for material in bpy.data.materials
-                    if material.use_nodes and any(getattr(node, 'node_tree', None) == fixture.built.tree
-                    for node in material.node_tree.nodes))
-        sample = tree.nodes.new('ShaderNodeTexImage')
-        sample.image, sample.interpolation = image, 'Closest'
-        coordinate = next(node for node in tree.nodes if node.bl_idname == 'ShaderNodeTexCoord')
-        tree.links.new(coordinate.outputs['UV'], sample.inputs['Vector'])
-        color = sample.outputs['Color']
-    group = next(node for node in tree.nodes if getattr(node, 'node_tree', None) == fixture.built.tree)
-    tree.links.new(color, group.inputs['Frozen'])
-    if fixture.context == 'shader':
-        tree.links.new(sample.outputs['Alpha'], group.inputs['Scale'])
 
 
 def rounded_state(state):
@@ -111,33 +66,20 @@ def rounded_state(state):
     return inputs, State(inputs[:, :3].astype(float), inputs[:, 3].astype(float))
 
 
-def local_color_frames(reference, initial):
-    """Independent equations with explicit float32 handoffs at every stage."""
+def local_color_state(reference: ChartWarp, stage, state):
+    """Evaluate one chart stage on a signed-energy state."""
+    if stage not in ('web', 'adaptance', 'scale'):
+        raise ValueError(stage)
+    chart = np.column_stack((state.ja, state.q[..., 1:]))
+    mapped = getattr(reference, '_' + stage)(chart, inverse=False)
+    return reference._state(mapped)
+
+
+def local_color_frames(reference: ChartWarp, initial: State):
+    """Stage 3B reference states with float32 rounding between graph handoffs."""
     _, state = rounded_state(initial)
-    c = np.hypot(state.q[:, 1], state.q[:, 2])
-    frozen = np.column_stack((np.hypot(state.ja, np.sqrt(66*c)), c, state.energy,
-                              np.ones_like(c))).astype(np.float32)
-    h, c, e = frozen[:, :3].astype(float).T
-    captured = []
-    def capture(q, energy):
-        captured.append(State(q, energy))
-        return q, energy
-    final_q, _ = reference.web.apply(state.q, state.energy, h, transform=capture)
-    expected = captured[0] if captured else state
-    before = np.hypot(expected.q[:, 1], expected.q[:, 2])
-    scale = np.divide(np.hypot(final_q[:, 1], final_q[:, 2]), before,
-                      out=np.ones_like(before), where=before != 0)
-    frozen[:, 3] = scale.astype(np.float32)
-    yield 'web', state, expected, frozen, scale
-    _, state = rounded_state(expected)
-    q, energy = reference.adaptation.apply(state.q, state.energy, h, c, e)
-    expected = State(q, energy)
-    yield 'adaptance', state, expected, frozen, None
-    _, state = rounded_state(expected)
-    scale = frozen[:, 3].astype(float)
-    ab = state.q[:, 1:]*scale[:, None]
-    energy = state.energy*scale*scale
-    height = signed_hk(np.sign(energy)*np.sqrt(abs(energy)), np.hypot(ab[:, 0], ab[:, 1]))
-    height = np.where(scale == 1, state.q[:, 0], height)
-    yield 'scale', state, State(np.column_stack((height, ab)), energy), frozen, None
+    for stage in ('web', 'adaptance', 'scale'):
+        expected = local_color_state(reference, stage, state)
+        yield stage, state, expected
+        _, state = rounded_state(expected)
 

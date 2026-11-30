@@ -126,17 +126,17 @@ def _menu(nodes, tree, node):
 def _adaptance_limits(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
     controls = nodes._color_controls(owner)
-    for row, span in enumerate((4.0, 10.0, 20.0, 25.0)):
+    for row in range(4):
         for axis in ("a", "b"):
             prop = controls.bl_rna.properties[f"adaptance_{axis}_{row}"]
-            assert (prop.soft_min, prop.soft_max, prop.step) == (-span, span, 1.0)
-            assert (prop.hard_min, prop.hard_max) == (-1000000.0, 1000000.0)
-    controls.adaptance_a_1 = 1000000.0
-    controls.adaptance_b_1 = -1000000.0
+            assert (prop.hard_min, prop.hard_max) == (-100.0, 100.0)
+            assert prop.precision == 1
+            assert prop.step == 10.0
+    controls.adaptance_a_1 = 100.0
+    controls.adaptance_b_1 = -100.0
     raw = nodes._raw_grade_settings(owner, "Linear Rec.709")
     assert raw == nodes.resolve_settings(raw), raw.color.adaptance[1]
-    assert abs(controls.adaptance_a_1) < 1000000.0
-    assert abs(controls.adaptance_b_1) < 1000000.0
+    assert (controls.adaptance_a_1, controls.adaptance_b_1) == (100.0, -100.0)
     assert not nodes._drain_preparations()
     assert_grade_current(node)
     controls.adaptance_a_1 = 0.0

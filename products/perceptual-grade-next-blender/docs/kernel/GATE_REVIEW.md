@@ -10,10 +10,11 @@ excluding the shared output-boundary image. Runtime never chooses a smaller
 Adaptance layout from the authored settings. The other fixed role dimensions
 remain scalar/Tone 512 × 1, Color 8193 × 2, Web 4097 × 32 and toes 1537 × 1.
 
-The Stage 3 implementation preserves exact-zero Adaptance support, stable
-reflected-H response differences, and reference H–K repair **before** the final
-Web Scale. It carries J_A explicitly through disabled stages and inactive
-repair; positive Scale multiplies J_A directly and energy by its square.
+The historical Stage 3 implementation preserved exact-zero Adaptance support,
+stable reflected-H response differences, and reference H–K repair before the
+final Web Scale. Current Stage 3B uses chart-space Web → Adaptance → integrated
+Scale, carries J_A explicitly, and applies H–K repair at export after the chart
+map. Positive Scale multiplies J_A and chroma by one common ray gain.
 The production Compositor can retain Tone's response basis only when Color is
 inactive and H–K is provably inactive, retaining actual cube legality and
 endpoint policy. Uniform output conversion composes before spatial decode.
@@ -65,7 +66,7 @@ See the [product README](../../README.md) and
 [Technical Report](../../../perceptual-grade-book/docs/book/src/development/next-policies.md)
 for current publication and output behavior.
 
-## Current Stage 2/3 contract
+## Stage 2/3 contract at schema-6 acceptance
 
 Next uses field layout schema 7 and parameter schema 6. Stage 2 applies the
 full H–K Tone curve and then Unified Chroma. Saturation Crossover uses the
@@ -86,8 +87,8 @@ The authoritative layouts are in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py); the four-role bank
 contract is in
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
-The records above retain their original source identities and certify schema 6.
-They do not certify the schema-7 integration.
+The records below retain their original source identities and certify schema 6.
+They do not certify the current schema-10 Stage 3B implementation.
 
 All studies below retain their original source identities, numeric results,
 failure witnesses and receipt paths. References to “current” within those
@@ -554,10 +555,10 @@ an intermediate failure.
 ## Historical pipeline and gate inventory — 2026-10-30
 
 The recorded comparison followed Linear → appearance encoding → Tone → Color
-terms → tonal Web → selective Adaptance → Web final scale → H–K repair → AP1
-output-boundary projection and scene decode. Current Stage 3 instead performs
-the reference H–K repair before Web final Scale, as described above. The
-following gate inventory belongs to the recorded study. Parameter textures approximate
+terms → tonal Web → selective Adaptance → Web final Scale → H–K repair → AP1
+output-boundary projection and scene decode. Current Stage 3B applies the chart
+map before H–K export repair. The following gate inventory belongs to the
+recorded study. Parameter textures approximate
 functions used inside the Color/Tone stages; their error gates are upstream of
 the native stage comparisons.
 

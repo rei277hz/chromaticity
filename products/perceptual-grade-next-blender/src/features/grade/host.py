@@ -160,7 +160,7 @@ _playback_sessions = {}
 _playback_serial = count(1)
 _frame_color_keys = {}
 _frame_color_invalidations = set()
-_KERNEL_SCHEMA = 9
+_KERNEL_SCHEMA = 10
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -4939,11 +4939,10 @@ def _color_setting_properties(*, animatable):
             name = f"adaptance_{axis}_{tone}"
             getter, setter = _color_authoring_setter(name, tone, ("a", "b").index(axis),
                                                     hue=False)
-            span = (4.0, 10.0, 20.0, 25.0)[tone]
             fields[name] = _float_setting(
-                "property.adaptance_" + axis, 0.0, -1e6, 1e6, 2,
-                _color_changed, animatable=animatable, step=1,
-                soft_min=-span, soft_max=span, get=getter, set=setter,
+                "property.adaptance_" + axis, 0.0, -100.0, 100.0, 1,
+                _color_changed, animatable=animatable, step=10,
+                get=getter, set=setter,
             )
         for family, limit, precision in (("chroma", 16.0, 3), ("hue", 360.0, 2),
                                          ("scale", 8.0, 2)):

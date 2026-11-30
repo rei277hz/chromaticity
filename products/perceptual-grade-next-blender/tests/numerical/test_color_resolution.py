@@ -45,11 +45,11 @@ class ColorResolutionTests(unittest.TestCase):
             self.assertIs(hue_source_angles(settings), hue_source_angles(changed_input))
             self.assertEqual(adaptation_context(settings), adaptation_context(changed_input))
 
-    def test_valid_defaults_and_near_pole_legacy_pair_remain_exact(self):
+    def test_valid_chart_targets_remain_exact(self):
         default = Settings()
         self.assertIs(resolve_settings(default), default)
         valid = replace(default, color=ColorSettings(
-            adaptance=((-260.8694152832031, 0.), (2., -1.), (-2., 5.), (4., -1.))))
+            adaptance=((-100., 100.), (2., -1.), (-2., 5.), (4., -1.))))
         self.assertIs(resolve_settings(valid), valid)
         for peak in (500., 1000., 2000., 4000.):
             anchors, aw = adaptation_context(Settings(tone=ToneSettings(peak_nits=peak)))
@@ -122,9 +122,9 @@ class ColorResolutionTests(unittest.TestCase):
             fixed={5: 0.}, bounds={2: (0., 100.)})
         np.testing.assert_allclose(source + result, optimum, rtol=0., atol=1.e-12)
 
-    def test_resolved_animated_snapshot_is_safe_idempotent_and_does_not_mutate_keys(self):
+    def test_resolved_animated_snapshot_preserves_chart_targets_and_hue_keys(self):
         authored_hues = ((350., -350., 240., -240., 120., -120.),) * 4
-        authored_adaptance = ((1.e6, -1.e6),) * 4
+        authored_adaptance = ((100., -100.),) * 4
         authored = Settings(color=ColorSettings(adaptance=authored_adaptance,
             web=WebSettings(hue_degrees=authored_hues)))
         resolved = resolve_settings(authored)
@@ -133,13 +133,11 @@ class ColorResolutionTests(unittest.TestCase):
         self.assertEqual(authored.color.adaptance, authored_adaptance)
         self.assertIs(resolve_settings(resolved), resolved)
         source = hue_source_angles(resolved)
-        anchors, aw = adaptation_context(resolved)
-        for angles, offsets, pair, anchor in zip(source, resolved.color.web.hue_degrees,
-                                                resolved.color.adaptance, anchors):
+        for angles, offsets, pair in zip(source, resolved.color.web.hue_degrees,
+                                         resolved.color.adaptance):
             self.assertGreaterEqual(min(gaps(np.asarray(angles) + offsets)), HUE_MIN_GAP)
             self.assertTrue(all(-360. <= value <= 360. for value in offsets))
-            self.assertTrue(np.all(responses(pair, anchor, aw) > 0.))
-            self.assertTrue(np.all(responses(pair, anchor, aw) < 400.))
+            self.assertTrue(all(-100. <= value <= 100. for value in pair))
 
     def test_peak_change_recomputes_highlight_domain_and_geometry(self):
         high = Settings(tone=ToneSettings(peak_nits=4000.))
@@ -150,12 +148,10 @@ class ColorResolutionTests(unittest.TestCase):
         self.assertNotEqual(high_anchors[3], low_anchors[3])
         self.assertEqual(hue_source_angles(high)[:3], hue_source_angles(low)[:3])
         self.assertNotEqual(hue_source_angles(high)[3], hue_source_angles(low)[3])
-        pair = limit_adaptance_pair((1.e6, 0.), high_anchors[3], aw)
+        pair = (100., 0.)
         low = replace(low, color=ColorSettings(adaptance=((0., 0.),) * 3 + (pair,)))
         resolved = resolve_settings(low)
-        decoded = responses(resolved.color.adaptance[3], low_anchors[3], aw)
-        self.assertTrue(np.all(decoded > 0.))
-        self.assertTrue(np.all(decoded < 400.))
+        self.assertEqual(resolved.color.adaptance[3], pair)
 
     def test_nonfinite_controls_and_invalid_calibration_are_rejected(self):
         for value in (math.nan, math.inf, -math.inf):
@@ -169,6 +165,9 @@ class ColorResolutionTests(unittest.TestCase):
         for gap in (0., 60., math.nan):
             with self.assertRaises(ValueError):
                 project_hue_offsets(tuple(range(6)), (0.,) * 6, gap=gap)
+        legacy = resolve_settings(Settings(color=ColorSettings(
+            adaptance=((100.1, -101.),) * 4)))
+        self.assertEqual(legacy.color.adaptance, ((100., -100.),) * 4)
         with self.assertRaises(ValueError):
             limit_adaptance_pair((0., 0.), 1.e12, 30.)
 

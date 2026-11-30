@@ -17,7 +17,7 @@ def all_active():
 
 def saturation_grade():
     return ColorSettings(
-        adaptance=((-260.8694152832031,0.),(0.,0.),(0.,0.),(0.,0.)),
+        adaptance=((-100.,0.),(0.,0.),(0.,0.),(0.,0.)),
         web=WebSettings(log_chroma=((16.,)*6,)*4,log_scale=((8.,)*6,)*4))
 
 

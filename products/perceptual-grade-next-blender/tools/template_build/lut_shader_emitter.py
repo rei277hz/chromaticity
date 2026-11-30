@@ -64,23 +64,27 @@ class _ComputeParameters:
         neutral = graph.vscale(self.sample(MATRIX_NEUTRAL_SLOT)[0], green)
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
-    def sample_field(self, role, table, coordinate, row):
+    def sample_field(self, role, table, coordinate, row, *, interpolation='Linear'):
         graph = self.graph
         height, width, _ = PARAMETER_ROLE_SHAPES[role]
         sampler = {"web": "grade_web", "web_toe": "grade_web_toe",
                    "adaptance": "grade_adaptance"}[role]
-        if table.segments > 1:
+        if table.segments > 1 and interpolation == 'Linear':
             segment = graph.minimum(table.segments-1,
                 graph.op('FLOOR',graph.div(coordinate,table.segment_cells)))
             coordinate = graph.sub(coordinate,graph.mul(segment,table.segment_cells))
             row = graph.madd(row,table.segments,segment)
-        position = graph._emit("float", f"clamp({_code(coordinate)}, 0.0, {float(width-1)})")
-        left = graph._emit("int", f"min(int(floor({position.code})), {width-2})")
-        fraction = graph._emit("float", f"{position.code} - float({left.code})")
         y = graph._emit("int", f"grade_index * {height} + int(clamp(floor({_code(row)} + 0.5), 0.0, {float(height-1)}))")
-        value = graph._emit("vec4", (
-            f"mix(texelFetch({sampler}, ivec2({left.code}, {y.code}), 0), "
-            f"texelFetch({sampler}, ivec2({left.code} + 1, {y.code}), 0), {fraction.code})"))
+        if interpolation == 'Closest':
+            x = graph._emit("int", f"int({_code(coordinate)})")
+            value = graph._emit("vec4", f"texelFetch({sampler}, ivec2({x.code}, {y.code}), 0)")
+        else:
+            position = graph._emit("float", f"clamp({_code(coordinate)}, 0.0, {float(width-1)})")
+            left = graph._emit("int", f"min(int(floor({position.code})), {width-2})")
+            fraction = graph._emit("float", f"{position.code} - float({left.code})")
+            value = graph._emit("vec4", (
+                f"mix(texelFetch({sampler}, ivec2({left.code}, {y.code}), 0), "
+                f"texelFetch({sampler}, ivec2({left.code} + 1, {y.code}), 0), {fraction.code})"))
         return tuple(graph._emit("float", f"{value.code}.{channel}")
                      for channel in "xyzw")
 

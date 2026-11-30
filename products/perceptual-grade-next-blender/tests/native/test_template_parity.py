@@ -21,7 +21,7 @@ class TemplateParityTests(unittest.TestCase):
     def assert_parity(self, prepared, context, emitter, instantiate, values):
         results = []
         for builder in (emitter, instantiate):
-            fixture = NativeFixture(prepared, values, context,
+            fixture = NativeFixture(prepared, values, context, threads=2,
                                     builder=production_fixture_builder(builder))
             try:
                 results.append(fixture.render())

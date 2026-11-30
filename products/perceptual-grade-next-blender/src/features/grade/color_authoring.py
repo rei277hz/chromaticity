@@ -7,8 +7,8 @@ import math
 from typing import Optional
 
 from ...kernel.color_resolution import (
-    HUE_MIN_GAP, HUE_REPAIR_GAP, adaptation_context, float32,
-    hue_source_angles, limit_adaptance_pair, project_hue_offsets, resolve_settings,
+    HUE_MIN_GAP, HUE_REPAIR_GAP, float32, hue_source_angles,
+    project_hue_offsets, resolve_settings,
 )
 from ...kernel.settings import Settings
 from .policy import color_authoring as ownership
@@ -158,13 +158,11 @@ def edit_hue(settings: Settings, claims: Claims, row: int, handle: int,
 
 def edit_adaptance(settings: Settings, claims: Claims, row: int, axis: int,
                    value: float) -> Effects:
-    if not math.isfinite(value):
-        raise ValueError("Adaptance must be finite")
+    if not math.isfinite(value) or not -100. <= value <= 100.:
+        raise ValueError("Adaptance target must be finite and in [-100, 100]")
     resolved = resolve_settings(settings)
     rows = [list(pair) for pair in resolved.color.adaptance]
     rows[row][axis] = float32(value)
-    anchors, aw = adaptation_context(resolved)
-    rows[row] = limit_adaptance_pair(rows[row], anchors[row], aw)
     adaptance = tuple(tuple(pair) for pair in rows)
     result = replace(resolved, color=replace(resolved.color, adaptance=adaptance))
     return Effects(settings=result if result != settings else None)

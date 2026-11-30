@@ -12,8 +12,11 @@ Runtime never chooses a resolution from authored values.
 """
 from types import MappingProxyType
 
-LAYOUT_SCHEMA = 7
+LAYOUT_SCHEMA = 10
 TONE_CELLS = 256
+WEB_PARAMETER_ROWS = 29
+WEB_SCALE_ROW = WEB_PARAMETER_ROWS
+WEB_SCALE_RING_TEXELS = 8
 FIELD_LATTICE = (2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288)
 WEB_TOE_CANDIDATES = tuple(range(256, 2049, 256))
 FIELD_CELLS = MappingProxyType({

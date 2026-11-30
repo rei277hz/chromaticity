@@ -1,7 +1,7 @@
 """Actual GPU full Grade Stack evaluation and native lookup parity."""
 
 import asyncio
-from dataclasses import asdict, replace
+from dataclasses import replace
 from functools import partial
 import unittest
 from unittest.mock import patch
@@ -28,22 +28,23 @@ def evaluate_stack_ap1(rgb, settings, space, *, skip_hk_at=None, project_output=
     value = np.asarray(rgb, dtype=np.float64)
     for index, item in enumerate(settings):
         linear, _ = oracle.parameters(item.linear, item.tone)
-        color = grading.ColorSettings(**asdict(item.color))
         reference = model.Model(model.Settings(
-            linear=linear, color=color,
+            linear=linear,
             tone_chroma=oracle.reference_chroma(item.tone).settings,
-        ),
-                                space, hk_guard=index != skip_hk_at)
+        ), space)
         boundary = oracle.exact_boundary(reference)
         to_scene = reference.xyz_to_rgb @ reference.cones_to_xyz @ np.linalg.inv(boundary.matrix)
         neutral = value[..., 1, None]
         scene_rgb = neutral + (value - neutral) @ to_scene.T
         toned = oracle.evaluate(scene_rgb, item.linear, item.tone, space)["tone"]
-        graded = reference.color.apply_state(toned)
+        graded = oracle.apply_stage3b(toned, item.tone, item.color)
+        q, energy = graded.q, graded.energy
+        if index != skip_hk_at:
+            q, energy = grading.guard(q, energy, toned.ja * abs(toned.ja))
         if project_output and index == len(settings) - 1:
-            value = cube_guard(boundary, graded.q, graded.energy)[2]
+            value = cube_guard(boundary, q, energy)[2]
         else:
-            value = boundary.decode(graded.q, graded.energy)
+            value = boundary.decode(q, energy)
     return value
 
 
@@ -158,10 +159,12 @@ class LUTGPUComputeTests(unittest.TestCase):
             })
             np.testing.assert_allclose(actual["alpha"], values[:, 3], rtol=0, atol=1e-6)
 
-    def test_ordered_color_grades_guard_before_scale_in_both_resolutions(self):
+    def test_ordered_color_grades_repair_after_scale_in_both_resolutions(self):
         warp = guard_before_scale_grade()
+        # Radial compression lowers the requested energy against the frozen
+        # post-Tone reference. Chroma expansion keeps samples in the H-K knee.
         warp = replace(warp, web=replace(warp.web, log_chroma=((2.,) * 6,) * 4,
-                                         log_scale=((.5,) * 6,) * 4))
+                                         log_scale=((-1.,) * 6,) * 4))
         settings = (
             Settings(linear=LinearSettings(exposure=-6.),
                      tone=ToneSettings(muted_gain=2., vivid_gain=2., shadow_chroma=2.),
@@ -169,18 +172,21 @@ class LUTGPUComputeTests(unittest.TestCase):
             Settings(color=warp),
         )
         ids = np.array(((0, 0, 0), (40, 0, 0), (0, 40, 0), (0, 0, 40),
+                        (40, 36, 32), (36, 32, 40), (32, 40, 36),
                         (16, 16, 16), (32, 32, 32), (64, 64, 64)))
         source = lut.axis()[ids]
         expected = evaluate_stack_ap1(source, settings, "ACEScg")
+        normalizer = 1 + np.max(abs(expected), axis=-1)
         for index in range(len(settings)):
             skipped = evaluate_stack_ap1(source, settings, "ACEScg", skip_hk_at=index)
-            self.assertFalse(np.allclose(expected, skipped), f"H-K repair at entry {index + 1}")
+            error = np.max(abs(expected - skipped), axis=-1) / normalizer
+            self.assertGreater(float(np.max(error)), 1e-4, f"H-K repair at entry {index + 1}")
         receipts, _ = self.bake(settings, progressive=True)
         for quality, indices in (("preview", ids//2), ("full", ids)):
             with self.subTest(quality=quality):
                 actual = receipts[quality].cube.values[tuple(indices.T)]
-                normalized = np.max(abs(actual-expected), axis=-1)/(1+np.max(abs(expected), axis=-1))
-                self.assertLessEqual(float(np.max(normalized)),1e-4)
+                normalized = np.max(abs(actual - expected), axis=-1) / normalizer
+                self.assertLessEqual(float(np.max(normalized)), 1e-4)
         np.testing.assert_array_equal(receipts["preview"].cube.values,
                                       receipts["full"].cube.values[::2,::2,::2])
 

@@ -14,14 +14,14 @@ from typing import Optional
 
 import numpy as np
 
-from .layouts import TONE_CELLS, packed_shape
+from .layouts import TONE_CELLS, WEB_PARAMETER_ROWS, packed_shape
 from .prepare import PreparedGrade
 from .settings import TONE_CHROMA_LIMITS
 from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH
 
 
-PARAMETER_SCHEMA = 6
+PARAMETER_SCHEMA = 7
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -55,7 +55,7 @@ COLOR_ROLE_FIELDS = MappingProxyType({
 })
 PARAMETER_ROLE_SHAPES = MappingProxyType({
     'parameter': PARAMETER_SHAPE,
-    'web': packed_shape('Web parameters', 29),
+    'web': packed_shape('Web parameters', WEB_PARAMETER_ROWS),
     'web_toe': packed_shape('Web toes', 1),
     'adaptance': packed_shape('Adaptance parameters', 1),
 })

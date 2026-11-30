@@ -16,17 +16,16 @@ import numpy as np
 from color_tools.kernel import prepare
 from color_tools.kernel.color_prepare import _generate_field
 from color_tools.kernel.layouts import supported_cells
-from color_tools.perceptual_grade_reference import grading
-from color_tools.perceptual_grade_reference.responses import State
+from color_tools.perceptual_grade_reference.responses import State, signed_hk
 from . import color_local, full_cases, oracle
-from .color_local import stage_builder, connect_frozen, rounded_state, local_color_frames
+from .color_local import local_color_state, rounded_state, stage_builder
 from .evaluate import evidence_hashes
 from .gate_policy import texture_admission_policy, web_local_limit
 from .native import NativeFixture
 
 
 LEGACY_TOE_CELLS = 524288
-DEFAULT_CASES = ('all_active', 'web_log_chroma', 'web_log_scale', 'web_alternating_extremes')
+DEFAULT_CASES = ('all_active', 'web_log_chroma', 'web_hue_degrees', 'web_alternating_extremes')
 
 
 def with_toe_cells(prepared, cells):
@@ -54,45 +53,40 @@ def _identity():
         for path in (__file__, color_local.__file__)})
 
 
-def _web_expected(reference, source, frozen):
-    captured = []
-    def capture(q, energy):
-        captured.append(State(q, energy))
-        return q, energy
-    final_q, _ = reference.web.apply(source.q, source.energy,
-                                    frozen[:, 0].astype(float), transform=capture)
-    expected = captured[0] if captured else source
-    before = np.hypot(expected.q[:, 1], expected.q[:, 2])
-    scale = np.divide(np.hypot(final_q[:, 1], final_q[:, 2]), before,
-                      out=np.ones_like(before), where=before != 0)
-    return expected, scale
-
-
-def seam_inputs(prepared):
-    """Every target sector seam, both adjacent float32 directions, tonal rows."""
+def seam_inputs(prepared, reference):
+    """Probe both hue-sector lookups near the chroma toe."""
     anchors = prepared.color.anchors
     heights = np.unique(np.r_[0., anchors, (anchors[:-1]+anchors[1:])/2,
-                              prepared.color.high*1.25]).astype(np.float32)
-    angles = prepared.color.web_parameters(heights.astype(float))['target_angles']
-    inputs, frozen = [], []
-    for h, row in zip(heights, angles):
-        for angle in row:
-            ab = (5*np.array((np.cos(angle), np.sin(angle)))).astype(np.float32)
-            for component in (0, 1):
-                for direction in (-np.inf, None, np.inf):
-                    point = ab.copy()
-                    if direction is not None:
-                        point[component] = np.nextafter(point[component], np.float32(direction))
+                              prepared.color.high*1.25])
+    energy = (heights**2).astype(np.float32)
+    heights = np.sqrt(energy.astype(float))
+    parameters = prepared.color.web_parameters(heights)
+    toes = prepared.color.web_toes(heights)[:, 0]
+    inputs = []
+    for ja, e, toe, source_row, target_row in zip(
+            heights, energy, toes, parameters['angles'], parameters['target_angles']):
+        chroma = .5*toe
+        for row, inverse in ((source_row, False), (target_row, True)):
+            for angle in row:
+                chart = np.array((ja, chroma*np.cos(angle), chroma*np.sin(angle)))
+                if inverse:
+                    chart = reference._web(chart, inverse=True)
+                center = chart[1:].astype(np.float32)
+                probes = [center]
+                for component in (0, 1):
+                    for direction in (np.float32(-np.inf), np.float32(np.inf)):
+                        point = center.copy()
+                        point[component] = np.nextafter(point[component], direction)
+                        probes.append(point)
+                for point in probes:
                     c = np.hypot(*point.astype(float))
-                    inputs.append((80., *point, 80.**2-66*c))
-                    frozen.append((h, c, 80.**2-66*c, 1.))
-    return np.asarray(inputs, np.float32), np.asarray(frozen, np.float32)
+                    inputs.append((signed_hk(ja, c), *point, e))
+    return np.asarray(inputs, np.float32)
 
 
-def _render(prepared, inputs, frozen, context):
+def _render(prepared, inputs, context):
     fixture = NativeFixture(prepared, inputs, context,
-        builder=partial(stage_builder, isolated=True, stage='web', local=True))
-    connect_frozen(fixture, frozen)
+        builder=partial(stage_builder, isolated=True, stage='web'))
     try:
         table = prepared.color.web_toe_table
         digest = hashlib.sha256(table.pixels.tobytes()).hexdigest()
@@ -115,27 +109,19 @@ def _render(prepared, inputs, frozen, context):
         fixture.close()
 
 
-def local_result(actual, baseline, expected, source, expected_scale, limit):
+def local_result(actual, baseline, expected, source, limit):
     """Keep precision results distinct from the retained local safety checks."""
     finite = bool(all(np.isfinite(actual[key]).all()
                       for key in ('rgb', 'valid', 'margin', 'saturated')))
     metrics = oracle.state_metrics(actual['rgb'], actual['valid'], expected.q,
         expected.energy, source.q, source.energy)
-    scales = abs(actual['margin']-expected_scale)/expected_scale
-    worst = int(np.argmax(scales))
-    scale_error = float(np.max(scales, initial=0))
     changed_saturation = int(np.sum((actual['saturated'] > .5) != (baseline['saturated'] > .5)))
-    return dict(state=metrics, scale_relative_error=scale_error,
-        state_error_limit=limit, scale_relative_error_limit=limit,
-        raw_precision_passed=bool(all(metrics[key] <= limit for key in ('h', 'ab', 'energy'))
-                                  and scale_error <= limit),
+    return dict(state=metrics, state_error_limit=limit,
+        raw_precision_passed=all(metrics[key] <= limit for key in ('h', 'ab', 'energy')),
         safety_passed=bool(finite and not changed_saturation
                            and not metrics['significant_sign_mismatches']),
         finite=finite, changed_saturation_pixels=changed_saturation,
-        decode_validity_checked=False,
-        worst_scale=dict(index=worst, expected=float(expected_scale[worst]),
-            actual=float(actual['margin'][worst]), expected_q=expected.q[worst].tolist(),
-            actual_q=actual['rgb'][worst].tolist()))
+        decode_validity_checked=False)
 
 
 def run(output_dir, *, cells, samples=256, contexts=('shader', 'compositor'), selected=None):
@@ -158,45 +144,40 @@ def run(output_dir, *, cells, samples=256, contexts=('shader', 'compositor'), se
             settings = color if rotation is None else replace(color,
                 web=replace(color.web, hue_degrees=((rotation,)*6,)*4))
             prepared = with_toe_cells(prepare(linear, tone, color=settings), LEGACY_TOE_CELLS)
-            reference = grading.Color(grading.ColorSettings(**asdict(settings)),
-                                      oracle.reference_chroma(tone).tone,
-                                      hk_guard=False)
+            reference = oracle.chart_warp(tone, settings)
             frames = []
             if rotation in (None, 0.):
                 tonal = oracle.evaluate(full_cases.rgba(count=samples)[:, :3],
                                          linear, tone, prepared.space)['tone']
                 initial = State(tonal.q, tonal.ja*abs(tonal.ja))
-                frame = next(frame for frame in local_color_frames(reference, initial) if frame[0] == 'web')
-                _, source, expected, frozen, scale = frame
-                inputs, source = rounded_state(source)
-                frames.append(('float32_handoff', inputs, source, expected, frozen, scale))
-            if rotation is not None:
-                inputs, frozen = seam_inputs(prepared)
+                inputs, source = rounded_state(initial)
+                frames.append(('float32_handoff', inputs, source))
+            if rotation is not None or np.any(settings.web.hue_degrees):
+                inputs = seam_inputs(prepared, reference)
                 source = State(inputs[:, :3].astype(float), inputs[:, 3].astype(float))
-                expected, scale = _web_expected(reference, source, frozen)
-                frames.append(('sector_seams', inputs, source, expected, frozen, scale))
+                frames.append(('sector_seams', inputs, source))
             candidates = {size: with_toe_cells(prepared, size) for size in sizes}
-            for probe, inputs, source, expected, frozen, scale in frames:
+            for probe, inputs, source in frames:
+                expected = local_color_state(reference, 'web', source)
                 for context in contexts:
-                    baseline, baseline_image = _render(prepared, inputs, frozen, context)
+                    baseline, baseline_image = _render(prepared, inputs, context)
                     for size in sizes:
-                        actual, image = _render(candidates[size], inputs, frozen, context)
+                        actual, image = _render(candidates[size], inputs, context)
                         row = dict(case=name, rotation=rotation, probe=probe, context=context,
                             cells=size, samples=len(inputs), baseline_image=baseline_image, image=image,
                             input_sha256=hashlib.sha256(inputs.tobytes()).hexdigest(),
-                            frozen_sha256=hashlib.sha256(frozen.tobytes()).hexdigest(),
                             settings=asdict(settings),
-                            **local_result(actual, baseline, expected, source, scale,
+                            **local_result(actual, baseline, expected, source,
                                            web_local_limit(settings, 'web')))
                         rows.append(row)
                         print(f'{name} | {rotation} | {probe} | {context} | {size}: '
                               f'precision={row["raw_precision_passed"]} safety={row["safety_passed"]}', flush=True)
     stable = identity == _identity()
-    report = dict(schema=1, identity=identity, policy=texture_admission_policy('Web toes'),
+    report = dict(schema=2, identity=identity, policy=texture_admission_policy('Web toes'),
         request=dict(cells=sizes, samples=samples, contexts=list(contexts), cases=list(names),
                      baseline_toe_cells=LEGACY_TOE_CELLS),
-        scope='Independent local Web reference at identical float32 handoffs and sector seams; '
-              'the local Decode Valid socket carries signed energy, not decode validity. '
+        scope='Independent chart Web reference at identical float32 handoffs and sector seams. '
+              'The local Decode Valid and Pole Margin sockets carry signed output and input energy. '
               'Decode-validity, containment and final RGB admission belong to the HDR report.',
         complete=True, sources_stable_during_run=stable, rows=rows,
         safety_passed=bool(stable and all(row['safety_passed'] for row in rows)),
@@ -207,12 +188,12 @@ def run(output_dir, *, cells, samples=256, contexts=('shader', 'compositor'), se
     lines = ['# Web-toe local diagnostics', '', report['scope'], '',
         f'Source stable: {stable}. Safety: {report["safety_passed"]}. '
         f'Raw precision failures: {report["raw_precision_failures"]}.', '',
-        '| Case | Rotation | Probe | Context | Cells | H | Opponent | Energy | Scale relative | Raw precision | Safety |',
-        '|---|---:|---|---|---:|---:|---:|---:|---:|---|---|']
+        '| Case | Rotation | Probe | Context | Cells | H | Opponent | Energy | Raw precision | Safety |',
+        '|---|---:|---|---|---:|---:|---:|---:|---|---|']
     for row in rows:
         lines.append(f'| {row["case"]} | {row["rotation"]} | {row["probe"]} | {row["context"]} | '
             f'{row["cells"]} | {row["state"]["h"]:.9g} | {row["state"]["ab"]:.9g} | '
-            f'{row["state"]["energy"]:.9g} | {row["scale_relative_error"]:.9g} | '
+            f'{row["state"]["energy"]:.9g} | '
             f'{row["raw_precision_passed"]} | {row["safety_passed"]} |')
     (output_dir/'report.md').write_text('\n'.join(lines)+'\n')
     return report

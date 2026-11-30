@@ -165,14 +165,15 @@ def _inverse_angle(output, weight, source, target):
     source = np.asarray(source, dtype=np.float64)
     target = np.asarray(target, dtype=np.float64)
     first = source[..., 0]
-    wanted = np.remainder(output - first, _TWO_PI)
+    first_edit = target[..., 0] - first
+    wanted = np.remainder(output - first - weight * first_edit, _TWO_PI)
     low = np.zeros_like(wanted)
     high = np.full_like(wanted, _TWO_PI)
     for _ in range(64):
         middle = (low + high) / 2.
         angle = first + middle
-        mapped = angular_map(angle, source, target) - first
-        value = middle + weight * (mapped - middle)
+        edit = angular_map(angle, source, target) - angle
+        value = middle + weight * (edit - first_edit)
         below = value < wanted
         low, high = np.where(below, middle, low), np.where(below, high, middle)
     return first + (low + high) / 2.
@@ -214,22 +215,28 @@ def _adaptance_delta(u, v, k, length, inverse):
     return (low + high) / 2. * length
 
 
+def _stretch_segment_area(u, left_slope, right_slope):
+    blend_area = u ** 3 * (1. - .5 * u)
+    return left_slope * (u - blend_area) + right_slope * blend_area
+
+
 def _stretch_integral(value, knots, slopes):
     result = np.zeros_like(value)
     for index in range(4):
         width = knots[..., index + 1] - knots[..., index]
         width_safe = np.where(width > 0., width, 1.)
         u = np.clip((value - knots[..., index]) / width_safe, 0., 1.)
-        area = u ** 3 * (1. - .5 * u)
-        result += width * (slopes[..., index] * (u - area) + slopes[..., index + 1] * area)
+        result += width * _stretch_segment_area(
+            u, slopes[..., index], slopes[..., index + 1])
     return result + np.maximum(value - knots[..., -1], 0.) * slopes[..., -1]
 
 
 def _stretch_inverse(value, knots, slopes):
     boundaries = np.zeros(value.shape + (5,), dtype=np.float64)
     for index in range(4):
-        boundaries[..., index + 1] = boundaries[..., index] + _stretch_integral(
-            knots[..., index + 1], knots, slopes) - _stretch_integral(knots[..., index], knots, slopes)
+        width = knots[..., index + 1] - knots[..., index]
+        boundaries[..., index + 1] = boundaries[..., index] + .5 * width * (
+            slopes[..., index] + slopes[..., index + 1])
     result = np.zeros_like(value)
     assigned = np.zeros(value.shape, dtype=bool)
     for index in range(4):
@@ -237,11 +244,16 @@ def _stretch_inverse(value, knots, slopes):
         low = np.broadcast_to(knots[..., index], value.shape).copy()
         high = np.broadcast_to(knots[..., index + 1], value.shape).copy()
         base = boundaries[..., index]
+        width = knots[..., index + 1] - knots[..., index]
+        target = np.divide(value - base, width,
+                           out=np.zeros_like(value), where=width > 0.)
         for _ in range(64):
             middle = (low + high) / 2.
-            mapped = base + _stretch_integral(middle, knots, slopes) - _stretch_integral(
-                knots[..., index], knots, slopes)
-            below = mapped < value
+            fraction = np.divide(middle - knots[..., index], width,
+                                 out=np.zeros_like(value), where=width > 0.)
+            area = _stretch_segment_area(
+                fraction, slopes[..., index], slopes[..., index + 1])
+            below = area < target
             low, high = np.where(below, middle, low), np.where(below, high, middle)
         result = np.where(active, (low + high) / 2., result)
         assigned |= active
@@ -260,7 +272,7 @@ class ChartWarp:
         self.geometry = TonalWeb(WebSettings(), tone, encoder=encode_cones).geometry
         self.target_rings = _target_rings(self.geometry, settings)
 
-    def _rows(self, ja):
+    def _web_parameters(self, ja):
         height = np.abs(ja)
         anchors = self.geometry.anchors
         row = np.clip(np.searchsorted(anchors, height, side='right') - 1, 0, 2)
@@ -275,7 +287,7 @@ class ChartWarp:
         chroma_stops = np.asarray(self.settings.chroma_stops)
         chroma = (chroma_stops[row] +
                   (chroma_stops[row + 1] - chroma_stops[row]) * fraction[..., None])
-        return height, row, source, target, radii, chroma
+        return source, target, chroma, _toe(radii)
 
     def _web(self, chart, inverse):
         chart = np.asarray(chart, dtype=np.float64)
@@ -285,9 +297,8 @@ class ChartWarp:
         chroma = np.hypot(ab[..., 0], ab[..., 1])
         if not np.any(chroma):
             return chart.copy()
-        height, row, source, target, radii, chroma_stops = self._rows(ja)
+        source, target, chroma_stops, toe = self._web_parameters(ja)
         angle = np.arctan2(ab[..., 1], ab[..., 0])
-        toe = _toe(radii)
         if inverse:
             if self.settings.chroma_active:
                 coefficient = _field(angle, target, chroma_stops)
@@ -328,7 +339,7 @@ class ChartWarp:
         direction = np.divide(targets, length[..., None], out=np.zeros_like(targets), where=length[..., None] > 0.)
         active = (length > 0.) & (height > 0.)
         neutral = np.all(ab == 0., axis=-1) & active
-        target_neutral = np.all(ab == np.where(inverse, -targets, targets), axis=-1) & active
+        target_neutral = np.all(ab == (targets if inverse else -targets), axis=-1) & active
         k = self.settings.half_saturation * height
         u = np.sum(ab * direction, axis=-1)
         v = ab[..., 1] * direction[..., 0] - ab[..., 0] * direction[..., 1]
