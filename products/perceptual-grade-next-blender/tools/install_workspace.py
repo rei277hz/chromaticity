@@ -2,6 +2,7 @@
 
 import argparse
 from importlib.resources import as_file, files
+import os
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
@@ -15,7 +16,7 @@ def _destination(archive, destination):
         raise ValueError("Destination must be an existing directory, not a symlink")
     destination = destination.resolve()
     git = destination / ".git"
-    if not (git.is_dir() or git.is_file()):
+    if git.is_symlink() or not (git.is_dir() or git.is_file()):
         raise ValueError("Destination must contain a .git directory or worktree file")
     if destination in {Path(destination.anchor), Path.home().resolve()}:
         raise ValueError("Refusing to replace the filesystem root or home directory")
@@ -25,7 +26,7 @@ def _destination(archive, destination):
     return destination
 
 
-def _archive_contents(archive):
+def _archive_contents(archive, expected_version=None):
     """Read and CRC-check the complete archive before touching the destination."""
     contents = {}
     directories = set()
@@ -38,10 +39,10 @@ def _archive_contents(archive):
             path = PurePosixPath(normalized)
             if (not normalized or not path.parts or path.is_absolute()
                     or normalized != path.as_posix() or ".." in path.parts
-                    or "\\" in name or ":" in name
+                    or "\\" in name or ":" in name or entry.orig_filename != name
                     or any(ord(char) < 32 or ord(char) == 127 for char in name)):
                 raise ValueError("Unsafe ZIP path: " + repr(name))
-            if path.parts[0].casefold() == ".git":
+            if any(part.casefold() == ".git" for part in path.parts):
                 raise ValueError("ZIP must not contain .git")
             if path in paths:
                 raise ValueError("Duplicate ZIP path: " + normalized)
@@ -62,34 +63,98 @@ def _archive_contents(archive):
             raise ValueError("ZIP file/directory conflict: " + str(path))
     if PurePosixPath("__init__.py") not in contents:
         raise ValueError("Product ZIP must contain a root __init__.py")
-    manifest = contents.get(PurePosixPath("blender_manifest.toml"))
-    if manifest is None or tomllib.loads(manifest.decode("utf-8")).get("id") != "perceptual_grade":
+    manifest_bytes = contents.get(PurePosixPath("blender_manifest.toml"))
+    manifest = tomllib.loads(manifest_bytes.decode("utf-8")) if manifest_bytes is not None else {}
+    if manifest.get("id") != "perceptual_grade":
         raise ValueError("Product ZIP must identify the perceptual_grade extension")
+    version = manifest.get("version")
+    if expected_version is not None and version != expected_version:
+        raise ValueError(f"Product ZIP version {version!r} does not match {expected_version!r}")
     return contents, directories
 
 
-def install_archive(archive_path, destination):
-    """Replace worktree contents with exact ZIP bytes; never replace .git."""
-    archive = Path(archive_path).expanduser().resolve(strict=True)
-    destination = _destination(archive, destination)
-    contents, directories = _archive_contents(archive)
-
-    # The product ZIP is fully available and validated before any removal.
-    # Unlink stale symlinks instead of following them outside the destination.
-    for path in destination.iterdir():
-        if path.name == ".git":
-            continue
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
+def _extract(contents, directories, destination):
     for path in sorted(directories, key=lambda item: len(item.parts)):
         destination.joinpath(*path.parts).mkdir(parents=True, exist_ok=True)
     for path, data in contents.items():
         output = destination.joinpath(*path.parts)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(data)
+
+
+def _restore_worktree(destination, backup, staged_paths):
+    errors = []
+    for staged_path in staged_paths:
+        if staged_path.exists():
+            continue
+        installed_path = destination / staged_path.name
+        if not os.path.lexists(installed_path):
+            continue
+        try:
+            os.replace(installed_path, staged_path)
+        except OSError as error:
+            errors.append(error)
+
+    for previous_path in list(backup.iterdir()):
+        original_path = destination / previous_path.name
+        try:
+            if os.path.lexists(original_path):
+                raise FileExistsError(f"Path is occupied during rollback: {original_path}")
+            os.replace(previous_path, original_path)
+        except OSError as error:
+            errors.append(error)
+
+    if errors:
+        raise RuntimeError(". ".join(str(error) for error in errors))
+
+
+def install_archive(archive_path, destination, *, expected_version=None):
+    """Replace worktree contents with exact ZIP bytes; never replace .git."""
+    archive = Path(archive_path).expanduser().resolve(strict=True)
+    destination = _destination(archive, destination)
+    contents, directories = _archive_contents(archive, expected_version)
+
+    # Claim one transaction directory so simultaneous installs cannot interleave.
+    transaction = destination.with_name(f".{destination.name}.install")
+    try:
+        transaction.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise RuntimeError(f"Workspace installation directory already exists at {transaction}") from error
+
+    staged = transaction / "staged"
+    backup = transaction / "previous"
+    try:
+        staged.mkdir()
+        backup.mkdir()
+        _extract(contents, directories, staged)
+        staged_paths = list(staged.iterdir())
+        old_paths = [path for path in destination.iterdir() if path.name != ".git"]
+    except BaseException:
+        shutil.rmtree(transaction, ignore_errors=True)
+        raise
+
+    try:
+        for path in old_paths:
+            os.replace(path, backup / path.name)
+        for path in staged_paths:
+            os.replace(path, destination / path.name)
+    except BaseException as install_error:
+        try:
+            _restore_worktree(destination, backup, staged_paths)
+        except Exception as restore_error:
+            raise RuntimeError(
+                f"Installation failed: {install_error}. Could not restore the worktree: "
+                f"{restore_error}. Backup files are retained at {backup}"
+            ) from install_error
+        shutil.rmtree(transaction, ignore_errors=True)
+        raise
+
+    try:
+        shutil.rmtree(transaction)
+    except OSError as error:
+        raise RuntimeError(
+            f"Workspace installed, but cleanup failed at {transaction}: {error}"
+        ) from error
     return len(contents)
 
 

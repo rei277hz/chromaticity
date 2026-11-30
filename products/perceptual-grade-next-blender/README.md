@@ -472,3 +472,24 @@ buck2 build //products/perceptual-grade-next-blender:extension
 buck2 test //products/perceptual-grade-next-blender/tests: --remote-only
 buck2 run //products/perceptual-grade-next-blender:install_workspace
 ```
+
+## Publish the Blender extension
+
+Run the publisher from the Chromaticity checkout.
+
+```sh
+buck2 run --remote-only //products/perceptual-grade-next-blender:publish -- --version 0.1.0
+```
+
+The publisher fetches the current `main` from `rei277hz/chromaticity` into a
+temporary checkout and builds `:extension[zip]` there using remote execution.
+The source manifest and the completed ZIP must both match `--version`.
+
+The destination defaults to `~/workspace/perceptual-grade`. Use `--destination`
+to select another worktree of `rei277hz/perceptual-grade`. The publisher stages
+the validated ZIP, then replaces every worktree entry except `.git`, including
+hidden files and untracked content. If replacement fails, it attempts to restore
+the previous contents and reports the backup path if restoration fails.
+
+The publisher prints the upstream commit and ZIP SHA-256. Review and commit the
+resulting changes in the downstream worktree for the release.

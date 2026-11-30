@@ -1100,6 +1100,13 @@ python_test(
 )
 
 python_test(
+    name = "publish_extension",
+    srcs = ["packaging/test_publish_extension.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender:workspace_publish_code"],
+)
+
+python_test(
     name = "installed_timing",
     srcs = [
         "installed/test_timing.py",

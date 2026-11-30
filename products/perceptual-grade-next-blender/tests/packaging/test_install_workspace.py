@@ -1,6 +1,7 @@
 """Filesystem acceptance for destructive ZIP-to-worktree installation."""
 
 import importlib.util
+import os
 from pathlib import Path
 import stat
 import tempfile
@@ -34,7 +35,9 @@ class InstallWorkspaceTests(unittest.TestCase):
         self.archive = self.root / "product.zip"
         self.product = {
             "__init__.py": b"# extension entrypoint\n",
-            "blender_manifest.toml": b'id = "perceptual_grade"\nname = "Perceptual Grade"\n',
+            "blender_manifest.toml": (
+                b'id = "perceptual_grade"\nversion = "0.1.0"\nname = "Perceptual Grade"\n'
+            ),
             "README.md": b"# Perceptual Grade\n",
             "package/module.py": b"VALUE = 42\n",
             "package/data.bin": bytes(range(256)),
@@ -70,11 +73,14 @@ class InstallWorkspaceTests(unittest.TestCase):
         nested.mkdir(parents=True)
         (nested / "stale.txt").write_bytes(b"stale")
         git_stat = (self.destination / ".git").stat()
+        destination_stat = self.destination.stat()
         self.write_archive()
-        self.assertEqual(install_archive(self.archive, self.destination), len(self.product))
+        count = install_archive(self.archive, self.destination, expected_version="0.1.0")
+        self.assertEqual(count, len(self.product))
         expected = dict(self.product, **{".git/config": b"git config must survive\n"})
         self.assertEqual(self.snapshot(), expected)
         self.assertEqual((self.destination / ".git").stat().st_ino, git_stat.st_ino)
+        self.assertEqual(self.destination.stat().st_ino, destination_stat.st_ino)
         self.assertEqual((outside / "keep.txt").read_bytes(), b"outside target")
         self.assertFalse((self.destination / "dangling").is_symlink())
         self.assertFalse((self.destination / "linked-dir").exists())
@@ -92,6 +98,65 @@ class InstallWorkspaceTests(unittest.TestCase):
         self.assertEqual(marker.stat().st_ino, before.st_ino)
         self.assertEqual(marker.stat().st_mtime_ns, before.st_mtime_ns)
 
+    def test_version_mismatch_leaves_worktree_unchanged(self):
+        self.write_archive()
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, r"version '0\.1\.0' does not match '0\.2\.0'"):
+            install_archive(self.archive, self.destination, expected_version="0.2.0")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_failed_staged_swap_restores_original_worktree(self):
+        self.write_archive()
+        before = self.snapshot()
+        git_stat = (self.destination / ".git").stat()
+        replace = os.replace
+
+        def fail_staged_swap(source, target):
+            if source.parent.name == "staged" and target == self.destination / "README.md":
+                raise OSError("injected staged swap failure")
+            return replace(source, target)
+
+        with patch("os.replace", side_effect=fail_staged_swap):
+            with self.assertRaisesRegex(OSError, "injected staged swap failure"):
+                install_archive(self.archive, self.destination)
+
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual((self.destination / ".git").stat().st_ino, git_stat.st_ino)
+        self.assertFalse((self.root / ".workspace.install").exists())
+
+    def test_failed_restore_retains_original_worktree_backup(self):
+        self.write_archive()
+        git_stat = (self.destination / ".git").stat()
+        replace = os.replace
+
+        def fail_publish_and_restore(source, target):
+            if source.parent.name == "staged" and target == self.destination / "README.md":
+                raise OSError("injected staged swap failure")
+            if source.parent.name == "previous" and target == self.destination / "old.txt":
+                raise OSError("injected restore failure")
+            return replace(source, target)
+
+        with patch("os.replace", side_effect=fail_publish_and_restore):
+            with self.assertRaisesRegex(RuntimeError, "Backup files are retained at"):
+                install_archive(self.archive, self.destination)
+
+        backup = self.root / ".workspace.install" / "previous"
+        self.assertEqual((backup / "old.txt").read_bytes(), b"previous checkout")
+        self.assertEqual(self.snapshot(), {".git/config": b"git config must survive\n"})
+        self.assertEqual((self.destination / ".git").stat().st_ino, git_stat.st_ino)
+
+    def test_existing_transaction_is_preserved(self):
+        self.write_archive()
+        before = self.snapshot()
+        transaction = self.root / ".workspace.install"
+        transaction.mkdir()
+        marker = transaction / "keep"
+        marker.write_bytes(b"another transaction")
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            install_archive(self.archive, self.destination)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(marker.read_bytes(), b"another transaction")
+
     def test_accepts_explicit_directories(self):
         self.write_archive([("empty/", b""), ("package/", b"")])
         install_archive(self.archive, self.destination)
@@ -101,10 +166,18 @@ class InstallWorkspaceTests(unittest.TestCase):
 
     def test_rejects_unsafe_or_git_member_before_removal(self):
         for name in ("../escape", "/absolute", "a/../escape", "a//b", "./name",
-                     "a\\b", "C:/name", ".git", ".git/config", ".GIT/config", "bad\nname"):
+                     "a\\b", "C:/name", ".git", ".git/config", ".GIT/config",
+                     "sub/.git/config", "bad\nname"):
             with self.subTest(name=name):
                 self.write_archive([(name, b"invalid")])
                 self.assert_rejected_without_changes()
+
+    def test_rejects_zip_names_truncated_at_nul(self):
+        name = "unsafe-name"
+        self.write_archive([(name, b"invalid")])
+        data = self.archive.read_bytes()
+        self.archive.write_bytes(data.replace(name.encode(), b"unsafe\x00name"))
+        self.assert_rejected_without_changes()
 
     def test_rejects_duplicate_or_file_directory_conflict_before_removal(self):
         for entries in (
