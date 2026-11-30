@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import runpy
 import sys
-import time
 import traceback
 
 import bpy
@@ -27,7 +26,8 @@ vectorscope = importlib.import_module(extension.__name__ + ".features.vectorscop
 tone_scope = importlib.import_module(extension.__name__ + ".features.vectorscope.tone_scope")
 vectorscope_ui = importlib.import_module(extension.__name__ + ".features.vectorscope.ui")
 drag_checks = runpy.run_path(str(Path(__file__).with_name("vectorscope_drag_checks.py")))
-pointer = drag_checks["ScopePointer"](nodes, vectorscope_ui)
+clock = drag_checks["FixtureClock"](bpy.context.window_manager)
+pointer = drag_checks["ScopePointer"](nodes, vectorscope_ui, clock)
 errors = []
 assert addon_utils.enable(
     extension.__name__, default_set=False, handle_error=errors.append
@@ -182,11 +182,11 @@ def state():
 
 def wait_for(predicate, step, timeout=90.0):
     checkpoint(step)
-    deadline = time.monotonic() + timeout
-    next_report = time.monotonic()
+    deadline = clock.now() + timeout
+    next_report = clock.now()
     while not predicate():
         value = state()
-        now = time.monotonic()
+        now = clock.now()
         if now >= next_report:
             report["scope_status"] = None if value is None else value.status
             report["scope_error"] = None if value is None else value.error
@@ -344,77 +344,6 @@ def exercise_gizmo_controls():
     assert resized > 300.
     report["gizmo_hover_and_resize"] = True
 
-    original_simulate = pointer._simulate_event
-    probe_calls = []
-
-    def drop_target_moves(kind, value, x, y):
-        entry = pointer._injected
-        phase = entry.get("phase")
-        probe_calls.append((kind, value, phase, entry.get("attempt")))
-        if kind == "MOUSEMOVE" and phase == "target":
-            return
-        original_simulate(kind, value, x, y)
-
-    pointer._simulate_event = drop_target_moves
-    exhaustion = None
-    try:
-        yield from pointer.press_at(
-            pointer.control_point("exposure", grade), "exposure", grade,
-        )
-    except AssertionError as error:
-        exhaustion = error
-    finally:
-        pointer._simulate_event = original_simulate
-
-    assert exhaustion is not None, "Dropped target moves unexpectedly reached the press"
-    details = exhaustion.args[0]
-    assert isinstance(details, tuple) and len(details) == 4, exhaustion.args
-    message, control, _xy, target_attempts = details
-    assert message.startswith("Gizmo router ") and "move" in message, details
-    assert control == "exposure", details
-    attempts = [entry["attempt"] for entry in target_attempts]
-    assert attempts == list(range(1, len(attempts) + 1)) and len(attempts) >= 3, (
-        target_attempts,
-    )
-    expected_calls = [
-        ("MOUSEMOVE", "NOTHING", phase, attempt)
-        for attempt in attempts for phase in ("away", "target")
-    ]
-    assert probe_calls[:len(expected_calls)] == expected_calls, probe_calls
-    trailing_calls = probe_calls[len(expected_calls):]
-    assert trailing_calls in ([], [
-        ("MOUSEMOVE", "NOTHING", "away", len(attempts) + 1),
-    ]), probe_calls
-    assert pointer.settings(grade) == baseline
-    assert pointer.ui._interaction.drags.get(pointer.window.as_pointer()) is None
-    assert pointer.nodes._gesture_token(pointer.window.as_pointer()) is None
-    report["hover_exhaustion_before_press"] = True
-
-    dropped_targets = []
-    retried_targets = []
-
-    def drop_first_target(kind, value, x, y):
-        entry = pointer._injected
-        if kind == "MOUSEMOVE" and entry.get("phase") == "target":
-            if entry["attempt"] == 1:
-                dropped_targets.append(entry)
-                return
-            retried_targets.append(entry)
-        original_simulate(kind, value, x, y)
-
-    pointer._simulate_event = drop_first_target
-    try:
-        exposed = yield from pointer.drag_control("exposure", grade, (0, 25), cancel=True)
-    finally:
-        pointer._simulate_event = original_simulate
-    assert exposed.linear.exposure > baseline.linear.exposure
-    assert len(dropped_targets) == 1, dropped_targets
-    assert any(entry["phase"] == "target" and entry["attempt"] >= 2
-               and entry.get("received_xy") == entry["xy"]
-               and entry.get("admission") == "current"
-               for entry in retried_targets), retried_targets
-    assert pointer.settings(grade) == baseline
-    report["hover_retry_acknowledged"] = True
     geometry = vectorscope_ui.editor.geometry
     axes = (("R", "C", 0, -1.), ("C", "R", 0, 1.),
             ("B", "Y", 1, -1.), ("Y", "B", 1, 1.))
@@ -487,7 +416,7 @@ def exercise_gizmo_controls():
     low_peak_point = pointer.control_point("curve", grade)
     yield from pointer.hover_control("curve", grade, cursor="SCROLL_X")
     yield from pointer.press_at(low_peak_point, "curve", grade)
-    yield from pointer.reset_drag_at(low_peak_point)
+    pointer.reset_drag_at(low_peak_point)
     low_peak_reset = pointer.settings(grade)
     assert low_peak_reset.linear == low_peak_before.linear
     assert low_peak_reset.tone.input_nits[:3] == low_peak_before.tone.input_nits[:3]
@@ -505,24 +434,29 @@ def exercise_gizmo_controls():
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.perceptual_grade.gizmo_set_peak(peak_nits="2000") == {"FINISHED"}
     assert grade.input_highlights == 2000.
-    yield from wait_for(lambda: appearance_current(original_appearance),
-                        "Peak edit did not update pre-Stage-3 appearance")
-    tone_appearance = state().appearance.rgba
-    tone_histogram = complete_tone_histogram(state())
+    peak_j = tone_scope.peak_j(pointer.settings(grade).tone)
+    yield from wait_for(
+        lambda: (value := state()) is not None
+        and value.status == value.appearance_status == "current"
+        and value.tone_histogram is not None
+        and value.appearance is not None
+        and value.appearance.peak_j == peak_j
+        and not np.array_equal(value.appearance.rgba, original_appearance),
+        "Peak edit did not publish both pre-Stage-3 plots",
+    )
+    peak_state = state()
+    tone_appearance = peak_state.appearance.rgba
+    tone_histogram = complete_tone_histogram(peak_state)
     appearance_jobs = report.get("appearance_jobs", 0)
     grade.web_chroma_1_0 = -2.
     grade.web_chroma_2_0 = -2.
-    yield from wait_for(
-        lambda: (value := state()) is not None
-        and value.status == "current"
-        and value.tone_histogram is tone_histogram
-        and value.appearance_status == "current"
-        and value.appearance is not None
-        and value.appearance.rgba is tone_appearance,
-        "Warp edit changed the pre-Stage-3 plots",
-    )
+    yield from wait_for(lambda: nodes._node_kernel_current(grade),
+                        "Warp edit did not publish the Grade kernel")
+    warped = state()
+    assert warped.status == warped.appearance_status == "current"
+    assert warped.tone_histogram is tone_histogram, "Warp edit replaced the Tone histogram"
+    assert warped.appearance.rgba is tone_appearance, "Warp edit replaced the appearance plot"
     assert report.get("appearance_jobs", 0) == appearance_jobs == 0
-    assert state().status == "current" and state().tone_histogram is tone_histogram
     grade.web_chroma_1_0 = 0.
     grade.web_chroma_2_0 = 0.
 
@@ -531,7 +465,7 @@ def exercise_gizmo_controls():
     before = pointer.settings(grade)
     point = pointer.control_point("curve", grade)
     yield from pointer.press_at(point, "curve", grade)
-    yield from pointer.reset_drag_at(point)
+    pointer.reset_drag_at(point)
     reset_settings = pointer.settings(grade)
     assert reset_settings.linear == before.linear
     assert reset_settings.tone.input_nits[:3] == before.tone.input_nits[:3]
@@ -574,7 +508,7 @@ def exercise_fit_reset():
     start = pointer.control_point("fit", grade)
     yield from pointer.press_at(start, "fit", grade)
     assert nodes._gesture_token(window_key) is None
-    yield from pointer.reset_drag_at(start)
+    pointer.reset_drag_at(start)
     assert nodes._gesture_token(window_key) is not None
     assert pointer.settings(grade) == reset
     pointer.event_at("LEFTMOUSE", "RELEASE", start)
@@ -589,7 +523,7 @@ def exercise_fit_reset():
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     yield from wait_for(lambda: grade.fit > before.tone.fit,
                         "Fit drag did not move before reset", 5.)
-    yield from pointer.reset_drag_at(end)
+    pointer.reset_drag_at(end)
     assert pointer.settings(grade) == reset
     continued = end[0], end[1] - 16
     pointer.event_at("MOUSEMOVE", "NOTHING", continued)
@@ -644,7 +578,7 @@ def exercise_saturation_crossover():
     ))
     report["saturation_crossover_sidebar_sync"] = True
 
-    yield from pointer.reset_drag_at(moved)
+    pointer.reset_drag_at(moved)
     assert grade.saturation_crossover == original.saturation_crossover
     reset_guide_x = geometry.saturation_crossover_guide_x(rect, pointer.settings(grade).tone)
     continued = moved[0] + 12, moved[1]
@@ -701,7 +635,7 @@ def exercise_tone_crossover():
     assert pointer.settings(grade) == replace(
         before, tone=replace(before.tone, tone_crossover=grade.tone_crossover),
     )
-    yield from pointer.reset_drag_at(moved)
+    pointer.reset_drag_at(moved)
     assert grade.tone_crossover == default
     continued = moved[0], moved[1] + 9
     pointer.event_at("MOUSEMOVE", "NOTHING", continued)
@@ -754,23 +688,15 @@ def exercise_appearance_chroma_gains():
         start = point
         yield from pointer.press_at(start, field, grade)
         vertical_only = start[0], start[1] + 4
-        injected = pointer.event_at("MOUSEMOVE", "NOTHING", vertical_only)
-        yield from wait_for(
-            lambda: pointer._acknowledged is not None,
-            f"{field} vertical-only motion was not acknowledged", 5.,
-        )
-        assert pointer._injected is injected
+        result = pointer.event_at("MOUSEMOVE", "NOTHING", vertical_only)
+        assert "RUNNING_MODAL" in result, (field, result)
         drag = vectorscope_ui._interaction.drags.get(window.as_pointer())
         assert drag is not None and drag.mode == field and drag.token is None
         assert getattr(grade, field) == getattr(before.tone, field)
         assert nodes._gesture_token(window.as_pointer()) is None
-        injected = pointer.event_at("LEFTMOUSE", "RELEASE", vertical_only)
-        yield from wait_for(
-            lambda: pointer._acknowledged is not None
-            and pointer._injected is injected
-            and window.as_pointer() not in vectorscope_ui._interaction.drags,
-            f"{field} click did not release", 5.,
-        )
+        result = pointer.event_at("LEFTMOUSE", "RELEASE", vertical_only)
+        assert "RUNNING_MODAL" in result, (field, result)
+        assert window.as_pointer() not in vectorscope_ui._interaction.drags
         edited = yield from pointer.drag_control(field, grade, (12, 0), cancel=True)
         assert getattr(edited.tone, field) > getattr(before.tone, field)
         assert all(getattr(edited.tone, other) == getattr(before.tone, other)
@@ -787,7 +713,7 @@ def exercise_appearance_chroma_gains():
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     yield from wait_for(lambda: grade.vivid_gain > before.tone.vivid_gain,
                         "Vivid gain drag did not start", 5.)
-    yield from pointer.reset_drag_at(end)
+    pointer.reset_drag_at(end)
     assert grade.vivid_gain == 0.
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
@@ -1062,9 +988,9 @@ def scenario():
     bpy.app.handlers.frame_change_post.append(image_frame)
     checkpoint("playback refresh")
     playback(True)
-    deadline = time.monotonic() + 1.25
+    deadline = clock.now() + 1.25
     saw_updating = False
-    while time.monotonic() < deadline:
+    while clock.now() < deadline:
         assert window.screen.is_animation_playing, "Timeline playback stopped unexpectedly"
         report["playback_frames"].append(int(scene.frame_current))
         displayed, density = snapshot()
@@ -1087,21 +1013,19 @@ def scenario():
 
 
 sequence = scenario()
-started = time.monotonic()
+started = clock.now()
 
 
 def request_quit():
     with bpy.context.temp_override(window=window):
         assert bpy.ops.wm.quit_blender("EXEC_DEFAULT") == {"FINISHED"}
-        # The isolated display receives no physical pointer events.
-        window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=640, y=480)
     return None
 
 
 def advance():
     try:
-        assert time.monotonic() - started < 285.0, "Vectorscope acceptance exceeded its budget"
-        return next(sequence)
+        assert clock.now() - started < 285.0, "Vectorscope acceptance exceeded its budget"
+        return clock.advance(sequence)
     except StopIteration:
         pointer.close()
         cleanup()

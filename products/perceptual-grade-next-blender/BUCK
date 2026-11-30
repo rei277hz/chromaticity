@@ -923,3 +923,19 @@ python_binary(
         ":workspace_install_code",
     ],
 )
+
+python_library(
+    name = "workspace_publish_code",
+    srcs = {"publish_extension.py": "tools/publish_extension.py"},
+    base_module = "product_install",
+    visibility = ["//products/perceptual-grade-next-blender/tests:"],
+    deps = [":workspace_install_code"],
+)
+
+# The publisher runs on the client and builds the ZIP in its upstream checkout.
+python_binary(
+    name = "publish",
+    main_module = "product_install.publish_extension",
+    visibility = ["PUBLIC"],
+    deps = [":workspace_publish_code"],
+)

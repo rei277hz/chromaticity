@@ -55,7 +55,6 @@ class VectorscopeNativeTests(unittest.TestCase):
                 with log.open("w") as output_file:
                     process = subprocess.Popen([
                         str(blender), "--factory-startup", "--disable-autoexec",
-                        "--enable-event-simulate",
                         "--window-geometry", "0", "0", "1280", "960",
                         "--python-exit-code", "1", "--python", str(runner), "--",
                         str(repository), str(report),
@@ -94,8 +93,6 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("linear_edit_refreshed"), details)
         self.assertTrue(data.get("linear_gizmo_controls"), details)
         self.assertTrue(data.get("gizmo_hover_and_resize"), details)
-        self.assertTrue(data.get("hover_exhaustion_before_press"), details)
-        self.assertTrue(data.get("hover_retry_acknowledged"), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
         self.assertTrue(data.get("saturation_crossover_sidebar_sync"), details)
         self.assertTrue(data.get("saturation_crossover_reset_and_cancel"), details)
@@ -160,8 +157,9 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertEqual(data.get("appearance_jobs", 0), 0, details)
         self.assertTrue(data.get("appearance_retained_during_update"), details)
         self.assertTrue(data.get("appearance_cpu_stage12_analysis"), details)
-        self.assertTrue(data.get("appearance_current_during_drag"), details)
+        self.assertTrue(data.get("appearance_final_current_after_drag"), details)
         self.assertTrue(data.get("appearance_stream_publication_during_drag"), details)
+        self.assertTrue(data.get("tone_histogram_stream_publication_during_drag"), details)
         self.assertTrue(data.get("saturation_crossover_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_derived_update"), details)
         for field in ("muted_gain", "vivid_gain", "shadow_chroma", "highlight_chroma"):

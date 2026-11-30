@@ -47,15 +47,49 @@ DCTL_STAGES = [
     ("output", "4-XYZ-Output"),
 ]
 
+DCTL_FILES = {
+    locale: {
+        stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
+        for stage, slug in DCTL_STAGES
+    }
+    for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
+}
+
 generate(
     name = "dctl",
     args = GENERATOR_ARGS,
-    outputs = {
-        stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
-        for stage, slug in DCTL_STAGES
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
+    outputs = DCTL_FILES["en"] | DCTL_FILES["zh_HANS"],
     tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+python_tool(
+    name = "release_archiver",
+    main_module = "pg_dctl_tools.release_archive",
+    srcs = {"pg_dctl_tools/release_archive.py": "tools/release_archive.py"},
+)
+
+generate(
+    name = "release_archive",
+    args = [
+        "--file",
+        "LICENSE-APACHE",
+        "$(location //:license_apache)",
+        "--file",
+        "LICENSE-MIT",
+        "$(location //:license_mit)",
+    ] + [
+        arg
+        for locale, directory in [("en", "en"), ("zh_HANS", "zh-Hans")]
+        for stage, filename in DCTL_FILES[locale].items()
+        for arg in [
+            "--file",
+            directory + "/" + filename,
+            "$(location :dctl[" + stage + "])",
+        ]
+    ],
+    outputs = {"zip": "perceptual_grade_dctl.zip"},
+    tool = ":release_archiver",
     visibility = ["PUBLIC"],
 )
 

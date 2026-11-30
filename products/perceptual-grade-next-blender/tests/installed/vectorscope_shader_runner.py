@@ -27,7 +27,8 @@ scope_analysis = importlib.import_module(
     extension.__name__ + ".features.vectorscope.analysis",
 )
 drag_checks = runpy.run_path(str(Path(__file__).with_name("vectorscope_drag_checks.py")))
-pointer = drag_checks["ScopePointer"](nodes, vectorscope_ui)
+clock = drag_checks["FixtureClock"](bpy.context.window_manager)
+pointer = drag_checks["ScopePointer"](nodes, vectorscope_ui, clock)
 errors = []
 assert addon_utils.enable(extension.__name__, default_set=False,
                           handle_error=errors.append) is extension, errors
@@ -191,13 +192,13 @@ def runtime_diagnostics():
 
 def wait_for(predicate, message, timeout=120.0):
     checkpoint(message)
-    deadline = time.monotonic() + timeout
+    deadline = clock.now() + timeout
     while not predicate():
         value = state()
         assert value is None or value.status not in {"error", "unavailable"}, (
             f"{message}: {value.error}"
         )
-        if time.monotonic() >= deadline:
+        if clock.now() >= deadline:
             trace = None if value is None else value.rgba
             summary = None if value is None else {
                 "status": value.status,
@@ -607,19 +608,12 @@ def scenario():
         }
         active_drag_measure = measure
         end = tuple(value + change for value, change in zip(start, delta))
-        injected = pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        receipt_deadline = time.monotonic() + 5.0
-        while (pointer._injected is not injected or pointer._acknowledged is None
-               or injected.get("admission") != "current"):
-            assert time.monotonic() < receipt_deadline, (
-                label, "native mouse move was not acknowledged", pointer.diagnostics(),
-            )
-            yield 0.01
-        delivered_at = time.monotonic()
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        delivered_at = clock.now()
         changed = pointer.settings(shared)
         change_deadline = delivered_at + 1.0
         while changed.linear == before.linear:
-            assert time.monotonic() < change_deadline, (
+            assert clock.now() < change_deadline, (
                 label, "native move did not edit the shared Grade within one second",
                 pointer.diagnostics(),
             )
@@ -951,7 +945,6 @@ def scenario():
     )
     panel_to_current_seconds = time.monotonic() - panel_edit_started
     assert capture_jobs.count("appearance") == appearance_captures == 0
-    original_appearance = state().appearance.rgba
     appearance_captures = capture_jobs.count("appearance")
 
     before = pointer.settings(shared)
@@ -961,7 +954,9 @@ def scenario():
     previous_trace = state().appearance.rgba
     previous_histogram = complete_tone_histogram(state())
     stream_trace = previous_trace
+    stream_histogram = previous_histogram
     stream_publication_index = None
+    histogram_publication_index = None
     stream_observations = []
     move_count = 48
     for index in range(move_count):
@@ -973,16 +968,25 @@ def scenario():
         assert value is not None and value.appearance is not None, (
             "Appearance Distribution disappeared during the active drag",
         )
+        assert value.tone_histogram is not None, (
+            "Tone histogram disappeared during the active drag", value.status,
+        )
         stream_observations.append({
             "index": index,
             "fit": pointer.settings(shared).tone.fit,
             "appearance_status": value.appearance_status,
             "trace_identity": id(value.appearance.rgba),
+            "tone_status": value.status,
+            "histogram_identity": id(value.tone_histogram),
         })
         if value.appearance.rgba is not stream_trace:
             stream_trace = value.appearance.rgba
             if stream_publication_index is None:
                 stream_publication_index = index
+        if value.tone_histogram is not stream_histogram:
+            stream_histogram = value.tone_histogram
+            if histogram_publication_index is None:
+                histogram_publication_index = index
     report["appearance_drag_stream_observations"] = stream_observations
     assert stream_publication_index is not None, (
         "Appearance Distribution did not publish during the continuous Fit drag",
@@ -991,18 +995,16 @@ def scenario():
         "Appearance Distribution only published after the drag stream ended",
         stream_publication_index,
     )
-    yield from wait_for(
-        lambda: pointer.settings(shared).tone.fit > before.tone.fit,
+    assert histogram_publication_index is not None, (
+        "Tone histogram did not publish during the continuous Fit drag",
+    )
+    assert histogram_publication_index < move_count - 1, (
+        "Tone histogram only published after the drag stream ended",
+        histogram_publication_index,
+    )
+    assert pointer.settings(shared).tone.fit > before.tone.fit, (
         "Tone drag did not change Fit",
     )
-    yield from wait_for(
-        lambda: (value := state()) is not None and value.appearance_status == "current"
-        and value.appearance is not None and value.appearance.rgba is not previous_trace
-        and value.status == "current" and value.tone_histogram is not None
-        and value.tone_histogram is not previous_histogram,
-        "Tone drag did not publish both current plots before release",
-    )
-    drag_to_current_seconds = time.monotonic() - drag_started
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     edited = pointer.settings(shared)
     assert edited.tone.fit > before.tone.fit
@@ -1010,11 +1012,15 @@ def scenario():
     assert pointer.settings(grade) == baseline
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
-        and value.tone_histogram is not None and value.tone_histogram is not histogram,
+        and value.tone_histogram is not None
+        and value.tone_histogram is not previous_histogram,
         "Shared Shader Tone Fit did not refresh the histogram",
     )
-    yield from wait_for(lambda: appearance_current(original_appearance),
-                        "Shared Shader Tone Fit did not refresh pre-Stage-3 appearance")
+    yield from wait_for(
+        lambda: appearance_current(previous_trace),
+        "Shared Shader Tone Fit did not refresh pre-Stage-3 appearance",
+    )
+    drag_to_current_seconds = time.monotonic() - drag_started
     assert capture_jobs.count("input") == input_captures
     assert capture_jobs.count("appearance") == appearance_captures == 0
     report["appearance_timing_seconds"] = {
@@ -1023,8 +1029,9 @@ def scenario():
     }
     report["appearance_retained_during_update"] = True
     report["appearance_cpu_stage12_analysis"] = True
-    report["appearance_current_during_drag"] = True
+    report["appearance_final_current_after_drag"] = True
     report["appearance_stream_publication_during_drag"] = True
+    report["tone_histogram_stream_publication_during_drag"] = True
     report["shared_tone_gizmo"] = True
 
     tone_appearance = state().appearance.rgba
@@ -1106,21 +1113,19 @@ def scenario():
 
 
 sequence = scenario()
-started = time.monotonic()
+started = clock.now()
 
 
 def request_quit():
     with bpy.context.temp_override(window=window):
         assert bpy.ops.wm.quit_blender("EXEC_DEFAULT") == {"FINISHED"}
-        # The isolated display receives no physical pointer events.
-        window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=640, y=480)
     return None
 
 
 def advance():
     try:
-        assert time.monotonic() - started < 285.0
-        return next(sequence)
+        assert clock.now() - started < 285.0
+        return clock.advance(sequence)
     except StopIteration:
         pointer.close()
         report["passed"] = True

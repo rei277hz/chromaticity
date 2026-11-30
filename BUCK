@@ -1,8 +1,21 @@
 load("//build_defs:artifacts.bzl", "verification_group")
+load("//build_defs:perceptual_grade_release.bzl", "perceptual_grade_release")
 
 export_file(
     name = "documentation",
     src = "README.md",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "license_apache",
+    src = "LICENSE-APACHE",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "license_mit",
+    src = "LICENSE-MIT",
     visibility = ["PUBLIC"],
 )
 
@@ -15,6 +28,11 @@ alias(
 alias(
     name = "perceptual_grade_next",
     actual = "//products/perceptual-grade-next-blender:extension",
+    visibility = ["PUBLIC"],
+)
+
+perceptual_grade_release(
+    name = "perceptual_grade_release",
     visibility = ["PUBLIC"],
 )
 
