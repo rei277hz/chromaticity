@@ -74,23 +74,63 @@ def curve_point(rect, source, target, peak_j):
 
 
 def saturation_crossover_point(rect, value):
-    """Return the guide position for the compressed saturation crossover."""
+    """Return the handle position for the stored crossover coordinate."""
     x, y, width, _height = rect
     return (x + value * width, y)
 
 
-def saturation_crossover_hit(rect, value, point, scale):
-    """Return whether a pointer is close enough to the crossover guide."""
-    marker = saturation_crossover_point(rect, value)
+def _scale_saturation_position(value, gain):
+    """Scale raw saturation in the plot's compressed coordinate."""
+    gained = value * gain
+    return gained / math.hypot(math.sqrt((1. - value) * (1. + value)), gained)
+
+
+def _saturation_crossover_gain(tone):
+    # The Stage 2 radial map uses the geometric mean of the gains at crossover.
+    return math.exp2((tone.muted_gain + tone.vivid_gain) * .5)
+
+
+def saturation_crossover_guide_x(rect, tone):
+    """Return the distribution x-coordinate of the post-gain crossover."""
+    x, _y, width, _height = rect
+    position = _scale_saturation_position(
+        tone.saturation_crossover, _saturation_crossover_gain(tone),
+    )
+    return x + width * position
+
+
+def saturation_crossover_hit(rect, tone, point, scale):
+    """Return the saturation crossover part under the pointer, if any."""
+    handle = saturation_crossover_point(rect, tone.saturation_crossover)
     band = _CROSSOVER_HIT_RADIUS * scale
-    return (math.dist(point, marker) <= band
-            or contains(rect, point) and abs(point[0] - marker[0]) <= band)
+    if math.dist(point, handle) <= band:
+        return "handle"
+    if (contains(rect, point)
+            and abs(point[0] - saturation_crossover_guide_x(rect, tone)) <= band):
+        return "segment"
+    return None
 
 
 def drag_saturation_crossover(rect, value, dx):
     """Move the marker in plot space and return its compressed coordinate."""
     position = value + dx / rect[2]
     return min(_CROSSOVER_MAX, max(_CROSSOVER_MIN, position))
+
+
+def drag_saturation_crossover_guide(rect, tone, value, dx):
+    """Move the post-gain guide with the pointer and invert its coordinate."""
+    if dx == 0.:
+        return value
+    gain = _saturation_crossover_gain(tone)
+    if gain == 1.:
+        return drag_saturation_crossover(rect, value, dx)
+    position = _scale_saturation_position(value, gain) + dx / rect[2]
+    if position <= _scale_saturation_position(_CROSSOVER_MIN, gain):
+        return _CROSSOVER_MIN
+    if position >= _scale_saturation_position(_CROSSOVER_MAX, gain):
+        return _CROSSOVER_MAX
+    value = _scale_saturation_position(position, 1. / gain)
+    return min(_CROSSOVER_MAX, max(_CROSSOVER_MIN, value))
 
 
 def tone_crossover_point(rect, peak_j, value):
@@ -112,7 +152,7 @@ def appearance_crossover_at(rect, tone, point, scale):
     )
     if math.dist(point, marker) <= band:
         return "tone_crossover"
-    if saturation_crossover_hit(rect, tone.saturation_crossover, point, scale):
+    if saturation_crossover_hit(rect, tone, point, scale) is not None:
         return "saturation_crossover"
     if not contains(rect, point):
         return None
@@ -134,7 +174,7 @@ def appearance_control_at(rect, tone, point, scale):
     for field, strip in appearance_gain_strips(rect, tone_y, scale).items():
         if contains(strip, point):
             return field
-    saturation_x, _ = saturation_crossover_point(rect, tone.saturation_crossover)
+    saturation_x = saturation_crossover_guide_x(rect, tone)
     return "muted_gain" if point[0] < saturation_x else "vivid_gain"
 
 

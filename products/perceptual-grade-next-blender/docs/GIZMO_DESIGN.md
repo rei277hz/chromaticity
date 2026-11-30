@@ -113,17 +113,19 @@ The numerator is the fitted `K` from `//libraries/hdr-color-picker-core:radius_f
 Ticks display the compressed coordinate. Black is at zero and infinite
 saturation is at the right edge, labeled `1`.
 
-Drag the dashed cyan guide or the rhombus at its bottom end to adjust
-Saturation Crossover. Its value is the compressed coordinate, with a default
-of `0.5` and range of `0–0.99`. Tone correction runs first, then all four
-chroma controls operate on the corrected appearance. Muted and Vivid gains use
-the compressed saturation coordinate. Drag the dashed orange guide or the
-circle at its left end to adjust C Tone Crossover. It specifies normalized
-output-neutral lightness where Shadow Chroma and Highlight Chroma reach zero,
-with a default of `0.45` and range of `0.1–1.4`. A value of `1` corresponds to
-neutral output J of 100. Gain transitions use post-Tone `abs(J_A)`.
+Drag the dashed cyan guide or its rhombus handle horizontally to adjust
+Saturation Crossover. The rhombus marks the stored compressed coordinate,
+with a default of `0.5` and range of `0–0.99`. The dashed guide marks where
+that crossover lands after Muted and Vivid gains. Tone correction runs first,
+then all four chroma controls operate on the corrected appearance.
 
-Hover the plot body to highlight C Muted Gain left of the Saturation Crossover
+Drag the dashed orange guide or the circle at its left end to adjust C Tone
+Crossover. It specifies normalized output-neutral lightness where Shadow
+Chroma and Highlight Chroma reach zero, with a default of `0.45` and range of
+`0.1–1.4`. A value of `1` corresponds to neutral output J of 100. Gain
+transitions use post-Tone `abs(J_A)`.
+
+Hover the plot body to highlight C Muted Gain left of the dashed cyan guide
 or C Vivid Gain to its right. The top and bottom 12% of the plot select
 Highlight Chroma above C Tone Crossover and Shadow Chroma below it, with
 shorter entry zones when the guide is close to an edge. Crossover guides
