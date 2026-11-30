@@ -1,5 +1,6 @@
 """Measure timeline playback using the same endpoints as a native drag."""
 
+import hashlib
 import math
 import time
 
@@ -30,23 +31,28 @@ def visible_cadence(captures, classify, started_ns, ended_ns, *, request_id):
 
 
 def measure_playback(bpy, nodes, scene, window, node, control, endpoints, duration, interval_ms,
-                     *, signature, settled, wait_for, wait_palette):
+                     *, signature, settled, wait_for, wait_palette, ramp=False, before_play=None,
+                     after_stop=None):
     """Start and stop Blender's native Timeline and witness the selected frame."""
     fps = min(240, max(1, round(1000 / interval_ms)))
     scene.render.fps = fps
     scene.render.fps_base = fps * interval_ms / 1000
     scene.sync_mode = "NONE"
     scene.frame_start = 1
-    scene.frame_end = max(4, math.ceil(duration * 1000 / interval_ms) + 3)
+    scene.frame_end = 24 if ramp else max(4, math.ceil(duration * 1000 / interval_ms) + 3)
     scene.frame_set(1)
     neutral_signature = signature()
     values = [getattr(node, control)]
-    values.extend(endpoints[index % len(endpoints)] for index in range(scene.frame_end - 1))
+    if ramp:
+        keyframes = ((1, values[0]), (scene.frame_end, -3.0))
+    else:
+        values.extend(endpoints[index % len(endpoints)] for index in range(scene.frame_end - 1))
+        keyframes = enumerate(values, start=1)
     tree = node.id_data
     path = node.path_from_id(control)
     try:
         with nodes._suspend(node):
-            for frame, value in enumerate(values, start=1):
+            for frame, value in keyframes:
                 setattr(node, control, value)
                 if not tree.keyframe_insert(data_path=path, frame=frame):
                     raise RuntimeError(f"Blender rejected the {control} keyframe at {frame}")
@@ -55,10 +61,12 @@ def measure_playback(bpy, nodes, scene, window, node, control, endpoints, durati
         strip = animation.action.layers[0].strips[0]
         curve = strip.channelbag(animation.action_slot).fcurves.find(path)
         for key in curve.keyframe_points:
-            key.interpolation = "CONSTANT"
+            key.interpolation = "LINEAR" if ramp else "CONSTANT"
         scene.frame_set(1)
         yield from wait_for(lambda: settled(neutral_signature), "Playback baseline did not become current")
         yield from wait_palette(neutral_signature)
+        if before_play is not None:
+            yield from before_play()
 
         frames = []
         worker_times = []
@@ -134,21 +142,121 @@ def measure_playback(bpy, nodes, scene, window, node, control, endpoints, durati
             raise RuntimeError("Native Timeline playback did not remain active until stopped")
         frame = scene.frame_current
         value = getattr(node, control)
-        if not frames or value != values[frame - 1]:
+        if not frames or not math.isclose(value, curve.evaluate(frame), abs_tol=1e-6):
             raise RuntimeError(f"Timeline did not evaluate {control} at the stopped frame {frame}")
         wanted = signature()
         yield from wait_for(lambda: settled(wanted), "Stopped Grade did not install the full selected frame")
         capture = yield from wait_palette(wanted, after_ns=stopped_ns)
+        if after_stop is not None:
+            yield from after_stop(stopped_ns)
         return started_ns, stopped_ns, {
             "frame_interval_ms": interval_ms, "evaluated_frames": frames,
+            "interpolation": "LINEAR" if ramp else "CONSTANT",
             "worker_completions": sum(started_ns <= value < stopped_ns for value in worker_times),
             "delivered_preparations": sum(started_ns <= value < stopped_ns for value in delivery_times),
             "published_frames": sum(started_ns <= value < stopped_ns for value in installation_times),
             "stopped_frame": frame, "stopped_value": value, "stopped_signature": wanted,
-            "stopped_capture": capture,
+            "stopped_full": settled(wanted), "stopped_capture": capture,
         }
     finally:
         tree.animation_data_clear()
+
+
+def material_playback(bpy, nodes, scene, window, editor, node, config, *, captures, request_id,
+                      matches, expected, signature, settled, wait_for, wait_palette):
+    """Watch real Material Preview pixels and the plots delivered to the Gizmo draw call."""
+    ui = nodes.vectorscope_ui
+    key = ui.editor.key(window, editor)
+    region = next(item for item in editor.regions if item.type == "WINDOW")
+    runtime = ui._runtime
+    draw = ui.display.draw
+    create_job = runtime.create_job
+    jobs = []
+    draws = []
+    enabled = config["gizmo"]
+    opened = False
+
+    def capture_job(*args, **kwargs):
+        job = create_job(*args, **kwargs)
+        jobs.append(time.perf_counter_ns())
+        return job
+
+    def observed_draw(region, box, state, editor_key, stage, *args):
+        draw(region, box, state, editor_key, stage, *args)
+        if editor_key != key or stage != "TONE" or state is None:
+            return
+        histogram, appearance = state.tone_histogram, state.appearance
+        if histogram is not None and appearance is not None:
+            draws.append({
+                "time_ns": time.perf_counter_ns(), "status": state.status,
+                "appearance_status": state.appearance_status,
+                "histogram": hashlib.sha256(histogram).hexdigest(),
+                "appearance": hashlib.sha256(appearance.rgba).hexdigest(),
+            })
+
+    def current_draw(after=0):
+        return bool(draws and draws[-1]["time_ns"] >= after
+                    and draws[-1]["status"] == draws[-1]["appearance_status"] == "current")
+
+    def warm_scope():
+        nonlocal opened
+        if enabled:
+            with bpy.context.temp_override(window=window, area=editor, region=region):
+                if bpy.ops.perceptual_grade.toggle_vectorscope() != {"FINISHED"}:
+                    raise RuntimeError("Could not enable the Shader Grade Gizmo")
+                opened = True
+                ui._change_stage(key, "TONE")
+            yield from wait_for(current_draw, "Tone Gizmo did not draw both initial plots")
+
+    def stopped_scope(stopped):
+        if enabled:
+            yield from wait_for(lambda: current_draw(stopped)
+                                and any(job >= stopped for job in jobs),
+                                "Tone Gizmo did not draw a fresh stopped-frame capture")
+
+    ui.display.draw = observed_draw
+    runtime.create_job = capture_job
+    try:
+        start, stop, measured = yield from measure_playback(
+            bpy, nodes, scene, window, node, "exposure", (), config["drag_duration"],
+            config["interval_ms"], signature=signature, settled=settled, wait_for=wait_for,
+            wait_palette=wait_palette, ramp=True, before_play=warm_scope, after_stop=stopped_scope,
+        )
+    finally:
+        ui.display.draw = draw
+        runtime.create_job = create_job
+        if opened:
+            with bpy.context.temp_override(window=window, area=editor, region=region):
+                bpy.ops.perceptual_grade.toggle_vectorscope()
+
+    # Require visible differences larger than the full pixel tolerance. Adjacent
+    # interpolated frames can be indistinguishable after the display transform.
+    frames = measured["evaluated_frames"]
+    palettes = {frame["value"]: expected(frame["value"]) for frame in frames}
+    visible = []
+    last = expected(0.)
+    for capture in captures:
+        if (capture["request_id"] != request_id or capture["start_ns"] < start
+                or capture["end_ns"] > stop or matches(capture["observed"], last, tolerance=4)):
+            continue
+        candidates = [
+            frame for frame in frames
+            if (frame["observed_ns"] <= capture["start_ns"]
+                and matches(capture["observed"], palettes[frame["value"]]))
+        ]
+        if candidates:
+            frame = candidates[-1]
+            visible.append({
+                "frame": frame["frame"], "value": frame["value"],
+                "capture": capture, "expected": palettes[frame["value"]],
+            })
+            last = palettes[frame["value"]]
+    return {
+        **measured, "started_ns": start, "ended_ns": stop, "visible_changes": visible,
+        "capture_starts": jobs,
+        "plot_draws": [draw for draw in draws if start <= draw["time_ns"] < stop],
+        "stopped_plots": draws[-1] if draws else None,
+    }
 
 
 def compare_controls(bpy, nodes, scene, window, node, widgets, recipes, report, config, *,

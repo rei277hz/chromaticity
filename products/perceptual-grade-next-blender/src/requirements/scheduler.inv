@@ -16,6 +16,15 @@
   },
   "properties": [
     {
+      "name": "frame_reconciliation_precedes_preview_and_yields_to_recovery",
+      "lets": {
+        "frame": "WorkPriority('frame', 1)",
+        "preview": "WorkPriority('consistency', 2, preview_turn=True)",
+        "lifecycle": "WorkPriority('lifecycle', 3)"
+      },
+      "assert": "precedes(frame, preview) and precedes(lifecycle, frame) and not admitted('frame', 'recovering')"
+    },
+    {
       "name": "render_precedes_plot",
       "lets": {
         "render": "WorkPriority('render', 1)",

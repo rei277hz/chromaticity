@@ -88,9 +88,12 @@ bounded to 512 pixels per edge. Larger buffers are averaged by area and
 alpha so narrow features contribute to the reduced pixels. Linear edits
 recompute the trace from cached RGBA while the capture remains current.
 The scope updates when the frame, source pixels, geometry, or viewport
-changes. During playback, a complete capture of the same source can remain
-visible with **Updating** as newer frames are captured. Capture failures and
-unavailable contexts appear in the scope.
+changes. During playback, an open Gizmo reuses one compatible capture from
+the start of playback and recalculates its plots with the Grade settings at
+the playhead. The plots show **Updating** because their source pixels are
+frozen. A Gizmo opened during playback waits for the stopped-frame capture.
+Stopping playback refreshes the source pixels for the selected frame.
+Capture failures and unavailable contexts appear in the scope.
 
 ## Tone Appearance Distribution
 

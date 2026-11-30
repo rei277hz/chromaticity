@@ -1087,6 +1087,14 @@ _LEGACY_PENDING_MESSAGES = {
 def _pending_message(node):
     pending = node.get(_NODE_PENDING)
     if not pending:
+        # A native reader can delay reconciliation past the frame's first draw.
+        if (_frame_reconcile_scenes and _is_per_node_grade_node(node)
+                and not node.get(_NODE_ERROR)
+                and not getattr(node, "pg_use_bake", False)):
+            record = _node_stores.get(node.as_pointer())
+            if (record is not None and record["state"].applied_signature is not None
+                    and record["state"].applied_signature != _settings_signature_for(node)):
+                return localization.tr("status.showing_last_good")
         return None
     if isinstance(pending, str) and pending in localization.CATALOGS["en"]:
         message_id = pending
@@ -2469,22 +2477,34 @@ def _start_scheduled_preparation(source):
 def _advance_preparation(source, lane):
     runtime = _preparation_runtime
     records = _publication_records(source, lane)
+    key = (source, lane)
     if (source not in _scheduled_preparations and not runtime.pending_for(source)
-            and (source, lane) not in _grade_resources.pending
+            and key not in _grade_resources.pending
             and any(not _node_kernel_current(record["node"]) for record in records)):
         failures = _refresh_nodes(tuple(record["node"] for record in records))
         if failures:
             raise failures[-1][1]
-    if not _preparation_turn_ready(source, lane):
-        return 0.01
-    _start_scheduled_preparation(source)
     if lane == "lut":
+        _start_scheduled_preparation(source)
         runtime.pump_main_thread(
             (source,), preempt=_scheduler.is_promoted(_consistency_task_key(source)))
-    failures = _handle_preparation_completions(runtime.collect((source,)), (source,))
+    completions = runtime.collect((source,))
+    had_receipt = bool(completions) or key in _grade_resources.pending
+    failures = _handle_preparation_completions(completions, (source,))
     if failures:
         raise failures[-1][1]
-    key = (source, lane)
+    if lane == "grade" and not _frame_reconcile_scenes and not _frame_change_active:
+        # Keep the replaceable successor on the host until the previous job's
+        # receipt has settled. The coordinator never queues an older successor.
+        if (source in _scheduled_preparations and not runtime.pending_for(source)
+                and key not in _grade_resources.pending):
+            if all(_node_kernel_current(record["node"]) for record in records):
+                _scheduled_preparations.pop(source, None)
+            elif (had_receipt and _scheduled_preparations[source][4] is not None
+                  and _scheduler.yield_preview_to_waiting_task()):
+                return 0.01
+            elif not _scheduler.playback_analysis_active and not runtime.lane_busy(lane):
+                _start_scheduled_preparation(source)
     if (source in _scheduled_preparations or runtime.pending_for(source)
             or key in _grade_resources.pending):
         return 0.01
@@ -2511,9 +2531,12 @@ def _schedule_preparation(source, request):
 
 
 def _preparation_turn_ready(source, lane):
+    # Receipt delivery must remain runnable even while the lane is occupied.
     return (lane != "grade" or source not in _scheduled_preparations
+            or _preparation_runtime.pending_for(source)
+            or (source, lane) in _grade_resources.pending
             or not _preparation_runtime.lane_busy(lane)
-            or _preparation_runtime.is_running(source))
+            or _preparation_runtime.failure is not None)
 
 
 def _ensure_consistency_task(source, lane):
@@ -2538,6 +2561,9 @@ def _ensure_consistency_task(source, lane):
                 lambda: _stack_preview_current(source) if lane == "lut" else False
             ),
             image_preview=lane == "grade",
+            receipt_ready=(lambda: (_preparation_runtime.has_receipt_for(source)
+                                    or (source, lane) in _grade_resources.pending)
+                           ) if lane == "grade" else None,
         )
     _scheduler.wake(key)
 
@@ -3952,6 +3978,11 @@ def _frame_change_post(scene, *_args):
     global _frame_change_active
     _frame_change_active = False
     _observe_evaluated_frame(scene)
+    if (_scheduler is not None and threading.current_thread() is threading.main_thread()
+            and scene.as_pointer() in _playback_sessions):
+        # Give the scheduler the native gap before the next preview/Viewer job.
+        observe_scheduled_work()
+        _scheduler.service_playback_frame(_FRAME_TASK)
     if (_scheduler is None and threading.current_thread() is threading.main_thread()
             and scene.as_pointer() in _playback_sessions
             and _preparation_runtime is not None and not _lifecycle.reset_pending):
@@ -3973,14 +4004,18 @@ def _frame_change_post(scene, *_args):
 def _playback_begin(scene, *_args):
     scene = scene or getattr(bpy.context, "scene", None)
     if scene is not None:
-        _playback_sessions[scene.as_pointer()] = next(_playback_serial)
+        pointer = scene.as_pointer()
+        _playback_sessions[pointer] = next(_playback_serial)
+        vectorscope_ui.playback_begin(pointer)
 
 
 @persistent
 def _playback_end(scene, *_args):
     scene = scene or getattr(bpy.context, "scene", None)
     if scene is not None:
-        _playback_sessions.pop(scene.as_pointer(), None)
+        pointer = scene.as_pointer()
+        if _playback_sessions.pop(pointer, None) is not None:
+            vectorscope_ui.playback_end(pointer)
         _observe_evaluated_frame(scene)
 
 
@@ -4418,7 +4453,7 @@ def observe_scheduled_work():
     if _scheduler.phase != "ready":
         return
     if _frame_reconcile_scenes and not _scheduler.has(_FRAME_TASK):
-        _scheduler.submit(_FRAME_TASK, "consistency", _advance_frame_reconciliation)
+        _scheduler.submit(_FRAME_TASK, "frame", _advance_frame_reconciliation)
 
 
 def collect_viewer_receipts():

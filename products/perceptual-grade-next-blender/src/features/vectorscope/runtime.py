@@ -91,6 +91,21 @@ class _ActiveAnalysis:
     lookup_timing: tuple | None = None
 
 
+@dataclass
+class _PlaybackCapture:
+    """One authorized input snapshot for the lifetime of an open playback binding."""
+
+    signature: str
+    domain: tuple
+    samples: np.ndarray | None
+
+
+def _capture_domain(route, space):
+    view = route.get("view", {})
+    return (route.get("source_signature"), route.get("scene_key"), route.get("object_key"),
+            view.get("viewport"), view.get("view_layer"), view.get("engine"), space)
+
+
 def _analyze_pixels(linear, tone, rgba):
     """Analyze captured pixels without accessing Blender-owned state."""
     started = time.perf_counter_ns()
@@ -217,6 +232,9 @@ class ScopeRuntime:
         self.payloads = {}
         self._input_analyses = {}
         self.displays = {}
+        self.playing_scenes = set()
+        self.playback_inputs = {}
+        self.last_captures = {}
         self.samples = OrderedDict()
         self.sample_bytes = 0
         self.active = None
@@ -296,7 +314,7 @@ class ScopeRuntime:
                     scope.source_signature, scope.analysis_signature,
                     scope.source_generation, scope.revision,
                 )
-        elif event.kind in {"release", "unavailable", "reset"}:
+        elif event.kind in {"release", "unavailable", "reset", "playback_end"}:
             scope = transition.state.scope
             if scope.desired_generation is None:
                 self.demands.pop(key, None)
@@ -335,6 +353,17 @@ class ScopeRuntime:
                 self._enqueue(ticket, keep_priority=event.kind == "deferred")
         if effects.retain_samples and capture is not None:
             self._remember_samples(capture.capture_signature, samples)
+            frozen = self.playback_inputs.get(key)
+            if frozen is not None and frozen.signature == capture.capture_signature:
+                frozen.samples = samples
+            else:
+                payload = self.payloads.get(key)
+                demand = self.demands.get(key)
+                if payload is not None and demand is not None and (
+                        demand.capture_signature == capture.capture_signature):
+                    self.last_captures[key] = (
+                        capture.capture_signature, _capture_domain(payload.route, payload.space),
+                    )
         if effects.publish:
             started = self._clock()
             if isinstance(trace, _InputAnalysis):
@@ -422,6 +451,11 @@ class ScopeRuntime:
             editor=editor_key,
             prerequisites=prerequisites,
             resources=("gpu",) if needs_gpu else (),
+            playback_capture=not cached,
+            playback_scope=key in self.playback_inputs,
+            playback_scope_active=lambda: (key in self.playback_inputs
+                                           and self.analysis_active is not None
+                                           and self.analysis_active.ticket.key == key),
         )
 
     def _capture_needs_gpu(self, key):
@@ -455,6 +489,9 @@ class ScopeRuntime:
         if (ticket is not None
                 and self._cached_samples(ticket.capture_signature) is not None):
             return True
+        editor = self.editors.get(key)
+        if editor is not None and editor.frame[0] in self.playing_scenes:
+            return False
         return (self.upstream_ready is None
                 or self.upstream_ready(self._plot_grades.get(key, ())))
 
@@ -586,6 +623,10 @@ class ScopeRuntime:
         samples = self.samples.get(signature)
         if samples is not None:
             self.samples.move_to_end(signature)
+        else:
+            for frozen in self.playback_inputs.values():
+                if frozen.signature == signature and frozen.samples is not None:
+                    return frozen.samples
         return samples
 
     @staticmethod
@@ -605,6 +646,73 @@ class ScopeRuntime:
             return routes.vectorscope_mesh_witness(mesh)
         except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
             return None
+
+    def playback_begin(self, scene_pointer):
+        if scene_pointer in self.playing_scenes or self._shutting_down:
+            return ()
+        keys = tuple(key for key, editor in self.editors.items()
+                     if editor.frame[0] == scene_pointer)
+        for key in keys:
+            ticket = self.demands.get(key)
+            payload = self.payloads.get(key)
+            if ticket is None or payload is None:
+                continue
+            domain = _capture_domain(payload.route, payload.space)
+            active = self.active
+            analysis = self.analysis_active
+            signature = ticket.capture_signature
+            samples = self._cached_samples(signature)
+            previous = self.last_captures.get(key)
+            if samples is None and previous is not None and previous[1] == domain:
+                samples = self._cached_samples(previous[0])
+                if samples is not None:
+                    signature = previous[0]
+            if (samples is None and active is None and analysis is None
+                    and key in self.queued and self.coordinator is not None
+                    and threading.current_thread() is self._main_thread):
+                self.coordinator.dispatch_playback_capture(self._task_key(key))
+                samples = self._cached_samples(signature)
+            active = self.active
+            analysis = self.analysis_active
+            has_capture = (active is not None and self._paused_capture is None
+                           and active.ticket.key == key
+                           and active.ticket.capture_signature == ticket.capture_signature)
+            if has_capture:
+                signature = ticket.capture_signature
+                samples = self._cached_samples(signature)
+            if (analysis is not None and analysis.ticket.key == key
+                    and analysis.ticket.capture_signature == ticket.capture_signature):
+                samples = analysis.samples
+                signature = ticket.capture_signature
+            if samples is not None or has_capture:
+                self.playback_inputs[key] = _PlaybackCapture(signature, domain, samples)
+                if self.coordinator is not None:
+                    self.coordinator.mark_playback_scope(self._task_key(key), True)
+            elif self._scope_state(key).desired_generation is not None:
+                self._release_playback_demand(key)
+        self.playing_scenes.add(scene_pointer)
+        return keys
+
+    def _release_playback_demand(self, key, *, stopped=False):
+        self.playback_inputs.pop(key, None)
+        if self.coordinator is not None:
+            self.coordinator.mark_playback_scope(self._task_key(key), False)
+        event = policy.Event("playback_end" if stopped else "release")
+        self._dispatch(key, event)
+        self._dispatch(_AppearanceKey(key), event)
+
+    def playback_end(self, scene_pointer):
+        if scene_pointer not in self.playing_scenes:
+            return ()
+        self.playing_scenes.remove(scene_pointer)
+        keys = tuple(key for key, editor in self.editors.items()
+                     if editor.frame[0] == scene_pointer)
+        for key in keys:
+            self._release_playback_demand(key, stopped=True)
+            self.last_captures.pop(key, None)
+            self.source_epochs[key] = next(self.epoch)
+            self._mark_source_changed(key)
+        return keys
 
     def has_editor(self, key):
         """Return whether the host still owns an observed editor binding."""
@@ -755,6 +863,10 @@ class ScopeRuntime:
             raise RuntimeError("Vectorscope observation must run on Blender's main thread")
         revision = self._revision(key)
         try:
+            playing = self.editors[key].frame[0] in self.playing_scenes
+            frozen = self.playback_inputs.get(key)
+            if playing and frozen is None:
+                return None
             route_started = self._clock()
             dependencies = []
             upstream = []
@@ -762,7 +874,11 @@ class ScopeRuntime:
             route_options = {"dependencies": dependencies,
                              "upstream_grades": upstream, "watch": watch}
             route = routes.describe_vectorscope(node, context, viewport, **route_options)
+            space = self.working_space()
             selection = self._selection(node), self._target(node)
+            if frozen is not None and _capture_domain(route, space) != frozen.domain:
+                self._release_playback_demand(key)
+                return None
             pointers = frozenset(
                 int(item.as_pointer()) for item in dependencies
                 if getattr(item, "as_pointer", None) is not None
@@ -818,8 +934,8 @@ class ScopeRuntime:
             source_signature = self._digest((selection, route["source_signature"]))
             capture_identity = (route["capture_signature"], selection, epoch)
             linear = self.linear_settings(node)
-            space = self.working_space()
-            capture_signature = self._digest(capture_identity)
+            capture_signature = (frozen.signature if frozen is not None
+                                 else self._digest(capture_identity))
             analysis_signature = self._analysis_signature(capture_signature, linear, space, tone)
             route_finished = self._clock()
             previous = self.demands.get(key)
@@ -867,7 +983,8 @@ class ScopeRuntime:
     def _white_drag_receipt(self, key, node, frame):
         demand = self.demands.get(key)
         payload = self.payloads.get(key)
-        if (demand is None or not isinstance(payload, _Payload) or payload.tone is not None
+        if (frame[0] in self.playing_scenes or demand is None
+                or not isinstance(payload, _Payload) or payload.tone is not None
                 or self._scope_state(key).waiting):
             return None
         with self._observations:
@@ -938,6 +1055,8 @@ class ScopeRuntime:
             revision, appearance_revision,
             getattr(node, "mute", False), getattr(node, "pg_use_bake", False),
         )
+        if frame[0] in self.playing_scenes:
+            readout = policy.playback_readout(readout)
         if not readout.visible:
             return None
         plot = plot if readout.input_show_plot else None
@@ -964,6 +1083,12 @@ class ScopeRuntime:
         payload = self.payloads[ticket.key]
         root = None
         try:
+            editor = self.editors.get(ticket.key)
+            playing = editor is not None and editor.frame[0] in self.playing_scenes
+            frozen = self.playback_inputs.get(ticket.key)
+            if playing and (frozen is None or ticket.capture_signature != frozen.signature):
+                self._dispatch_ticket(ticket, "deferred")
+                return
             lookup_started = self._clock()
             samples = self._cached_samples(ticket.capture_signature)
             if samples is not None:
@@ -972,6 +1097,9 @@ class ScopeRuntime:
                     ticket, payload, samples, "cached",
                     lookup_timing=(lookup_started, lookup_finished),
                 )
+                return
+            if playing:
+                self._dispatch_ticket(ticket, "deferred")
                 return
             gate = None if self.gate is None else self.gate()
             with nullcontext() if gate is None else gate.commit():
@@ -1126,10 +1254,12 @@ class ScopeRuntime:
             result = None
             failure = str(error)
 
+        frozen = self.playback_inputs.get(ticket.key)
         self._dispatch_ticket(
             ticket, "capture_result", success=failure is None,
             error=failure, revision=self._revision(ticket.key),
-            allow_lagging=self.coordinator is None,
+            analysis_signature=ticket.analysis_signature if frozen is not None else None,
+            allow_lagging=self.coordinator is None or frozen is not None,
             samples=active.samples if result is not None else None,
             trace=result,
         )
@@ -1253,8 +1383,9 @@ class ScopeRuntime:
             for key, editor in self.editors.items():
                 if editor.frame[0] != scene_pointer:
                     continue
-                self.source_epochs[key] = next(self.epoch)
-                self._mark_source_changed(key)
+                if scene_pointer not in self.playing_scenes:
+                    self.source_epochs[key] = next(self.epoch)
+                    self._mark_source_changed(key)
                 affected.append(_editor_key(key))
         return tuple(dict.fromkeys(affected))
 
@@ -1297,6 +1428,8 @@ class ScopeRuntime:
             return tuple(keys)
 
     def _forget_observation(self, key, *, release_binding=False):
+        self.playback_inputs.pop(key, None)
+        self.last_captures.pop(key, None)
         self.payloads.pop(key, None)
         self._plot_prerequisites.pop(key, None)
         self._plot_grades.pop(key, None)
@@ -1342,6 +1475,9 @@ class ScopeRuntime:
         self._plot_prerequisites.clear()
         self._plot_grades.clear()
         self.samples.clear()
+        self.playback_inputs.clear()
+        self.playing_scenes.clear()
+        self.last_captures.clear()
         self.sample_bytes = 0
         with self._observations:
             self.dependencies.clear()

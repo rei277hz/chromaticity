@@ -5,7 +5,7 @@ itself runs only inside Blender; it never draws a replacement preview or asks
 Blender to render/read back a second view of the scene.
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import importlib
 import json
 import math
@@ -93,6 +93,7 @@ def main():
     from tools.perceptual_grade.reports import oracle
 
     playback = config.get("playback", False)
+    material_preview = config.get("material_playback", False)
     changed_callback = "_per_node_grade_changed" if playback else "_grade_changed"
     destination = Path(config["report"])
     request_path = Path(config["capture_request"])
@@ -242,7 +243,7 @@ def main():
         viewport.type = "VIEW_3D"
         editor.type = "NODE_EDITOR"
         editor.ui_type = nodes.SHADER_TREE
-        editor.spaces.active.show_region_ui = True
+        editor.spaces.active.show_region_ui = not material_preview
         viewport_key, editor_key = viewport.as_pointer(), editor.as_pointer()
         scheduler_editor_key = (window_key, editor_key)
 
@@ -311,7 +312,7 @@ def main():
         editor.spaces.active.node_tree = tree
         editor.spaces.active.shader_type = "OBJECT"
         space = viewport.spaces.active
-        space.shading.type = "RENDERED"
+        space.shading.type = "MATERIAL" if material_preview else "RENDERED"
         space.overlay.show_overlays = False
         space.show_gizmo = False
         space.region_3d.view_perspective = "ORTHO"
@@ -329,6 +330,7 @@ def main():
         }
         report["profile"] = {
             "engine": scene.render.engine, "view_transform": scene.view_settings.view_transform,
+            "viewport_shading": space.shading.type,
             "look": scene.view_settings.look, "display_device": scene.display_settings.display_device,
             "working_space": nodes._working_space(), "taa_samples": scene.eevee.taa_samples,
             "source_colors": inputs.tolist(), "pixel_tolerance": 2,
@@ -727,6 +729,29 @@ def main():
             capture_enabled(True)
             yield from baseline()
             yield from wait_palette(signature())
+            if material_preview:
+                from tools.perceptual_grade.reports.display_playback import material_playback
+
+                initial = snap()
+
+                def expected(exposure):
+                    return reference_palette(replace(
+                        initial, linear=replace(initial.linear, exposure=exposure),
+                    ))[0]
+
+                def stopped_palette(sig, *, after_ns=None):
+                    if sig not in palette_cache:
+                        cache_settings(sig, snap())
+                    return wait_palette(sig, after_ns=after_ns)
+
+                report["material_playback"] = yield from material_playback(
+                    bpy, nodes, scene, current_window(), area_for(editor_key), grade_node, config,
+                    captures=report["captures"], request_id=request_id, matches=palette_matches,
+                    expected=expected, signature=signature,
+                    settled=lambda sig: current() and state().applied_signature == sig,
+                    wait_for=wait_for, wait_palette=stopped_palette,
+                )
+                return
             widgets = yield from find_widgets()
             report["widgets"] = {name: list(point) for name, point in widgets.items()}
             save()

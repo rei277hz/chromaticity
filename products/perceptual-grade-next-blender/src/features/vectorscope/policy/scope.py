@@ -94,7 +94,7 @@ class Event:
     kind: Literal[
         "request", "schedule", "started", "deferred", "capture_result",
         "derived_request", "derived_result",
-        "release", "unavailable", "reset",
+        "release", "unavailable", "reset", "playback_end",
     ]
     capture_signature: Optional[str] = None
     source_signature: Optional[str] = None
@@ -427,6 +427,7 @@ def step(state: State, event: Event) -> Transition:
             scope.desired_generation is not None
             and scope.capture_signature == scope.active_capture_signature
             and scope.revision == event.revision
+            and (event.analysis_signature is None or event.analysis_signature == scope.analysis_signature)
         )
         same_source = (
             scope.desired_generation is not None
@@ -478,8 +479,9 @@ def step(state: State, event: Event) -> Transition:
             ),
         )
 
-    if event.kind == "release" or event.kind == "unavailable":
+    if event.kind == "release" or event.kind == "unavailable" or event.kind == "playback_end":
         unavailable = event.kind == "unavailable"
+        keep_display = event.kind == "playback_end"
         failure_error = event.error if event.error is not None else "Vectorscope source is unavailable"
         if (
             unavailable
@@ -494,7 +496,7 @@ def step(state: State, event: Event) -> Transition:
         scope = _clear_demand(scope)
         scope = replace(
             scope,
-            published_capture_generation=None,
+            published_capture_generation=scope.published_capture_generation if keep_display else None,
             published_current_generation=None,
             published_source_generation=None,
             published_analysis_generation=None,
@@ -506,7 +508,7 @@ def step(state: State, event: Event) -> Transition:
             State(scope, scheduler),
             Effects(
                 remove_queue=queued_generation is not None,
-                clear=True,
+                clear=not keep_display,
                 cancel=had_demand and active_generation is not None,
             ),
         )
@@ -564,6 +566,16 @@ def status(state: ScopeState, revision: Optional[int], source_valid: bool) -> Re
     if current:
         return Readout("current", None, True)
     return Readout("updating", None, True)
+
+
+def playback_readout(readout: EditorReadout) -> EditorReadout:
+    """A complete analysis of frozen input can only be an updating plot."""
+    return replace(
+        readout,
+        input_status=(readout.input_status if readout.input_status == "error" else "updating"),
+        appearance_status=("updating" if readout.appearance_status in
+                           ("current", "retained", "preview", "idle") else readout.appearance_status),
+    )
 
 
 def project(input_state: ScopeState, appearance_state: ScopeState,

@@ -944,7 +944,7 @@ python_test(
     labels = ["gpu"],
     resources = {
         surface + ".json": "//products/perceptual-grade-next-blender/tools/reports:" + surface + "_playback_timing[json]"
-        for surface in ("shader", "compositor")
+        for surface in ("shader", "compositor", "material", "material_gizmo")
     },
     target_compatible_with = [
         "prelude//os:linux",

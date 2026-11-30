@@ -504,6 +504,123 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(runtime._scope_state(1).published_current_generation,
                          runtime.demands[1].generation)
 
+    def test_playback_reanalyzes_frozen_pixels_and_recaptures_the_stopped_frame(self):
+        pixels = np.array([[[.12, .06, .02, 1.], [.9, .7, .3, 1.]]], dtype=np.float32)
+        node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"))
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+            create_job=Mock(), scheduler=scheduler, analysis_executor=ImmediateExecutor(),
+        )
+        route = {"owner_kind": "compositor", "capture_signature": "initial", "source_signature": "source"}
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels) as capture):
+            initial = self.kernel.ToneSettings()
+            self.observe(runtime, node, tone=initial)
+            scheduler.advance()
+            baseline = self.observe(runtime, node, tone=initial)
+            self.assertEqual(baseline.appearance_status, "current")
+            runtime.playback_begin(self.FRAME[0])
+            for frame_number, exposure in ((2, 2.), (3, -2.)):
+                frame = self.FRAME[0], frame_number, 0.
+                route["capture_signature"] = str(frame_number)
+                runtime.linear_settings = lambda _node: self.kernel.LinearSettings(exposure=exposure)
+                runtime.frame_changed(frame[0])
+                self.observe(runtime, node, frame=frame, tone=initial)
+                now[0] += .1
+                scheduler.advance()
+                updated = self.observe(runtime, node, frame=frame, tone=initial)
+                self.assertEqual((updated.status, updated.appearance_status), ("updating", "updating"))
+                self.assertFalse(np.array_equal(baseline.tone_histogram, updated.tone_histogram))
+                self.assertIsNotNone(updated.appearance)
+                self.assertEqual(capture.call_count, 1)
+            runtime.playback_end(frame[0])
+            self.observe(runtime, node, frame=frame, tone=initial)
+            now[0] += .1
+            scheduler.advance()
+            stopped = self.observe(runtime, node, frame=frame, tone=initial)
+            self.assertEqual((stopped.status, stopped.appearance_status), ("current", "current"))
+            self.assertEqual(capture.call_count, 2)
+
+    def test_playback_opens_no_capture_after_the_first_frame(self):
+        tree = self.changed_id(100, "ShaderNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        create_job = Mock()
+        scheduler = self.scheduler()
+        snapshot = Mock(return_value=(None, "snapshot.blend", []))
+        runtime = self.runtime.ScopeRuntime(
+            snapshot, lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+            create_job=create_job, scheduler=scheduler, analysis_executor=ImmediateExecutor(),
+        )
+        route = {"owner_kind": "material", "capture_signature": "frame", "source_signature": "source"}
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=None)):
+            self.observe(runtime, node)
+            scheduler.submit("render", "render", lambda: None)
+            runtime.playback_begin(self.FRAME[0])
+            scheduler.advance()
+            for key in (1, 2):
+                display = self.observe(runtime, node, key=key)
+                scheduler.advance()
+                self.assertEqual(display.status, "updating")
+                self.assertIsNone(display.rgba)
+            snapshot.assert_not_called()
+            create_job.assert_not_called()
+            runtime.playback_end(self.FRAME[0])
+            self.observe(runtime, node)
+            scheduler.advance()
+            create_job.assert_called_once()
+
+    def test_queued_shader_capture_can_finish_in_playback_and_is_pinned(self):
+        node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "ShaderNodeTree"))
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        pixels = np.full((2, 2, 4), (.2, .4, .3, 1.), dtype=np.float32)
+        job = Mock()
+        job.advance.return_value = {"rgba": pixels}
+        create_job = Mock(return_value=job)
+        runtime = self.runtime.ScopeRuntime(
+            Mock(return_value=(None, "snapshot.blend", [])), lambda _node: self.kernel.LinearSettings(),
+            lambda: "Linear Rec.709", create_job=create_job, scheduler=scheduler,
+            analysis_executor=ImmediateExecutor(),
+        )
+        route = {"owner_kind": "material", "capture_signature": "frame 1", "source_signature": "source"}
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=None)):
+            self.observe(runtime, node)
+            runtime.playback_begin(self.FRAME[0])
+            create_job.assert_called_once()
+            self.assertIs(runtime.active.job, job)
+            route["capture_signature"] = "frame 2"
+            frame = self.FRAME[0], 2, 0.
+            runtime.frame_changed(frame[0])
+            self.observe(runtime, node, frame=frame)
+            now[0] += .1
+            scheduler.advance()
+            display = self.observe(runtime, node, frame=frame)
+            self.assertEqual(display.status, "updating")
+            self.assertIsNotNone(display.rgba)
+            job.cancel.assert_not_called()
+            for index in range(self.runtime.CACHE_LIMIT):
+                runtime._remember_samples(str(index), pixels)
+            runtime.linear_settings = lambda _node: self.kernel.LinearSettings(exposure=1.)
+            self.observe(runtime, node, frame=frame)
+            now[0] += .1
+            scheduler.advance()
+            self.assertIsNot(self.observe(runtime, node, frame=frame).rgba, display.rgba)
+            create_job.assert_called_once()
+            route["source_signature"] = "reconnected input"
+            blank = self.observe(runtime, node, frame=frame)
+            self.assertEqual(blank.status, "updating")
+            self.assertIsNone(blank.rgba)
+            self.assertNotIn(1, runtime.playback_inputs)
+            runtime.playback_end(frame[0])
+            self.observe(runtime, node, frame=frame)
+            now[0] += .1
+            scheduler.advance()
+            self.assertEqual(create_job.call_count, 2)
+
     def test_same_capture_edit_keeps_scheduler_task_for_active_analysis(self):
         class PendingExecutor:
             def __init__(self):

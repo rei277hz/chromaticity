@@ -1,10 +1,12 @@
 """Verify continuous native animation rendering with per-frame Grade preflight."""
 
 import addon_utils
+import asyncio
 import importlib
 import json
 from pathlib import Path
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -459,6 +461,21 @@ def check_playback_publication():
         assert nodes.node_policy.output_mode(state) == "preview", state
         assert shader_node.get(nodes._NODE_PENDING) == "status.showing_last_good"
 
+    # Blender can draw a new playhead position while a native reader still
+    # owns the previous kernel. Reading the status must not mutate that node.
+    assert nodes._pending_message(shader_node) is None
+    nodes._compositor_pre(scene)
+    try:
+        scene.frame_set(2, subframe=.3125)
+        assert baseline != nodes._settings_signature_for(shader_node)
+        assert record["state"].applied_signature == baseline
+        assert nodes._pending_message(shader_node) == nodes.localization.tr(
+            "status.showing_last_good")
+        assert not shader_node.get(nodes._NODE_PENDING)
+        scene.frame_set(saved_time[0], subframe=saved_time[1])
+    finally:
+        nodes._compositor_post(scene)
+
     nodes._playback_begin(scene)
     try:
         scene.frame_set(2, subframe=.375)
@@ -496,6 +513,80 @@ def check_playback_publication():
     finally:
         nodes._playback_end(scene)
         scene.frame_set(saved_time[0], subframe=saved_time[1])
+        failures = nodes._drain_preparations()
+        assert not failures, failures
+
+
+def check_latest_playback_slot():
+    saved_time = scene.frame_current, float(scene.frame_subframe)
+    pump_frame_reconciliation(scene.as_pointer())
+    assert not nodes._drain_preparations()
+    record = nodes._node_stores[shader_node.as_pointer()]
+    source = record["source"]
+    runtime_preparer = nodes._preparation_runtime
+    original_prepare = runtime_preparer.prepare
+    original_observer = runtime_preparer.on_event
+    started = threading.Event()
+    release = threading.Event()
+    requests = []
+
+    async def delayed_prepare(payload):
+        signature = nodes._preparation_signature(nodes._snapshot_values(payload), payload.space)
+        if requests and signature == requests[0] and not started.is_set():
+            started.set()
+            await asyncio.to_thread(release.wait, 10)
+        return await original_prepare(payload)
+
+    def observe(event, **fields):
+        if event == "preparation_request" and fields["source_id"] == id(source):
+            requests.append(fields["signature"])
+        if original_observer is not None:
+            original_observer(event, **fields)
+
+    runtime_preparer.prepare = delayed_prepare
+    runtime_preparer.on_event = observe
+    nodes._playback_begin(scene)
+    try:
+        scene.frame_set(2, subframe=.40625)
+        deadline = time.monotonic() + 10
+        while not started.is_set() and time.monotonic() < deadline:
+            runtime._scheduler_tick()
+            started.wait(.01)
+        assert started.is_set(), "The first playback preparation did not start"
+        first_signature = record["state"].desired_preparation_signature
+        first_grade_signature = record["state"].desired_signature
+
+        scene.frame_set(2, subframe=.65625)
+        second_request = nodes._scheduled_preparations[source]
+        scene.frame_set(2, subframe=.90625)
+        latest_request = nodes._scheduled_preparations[source]
+        assert second_request[0] != latest_request[0]
+        latest_grade_signature = record["state"].desired_signature
+        assert latest_request[0] == record["state"].desired_preparation_signature
+        assert requests == [first_signature], requests
+        release.set()
+
+        deadline = time.monotonic() + 10
+        while latest_request[0] not in requests and time.monotonic() < deadline:
+            runtime._scheduler_tick()
+            time.sleep(.01)
+        assert requests == [first_signature, latest_request[0]], requests
+        assert record["state"].desired_signature == latest_grade_signature
+        assert record["state"].applied_signature == first_grade_signature
+        assert nodes.node_policy.output_mode(record["state"]) == "preview"
+        deadline = time.monotonic() + 10
+        while (record["state"].applied_signature != latest_grade_signature
+               and time.monotonic() < deadline):
+            runtime._scheduler_tick()
+            time.sleep(.01)
+        assert nodes.node_policy.output_allowed(record["state"])
+    finally:
+        release.set()
+        runtime_preparer.prepare = original_prepare
+        runtime_preparer.on_event = original_observer
+        nodes._playback_end(scene)
+        scene.frame_set(saved_time[0], subframe=saved_time[1])
+        pump_frame_reconciliation(scene.as_pointer())
         failures = nodes._drain_preparations()
         assert not failures, failures
 
@@ -581,6 +672,7 @@ def check_indirect_shader_grades():
 
 if bpy.app.background:
     check_playback_publication()
+    check_latest_playback_slot()
     check_indirect_shader_grades()
 
 # A successful Grade reconciliation must not release a render ticket if the

@@ -18,7 +18,7 @@ class WorkPriority:
 
 
 def is_task_kind(kind: str) -> bool:
-    return (kind == "render" or kind == "lifecycle" or kind == "plot"
+    return (kind == "render" or kind == "lifecycle" or kind == "frame" or kind == "plot"
             or kind == "consistency" or kind == "bake")
 
 
@@ -28,13 +28,15 @@ def rank(kind: str, promoted: bool, preview_turn: bool = False) -> int:
         return 0
     if kind == "lifecycle":
         return 1
-    if preview_turn:
+    if kind == "frame":
         return 2
-    if kind == "plot" or kind == "consistency" and promoted:
+    if preview_turn:
         return 3
-    if kind == "consistency":
+    if kind == "plot" or kind == "consistency" and promoted:
         return 4
-    return 5
+    if kind == "consistency":
+        return 5
+    return 6
 
 
 def precedes(candidate: WorkPriority, incumbent: WorkPriority) -> bool:

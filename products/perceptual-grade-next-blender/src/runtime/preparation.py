@@ -261,6 +261,11 @@ class PreparationRuntime:
                     and (subscription in self._pending
                          or subscription in self._publications))
 
+    def has_receipt_for(self, source):
+        """A complete result is ready for the host's next publication window."""
+        with self._lock:
+            return self._sources.get(source) in self._publications
+
     def is_running(self, source):
         """Report whether this source owns its current preparation lane.
 
