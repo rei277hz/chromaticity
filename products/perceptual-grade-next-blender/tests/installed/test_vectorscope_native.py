@@ -160,8 +160,9 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertEqual(data.get("appearance_jobs", 0), 0, details)
         self.assertTrue(data.get("appearance_retained_during_update"), details)
         self.assertTrue(data.get("appearance_cpu_stage12_analysis"), details)
-        self.assertTrue(data.get("appearance_current_during_drag"), details)
+        self.assertTrue(data.get("appearance_final_current_after_drag"), details)
         self.assertTrue(data.get("appearance_stream_publication_during_drag"), details)
+        self.assertTrue(data.get("tone_histogram_stream_publication_during_drag"), details)
         self.assertTrue(data.get("saturation_crossover_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_derived_update"), details)
         for field in ("muted_gain", "vivid_gain", "shadow_chroma", "highlight_chroma"):

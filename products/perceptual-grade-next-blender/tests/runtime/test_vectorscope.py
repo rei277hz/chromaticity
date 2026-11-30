@@ -621,7 +621,7 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
             self.assertEqual(create_job.call_count, 2)
 
-    def test_same_capture_edit_keeps_scheduler_task_for_active_analysis(self):
+    def test_continuous_tone_edits_publish_lagging_analysis_and_queue_latest(self):
         class PendingExecutor:
             def __init__(self):
                 self.futures = []
@@ -647,8 +647,9 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=tree)
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        first_tone = self.kernel.ToneSettings(peak_nits=1000)
-        next_tone = self.kernel.ToneSettings(peak_nits=2000)
+        first_tone = self.kernel.ToneSettings(fit=.1)
+        intermediate_tone = self.kernel.ToneSettings(fit=.2)
+        latest_tone = self.kernel.ToneSettings(fit=.3)
         key = runtime._task_key(1)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
@@ -658,15 +659,36 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIsNotNone(runtime.analysis_active)
             self.assertIn(1, runtime.queued)
 
-            self.observe(runtime, node, tone=next_tone)
+            self.assertEqual(runtime.tone_changed(node), (1,))
+            self.observe(runtime, node, tone=intermediate_tone)
+            # The next slider edit is reported before the scope timer observes it.
+            self.assertEqual(runtime.tone_changed(node), (1,))
 
             self.assertNotIn(1, runtime.queued)
             self.assertTrue(scheduler.has(key))
-            executor.futures[0].set_result(self.runtime._analyze_pixels(
+            first_result = self.runtime._analyze_pixels(
                 first_payload.linear, first_payload.tone, pixels,
-            ))
+            )
+            executor.futures[0].set_result(first_result)
             now[0] += 0.02
             scheduler.advance()
+
+            retained = runtime.display_state(
+                1, node, frame=self.FRAME, stage="TONE",
+            )
+            self.assertEqual(retained.status, "updating")
+            self.assertIs(retained.tone_histogram, first_result.value.input_plot)
+            self.assertEqual(retained.appearance_status, "retained")
+            self.assertIs(retained.appearance, first_result.value.appearance)
+
+            self.assertEqual(runtime.tone_changed(node), (1,))
+            self.observe(runtime, node, tone=latest_tone)
+            self.assertEqual(tuple(runtime.queued), (1,))
+            queued_ticket = runtime.queued[1][1]
+            self.assertEqual(queued_ticket.generation, runtime.demands[1].generation)
+            self.assertEqual(queued_ticket.analysis_signature,
+                             runtime.demands[1].analysis_signature)
+
             scheduler.advance()
 
         self.assertEqual(len(executor.futures), 2)
@@ -674,6 +696,21 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(runtime.analysis_active.ticket.analysis_signature,
                          runtime.demands[1].analysis_signature)
         self.assertTrue(scheduler.has(key))
+
+        latest_payload = runtime.payloads[1]
+        self.assertEqual(latest_payload.tone, latest_tone)
+        latest_result = self.runtime._analyze_pixels(
+            latest_payload.linear, latest_payload.tone, pixels,
+        )
+        executor.futures[1].set_result(latest_result)
+        now[0] += 0.02
+        scheduler.advance()
+        with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
+            current = self.observe(runtime, node, tone=latest_tone)
+        self.assertEqual(current.status, "current")
+        self.assertIs(current.tone_histogram, latest_result.value.input_plot)
+        self.assertEqual(current.appearance_status, "current")
+        self.assertIs(current.appearance, latest_result.value.appearance)
         runtime.finish_shutdown()
 
     def test_poll_restores_scheduler_task_for_in_flight_analysis(self):

@@ -951,7 +951,6 @@ def scenario():
     )
     panel_to_current_seconds = time.monotonic() - panel_edit_started
     assert capture_jobs.count("appearance") == appearance_captures == 0
-    original_appearance = state().appearance.rgba
     appearance_captures = capture_jobs.count("appearance")
 
     before = pointer.settings(shared)
@@ -961,7 +960,9 @@ def scenario():
     previous_trace = state().appearance.rgba
     previous_histogram = complete_tone_histogram(state())
     stream_trace = previous_trace
+    stream_histogram = previous_histogram
     stream_publication_index = None
+    histogram_publication_index = None
     stream_observations = []
     move_count = 48
     for index in range(move_count):
@@ -973,16 +974,25 @@ def scenario():
         assert value is not None and value.appearance is not None, (
             "Appearance Distribution disappeared during the active drag",
         )
+        assert value.tone_histogram is not None, (
+            "Tone histogram disappeared during the active drag", value.status,
+        )
         stream_observations.append({
             "index": index,
             "fit": pointer.settings(shared).tone.fit,
             "appearance_status": value.appearance_status,
             "trace_identity": id(value.appearance.rgba),
+            "tone_status": value.status,
+            "histogram_identity": id(value.tone_histogram),
         })
         if value.appearance.rgba is not stream_trace:
             stream_trace = value.appearance.rgba
             if stream_publication_index is None:
                 stream_publication_index = index
+        if value.tone_histogram is not stream_histogram:
+            stream_histogram = value.tone_histogram
+            if histogram_publication_index is None:
+                histogram_publication_index = index
     report["appearance_drag_stream_observations"] = stream_observations
     assert stream_publication_index is not None, (
         "Appearance Distribution did not publish during the continuous Fit drag",
@@ -991,18 +1001,16 @@ def scenario():
         "Appearance Distribution only published after the drag stream ended",
         stream_publication_index,
     )
-    yield from wait_for(
-        lambda: pointer.settings(shared).tone.fit > before.tone.fit,
+    assert histogram_publication_index is not None, (
+        "Tone histogram did not publish during the continuous Fit drag",
+    )
+    assert histogram_publication_index < move_count - 1, (
+        "Tone histogram only published after the drag stream ended",
+        histogram_publication_index,
+    )
+    assert pointer.settings(shared).tone.fit > before.tone.fit, (
         "Tone drag did not change Fit",
     )
-    yield from wait_for(
-        lambda: (value := state()) is not None and value.appearance_status == "current"
-        and value.appearance is not None and value.appearance.rgba is not previous_trace
-        and value.status == "current" and value.tone_histogram is not None
-        and value.tone_histogram is not previous_histogram,
-        "Tone drag did not publish both current plots before release",
-    )
-    drag_to_current_seconds = time.monotonic() - drag_started
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     edited = pointer.settings(shared)
     assert edited.tone.fit > before.tone.fit
@@ -1010,11 +1018,15 @@ def scenario():
     assert pointer.settings(grade) == baseline
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
-        and value.tone_histogram is not None and value.tone_histogram is not histogram,
+        and value.tone_histogram is not None
+        and value.tone_histogram is not previous_histogram,
         "Shared Shader Tone Fit did not refresh the histogram",
     )
-    yield from wait_for(lambda: appearance_current(original_appearance),
-                        "Shared Shader Tone Fit did not refresh pre-Stage-3 appearance")
+    yield from wait_for(
+        lambda: appearance_current(previous_trace),
+        "Shared Shader Tone Fit did not refresh pre-Stage-3 appearance",
+    )
+    drag_to_current_seconds = time.monotonic() - drag_started
     assert capture_jobs.count("input") == input_captures
     assert capture_jobs.count("appearance") == appearance_captures == 0
     report["appearance_timing_seconds"] = {
@@ -1023,8 +1035,9 @@ def scenario():
     }
     report["appearance_retained_during_update"] = True
     report["appearance_cpu_stage12_analysis"] = True
-    report["appearance_current_during_drag"] = True
+    report["appearance_final_current_after_drag"] = True
     report["appearance_stream_publication_during_drag"] = True
+    report["tone_histogram_stream_publication_during_drag"] = True
     report["shared_tone_gizmo"] = True
 
     tone_appearance = state().appearance.rgba
