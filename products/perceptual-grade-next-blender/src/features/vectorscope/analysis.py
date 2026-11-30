@@ -1,8 +1,11 @@
 """Rec.709 Cb/Cr density analysis for the Linear Gizmo scope."""
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from ...color_core import linear as color_linear
+from . import white_target
 
 
 SIZE = 144
@@ -13,6 +16,8 @@ _COLOR_BARS = (("R", (1, 0, 0)), ("Y", (1, 1, 0)), ("G", (0, 1, 0)),
                ("C", (0, 1, 1)), ("B", (0, 0, 1)), ("M", (1, 0, 1)))
 _GAUSSIAN_SIGMA = 1.0
 _GAUSSIAN_RADIUS = 3
+_GAUSSIAN_OFFSETS = np.arange(-_GAUSSIAN_RADIUS, _GAUSSIAN_RADIUS + 1)
+_GAUSSIAN_KERNEL = np.exp(-0.5 * np.square(_GAUSSIAN_OFFSETS / _GAUSSIAN_SIGMA))
 
 
 def linear_to_rec709(space):
@@ -42,9 +47,13 @@ def color_bar_targets():
     return tuple(zip(labels, cb.tolist(), cr.tolist()))
 
 
-def _project_rgb(rgb, matrix, to_rec709):
+def _project_linear_rgb(rgb, matrix, to_rec709):
     with np.errstate(over="ignore", invalid="ignore"):
-        rgb = (rgb @ matrix.T) @ to_rec709.T
+        return (rgb @ matrix.T) @ to_rec709.T
+
+
+def _code_chroma(rgb):
+    with np.errstate(over="ignore", invalid="ignore"):
         magnitude = np.abs(rgb)
         code = np.sign(rgb) * np.where(
             magnitude < 0.018,
@@ -55,9 +64,45 @@ def _project_rgb(rgb, matrix, to_rec709):
         return code, cb, cr
 
 
+def _project_rgb(rgb, matrix, to_rec709):
+    return _code_chroma(_project_linear_rgb(rgb, matrix, to_rec709))
+
+
 def _project(rgb, matrix, to_rec709):
     _code, cb, cr = _project_rgb(rgb, matrix, to_rec709)
     return cb, cr
+
+
+@dataclass(frozen=True, eq=False)
+class _PlotSamples:
+    rgba: np.ndarray
+    transform: np.ndarray
+    linear: np.ndarray
+    code: np.ndarray
+    inside: np.ndarray
+    cr: np.ndarray
+    cb: np.ndarray
+    edges: np.ndarray
+
+    def bins(self):
+        size = len(self.edges) - 1
+        rows = np.minimum(np.searchsorted(self.edges, self.cr, side="right") - 1, size - 1)
+        columns = np.minimum(np.searchsorted(self.edges, self.cb, side="right") - 1, size - 1)
+        return rows * size + columns
+
+    def weights(self):
+        return np.clip(self.rgba[self.inside, 3], 0.0, 1.0)
+
+    def histogram(self, bins):
+        size = len(self.edges) - 1
+        weights = self.weights()
+        rgb_energy = weights[:, None] * np.clip(self.code[self.inside], 0.0, 1.0)
+        mass = np.bincount(bins, weights=weights, minlength=size * size).reshape(size, size)
+        energy = np.stack([
+            np.bincount(bins, weights=channel, minlength=size * size).reshape(size, size)
+            for channel in rgb_energy.T
+        ], axis=-1)
+        return mass, energy
 
 
 def _plot_samples(rgba, linear_matrix, space, size):
@@ -70,20 +115,22 @@ def _plot_samples(rgba, linear_matrix, space, size):
     if type(size) is not int or size < 1:
         raise ValueError("Vectorscope size must be a positive integer")
 
-    code, cb, cr = _project_rgb(rgba[..., :3], matrix, linear_to_rec709(space))
+    to_rec709 = linear_to_rec709(space)
+    linear = _project_linear_rgb(rgba[..., :3], matrix, to_rec709)
+    code, cb, cr = _code_chroma(linear)
     alpha = rgba[..., 3]
     valid = (np.isfinite(cb) & np.isfinite(cr) & np.isfinite(alpha)
              & (alpha > 0.0))
     inside = (valid & (np.abs(cb) <= CHROMA_LIMIT)
               & (np.abs(cr) <= CHROMA_LIMIT))
     edges = np.linspace(-CHROMA_LIMIT, CHROMA_LIMIT, size + 1)
-    return code, inside, cr[inside], cb[inside], np.clip(alpha[inside], 0.0, 1.0), edges
+    return _PlotSamples(rgba, to_rec709 @ matrix, linear, code, inside, cr[inside], cb[inside], edges)
 
 
 def chroma_samples(rgba, linear_matrix, space, *, size=SIZE):
     """Return the in-range chroma coordinates, weights, and histogram edges."""
-    _code, _inside, cr, cb, weights, edges = _plot_samples(rgba, linear_matrix, space, size)
-    return cr, cb, weights, edges
+    plot = _plot_samples(rgba, linear_matrix, space, size)
+    return plot.cr, plot.cb, plot.weights(), plot.edges
 
 
 def accumulate(cr, cb, weights, edges):
@@ -112,27 +159,23 @@ def density(rgba, linear_matrix, space, *, size=SIZE):
 
 def color_histogram(rgba, linear_matrix, space, *, size=SIZE):
     """Sum sample alpha and alpha-weighted display RGB in matching bins."""
-    code, inside, cr, cb, weights, edges = _plot_samples(rgba, linear_matrix, space, size)
-    rows = np.minimum(np.searchsorted(edges, cr, side="right") - 1, size - 1)
-    columns = np.minimum(np.searchsorted(edges, cb, side="right") - 1, size - 1)
-    bins = rows * size + columns
-    rgb_energy = weights[:, None] * np.clip(code[inside], 0.0, 1.0)
-    mass = np.bincount(bins, weights=weights, minlength=size * size).reshape(size, size)
-    energy = np.stack([
-        np.bincount(bins, weights=channel, minlength=size * size).reshape(size, size)
-        for channel in rgb_energy.T
-    ], axis=-1)
-    return mass, energy
+    plot = _plot_samples(rgba, linear_matrix, space, size)
+    return plot.histogram(plot.bins())
 
 
-def _splat_axis(grid, kernel, normalization):
+def _gaussian_normalization(size):
+    start = _GAUSSIAN_RADIUS
+    return np.convolve(np.ones(size), _GAUSSIAN_KERNEL, mode="full")[start:start + size]
+
+
+def _splat_axis(grid, normalization):
     # Normalize each source bin by the part of its kernel inside the plot.
     size = grid.shape[0]
     radius = _GAUSSIAN_RADIUS
     grid = np.asarray(grid, dtype=np.float64)
     padded = np.pad(grid / normalization[:, None, None], ((radius, radius), (0, 0), (0, 0)))
     splatted = np.zeros_like(grid, dtype=np.float64)
-    for index, weight in enumerate(kernel):
+    for index, weight in enumerate(_GAUSSIAN_KERNEL):
         splatted += weight * padded[index:index + size]
     return splatted
 
@@ -140,14 +183,14 @@ def _splat_axis(grid, kernel, normalization):
 def splat_components(mass, energy):
     """Spread each bin's mass and associated components over a one-bin Gaussian."""
     height, width = mass.shape
-    radius = _GAUSSIAN_RADIUS
-    offsets = np.arange(-radius, radius + 1) / _GAUSSIAN_SIGMA
-    kernel = np.exp(-0.5 * np.square(offsets))
-    row_weights = np.convolve(np.ones(height), kernel, mode="full")[radius:radius + height]
-    col_weights = np.convolve(np.ones(width), kernel, mode="full")[radius:radius + width]
+    return _splat_components(mass, energy, _gaussian_normalization(height),
+                             _gaussian_normalization(width))
+
+
+def _splat_components(mass, energy, row_weights, column_weights):
     grid = np.concatenate((mass[..., None], energy), axis=-1)
-    rows = _splat_axis(grid, kernel, row_weights)
-    splatted = _splat_axis(rows.swapaxes(0, 1), kernel, col_weights).swapaxes(0, 1)
+    rows = _splat_axis(grid, row_weights)
+    splatted = _splat_axis(rows.swapaxes(0, 1), column_weights).swapaxes(0, 1)
     return splatted[..., 0], splatted[..., 1:]
 
 
@@ -175,6 +218,24 @@ def analyze(rgba, linear_matrix, space, *, size=SIZE):
     return trace_rgba(*trace_components(rgba, linear_matrix, space, size=size))
 
 
-__all__ = ("CHROMA_LIMIT", "SIZE", "accumulate", "analyze", "chroma", "chroma_samples",
-           "color_bar_targets", "color_histogram", "density", "linear_to_rec709",
-           "normalize_histogram", "splat_components", "trace_components", "trace_rgba")
+def analyze_with_white_target(rgba, linear_matrix, space, *, size=SIZE):
+    """Analyze the Linear trace and freeze a cohort from the same capture."""
+    plot = _plot_samples(rgba, linear_matrix, space, size)
+    bins = plot.bins()
+    mass, energy = plot.histogram(bins)
+    normalization = _gaussian_normalization(size)
+    mass, energy = _splat_components(mass, energy, normalization, normalization)
+    try:
+        target = white_target.select(
+            plot.rgba, plot.linear, plot.inside, bins, mass, _GAUSSIAN_KERNEL,
+            normalization, plot.transform,
+        )
+    except (FloatingPointError, np.linalg.LinAlgError):
+        target = None
+    return trace_rgba(mass, energy), target
+
+
+__all__ = ("CHROMA_LIMIT", "SIZE", "accumulate", "analyze", "analyze_with_white_target",
+           "chroma", "chroma_samples", "color_bar_targets", "color_histogram", "density",
+           "linear_to_rec709", "normalize_histogram", "splat_components", "trace_components",
+           "trace_rgba")

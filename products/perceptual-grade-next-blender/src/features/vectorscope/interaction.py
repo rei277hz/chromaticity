@@ -321,8 +321,8 @@ class Interaction:
         inputs = self.runtime.begin_white_drag(key, node, frame=frame)
         if inputs is None:
             return None
-        receipt, rgba, linear, space = inputs
-        model = WhiteDrag.from_capture(rgba, linear, space)
+        receipt, white_target, linear, space = inputs
+        model = WhiteDrag.from_target(white_target, linear, space)
         return None if model is None else _WhiteControl(receipt, model, linear)
 
     def _press_control(self, key, node, box, point, origin, frame):

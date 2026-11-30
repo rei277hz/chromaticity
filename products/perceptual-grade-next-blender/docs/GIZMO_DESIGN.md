@@ -56,13 +56,29 @@ direction. Drag either color handle to adjust the pair's spread and heading.
 Each handle has a vertical balance slider. Dragging it upward increases that
 side's balance and lowers the opposite slider by the same amount.
 
-Left-drag anywhere in a current plot to steer its cloud in the pointer
-direction. The gesture follows a fixed, alpha-weighted set of representative
-pixels and edits only `source_x` and `source_y`. A click or movement below
-three UI-scaled pixels leaves the settings untouched. Release confirms one
+Left-drag anywhere in a current plot to steer its white-balance target in the
+pointer direction. Linear scope analysis uses a Gray-Edge estimate to locate a
+likely neutral cluster. It chooses the strongest supported density peak
+consistent with that estimate. When the image offers too little edge or cluster
+support, a Gray-World fallback represents the image as a whole. A black capture
+offers no white drag. The gesture holds up to 256 representative pixels from
+the current analysis and edits only `source_x` and `source_y`. A click or movement
+below three UI-scaled pixels leaves the settings untouched. Release confirms one
 undo step. With Auto Key enabled, a per-node Grade keys changed coordinates
 at the press frame. Escape, right-click, a frame or source change, or switching
 the selected node or Grade cancels the drag and restores its original owner.
+
+Gray-Edge estimates the illuminant from differences between neighboring
+scene-linear RGB pixels. The eighth-power pooling takes inspiration from
+darktable's experimental detector, which is disabled in its 5.4 release.
+The estimate guides the choice of a target for the manual gesture.
+[Edge-Based Color Constancy](https://doi.org/10.1109/TIP.2007.901808) ·
+[darktable source](https://github.com/darktable-org/darktable/blob/release-5.4.0/src/iop/channelmixerrgb.c#L1001-L1165)
+· [darktable build flag](https://github.com/darktable-org/darktable/blob/release-5.4.0/src/iop/channelmixerrgb.c#L36-L39).
+Camera auto-white-balance algorithms vary by manufacturer. Darktable documents
+metadata, neutral-patch, and Gray-World options. Its Gray-World method assumes
+the scene average is neutral.
+[Color Calibration](https://docs.darktable.org/usermanual/5.6/en/module-reference/processing-modules/color-calibration/)
 
 The Compositor scope samples compatible loaded Image buffers directly and
 evaluates processed sources in an isolated copy. The Shader scope samples

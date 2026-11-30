@@ -1075,8 +1075,19 @@ class VectorscopeTests(unittest.TestCase):
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe(runtime, node)
             self.assertFalse(runtime.poll())
-            receipt, samples, _settings, _space = runtime.begin_white_drag(1, node, frame=self.FRAME)
-            self.assertFalse(samples.flags.writeable)
+            with patch.object(
+                    self.runtime.analysis, "analyze_with_white_target",
+                    side_effect=AssertionError("pointer-down must reuse the analyzed target")):
+                receipt, target, _settings, _space = runtime.begin_white_drag(
+                    1, node, frame=self.FRAME,
+                )
+            self.assertFalse(target.rgb.flags.writeable)
+            self.assertFalse(target.weights.flags.writeable)
+            cached_signature, cached_result = runtime._input_analyses[1]
+            self.assertEqual(cached_signature, runtime.demands[1].analysis_signature)
+            self.assertIs(cached_result.white_target, target)
+            with patch.dict(runtime._input_analyses, {1: ("superseded", cached_result)}):
+                self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
             linear.return_value = replace(linear.return_value, source_xy=(0.32, 0.33))
             self.assertEqual(runtime.linear_changed(node), (1,))
             self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
@@ -1085,6 +1096,49 @@ class VectorscopeTests(unittest.TestCase):
             self.assertTrue(runtime.white_drag_current(receipt, node, frame=self.FRAME, stage="LINEAR"))
             self.assertEqual(runtime.invalidate(None, (image,)), (1,))
             self.assertFalse(runtime.white_drag_current(receipt, node, frame=self.FRAME, stage="LINEAR"))
+
+    def test_white_drag_waits_for_matching_linear_analysis(self):
+        pixels = np.full((2, 2, 4), (0.18, 0.18, 0.18, 1.0), dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        linear = Mock(return_value=self.kernel.LinearSettings())
+        executor = Mock()
+        first, replacement = Future(), Future()
+        executor.submit.side_effect = (first, replacement)
+        runtime = self.runtime.ScopeRuntime(
+            Mock(), linear, lambda: "Linear Rec.709", create_job=Mock(),
+            analysis_executor=executor,
+        )
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
+            self.observe(runtime, node)
+            self.assertTrue(runtime.poll())
+            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+            first_payload = runtime.payloads[1]
+            first_result = self.runtime._analyze_pixels(first_payload.linear, None, pixels)
+            self.assertIsNotNone(first_result.value.white_target)
+
+            linear.return_value = replace(linear.return_value, source_xy=(0.32, 0.33))
+            runtime.linear_changed(node)
+            self.observe(runtime, node)
+            first.set_result(first_result)
+            self.assertTrue(runtime.poll())
+            self.assertNotEqual(
+                runtime._input_analyses[1][0], runtime.demands[1].analysis_signature,
+            )
+            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+
+            self.assertTrue(runtime.poll())
+            latest_payload = runtime.payloads[1]
+            latest_result = self.runtime._analyze_pixels(latest_payload.linear, None, pixels)
+            replacement.set_result(latest_result)
+            self.assertFalse(runtime.poll())
+            _receipt, target, _settings, _space = runtime.begin_white_drag(
+                1, node, frame=self.FRAME,
+            )
+            self.assertIs(target, latest_result.value.white_target)
 
     def test_shutdown_preserves_snapshot_until_capture_retires(self):
         tree = self.changed_id(100, "CompositorNodeTree")
@@ -1150,7 +1204,7 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertIsNot(runtime.payloads[1], original_payload)
                 self.assertTrue(runtime.poll())
 
-                cached_signature, cached_result = runtime._tone_analyses[1]
+                cached_signature, cached_result = runtime._input_analyses[1]
                 expected_result, _timings = runtime._analyze_payload(
                     original_payload, pixels,
                 )
@@ -1168,7 +1222,7 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertIs(retained.appearance, cached_result.appearance)
                 self.assertFalse(runtime.poll())
                 self.assertEqual(
-                    runtime._tone_analyses[1][0], runtime.demands[1].analysis_signature,
+                    runtime._input_analyses[1][0], runtime.demands[1].analysis_signature,
                 )
                 self.observe_appearance(runtime, node, tone=edited_tone)
                 latest = runtime.display_state(
@@ -1774,11 +1828,83 @@ class VectorscopeTests(unittest.TestCase):
         for primary, secondary in (("R", "C"), ("G", "M"), ("B", "Y")):
             np.testing.assert_allclose(positions[primary], -np.asarray(positions[secondary]))
 
+    def white_target(self, rgba, settings=None, space="Linear Rec.709"):
+        settings = self.kernel.LinearSettings() if settings is None else settings
+        prepared = self.kernel.prepare_linear(settings, space)
+        return self.analysis.analyze_with_white_target(rgba, prepared.rgb_matrix, space)[1]
+
+    def white_drag_model(self, rgba, settings, space="Linear Rec.709"):
+        target = self.white_target(rgba, settings, space)
+        return self.white_drag.WhiteDrag.from_target(target, settings, space)
+
+    def test_white_target_picks_cast_cluster_over_denser_colored_peak(self):
+        cast = np.array((1.15, 1.0, 0.75))
+        rgba = np.zeros((16, 60, 4))
+        # Opaque edges are brightness changes across a cast neutral.
+        ramp = 0.36 + 0.12 * (np.indices((16, 12)).sum(axis=0) % 2)
+        rgba[:, :12, :3] = ramp[..., None] * cast
+        rgba[:, :12, 3] = 1.0
+        rgba[:, 13:] = (0.03, 0.45, 0.2, 1.0)
+        rgba[:, 12, :3] = (200.0, 0.0, 300.0)
+
+        touching = np.concatenate((rgba[:, :12], rgba[:, 13:]), axis=1)
+        for image in (rgba, touching):
+            with self.subTest(width=image.shape[1]):
+                trace, target = self.analysis.analyze_with_white_target(
+                    image, np.eye(3), "Linear Rec.709",
+                )
+                np.testing.assert_array_equal(trace, self.analysis.analyze(image, np.eye(3), "Linear Rec.709"))
+                self.assertIsNotNone(target)
+                np.testing.assert_allclose(target.rgb / target.rgb[:, 1:2],
+                                           np.broadcast_to(cast, target.rgb.shape), atol=1e-12)
+
+    def test_equal_cast_peaks_use_scope_bin_order(self):
+        cast = np.array((1.8, 1.0, 0.45))
+        rgba = np.ones((16, 16, 4))
+        rgba[:, ::2, :3] = 0.10 * cast
+        rgba[:, 1::2, :3] = 0.75 * cast
+        # Both peaks have the same illuminant chromaticity and alpha mass.
+        # The darker peak comes first in (Cr, Cb) bin order.
+        for image in (rgba, rgba[:, ::-1]):
+            target = self.white_target(image)
+            self.assertIsNotNone(target)
+            np.testing.assert_allclose(target.rgb, np.broadcast_to(0.1 * cast, target.rgb.shape))
+
+    def test_white_target_falls_back_to_alpha_weighted_image_mean(self):
+        rgba = np.array([[[0.12, 0.18, 0.6, 0.25], [40.0, 0.0, 0.0, 0.0],
+                          [0.6, 0.18, 0.12, 0.75]]])
+        target = self.white_target(rgba)
+        self.assertIsNotNone(target)
+        np.testing.assert_allclose(target.weights @ target.rgb,
+                                   (0.48, 0.18, 0.24), atol=1e-12)
+
+    def test_gray_world_representatives_cover_periodic_color_stripes(self):
+        reds = (0.6, 0.18, 0.12, 1.0)
+        blues = (0.12, 0.18, 0.6, 1.0)
+        rgba = np.tile((reds, (0, 0, 0, 0), blues, (0, 0, 0, 0)), (32, 32, 1))
+        target = self.white_target(rgba)
+        self.assertIsNotNone(target)
+        np.testing.assert_allclose(target.weights @ target.rgb, (0.36, 0.18, 0.36), atol=0.002)
+
+    def test_white_target_is_bounded_immutable_and_deterministic(self):
+        rgba = np.broadcast_to((0.18, 0.18, 0.18, 1.0), (32, 32, 4)).copy()
+        first, second = self.white_target(rgba), self.white_target(rgba)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertLessEqual(len(first.weights), 256)
+        self.assertFalse(first.rgb.flags.writeable)
+        self.assertFalse(first.weights.flags.writeable)
+        self.assertAlmostEqual(first.weights.sum(), 1.0)
+        rgba[:] = 0
+        np.testing.assert_array_equal(first.rgb, second.rgb)
+        np.testing.assert_array_equal(first.weights, second.weights)
+        np.testing.assert_allclose(first.rgb, 0.18)
+
     def test_white_drag_moves_scope_color_in_pointer_direction(self):
         settings = self.kernel.LinearSettings()
         rgba = np.array([[[0.18, 0.18, 0.18, 1.0]]])
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
-            drag = self.white_drag.WhiteDrag.from_capture(rgba, settings, space)
+            drag = self.white_drag_model(rgba, settings, space)
             self.assertIsNotNone(drag)
             for direction in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 with self.subTest(space=space, direction=direction):
@@ -1793,49 +1919,44 @@ class VectorscopeTests(unittest.TestCase):
         space = "Linear Rec.709"
         settings = self.kernel.LinearSettings()
         rgba = np.full((16, 16, 4), 0.18)
+        rgba[:, 1::2, :3] = 0.27
         rgba[..., 3] = 1.0
-        expected = self.white_drag.WhiteDrag.from_capture(rgba, settings, space)
-        self.assertIsNotNone(expected)
-        rgba[0, 0] = (1.0, 0.0, 0.0, 1.0)
-        drag = self.white_drag.WhiteDrag.from_capture(rgba, settings, space)
-        rgba[:] = 0.0
+        rgba[0, 0] = (4.0, 0.0, 0.0, 1.0)
+        target = self.white_target(rgba)
+        self.assertIsNotNone(target)
+        np.testing.assert_allclose(target.rgb[:, 0], target.rgb[:, 1])
+        np.testing.assert_allclose(target.rgb[:, 1], target.rgb[:, 2])
+        drag = self.white_drag.WhiteDrag.from_target(target, settings, space)
         self.assertIsNotNone(drag)
-        np.testing.assert_allclose(drag.move(settings, 15, 10, 200),
-                                   expected.move(settings, 15, 10, 200), atol=1e-9)
+        expected = drag.move(settings, 15, 10, 200)
+        self.assertNotEqual(expected, settings.source_xy)
+        rgba[:] = 0.0
+        np.testing.assert_allclose(drag.move(settings, 15, 10, 200), expected, atol=1e-12)
 
     def test_white_drag_has_no_response_in_empty_black_or_overridden_capture(self):
         space = "Linear Rec.709"
         settings = self.kernel.LinearSettings()
         rgba = np.array([[[0.18, 0.18, 0.18, 1.0]]])
         override = replace(settings, matrix=np.eye(3))
-        self.assertIsNone(self.white_drag.WhiteDrag.from_capture(rgba, override, space))
+        self.assertIsNone(self.white_drag_model(rgba, override, space))
         for pixel in ((0.18, 0.18, 0.18, 0.0), (0.0, 0.0, 0.0, 1.0),
                       (np.nan, 0.18, 0.18, 1.0), (100.0, 0.0, 0.0, 1.0)):
             with self.subTest(pixel=pixel):
-                self.assertIsNone(self.white_drag.WhiteDrag.from_capture(np.array([[pixel]]), settings, space))
+                self.assertIsNone(self.white_drag_model(np.array([[pixel]]), settings, space))
 
-    def test_white_drag_finds_visible_pixel_missed_by_sparse_grid(self):
+    def test_white_drag_responds_to_color_when_black_dominates_the_plot(self):
         rgba = np.zeros((32, 32, 4), dtype=np.float64)
+        rgba[..., 3] = 1.0
         rgba[0, 0] = (1.0, 0.0, 0.0, 1.0)
-        drag = self.white_drag.WhiteDrag.from_capture(
-            rgba, self.kernel.LinearSettings(), "Linear Rec.709")
-        self.assertIsNotNone(drag)
-        np.testing.assert_array_equal(drag._rgb, ((1.0, 0.0, 0.0),))
-
-    def test_white_drag_uses_nearest_representative_when_inliers_empty(self):
-        rgba = np.array([[[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0],
-                          [0.0, 0.0, 1.0, 1.0]]])
         settings = self.kernel.LinearSettings()
-        with patch.object(self.white_drag, "_robust_squared_distances",
-                          return_value=np.array((10.0, 7.0, 8.0))):
-            drag = self.white_drag.WhiteDrag.from_capture(rgba, settings, "Linear Rec.709")
+        drag = self.white_drag_model(rgba, settings)
         self.assertIsNotNone(drag)
-        np.testing.assert_array_equal(drag._rgb, ((0.0, 1.0, 0.0),))
+        self.assertNotEqual(drag.move(settings, 10, 10, 200), settings.source_xy)
 
     def test_white_drag_keeps_long_moves_in_cat16_domain(self):
         settings = self.kernel.LinearSettings()
         rgba = np.array([[[0.003, 0.003, 0.003, 1.0]]])
-        drag = self.white_drag.WhiteDrag.from_capture(rgba, settings, "Linear Rec.709")
+        drag = self.white_drag_model(rgba, settings)
         self.assertIsNotNone(drag)
         points = tuple(drag.move(settings, 1000 * dx, 1000 * dy, 100)
                        for dx, dy in ((1, 1), (1, -1), (-1, 1), (-1, -1)))

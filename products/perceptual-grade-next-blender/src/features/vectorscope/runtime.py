@@ -21,6 +21,7 @@ from ...runtime.publication import PublicationDeferred
 from . import analysis, appearance_scope, routes, tone_scope
 from .capture import capture_loaded_image
 from .policy import scope as policy
+from .white_target import WhiteTarget
 
 
 MAX_CAPTURE_BYTES = 512 * 512 * 4 * 4
@@ -29,14 +30,15 @@ CACHE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
-class _ToneAnalysis:
+class _InputAnalysis:
     input_plot: np.ndarray
     appearance: appearance_scope.AppearanceScope | None
+    white_target: WhiteTarget | None = None
 
 
 @dataclass(frozen=True)
 class _PixelAnalysis:
-    value: _ToneAnalysis
+    value: _InputAnalysis
     timings: tuple
     started: int
     finished: int
@@ -93,9 +95,10 @@ def _analyze_pixels(linear, tone, rgba):
     """Analyze captured pixels without accessing Blender-owned state."""
     started = time.perf_counter_ns()
     if tone is None:
-        value = _ToneAnalysis(
-            analysis.analyze(rgba, linear.rgb_matrix, linear.space), None,
+        trace, white_target = analysis.analyze_with_white_target(
+            rgba, linear.rgb_matrix, linear.space,
         )
+        value = _InputAnalysis(trace, None, white_target)
         finished = time.perf_counter_ns()
         return _PixelAnalysis(value, (("result_density", started, finished),),
                               started, finished)
@@ -107,7 +110,7 @@ def _analyze_pixels(linear, tone, rgba):
     distribution = appearance_scope.analyze(appearance, tone_scope.peak_j(tone))
     finished = time.perf_counter_ns()
     return _PixelAnalysis(
-        _ToneAnalysis(histogram, distribution),
+        _InputAnalysis(histogram, distribution),
         (("stage2_transform", started, transform_finished),
          ("tone_histogram", transform_finished, histogram_finished),
          ("appearance_distribution", histogram_finished, finished)),
@@ -212,7 +215,7 @@ class ScopeRuntime:
         self.on_display = None
         self.queue_tokens = count(1)
         self.payloads = {}
-        self._tone_analyses = {}
+        self._input_analyses = {}
         self.displays = {}
         self.samples = OrderedDict()
         self.sample_bytes = 0
@@ -322,6 +325,7 @@ class ScopeRuntime:
     def _apply(self, key, effects, event, *, samples=None, trace=None, capture=None):
         if effects.clear:
             self.displays.pop(key, None)
+            self._input_analyses.pop(key, None)
         if effects.remove_queue:
             self._remove_queued(key, event.ticket_generation,
                                  keep_task=event.kind == "started")
@@ -333,6 +337,11 @@ class ScopeRuntime:
             self._remember_samples(capture.capture_signature, samples)
         if effects.publish:
             started = self._clock()
+            if isinstance(trace, _InputAnalysis):
+                self._input_analyses[key] = (capture.analysis_signature, trace)
+                trace = trace.input_plot
+            else:
+                self._input_analyses.pop(key, None)
             self.displays[key] = trace
             if started is not None:
                 demand = self.demands.get(key, capture)
@@ -666,7 +675,7 @@ class ScopeRuntime:
             ready=samples is not None, revision=revision,
         ))
         if effects.evaluate_derived and samples is not None:
-            cached = self._tone_analyses.get(editor)
+            cached = self._input_analyses.get(editor)
             if cached is not None and cached[0] == input_demand.analysis_signature:
                 analysis_result = cached[1]
                 self._publish_appearance(input_demand, analysis_result)
@@ -876,23 +885,26 @@ class ScopeRuntime:
                                 demand.source_generation, payload.source_epoch, witness)
 
     def begin_white_drag(self, key, node, *, frame):
-        """Expose the exact, immutable samples behind the current Linear plot."""
+        """Expose the cohort bound to the current Linear analysis receipt."""
         key = self._key(key)
         capture = self._white_drag_receipt(key, node, frame)
         if (capture is None
                 or policy.status(self._scope_state(key), self._revision(key), True).status != "current"):
             return None
         signature = capture.capture_signature
-        samples = self._cached_samples(signature)
-        if samples is None:
-            return None
         linear, space = self.linear_settings(node), self.working_space()
         demand = self.demands.get(key)
         if demand is None:
             return None
         if demand.analysis_signature != self._analysis_signature(signature, linear, space, None):
             return None
-        return capture, samples, linear, space
+        cached = self._input_analyses.get(key)
+        if cached is None or cached[0] != demand.analysis_signature:
+            return None
+        white_target = cached[1].white_target
+        if white_target is None:
+            return None
+        return capture, white_target, linear, space
 
     def white_drag_current(self, receipt, node, *, frame, stage):
         """Check the frozen source and controls while the drag edits source white."""
@@ -1106,8 +1118,6 @@ class ScopeRuntime:
                        and (self.coordinator is None
                             or scope.capture_signature == ticket.capture_signature))
             result = analyzed.value if current else None
-            if result is not None:
-                self._tone_analyses[ticket.key] = (ticket.analysis_signature, result)
             failure = None
         except CancelledError:
             result = None
@@ -1121,7 +1131,7 @@ class ScopeRuntime:
             error=failure, revision=self._revision(ticket.key),
             allow_lagging=self.coordinator is None,
             samples=active.samples if result is not None else None,
-            trace=None if result is None else result.input_plot,
+            trace=result,
         )
         if result is not None:
             self._publish_appearance(ticket, result)
@@ -1288,7 +1298,6 @@ class ScopeRuntime:
 
     def _forget_observation(self, key, *, release_binding=False):
         self.payloads.pop(key, None)
-        self._tone_analyses.pop(key, None)
         self._plot_prerequisites.pop(key, None)
         self._plot_grades.pop(key, None)
         with self._observations:
@@ -1330,7 +1339,6 @@ class ScopeRuntime:
                     and self.analysis_active.ticket.key == key):
                 self._withdraw_task(key)
         self.payloads.clear()
-        self._tone_analyses.clear()
         self._plot_prerequisites.clear()
         self._plot_grades.clear()
         self.samples.clear()
