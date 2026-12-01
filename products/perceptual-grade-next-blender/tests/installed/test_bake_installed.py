@@ -39,6 +39,7 @@ class BakeInstalledTests(unittest.TestCase):
                 BLENDER_USER_EXTENSIONS=str(root / "extensions"),
                 OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
                 PYTHONDONTWRITEBYTECODE="1",
+                TMPDIR=str(root),
             )
             with virtual_display(resources, root, env):
                 report = root / "report.json"
@@ -57,9 +58,12 @@ class BakeInstalledTests(unittest.TestCase):
                     self.fail("Native bake test timed out\n" + output[-20000:])
                 data = json.loads(report.read_text()) if report.exists() else {}
                 details = output[-20000:] + "\n" + json.dumps(data, indent=2)
-                crash = Path(tempfile.gettempdir()) / "blender.crash.txt"
-                if process.returncode and crash.is_file():
-                    details += "\nNative crash:\n" + crash.read_text(errors="replace")[-12000:]
+                crash_reports = "\n".join(
+                    f"{path.name}:\n{path.read_text(errors='replace')}"
+                    for path in sorted(root.glob("*.crash.txt"))
+                ) if process.returncode else ""
+                if crash_reports:
+                    details += "\nNative crash reports:\n" + crash_reports
                 self.assertEqual(process.returncode, 0, details)
                 self.assertTrue(data.get("passed"), details)
                 self.assertEqual(data.get("domains"), ["IMAGE", "UV", "COMPOSITOR"], details)
