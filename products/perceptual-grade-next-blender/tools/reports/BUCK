@@ -39,6 +39,7 @@ EVALUATION_SOURCES = {
         [TOOL_PREFIX + "*.py"],
         exclude = [
             TOOL_PREFIX + "gate_policy.py",
+            TOOL_PREFIX + "full_image_*.py",
             TOOL_PREFIX + "grade_tree_*.py",
             TOOL_PREFIX + "vectorscope_latency.py",
             TOOL_PREFIX + "vectorscope_latency_runner.py",
@@ -319,6 +320,61 @@ generate(
         "markdown": "report.md",
     },
     tool = ":grade_tree_compare",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "full_image_timing_report_sources",
+    srcs = ["full_image_timing_report.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "full_image_timing_sources",
+    srcs = [
+        "full_image_compositor.py",
+        "full_image_shader.py",
+        "full_image_timing.py",
+        "grade_tree_benchmark_runner.py",
+    ],
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "full_image_timing_runner.py": "full_image_timing_runner.py",
+        "timing_blender": "//third_party:blender_native_lts",
+        "timing_extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
+        "timing_xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [
+        ":color_transport_sources",
+        ":full_image_timing_report_sources",
+        ":stack_lut_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "full_image_timing",
+    main_module = "tools.perceptual_grade.reports.full_image_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [":full_image_timing_sources"],
+)
+
+generate(
+    name = "full_image_grade_timing",
+    args = [
+        "--profile", read_root_config("full_image_grade_timing", "profile", "full"),
+        "--run-id", read_root_config("full_image_grade_timing", "run_id", "default"),
+        "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+    ],
+    outputs = {"json": "report.json", "markdown": "report.md"},
+    tool = ":full_image_timing",
     visibility = ["PUBLIC"],
 )
 

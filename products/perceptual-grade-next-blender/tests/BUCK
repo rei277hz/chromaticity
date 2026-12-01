@@ -868,6 +868,13 @@ python_test(
 )
 
 python_test(
+    name = "full_image_timing_report",
+    srcs = ["tools/test_full_image_timing_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:full_image_timing_report_sources"],
+)
+
+python_test(
     name = "appearance_distribution_timing_report",
     srcs = ["tools/test_appearance_distribution_timing_report.py"],
     base_module = "tests.perceptual_grade_blender",

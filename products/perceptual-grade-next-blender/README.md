@@ -339,6 +339,24 @@ function, helper image sizes, per-setting writes, and edit-to-publication costs
 with scheduler waits excluded. The [benchmark guide](docs/performance/grade-tree.md)
 describes the workload and how to update the baseline.
 
+Measure full-image evaluation of the installed Grade and a matching passthrough
+on five float32 Linear Rec.2020 image sizes, from 1024×1024 to 4096×4096.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/reports:full_image_grade_timing \
+  -c "full_image_grade_timing.run_id=$(date -u +%s%N)" --out /tmp/pg-full-image
+```
+
+Open `report.md` for first and warm timings for Eevee Shading and the live
+Compositor on CPU full, GPU full, and GPU half. `report.json` includes the
+individual trials, output verification, and the execution worker's Blender,
+CPU, and llvmpipe configuration. Each case has one first evaluation and three
+warm evaluations with fresh input pixels. Timings cover the Eevee render call
+or the live Compositor request through completion. The report also includes
+the Compositor callback interval. Image setup, Grade preparation, and output
+verification occur outside those timings. Set `full_image_grade_timing.profile=smoke`
+with `-c` to exercise the same modes at 64×48.
+
 Measure Grade preparation, texture upload, and node-tree construction with:
 
 ```sh
