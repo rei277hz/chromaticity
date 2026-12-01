@@ -861,6 +861,13 @@ python_test(
 )
 
 python_test(
+    name = "grade_tree_benchmark_report",
+    srcs = ["tools/test_grade_tree_benchmark_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:grade_tree_benchmark_report_sources"],
+)
+
+python_test(
     name = "appearance_distribution_timing_report",
     srcs = ["tools/test_appearance_distribution_timing_report.py"],
     base_module = "tests.perceptual_grade_blender",

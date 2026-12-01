@@ -901,6 +901,12 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
+export_file(
+    name = "grade_tree_baseline",
+    src = "docs/performance/grade-tree-baseline.json",
+    visibility = ["//products/perceptual-grade-next-blender/tools/reports:grade_tree_benchmark"],
+)
+
 python_library(
     name = "workspace_install_code",
     srcs = {"install_workspace.py": "tools/install_workspace.py"},

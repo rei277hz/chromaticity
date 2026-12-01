@@ -326,6 +326,19 @@ publication; they do not measure when changed pixels reach the display.
 buck2 test --remote-only //products/perceptual-grade-next-blender/tests:gesture_reload_gui
 ```
 
+For a per-setting comparison of the installed Shader and Compositor Grade trees,
+build the benchmark from the repository root. Each run ID requests fresh samples.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/reports:grade_tree_benchmark \
+  -c "grade_tree_benchmark.run_id=$(date -u +%s%N)" --out /tmp/pg-grade-tree
+```
+
+Open `/tmp/pg-grade-tree/report.md` for node counts by stage and auxiliary
+function, helper image sizes, per-setting writes, and edit-to-publication costs
+with scheduler waits excluded. The [benchmark guide](docs/performance/grade-tree.md)
+describes the workload and how to update the baseline.
+
 Measure Grade preparation, texture upload, and node-tree construction with:
 
 ```sh

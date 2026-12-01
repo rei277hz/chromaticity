@@ -1,4 +1,4 @@
-load("//build_defs:artifacts.bzl", "generate")
+load("//build_defs:artifacts.bzl", "generate", "python_tool")
 
 TOOL_PREFIX = ""
 
@@ -39,6 +39,7 @@ EVALUATION_SOURCES = {
         [TOOL_PREFIX + "*.py"],
         exclude = [
             TOOL_PREFIX + "gate_policy.py",
+            TOOL_PREFIX + "grade_tree_*.py",
             TOOL_PREFIX + "vectorscope_latency.py",
             TOOL_PREFIX + "vectorscope_latency_runner.py",
         ],
@@ -258,6 +259,67 @@ python_binary(
     ],
     visibility = ["PUBLIC"],
     deps = [":grade_update_timing_sources"],
+)
+
+python_library(
+    name = "grade_tree_benchmark_report_sources",
+    srcs = {"grade_tree_benchmark_report.py": "grade_tree_benchmark_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_tool(
+    name = "grade_tree_measure",
+    main_module = "grade_tree_measure",
+    srcs = {"grade_tree_measure.py": "grade_tree_measure.py"},
+)
+
+export_file(
+    name = "grade_tree_benchmark_runner",
+    src = "grade_tree_benchmark_runner.py",
+)
+
+python_library(
+    name = "grade_tree_compare_sources",
+    srcs = {"grade_tree_compare.py": "grade_tree_compare.py"},
+    base_module = "tools.perceptual_grade.reports",
+    deps = [":grade_tree_benchmark_report_sources"],
+)
+
+python_binary(
+    name = "grade_tree_compare",
+    main_module = "tools.perceptual_grade.reports.grade_tree_compare",
+    deps = [":grade_tree_compare_sources"],
+)
+
+generate(
+    name = "grade_tree_measurements",
+    args = [
+        "--blender", "$(location //third_party:blender_native_lts)",
+        "--libraries", "$(location //third_party:bpy_native_abi_linux)",
+        "--extension", "$(location //products/perceptual-grade-next-blender:extension[zip])",
+        "--attribution", "$(location //products/perceptual-grade-next-blender:node_templates[report])",
+        "--runner", "$(location :grade_tree_benchmark_runner)",
+        "--run-id", read_root_config("grade_tree_benchmark", "run_id", "default"),
+        "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+    ],
+    outputs = {"json": "measurements.json"},
+    tool = ":grade_tree_measure",
+)
+
+generate(
+    name = "grade_tree_benchmark",
+    args = [
+        "--measurements", "$(location :grade_tree_measurements[json])",
+        "--baseline", "$(location //products/perceptual-grade-next-blender:grade_tree_baseline)",
+    ],
+    outputs = {
+        "baseline": "baseline.json",
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    tool = ":grade_tree_compare",
+    visibility = ["PUBLIC"],
 )
 
 python_library(

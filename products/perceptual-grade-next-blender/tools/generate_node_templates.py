@@ -53,6 +53,7 @@ def generate(packages, output_dir):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     output_dir.mkdir(parents=True, exist_ok=True)
     variants = {}
+    grade_node_attribution = {}
     roots = set()
     boundary = None
     tree_types = ("ShaderNodeTree", "CompositorNodeTree")
@@ -65,10 +66,13 @@ def generate(packages, output_dir):
                        boundary=boundary)
     for tree_type in tree_types:
         key = f"grade:{tree_type}"
+        node_attribution = {}
         built = build_stage2_group(
             prepared, tree_type,
             name=f"PG Template Grade {tree_type.removesuffix('NodeTree')}",
+            node_attribution=node_attribution,
         )
+        grade_node_attribution[tree_type] = node_attribution
         for image in built.images:
             if image.get(PARAMETER_IMAGE) is None:
                 image["perceptual_grade_nodes_field_role"] = "boundary_seed"
@@ -170,6 +174,7 @@ def generate(packages, output_dir):
         "asset_sha256": {path.name: _sha256(path)
                          for path in (blend_path, shader_path, manifest_path)},
         "variants": variants,
+        "grade_node_attribution": grade_node_attribution,
         "structure_receipts": {
             tree[TEMPLATE_VARIANT]: structure_receipt(tree)
             for tree in roots

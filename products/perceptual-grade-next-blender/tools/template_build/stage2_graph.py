@@ -257,8 +257,8 @@ def _scope_tap(graph, decoded, source_color, alpha):
 def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                        name="Perceptual Grade", diagnostics=False,
                        parameter_images=None, parameter_image=None,
-                       active_bank=0, generation=0):
-    """Build every Tone and guard path, including an exact reset's paths."""
+                       active_bank=0, generation=0, node_attribution=None):
+    """Build the fixed Grade tree and optionally record surviving nodes by phase."""
     if tree_type not in TREE_TYPES:
         raise ValueError("Grade nodes require a Shader or Compositor tree")
     if prepared.table is None or prepared.boundary is None:
@@ -279,6 +279,16 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
     tree = bpy.data.node_groups.new(name, tree_type)
     graph = ParameterGraph(tree, prepared)
     borrowed_images = ()
+    accounted = set()
+    attribution = {}
+
+    def record_nodes(bucket):
+        if node_attribution is None:
+            return
+        existing = {node.as_pointer() for node in tree.nodes}
+        attribution[bucket] = existing - accounted
+        accounted.update(existing)
+
     try:
         if parameter_images is not None:
             borrowed_images = tuple(image for bank in parameter_images
@@ -286,6 +296,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         graph.parameters = ParameterBindings(
             graph, parameters, parameter_images, active_bank=active_bank,
         )
+        record_nodes("parameter_binding_aux")
         for key, image in zip(PARAMETER_BANK_BINDINGS, graph.parameters.images):
             tree[key] = image
         tree[PARAMETER_ACTIVE_BANK] = active_bank
@@ -314,12 +325,17 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         source = tree.nodes.new("NodeGroupInput")
         output = tree.nodes.new("NodeGroupOutput")
         output.is_active_output = True
+        record_nodes("group_endpoints_aux")
         appearance = graph.encode_cones(graph.parameters.matrix(source.outputs["Color"]))
+        record_nodes("stage_1_linear")
         toned = graph.tone(appearance, force=True)
+        record_nodes("stage_2_tone")
         guarded = graph.color_and_guard(toned)
+        record_nodes("stage_3_color")
         decoded = (compositor_stage2_output_guard(graph, guarded, source=source.outputs["Color"],
                                                  retained_tone=toned)
                    if tree_type == "CompositorNodeTree" else graph.output_guard(guarded))
+        record_nodes("output_projection_guard_aux")
         if tree_type == "ShaderNodeTree":
             color, alpha = decoded.color, source.outputs["Alpha"]
         else:
@@ -332,7 +348,9 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             graph.connect(decoded.color, restore.inputs["Image"])
             graph.connect(alpha, restore.inputs["Alpha"])
             color = restore.outputs["Image"]
+        record_nodes("alpha_restore_aux")
         _scope_tap(graph, decoded, source.outputs["Color"], alpha)
+        record_nodes("scope_plot_support_aux")
         graph.connect(color, output.inputs["Color"])
         if tree_type == "ShaderNodeTree" or diagnostics:
             graph.connect(alpha, output.inputs["Alpha"])
@@ -367,6 +385,16 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             tree, output, extra_roots=private_roots, retained_nodes=readers,
             paired_groups=tuple(tuple(nodes) for nodes in sample_groups.values()),
         )
+        if node_attribution is not None:
+            live_nodes = {node.as_pointer(): node.name for node in tree.nodes}
+            if set(live_nodes) - accounted:
+                raise RuntimeError("Grade template has nodes without stage attribution")
+            node_attribution.clear()
+            node_attribution.update({
+                bucket: sorted(live_nodes[pointer] for pointer in pointers
+                               if pointer in live_nodes)
+                for bucket, pointers in attribution.items()
+            })
         tree["_perceptual_grade_stage2_complete"] = True
         return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups),
                           prepared, count_nodes(tree, graph.images),
