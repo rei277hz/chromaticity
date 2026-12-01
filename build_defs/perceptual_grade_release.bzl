@@ -17,10 +17,21 @@ def _release_impl(ctx):
             "ASCII letters, digits, '.', '_', '+', or '-'."
         )
 
-    return [DefaultInfo(default_output = ctx.actions.copied_dir(tag, {
-        "perceptual_grade-" + tag + ".zip": ctx.attrs.blender_zip,
-        "perceptual_grade_dctl-" + tag + ".zip": ctx.attrs.dctl_zip,
-    }))]
+    if not ctx.attrs.source_epoch:
+        fail("Set -c perceptual_grade_release.source_epoch to the source commit's Unix timestamp")
+
+    output = ctx.actions.declare_output(tag, dir = True)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._archiver[RunInfo],
+            "--source-epoch", ctx.attrs.source_epoch,
+            "--output-dir", output.as_output(),
+            "--archive", ctx.attrs.blender_zip, "perceptual_grade-" + tag + ".zip",
+            "--archive", ctx.attrs.dctl_zip, "perceptual_grade_dctl-" + tag + ".zip",
+        ),
+        category = "perceptual_grade_release",
+    )
+    return [DefaultInfo(default_output = output)]
 
 
 perceptual_grade_release = rule(
@@ -28,6 +39,8 @@ perceptual_grade_release = rule(
     attrs = {
         "blender_zip": attrs.source(default = "//products/perceptual-grade-next-blender:extension[zip]"),
         "dctl_zip": attrs.source(default = "//products/perceptual-grade-dctl:release_archive[zip]"),
+        "source_epoch": attrs.string(default = read_root_config("perceptual_grade_release", "source_epoch", "")),
         "tag": attrs.string(default = read_root_config("perceptual_grade_release", "tag", "")),
+        "_archiver": attrs.exec_dep(default = "//:perceptual_grade_release_archiver", providers = [RunInfo]),
     },
 )

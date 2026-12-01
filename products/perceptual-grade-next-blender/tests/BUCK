@@ -1107,8 +1107,11 @@ python_test(
     deps = ["//products/perceptual-grade-next-blender:workspace_publish_code"],
 )
 
+RELEASE_SOURCE_EPOCH = read_root_config("perceptual_grade_release", "source_epoch", "1796105417")
+
 perceptual_grade_release(
     name = "release_bundle_fixture",
+    source_epoch = RELEASE_SOURCE_EPOCH,
     tag = "v0.1.0-alpha",
 )
 
@@ -1116,6 +1119,7 @@ python_test(
     name = "release_bundle",
     srcs = ["packaging/test_release_bundle.py"],
     base_module = "tests.perceptual_grade_blender",
+    env = {"PG_RELEASE_SOURCE_EPOCH": RELEASE_SOURCE_EPOCH},
     resources = {
         "release": ":release_bundle_fixture",
         "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",

@@ -31,6 +31,19 @@ alias(
     visibility = ["PUBLIC"],
 )
 
+python_library(
+    name = "perceptual_grade_release_archiver_lib",
+    srcs = {"perceptual_grade_release.py": "build_defs/perceptual_grade_release.py"},
+    base_module = "",
+)
+
+python_binary(
+    name = "perceptual_grade_release_archiver",
+    main_module = "perceptual_grade_release",
+    deps = [":perceptual_grade_release_archiver_lib"],
+    visibility = ["//products/perceptual-grade-next-blender/tests:release_bundle_fixture"],
+)
+
 perceptual_grade_release(
     name = "perceptual_grade_release",
     visibility = ["PUBLIC"],
