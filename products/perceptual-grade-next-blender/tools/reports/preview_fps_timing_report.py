@@ -2,7 +2,7 @@
 
 from itertools import combinations, pairwise
 import json
-from math import isfinite
+from math import ceil, isfinite
 from pathlib import Path
 
 from .full_image_timing_report import _verify_precision
@@ -29,6 +29,14 @@ RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
 SEQUENCE_REQUEST_ID = "sequence"
+BANK_PREPARATION_SAMPLES = 5
+BANK_PREPARATION_FPS_RATIO = 0.5
+BANK_ROLES = ("parameter", "web", "web_toe", "adaptance")
+BANK_INCLUDED_COMPONENTS = (
+    "grade_settings_snapshot", "numerical_preparation", "all_role_payloads",
+    "helper_image_writes", "image_packing", "signatures", "verification",
+)
+BANK_EXCLUDED_COMPONENTS = ("scheduler", "kernel_rebuild", "selector_delivery")
 
 
 def _is_rgb(color):
@@ -210,9 +218,61 @@ def _case_metrics(case, duration):
     return _capture_metrics(case, duration)
 
 
+def _bank_preparation_metrics(preparation, grade_settings, rows):
+    samples = preparation.get("samples_seconds") if isinstance(preparation, dict) else None
+    if (not isinstance(preparation, dict)
+            or preparation.get("grade_settings") != grade_settings
+            or type(preparation.get("sample_count")) is not int
+            or preparation["sample_count"] != BANK_PREPARATION_SAMPLES
+            or not isinstance(samples, (list, tuple))
+            or preparation["sample_count"] != len(samples)
+            or preparation.get("roles") != list(BANK_ROLES)
+            or preparation.get("included_components") != list(BANK_INCLUDED_COMPONENTS)
+            or preparation.get("excluded_components") != list(BANK_EXCLUDED_COMPONENTS)
+            or type(preparation.get("active_bank")) is not int
+            or preparation.get("active_bank") not in (0, 1)
+            or type(preparation.get("candidate_bank")) is not int
+            or preparation.get("candidate_bank") not in (0, 1)
+            or preparation["active_bank"] == preparation["candidate_bank"]):
+        raise ValueError("Missing or invalid inactive candidate-bank preparation metadata")
+    if (not samples
+            or any(type(value) not in (int, float) or not isfinite(value) or value <= 0.
+                   for value in samples)):
+        raise ValueError("Candidate-bank preparation samples must be finite positive durations")
+    p95 = sorted(samples)[ceil(.95 * len(samples)) - 1]
+    derived_fps = 1. / p95
+    if not isfinite(derived_fps):
+        raise ValueError("Candidate-bank preparation FPS must be finite")
+    comparisons = []
+    for row in rows:
+        delivered_fps = row["grade"]["delivered_fps"]
+        minimum_fps = BANK_PREPARATION_FPS_RATIO * delivered_fps
+        passed = derived_fps >= minimum_fps
+        comparison = {
+            "width": row["width"], "height": row["height"],
+            "mode": row["mode"], "fps": row["fps"],
+            "grade_delivered_fps": delivered_fps,
+            "minimum_bank_preparation_fps": minimum_fps,
+            "passed": passed,
+        }
+        comparisons.append(comparison)
+        row["bank_preparation_fps"] = derived_fps
+        row["minimum_bank_preparation_fps"] = minimum_fps
+        row["bank_preparation_passed"] = passed
+    return {
+        "sample_count": len(samples),
+        "p95_seconds": p95,
+        "derived_fps": derived_fps,
+        "required_fps": max((item["minimum_bank_preparation_fps"] for item in comparisons),
+                             default=0.),
+        "passed": all(item["passed"] for item in comparisons),
+        "comparisons": comparisons,
+    }
+
+
 def summarize_report(report):
     profile = report["profile"]
-    if report["schema"] != 1 or profile not in WINDOW_SECONDS:
+    if report["schema"] != 2 or profile not in WINDOW_SECONDS:
         raise ValueError("Unknown interactive preview benchmark schema or profile")
     if (not isinstance(report.get("run_id"), str) or not report["run_id"]
             or not isinstance(report.get("worker_image"), str) or not report["worker_image"]
@@ -262,6 +322,7 @@ def summarize_report(report):
         if _rgb_distance(direct["palette"][4][0], graded["palette"][4][0]) <= 2 * RGB_TOLERANCE:
             raise ValueError(f"{key}: the fixed witness must distinguish connected from bypassed Grade")
         rows.append(row)
+    _bank_preparation_metrics(report.get("bank_preparation"), grade_settings, rows)
     return rows
 
 
@@ -269,8 +330,14 @@ def write_report(output_dir, report):
     rows = summarize_report(report)
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
+    bank_summary = _bank_preparation_metrics(
+        report["bank_preparation"],
+        next(case["grade_settings"] for case in report["cases"]
+             if case["workload"] == "grade"), rows)
     (output / "report.json").write_text(
-        json.dumps({**report, "summary": rows}, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        json.dumps({**report, "summary": rows,
+                    "bank_preparation_summary": bank_summary}, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8")
     hosts = sorted({tuple(case["environment"][field] for field in
                           ("blender", "blender_build", "cpu", "renderer", "gpu_backend"))
                     for case in report["cases"]})
@@ -284,10 +351,16 @@ def write_report(output_dir, report):
               "An asterisk marks a lower bound where the capture gap exceeded one requested frame "
               "period. Frame gaps use capture completion times. The JSON report includes timeline "
               "skips, unobserved source frames, repeated captures, sampling gaps, and the delay "
-              "from timeline frame evaluation to its first confirmed preview capture.", "",
+              "from timeline frame evaluation to its first confirmed preview capture.",
+              f"Full inactive-bank preparation measured {bank_summary['sample_count']} samples. "
+              f"Its p95 is {bank_summary['p95_seconds'] * 1000:.1f} ms "
+              f"({bank_summary['derived_fps']:.2f} derived FPS), against a required "
+              f"{bank_summary['required_fps']:.2f} FPS for half of the fastest Grade preview row. "
+              f"Rate requirement: {'PASS' if bank_summary['passed'] else 'FAIL'}.", "",
               "| Source | Preview | Region | Requested FPS | Bypassed FPS | Grade FPS | "
-              "Bypassed p95 gap (ms) | Grade p95 gap (ms) |",
-              "|---|---|---|---:|---:|---:|---:|---:|"]
+              "Bypassed p95 gap (ms) | Grade p95 gap (ms) | Bank prep FPS | "
+              "Minimum bank prep FPS | Gate |",
+              "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for row in rows:
         _, _, width, height = row["preview_region"]
         values = [f"{row['width']}x{row['height']}", MODE_LABELS[row["mode"]],
@@ -299,5 +372,8 @@ def write_report(output_dir, report):
         for workload in WORKLOADS:
             intervals = row[workload]["visible_frame_intervals"]
             values.append(f"{intervals['p95_seconds'] * 1000:.1f}" if intervals else "-")
+        values.extend((f"{row['bank_preparation_fps']:.2f}",
+                       f"{row['minimum_bank_preparation_fps']:.2f}",
+                       "PASS" if row["bank_preparation_passed"] else "FAIL"))
         lines.append("| " + " | ".join(values) + " |")
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

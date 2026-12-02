@@ -9,19 +9,21 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import math
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Optional
 
 import numpy as np
 
-from .layouts import TONE_CELLS, WEB_PARAMETER_ROWS, packed_shape
+from .layouts import (SCALE_INTEGRAL_LOOKUP_CELLS, TONE_CELLS,
+                      WEB_PARAMETER_ROWS, packed_shape)
 from .prepare import PreparedGrade
 from .settings import TONE_CHROMA_LIMITS
 from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH
 
 
-PARAMETER_SCHEMA = 7
+PARAMETER_SCHEMA = 10
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -59,6 +61,64 @@ PARAMETER_ROLE_SHAPES = MappingProxyType({
     'web_toe': packed_shape('Web toes', 1),
     'adaptance': packed_shape('Adaptance parameters', 1),
 })
+
+
+@lru_cache(maxsize=32)
+def _scale_integral_lookup_cached(anchors):
+    """Fit normalized Scale integral weights for one set of Tone anchors."""
+    anchors = np.asarray(anchors, dtype=np.float64)
+    if (anchors.shape != (4,) or not np.isfinite(anchors).all()
+            or np.any(anchors <= 0.) or np.any(np.diff(anchors) <= 0.)):
+        raise ValueError("Stage 3 Scale lookup requires four increasing positive anchors")
+
+    cells = SCALE_INTEGRAL_LOOKUP_CELLS
+    chroma_coordinate = np.linspace(0., 1., cells + 1, dtype=np.float64)
+    chroma_fraction = (1. - (1. - chroma_coordinate) ** 2)[None, :]
+    lightness_fraction = np.sqrt(np.maximum(0., 1. - chroma_fraction**2))
+    denominator = np.hypot(66. * chroma_fraction[..., None],
+                           2. * anchors[None, :] * lightness_fraction[..., None])
+    denominator += 66. * chroma_fraction[..., None]
+    knots = 2. * anchors[None, :]**2 / np.maximum(denominator, 1.e-30)
+
+    radius_fraction = np.linspace(0., 1., cells + 1, dtype=np.float64)[:, None]
+    finite_radius_fraction = radius_fraction[:-1]
+    radius_ratio_root = finite_radius_fraction / (1. - finite_radius_fraction)
+    radius = anchors[-1] * radius_ratio_root**2
+    radius = np.broadcast_to(radius, (cells, cells + 1))
+
+    first = np.minimum(radius, knots[:, :, 0])
+    coefficients = [first]
+    for index in range(1, 4):
+        width = knots[:, :, index] - knots[:, :, index - 1]
+        safe_width = np.maximum(width, 1.e-30)
+        position = np.clip((radius - knots[:, :, index - 1]) / safe_width, 0., 1.)
+        area = position**3 * (1. - .5 * position)
+        left = width * (position - area)
+        right = width * area
+        if index == 1:
+            coefficients[0] = coefficients[0] + left
+            coefficients.append(right)
+        elif index < 3:
+            coefficients[-1] = coefficients[-1] + left
+            coefficients.append(right)
+        else:
+            coefficients[-1] = coefficients[-1] + left
+            coefficients.append(right + np.maximum(radius - knots[:, :, 3], 0.))
+
+    values = np.stack(coefficients, axis=-1)
+    totals = np.sum(values, axis=-1, keepdims=True)
+    normalized = np.divide(values, totals, out=np.zeros_like(values), where=totals > 0.)
+    normalized[0, :, :] = (1., 0., 0., 0.)
+    result = np.empty((cells + 1, cells + 1, 4), dtype=np.float32)
+    result[:cells] = normalized.astype(np.float32)
+    result[cells] = (0., 0., 0., 1.)
+    result.setflags(write=False)
+    return result
+
+
+def scale_integral_lookup(anchors):
+    """Return the cached 256 by 256 fitted grid for four Tone anchors."""
+    return _scale_integral_lookup_cached(tuple(float(value) for value in anchors))
 
 
 @dataclass(frozen=True)
@@ -126,7 +186,7 @@ def parameter_content_signature(pixels) -> str:
     data = np.ascontiguousarray(pixels, dtype=np.float32)
     if data.shape not in PARAMETER_ROLE_SHAPES.values():
         raise ValueError("Grade content signatures require a declared role image")
-    return hashlib.sha256(data.tobytes()).hexdigest()
+    return hashlib.sha256(memoryview(data).cast("B")).hexdigest()
 
 
 def parameter_bundle_signature(role_signatures) -> str:
@@ -334,6 +394,33 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 any(value != 0. for value in row) for row in settings.adaptance)
     except (FloatingPointError, OverflowError) as error:
         raise ValueError("Stage 2 parameters are not representable as float32") from error
-    return PreparedParameters(pixels, fields={
-        role: getattr(color, name).pixels for role, name in COLOR_ROLE_FIELDS.items()
-    })
+    fields = {role: getattr(color, name).pixels for role, name in COLOR_ROLE_FIELDS.items()}
+    if color.adaptance_table is not None:
+        from .adaptance_lookup import grid
+        shape = PARAMETER_ROLE_SHAPES['adaptance']
+        adaptance = np.zeros(shape, dtype=np.float32)
+        adaptance[:fields['adaptance'].shape[0]] = fields['adaptance']
+        inverse = grid().ravel()
+        pixel_positions = np.arange((inverse.size+1)//2)
+        width = adaptance.shape[1]
+        inverse_texels = int(pixel_positions.size)
+        semantic_rows = color.adaptance_table.semantic_rows * color.adaptance_table.segments
+        scale_start = semantic_rows * width
+        if (color.adaptance_table.pixels.shape[1] != width
+                or inverse_texels > scale_start
+                or scale_start > adaptance.size // 4):
+            raise ValueError('Adaptance lookup ranges overlap their parameter rows')
+        segment = pixel_positions // width
+        column = pixel_positions % width
+        pixel_indices = np.arange(inverse.size)
+        adaptance[segment[pixel_indices//2], column[pixel_indices//2],
+                  2 + pixel_indices%2] = inverse
+        scale_weights = scale_integral_lookup(color.anchors)
+        scale_values = scale_weights.reshape(-1, 4)
+        scale_end = scale_start + len(scale_values)
+        if scale_end > adaptance.size // 4:
+            raise ValueError('Stage 3 Scale lookup exceeds the unused Adaptance rows')
+        packed = adaptance.reshape(-1, 4)
+        packed[scale_start:scale_end] = scale_values
+        fields['adaptance'] = adaptance
+    return PreparedParameters(pixels, fields=fields)

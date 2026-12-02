@@ -394,7 +394,14 @@ with 30 and 60 FPS demand. Each case uses three seconds of warm-up and a
 and the Compositor Image Editor Viewer on CPU Full, GPU Full, and GPU Auto.
 The Linux worker uses a 1920×1080 Xvfb display and Mesa llvmpipe. The report
 includes actual preview dimensions, visibly delivered FPS, frame gaps, and
-capture limits. Playback includes Blender's sequence loading and decoding.
+capture limits. Playback includes Blender's sequence loading and decoding. It
+also times five complete writes of the inactive Grade helper bank with the same
+fixed settings, including numerical preparation, all role payloads, image
+packing, signatures, and verification. The report derives a preparation rate
+from the p95 bank duration and marks whether it reaches at least half of every
+measured Grade playback rate. A rate shortfall remains in the report with its
+complete preview matrix for diagnosis. Kernel rebuilding, selector delivery,
+and scheduler waiting are outside that duration.
 Set `preview_fps_timing.profile=smoke` with `-c` for a short 320×180
 check of every preview mode at 30 FPS demand.
 

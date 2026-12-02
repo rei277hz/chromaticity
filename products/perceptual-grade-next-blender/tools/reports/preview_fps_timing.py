@@ -13,7 +13,7 @@ import zipfile
 from .preview_fps_source import write_calibration, write_sequence
 from .preview_fps_timing_report import (
     CAPTURE_INTERVAL_MS, DEMANDS, DISPLAY_SIZE, MODES, SIZES, SMOKE_SIZE,
-    WARMUP_SECONDS, WINDOW_SECONDS, WORKLOADS, write_report,
+    BANK_PREPARATION_SAMPLES, WARMUP_SECONDS, WINDOW_SECONDS, WORKLOADS, write_report,
 )
 from .shader_display_timing import _run_session
 from .stack_lut_timing import blender_binary
@@ -75,7 +75,7 @@ def run(profile, run_id, worker_image, output_dir):
     demands = DEMANDS if profile == "full" else (30,)
     cpu = _cpu_model()
     report = {
-        "schema": 1, "target": TARGET, "profile": profile, "run_id": run_id,
+        "schema": 2, "target": TARGET, "profile": profile, "run_id": run_id,
         "worker_image": worker_image, "extension_sha256": extension_digest,
         "threads_requested": len(os.sched_getaffinity(0)), "cases": [],
     }
@@ -108,17 +108,21 @@ def run(profile, run_id, worker_image, output_dir):
                                 **sources[width, height], "width": width, "height": height,
                                 "mode": mode, "fps": fps, "workload": workload,
                                 "duration": WINDOW_SECONDS[profile], "repository": str(repository),
-                                "cpu": cpu,
+                                "cpu": cpu, "bank_preparation_samples": BANK_PREPARATION_SAMPLES,
+                                "measure_bank_preparation": ordinal == 0,
                             }
                             print(
                                 f"Starting {width}x{height} {mode} {fps} FPS {workload}",
                                 flush=True,
                             )
-                            report["cases"].append(_run_case(
+                            case = _run_case(
                                 args=SimpleNamespace(profile=profile, output_dir=output_dir),
                                 binary=binary, runner=runner, display=display,
                                 repository=repository, config=options, ordinal=ordinal,
-                            ))
+                            )
+                            if ordinal == 0:
+                                report["bank_preparation"] = case.pop("bank_preparation")
+                            report["cases"].append(case)
                             ordinal += 1
         except BaseException as failure:
             error = failure
@@ -126,6 +130,12 @@ def run(profile, run_id, worker_image, output_dir):
         (output_dir / "failed_report.json").write_text(
             json.dumps({**report, "error": str(error)}, indent=2) + "\n", encoding="utf-8")
         raise error
+    preparation = report["bank_preparation"]
+    evidence = {key: preparation[key] for key in (
+        "samples_seconds", "sample_components_seconds", "sample_count",
+    )}
+    print("Inactive-bank preparation evidence: " + json.dumps(
+        evidence, separators=(",", ":")), flush=True)
     write_report(output_dir, report)
     print(f"Wrote {output_dir / 'report.json'} and {output_dir / 'report.md'}")
     return report

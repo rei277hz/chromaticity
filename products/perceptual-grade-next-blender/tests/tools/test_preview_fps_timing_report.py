@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 from tools.perceptual_grade.reports.preview_fps_timing_report import (
-    DEMANDS, DISPLAY_SIZE, MODES, SIZES, SMOKE_SIZE, WARMUP_SECONDS, WINDOW_SECONDS,
+    BANK_EXCLUDED_COMPONENTS, BANK_INCLUDED_COMPONENTS, BANK_ROLES, DEMANDS,
+    DISPLAY_SIZE, MODES, SIZES, SMOKE_SIZE, WARMUP_SECONDS, WINDOW_SECONDS,
     SPACE, WORKLOADS, decode_frame, summarize_report, write_report,
 )
 
@@ -84,9 +85,19 @@ def fixture(profile="smoke"):
         for width, height in sizes for mode in modes for fps in demands for workload in WORKLOADS
     ]
     return {
-        "schema": 1, "profile": profile, "run_id": "preview-test",
+        "schema": 2, "profile": profile, "run_id": "preview-test",
         "worker_image": "sha256:worker", "extension_sha256": "e" * 64,
         "threads_requested": 16, "cases": cases,
+        "bank_preparation": {
+            "grade_settings": GRADE_SETTINGS,
+            "samples_seconds": [0.001] * 5,
+            "sample_count": 5,
+            "roles": list(BANK_ROLES),
+            "included_components": list(BANK_INCLUDED_COMPONENTS),
+            "excluded_components": list(BANK_EXCLUDED_COMPONENTS),
+            "candidate_bank": 1,
+            "active_bank": 0,
+        },
     }
 
 
@@ -122,6 +133,67 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
         self.assertIn("Viewer in the Image Editor", markdown)
         self.assertIn("Bypassed FPS", markdown)
         self.assertIn("sampling gap", markdown)
+        self.assertIn("inactive-bank preparation", markdown)
+        self.assertEqual(saved["bank_preparation_summary"]["derived_fps"], 1000.)
+        self.assertTrue(saved["bank_preparation_summary"]["passed"])
+        self.assertIn("Rate requirement: PASS", markdown)
+        self.assertTrue(all(item["passed"] for item in
+                            saved["bank_preparation_summary"]["comparisons"]))
+
+    def test_bank_preparation_fps_must_reach_half_of_each_grade_row(self):
+        report = fixture("full")
+        report["bank_preparation"]["samples_seconds"] = [1. / 30.] * 5
+        rows = summarize_report(report)
+        self.assertEqual(len(rows), 20)
+        self.assertTrue(all(row["bank_preparation_passed"] for row in rows
+                            if row["fps"] == 30))
+        self.assertTrue(all(row["bank_preparation_passed"] for row in rows
+                            if row["fps"] == 60))
+
+        report["bank_preparation"]["samples_seconds"] = [1. / 20.] * 5
+        rows = summarize_report(report)
+        self.assertTrue(all(row["bank_preparation_passed"] for row in rows
+                            if row["fps"] == 30))
+        self.assertTrue(all(not row["bank_preparation_passed"] for row in rows
+                            if row["fps"] == 60))
+
+    def test_failed_bank_preparation_rate_still_writes_complete_report(self):
+        report = fixture()
+        report["bank_preparation"]["samples_seconds"] = [1. / 14.] * 5
+        with tempfile.TemporaryDirectory() as directory:
+            write_report(directory, report)
+            saved = json.loads((Path(directory) / "report.json").read_text())
+            markdown = (Path(directory) / "report.md").read_text()
+        self.assertFalse(saved["bank_preparation_summary"]["passed"])
+        self.assertTrue(all(not row["bank_preparation_passed"] for row in saved["summary"]))
+        self.assertIn("Rate requirement: FAIL", markdown)
+        self.assertIn("| FAIL |", markdown)
+
+    def test_bank_preparation_uses_p95_duration(self):
+        report = fixture()
+        report["bank_preparation"]["samples_seconds"] = [0.001] * 4 + [0.07]
+        self.assertFalse(summarize_report(report)[0]["bank_preparation_passed"])
+
+    def test_bank_preparation_samples_and_receipts_are_required(self):
+        mutations = (
+            lambda data: data.pop("bank_preparation"),
+            lambda data: data["bank_preparation"].update(samples_seconds=[]),
+            lambda data: data["bank_preparation"].update(samples_seconds=[0.]),
+            lambda data: data["bank_preparation"].update(samples_seconds=[-0.1]),
+            lambda data: data["bank_preparation"].update(samples_seconds=[1e-320] * 5),
+            lambda data: data["bank_preparation"].update(samples_seconds=[float("nan")]),
+            lambda data: data["bank_preparation"].update(samples_seconds=[True]),
+            lambda data: data["bank_preparation"].update(roles=["parameter"]),
+            lambda data: data["bank_preparation"].update(candidate_bank=0),
+            lambda data: data["bank_preparation"].update(included_components=["preparation"]),
+            lambda data: data["bank_preparation"].update(excluded_components=[]),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                report = fixture()
+                mutation(report)
+                with self.assertRaises(ValueError):
+                    summarize_report(report)
 
     def test_rejects_duplicate_and_missing_cases(self):
         report = fixture()

@@ -15,7 +15,7 @@ from ..kernel.stage2_parameters import (
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     TONE_CHROMA_GAIN_SLOT, TONE_CHROMA_TONE_SLOT,
     PARAMETER_CONTENT_SIGNATURE,
-    PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
+    PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
     bind_parameter_bank, PARAMETER_ROLES,
 )
@@ -170,7 +170,7 @@ class ParameterBindings:
     def sample_field(self, role, table, coordinate, row, *, interpolation='Linear'):
         """Read discrete records or interpolate along the field's scalar axis."""
         graph = self.graph
-        height, width, _ = table.pixels.shape
+        height, width, _ = PARAMETER_ROLE_SHAPES[role]
 
         def sample(x):
             uv = graph.vector((graph.madd(1. / width, x, .5 / width),

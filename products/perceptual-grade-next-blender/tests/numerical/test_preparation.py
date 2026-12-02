@@ -286,7 +286,7 @@ class FixedRuntimePreparationTests(unittest.TestCase):
     def test_same_size_prior_schema_fields_are_regenerated(self):
         from color_tools.kernel.layouts import LAYOUT_SCHEMA
         baseline = prepare(full_fields=True)
-        self.assertEqual(LAYOUT_SCHEMA, 11)
+        self.assertEqual(LAYOUT_SCHEMA, 14)
         for attribute in ('adaptance_table', 'web_table', 'web_toe_table'):
             with self.subTest(attribute=attribute):
                 expected = getattr(baseline.color, attribute)

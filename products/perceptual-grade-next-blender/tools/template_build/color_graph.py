@@ -9,8 +9,9 @@ import math
 from numbers import Real
 from typing import Optional
 
+from ..kernel.adaptance_lookup import CELLS as ADAPTANCE_INVERSE_CELLS
 from .adaptance_inverse import rho as adaptance_rho
-from ..kernel.layouts import WEB_SCALE_ROW, WEB_SCALE_RING_TEXELS
+from ..kernel.layouts import SCALE_INTEGRAL_LOOKUP_CELLS, WEB_GRID_HUE_CELLS, WEB_SCALE_ROW
 
 
 TAU = 2 * math.pi
@@ -196,6 +197,37 @@ class ColorGraph:
             result.append(rows[row][channel])
         return tuple(result)
 
+    def _color_sector(self, angle, angles):
+        local = self.add(self.op('FLOORED_MODULO', self.sub(angle, angles[0]), TAU), angles[0])
+        remaining = 0.
+        for edge in angles[1:]:
+            remaining = self.add(remaining, self.lt(local, edge))
+        return local, self.sub(len(angles) - 1, remaining)
+
+    def _chart_field(self, table, x, angle):
+        knots = self._color_field(table, x, 'target_angles')
+        local, index = self._color_sector(angle, knots)
+        row = self.madd(2., index, table.radial_row)
+        left, right, first, second = self.sample_field(table, x, row)
+        return self._chart_field_blend(local, left, self.sub(right, left), first, second)
+
+    def _chart_field_blend(self, local, left, width, first, second):
+        fraction = self._color_smoother(self.div(self.sub(local, left), width))
+        return self.madd(fraction, self.sub(second, first), first)
+
+    def _chart_angular_map(self, angle, source, table, x):
+        local, index = self._color_sector(angle, source)
+        row = self.madd(2., index, table.angular_row)
+        left_source, right_source, left_target, right_target = self.sample_field(table, x, row)
+        left_edit, quadratic, cubic, _ = self.sample_field(table, x, self.add(row, 1.))
+        u = self.div(self.sub(local, left_source), self.sub(right_source, left_source))
+        v = self.sub(1., u)
+        correction = self.madd(u, cubic, quadratic)
+        correction = self.madd(u, self.madd(u, correction, left_edit), left_edit)
+        chord = self.madd(u, right_target, self.mul(v, left_target))
+        mapped = self.madd(self.mul(u, v), correction, chord)
+        return self.sub(mapped, local)
+
     def _color_h(self, energy, chroma):
         base = self.mul(SQRT_HK, self.sqrt(chroma))
         magnitude = self._color_magnitude(energy, chroma)
@@ -222,13 +254,6 @@ class ColorGraph:
         denominator = self.add(self.div(magnitude, root_scale),
                                self.div(base, root_scale))
         return self.mul(root_scale, self.div(energy, denominator))
-
-    def _color_sector(self, angle, angles):
-        local = self.add(self.op('FLOORED_MODULO', self.sub(angle, angles[0]), TAU), angles[0])
-        remaining = 0.
-        for edge in angles[1:]:
-            remaining = self.add(remaining, self.lt(local, edge))
-        return local, self.sub(len(angles) - 1, remaining)
 
     def _color_radial(self, c, gain, toe):
         """Stable A and 1-A, retaining the fourth-order neutral toe."""
@@ -277,30 +302,6 @@ class ColorGraph:
         """Apply the chart-space Stage 3B map before the H-K export repair."""
         return self.color(appearance, guarded=True)
 
-    def _chart_field(self, table, x, angle):
-        knots = self._color_field(table, x, 'target_angles')
-        local, index = self._color_sector(angle, knots)
-        row = self.madd(2., index, table.radial_row)
-        left, right, first, second = self.sample_field(table, x, row)
-        return self._chart_field_blend(local, left, self.sub(right, left), first, second)
-
-    def _chart_field_blend(self, local, left, width, first, second):
-        fraction = self._color_smoother(self.div(self.sub(local, left), width))
-        return self.madd(fraction, self.sub(second, first), first)
-
-    def _chart_angular_map(self, angle, source, table, x):
-        local, index = self._color_sector(angle, source)
-        row = self.madd(2., index, table.angular_row)
-        left_source, right_source, left_target, right_target = self.sample_field(table, x, row)
-        left_edit, quadratic, cubic, _ = self.sample_field(table, x, self.add(row, 1.))
-        u = self.div(self.sub(local, left_source), self.sub(right_source, left_source))
-        v = self.sub(1., u)
-        correction = self.madd(u, cubic, quadratic)
-        correction = self.madd(u, self.madd(u, correction, left_edit), left_edit)
-        chord = self.madd(u, right_target, self.mul(v, left_target))
-        mapped = self.madd(self.mul(u, v), correction, chord)
-        return self.sub(mapped, local)
-
     def _chart_state(self, previous, ja, a, b, saturated=0.):
         normalized_ja = self.div(ja, math.sqrt(self._color_energy_scale))
         energy, energy_flag = self._color_mul(normalized_ja, self.abs(normalized_ja), 'energy')
@@ -318,9 +319,12 @@ class ColorGraph:
         ja = state.ja
         height = self.abs(ja)
         x = self._color_height(table, height)
-        source = self._color_field(table, x, 'angles')
         original_angle = self.op('ARCTAN2', state.b, state.a)
-        hue_delta = self._chart_angular_map(original_angle, source, table, x)
+        if self.parameters is None:
+            source = self._color_field(table, x, 'angles')
+            hue_delta = self._chart_angular_map(original_angle, source, table, x)
+        else:
+            hue_delta = self._chart_web_value(table, x, original_angle, 0)
         hue_enabled = self._color_enabled('hue_degrees')
         toe_values = self.sample_field(prepared.web_toe_table,
             self._color_height(prepared.web_toe_table, height), 0)
@@ -329,7 +333,10 @@ class ColorGraph:
         hue_fade = self._color_smoother(self.div(chroma, toe))
         angle = self.madd(hue_fade, hue_delta, original_angle)
         angle = self.select(hue_enabled, angle, original_angle)
-        stops = self._chart_field(table, x, angle)
+        if self.parameters is None:
+            stops = self._chart_field(table, x, angle)
+        else:
+            stops = self._chart_web_value(table, x, angle, 1)
         gain = self.power(2., stops)
         changed, flag = self._color_radial(chroma, gain, toe)
         enabled = self._color_enabled('log_chroma')
@@ -373,7 +380,7 @@ class ColorGraph:
         q = self.div(radius4, self.maximum(
             self.madd(5., coefficient, radius4), 1.e-30))
         inverse = self.mul(self.mul(self.sign(wanted), radius),
-                           self.mul(q, adaptance_rho(self, b, p)))
+                           self.mul(q, self._chart_adaptance_rho(b, p)))
 
         # Rationalize z-u through the positive divided difference of G.
         # This preserves tiny positive travel beside large source chroma.
@@ -387,6 +394,9 @@ class ColorGraph:
             self.mul(joint, joint)))
         multiplier = self.minimum(2., self.div(center, self.maximum(secant, 1.e-30)))
         return self.mul(length, multiplier)
+
+    def _chart_adaptance_rho(self, b, p):
+        return adaptance_rho(self, b, p)
 
     def _chart_adaptance(self, state):
         prepared = self.prepared.color
@@ -434,6 +444,48 @@ class ColorGraph:
             result = self.madd(width, segment, result)
         return self.madd(self.maximum(self.sub(value, knots[-1]), 0.), slopes[-1], result)
 
+    def _chart_scale_integral_weights(self, radius, chroma_fraction, anchors):
+        """Bilinearly sample the four normalized Scale integral weights."""
+        table = self.prepared.color.adaptance_table
+        if table is None:
+            raise ValueError('Stage 3 Scale lookup requires the Adaptance parameter role')
+        cells = SCALE_INTEGRAL_LOOKUP_CELLS
+        side = cells + 1
+        width = table.pixels.shape[1]
+        start_row = table.semantic_rows * table.segments
+        fraction = self.clamp(chroma_fraction)
+        x = self.mul(self.sub(1., self.sqrt(self.sub(1., fraction))), float(cells))
+        radius_root = self.div(self.sqrt(radius), self.sqrt(anchors[-1]))
+        radius_fraction = self.div(radius_root, self.add(1., radius_root))
+        y = self.mul(self.clamp(radius_fraction), float(cells))
+        x0, y0 = self.op('FLOOR', x), self.op('FLOOR', y)
+        x1 = self.minimum(float(cells), self.add(x0, 1.))
+        y1 = self.minimum(float(cells), self.add(y0, 1.))
+        tx, ty = self.sub(x, x0), self.sub(y, y0)
+        base = start_row * width
+
+        def read(column_index, row_index):
+            index = self.add(self.mul(row_index, float(side)), column_index)
+            absolute_index = self.add(float(base), index)
+            row = self.op('FLOOR', self.div(absolute_index, float(width)))
+            column = self.op('FLOORED_MODULO', absolute_index, float(width))
+            return self.sample_field(table, column, row, interpolation='Closest')
+
+        lower_left = read(x0, y0)
+        lower_right = read(x1, y0)
+        upper_left = read(x0, y1)
+        upper_right = read(x1, y1)
+
+        def blend(left, right, amount):
+            low = self.vector(left[:3])
+            high = self.vector(right[:3])
+            rgb = self.vadd(self.vscale(self.vsub(high, low), amount), low)
+            return self.split(rgb)
+
+        lower = blend(lower_left, lower_right, tx)
+        upper = blend(upper_left, upper_right, tx)
+        return blend(lower, upper, ty)
+
     def _chart_scale(self, state):
         prepared = self.prepared.color
         if not (self._color_full_topology or self._color_enabled('log_scale')):
@@ -447,27 +499,46 @@ class ColorGraph:
         fade_t = self.minimum(1., self.mul(10., chroma_fraction))
         fade = self.mul(self.mul(fade_t, fade_t), self.sub(3., self.mul(2., fade_t)))
         angle = self.op('ARCTAN2', b, a)
-        slopes = []
         anchors = self._color_anchors()
         row = WEB_SCALE_ROW * table.segments
-        for ring in range(len(anchors)):
-            x = ring * WEB_SCALE_RING_TEXELS
-            first = self.sample_field(table, x, row, interpolation='Closest')
-            second = self.sample_field(table, x + 1, row, interpolation='Closest')
-            local, sector = self._color_sector(angle, (*first[:3], *second[:3]))
-            left, width, start, end = self.sample_field(
-                table, self.add(x + 2, sector), row, interpolation='Closest')
-            stops = self._chart_field_blend(local, left, width, start, end)
-            slopes.append(self.power(2., self.mul(fade, stops)))
-        knots = [0.]
-        for anchor in anchors:
-            denominator = self.add(self.hypot(self.mul(66., chroma_fraction),
-                                               self.mul(self.mul(2., anchor), lightness)),
-                                   self.mul(66., chroma_fraction))
-            knots.append(self.div(self.mul(2., self.mul(anchor, anchor)),
-                                  self.maximum(denominator, 1.e-30)))
-        ray_slopes = (slopes[0], *slopes)
-        mapped = self._chart_stretch_integral(radius, tuple(knots), ray_slopes)
+        position = self.mul(
+            self.op('FLOORED_MODULO', angle, TAU), WEB_GRID_HUE_CELLS / TAU,
+        )
+        low = self.op('FLOOR', position)
+        high = self.minimum(table.cells, self.add(low, 1.))
+        fraction = self.sub(position, low)
+        fraction2 = self.mul(fraction, fraction)
+        fraction3 = self.mul(fraction, fraction2)
+        low_values = self.sample_field(table, low, row, interpolation='Closest')
+        high_values = self.sample_field(table, high, row, interpolation='Closest')
+        low_tangents = self.sample_field(table, low, row + 1., interpolation='Closest')
+        high_tangents = self.sample_field(table, high, row + 1., interpolation='Closest')
+        h00 = self.madd(2., fraction3, self.madd(-3., fraction2, 1.))
+        h10 = self.add(self.sub(fraction3, self.mul(2., fraction2)), fraction)
+        h01 = self.madd(-2., fraction3, self.mul(3., fraction2))
+        h11 = self.sub(fraction3, fraction2)
+        stops = tuple(self.madd(h00, low_value,
+                      self.madd(h10, low_tangent,
+                      self.madd(h01, high_value, self.mul(h11, high_tangent))))
+                      for low_value, high_value, low_tangent, high_tangent
+                      in zip(low_values, high_values, low_tangents, high_tangents))
+        slopes = [self.power(2., self.mul(fade, stop)) for stop in stops[:len(anchors)]]
+        if self.parameters is None:
+            knots = [0.]
+            for anchor in anchors:
+                denominator = self.add(self.hypot(self.mul(66., chroma_fraction),
+                                                   self.mul(self.mul(2., anchor), lightness)),
+                                       self.mul(66., chroma_fraction))
+                knots.append(self.div(self.mul(2., self.mul(anchor, anchor)),
+                                      self.maximum(denominator, 1.e-30)))
+            mapped = self._chart_stretch_integral(radius, tuple(knots),
+                                                  (slopes[0], *slopes))
+        else:
+            weights = self._chart_scale_integral_weights(radius, chroma_fraction, anchors)
+            gain = self.madd(weights[0], self.sub(slopes[0], slopes[3]),
+                    self.madd(weights[1], self.sub(slopes[1], slopes[3]),
+                    self.madd(weights[2], self.sub(slopes[2], slopes[3]), slopes[3])))
+            mapped = self.mul(radius, gain)
         mapped, flag = self._color_positive_saturate(mapped)
         # The integrated sum can round even when every slope is one.
         gain = self.select(self.lt(0., chroma), self.div(mapped, radius), 1.)

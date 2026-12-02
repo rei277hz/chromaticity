@@ -12,11 +12,15 @@ Runtime never chooses a resolution from authored values.
 """
 from types import MappingProxyType
 
-LAYOUT_SCHEMA = 11
+LAYOUT_SCHEMA = 14
 TONE_CELLS = 256
 WEB_PARAMETER_ROWS = 29
 WEB_SCALE_ROW = WEB_PARAMETER_ROWS
-WEB_SCALE_RING_TEXELS = 8
+WEB_SEGMENT_CELLS = 4096
+WEB_GRID_HUE_CELLS = WEB_SEGMENT_CELLS
+WEB_GRID_HEIGHT_CELLS = 450
+ADAPTANCE_LOOKUP_CELLS = 256
+SCALE_INTEGRAL_LOOKUP_CELLS = 255
 FIELD_LATTICE = (2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288)
 WEB_TOE_CANDIDATES = tuple(range(256, 2049, 256))
 FIELD_CELLS = MappingProxyType({
@@ -29,6 +33,8 @@ FIELD_CELLS = MappingProxyType({
     # strict extreme-grade output corpus requires this fixed compact grid.
     'Adaptance parameters': 65536,
 })
+WEB_PARAMETER_SEGMENTS = FIELD_CELLS['Web parameters'] // WEB_SEGMENT_CELLS
+WEB_GRID_ROW = WEB_PARAMETER_ROWS * WEB_PARAMETER_SEGMENTS + 3
 
 
 def supported_cells(name):
@@ -45,6 +51,14 @@ def supported_cells(name):
 def packed_shape(name, semantic_rows):
     """Return the invariant RGBA image shape for a runtime Color field."""
     cells = FIELD_CELLS[name]
-    segment = min(cells, 8192)
+    segment = min(cells, WEB_SEGMENT_CELLS if name == 'Web parameters' else 8192)
     rows = semantic_rows*(cells//segment)
+    if name == 'Web parameters':
+        rows = max(rows, WEB_GRID_ROW + WEB_GRID_HEIGHT_CELLS + 1)
+    if name == 'Adaptance parameters':
+        inverse_texels = (ADAPTANCE_LOOKUP_CELLS + 1) ** 2
+        inverse_rows = (inverse_texels + 2*(segment + 1) - 1) // (2*(segment + 1))
+        scale_texels = (SCALE_INTEGRAL_LOOKUP_CELLS + 1) ** 2
+        scale_rows = (scale_texels + segment) // (segment + 1)
+        rows = max(rows + scale_rows, inverse_rows)
     return (1 << (rows-1).bit_length(), segment+1, 4)

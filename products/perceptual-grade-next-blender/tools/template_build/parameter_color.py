@@ -6,6 +6,12 @@ from ..kernel.stage2_parameters import (
     COLOR_ROLE_FIELDS,
     ADAPTANCE_ANCHORS_SLOT, ADAPTANCE_SUPPORT_SLOT,
 )
+from ..kernel.layouts import (
+    ADAPTANCE_LOOKUP_CELLS, WEB_GRID_HEIGHT_CELLS, WEB_GRID_HUE_CELLS, WEB_GRID_ROW,
+)
+
+
+TAU = 2. * 3.141592653589793
 
 
 class ParameterColorGraph(ColorGraph):
@@ -60,6 +66,58 @@ class ParameterColorGraph(ColorGraph):
                 return self.parameters.sample_field(role, table, coordinate, row,
                                                     interpolation=interpolation)
         return super().sample_field(table, coordinate, row, interpolation=interpolation)
+
+    def _chart_adaptance_rho(self, b, p):
+        table = self.prepared.color.adaptance_table
+        cells = ADAPTANCE_LOOKUP_CELLS
+        x = self.mul(self.clamp(b, 0., 2./3.), 1.5 * cells)
+        y = self.mul(self.clamp(p), cells)
+        x0 = self.op('FLOOR', x)
+        y0 = self.op('FLOOR', y)
+        x1 = self.minimum(float(cells), self.add(x0, 1.))
+        y1 = self.minimum(float(cells), self.add(y0, 1.))
+        tx, ty = self.sub(x, x0), self.sub(y, y0)
+        width = cells + 1
+
+        def read(ix, iy):
+            index = self.add(self.mul(iy, width), ix)
+            packed_index = self.op('FLOOR', self.mul(.5, index))
+            parity = self.op('FLOORED_MODULO', index, 2.)
+            image_width = table.pixels.shape[1]
+            segment = self.op('FLOOR', self.div(packed_index, image_width))
+            local = self.sub(packed_index, self.mul(segment, image_width))
+            sample = self.parameters.sample_field(
+                'adaptance', table, local, segment, interpolation='Closest',
+            )
+            return self.select(self.lt(0., parity), sample[3], sample[2])
+
+        lower_left, lower_right = read(x0, y0), read(x1, y0)
+        upper_left, upper_right = read(x0, y1), read(x1, y1)
+        lower = self.madd(tx, self.sub(lower_right, lower_left), lower_left)
+        upper = self.madd(tx, self.sub(upper_right, upper_left), upper_left)
+        return self.madd(ty, self.sub(upper, lower), lower)
+
+    def _chart_web_value(self, table, height, angle, channel):
+        """Bilinearly sample one packed Web chart channel."""
+        x = self.mul(self.op('FLOORED_MODULO', angle, TAU), WEB_GRID_HUE_CELLS / TAU)
+        y = self.mul(self.clamp(self.div(height, table.cells)), WEB_GRID_HEIGHT_CELLS)
+        x0, y0 = self.op('FLOOR', x), self.op('FLOOR', y)
+        x1 = self.minimum(float(WEB_GRID_HUE_CELLS), self.add(x0, 1.))
+        y1 = self.minimum(float(WEB_GRID_HEIGHT_CELLS), self.add(y0, 1.))
+        tx, ty = self.sub(x, x0), self.sub(y, y0)
+
+        def read(ix, iy):
+            sample = self.parameters.sample_field(
+                'web', table, ix, self.add(float(WEB_GRID_ROW), iy),
+                interpolation='Closest',
+            )
+            return sample[channel]
+
+        lower_left, lower_right = read(x0, y0), read(x1, y0)
+        upper_left, upper_right = read(x0, y1), read(x1, y1)
+        lower = self.madd(tx, self.sub(lower_right, lower_left), lower_left)
+        upper = self.madd(tx, self.sub(upper_right, upper_left), upper_left)
+        return self.madd(ty, self.sub(upper, lower), lower)
 
     @property
     def _color_source_squares_safe(self):

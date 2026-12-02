@@ -1,5 +1,6 @@
 """Observe native Timeline playback through an installed Grade preview."""
 
+import asyncio
 import importlib
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import sys
 import time
 import traceback
+from dataclasses import asdict
 
 import addon_utils
 import bpy
@@ -35,6 +37,160 @@ def _load_image(path, space):
     image.colorspace_settings.name = space
     image.use_half_precision = False
     return image
+
+
+def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
+    """Measure complete numerical preparation and one packed inactive bank."""
+    extension_package = nodes.__name__.split(".features.grade.host", 1)[0]
+    parameter_module = importlib.import_module(extension_package + ".kernel.stage2_parameters")
+    bindings = importlib.import_module(extension_package + ".kernel.stage2_bindings")
+    resources_module = importlib.import_module(extension_package + ".features.grade.resources")
+    preparation = importlib.import_module(extension_package + ".features.grade.preparation")
+    parameter_roles = parameter_module.PARAMETER_ROLES
+    parameter_role_shapes = parameter_module.PARAMETER_ROLE_SHAPES
+    parameter_content_signature = parameter_module.parameter_content_signature
+    resources = nodes._grade_resources
+    color_preparation = importlib.import_module(extension_package + ".kernel.color_prepare")
+    previous_prepare_tone = preparation.prepare_tone
+    previous_prepare_color = preparation.prepare_color
+    previous_prepare_parameters = preparation.prepare_parameters
+    previous_color_parameters = color_preparation._prepare_color_parameters
+    previous_color_tables = color_preparation._prepare_tables
+    previous_web_chart_lookup = color_preparation._web_chart_lookup
+    previous_generate_field = color_preparation._generate_field
+    report = {
+        "grade_settings": settings_description,
+        "samples_seconds": [],
+        "sample_components_seconds": [],
+        "sample_count": sample_count,
+        "roles": list(parameter_roles),
+        "included_components": [
+            "grade_settings_snapshot", "numerical_preparation", "all_role_payloads",
+            "helper_image_writes", "image_packing", "signatures", "verification",
+        ],
+        "excluded_components": ["scheduler", "kernel_rebuild", "selector_delivery"],
+    }
+    preparer = nodes._grade_preparer
+    if preparer is None or resources is None:
+        raise RuntimeError("Grade preparation service is unavailable for bank timing")
+
+    for _ in range(sample_count):
+        components = {}
+        previous_timing = preparer.on_timing
+
+        def record_component(_signature, name, component_started, component_finished):
+            components[name] = component_finished - component_started
+            if previous_timing is not None:
+                previous_timing(_signature, name, component_started, component_finished)
+
+        preparer.on_timing = record_component
+
+        def time_preparation(name, prepare):
+            def measured(*args, **kwargs):
+                phase_started = time.perf_counter()
+                try:
+                    return prepare(*args, **kwargs)
+                finally:
+                    components[name] = time.perf_counter() - phase_started
+            return measured
+
+        preparation.prepare_tone = time_preparation("tone_table", previous_prepare_tone)
+        preparation.prepare_color = time_preparation("color_tables", previous_prepare_color)
+        preparation.prepare_parameters = time_preparation(
+            "parameter_assembly", previous_prepare_parameters)
+
+        color_preparation._prepare_color_parameters = time_preparation(
+            "color_parameters", previous_color_parameters)
+
+        def timed_color_tables(prepared, *, builder=previous_generate_field, previous=None):
+            color_preparation._web_chart_lookup = time_preparation(
+                "web_chart_lookup", previous_web_chart_lookup)
+
+            def timed_field(name, *args, **kwargs):
+                return time_preparation("field_" + name, previous_generate_field)(
+                    name, *args, **kwargs)
+
+            return previous_color_tables(prepared, builder=timed_field, previous=previous)
+
+        color_preparation._prepare_tables = timed_color_tables
+        started = time.perf_counter()
+        try:
+            settings = nodes._settings_for_node(grade, nodes._working_space())
+            signature = preparation.preparation_signature(settings)
+            prepared = asyncio.run(preparer.prepare(settings))
+            prepared_parameters = prepared.parameters
+            phase_started = time.perf_counter()
+            content_signatures = {
+                role: parameter_content_signature(prepared_parameters.roles[role])
+                for role in parameter_roles
+            }
+            components["content_signatures"] = time.perf_counter() - phase_started
+            resource = resources.resource(grade, prepared.space)
+            candidate_bank = resource.candidate_bank
+            if (candidate_bank not in (0, 1) or resource.banks is None
+                    or candidate_bank == resource.active_bank):
+                raise RuntimeError("Grade resource has no inactive fixed candidate bank")
+            primary = resource.banks[candidate_bank]
+            role_images = parameter_module.parameter_bank_images(primary)
+            for role in parameter_roles:
+                image = role_images[role]
+                height, width, _channels = parameter_role_shapes[role]
+                if tuple(image.size) != (width, height):
+                    raise RuntimeError(f"Inactive bank has an invalid {role} image shape")
+                image[parameter_module.PARAMETER_IMAGE] = parameter_module.PARAMETER_SCHEMA
+                image[parameter_module.PARAMETER_ROLE] = role
+                image["_perceptual_grade_image"] = True
+                pixels = prepared_parameters.roles[role]
+                phase_started = time.perf_counter()
+                image.pixels.foreach_set(pixels.ravel())
+                image.update()
+                components["image_writes"] = components.get("image_writes", 0.) + (
+                    time.perf_counter() - phase_started)
+                phase_started = time.perf_counter()
+                image.pack()
+                if image.packed_file is None or image.is_dirty:
+                    raise RuntimeError(f"Inactive bank {role} image did not pack cleanly")
+                components["image_packing"] = components.get("image_packing", 0.) + (
+                    time.perf_counter() - phase_started)
+                image[parameter_module.PARAMETER_CONTENT_SIGNATURE] = content_signatures[role]
+            phase_started = time.perf_counter()
+            parameter_module.set_parameter_bundle_signature(primary, content_signatures)
+            primary[resources_module.SIGNATURE] = signature
+            components["bundle_receipts"] = time.perf_counter() - phase_started
+            phase_started = time.perf_counter()
+            valid = (
+                parameter_module.parameter_bundle_receipt_matches(primary)
+                and all(parameter_module.parameter_image_matches(
+                    role_images[role], content_signatures[role], bundle=False)
+                        for role in parameter_roles)
+                and all(nodes._parameter_role_receipt_matches(
+                    role_images[role], role, content_signatures[role]) for role in parameter_roles)
+                and bool(resource.trees)
+                and resource.active_bank != candidate_bank
+                and all(kernel.get(bindings.PARAMETER_BANK_BINDINGS[candidate_bank]) == primary
+                        and kernel.get(bindings.PARAMETER_ACTIVE_BANK) == resource.active_bank
+                        and nodes._read_parameter_selector(kernel) == resource.active_bank
+                        and nodes._parameter_kernel_structure_valid(kernel)
+                        for kernel in resource.trees.values())
+                and primary.get(resources_module.SIGNATURE) == signature
+            )
+            components["verification"] = time.perf_counter() - phase_started
+            if not valid:
+                raise RuntimeError("Inactive candidate bank verification failed")
+            report["samples_seconds"].append(time.perf_counter() - started)
+            report["sample_components_seconds"].append(components)
+        finally:
+            preparer.on_timing = previous_timing
+            preparation.prepare_tone = previous_prepare_tone
+            preparation.prepare_color = previous_prepare_color
+            preparation.prepare_parameters = previous_prepare_parameters
+            color_preparation._prepare_color_parameters = previous_color_parameters
+            color_preparation._prepare_tables = previous_color_tables
+            color_preparation._web_chart_lookup = previous_web_chart_lookup
+            color_preparation._generate_field = previous_generate_field
+    report["candidate_bank"] = candidate_bank
+    report["active_bank"] = resource.active_bank
+    return report
 
 
 def _install(repository):
@@ -357,11 +513,16 @@ def run(config, report):
         report["precision_evidence"] = None
         source, grade, settings, plane_height = _shader(scene, area, mode, nodes, workload)
     source.image = calibration
-    report["grade_settings"] = settings
+    settings_description = asdict(nodes._settings_for_node(grade, nodes._working_space()))
+    report["grade_settings"] = settings_description
     report["grade_muted"] = grade.mute
     report["working_space"] = nodes._working_space()
     yield from _wait(lambda: nodes._node_kernel_current(grade), "full Grade publication",
                      runtime=runtime)
+    if config.get("measure_bank_preparation"):
+        report["bank_preparation"] = _prepare_candidate_bank(
+            nodes, grade, settings_description, config["bank_preparation_samples"]
+        )
     signature = nodes._settings_signature_for(grade)
     if mode in devices:
         _set_compositor(scene, editor, tree, size)

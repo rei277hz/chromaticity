@@ -1,6 +1,7 @@
 """Whole-snapshot storage and numerical obligations for Grade role bundles."""
 
 from dataclasses import replace
+import hashlib
 import math
 import unittest
 
@@ -12,6 +13,7 @@ from color_tools.kernel import (
 )
 from color_tools.kernel.boundary import prepare_boundary
 from color_tools.kernel.settings import SPACES
+from color_tools.kernel.adaptance_lookup import CELLS as ADAPTANCE_LOOKUP_CELLS, grid as adaptance_grid, rho as adaptance_rho
 from color_tools.kernel.stage2_parameters import (
     ADAPTANCE_ANCHORS_SLOT, ADAPTANCE_SUPPORT_SLOT,
     MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT, MATRIX_RED_SLOT,
@@ -24,6 +26,7 @@ from color_tools.kernel.stage2_parameters import (
     parameter_content_signature,
     parameter_image_matches,
     prepare_parameters, set_parameter_bundle_signature,
+    SCALE_INTEGRAL_LOOKUP_CELLS, scale_integral_lookup,
     OUTPUT_MATRIX_ROW_SLOTS,
 )
 from color_tools.kernel.stage2_bindings import (
@@ -78,6 +81,13 @@ def image_bundle(start, offset):
 
 
 class Stage2ParameterTests(unittest.TestCase):
+    def test_content_signature_hashes_exact_contiguous_float32_bytes(self):
+        source = np.arange(np.prod(PARAMETER_SHAPE), dtype=np.float32).reshape(PARAMETER_SHAPE)
+        pixels = source[:, ::-1, :]
+        expected = hashlib.sha256(np.ascontiguousarray(pixels).tobytes()).hexdigest()
+
+        self.assertEqual(parameter_content_signature(pixels), expected)
+
     def test_snapshot_owns_immutable_storage(self):
         result = prepare_parameters(complete())
         self.assertEqual(result.schema, PARAMETER_SCHEMA)
@@ -146,6 +156,60 @@ class Stage2ParameterTests(unittest.TestCase):
         np.testing.assert_array_equal(pixels[ADAPTANCE_ANCHORS_SLOT],
                                       np.asarray(prepared.color.anchors, np.float32))
         np.testing.assert_array_equal(pixels[ADAPTANCE_SUPPORT_SLOT], (1., 0., 1., 0.))
+
+    def test_adaptance_inverse_grid_is_packed_and_matches_the_rational_fit(self):
+        prepared = complete(color=ColorSettings(adaptance=((1., -.5),) * 4))
+        values = prepare_parameters(prepared).roles['adaptance']
+        expected_grid = adaptance_grid().ravel()
+        pixel_indices = np.arange((expected_grid.size+1)//2)
+        width = values.shape[1]
+        segments = pixel_indices // width
+        columns = pixel_indices % width
+        indices = np.arange(expected_grid.size)
+        actual = values[segments[indices//2], columns[indices//2], 2+indices%2]
+        np.testing.assert_array_equal(actual, expected_grid)
+
+        random = np.random.default_rng(713).random((100000, 2), dtype=np.float32)
+        b = np.float32(random[:, 0] * np.float32(2./3.))
+        p = random[:, 1]
+        x = np.float32(b * np.float32(1.5*ADAPTANCE_LOOKUP_CELLS))
+        y = np.float32(p * np.float32(ADAPTANCE_LOOKUP_CELLS))
+        x0 = np.floor(x).astype(np.int32)
+        y0 = np.floor(y).astype(np.int32)
+        x1 = np.minimum(ADAPTANCE_LOOKUP_CELLS, x0+1)
+        y1 = np.minimum(ADAPTANCE_LOOKUP_CELLS, y0+1)
+        tx, ty = np.float32(x-x0), np.float32(y-y0)
+        table = adaptance_grid()
+        lower = np.float32(table[y0, x0] + tx*(table[y0, x1]-table[y0, x0]))
+        upper = np.float32(table[y1, x0] + tx*(table[y1, x1]-table[y1, x0]))
+        actual_rho = np.float32(lower + ty*(upper-lower))
+        expected_rho = np.asarray(adaptance_rho(b, p), dtype=np.float32)
+        error = float(np.max(np.abs(actual_rho-expected_rho)))
+        print({'adaptance_inverse_grid_cells': ADAPTANCE_LOOKUP_CELLS,
+               'adaptance_inverse_grid_max_error': error}, flush=True)
+        self.assertLessEqual(error, 1e-3)
+
+    def test_scale_integral_grid_fills_only_the_adaptance_padding_rows(self):
+        prepared = complete(color=ColorSettings(
+            web=WebSettings(log_scale=((1., -1., .5, -.5, .25, -.25),) * 4),
+        ))
+        role = prepare_parameters(prepared).roles['adaptance']
+        grid = scale_integral_lookup(prepared.color.anchors)
+        pixels = role.reshape(-1, 4)
+        width = role.shape[1]
+        table = prepared.color.adaptance_table
+        scale_start = table.semantic_rows * table.segments * width
+        inverse_values = (ADAPTANCE_LOOKUP_CELLS + 1) ** 2
+        inverse_end = (inverse_values + 1) // 2
+        scale_end = scale_start + grid.shape[0] * grid.shape[1]
+
+        self.assertEqual(role.shape, (16, 8193, 4))
+        self.assertEqual(SCALE_INTEGRAL_LOOKUP_CELLS, 255)
+        self.assertLess(inverse_end - 1, scale_start)
+        self.assertEqual(scale_start, 65544)
+        self.assertEqual(scale_end - 1, 131079)
+        self.assertEqual(pixels.shape[0] - scale_end, 8)
+        np.testing.assert_array_equal(pixels[scale_start:scale_end], grid.reshape(-1, 4))
 
     def test_parameter_image_receipt_rejects_mixed_role_generation(self):
         first, first_roles = image_bundle(100, 0.)
