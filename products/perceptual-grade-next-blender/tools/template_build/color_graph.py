@@ -9,6 +9,7 @@ import math
 from numbers import Real
 from typing import Optional
 
+from .adaptance_inverse import rho as adaptance_rho
 from ..kernel.layouts import WEB_SCALE_ROW, WEB_SCALE_RING_TEXELS
 
 
@@ -349,41 +350,43 @@ class ColorGraph:
                     self.maximum(length, k))))
         along, across = self.div(u, magnitude), self.div(v, magnitude)
         step, limit = self.div(length, magnitude), self.div(k, magnitude)
-        limit4 = self.power(limit, 4.)
-        step4 = self.power(step, 4.)
+        limit2, step2 = self.mul(limit, limit), self.mul(step, step)
+        limit4, step4 = self.mul(limit2, limit2), self.mul(step2, step2)
         center = self.add(limit4, self.mul(.2, step4))
         across2 = self.mul(across, across)
         along2 = self.mul(along, along)
-        speed2 = self.add(along2, across2)
-        constant = self.add(limit4, self.mul(speed2, speed2))
-        local = self.lt(step, self.mul(.25, self.sqrt(speed2)))
-        bound_rate = self.maximum(constant, 1.e-30)
-        bound = self.div(self.mul(16., center), bound_rate)
-        upper = self.select(local, self.minimum(2., bound), 2.)
+        coefficient = self.add(limit4, self.mul(across2, across2))
+        cubic = self.mul(2./3., across2)
+        primitive = self.mul(along, self.madd(along2,
+            self.madd(.2, along2, cubic), coefficient))
+        wanted = self.madd(step, center, primitive)
 
-        # Express the multiplier as upper * fraction. Bisection on a unit
-        # interval moves its midpoint by a fixed signed offset each iteration.
-        span = self.mul(upper, step)
-        span2 = self.mul(span, span)
-        along_span = self.mul(along, span)
-        half_center = self.mul(.5, center)
-        # Evaluate center / upper using the branch that supplied upper.
-        target = self.select(local, self.maximum(half_center, self.mul(.0625, bound_rate)),
-                             half_center)
-        linear = self.mul(self.mul(2., speed2), along_span)
-        quadratic = self.mul(self.madd(2., along2, self.mul(2./3., across2)), span2)
-        cubic = self.mul(along_span, span2)
-        quartic = self.mul(.2, self.mul(span2, span2))
-        fraction = .5
-        for index in range(24):
-            polynomial = self.madd(fraction, quartic, cubic)
-            polynomial = self.madd(fraction, polynomial, quadratic)
-            polynomial = self.madd(fraction, polynomial, linear)
-            polynomial = self.madd(fraction, polynomial, constant)
-            below = self.lt(self.mul(fraction, polynomial), target)
-            offset = 2. ** (-index - 2)
-            fraction = self.add(fraction, self.select(below, offset, -offset))
-        return self.mul(self.mul(upper, length), fraction)
+        # G(z)=coefficient*z+cubic*z^3+z^5/5 is monotone. Normalize
+        # its inverse onto b in [0,2/3], p in [0,1] before the direct fit.
+        radius = self.power(self.mul(5., self.abs(wanted)), .2)
+        radius2 = self.mul(radius, radius)
+        coefficient2 = self.sqrt(coefficient)
+        b = self.clamp(self.div(cubic, self.maximum(coefficient2, 1.e-30)), 0., 2./3.)
+        p = self.div(radius2, self.maximum(
+            self.madd(math.sqrt(5.), coefficient2, radius2), 1.e-30))
+        radius4 = self.mul(radius2, radius2)
+        q = self.div(radius4, self.maximum(
+            self.madd(5., coefficient, radius4), 1.e-30))
+        inverse = self.mul(self.mul(self.sign(wanted), radius),
+                           self.mul(q, adaptance_rho(self, b, p)))
+
+        # Rationalize z-u through the positive divided difference of G.
+        # This preserves tiny positive travel beside large source chroma.
+        middle = self.mul(.5, self.add(inverse, along))
+        half_delta = self.mul(.5, self.sub(inverse, along))
+        middle2 = self.mul(middle, middle)
+        half_delta2 = self.mul(half_delta, half_delta)
+        joint = self.add(across2, middle2)
+        secant = self.add(limit4, self.madd(half_delta2,
+            self.madd(.2, half_delta2, self.madd(2., middle2, cubic)),
+            self.mul(joint, joint)))
+        multiplier = self.minimum(2., self.div(center, self.maximum(secant, 1.e-30)))
+        return self.mul(length, multiplier)
 
     def _chart_adaptance(self, state):
         prepared = self.prepared.color

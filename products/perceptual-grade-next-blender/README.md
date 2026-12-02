@@ -83,6 +83,9 @@ and two texels for Unified Chroma controls. Field layout schema 11 packs the
 four Scale anchor rings into the Web atlas padding. The Adaptance field stores
 two opponent targets in 65,536 cells in an 8193×8 RGBA32F image
 (1,048,704 bytes per bank).
+The Compositor selects each role's active image bank before sampling. Discrete
+parameter texels use nearest sampling. Continuous fields use one native bilinear
+read at the selected record's row center.
 The boundary texture and viewing constants remain shared across working spaces.
 Publication packs a complete inactive bank before changing the marked selector.
 A failed transaction restores the previous selector and metadata; any failure to
@@ -91,6 +94,26 @@ checks both bank bindings, reader markers, selector agreement, and kernel schema
 before accepting restored data. If the active bank fails its content receipt,
 recovery first revokes the Grade output and proceeds to rewrite both banks only
 after the fail-closed receipt succeeds.
+
+Adaptance evaluates a direct rational approximation to its monotone quintic
+inverse. A positive divided difference reconstructs travel without subtracting
+nearly equal opponent coordinates. The development fitter records closed-domain
+residual bounds and float32 diagnostics. Its native quality report compares the
+candidate with the previous 24-round solver in otherwise identical Grade graphs
+through the pinned ACES 2 HDR1000 Rec.2020/PQ display. Admission allows at most
+one fractional 10-bit code of signed worsening and requires finite output,
+alpha preservation, validity, saturation, and output containment. Independent
+scene-linear RGB and local Adaptance errors remain visible as diagnostics.
+Full precision requires normalized containment error at most `8e-6`. Live GPU
+Auto verifies binary16 output, applies the existing `0.01` containment allowance,
+and limits additional candidate containment error to `8e-6` at each sample.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/adaptance_fit:coefficients
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/adaptance_quality:cpu_full
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/adaptance_quality:software_gpu_full
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/adaptance_quality:live_auto_full
+```
 
 Compositor Grade graphs retain the Scene's GPU Auto or Full precision selection.
 Stage 3B carries `J_A` explicitly and reconstructs signed energy divided by 4096
@@ -356,6 +379,24 @@ or the live Compositor request through completion. The report also includes
 the Compositor callback interval. Image setup, Grade preparation, and output
 verification occur outside those timings. Set `full_image_grade_timing.profile=smoke`
 with `-c` to exercise the same modes at 64×48.
+
+Measure interactive preview FPS during native Timeline playback with a static
+Per-Node Grade enabled and with the same node muted through Blender's bypass.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/reports:preview_fps_timing \
+  -c "preview_fps_timing.run_id=$(date -u +%s%N)" --out /tmp/pg-preview-fps
+```
+
+The benchmark plays numbered float32 Linear Rec.2020 EXRs at 1080p and 4K UHD
+with 30 and 60 FPS demand. Each case uses three seconds of warm-up and a
+30-second measurement. It covers Material Preview, Eevee Rendered viewport,
+and the Compositor Image Editor Viewer on CPU Full, GPU Full, and GPU Auto.
+The Linux worker uses a 1920×1080 Xvfb display and Mesa llvmpipe. The report
+includes actual preview dimensions, visibly delivered FPS, frame gaps, and
+capture limits. Playback includes Blender's sequence loading and decoding.
+Set `preview_fps_timing.profile=smoke` with `-c` for a short 320×180
+check of every preview mode at 30 FPS demand.
 
 Measure Grade preparation, texture upload, and node-tree construction with:
 

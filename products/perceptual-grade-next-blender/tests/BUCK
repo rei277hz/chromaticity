@@ -875,6 +875,13 @@ python_test(
 )
 
 python_test(
+    name = "preview_fps_timing_report",
+    srcs = ["tools/test_preview_fps_timing_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:preview_fps_timing_report_sources"],
+)
+
+python_test(
     name = "appearance_distribution_timing_report",
     srcs = ["tools/test_appearance_distribution_timing_report.py"],
     base_module = "tests.perceptual_grade_blender",
@@ -981,6 +988,16 @@ python_test(
 python_test(
     name = "hdr_metrics",
     srcs = ["tools/test_hdr_metrics.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = [
+        "//products/perceptual-grade-next-blender/tools/reports:evaluation_sources",
+        "//third_party:numpy",
+    ],
+)
+
+python_test(
+    name = "evaluation_assessment",
+    srcs = ["tools/test_evaluate.py"],
     base_module = "tests.perceptual_grade_blender",
     deps = [
         "//products/perceptual-grade-next-blender/tools/reports:evaluation_sources",

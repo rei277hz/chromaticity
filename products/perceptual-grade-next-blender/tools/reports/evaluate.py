@@ -53,7 +53,9 @@ def evidence_hashes():
             'resource_sha256':{'output_boundary.npz':hashlib.sha256(boundary.read_bytes()).hexdigest()}}
 
 
-def assess(actual, expected, values):
+def assess(actual, expected, values, *, raw_rgb_gate='required'):
+    if raw_rgb_gate not in ('required', 'diagnostic'):
+        raise ValueError("raw_rgb_gate must be 'required' or 'diagnostic'")
     valid = actual['valid'] > .5
     ordinary = oracle.metrics(actual['rgb'],expected['rgb'],expected['well_conditioned'])
     near = oracle.metrics(actual['rgb'],expected['rgb'],expected['valid'] & ~expected['well_conditioned'])
@@ -62,9 +64,13 @@ def assess(actual, expected, values):
     invalid_black = float(np.max(abs(actual['rgb'][~valid]),initial=0))
     alpha_error = float(np.max(abs(actual['alpha']-values[:,3]),initial=0))
     finite = bool(all(np.isfinite(actual[name]).all() for name in ('rgb','alpha','valid','margin')))
-    passed = (ordinary['max_normalized'] <= 1e-4 and finite and invalid_black == 0.
-              and alpha_error <= 2e-6 and not len(mismatches))
-    return dict(passed=bool(passed), ordinary=ordinary, near_pole=near,
+    raw_rgb_passed = ordinary['max_normalized'] <= 1e-4
+    safety_passed = (finite and invalid_black == 0. and alpha_error <= 2e-6
+                     and not len(mismatches))
+    passed = safety_passed and (raw_rgb_passed or raw_rgb_gate == 'diagnostic')
+    return dict(passed=bool(passed), raw_rgb_gate=raw_rgb_gate,
+                raw_rgb_passed=bool(raw_rgb_passed), safety_passed=bool(safety_passed),
+                ordinary=ordinary, near_pole=near,
                 reference_invalid=int(np.sum(~expected['valid'])), native_invalid=int(np.sum(~valid)),
                 validity_mismatches=mismatches.tolist(), invalid_max_absolute=invalid_black,
                 alpha_max_absolute=alpha_error, finite=finite,

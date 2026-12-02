@@ -15,6 +15,8 @@ from color_tools.kernel import node_templates
 from color_tools.kernel.stage2_bindings import (
     PARAMETER_ACTIVE_BANK, PARAMETER_BANK_BINDINGS, PARAMETER_GENERATION,
     PARAMETER_READER, PARAMETER_READER_BANK, PARAMETER_READER_ROLE, PARAMETER_SELECTOR,
+    PARAMETER_SAMPLE_ID, PARAMETER_SAMPLE_KIND, PARAMETER_SAMPLE_ROLE,
+    PARAMETER_SAMPLE_SELECTOR,
 )
 from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES, parameter_bank_images, prepare_parameters,
@@ -69,6 +71,37 @@ class NodeTemplateTests(unittest.TestCase):
         value = (selector.outputs["Value"].default_value if tree.bl_idname == "ShaderNodeTree"
                  else selector.inputs[0].default_value)
         self.assertEqual(value, float(active))
+        if tree.bl_idname == 'CompositorNodeTree':
+            role_selectors = tuple(node for node in tree.nodes
+                                   if node.get(PARAMETER_SAMPLE_SELECTOR))
+            self.assertEqual(len(role_selectors), len(PARAMETER_ROLES))
+            self.assertEqual({node[PARAMETER_SAMPLE_ROLE] for node in role_selectors},
+                             set(PARAMETER_ROLES))
+            for role_selector in role_selectors:
+                self.assertEqual(role_selector.bl_idname, 'CompositorNodeSwitch')
+                self.assertEqual(role_selector[PARAMETER_SAMPLE_KIND], 'image')
+                self.assertEqual(role_selector.inputs['Switch'].links[0].from_node,
+                                 selector)
+                role = role_selector[PARAMETER_SAMPLE_ROLE]
+                for bank, input_name in enumerate(('Off', 'On')):
+                    reader = role_selector.inputs[input_name].links[0].from_node
+                    self.assertEqual(reader[PARAMETER_READER_BANK], bank)
+                    self.assertEqual(reader[PARAMETER_READER_ROLE], role)
+            samples = tuple(node for node in tree.nodes
+                            if node.bl_idname == 'CompositorNodeMapUV'
+                            and node.get(PARAMETER_SAMPLE_ID) is not None)
+            self.assertEqual(len({node[PARAMETER_SAMPLE_ID] for node in samples}),
+                             len(samples))
+            for sample in samples:
+                role_selector = sample.inputs['Image'].links[0].from_node
+                self.assertIn(role_selector, role_selectors)
+                self.assertEqual(sample[PARAMETER_SAMPLE_ROLE],
+                                 role_selector[PARAMETER_SAMPLE_ROLE])
+                if sample[PARAMETER_SAMPLE_ROLE] == 'parameter':
+                    self.assertEqual(sample.inputs['Interpolation'].default_value,
+                                     'Nearest')
+            self.assertTrue(any(node.inputs['Interpolation'].default_value == 'Bilinear'
+                                for node in samples))
         self.assert_local(instance)
         return banks
 

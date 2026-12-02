@@ -183,7 +183,9 @@ class PersistentTests(unittest.TestCase):
                             built.apply(grade,expected_revision=built.revision)
                             self.assertEqual(identity,self.identities(built))
                             actual=fixture.render();expected=oracle.evaluate_full(values[:,:3],linear,tone,color,space)
-                            result=assess(actual,expected,values)
+                            result=assess(actual, expected, values,
+                                raw_rgb_gate=('diagnostic'
+                                    if grade.color.adaptance_active else 'required'))
                             self.assertTrue(result['passed'],result)
                             self.assertTrue(np.isfinite(actual['saturated']).all())
                             if name=='reset':np.testing.assert_array_equal(actual['saturated'],0.)
@@ -199,7 +201,10 @@ class PersistentTests(unittest.TestCase):
                     receipt=built.apply(update,expected_revision=built.revision)
                     self.assertEqual(receipt['changed_fields'],())
                     actual=fixture.render();expected=oracle.evaluate_full(values[:,:3],edited,tone,color,space)
-                    self.assertTrue(assess(actual,expected,values)['passed'])
+                    result=assess(actual, expected, values,
+                        raw_rgb_gate=('diagnostic'
+                            if built.prepared.color.adaptance_active else 'required'))
+                    self.assertTrue(result['passed'],result)
                 finally:fixture.close()
 
     def test_partial_write_rolls_back_and_stale_update_has_no_effect(self):

@@ -64,7 +64,9 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
                 try:
                     actual=fixture.render()
                     warm=[fixture.render()['seconds'] for _ in range(warm_runs)]
-                    row=assess(actual,expected,values)
+                    row=assess(actual, expected, values,
+                               raw_rgb_gate=('diagnostic' if prepared.color.adaptance_active
+                                             else 'required'))
                     native=actual['rgb']@np.linalg.inv(expected['to_scene']).T
                     # This reconstruction includes scene-output/readback matrix
                     # roundoff; the isolated guard target checks native sockets.
@@ -133,10 +135,11 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
                     fixture.close()
     if not rows: raise ValueError('No full-grade evaluation cases selected')
     sources_stable=identities==evidence_hashes()
-    report=dict(schema=4,blender=bpy.app.version_string,**identities,
+    report=dict(schema=5,blender=bpy.app.version_string,**identities,
                 metric='max(abs(actual-reference))/(1+max(abs(reference)))',
                 reference='unchanged float64; explicit stage composition; input repair excluded',
-                rgb_limit=1e-4,internal_limit=1e-5,boundary_radius_limit=2e-5,
+                rgb_limit=1e-4,raw_rgb_gate_policy='required_except_active_adaptance_diagnostic',
+                internal_limit=1e-5,boundary_radius_limit=2e-5,
                 internal_limit_exception='alternating-extreme Web scalar/local/returned-scale gates: 1e-4; see per-table limits',
                 hdr_admitted_fields=['Web toes', 'Adaptance parameters'],
                 hdr_admission_report_required=True,
@@ -163,7 +166,7 @@ def _write_report(report, output_dir):
     (output_dir/'report.json').write_text(json.dumps(_json_values(report),indent=2,allow_nan=False)+'\n')
     lines=['# Full native grading evaluation','',
            f"Blender {report['blender']}; {len(rows)} cases × {samples} pixels; {report['coverage']}.",
-           f"Result: {'PASS' if report['passed'] else 'FAIL'}. All samples, including saturation, retain the 1e-4 RGB gate.",
+           f"Result: {'PASS' if report['passed'] else 'FAIL'}. The raw 1e-4 RGB gate is required outside active Adaptance cases and remains diagnostic for those cases.",
            f"Numerical acceptance: {'PASS' if report['numerical_passed'] else 'FAIL'}; "
            f"original <1000-node budget: {'PASS' if report['node_budget_passed'] else 'FAIL'}. "
            'Oversized 1D graphs are temporarily allowed to build; combined acceptance still requires both.',

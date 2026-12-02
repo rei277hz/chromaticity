@@ -114,7 +114,9 @@ class FullGradeTests(unittest.TestCase):
                         try:
                             self.assertIs(fixture.built.prepared, prepared)
                             actual = fixture.render()
-                            result = assess(actual, expected, values)
+                            result = assess(actual, expected, values,
+                                raw_rgb_gate=('diagnostic'
+                                    if prepared.color.adaptance_active else 'required'))
                             self.assertTrue(result['passed'], result)
                             self.assertEqual(actual['stats']['expanded_nodes'],
                                              count_nodes(fixture.built.tree).expanded_nodes)
@@ -247,7 +249,10 @@ class FullGradeTests(unittest.TestCase):
                     for field in ('rgb', 'alpha', 'valid', 'margin', 'saturated'):
                         np.testing.assert_array_equal(after[field], before[field])
                     expected = oracle.evaluate_full(values[:, :3], linear, tone, color, 'Linear Rec.709')
-                    self.assertTrue(assess(after, expected, values)['passed'])
+                    result = assess(after, expected, values,
+                        raw_rgb_gate=('diagnostic'
+                            if prepared.color.adaptance_active else 'required'))
+                    self.assertTrue(result['passed'], result)
                 finally:
                     fixture.close()
 

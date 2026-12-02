@@ -96,6 +96,17 @@ class ShaderDisplayCaptureTests(unittest.TestCase):
             with self.subTest(points=bad_points), self.assertRaises(ValueError):
                 capture.validate_capture_request({"points": bad_points}, 1280, 960)
 
+    def test_request_can_opt_in_to_additional_preview_marker_points(self):
+        points = [[20 + 12 * index, 40] for index in range(9)]
+        self.assertEqual(
+            capture.validate_capture_request(
+                {"enabled": True, "points": points}, 1280, 960, point_counts=(5, 9),
+            ),
+            tuple(map(tuple, points)),
+        )
+        with self.assertRaises(ValueError):
+            capture.validate_capture_request({"points": points}, 1280, 960)
+
     def test_capture_loop_records_roi_pixels_request_id_and_capture_geometry(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -36,13 +36,13 @@ def _pixel_average(xlib, image, x, y, red_mask, green_mask, blue_mask):
             for index in range(3)]
 
 
-def validate_capture_request(request, width, height):
+def validate_capture_request(request, width, height, *, point_counts=(4,)):
     """Return validated integer centers whose 5x5 ROIs fit the root window."""
     if not isinstance(request, dict):
         raise ValueError("Capture request must be an object")
     points = request.get("points")
-    if not isinstance(points, (list, tuple)) or len(points) != 4:
-        raise ValueError("Capture request must contain four swatch points")
+    if not isinstance(points, (list, tuple)) or len(points) not in point_counts:
+        raise ValueError(f"Capture request must contain an allowed number of points {point_counts}")
     validated = []
     for point in points:
         if (not isinstance(point, (list, tuple)) or len(point) != 2
@@ -70,8 +70,9 @@ def _load_x11(libraries):
     return loaded
 
 
-def capture_loop(fixture, display, request_path, trace_path, stop_path, interval_ms=5.):
-    """Poll request JSON and append timestamped four-point X11 observations."""
+def capture_loop(fixture, display, request_path, trace_path, stop_path, interval_ms=5., *,
+                 point_counts=(4,)):
+    """Poll request JSON and append timestamped X11 observations."""
     if not isfinite(interval_ms) or interval_ms <= 0:
         raise ValueError("Capture interval must be finite and positive")
     libraries = Path(fixture) / "usr/lib/x86_64-linux-gnu"
@@ -132,7 +133,7 @@ def capture_loop(fixture, display, request_path, trace_path, stop_path, interval
                 except (FileNotFoundError, json.JSONDecodeError):
                     request = None
                 if request and request.get("enabled"):
-                    points = validate_capture_request(request, width, height)
+                    points = validate_capture_request(request, width, height, point_counts=point_counts)
                     started = time.perf_counter_ns()
                     xlib.XSync(connection, 0)
                     left = min(point[0] for point in points) - 2

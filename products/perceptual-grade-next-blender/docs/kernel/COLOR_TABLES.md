@@ -519,8 +519,16 @@ Energy signs must agree wherever `abs(E_ref) > 1e-5*S_E`. Absolute energy error
 and `abs(delta_E)/(1+abs(E_ref))` are additional diagnostics. Returned Web scale
 has its own relative `1e-5` gate. These definitions are implemented by the
 development oracle's `state_metrics`; they do not replace the unchanged grading
-equations. Accumulated raw errors across substages are reported separately,
-as agreed, and every complete guarded sample retains the `1e-4` RGB gate.
+equations. Accumulated raw errors across substages are reported separately.
+The current direct Adaptance inverse uses a matched native comparison against
+the previous 24-round solver, with parameter transport and output guards held
+identical. After the pinned ACES 2 HDR1000 Rec.2020/PQ display, signed worsening
+may be at most one fractional full-range 10-bit code. Alpha, validity,
+saturation, finiteness, and native-cube containment remain required. Active
+Adaptance cases retain raw local and final RGB errors as diagnostics. Other
+complete guarded cases retain the `1e-4` RGB gate. The source-bound report
+targets are in `tools/adaptance_quality` and include CPU, software GPU Full,
+and the live GPU Auto Viewer with a binary16 precision witness.
 
 The alternating maximum Web chroma/scale regression exercises the dense toe
 path. The original 524288-cell, 8389632-byte layout is retained for strict

@@ -23,7 +23,7 @@ from ..kernel.stage2_bindings import (
     PARAMETER_IMAGE, PARAMETER_BANK_BINDINGS, PARAMETER_BINDING,
     PARAMETER_ACTIVE_BANK, PARAMETER_GENERATION, PARAMETER_SELECTOR,
     PARAMETER_SAMPLE_SELECTOR, PARAMETER_SAMPLE_ID, PARAMETER_SAMPLE_KIND,
-    PARAMETER_SAMPLE_BANK, PARAMETER_READER, PARAMETER_READER_BANK,
+    PARAMETER_READER, PARAMETER_READER_BANK,
     PARAMETER_READER_ROLE, PARAMETER_SAMPLE_ROLE, PARAMETER_ROLE,
 )
 
@@ -90,12 +90,20 @@ class ParameterBindings:
         if graph.tree.bl_idname == "CompositorNodeTree":
             self.sources = {}
             for role in PARAMETER_ROLES:
-                self.sources[role] = []
+                selected = graph.node(
+                    'CompositorNodeSwitch', f'Grade active {role} bank',
+                )
+                graph.connect(self.selector, selected.inputs['Switch'])
+                selected[PARAMETER_SAMPLE_SELECTOR] = True
+                selected[PARAMETER_SAMPLE_KIND] = 'image'
+                selected[PARAMETER_SAMPLE_ROLE] = role
                 for bank, bundle in enumerate(self.bundles):
                     source = graph.node('CompositorNodeImage', f'Grade {role} bank {bank}')
                     source.image = bundle[role]
                     self._tag_reader(source, bank, role)
-                    self.sources[role].append(source)
+                    graph.connect(source.outputs['Image'],
+                                  selected.inputs['Off' if bank == 0 else 'On'])
+                self.sources[role] = selected.outputs['Image']
         self.selector_node[PARAMETER_SELECTOR] = True
         scalars, high = self.sample(TONE_SCALARS_SLOT)
         black, span, slope = graph.split(scalars)
@@ -120,7 +128,8 @@ class ParameterBindings:
         node[PARAMETER_READER_BANK] = bank
         node[PARAMETER_READER_ROLE] = role
 
-    def sample_uv(self, uv, *, label="Grade parameter texel", role='parameter'):
+    def sample_uv(self, uv, *, label="Grade parameter texel", role='parameter',
+                  interpolation='Closest'):
         graph = self.graph
         sample_id = self.sample_id
         self.sample_id += 1
@@ -141,47 +150,22 @@ class ParameterBindings:
                 value.node[PARAMETER_SAMPLE_ROLE] = role
             return selected
 
-        samples = []
-        for bank, source in enumerate(self.sources[role]):
-            sample = graph.node(
-                "CompositorNodeMapUV", f"{label} bank {bank}",
-            )
-            sample.inputs["Interpolation"].default_value = "Nearest"
-            sample.inputs["Extension X"].default_value = "Extend"
-            sample.inputs["Extension Y"].default_value = "Extend"
-            graph.connect(source.outputs["Image"], sample.inputs["Image"])
-            graph.connect(uv, sample.inputs["UV"])
-            sample[PARAMETER_SAMPLE_ID] = sample_id
-            sample[PARAMETER_SAMPLE_BANK] = bank
-            sample[PARAMETER_SAMPLE_ROLE] = role
-            separate = graph.node(
-                "CompositorNodeSeparateColor", f"{label} bank {bank} channels",
-            )
-            separate.mode = "RGB"
-            graph.connect(sample.outputs["Image"], separate.inputs["Image"])
-            separate[PARAMETER_SAMPLE_ID] = sample_id
-            separate[PARAMETER_SAMPLE_BANK] = bank
-            separate[PARAMETER_SAMPLE_ROLE] = role
-            samples.append(tuple(separate.outputs[name]
-                                 for name in ("Red", "Green", "Blue", "Alpha")))
-
-        inactive_weight = graph.sub(1., self.selector)
-        selected = tuple(graph.add(
-            graph.mul(samples[0][channel], inactive_weight),
-            graph.mul(samples[1][channel], self.selector),
-        ) for channel in range(4))
-        combine = graph.node("CompositorNodeCombineColor", "Select sampled parameter RGB")
-        combine.mode = "RGB"
-        for value, name in zip(selected[:3], ("Red", "Green", "Blue")):
-            graph.connect(value, combine.inputs[name])
-        set_alpha = graph.node("CompositorNodeSetAlpha", "Select sampled parameter alpha")
-        set_alpha.inputs["Type"].default_value = "Replace Alpha"
-        graph.connect(combine.outputs["Image"], set_alpha.inputs["Image"])
-        graph.connect(selected[3], set_alpha.inputs["Alpha"])
-        set_alpha[PARAMETER_SAMPLE_SELECTOR] = True
-        set_alpha[PARAMETER_SAMPLE_ID] = sample_id
-        set_alpha[PARAMETER_SAMPLE_ROLE] = role
-        return set_alpha.outputs["Image"], selected[3]
+        sample = graph.node('CompositorNodeMapUV', label)
+        sample.inputs['Interpolation'].default_value = (
+            'Nearest' if interpolation == 'Closest' else 'Bilinear'
+        )
+        sample.inputs['Extension X'].default_value = 'Extend'
+        sample.inputs['Extension Y'].default_value = 'Extend'
+        graph.connect(self.sources[role], sample.inputs['Image'])
+        graph.connect(uv, sample.inputs['UV'])
+        sample[PARAMETER_SAMPLE_ID] = sample_id
+        sample[PARAMETER_SAMPLE_ROLE] = role
+        separate = graph.node('CompositorNodeSeparateColor', f'{label} channels')
+        separate.mode = 'RGB'
+        graph.connect(sample.outputs['Image'], separate.inputs['Image'])
+        separate[PARAMETER_SAMPLE_ID] = sample_id
+        separate[PARAMETER_SAMPLE_ROLE] = role
+        return sample.outputs['Image'], separate.outputs['Alpha']
 
     def sample_field(self, role, table, coordinate, row, *, interpolation='Linear'):
         """Read discrete records or interpolate along the field's scalar axis."""
@@ -191,7 +175,10 @@ class ParameterBindings:
         def sample(x):
             uv = graph.vector((graph.madd(1. / width, x, .5 / width),
                                graph.madd(1. / height, row, .5 / height), 1.))
-            color, alpha = self.sample_uv(uv, role=role, label='Grade ' + role)
+            color, alpha = self.sample_uv(
+                uv, role=role, label='Grade ' + role,
+                interpolation=interpolation,
+            )
             return (*graph.split(color), alpha)
 
         if interpolation == 'Closest':
@@ -202,6 +189,11 @@ class ParameterBindings:
             coordinate = graph.sub(coordinate, graph.mul(segment, table.segment_cells))
             row = graph.madd(row, table.segments, segment)
         coordinate = graph.clamp(coordinate, 0., width - 1.)
+        if graph.tree.bl_idname == 'CompositorNodeTree':
+            # The scalar axis varies continuously, while the selected record
+            # stays at its exact row center. Native bilinear sampling therefore
+            # interpolates the field without blending its unrelated records.
+            return sample(coordinate)
         low = graph.op('FLOOR', coordinate)
         high = graph.minimum(width - 1., graph.add(low, 1.))
         fraction = graph.sub(coordinate, low)
@@ -257,7 +249,8 @@ def _scope_tap(graph, decoded, source_color, alpha):
 def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                        name="Perceptual Grade", diagnostics=False,
                        parameter_images=None, parameter_image=None,
-                       active_bank=0, generation=0, node_attribution=None):
+                       active_bank=0, generation=0, node_attribution=None,
+                       graph_type=ParameterGraph):
     """Build the fixed Grade tree and optionally record surviving nodes by phase."""
     if tree_type not in TREE_TYPES:
         raise ValueError("Grade nodes require a Shader or Compositor tree")
@@ -277,7 +270,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
     import bpy
 
     tree = bpy.data.node_groups.new(name, tree_type)
-    graph = ParameterGraph(tree, prepared)
+    graph = graph_type(tree, prepared)
     borrowed_images = ()
     accounted = set()
     attribution = {}
