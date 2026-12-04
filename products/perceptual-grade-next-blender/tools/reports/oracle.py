@@ -88,6 +88,107 @@ def metrics(actual, expected, mask=None):
             'worst_expected':expected[index].tolist() if index is not None else None}
 
 
+CUBE_FACE_TOLERANCE = 1e-3
+
+
+def projected_face_channels(native, projected):
+    """Identify the limiting channel(s) of each independently projected ray."""
+    native = np.asarray(native, dtype=np.float64)
+    projected = np.asarray(projected, dtype=bool)
+    if native.ndim < 1 or native.shape[-1] != 3 or projected.shape != native.shape[:-1]:
+        raise ValueError('Projected AP1 values and projection mask have incompatible shapes')
+    distance = np.minimum(np.abs(native), np.abs(1024. - native))
+    return projected[..., None] & (distance == np.min(distance, axis=-1, keepdims=True))
+
+
+def final_output_metrics(actual, expected, mask=None, *, absolute_floor=1e-4,
+                         relative_limit=.05):
+    """Measure final RGB errors against a componentwise absolute/relative limit."""
+    actual = np.asarray(actual, dtype=np.float64)
+    expected = np.asarray(expected, dtype=np.float64)
+    if actual.shape != expected.shape or actual.ndim < 1 or actual.shape[-1] != 3:
+        raise ValueError('Final RGB arrays must have matching (..., 3) shapes')
+    if mask is None:
+        mask = np.ones(expected.shape[:-1], dtype=bool)
+    else:
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != expected.shape[:-1]:
+            raise ValueError('Final RGB mask must match the sample dimensions')
+    if absolute_floor < 0. or relative_limit < 0.:
+        raise ValueError('Final RGB tolerances must be nonnegative')
+
+    actual = actual.reshape((-1, 3))
+    expected = expected.reshape((-1, 3))
+    mask = mask.reshape(-1)
+    error = np.abs(actual - expected)
+    finite = np.isfinite(actual) & np.isfinite(expected)
+    tolerance = np.maximum(absolute_floor, relative_limit * np.abs(expected))
+    ratio = np.divide(error, tolerance, out=np.zeros_like(error),
+                       where=(tolerance > 0.) & finite)
+    selected_error = error[mask]
+    selected_ratio = ratio[mask]
+    violated = (error > tolerance) | ~finite
+    violating_components = np.argwhere(violated & mask[:, None])
+    worst = int(np.argmax(np.where(mask, np.max(ratio, axis=1), -1.))) if np.any(mask) else None
+    worst_component = int(np.argmax(ratio[worst])) if worst is not None else None
+    near_black = mask & (np.max(np.abs(expected), axis=-1) <= .001)
+    return dict(
+        samples=int(np.sum(mask)),
+        max_tolerance_ratio=float(np.max(selected_ratio, initial=0.)),
+        p99_tolerance_ratio=float(np.percentile(selected_ratio, 99)) if selected_ratio.size else 0.,
+        max_absolute=float(np.max(np.nan_to_num(selected_error, nan=0., posinf=0.), initial=0.)),
+        near_black_max_absolute=float(np.max(
+            np.nan_to_num(error[near_black], nan=0., posinf=0.), initial=0.)),
+        nonfinite_components=int(np.count_nonzero(~finite & mask[:, None])),
+        violating_components=int(len(violating_components)),
+        passed=bool(np.any(mask) and not len(violating_components)),
+        worst_index=worst,
+        worst_channel=worst_component,
+        worst_actual=actual[worst].tolist() if worst is not None else None,
+        worst_expected=expected[worst].tolist() if worst is not None else None,
+        absolute_floor=float(absolute_floor), relative_limit=float(relative_limit))
+
+
+def grade_output_metrics(actual, expected, mask=None):
+    """Score projected face error in AP1 and the remaining error in scene RGB."""
+    if 'native_rgb' not in expected:
+        return final_output_metrics(actual, expected['rgb'], mask)
+    actual = np.asarray(actual, dtype=np.float64)
+    expected_rgb = np.asarray(expected['rgb'], dtype=np.float64)
+    faces = np.asarray(expected['face_channels'], dtype=bool)
+    adapter = np.asarray(expected['to_scene'], dtype=np.float64)
+    if actual.shape != expected_rgb.shape or actual.shape[-1:] != (3,):
+        raise ValueError('Final RGB arrays must have matching (..., 3) shapes')
+    if faces.shape != actual.shape or adapter.shape != (3, 3):
+        raise ValueError('Native face channels and scene adapter must match the final RGB arrays')
+    selected = np.ones(actual.shape[:-1], dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+    if selected.shape != actual.shape[:-1]:
+        raise ValueError('Final RGB mask must match the sample dimensions')
+
+    scene_delta = actual - expected_rgb
+    native_delta = scene_delta @ np.linalg.inv(adapter).T
+    face_delta = np.where(faces, native_delta, 0.)
+    result = final_output_metrics(actual - face_delta @ adapter.T, expected_rgb, selected)
+    faces = faces & selected[..., None]
+    errors = np.abs(native_delta[faces])
+    violations = np.count_nonzero(~np.isfinite(errors) | (errors > CUBE_FACE_TOLERANCE))
+    native_reference = np.asarray(expected['native_rgb'], dtype=np.float64).reshape(-1, 3)
+    native_actual = native_reference + native_delta.reshape(-1, 3)
+    face_errors = np.where(faces, np.abs(native_delta), -np.inf).reshape(-1, 3)
+    worst_face = None
+    if np.any(faces):
+        row, channel = np.unravel_index(np.argmax(face_errors), face_errors.shape)
+        worst_face = dict(sample=int(row), channel=int(channel),
+                          absolute_error=float(face_errors[row, channel]),
+                          actual=native_actual[row].tolist(), reference=native_reference[row].tolist())
+    result.update(cube_face_channels=int(errors.size), cube_face_violations=int(violations),
+                  cube_face_tolerance=CUBE_FACE_TOLERANCE,
+                  cube_face_max_absolute=float(np.max(errors, initial=0.)),
+                  cube_face_worst=worst_face)
+    result['passed'] = bool(result['passed'] and not violations)
+    return result
+
+
 def evaluate_full(rgb, linear, tone, color, space):
     """Independent raw entry -> all stages -> guarded export; no input repair.
 
@@ -110,6 +211,8 @@ def evaluate_full(rgb, linear, tone, color, space):
         graded.q, graded.energy, reference_energy,
     )
     bq, be, native = cube_guard(boundary, repaired_q, repaired_energy)
+    projected = ((repaired_energy > 0.) & (repaired_energy < boundary.white**2)
+                 & np.any(bq != repaired_q, axis=-1))
     to_scene = reference.xyz_to_rgb @ reference.cones_to_xyz @ np.linalg.inv(boundary.matrix)
     # Preserve the neutral contribution, as the native adapter does.
     output = native[..., 1, None]+(native-native[..., 1, None]) @ to_scene.T
@@ -120,6 +223,7 @@ def evaluate_full(rgb, linear, tone, color, space):
                 color=graded, reference_energy=reference_energy,
                 hk_q=repaired_q, hk_energy=repaired_energy,
                 boundary_q=bq, boundary_energy=be, native_rgb=native, to_scene=to_scene,
+                face_channels=projected_face_channels(native, projected),
                 responses=responses, valid=valid, margin=margin,
                 well_conditioned=valid.copy(), guarded=True)
 

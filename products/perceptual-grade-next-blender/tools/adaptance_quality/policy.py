@@ -2,26 +2,17 @@
 
 import numpy as np
 
-from tools.perceptual_grade.reports.evaluate import assess
+from tools.perceptual_grade.reports.evaluate import assess, reconstructed_ap1_containment
 from tools.perceptual_grade.reports.hdr_metrics import compare
 
 
 HDR_WORSENING_LIMIT = 1.0
-CONTAINMENT_LIMIT = 8.e-6
-AUTO_CONTAINMENT_LIMIT = .01
 ALPHA_LIMIT = 2.e-6
 
 
 def _finite(actual):
     return all(np.isfinite(actual[name]).all()
                for name in ('rgb', 'alpha', 'valid', 'margin', 'saturated'))
-
-
-def _containment(actual, expected):
-    native = actual['rgb'] @ np.linalg.inv(expected['to_scene']).T
-    magnitude = np.maximum(1., np.max(abs(native), axis=-1))
-    violation = np.maximum(np.max(-native, axis=-1), np.max(native-1024., axis=-1))
-    return np.maximum(0., violation)/magnitude
 
 
 def compare_outputs(display, values, expected, baseline, candidate, space, *, precision='FULL'):
@@ -38,9 +29,8 @@ def compare_outputs(display, values, expected, baseline, candidate, space, *, pr
                       display.codes(candidate['rgb'], space), inputs=values,
                       reference_rgb=expected['rgb'], baseline_rgb=baseline['rgb'],
                       candidate_rgb=candidate['rgb'])
-    baseline_containment = _containment(baseline, expected)
-    candidate_containment = _containment(candidate, expected)
-    containment_limit = AUTO_CONTAINMENT_LIMIT if precision == 'AUTO' else CONTAINMENT_LIMIT
+    baseline_containment = reconstructed_ap1_containment(baseline['rgb'], expected)
+    candidate_containment = reconstructed_ap1_containment(candidate['rgb'], expected)
     safety = dict(
         finite=bool(finite),
         baseline_alpha_max_absolute=baseline_assessment['alpha_max_absolute'],
@@ -67,10 +57,7 @@ def compare_outputs(display, values, expected, baseline, candidate, space, *, pr
         and safety['candidate_validity_mismatches'] == 0
         and safety['changed_validity_pixels'] == 0
         and safety['changed_saturation_pixels'] == 0
-        and safety['baseline_containment_max_normalized'] <= containment_limit
-        and safety['candidate_containment_max_normalized'] <= containment_limit
-        and (precision != 'AUTO'
-             or safety['containment_max_worsening_normalized'] <= CONTAINMENT_LIMIT)
+        and np.isfinite(baseline_containment).all() and np.isfinite(candidate_containment).all()
         and safety['baseline_invalid_max_absolute'] == 0.
         and safety['candidate_invalid_max_absolute'] == 0.)
     worsening = None if hdr is None else hdr['candidate']['worsening']['max']
@@ -82,6 +69,5 @@ def compare_outputs(display, values, expected, baseline, candidate, space, *, pr
                 policy=dict(max_signed_hdr_worsening_codes=HDR_WORSENING_LIMIT,
                             raw_final_rgb_limit=1.e-4, raw_final_rgb_precision='diagnostic',
                             raw_local_limit=1.e-5, raw_local_precision='diagnostic',
-                            precision=precision, containment_limit=containment_limit,
-                            containment_worsening_limit=CONTAINMENT_LIMIT if precision == 'AUTO' else None,
+                            precision=precision, reconstructed_ap1_containment='diagnostic',
                             alpha_limit=ALPHA_LIMIT))

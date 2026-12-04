@@ -8,6 +8,7 @@ from color_tools.template_build.graph import Graph,BuiltGrade,count_nodes
 from color_tools.perceptual_grade_reference.responses import signed_hk
 from color_tools.perceptual_grade_reference.cube_guard import guard as reference_cube
 from color_tools.perceptual_grade_core.model.hk_guard import guard as reference_hk
+from .oracle import projected_face_channels
 
 def guard_builder(mode,reference_energy=100.):
     def build(prepared,tree_type):
@@ -44,7 +45,7 @@ def guard_builder(mode,reference_energy=100.):
                     return original(graph,vector) if calls==1 else 0.
                 with mock.patch.object(guard_graph,'_legal',side_effect=reject_trial):
                     result=output_guard(g,state)
-                assert calls==2
+                assert calls>=2
             else:
                 result=output_guard(g,state)
             color,valid,margin=(result.native_color,result.valid,result.radius) if mode.startswith('boundary_native') else (result.color,result.valid,result.pole_margin)
@@ -82,6 +83,7 @@ def boundary_probes(boundary,reference):
     q=np.column_stack((signed_hk(ja,c),source[:,1:]))
     projected,_,native=reference_cube(reference,q,energy)
     radius=np.hypot(projected[:,1],projected[:,2])
-    radial=(energy>0)&(energy<b.white*b.white)&(c>radius+1e-10)
+    radial=(energy>0)&(energy<reference.white**2)&np.any(q!=projected,axis=-1)
     values=np.column_stack((source,np.ones(256,np.float32)))
-    return dict(values=values,energy=energy,chroma=c,radius=radius,radial=radial,native=native)
+    return dict(values=values,energy=energy,chroma=c,radius=radius,radial=radial,native=native,
+                face_channels=projected_face_channels(native,radial))

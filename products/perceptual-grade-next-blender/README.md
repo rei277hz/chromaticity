@@ -102,11 +102,10 @@ residual bounds and float32 diagnostics. Its native quality report compares the
 candidate with the previous 24-round solver in otherwise identical Grade graphs
 through the pinned ACES 2 HDR1000 Rec.2020/PQ display. Admission allows at most
 one fractional 10-bit code of signed worsening and requires finite output,
-alpha preservation, validity, saturation, and output containment. Independent
-scene-linear RGB and local Adaptance errors remain visible as diagnostics.
-Full precision requires normalized containment error at most `8e-6`. Live GPU
-Auto verifies binary16 output, applies the existing `0.01` containment allowance,
-and limits additional candidate containment error to `8e-6` at each sample.
+alpha preservation, and unchanged validity and saturation semantics. Independent
+scene-linear RGB, local Adaptance error, and reconstructed AP1 containment are
+reported as diagnostics. Live GPU Auto also requires a binary16 precision
+witness; reconstructed containment has no numeric acceptance threshold.
 
 ```sh
 buck2 build --remote-only //products/perceptual-grade-next-blender/tools/adaptance_fit:coefficients
@@ -395,15 +394,18 @@ and the Compositor Image Editor Viewer on CPU Full, GPU Full, and GPU Auto.
 The Linux worker uses a 1920×1080 Xvfb display and Mesa llvmpipe. The report
 includes actual preview dimensions, visibly delivered FPS, frame gaps, and
 capture limits. Playback includes Blender's sequence loading and decoding. It
-also times five complete writes of the inactive Grade helper bank with the same
-fixed settings, including numerical preparation, all role payloads, image
-packing, signatures, and verification. The report derives a preparation rate
+also times five complete writes of the inactive Grade helper bank using five
+distinct settings snapshots, including numerical preparation, all role payloads,
+image packing, signatures, and verification. The report derives a preparation rate
 from the p95 bank duration and marks whether it reaches at least half of every
 measured Grade playback rate. A rate shortfall remains in the report with its
 complete preview matrix for diagnosis. Kernel rebuilding, selector delivery,
 and scheduler waiting are outside that duration.
 Set `preview_fps_timing.profile=smoke` with `-c` for a short 320×180
 check of every preview mode at 30 FPS demand.
+Set `preview_fps_timing.profile=focused` to measure only 4K CPU Full and GPU
+Full Compositor Viewer playback at 30 and 60 FPS. It retains the 30-second
+windows, paired bypassed and Grade-connected cases, and full-bank timing.
 
 Measure Grade preparation, texture upload, and node-tree construction with:
 

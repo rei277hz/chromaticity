@@ -206,7 +206,7 @@ Candidate generation is the fresh all-active pure-generation median.
 
 All current CPU baseline rows pass final RGB. Toe 768 introduces **four** failed rows at alternating Web extremes in Rec.2020 and ACEScg, both contexts. Boundary 257 × 161 introduces **two** failed rows at `adaptance_half_1.0` in ACEScg, both contexts. Boundary 129 × 81 introduces **six** failed rows: that case in both ACEScg and Rec.2020, plus `exposure_0_6` in ACEScg, both contexts. All candidate rows remain finite and pass containment/alpha checks, with exactly zero validity/saturation flag changes.
 
-The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Both reduced boundaries fail their required `2e-5` corrected-radius gate in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. These scalar values precede Color/view/PQ and are not HDR code errors.
+The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries failed the `2e-5` corrected-radius limit in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. Current boundary acceptance is described in [BOUNDARY.md](BOUNDARY.md#independent-acceptance). These scalar values precede Color/view/PQ and are not HDR code errors.
 
 The **0.05-code value is a diagnostic comparison in this study**. Tone, Web parameters and boundary retain their own scalar/local requirements. Existing Color, toe and Compact admission policies—including their explicitly frozen historical baselines—remain unchanged. This report promotes no candidate; runtime sizes stay fixed. Reduced Color-field scalar/local audits are not rerun by this HDR sweep, so absent scalar failures there do not certify scalar accuracy.
 
@@ -1660,8 +1660,10 @@ checks used the independent `nodes-boundary-portable` isolation directory.
 The numerical/native checks and benchmark below are complete. Do not substitute the historical
 53-test/six-report result or 998-node maximum below for current receipts.
 
-The current boundary generation report **passes**. Its seven producer-source
-identities were stable throughout generation and match the current files. Build
+The boundary generation report **passed** for the source revision recorded
+below. The current cube-boundary accuracy gate supersedes the corrected-radius
+limit in this receipt. See [Independent acceptance](BOUNDARY.md#independent-acceptance).
+The seven producer-source identities were stable throughout generation. Build
 `3d695fd7-9268-4ce1-af0a-d10a441c3587` produced this report while running the five
 portable resource tests, which pass in 9.687 seconds. The exact producer command
 and source/stable artifact mapping are in the [provenance receipt](../../../../buck-out/nodes-1d-handoff/boundary/provenance.json).
@@ -1672,7 +1674,7 @@ and source/stable artifact mapping are in the [provenance receipt](../../../../b
 | RGBA32F pixel bytes | 2,634,768 |
 | Build-time geometry generation and gate | 8.04786 s |
 | Validation probes | 183,680 |
-| Corrected-radius maximum / limit | `1.06238660e-5` / `2e-5` |
+| Corrected-radius maximum / historical limit | `1.06238660e-5` / `2e-5` |
 | Seed maximum error | `5.82131852e-8` |
 
 Asset SHA256:
@@ -1985,9 +1987,11 @@ four constructed cases have energies near `1.63e40`, `2.27e39`, `−2.87e40` and
 `−1.23e40`; native energy is signed `FLT_MAX` with explicit flags. They still
 pass the full guarded RGB gate.
 
-All five CPU guard tests and 14 GPU guard cases pass independently:
+All five CPU guard tests and 14 GPU guard cases passed at this revision. The
+current face accuracy gate supersedes the historical radius limit below.
+See [Independent acceptance](BOUNDARY.md#independent-acceptance).
 
-| Guard check | Gate | CPU maximum | Available GPU maximum |
+| Guard check | Historical gate | CPU maximum | Available GPU maximum |
 | --- | ---: | ---: | ---: |
 | H–K coordinates | `1e-5` | `2.02935e-7` | `3.53562e-7` |
 | H–K carried energy | `1e-5` | `2.44019e-6` | `2.44019e-6` |

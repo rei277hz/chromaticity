@@ -7,7 +7,7 @@ from ..kernel.stage2_parameters import (
     ADAPTANCE_ANCHORS_SLOT, ADAPTANCE_SUPPORT_SLOT,
 )
 from ..kernel.layouts import (
-    ADAPTANCE_LOOKUP_CELLS, WEB_GRID_HEIGHT_CELLS, WEB_GRID_HUE_CELLS, WEB_GRID_ROW,
+    ADAPTANCE_LOOKUP_CELLS, WEB_GRID_HEIGHT_CELLS, WEB_GRID_ROW,
 )
 
 
@@ -58,7 +58,25 @@ class ParameterColorGraph(ColorGraph):
 
     def _color_height(self, table, h):
         high = self._color_lanes(COLOR_SCALARS_SLOT)[2]
-        return self.mul(table.cells, self.clamp(self.div(h, high)))
+        if hasattr(self, "_emit"):
+            return self.mul(table.cells, self.clamp(self.div(h, high)))
+
+        if self.tree.bl_idname == "ShaderNodeTree":
+            node = self.node("ShaderNodeMapRange", "Map color-table height")
+            node.clamp = True
+            self.connect(h, node.inputs["Value"])
+            node.inputs["From Min"].default_value = 0.0
+            self.connect(high, node.inputs["From Max"])
+            node.inputs["To Min"].default_value = 0.0
+            node.inputs["To Max"].default_value = float(table.cells)
+            return node.outputs[0]
+
+        ratio = self.node("ShaderNodeMath", "Clamp color-table height")
+        ratio.operation = "DIVIDE"
+        ratio.use_clamp = True
+        self.connect(h, ratio.inputs[0])
+        self.connect(high, ratio.inputs[1])
+        return self.mul(ratio.outputs[0], table.cells)
 
     def sample_field(self, table, coordinate, row, *, interpolation='Linear'):
         for role, name in COLOR_ROLE_FIELDS.items():
@@ -68,56 +86,36 @@ class ParameterColorGraph(ColorGraph):
         return super().sample_field(table, coordinate, row, interpolation=interpolation)
 
     def _chart_adaptance_rho(self, b, p):
-        table = self.prepared.color.adaptance_table
+        from ..kernel.adaptance_lookup import rgba_grid
+        from ..kernel.layouts import LAYOUT_SCHEMA
+
+        pixels = rgba_grid()
+        key = ('adaptance_inverse',)
+        image = self._packed_image(
+            pixels, key=key, label='Perceptual Grade Adaptance inverse',
+        )
+        image['perceptual_grade_nodes_field_role'] = 'adaptance_inverse'
+        image['perceptual_grade_nodes_field_schema'] = LAYOUT_SCHEMA
         cells = ADAPTANCE_LOOKUP_CELLS
         x = self.mul(self.clamp(b, 0., 2./3.), 1.5 * cells)
         y = self.mul(self.clamp(p), cells)
-        x0 = self.op('FLOOR', x)
-        y0 = self.op('FLOOR', y)
-        x1 = self.minimum(float(cells), self.add(x0, 1.))
-        y1 = self.minimum(float(cells), self.add(y0, 1.))
-        tx, ty = self.sub(x, x0), self.sub(y, y0)
-        width = cells + 1
+        sampled, _alpha = self.sample_texture(
+            pixels, key=key, interpolation='Linear',
+            pixel_coordinates=(x, y), label='Perceptual Grade Adaptance inverse',
+        )
+        return self.split(sampled)[0]
 
-        def read(ix, iy):
-            index = self.add(self.mul(iy, width), ix)
-            packed_index = self.op('FLOOR', self.mul(.5, index))
-            parity = self.op('FLOORED_MODULO', index, 2.)
-            image_width = table.pixels.shape[1]
-            segment = self.op('FLOOR', self.div(packed_index, image_width))
-            local = self.sub(packed_index, self.mul(segment, image_width))
-            sample = self.parameters.sample_field(
-                'adaptance', table, local, segment, interpolation='Closest',
-            )
-            return self.select(self.lt(0., parity), sample[3], sample[2])
-
-        lower_left, lower_right = read(x0, y0), read(x1, y0)
-        upper_left, upper_right = read(x0, y1), read(x1, y1)
-        lower = self.madd(tx, self.sub(lower_right, lower_left), lower_left)
-        upper = self.madd(tx, self.sub(upper_right, upper_left), upper_left)
-        return self.madd(ty, self.sub(upper, lower), lower)
-
-    def _chart_web_value(self, table, height, angle, channel):
-        """Bilinearly sample one packed Web chart channel."""
-        x = self.mul(self.op('FLOORED_MODULO', angle, TAU), WEB_GRID_HUE_CELLS / TAU)
-        y = self.mul(self.clamp(self.div(height, table.cells)), WEB_GRID_HEIGHT_CELLS)
-        x0, y0 = self.op('FLOOR', x), self.op('FLOOR', y)
-        x1 = self.minimum(float(WEB_GRID_HUE_CELLS), self.add(x0, 1.))
-        y1 = self.minimum(float(WEB_GRID_HEIGHT_CELLS), self.add(y0, 1.))
-        tx, ty = self.sub(x, x0), self.sub(y, y0)
-
-        def read(ix, iy):
-            sample = self.parameters.sample_field(
-                'web', table, ix, self.add(float(WEB_GRID_ROW), iy),
-                interpolation='Closest',
-            )
-            return sample[channel]
-
-        lower_left, lower_right = read(x0, y0), read(x1, y0)
-        upper_left, upper_right = read(x0, y1), read(x1, y1)
-        lower = self.madd(tx, self.sub(lower_right, lower_left), lower_left)
-        upper = self.madd(tx, self.sub(upper_right, upper_left), upper_left)
-        return self.madd(ty, self.sub(upper, lower), lower)
+    def _chart_web_value(self, table, field_coordinate, angle, channel):
+        """Sample one packed Web chart channel from its physical image tail."""
+        x = self.mul(self.op('FLOORED_MODULO', angle, TAU), table.segment_cells / TAU)
+        position = self.mul(field_coordinate, WEB_GRID_HEIGHT_CELLS / table.cells)
+        row = self.op('FLOOR', position)
+        fraction = self.sub(position, row)
+        first_row = WEB_GRID_ROW + channel * (WEB_GRID_HEIGHT_CELLS + 1)
+        coefficients = self.sample_field(table, x, self.add(float(first_row), row))
+        constant, linear, quadratic, cubic = coefficients
+        return self.madd(fraction, self.madd(fraction, self.madd(fraction, cubic, quadratic),
+                                             linear), constant)
 
     @property
     def _color_source_squares_safe(self):

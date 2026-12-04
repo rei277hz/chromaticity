@@ -3,13 +3,11 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
-from .graph import FLOAT_MAX, Graph, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
+from .graph import Graph, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
+from .color_graph import COLOR_NODE_COMPONENTS
 from .parameter_color import ParameterColorGraph
-from .guard_graph import compositor_stage2_output_guard, returned_appearance
+from .guard_graph import compositor_stage2_output_guard, retain_legal_reset
 from ..kernel.color_prepare import prepare_color
-from ..kernel.node_templates import (
-    SLOT_SCOPE_APPEARANCE, SLOT_SCOPE_APPEARANCE_ALPHA, TEMPLATE_SLOT,
-)
 from ..kernel.stage2_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
@@ -167,7 +165,8 @@ class ParameterBindings:
         separate[PARAMETER_SAMPLE_ROLE] = role
         return sample.outputs['Image'], separate.outputs['Alpha']
 
-    def sample_field(self, role, table, coordinate, row, *, interpolation='Linear'):
+    def sample_field(self, role, table, coordinate, row, *, interpolation='Linear',
+                     physical_row=False):
         """Read discrete records or interpolate along the field's scalar axis."""
         graph = self.graph
         height, width, _ = PARAMETER_ROLE_SHAPES[role]
@@ -175,31 +174,58 @@ class ParameterBindings:
         def sample(x):
             uv = graph.vector((graph.madd(1. / width, x, .5 / width),
                                graph.madd(1. / height, row, .5 / height), 1.))
-            color, alpha = self.sample_uv(
+            return self.sample_uv(
                 uv, role=role, label='Grade ' + role,
                 interpolation=interpolation,
             )
-            return (*graph.split(color), alpha)
 
-        if interpolation == 'Closest':
-            return sample(coordinate)
-        if table.segments > 1:
+        if table.segments > 1 and interpolation != 'Closest' and not physical_row:
             segment = graph.minimum(table.segments - 1,
                 graph.op('FLOOR', graph.div(coordinate, table.segment_cells)))
             coordinate = graph.sub(coordinate, graph.mul(segment, table.segment_cells))
             row = graph.madd(row, table.segments, segment)
-        coordinate = graph.clamp(coordinate, 0., width - 1.)
+        if interpolation != 'Closest':
+            coordinate = graph.clamp(coordinate, 0., width - 1.)
+        if interpolation == 'Closest' or graph.tree.bl_idname == 'CompositorNodeTree':
+            color, alpha = sample(coordinate)
+        else:
+            # Interpolate the RGB coefficients together. Nearest texels keep
+            # both Shader reads at level zero even under viewport minification.
+            low = graph.op('FLOOR', coordinate)
+            fraction = graph.sub(coordinate, low)
+            left, right = sample(low), sample(graph.add(low, 1.))
+            color = graph._texture_mix(fraction, left[0], right[0], vector=True)
+            alpha = graph._texture_mix(fraction, left[1], right[1])
+        return (*graph.split(color), alpha)
+
+    def sample_rect_field(self, role, x, y, first_row, cells):
+        """Return the three RGB coefficients at this physical rectangle coordinate."""
+        graph = self.graph
+        height, width, _ = PARAMETER_ROLE_SHAPES[role]
+
+        def uv(column, row):
+            return graph.vector((graph.madd(1. / width, column, .5 / width),
+                                 graph.madd(1. / height, row, (first_row + .5) / height),
+                                 1.))
+        label = 'Grade ' + role + ' Scale weights'
         if graph.tree.bl_idname == 'CompositorNodeTree':
-            # The scalar axis varies continuously, while the selected record
-            # stays at its exact row center. Native bilinear sampling therefore
-            # interpolates the field without blending its unrelated records.
-            return sample(coordinate)
-        low = graph.op('FLOOR', coordinate)
-        high = graph.minimum(width - 1., graph.add(low, 1.))
-        fraction = graph.sub(coordinate, low)
-        left, right = sample(low), sample(high)
-        return tuple(graph.madd(fraction, graph.sub(b, a), a)
-                     for a, b in zip(left, right))
+            rgb, _ = self.sample_uv(uv(x, y), role=role, label=label, interpolation='Linear')
+            return graph.split(rgb)
+
+        # Sample level zero explicitly. The last endpoint uses fraction one
+        # in the last cell, keeping all four reads inside the rectangle.
+        x0 = graph.minimum(cells - 1., graph.op('FLOOR', x))
+        y0 = graph.minimum(cells - 1., graph.op('FLOOR', y))
+        origin = uv(x0, y0)
+        tx, ty = graph.sub(x, x0), graph.sub(y, y0)
+
+        def texel(dx, dy):
+            position = graph.vadd(origin, (dx / width, dy / height, 0.)) if dx or dy else origin
+            return self.sample_uv(position, role=role, label=label)[0]
+
+        lower = graph._texture_mix(tx, texel(0, 0), texel(1, 0), vector=True)
+        upper = graph._texture_mix(tx, texel(0, 1), texel(1, 1), vector=True)
+        return graph.split(graph._texture_mix(ty, lower, upper, vector=True))
 
     @property
     def image(self):
@@ -215,35 +241,17 @@ class ParameterBindings:
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
     def output_matrix(self, vector):
-        return self.graph.vector(tuple(
-            self.graph.dot(vector, self.sample(slot)[0])
-            for slot in OUTPUT_MATRIX_ROW_SLOTS
-        ))
-
-
-def _scope_tap(graph, decoded, source_color, alpha):
-    """Leave a private, manifest-validated output tap for the scope helper."""
-    appearance = returned_appearance(graph, decoded)
-    values = (appearance.J_A, appearance.a, appearance.b)
-    shader = graph.tree.bl_idname == "ShaderNodeTree"
-    valid = decoded.valid
-    observed = (*values, alpha)
-    if shader:
-        observed = (*observed, *graph.split(source_color), *graph.split(decoded.color))
-    for value in observed:
-        valid = graph.mul(valid, graph.lt(graph.abs(value), FLOAT_MAX))
-    opacity = graph.mul(valid, graph.maximum(0., graph.minimum(1., alpha)))
-    opacity.node[TEMPLATE_SLOT] = SLOT_SCOPE_APPEARANCE_ALPHA
-
-    kind = "ShaderNodeCombineColor" if shader else "CompositorNodeCombineColor"
-    packed = graph.node(kind, "Scope final appearance")
-    packed.mode = "RGB"
-    for value, name in zip(values, ("Red", "Green", "Blue")):
-        clean = graph.maximum(-65504., graph.minimum(65504., value))
-        # Shader AOVs average subpixel samples before readback. Weight the
-        # coordinates by opacity now and recover the straight values there.
-        graph.connect(graph.mul(clean, opacity) if shader else clean, packed.inputs[name])
-    packed[TEMPLATE_SLOT] = SLOT_SCOPE_APPEARANCE
+        graph = self.graph
+        red, green, blue = graph.split(vector)
+        rows = tuple(self.sample(slot) for slot in OUTPUT_MATRIX_ROW_SLOTS)
+        row_components = tuple(graph.split(row[0]) for row in rows)
+        red_direction = graph.vector(tuple(row[0] for row in row_components))
+        blue_direction = graph.vector(tuple(row[2] for row in row_components))
+        neutral_gain = graph.vector(tuple(row[1] for row in rows))
+        red_delta = graph.vscale(red_direction, graph.sub(red, green))
+        blue_delta = graph.vscale(blue_direction, graph.sub(blue, green))
+        neutral = graph.vscale(neutral_gain, green)
+        return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
 
 def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
@@ -271,6 +279,10 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
 
     tree = bpy.data.node_groups.new(name, tree_type)
     graph = graph_type(tree, prepared)
+    graph._color_node_attribution = (
+        {component: set() for component in COLOR_NODE_COMPONENTS}
+        if node_attribution is not None else None
+    )
     borrowed_images = ()
     accounted = set()
     attribution = {}
@@ -319,15 +331,20 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         output = tree.nodes.new("NodeGroupOutput")
         output.is_active_output = True
         record_nodes("group_endpoints_aux")
-        appearance = graph.encode_cones(graph.parameters.matrix(source.outputs["Color"]))
+        source_color = source.outputs["Color"]
+        cones = graph.parameters.matrix(source_color)
+        appearance = graph.encode_cones(cones)
         record_nodes("stage_1_linear")
         toned = graph.tone(appearance, force=True)
         record_nodes("stage_2_tone")
         guarded = graph.color_and_guard(toned)
         record_nodes("stage_3_color")
-        decoded = (compositor_stage2_output_guard(graph, guarded, source=source.outputs["Color"],
-                                                 retained_tone=toned)
-                   if tree_type == "CompositorNodeTree" else graph.output_guard(guarded))
+        if tree_type == "CompositorNodeTree":
+            decoded = compositor_stage2_output_guard(
+                graph, guarded, source=source_color, retained_tone=toned, source_cones=cones)
+        else:
+            decoded = retain_legal_reset(graph, graph.output_guard(guarded), source_color,
+                                        cones, guarded)
         record_nodes("output_projection_guard_aux")
         if tree_type == "ShaderNodeTree":
             color, alpha = decoded.color, source.outputs["Alpha"]
@@ -342,8 +359,6 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             graph.connect(alpha, restore.inputs["Alpha"])
             color = restore.outputs["Image"]
         record_nodes("alpha_restore_aux")
-        _scope_tap(graph, decoded, source.outputs["Color"], alpha)
-        record_nodes("scope_plot_support_aux")
         graph.connect(color, output.inputs["Color"])
         if tree_type == "ShaderNodeTree" or diagnostics:
             graph.connect(alpha, output.inputs["Alpha"])
@@ -363,9 +378,6 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                     if image == candidate:
                         graph.parameters._tag_reader(node, bank, role)
                         break
-        private_roots = tuple(
-            node for node in tree.nodes if node.get(TEMPLATE_SLOT)
-        )
         readers = tuple(
             node for node in tree.nodes if node.get(PARAMETER_READER)
         )
@@ -375,19 +387,34 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             if sample_id is not None:
                 sample_groups.setdefault(sample_id, []).append(node)
         _prune_unused(
-            tree, output, extra_roots=private_roots, retained_nodes=readers,
+            tree, output, retained_nodes=readers,
             paired_groups=tuple(tuple(nodes) for nodes in sample_groups.values()),
         )
         if node_attribution is not None:
             live_nodes = {node.as_pointer(): node.name for node in tree.nodes}
             if set(live_nodes) - accounted:
                 raise RuntimeError("Grade template has nodes without stage attribution")
+            stage_nodes = attribution["stage_3_color"]
+            component_nodes = {
+                component: set(pointers)
+                for component, pointers in graph._color_node_attribution.items()
+            }
+            assigned = set().union(*component_nodes.values())
+            if assigned - stage_nodes:
+                raise RuntimeError("Color component attribution includes nodes outside Stage 3")
+            component_nodes["remaining_color"].update(stage_nodes - assigned)
             node_attribution.clear()
             node_attribution.update({
                 bucket: sorted(live_nodes[pointer] for pointer in pointers
                                if pointer in live_nodes)
                 for bucket, pointers in attribution.items()
             })
+            components = {
+                component: sorted(live_nodes[pointer] for pointer in pointers
+                                  if pointer in live_nodes)
+                for component, pointers in component_nodes.items()
+            }
+            node_attribution["stage_3_color_components"] = components
         tree["_perceptual_grade_stage2_complete"] = True
         return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups),
                           prepared, count_nodes(tree, graph.images),

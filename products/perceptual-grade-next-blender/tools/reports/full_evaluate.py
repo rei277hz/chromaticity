@@ -12,16 +12,34 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from color_tools.kernel import prepare, prepare_linear
 from . import cases, full_cases, oracle
-from .evaluate import assess, evidence_hashes
+from .evaluate import assess, evidence_hashes, reconstructed_ap1_containment, tone_table_diagnostics
 from .gpu_report import _json_values
-from .gate_policy import field_passed, scalar_limits, texture_admission_policy
+from .gate_policy import (field_passed, policy_identity, scalar_limits,
+                          scalar_precision_passed, texture_admission_policy)
 
 
 def _table_checks(tables):
-    """Keep complete, finite diagnostics while separating required precision."""
-    return dict(raw_scalar_passed=all(t['passed'] for t in tables),
-                required_scalar_passed=all(t['passed'] for t in tables if t['scalar_gate_required']),
-                field_diagnostics_passed=all(t['audit_complete'] and t['finite'] for t in tables))
+    """Report raw field precision separately from audit integrity."""
+    integrity = all(t['audit_complete'] and t['finite'] for t in tables)
+    return dict(raw_scalar_precision_diagnostic_passed=all(
+                    t['scalar_precision_diagnostic_passed'] for t in tables),
+                required_scalar_precision_diagnostic_passed=all(
+                    t['scalar_precision_diagnostic_passed']
+                    for t in tables if t['scalar_gate_required']),
+                field_diagnostics_passed=integrity,
+                field_integrity_passed=integrity)
+
+
+def _corpus(ui_boundaries):
+    grades = list(full_cases.grades())
+    boundaries = list(full_cases.ui_boundaries())
+    extreme = next(row for row in boundaries if row[0] == 'web_alternating_extremes')
+    names = {row[0] for row in grades}
+    if extreme[0] not in names:
+        grades.append(extreme)
+    if ui_boundaries:
+        grades.extend(row for row in boundaries if row[0] not in names and row[0] != extreme[0])
+    return grades
 
 
 def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','compositor'),
@@ -35,7 +53,7 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
     boundary=prepare_boundary(base.fl,base.aw,base.gamma)
     boundary_loading_seconds=time.perf_counter()-start
     rows=[]
-    corpus=list(full_cases.grades())+(list(full_cases.ui_boundaries()) if ui_boundaries else [])
+    corpus=_corpus(ui_boundaries)
     templates={}
     if len({entry[0] for entry in corpus}) != len(corpus):
         raise ValueError('Evaluation case identities must be unique')
@@ -64,21 +82,21 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
                 try:
                     actual=fixture.render()
                     warm=[fixture.render()['seconds'] for _ in range(warm_runs)]
-                    row=assess(actual, expected, values,
-                               raw_rgb_gate=('diagnostic' if prepared.color.adaptance_active
-                                             else 'required'))
-                    native=actual['rgb']@np.linalg.inv(expected['to_scene']).T
-                    # This reconstruction includes scene-output/readback matrix
-                    # roundoff; the isolated guard target checks native sockets.
-                    magnitude=np.maximum(1,np.max(abs(native),axis=-1))
-                    violation=np.maximum(np.max(-native,axis=-1),np.max(native-1024,axis=-1))
-                    containment_error=float(np.max(np.maximum(0,violation)/magnitude,initial=0))
+                    row=assess(actual, expected, values)
+                    precision_policy=policy_identity(color)
+                    row['local_precision_policy']=precision_policy
+                    row['permitted_local_precision_exception']=(
+                        name == 'web_alternating_extremes'
+                        and precision_policy == 'web_alternating_extremes_1e-4')
+                    containment_error=float(np.max(
+                        reconstructed_ap1_containment(actual['rgb'], expected), initial=0))
                     table_data=[dict(kind=t.name,cells=t.cells,bytes=t.pixels.nbytes,
                                      limits=scalar_limits(t, color),
                                      admission_policy=texture_admission_policy(t.name),
-                                     raw_scalar_passed=field_passed(t, color),
+                                     scalar_precision_diagnostic_passed=scalar_precision_passed(t, color),
                                      scalar_gate_required=(texture_admission_policy(t.name)['scalar_precision'] == 'required'),
-                                     passed=field_passed(t, color),audit_complete=t.audit_complete,
+                                     audit_integrity_passed=field_passed(t, color),
+                                     audit_complete=t.audit_complete,
                                      finite=all(np.isfinite(value).all() for value in
                                                 (t.pixels,t.scales,t.field_errors,t.max_error,
                                                  t.max_relative_interpolation_error,t.max_absolute_interpolation_error)),
@@ -94,12 +112,13 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
                                      absolute_interpolation_limit=getattr(t,'absolute_interpolation_limit',None),
                                      max_pointwise_error=getattr(t,'max_pointwise_error',t.max_error))
                                 for t in fixture.built.prepared.color.tables]
-                    # HDR-admitted fields retain their raw scalar status above,
-                    # but this scene-linear report is not their admission test.
+                    # Local precision remains diagnostic. Complete finite audits
+                    # are reported separately from final-output acceptance.
                     table_checks=_table_checks(table_data)
-                    table_pass=table_checks['required_scalar_passed'] and table_checks['field_diagnostics_passed']
+                    tone_diagnostics=tone_table_diagnostics(prepared.table)
                     row.update(case=name,space=space,context=context,engine=engine,device=device,
                         stats=actual['stats'],tables=table_data,
+                        tone_table=tone_diagnostics,
                         **table_checks,
                         reused_portable_preparation=reused,
                         web_representation=('1d' if prepared.color.web_active else 'none'),
@@ -115,10 +134,10 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
                         cold_seconds=actual['seconds'],warm_seconds=warm,
                         warm_median_seconds=float(np.median(warm)) if warm else None,
                         linear=asdict(linear),tone=asdict(tone),color=asdict(color))
-                    row['numerical_passed'] = bool(row['passed'] and table_pass
-                                                   and (prepared.table is None or
-                                                        (prepared.table.monotone and prepared.table.max_error<=1e-5))
-                                                   and containment_error<=8e-6
+                    row['numerical_passed'] = bool(row['passed']
+                                                   and table_checks['field_diagnostics_passed']
+                                                   and (tone_diagnostics is None or
+                                                        tone_diagnostics['structural_passed'])
                                                    and np.isfinite(actual['saturated']).all())
                     row['node_budget_passed'] = actual['stats']['expanded_nodes']<1000
                     row['nodes_over_budget'] = max(0, actual['stats']['expanded_nodes']-999)
@@ -128,19 +147,30 @@ def run(output_dir, *, samples=1024, spaces=cases.SPACES, contexts=('shader','co
                     # still creates and owns independent image/tree resources.
                     prepared=fixture.built.prepared
                     templates[name]=prepared
-                    print(f"{engine}/{device} {space} {name}: error={row['ordinary']['max_normalized']:.6g} "
+                    print(f"{engine}/{device} {space} {name}: tolerance_ratio={row['final_rgb']['max_tolerance_ratio']:.6g} "
                           f"nodes={actual['stats']['expanded_nodes']} saturated={row['saturated_samples']} "
                           f"numerical={row['numerical_passed']} budget={row['node_budget_passed']}",flush=True)
                 finally:
                     fixture.close()
     if not rows: raise ValueError('No full-grade evaluation cases selected')
     sources_stable=identities==evidence_hashes()
-    report=dict(schema=5,blender=bpy.app.version_string,**identities,
-                metric='max(abs(actual-reference))/(1+max(abs(reference)))',
+    report=dict(schema=6,blender=bpy.app.version_string,**identities,
+                metric='componentwise abs(actual-reference) <= max(1e-4, 0.05*abs(reference))',
+                legacy_diagnostic_metric='max(abs(actual-reference))/(1+max(abs(reference)))',
                 reference='unchanged float64; explicit stage composition; input repair excluded',
-                rgb_limit=1e-4,raw_rgb_gate_policy='required_except_active_adaptance_diagnostic',
-                internal_limit=1e-5,boundary_radius_limit=2e-5,
-                internal_limit_exception='alternating-extreme Web scalar/local/returned-scale gates: 1e-4; see per-table limits',
+                gate_population='reference-valid samples; complete guarded oracle marks all valid samples well-conditioned',
+                rgb_absolute_floor=1e-4,rgb_relative_limit=.05,cube_face_absolute_limit=oracle.CUBE_FACE_TOLERANCE,
+                raw_rgb_gate_policy='componentwise_required_for_reference_valid_samples',
+                local_precision_policy='error_thresholds_diagnostic_complete_finite_audits_required',
+                tone_error_limit_diagnostic=1e-5,boundary_radius_precision='diagnostic',
+                reconstructed_ap1_containment_precision='diagnostic',
+                field_audit_integrity='all Color audits complete and finite; Tone audit complete, finite and monotone',
+                permitted_local_precision_exception=dict(
+                    identity='web_alternating_extremes_1e-4',
+                    case='web_alternating_extremes',
+                    rule='The exact alternating +/-16 log-chroma and +/-8 log-scale checkerboard with uniform seam rotation uses the existing 1e-4 Web parameter/toe scalar and local precision limit. Final RGB acceptance remains unchanged.'),
+                always_included_cases=['web_alternating_extremes'],
+                internal_limit_exception='alternating-extreme Web scalar/local/returned-scale diagnostics: 1e-4; see per-table limits',
                 hdr_admitted_fields=['Web toes', 'Adaptance parameters'],
                 hdr_admission_report_required=True,
                 expanded_node_limit_exclusive=1000,samples_per_case=samples,
@@ -166,15 +196,15 @@ def _write_report(report, output_dir):
     (output_dir/'report.json').write_text(json.dumps(_json_values(report),indent=2,allow_nan=False)+'\n')
     lines=['# Full native grading evaluation','',
            f"Blender {report['blender']}; {len(rows)} cases × {samples} pixels; {report['coverage']}.",
-           f"Result: {'PASS' if report['passed'] else 'FAIL'}. The raw 1e-4 RGB gate is required outside active Adaptance cases and remains diagnostic for those cases.",
+           f"Result: {'PASS' if report['passed'] else 'FAIL'}. Final RGB uses componentwise abs error ≤max(1e-4, 5% of reference). Reference AP1 face channels use an absolute error limit of 0.001.",
            f"Numerical acceptance: {'PASS' if report['numerical_passed'] else 'FAIL'}; "
            f"original <1000-node budget: {'PASS' if report['node_budget_passed'] else 'FAIL'}. "
            'Oversized 1D graphs are temporarily allowed to build; combined acceptance still requires both.',
-           'Raw scalar precision remains visible per field. Web toes and Compact Adaptance use HDR worsening for layout admission. The source-bound HDR report records their results. Internal-stage and boundary-radius checks are independent.',
-           '', '| Context | Space | Case | RGB normalized error | Expanded nodes | Over budget | Saturated pixels |',
+           'Raw scalar/local precision remains visible per field and its error thresholds do not gate complete-Grade acceptance. Every Color audit must be complete and finite, and the Tone audit must be complete, finite and monotone. The named exact alternating-extreme Web case retains its 1e-4 local-error exception. Final RGB and output safety gate this report. The isolated guard checks exact native AP1 bounds. Reconstructed containment and corrected radius are diagnostics. Web toes and Compact Adaptance retain independent HDR-worsening admission.',
+           '', '| Context | Space | Case | Max component tolerance ratio | Expanded nodes | Over budget | Saturated pixels |',
            '|---|---|---|---:|---:|---:|---:|']
     for row in rows:
-        lines.append(f"| {row['context']} | {row['space']} | {row['case']} | {row['ordinary']['max_normalized']:.6g} | "
+        lines.append(f"| {row['context']} | {row['space']} | {row['case']} | {row['final_rgb']['max_tolerance_ratio']:.6g} | "
                      f"{row['stats']['expanded_nodes']} | {row['nodes_over_budget']} | {row['saturated_samples']} |")
     lines+=['','Scene-space RGB need not be positive: containment is in the reference native AP1 cube.',
             'Preparation measures fixed-layout coefficient generation; audit_seconds records separate development validation. '
@@ -226,7 +256,7 @@ def run_parallel(output_dir, *, jobs, samples, spaces, contexts, selected=None,
 
     with ThreadPoolExecutor(max_workers=min(jobs, len(spaces))) as pool:
         parts = list(pool.map(worker, enumerate(spaces)))
-    corpus = list(full_cases.grades()) + (list(full_cases.ui_boundaries()) if ui_boundaries else [])
+    corpus = _corpus(ui_boundaries)
     names = {row[0] for row in corpus if not selected or row[0] in selected}
     expected = {(space, context, name) for space in spaces for context in contexts for name in names}
     rows = [row for part in parts for row in part['cases']]

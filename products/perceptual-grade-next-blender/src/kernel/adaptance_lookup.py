@@ -60,3 +60,14 @@ def grid():
     values = np.asarray(rho(b[None, :], p[:, None]), dtype=np.float32)
     values.setflags(write=False)
     return values
+
+
+@lru_cache(maxsize=1)
+def rgba_grid():
+    """Return the same rho field in a directly bilinear-sampled RGBA image."""
+    values = grid()
+    pixels = np.zeros((*values.shape, 4), dtype=np.float32)
+    pixels[..., 0] = values
+    pixels[..., 3] = 1.
+    pixels.setflags(write=False)
+    return pixels

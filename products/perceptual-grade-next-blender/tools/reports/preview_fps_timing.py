@@ -12,8 +12,9 @@ import zipfile
 
 from .preview_fps_source import write_calibration, write_sequence
 from .preview_fps_timing_report import (
-    CAPTURE_INTERVAL_MS, DEMANDS, DISPLAY_SIZE, MODES, SIZES, SMOKE_SIZE,
-    BANK_PREPARATION_SAMPLES, WARMUP_SECONDS, WINDOW_SECONDS, WORKLOADS, write_report,
+    CAPTURE_INTERVAL_MS, DISPLAY_SIZE, PROFILE_CASES,
+    BANK_PREPARATION_SAMPLES, REPORT_SCHEMA, WARMUP_SECONDS, WINDOW_SECONDS, WORKLOADS,
+    write_report,
 )
 from .shader_display_timing import _run_session
 from .stack_lut_timing import blender_binary
@@ -25,7 +26,8 @@ MAX_TIMEOUT_SECONDS = 240.
 
 def _source_count(profile):
     duration = WINDOW_SECONDS[profile]
-    highest_demand = max(DEMANDS) if profile == "full" else 30
+    _, _, demands = PROFILE_CASES[profile]
+    highest_demand = max(demands)
     return highest_demand * (WARMUP_SECONDS + duration + 2) + 1
 
 
@@ -71,11 +73,10 @@ def run(profile, run_id, worker_image, output_dir):
     runner = Path(str(resources / "preview_fps_timing_runner.py")).resolve()
     display = Path(str(resources / "xvfb")).resolve()
     extension_digest = hashlib.sha256(extension.read_bytes()).hexdigest()
-    sizes = SIZES if profile == "full" else (SMOKE_SIZE,)
-    demands = DEMANDS if profile == "full" else (30,)
+    sizes, modes, demands = PROFILE_CASES[profile]
     cpu = _cpu_model()
     report = {
-        "schema": 2, "target": TARGET, "profile": profile, "run_id": run_id,
+        "schema": REPORT_SCHEMA, "target": TARGET, "profile": profile, "run_id": run_id,
         "worker_image": worker_image, "extension_sha256": extension_digest,
         "threads_requested": len(os.sched_getaffinity(0)), "cases": [],
     }
@@ -101,7 +102,7 @@ def run(profile, run_id, worker_image, output_dir):
 
         try:
             for width, height in sizes:
-                for mode in MODES:
+                for mode in modes:
                     for fps in demands:
                         for workload in WORKLOADS:
                             options = {
@@ -120,7 +121,7 @@ def run(profile, run_id, worker_image, output_dir):
                                 binary=binary, runner=runner, display=display,
                                 repository=repository, config=options, ordinal=ordinal,
                             )
-                            if ordinal == 0:
+                            if ordinal == 0 and "bank_preparation" in case:
                                 report["bank_preparation"] = case.pop("bank_preparation")
                             report["cases"].append(case)
                             ordinal += 1
@@ -130,12 +131,13 @@ def run(profile, run_id, worker_image, output_dir):
         (output_dir / "failed_report.json").write_text(
             json.dumps({**report, "error": str(error)}, indent=2) + "\n", encoding="utf-8")
         raise error
-    preparation = report["bank_preparation"]
-    evidence = {key: preparation[key] for key in (
-        "samples_seconds", "sample_components_seconds", "sample_count",
-    )}
-    print("Inactive-bank preparation evidence: " + json.dumps(
-        evidence, separators=(",", ":")), flush=True)
+    preparation = report.get("bank_preparation")
+    if preparation is not None:
+        evidence = {key: preparation[key] for key in (
+            "samples_seconds", "sample_components_seconds", "sample_count",
+        )}
+        print("Inactive-bank preparation evidence: " + json.dumps(
+            evidence, separators=(",", ":")), flush=True)
     write_report(output_dir, report)
     print(f"Wrote {output_dir / 'report.json'} and {output_dir / 'report.md'}")
     return report
@@ -152,7 +154,7 @@ def _cpu_model():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("full", "smoke"), required=True)
+    parser.add_argument("--profile", choices=tuple(PROFILE_CASES), required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--worker-image", required=True)
     parser.add_argument("--output-dir", required=True, type=Path)

@@ -6,7 +6,7 @@ import unittest
 
 from tools.perceptual_grade.reports.preview_fps_timing_report import (
     BANK_EXCLUDED_COMPONENTS, BANK_INCLUDED_COMPONENTS, BANK_ROLES, DEMANDS,
-    DISPLAY_SIZE, MODES, SIZES, SMOKE_SIZE, WARMUP_SECONDS, WINDOW_SECONDS,
+    DISPLAY_SIZE, MODES, PROFILE_CASES, REPORT_SCHEMA, SIZES, WARMUP_SECONDS, WINDOW_SECONDS,
     SPACE, WORKLOADS, decode_frame, summarize_report, write_report,
 )
 
@@ -32,6 +32,36 @@ def _observed(frame, palette):
         frame //= 8
     digits.extend([0] * (4 - len(digits)))
     return [palette[index][digit] for index, digit in enumerate(digits)] + [palette[4][0]]
+
+
+def _bank_settings_sample(index):
+    offset = float(index)
+    return {
+        "linear": {
+            "exposure": float(index - 2), "source_xy": [0.3127, 0.329],
+            "balance": [0., 0.], "spread": [0., 0.], "heading": [0., 0.],
+            "matrix": None,
+        },
+        "tone": {
+            "input_nits": [0.02 + index * 0.01, 1. + index, 50. + index * 10.,
+                           200. + index * 100.],
+            "fit": index * 0.25,
+            "peak_nits": (500, 1000, 2000, 4000, 1000)[index],
+            "reference_nits": 203., "black_compression_nits": 0.,
+            "muted_gain": 0., "vivid_gain": 0., "saturation_crossover": 0.5,
+            "shadow_chroma": 0., "highlight_chroma": 0., "tone_crossover": 0.45,
+        },
+        "space": SPACE,
+        "color": {
+            "adaptance": [[offset, -offset] for _ in range(4)],
+            "adaptance_half_saturation": 0.1 + index * 0.1,
+            "web": {
+                "log_chroma": [[offset] * 6 for _ in range(4)],
+                "hue_degrees": [[offset] * 6 for _ in range(4)],
+                "log_scale": [[offset] * 6 for _ in range(4)],
+            },
+        },
+    }
 
 
 def _case(width, height, mode, workload, fps, duration):
@@ -77,20 +107,21 @@ def _case(width, height, mode, workload, fps, duration):
 
 
 def fixture(profile="smoke"):
-    sizes, modes, demands = ((SIZES, MODES, DEMANDS) if profile == "full"
-                             else ((SMOKE_SIZE,), MODES, (30,)))
+    sizes, modes, demands = PROFILE_CASES[profile]
     duration = WINDOW_SECONDS[profile]
     cases = [
         _case(width, height, mode, workload, fps, duration)
         for width, height in sizes for mode in modes for fps in demands for workload in WORKLOADS
     ]
     return {
-        "schema": 2, "profile": profile, "run_id": "preview-test",
+        "schema": REPORT_SCHEMA, "profile": profile, "run_id": "preview-test",
         "worker_image": "sha256:worker", "extension_sha256": "e" * 64,
         "threads_requested": 16, "cases": cases,
         "bank_preparation": {
             "grade_settings": GRADE_SETTINGS,
             "samples_seconds": [0.001] * 5,
+            "sample_settings": [_bank_settings_sample(index) for index in range(5)],
+            "sample_signatures": [format(index + 1, "x") * 64 for index in range(5)],
             "sample_count": 5,
             "roles": list(BANK_ROLES),
             "included_components": list(BANK_INCLUDED_COMPONENTS),
@@ -110,6 +141,31 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
         self.assertEqual({(row["width"], row["height"]) for row in rows}, set(SIZES))
         self.assertEqual({row["mode"] for row in rows}, set(MODES))
         self.assertEqual({row["fps"] for row in rows}, set(DEMANDS))
+
+    def test_focused_profile_covers_4k_compositor_cpu_and_gpu_full(self):
+        report = fixture("focused")
+        self.assertEqual(len(report["cases"]), 8)
+        rows = summarize_report(report)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({(row["width"], row["height"]) for row in rows}, {(3840, 2160)})
+        self.assertEqual({row["mode"] for row in rows}, {"cpu_full", "gpu_full"})
+        self.assertEqual({row["fps"] for row in rows}, set(DEMANDS))
+        self.assertTrue(all(row["grade"]["duration_seconds"] == 30 for row in rows))
+
+    def test_focused_profile_writes_report_without_bank_preparation(self):
+        report = fixture("focused")
+        del report["bank_preparation"]
+        with tempfile.TemporaryDirectory() as directory:
+            write_report(directory, report)
+            saved = json.loads((Path(directory) / "report.json").read_text())
+            markdown = (Path(directory) / "report.md").read_text()
+        self.assertEqual(len(saved["summary"]), 4)
+        self.assertIsNone(saved["bank_preparation_summary"])
+        for row in saved["summary"]:
+            self.assertIsNone(row["bank_preparation_fps"])
+            self.assertIsNone(row["minimum_bank_preparation_fps"])
+            self.assertIsNone(row["bank_preparation_passed"])
+        self.assertNotIn("Rate requirement", markdown)
 
     def test_complete_smoke_matrix_reports_distinct_displayed_frames(self):
         report = fixture()
@@ -135,6 +191,7 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
         self.assertIn("sampling gap", markdown)
         self.assertIn("inactive-bank preparation", markdown)
         self.assertEqual(saved["bank_preparation_summary"]["derived_fps"], 1000.)
+        self.assertEqual(saved["bank_preparation_summary"]["unique_settings"], 5)
         self.assertTrue(saved["bank_preparation_summary"]["passed"])
         self.assertIn("Rate requirement: PASS", markdown)
         self.assertTrue(all(item["passed"] for item in
@@ -178,6 +235,14 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
         mutations = (
             lambda data: data.pop("bank_preparation"),
             lambda data: data["bank_preparation"].update(samples_seconds=[]),
+            lambda data: data["bank_preparation"].pop("sample_settings"),
+            lambda data: data["bank_preparation"].pop("sample_signatures"),
+            lambda data: data["bank_preparation"].update(
+                sample_settings=[_bank_settings_sample(0)] * 5),
+            lambda data: data["bank_preparation"]["sample_settings"][0]["tone"].pop("fit"),
+            lambda data: data["bank_preparation"]["sample_settings"][0]["color"][
+                "web"]["log_scale"].pop(),
+            lambda data: data["bank_preparation"].update(sample_signatures=["a" * 64] * 5),
             lambda data: data["bank_preparation"].update(samples_seconds=[0.]),
             lambda data: data["bank_preparation"].update(samples_seconds=[-0.1]),
             lambda data: data["bank_preparation"].update(samples_seconds=[1e-320] * 5),
@@ -282,6 +347,10 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
                 mutation(selected)
                 with self.assertRaises(ValueError):
                     summarize_report(report)
+        report = fixture()
+        report["schema"] = 2
+        with self.assertRaises(ValueError):
+            summarize_report(report)
         report = fixture()
         report["cases"][0]["calibration_capture"]["observed"] = _observed(
             2, report["cases"][0]["palette"])

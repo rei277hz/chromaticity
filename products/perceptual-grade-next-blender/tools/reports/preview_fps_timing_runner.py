@@ -3,12 +3,14 @@
 import asyncio
 import importlib
 import json
+import numpy as np
 import os
 from pathlib import Path
 import sys
 import time
 import traceback
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from typing import NamedTuple
 
 import addon_utils
 import bpy
@@ -39,6 +41,100 @@ def _load_image(path, space):
     return image
 
 
+class _BankSettingsVariation(NamedTuple):
+    fit: float
+    peak_nits: int
+    anchor_scale: float
+    exposure_offset: float
+    adaptance_offset: float
+    chroma_offset: float
+    hue_offset: float
+    scale_offset: float
+    half_saturation: float
+
+
+_BANK_SETTINGS_VARIATIONS = (
+    _BankSettingsVariation(-1.5, 500, 0.50, -0.25, -0.10, -0.25, -0.10, -0.10, 0.15),
+    _BankSettingsVariation(-0.75, 1000, 0.75, 0.25, 0.10, 0.25, 0.10, 0.10, 0.25),
+    _BankSettingsVariation(0.0, 2000, 1.25, -0.125, 0.20, 0.50, -0.20, -0.20, 0.35),
+    _BankSettingsVariation(0.75, 4000, 2.0, 0.125, -0.20, -0.50, 0.20, 0.20, 0.45),
+    _BankSettingsVariation(1.5, 1000, 0.65, 0.0, 0.30, 0.75, 0.15, 0.15, 0.55),
+)
+
+
+def _clamped_rows(rows, offset, limit):
+    return tuple(tuple(max(-limit, min(limit, value + offset)) for value in row)
+                 for row in rows)
+
+
+def _bank_settings(settings, sample_index, resolve_settings, anchor_limits):
+    variation = _BANK_SETTINGS_VARIATIONS[sample_index]
+    anchors = tuple(
+        max(low, min(high, variation.anchor_scale * value))
+        for value, (low, high) in zip(settings.tone.input_nits, anchor_limits)
+    )
+    linear = replace(
+        settings.linear,
+        exposure=max(-6., min(6., settings.linear.exposure + variation.exposure_offset)),
+    )
+    tone = replace(settings.tone, input_nits=anchors,
+                   fit=variation.fit, peak_nits=variation.peak_nits)
+    web = replace(
+        settings.color.web,
+        log_chroma=_clamped_rows(
+            settings.color.web.log_chroma, variation.chroma_offset, 16.),
+        hue_degrees=_clamped_rows(
+            settings.color.web.hue_degrees, variation.hue_offset, 360.),
+        log_scale=_clamped_rows(
+            settings.color.web.log_scale, variation.scale_offset, 8.),
+    )
+    color = replace(
+        settings.color,
+        adaptance=_clamped_rows(
+            settings.color.adaptance, variation.adaptance_offset, 100.),
+        adaptance_half_saturation=variation.half_saturation,
+        web=web,
+    )
+    return resolve_settings(replace(settings, linear=linear, tone=tone, color=color))
+
+
+def _restore_candidate_bank(parameter_module, resources_module, resource,
+                            active_bank, candidate_bank):
+    source = resource.banks[active_bank]
+    target = resource.banks[candidate_bank]
+    source_images = parameter_module.parameter_bank_images(source)
+    target_images = parameter_module.parameter_bank_images(target)
+    if not parameter_module.parameter_bundle_receipt_matches(source):
+        raise RuntimeError("Active bank does not have a valid published bundle receipt")
+    signatures = {}
+    for role in parameter_module.PARAMETER_ROLES:
+        source_image = source_images[role]
+        target_image = target_images[role]
+        signature = source_image.get(parameter_module.PARAMETER_CONTENT_SIGNATURE)
+        if not parameter_module.parameter_image_matches(
+                source_image, signature, bundle=False):
+            raise RuntimeError(f"Active bank has no valid {role} payload to restore")
+        if tuple(source_image.size) != tuple(target_image.size):
+            raise RuntimeError(f"Candidate bank has an invalid {role} image shape during restore")
+        pixels = np.empty(len(source_image.pixels), dtype=np.float32)
+        source_image.pixels.foreach_get(pixels)
+        target_image.pixels.foreach_set(pixels)
+        target_image.update()
+        target_image.pack()
+        if target_image.packed_file is None or target_image.is_dirty:
+            raise RuntimeError(f"Candidate bank {role} image did not restore cleanly")
+        target_image[parameter_module.PARAMETER_CONTENT_SIGNATURE] = signature
+        signatures[role] = signature
+
+    parameter_module.set_parameter_bundle_signature(target, signatures)
+    target[resources_module.SIGNATURE] = source[resources_module.SIGNATURE]
+    if (not parameter_module.parameter_bundle_receipt_matches(target)
+            or any(not parameter_module.parameter_image_matches(
+                target_images[role], signatures[role], bundle=False)
+                   for role in parameter_module.PARAMETER_ROLES)):
+        raise RuntimeError("Candidate bank did not restore to the active published snapshot")
+
+
 def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
     """Measure complete numerical preparation and one packed inactive bank."""
     extension_package = nodes.__name__.split(".features.grade.host", 1)[0]
@@ -46,6 +142,8 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
     bindings = importlib.import_module(extension_package + ".kernel.stage2_bindings")
     resources_module = importlib.import_module(extension_package + ".features.grade.resources")
     preparation = importlib.import_module(extension_package + ".features.grade.preparation")
+    color_resolution = importlib.import_module(extension_package + ".kernel.color_resolution")
+    tone_ui = importlib.import_module(extension_package + ".kernel.tone_ui")
     parameter_roles = parameter_module.PARAMETER_ROLES
     parameter_role_shapes = parameter_module.PARAMETER_ROLE_SHAPES
     parameter_content_signature = parameter_module.parameter_content_signature
@@ -60,6 +158,8 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
     previous_generate_field = color_preparation._generate_field
     report = {
         "grade_settings": settings_description,
+        "sample_settings": [],
+        "sample_signatures": [],
         "samples_seconds": [],
         "sample_components_seconds": [],
         "sample_count": sample_count,
@@ -68,13 +168,26 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
             "grade_settings_snapshot", "numerical_preparation", "all_role_payloads",
             "helper_image_writes", "image_packing", "signatures", "verification",
         ],
-        "excluded_components": ["scheduler", "kernel_rebuild", "selector_delivery"],
+        "excluded_components": [
+            "scheduler", "kernel_rebuild", "selector_delivery", "candidate_restore",
+        ],
     }
     preparer = nodes._grade_preparer
     if preparer is None or resources is None:
         raise RuntimeError("Grade preparation service is unavailable for bank timing")
+    resource = resources.resource(grade, nodes._working_space())
+    if resource.banks is None or not resource.trees:
+        raise RuntimeError("Grade resource has no published parameter banks")
+    active_bank = resource.active_bank
+    candidate_bank = resource.candidate_bank
+    if (candidate_bank not in (0, 1) or active_bank not in (0, 1)
+            or candidate_bank == active_bank):
+        raise RuntimeError("Grade resource has no inactive fixed candidate bank")
 
-    for _ in range(sample_count):
+    if sample_count != len(_BANK_SETTINGS_VARIATIONS):
+        raise ValueError("Bank preparation profile must define every deterministic setting sample")
+
+    for sample_index in range(sample_count):
         components = {}
         previous_timing = preparer.on_timing
 
@@ -115,8 +228,13 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
         color_preparation._prepare_tables = timed_color_tables
         started = time.perf_counter()
         try:
-            settings = nodes._settings_for_node(grade, nodes._working_space())
+            settings = _bank_settings(
+                nodes._settings_for_node(grade, nodes._working_space()), sample_index,
+                color_resolution.resolve_settings, tone_ui.TONE_LIMITS,
+            )
+            report["sample_settings"].append(asdict(settings))
             signature = preparation.preparation_signature(settings)
+            report["sample_signatures"].append(signature)
             prepared = asyncio.run(preparer.prepare(settings))
             prepared_parameters = prepared.parameters
             phase_started = time.perf_counter()
@@ -188,8 +306,11 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
             color_preparation._prepare_tables = previous_color_tables
             color_preparation._web_chart_lookup = previous_web_chart_lookup
             color_preparation._generate_field = previous_generate_field
+            _restore_candidate_bank(
+                parameter_module, resources_module, resource, active_bank, candidate_bank,
+            )
     report["candidate_bank"] = candidate_bank
-    report["active_bank"] = resource.active_bank
+    report["active_bank"] = active_bank
     return report
 
 

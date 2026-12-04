@@ -93,6 +93,21 @@ class _ComputeParameters:
         # native Stack lookup owns the separate conversion back to scene RGB.
         return value
 
+    def sample_rect_field(self, role, x, y, first_row, cells):
+        graph = self.graph
+        height = PARAMETER_ROLE_SHAPES[role][0]
+        position = graph._emit("vec2", f"vec2({_code(x)}, {_code(y)})")
+        cell = graph._emit("ivec2", f"min(ivec2(floor({position.code})), ivec2({cells-1}))")
+        fraction = graph._emit("vec2", f"{position.code} - vec2({cell.code})")
+        origin = graph._emit("ivec2", f"{cell.code} + ivec2(0, {first_row} + grade_index * {height})")
+
+        def texel(dx, dy):
+            return f"texelFetch(grade_{role}, {origin.code} + ivec2({dx}, {dy}), 0).rgb"
+
+        low = graph._emit("vec3", f"mix({texel(0, 0)}, {texel(1, 0)}, {fraction.code}.x)")
+        high = graph._emit("vec3", f"mix({texel(0, 1)}, {texel(1, 1)}, {fraction.code}.x)")
+        return graph.split(graph._emit("vec3", f"mix({low.code}, {high.code}, {fraction.code}.y)"))
+
 
 class _ComputeGraph(ParameterColorGraph, Graph):
     """Compose Graph's existing equations with a GLSL arithmetic adapter."""
@@ -100,6 +115,8 @@ class _ComputeGraph(ParameterColorGraph, Graph):
     def __init__(self, boundary, color):
         self.tree = SimpleNamespace(bl_idname="ShaderNodeTree")
         self.cache = {}
+        self.images = []
+        self.helper_groups = []
         self.boundary = boundary
         self.lines = []
         self._expressions = {}
@@ -117,6 +134,12 @@ class _ComputeGraph(ParameterColorGraph, Graph):
             table=SimpleNamespace(cells=256, domain=self.parameters.domain),
             color=color,
         )
+
+    def _chart_adaptance_rho(self, b, p):
+        # Compute shaders inline the fixed rational fit. Blender-backed native
+        # node graphs use the 2D fitted table to reduce their node count.
+        from .adaptance_inverse import rho
+        return rho(self, b, p)
 
     def _emit(self, kind, expression):
         key = kind, expression

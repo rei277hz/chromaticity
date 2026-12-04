@@ -22,22 +22,24 @@ class CurrentTextureCandidatesTests(unittest.TestCase):
     def test_baseline_is_current_and_selection_only_reduces(self):
         layout = candidates.baseline_layout(self.base)
         self.assertEqual({key: value for key, value in layout.items() if key != 'Output boundary'},
-                         {'Tone':256, 'Web parameters':8192,
-                          'Web toes':1536, 'Adaptance parameters':65536})
+                         {'Tone':256, 'Web parameters':2048,
+                          'Web toes':1536, 'Adaptance parameters':16384})
         self.assertEqual((layout['Output boundary']['width'], layout['Output boundary']['height']), (513,321))
         specs = candidates.selection()
-        self.assertEqual(len(specs), 8)
-        self.assertEqual(len({s['id'] for s in specs}), 8)
+        self.assertEqual(len(specs), 11)
+        self.assertEqual(len({s['id'] for s in specs}), len(specs))
         for spec in specs:
             candidates.validate_spec(spec)
             if spec['role'] != 'Output boundary':
                 self.assertLess(spec['cells'], layout[spec['role']])
+                if spec['role'] != 'Tone':
+                    self.assertIn(spec['cells'], candidates.supported_cells(spec['role']))
         self.assertEqual([s['cells'] for s in specs if s['role']=='Web toes'], [1280,1024,768])
 
     def test_invalid_or_same_size_requests_are_rejected(self):
         for spec in ({'role':'Tone','cells':256}, {'role':'Tone','cells':True},
                      {'role':'Color coefficients','cells':32768},
-                     {'role':'Web parameters','cells':1024},
+                     {'role':'Web parameters','cells':2048},
                      {'role':'Adaptance interior parameters','cells':2048},
                      {'role':'Output boundary','low_cells':128,'high_cells':192,'hue_cells':512}):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
@@ -48,7 +50,7 @@ class CurrentTextureCandidatesTests(unittest.TestCase):
             candidates.selection(['Tone/128','Tone/128'])
 
     def test_each_color_reduction_preserves_all_unrelated_payloads(self):
-        selected = ['Web parameters/2048','Web toes/1280','Adaptance parameters/2048']
+        selected = ['Web parameters/1024','Web toes/1280','Adaptance parameters/2048']
         for spec in candidates.selection(selected):
             with self.subTest(role=spec['role']):
                 changed, metadata = candidates.candidate(self.base, spec)
@@ -92,7 +94,7 @@ class CurrentTextureCandidatesTests(unittest.TestCase):
         self.assertIs(first.tone, self.base.tone)
         self.assertEqual(metadata, repeated)
         self.assertEqual(metadata['bytes'], 81*129*16)
-        self.assertIs(generate.call_args.kwargs['enforce_accuracy'], False)
+        self.assertEqual(metadata['radius_precision'], 'diagnostic')
 
     def test_collect_evaluators_does_not_generate_color_payloads(self):
         with patch.object(candidates, '_generate_field', side_effect=AssertionError('No generation')):

@@ -11,11 +11,14 @@ from typing import Optional
 
 from ..kernel.adaptance_lookup import CELLS as ADAPTANCE_INVERSE_CELLS
 from .adaptance_inverse import rho as adaptance_rho
-from ..kernel.layouts import SCALE_INTEGRAL_LOOKUP_CELLS, WEB_GRID_HUE_CELLS, WEB_SCALE_ROW
+from ..kernel.layouts import SCALE_INTEGRAL_LOOKUP_CELLS, WEB_SCALE_ROW, WEB_SEGMENT_CELLS
 
 
 TAU = 2 * math.pi
 SQRT_HK = math.sqrt(66.)
+COLOR_NODE_COMPONENTS = (
+    "web", "adaptance", "scale", "chart_state", "hk_repair", "remaining_color",
+)
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,16 @@ class ColorGraph:
     """Mixin using Graph's cached arithmetic and caller-owned image sampling."""
 
     _color_full_topology = False
+
+    def _color_node_pointers(self):
+        if getattr(self, "_color_node_attribution", None) is None:
+            return None
+        return {node.as_pointer() for node in self.tree.nodes}
+
+    def _record_color_nodes(self, component, before):
+        attribution = getattr(self, "_color_node_attribution", None)
+        if attribution is not None and before is not None:
+            attribution[component].update(self._color_node_pointers() - before)
 
     @property
     def _color_energy_scale(self):
@@ -285,18 +298,39 @@ class ColorGraph:
                              appearance.J_A)
 
     def color(self, appearance, *, guarded=False):
+        before = self._color_node_pointers()
         original = self._color_input(appearance)
+        self._record_color_nodes("remaining_color", before)
         prepared = self.prepared.color
         if not (self._color_full_topology or prepared.active):
-            return self.hk_guard(original) if guarded else original
+            if guarded:
+                before = self._color_node_pointers()
+                result = self.hk_guard(original)
+                self._record_color_nodes("hk_repair", before)
+                return result
+            return original
         state = ChartSockets(self, original.J_A, original.a, original.b,
                              original.saturated, original.chroma)
+        before = self._color_node_pointers()
         state = self._chart_web(state)
+        self._record_color_nodes("web", before)
+        before = self._color_node_pointers()
         state = self._chart_adaptance(state)
+        self._record_color_nodes("adaptance", before)
+        before = self._color_node_pointers()
         state = self._chart_scale(state)
+        self._record_color_nodes("scale", before)
+        before = self._color_node_pointers()
         state = self._chart_state(original, state.ja, state.a, state.b, state.saturated)
+        self._record_color_nodes("chart_state", before)
+        before = self._color_node_pointers()
         state = self._color_route(self._color_enabled('active'), state, original)
-        return self.hk_guard(state) if guarded else state
+        self._record_color_nodes("remaining_color", before)
+        if guarded:
+            before = self._color_node_pointers()
+            state = self.hk_guard(state)
+            self._record_color_nodes("hk_repair", before)
+        return state
 
     def color_and_guard(self, appearance):
         """Apply the chart-space Stage 3B map before the H-K export repair."""
@@ -450,41 +484,13 @@ class ColorGraph:
         if table is None:
             raise ValueError('Stage 3 Scale lookup requires the Adaptance parameter role')
         cells = SCALE_INTEGRAL_LOOKUP_CELLS
-        side = cells + 1
-        width = table.pixels.shape[1]
         start_row = table.semantic_rows * table.segments
         fraction = self.clamp(chroma_fraction)
         x = self.mul(self.sub(1., self.sqrt(self.sub(1., fraction))), float(cells))
         radius_root = self.div(self.sqrt(radius), self.sqrt(anchors[-1]))
         radius_fraction = self.div(radius_root, self.add(1., radius_root))
         y = self.mul(self.clamp(radius_fraction), float(cells))
-        x0, y0 = self.op('FLOOR', x), self.op('FLOOR', y)
-        x1 = self.minimum(float(cells), self.add(x0, 1.))
-        y1 = self.minimum(float(cells), self.add(y0, 1.))
-        tx, ty = self.sub(x, x0), self.sub(y, y0)
-        base = start_row * width
-
-        def read(column_index, row_index):
-            index = self.add(self.mul(row_index, float(side)), column_index)
-            absolute_index = self.add(float(base), index)
-            row = self.op('FLOOR', self.div(absolute_index, float(width)))
-            column = self.op('FLOORED_MODULO', absolute_index, float(width))
-            return self.sample_field(table, column, row, interpolation='Closest')
-
-        lower_left = read(x0, y0)
-        lower_right = read(x1, y0)
-        upper_left = read(x0, y1)
-        upper_right = read(x1, y1)
-
-        def blend(left, right, amount):
-            low = self.vector(left[:3])
-            high = self.vector(right[:3])
-            rgb = self.vadd(self.vscale(self.vsub(high, low), amount), low)
-            return self.split(rgb)
-
-        lower = blend(lower_left, lower_right, tx)
-        upper = blend(upper_left, upper_right, tx)
-        return blend(lower, upper, ty)
+        return self.parameters.sample_rect_field('adaptance', x, y, start_row, cells)
 
     def _chart_scale(self, state):
         prepared = self.prepared.color
@@ -502,26 +508,15 @@ class ColorGraph:
         anchors = self._color_anchors()
         row = WEB_SCALE_ROW * table.segments
         position = self.mul(
-            self.op('FLOORED_MODULO', angle, TAU), WEB_GRID_HUE_CELLS / TAU,
+            self.op('FLOORED_MODULO', angle, TAU), WEB_SEGMENT_CELLS / TAU,
         )
         low = self.op('FLOOR', position)
         high = self.minimum(table.cells, self.add(low, 1.))
         fraction = self.sub(position, low)
-        fraction2 = self.mul(fraction, fraction)
-        fraction3 = self.mul(fraction, fraction2)
         low_values = self.sample_field(table, low, row, interpolation='Closest')
         high_values = self.sample_field(table, high, row, interpolation='Closest')
-        low_tangents = self.sample_field(table, low, row + 1., interpolation='Closest')
-        high_tangents = self.sample_field(table, high, row + 1., interpolation='Closest')
-        h00 = self.madd(2., fraction3, self.madd(-3., fraction2, 1.))
-        h10 = self.add(self.sub(fraction3, self.mul(2., fraction2)), fraction)
-        h01 = self.madd(-2., fraction3, self.mul(3., fraction2))
-        h11 = self.sub(fraction3, fraction2)
-        stops = tuple(self.madd(h00, low_value,
-                      self.madd(h10, low_tangent,
-                      self.madd(h01, high_value, self.mul(h11, high_tangent))))
-                      for low_value, high_value, low_tangent, high_tangent
-                      in zip(low_values, high_values, low_tangents, high_tangents))
+        stops = tuple(self.madd(fraction, self.sub(high_value, low_value), low_value)
+                      for low_value, high_value in zip(low_values, high_values))
         slopes = [self.power(2., self.mul(fade, stop)) for stop in stops[:len(anchors)]]
         if self.parameters is None:
             knots = [0.]

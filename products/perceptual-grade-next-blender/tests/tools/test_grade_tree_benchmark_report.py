@@ -21,6 +21,7 @@ ROLE_SIZES = {
     "web_toe": (1537, 1),
     "adaptance": (8193, 8),
     "boundary_seed": (2, 2),
+    "adaptance_inverse": (257, 257),
 }
 EDITS = {"linear.exposure": 1., "tone.fit": 1.}
 REFERENCE = {"linear.exposure": 0., "tone.fit": 0.}
@@ -29,7 +30,7 @@ REFERENCE = {"linear.exposure": 0., "tone.fit": 0.}
 def image_rows():
     rows = []
     for role, (width, height) in ROLE_SIZES.items():
-        banks = (0, 1) if role != "boundary_seed" else (None,)
+        banks = (None,) if role in {"boundary_seed", "adaptance_inverse"} else (0, 1)
         rows.extend({
             "role": role, "bank": bank, "width": width, "height": height,
             "channels": 4, "format": "RGBA32F", "bytes": width * height * 16,
@@ -41,6 +42,8 @@ def role_sample(index):
     roles = {}
     for role in ROLE_SIZES:
         preparation = None if role == "boundary_seed" and index == 1 else .01 + .001 * index
+        if role == "adaptance_inverse":
+            preparation = None
         writes = int(role in ("parameter", "boundary_seed"))
         size = ROLE_SIZES[role][0] * ROLE_SIZES[role][1] * 16
         roles[role] = {
@@ -105,11 +108,80 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
         self.assertNotEqual(case["p50"]["total_seconds"],
                             sum(case["p50"][key] for key in
                                 ("edit_seconds", "preparation_seconds", "publication_seconds")))
+        tree = summary["trees"]["ShaderNodeTree"]
+        self.assertTrue(tree["node_budget_passed"])
+        self.assertEqual(tree["node_limit_exclusive"], 1000)
+        self.assertTrue(tree["bank_image_budget_passed"])
+        self.assertEqual(tree["bank_image_bytes"], sum(
+            ROLE_SIZES[role][0] * ROLE_SIZES[role][1] * 16
+            for role in ("parameter", "web", "web_toe", "adaptance")))
+        self.assertEqual(tree["bank_image_limit_bytes"], 10 * 1024 * 1024)
+
+    def test_node_and_mutable_bank_budgets_are_strict_and_exclude_boundary(self):
+        report = make_report()
+        tree = report["trees"]["ShaderNodeTree"]
+        tree["node_counts"]["stage_3_color"] = 1000
+        tree["node_total"] = sum(tree["node_counts"].values())
+        for image in tree["images"]:
+            if image["role"] == "web":
+                image["width"] = 32769
+                image["bytes"] = image["width"] * image["height"] * 16
+        measured = summarize_report(report)["trees"]["ShaderNodeTree"]
+        self.assertFalse(measured["node_budget_passed"])
+        self.assertFalse(measured["bank_image_budget_passed"])
+        self.assertEqual(measured["bank_image_bytes"], sum(
+            sum(image["bytes"] for image in tree["images"]
+                if image["role"] == role and image["bank"] == 0)
+            for role in ("parameter", "web", "web_toe", "adaptance")))
+
+    def test_stage_3_color_component_breakdown_and_legacy_baseline(self):
+        report = make_report()
+        expected = {
+            "web": 1, "adaptance": 1, "scale": 0,
+            "chart_state": 0, "hk_repair": 1, "remaining_color": 0,
+        }
+        for tree in report["trees"].values():
+            tree["node_components"] = dict(expected)
+
+        summary = summarize_report(report)
+        self.assertEqual(summary["trees"]["ShaderNodeTree"]["node_components"], expected)
+
+        invalid = make_report()
+        invalid["trees"]["ShaderNodeTree"]["node_components"] = dict(expected)
+        invalid["trees"]["ShaderNodeTree"]["node_components"]["web"] = 2
+        with self.assertRaisesRegex(ValueError, "detail does not match"):
+            summarize_report(invalid)
+
+        with tempfile.TemporaryDirectory() as directory:
+            baseline_directory = Path(directory) / "baseline"
+            legacy_report = make_report()
+            for tree in legacy_report["trees"].values():
+                tree["images"] = [image for image in tree["images"]
+                                  if image["role"] != "adaptance_inverse"]
+                for case in tree["cases"]:
+                    for run in case["samples"]:
+                        del run["roles"]["adaptance_inverse"]
+            write_report(baseline_directory, legacy_report)
+            baseline = json.loads((baseline_directory / "baseline.json").read_text())
+            output_directory = Path(directory) / "candidate"
+            result = write_report(output_directory, report, baseline)
+            markdown = (output_directory / "report.md").read_text()
+
+        self.assertTrue(result["comparison"]["compatible"])
+        shader = result["comparison"]["trees"]["ShaderNodeTree"]
+        self.assertEqual(shader["new_node_components"], sorted(expected))
+        self.assertEqual(shader["node_components"], expected)
+        self.assertEqual(shader["new_images"], ["adaptance_inverse:None"])
+        self.assertIn("| Stage 3 Color detail | Count |", markdown)
+        self.assertIn("| **Stage 3 Color total** | **3** |", markdown)
 
     def test_reports_role_preparation_write_pack_bytes_and_reuse(self):
         summary = summarize_report(make_report())
         roles = summary["trees"]["ShaderNodeTree"]["cases"]["tone.fit"]["roles"]
         self.assertEqual(roles["boundary_seed"]["preparation_samples"], 4)
+        self.assertEqual(roles["adaptance_inverse"]["preparation_samples"], 0)
+        self.assertIsNone(roles["adaptance_inverse"]["preparation_seconds"])
+        self.assertEqual(roles["adaptance_inverse"]["reused_samples"], 5)
         self.assertEqual(roles["parameter"]["writes"], 1)
         self.assertEqual(roles["parameter"]["bytes_written"],
                          ROLE_SIZES["parameter"][0] * 16)

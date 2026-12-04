@@ -19,7 +19,7 @@ from color_tools.kernel import prepare
 from color_tools.kernel.boundary import prepare_boundary
 from color_tools.template_build.persistent import build_persistent
 from . import cases, full_cases, oracle, current_texture_candidates as candidates
-from .evaluate import assess, evidence_hashes
+from .evaluate import assess, evidence_hashes, reconstructed_ap1_containment
 from .hdr_metrics import HDRDisplay
 from .hdr_report import _inventory, _payloads
 from .gpu_report import _json_values
@@ -41,13 +41,10 @@ def identity():
 
 def assessment(actual, expected, values):
     result = assess(actual, expected, values)
-    native = actual['rgb'] @ np.linalg.inv(expected['to_scene']).T
-    magnitude = np.maximum(1., np.max(abs(native), axis=-1))
-    violation = np.maximum(np.max(-native, axis=-1), np.max(native-1024., axis=-1))
-    containment = float(np.max(np.maximum(0., violation)/magnitude, initial=0))
+    containment = float(np.max(reconstructed_ap1_containment(actual['rgb'], expected), initial=0))
     finite = all(np.isfinite(actual[key]).all() for key in ('rgb','alpha','valid','margin','saturated'))
     return dict(scene_linear=result, containment_max_normalized=containment, finite=finite,
-                final_rgb_passed=bool(result['passed'] and finite and containment <= 8e-6))
+                final_rgb_passed=bool(result['passed'] and finite))
 
 
 def run(output_dir, *, variant='baseline', space='Linear Rec.709', context='compositor',

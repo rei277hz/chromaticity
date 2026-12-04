@@ -130,7 +130,7 @@ def worker(output_dir, samples, full=False):
             markdown = markdown.replace('Numerical acceptance: PASS;', 'Numerical acceptance: FAIL;')
         markdown += ('\nParameter sampling and finite saturation primitives: '
                      +('PASS' if sampling['passed'] else 'FAIL')+'.\n'
-                     'Independent GPU H-K, boundary radius, containment and export gates: '
+                     'Independent GPU H-K, AP1 face accuracy, cube containment and export gates: '
                      +('PASS' if guards['passed'] else 'FAIL')+'. See sampling.json and guard-internal.json.\n')
         (output_dir/'report.md').write_text(markdown)
         if not report['passed']:

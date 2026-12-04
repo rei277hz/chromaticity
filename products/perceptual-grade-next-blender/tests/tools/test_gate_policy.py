@@ -6,7 +6,8 @@ import numpy as np
 
 from color_tools.kernel import ColorSettings, WebSettings
 from tools.perceptual_grade.reports.gate_policy import (
-    audit_field, field_passed, is_alternating_extreme_web, scalar_limits, web_local_limit,
+    audit_field, field_passed, is_alternating_extreme_web, scalar_limits,
+    scalar_precision_passed, web_local_limit,
     texture_admission_policy)
 
 
@@ -19,23 +20,37 @@ def alternating(hue=0.):
 
 
 class WebGatePolicyTests(unittest.TestCase):
+    @staticmethod
+    def audited_row(**changes):
+        values = {
+            'name': 'Web parameters', 'relative_columns': (), 'absolute_columns': (1,),
+            'max_error': 1e-4, 'max_pointwise_error': 2e-4, 'max_mapper_error': 3e-4,
+            'max_relative_interpolation_error': 4e-4,
+            'max_absolute_interpolation_error': 5e-4,
+            'field_errors': np.array((1e-4, 2e-4)), 'probe_count': 101,
+            'audit_complete': True,
+        }
+        values.update(changes)
+        return SimpleNamespace(**values)
+
     def test_hdr_admission_keeps_raw_scalar_results_and_other_role_gates(self):
         toe = texture_admission_policy('Web toes')
         self.assertEqual(toe['max_worsening_codes'], .05)
         self.assertEqual(toe['scalar_precision'], 'diagnostic')
         row = SimpleNamespace(name='Web toes', relative_columns=(0,), absolute_columns=(),
             relative_interpolation_limit=1e-6, absolute_interpolation_limit=0.,
-            max_error=.01, max_relative_interpolation_error=.03, audit_complete=True)
-        self.assertFalse(field_passed(row, ColorSettings()))
-        self.assertFalse(field_passed(row, alternating()))
+            max_error=.01, max_pointwise_error=.01, max_mapper_error=.01,
+            max_relative_interpolation_error=.03, max_absolute_interpolation_error=0.,
+            field_errors=np.array((.01,)), probe_count=10, audit_complete=True)
+        self.assertTrue(field_passed(row, ColorSettings()))
+        self.assertTrue(field_passed(row, alternating()))
         role = 'Adaptance parameters'
         policy = texture_admission_policy(role)
         self.assertEqual(policy['max_worsening_codes'], .05)
         self.assertEqual(policy['scalar_precision'], 'diagnostic')
         self.assertEqual(policy['local_precision'], 'diagnostic')
-        failed = SimpleNamespace(name=role, relative_columns=(), absolute_columns=(),
-                                 max_error=.01, audit_complete=True)
-        self.assertFalse(field_passed(failed, ColorSettings()))
+        finite_diagnostic = self.audited_row(name=role, max_error=.01)
+        self.assertTrue(field_passed(finite_diagnostic, ColorSettings()))
         for role in ('Web parameters', 'Tone', 'Output boundary'):
             self.assertEqual(texture_admission_policy(role)['scalar_precision'], 'required')
             self.assertEqual(texture_admission_policy(role)['local_precision'], 'required')
@@ -77,17 +92,29 @@ class WebGatePolicyTests(unittest.TestCase):
         self.assertEqual(scalar_limits(params, settings)['absolute_interpolation'], 1e-4)
         self.assertEqual(scalar_limits(toes, settings)['relative_interpolation'], 1e-4)
         self.assertEqual(scalar_limits(other, settings)['conditioned'], 1e-5)
-        row = dict(name='Web parameters', relative_columns=(), absolute_columns=(1,),
-            max_error=1e-4, max_relative_interpolation_error=0.,
-            max_absolute_interpolation_error=1e-4, audit_complete=True)
-        self.assertTrue(field_passed(SimpleNamespace(**row), settings))
-        row['audit_complete'] = False
-        self.assertFalse(field_passed(SimpleNamespace(**row), settings))
-        row.update(audit_complete=True, max_absolute_interpolation_error=1.00001e-4)
-        self.assertFalse(field_passed(SimpleNamespace(**row), settings))
-        for invalid in (None, float('nan'), float('inf')):
-            row['max_absolute_interpolation_error'] = invalid
-            self.assertFalse(field_passed(SimpleNamespace(**row), settings))
+        row = self.audited_row(max_error=1e-4, max_absolute_interpolation_error=1e-4)
+        self.assertTrue(field_passed(row, settings))
+        self.assertTrue(scalar_precision_passed(row, settings))
+        row.max_absolute_interpolation_error = 1.00001e-4
+        self.assertTrue(field_passed(row, settings))
+        self.assertFalse(scalar_precision_passed(row, settings))
+        row.max_error = .1
+        self.assertTrue(field_passed(row, settings))
+        self.assertFalse(scalar_precision_passed(row, settings))
+
+        for changes in (
+            {'audit_complete': False},
+            {'probe_count': 0},
+            {'max_error': None},
+            {'max_pointwise_error': float('nan')},
+            {'max_mapper_error': float('inf')},
+            {'max_relative_interpolation_error': -1.},
+            {'max_absolute_interpolation_error': None},
+            {'field_errors': np.array((1e-4, np.inf))},
+            {'field_errors': None},
+        ):
+            with self.subTest(changes=changes):
+                self.assertFalse(field_passed(self.audited_row(**changes), settings))
 
     def test_exceptional_audit_is_always_complete(self):
         extreme = SimpleNamespace(name='Web parameters')

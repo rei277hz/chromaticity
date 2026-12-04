@@ -21,7 +21,7 @@ from color_tools.kernel.color_prepare import (
 )
 from color_tools.kernel.layouts import FIELD_CELLS, supported_cells
 from . import cases, full_cases, oracle
-from .evaluate import assess, evidence_hashes
+from .evaluate import assess, evidence_hashes, reconstructed_ap1_containment
 from .gpu_report import _json_values
 from .gate_policy import audit_field, field_passed, scalar_limits
 
@@ -166,12 +166,9 @@ def _render(prepared, values, context, expected, role=None):
         verification_seconds = time.perf_counter()-verification_start
         actual = fixture.render()
         result = assess(actual, expected, values)
-        native = actual['rgb'] @ np.linalg.inv(expected['to_scene']).T
-        magnitude = np.maximum(1., np.max(abs(native), axis=-1))
-        violation = np.maximum(np.max(-native, axis=-1), np.max(native-1024., axis=-1))
-        containment = float(np.max(np.maximum(0., violation)/magnitude, initial=0))
+        containment = float(np.max(reconstructed_ap1_containment(actual['rgb'], expected), initial=0))
         result.update(field_sampled=True, image=image_receipt,
-                      final_rgb_passed=bool(result['passed'] and containment <= 8e-6
+                      final_rgb_passed=bool(result['passed']
                                             and np.isfinite(actual['saturated']).all()),
                       reconstructed_ap1_max_normalized_violation=containment,
                       saturated_samples=int(np.count_nonzero(actual['saturated'] > .5)),

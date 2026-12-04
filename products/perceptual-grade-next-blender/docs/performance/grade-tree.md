@@ -10,14 +10,21 @@ report includes the reference settings and edit values.
 
 - **Node counts.** Every surviving kernel node counts once, under the first
   construction phase that emitted it. Linear includes the appearance encoding,
-  Tone includes Unified Chroma, and Color includes Warp, Adaptance, Scale, and
-  H-K repair. Separate counts cover parameter binding setup, group endpoints,
-  output projection and guarding, alpha restoration, and the private appearance
-  taps for scope support. The plotted traces use separate analysis and drawing
-  code. The scope count measures the resident kernel nodes.
+  Tone includes Unified Chroma, and the Stage 3 Color aggregate includes Warp,
+  Adaptance, Scale, chart-state conversion, and H-K repair. A separate detail
+  table splits that aggregate into Web, Adaptance, Scale, chart state, H-K
+  repair, and remaining Color nodes. Separate counts cover parameter binding
+  setup, group endpoints, output projection and guarding, alpha restoration,
+  and scope support. The Gizmo captures the Grade input and computes the
+  vectorscope, Tone histogram, and appearance distribution from that capture.
+  Opening it adds zero nodes to the resident Grade kernel. Its temporary
+  capture graph belongs to the isolated capture worker.
 - **Helper bytes.** Each row gives the role, bank, dimensions, format, and raw
   pixel bytes. The two mutable banks each hold parameter, Web, Web toe, and
-  Adaptance images. The static boundary seed has its own row. An edit can change
+  Adaptance images. The fixed output boundary and Adaptance inverse lookup
+  each have one image per Grade kernel, shared by both banks. The inverse
+  lookup comes from the generated template and needs no preparation on edits.
+  An edit can change
   the active payload by writing into an existing image. The report distinguishes
   payload changes, bytes written, time spent writing and packing, and replacement
   of a Blender Image datablock. The byte counts describe RGBA32F pixel storage.

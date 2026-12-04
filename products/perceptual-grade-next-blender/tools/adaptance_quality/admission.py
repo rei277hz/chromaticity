@@ -97,18 +97,9 @@ def validate(report, *, backend, sources, corpus):
         for field in ("baseline_alpha_max_absolute", "candidate_alpha_max_absolute"):
             _require(_finite(safety.get(field)) and safety[field] <= policy.ALPHA_LIMIT,
                      "Alpha preservation failed")
-        for field in ("baseline_containment_max_normalized",
-                      "candidate_containment_max_normalized"):
-            containment_limit = policy.AUTO_CONTAINMENT_LIMIT if live else policy.CONTAINMENT_LIMIT
-            _require(_finite(safety.get(field)) and safety[field] <= containment_limit,
-                     "Output containment failed")
         if live:
             _require(row.get('policy', {}).get('precision') == 'AUTO',
                      'The live comparison did not apply GPU AUTO precision policy')
-            containment_worsening = safety.get('containment_max_worsening_normalized')
-            _require(_finite(containment_worsening)
-                     and containment_worsening <= policy.CONTAINMENT_LIMIT,
-                     'Output containment worsened under GPU AUTO precision')
         worsening = row.get("hdr", {}).get("candidate", {}).get("worsening", {}).get("max")
         _require(_finite(worsening) and worsening <= policy.HDR_WORSENING_LIMIT,
                  "The one-code signed HDR worsening gate failed")

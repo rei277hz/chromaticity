@@ -81,6 +81,16 @@ def image_bundle(start, offset):
 
 
 class Stage2ParameterTests(unittest.TestCase):
+    def test_compact_helper_roles_have_exact_rgba32f_shapes_and_bank_size(self):
+        roles = prepare_parameters(complete()).roles
+        self.assertEqual({role: values.shape for role, values in roles.items()}, {
+            'parameter': PARAMETER_SHAPE,
+            'web': (256, 2049, 4),
+            'web_toe': (1, 1537, 4),
+            'adaptance': (512, 257, 4),
+        })
+        self.assertEqual(sum(values.nbytes for values in roles.values()), 10530832)
+
     def test_content_signature_hashes_exact_contiguous_float32_bytes(self):
         source = np.arange(np.prod(PARAMETER_SHAPE), dtype=np.float32).reshape(PARAMETER_SHAPE)
         pixels = source[:, ::-1, :]
@@ -106,6 +116,27 @@ class Stage2ParameterTests(unittest.TestCase):
             np.testing.assert_array_equal(copied.fields[role], result.fields[role])
         with self.assertRaises(TypeError):
             copied.fields["web"] = fields["web"]
+
+    def test_snapshot_reuses_only_arrays_with_immutable_bytes_backing(self):
+        result = prepare_parameters(complete())
+        pixels = np.frombuffer(result.pixels.tobytes(), dtype=np.float32).reshape(PARAMETER_SHAPE)
+        fields = {
+            role: np.frombuffer(values.tobytes(), dtype=np.float32).reshape(values.shape)
+            for role, values in result.fields.items()
+        }
+        shared = PreparedParameters(pixels, fields=fields)
+        self.assertTrue(np.shares_memory(shared.pixels, pixels))
+        for role, values in fields.items():
+            self.assertTrue(np.shares_memory(shared.fields[role], values))
+
+        writable_owner = pixels.copy()
+        read_only_view = writable_owner.view()
+        read_only_view.flags.writeable = False
+        isolated = PreparedParameters(read_only_view, fields=fields)
+        writable_owner.fill(7.)
+        np.testing.assert_array_equal(isolated.pixels, result.pixels)
+        with self.assertRaises(ValueError):
+            isolated.pixels.flags.writeable = True
 
     def test_complete_role_bundle_is_owned_immutable_and_matches_authored_settings(self):
         settings = ColorSettings(
@@ -157,17 +188,14 @@ class Stage2ParameterTests(unittest.TestCase):
                                       np.asarray(prepared.color.anchors, np.float32))
         np.testing.assert_array_equal(pixels[ADAPTANCE_SUPPORT_SLOT], (1., 0., 1., 0.))
 
-    def test_adaptance_inverse_grid_is_packed_and_matches_the_rational_fit(self):
+    def test_adaptance_inverse_grid_is_separate_from_the_mutable_parameter_bank(self):
         prepared = complete(color=ColorSettings(adaptance=((1., -.5),) * 4))
         values = prepare_parameters(prepared).roles['adaptance']
-        expected_grid = adaptance_grid().ravel()
-        pixel_indices = np.arange((expected_grid.size+1)//2)
-        width = values.shape[1]
-        segments = pixel_indices // width
-        columns = pixel_indices % width
-        indices = np.arange(expected_grid.size)
-        actual = values[segments[indices//2], columns[indices//2], 2+indices%2]
-        np.testing.assert_array_equal(actual, expected_grid)
+        table = prepared.color.adaptance_table
+        semantic_rows = table.semantic_rows * table.segments
+        np.testing.assert_array_equal(values[:semantic_rows],
+                                      table.pixels[:semantic_rows])
+        self.assertEqual(values.shape, (512, 257, 4))
 
         random = np.random.default_rng(713).random((100000, 2), dtype=np.float32)
         b = np.float32(random[:, 0] * np.float32(2./3.))
@@ -195,21 +223,17 @@ class Stage2ParameterTests(unittest.TestCase):
         ))
         role = prepare_parameters(prepared).roles['adaptance']
         grid = scale_integral_lookup(prepared.color.anchors)
-        pixels = role.reshape(-1, 4)
-        width = role.shape[1]
         table = prepared.color.adaptance_table
-        scale_start = table.semantic_rows * table.segments * width
-        inverse_values = (ADAPTANCE_LOOKUP_CELLS + 1) ** 2
-        inverse_end = (inverse_values + 1) // 2
-        scale_end = scale_start + grid.shape[0] * grid.shape[1]
+        start = table.semantic_rows * table.segments
+        height, width = grid.shape[:2]
 
-        self.assertEqual(role.shape, (16, 8193, 4))
+        self.assertEqual((start, height, width), (64, 256, 256))
+        self.assertEqual(role.shape, (512, 257, 4))
         self.assertEqual(SCALE_INTEGRAL_LOOKUP_CELLS, 255)
-        self.assertLess(inverse_end - 1, scale_start)
-        self.assertEqual(scale_start, 65544)
-        self.assertEqual(scale_end - 1, 131079)
-        self.assertEqual(pixels.shape[0] - scale_end, 8)
-        np.testing.assert_array_equal(pixels[scale_start:scale_end], grid.reshape(-1, 4))
+        np.testing.assert_array_equal(role[start:start + height, :width], grid)
+        np.testing.assert_array_equal(role[:start], table.pixels[:start])
+        np.testing.assert_array_equal(role[start:start + height, width:], 0.)
+        np.testing.assert_array_equal(role[start + height:], 0.)
 
     def test_parameter_image_receipt_rejects_mixed_role_generation(self):
         first, first_roles = image_bundle(100, 0.)
@@ -270,7 +294,7 @@ class Stage2ParameterTests(unittest.TestCase):
         expected = np.asarray(expected_columns[-1], np.float32) * neutrals[:, None]
         np.testing.assert_array_equal(native, expected)
 
-    def test_working_space_output_adapter_is_packed_as_three_rows(self):
+    def test_working_space_output_adapter_uses_neutral_preserving_basis(self):
         for space in SPACES:
             with self.subTest(space=space):
                 prepared = complete(space=space)
@@ -279,9 +303,58 @@ class Stage2ParameterTests(unittest.TestCase):
                     prepared.fl, prepared.aw, prepared.gamma,
                 )
                 output_matrix = prepared.from_cones @ boundary.inverse
+                row_neutral_gains = np.asarray([
+                    math.fsum(float(value) for value in row)
+                    for row in output_matrix
+                ])
+                neutral_gain = math.fsum(row_neutral_gains) / 3.
+                packed_rows = pixels[list(OUTPUT_MATRIX_ROW_SLOTS)]
                 np.testing.assert_array_equal(
-                    pixels[OUTPUT_MATRIX_ROW_SLOTS, :3],
-                    output_matrix.astype(np.float32),
+                    packed_rows[:, :3], output_matrix.astype(np.float32),
+                )
+                np.testing.assert_array_equal(
+                    packed_rows[:, 3], np.full(3, neutral_gain, np.float32),
+                )
+
+                probes = np.asarray((
+                    (0., 0., 0.),
+                    (1., 1., 1.),
+                    (269.6559143066406, 269.65625, 269.65625),
+                    (0.25, 128., 1024.),
+                ))
+                red, green, blue = probes.T
+                encoded = ((red-green)[:, None] * output_matrix[:, 0]
+                           + (blue-green)[:, None] * output_matrix[:, 2]
+                           + green[:, None] * row_neutral_gains)
+                np.testing.assert_allclose(
+                    encoded, probes @ output_matrix.T, rtol=2e-15, atol=2e-12,
+                )
+
+                runtime_probes = probes.astype(np.float32)
+                red_delta = (runtime_probes[:, 0]-runtime_probes[:, 1])[:, None]
+                blue_delta = (runtime_probes[:, 2]-runtime_probes[:, 1])[:, None]
+                runtime_encoded = (
+                    red_delta * packed_rows[None, :, 0]
+                    + blue_delta * packed_rows[None, :, 2]
+                    + runtime_probes[:, 1, None] * packed_rows[None, :, 3]
+                )
+                np.testing.assert_allclose(
+                    runtime_encoded.astype(np.float64),
+                    runtime_probes.astype(np.float64) @ output_matrix.T,
+                    rtol=2e-6, atol=1e-4,
+                )
+
+                neutral_inputs = np.asarray((0., .001, .18, 1., 1024.), np.float32)
+                neutral_output = (
+                    (neutral_inputs-neutral_inputs)[:, None] * packed_rows[None, :, 0]
+                    + (neutral_inputs-neutral_inputs)[:, None] * packed_rows[None, :, 2]
+                    + neutral_inputs[:, None] * packed_rows[None, :, 3]
+                ).astype(np.float32)
+                expected_neutral = neutral_inputs[:, None] * packed_rows[None, :, 3]
+                np.testing.assert_array_equal(neutral_output, expected_neutral)
+                np.testing.assert_array_equal(
+                    neutral_output,
+                    np.broadcast_to(neutral_output[:, 1:2], neutral_output.shape),
                 )
 
     def test_packed_tone_reproduces_existing_runtime_evaluation(self):
@@ -406,8 +479,14 @@ class Stage2ParameterTests(unittest.TestCase):
         pixels[0, LAST_PARAMETER_SLOT + 1, 0] = 1.
         with self.assertRaisesRegex(ValueError, "reserved"):
             PreparedParameters(pixels)
+        pixels = prepare_parameters(prepared).pixels.copy()
+        pixels[0, OUTPUT_MATRIX_ROW_SLOTS[0], 3] += .01
+        with self.assertRaisesRegex(ValueError, "neutral gains"):
+            PreparedParameters(pixels)
         with self.assertRaisesRegex(ValueError, "schema"):
             PreparedParameters(prepare_parameters(prepared).pixels, schema=PARAMETER_SCHEMA + 1)
+        with self.assertRaisesRegex(ValueError, "schema"):
+            PreparedParameters(prepare_parameters(prepared).pixels, schema=10)
 
 
 if __name__ == "__main__":

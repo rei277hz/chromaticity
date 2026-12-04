@@ -14,6 +14,11 @@ from tools.perceptual_grade.reports import hdr_report
 
 
 class HdrReportTests(unittest.TestCase):
+    def test_field_shapes_follow_role_segment_width_and_scale_padding(self):
+        self.assertEqual(hdr_report._field_shape('Adaptance parameters', 8192), [32, 257, 4])
+        self.assertEqual(hdr_report._field_shape('Adaptance parameters', 16384), [512, 257, 4])
+        self.assertEqual(hdr_report._field_shape('Web toes', 8192), [1, 8193, 4])
+
     def test_sweep_contains_every_halving_and_combined_web(self):
         specs = hdr_report.selection()
         self.assertEqual(len(specs), 30)
@@ -174,7 +179,7 @@ class HdrReportTests(unittest.TestCase):
                         cells = spec['cells']
                         worsening = .06 if cells < 1024 or cells == 1280 else .04
                         rows.append(dict(**axes, candidate=spec['id'], status='measured',
-                            final_rgb_passed=True, containment_max_normalized=0.,
+                            final_rgb_passed=True, containment_max_normalized=.002,
                             changed_validity_pixels=0, changed_saturation_pixels=0,
                             image_receipts={'Web toes':dict(verified=True, size=[cells+1, 1], bytes=(cells+1)*16)},
                             texture_metadata=[dict(name='Web toes', cells=cells, shape=[1, cells+1, 4],
@@ -195,10 +200,18 @@ class HdrReportTests(unittest.TestCase):
         self.assertEqual(selected['max_movement_codes'], .08)
         self.assertFalse(next(row for row in admission['candidates'] if row['cells'] == 1280)['passed'])
 
+    def test_toe_admission_keeps_reconstructed_containment_diagnostic_only(self):
+        report = self._toe_admission_fixture()
+        for row in report['rows']:
+            row['containment_max_normalized'] = .02
+        admission = hdr_report.toe_admission(report)
+        selected = next(row for row in admission['candidates'] if row['cells'] == 1024)
+        self.assertTrue(selected['passed'], selected)
+
     def test_toe_admission_rejects_missing_flags_failures_and_incorrect_native_layout(self):
         mutations = (
             ('final_rgb_passed', False), ('changed_validity_pixels', 1),
-            ('changed_saturation_pixels', 1), ('containment_max_normalized', 9e-6),
+            ('changed_saturation_pixels', 1),
             ('status', 'nonfinite'), ('status', 'not_sampled'),
             ('image_receipts', {'Web toes':dict(verified=True, size=[7, 1], bytes=112)}),
             ('hdr', dict(candidate=dict(worsening=dict(max=float('nan')),

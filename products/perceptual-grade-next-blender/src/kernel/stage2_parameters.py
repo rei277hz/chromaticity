@@ -20,10 +20,10 @@ from .layouts import (SCALE_INTEGRAL_LOOKUP_CELLS, TONE_CELLS,
 from .prepare import PreparedGrade
 from .settings import TONE_CHROMA_LIMITS
 from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
-from .tables import TEXTURE_WIDTH
+from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 10
+PARAMETER_SCHEMA = 13
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -65,7 +65,7 @@ PARAMETER_ROLE_SHAPES = MappingProxyType({
 
 @lru_cache(maxsize=32)
 def _scale_integral_lookup_cached(anchors):
-    """Fit normalized Scale integral weights for one set of Tone anchors."""
+    """Fit a rectangular 256 by 256 Scale integral weight field."""
     anchors = np.asarray(anchors, dtype=np.float64)
     if (anchors.shape != (4,) or not np.isfinite(anchors).all()
             or np.any(anchors <= 0.) or np.any(np.diff(anchors) <= 0.)):
@@ -110,7 +110,7 @@ def _scale_integral_lookup_cached(anchors):
     normalized = np.divide(values, totals, out=np.zeros_like(values), where=totals > 0.)
     normalized[0, :, :] = (1., 0., 0., 0.)
     result = np.empty((cells + 1, cells + 1, 4), dtype=np.float32)
-    result[:cells] = normalized.astype(np.float32)
+    result[:cells] = normalized
     result[cells] = (0., 0., 0., 1.)
     result.setflags(write=False)
     return result
@@ -135,12 +135,13 @@ class PreparedParameters:
         data = np.asarray(self.pixels)
         if data.shape != PARAMETER_SHAPE or data.dtype != np.float32:
             raise ValueError("Stage 2 parameters require a 1 by 512 RGBA32F image")
+        data = readonly(data, np.float32)
         if not np.isfinite(data).all():
             raise ValueError("Stage 2 parameters contain nonfinite values")
         if (not np.all(data[0, :TONE_SCALARS_SLOT, 3] == 1.)
-                or not np.all(data[0, TONE_SCALARS_SLOT + 1:COLOR_FLAGS_SLOT, 3] == 1.)
+                or not np.all(data[0, TONE_SCALARS_SLOT + 1:OUTPUT_MATRIX_ROW_0_SLOT, 3] == 1.)
                 or not np.all(data[0, LAST_PARAMETER_SLOT + 1:, 3] == 1.)):
-            raise ValueError("Stage 2 parameter alpha lane must be one")
+            raise ValueError("Stage 2 reserved alpha lanes must be one")
         if (data[0, TONE_SCALARS_SLOT, 0] < 0
                 or data[0, TONE_SCALARS_SLOT, 1] <= 0
                 or data[0, TONE_SCALARS_SLOT, 2] <= 0
@@ -159,21 +160,25 @@ class PreparedParameters:
         if (np.any(data[0, TONE_DOMAIN_SLOT, 1:3] != 0.)
                 or np.any(data[0, LAST_PARAMETER_SLOT + 1:, :3] != 0.)):
             raise ValueError("Stage 2 parameter reserved channels must be zero")
-        if not np.all(data[0, OUTPUT_MATRIX_ROW_SLOTS, 3] == 1.):
-            raise ValueError("Stage 2 output matrix alpha lane must be one")
-        # An ndarray with writeable=False can otherwise be made writable again
-        # when it owns its allocation. Immutable bytes also isolate the caller.
-        owned = np.frombuffer(data.tobytes(), dtype=np.float32).reshape(PARAMETER_SHAPE)
-        object.__setattr__(self, "pixels", owned)
+        output_rows = data[0, OUTPUT_MATRIX_ROW_SLOTS, :3].astype(np.float64)
+        neutral_gain = data[0, OUTPUT_MATRIX_ROW_SLOTS, 3].astype(np.float64)
+        row_sum = np.sum(output_rows, axis=1)
+        row_scale = np.maximum(1., np.sum(np.abs(output_rows), axis=1))
+        if (not np.all(neutral_gain == neutral_gain[0])
+                or np.any(np.abs(neutral_gain-row_sum) > 4*np.finfo(np.float32).eps*row_scale)):
+            raise ValueError("Stage 2 output matrix neutral gains disagree with their rows")
+        object.__setattr__(self, "pixels", data)
         fields = dict(self.fields)
         if set(fields) != set(COLOR_ROLE_FIELDS):
             raise ValueError('Grade parameter bundle must contain every Color role')
         for role, values in fields.items():
             values = np.asarray(values)
-            if (values.dtype != np.float32 or values.shape != PARAMETER_ROLE_SHAPES[role]
-                    or not np.isfinite(values).all()):
+            if values.dtype != np.float32 or values.shape != PARAMETER_ROLE_SHAPES[role]:
                 raise ValueError('Invalid Grade parameter field: ' + role)
-            fields[role] = np.frombuffer(values.tobytes(), dtype=np.float32).reshape(values.shape)
+            values = readonly(values, np.float32)
+            if not np.isfinite(values).all():
+                raise ValueError('Invalid Grade parameter field: ' + role)
+            fields[role] = values
         object.__setattr__(self, 'fields', MappingProxyType(fields))
 
     @property
@@ -367,27 +372,36 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
             pixels[0, TONE_CHROMA_GAIN_SLOT] = (*tone.chroma_parameters, tone.chroma_active)
             pixels[0, TONE_CHROMA_TONE_SLOT] = (*tone.chroma_tone, tone.active)
             pixels[0, OUTPUT_MATRIX_ROW_SLOTS, :3] = output_matrix
+            # The alpha lane carries the high-precision neutral gain used by
+            # the green-anchored output evaluation.
+            neutral_gain = math.fsum(
+                math.fsum(float(value) for value in row) for row in output_matrix
+            ) / 3.
+            pixels[0, OUTPUT_MATRIX_ROW_SLOTS, 3] = neutral_gain
             color = prepared.color
             if not color.full_fields:
                 from .color_prepare import prepare_color
                 color = prepare_color(color.settings, prepared.tone, full_fields=True,
                                       previous=color)
             settings = color.settings
-            pixels[0, COLOR_FLAGS_SLOT] = (0., 0., color.adaptance_active, color.web_active)
+            pixels[0, COLOR_FLAGS_SLOT] = (prepared.identity_grade, prepared.space == 'ACEScg',
+                                           color.adaptance_active, color.web_active)
             pixels[0, WEB_FLAGS_SLOT] = tuple(
                 any(value != 0 for row in getattr(settings.web, name) for value in row)
                 for name in ('hue_degrees', 'log_chroma', 'log_scale')
             ) + (color.active,)
             pixels[0, COLOR_SCALARS_SLOT] = (0., settings.adaptance_half_saturation, color.high, 0.)
+            semantic_rows = color.adaptance_table.semantic_rows * color.adaptance_table.segments
+            semantic_pixels = color.adaptance_table.pixels[:semantic_rows]
             pixels[0, COLOR_BOUNDS_SLOT] = (
                 0.,
                 max(0., math.log(2.) * max(value for row in settings.web.log_chroma for value in row) - math.log(.9)),
                 max(0., math.log(2.) * max(value for row in settings.web.log_scale for value in row) - math.log(.9)),
-                float(abs(color.adaptance_table.pixels[..., :3]).max()),
+                float(abs(semantic_pixels[..., :3]).max(initial=0.)),
             )
             pixels[0, ADAPTANCE_BOUNDS_SLOT] = (
-                max(0., float(color.adaptance_table.pixels[..., :3].max())),
-                max(0., float(color.adaptance_table.pixels[..., 3].max())), 0., 0.,
+                max(0., float(semantic_pixels[..., :3].max(initial=0.))),
+                max(0., float(semantic_pixels[..., 3].max(initial=0.))), 0., 0.,
             )
             pixels[0, ADAPTANCE_ANCHORS_SLOT] = color.anchors
             pixels[0, ADAPTANCE_SUPPORT_SLOT] = tuple(
@@ -396,31 +410,19 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
         raise ValueError("Stage 2 parameters are not representable as float32") from error
     fields = {role: getattr(color, name).pixels for role, name in COLOR_ROLE_FIELDS.items()}
     if color.adaptance_table is not None:
-        from .adaptance_lookup import grid
         shape = PARAMETER_ROLE_SHAPES['adaptance']
-        adaptance = np.zeros(shape, dtype=np.float32)
-        adaptance[:fields['adaptance'].shape[0]] = fields['adaptance']
-        inverse = grid().ravel()
-        pixel_positions = np.arange((inverse.size+1)//2)
-        width = adaptance.shape[1]
-        inverse_texels = int(pixel_positions.size)
+        width = shape[1]
         semantic_rows = color.adaptance_table.semantic_rows * color.adaptance_table.segments
-        scale_start = semantic_rows * width
+        scale_start = semantic_rows
         if (color.adaptance_table.pixels.shape[1] != width
-                or inverse_texels > scale_start
-                or scale_start > adaptance.size // 4):
-            raise ValueError('Adaptance lookup ranges overlap their parameter rows')
-        segment = pixel_positions // width
-        column = pixel_positions % width
-        pixel_indices = np.arange(inverse.size)
-        adaptance[segment[pixel_indices//2], column[pixel_indices//2],
-                  2 + pixel_indices%2] = inverse
+                or scale_start + SCALE_INTEGRAL_LOOKUP_CELLS + 1 > shape[0]):
+            raise ValueError('Adaptance Scale lookup exceeds its parameter rows')
         scale_weights = scale_integral_lookup(color.anchors)
-        scale_values = scale_weights.reshape(-1, 4)
-        scale_end = scale_start + len(scale_values)
-        if scale_end > adaptance.size // 4:
-            raise ValueError('Stage 3 Scale lookup exceeds the unused Adaptance rows')
-        packed = adaptance.reshape(-1, 4)
-        packed[scale_start:scale_end] = scale_values
+        scale_end = scale_start + len(scale_weights)
+        if scale_weights.shape[1] > shape[1]:
+            raise ValueError('Stage 3 Scale lookup exceeds the Adaptance row width')
+        adaptance = np.zeros(shape, dtype=np.float32)
+        adaptance[:scale_start] = color.adaptance_table.pixels[:scale_start]
+        adaptance[scale_start:scale_end, :scale_weights.shape[1]] = scale_weights
         fields['adaptance'] = adaptance
     return PreparedParameters(pixels, fields=fields)

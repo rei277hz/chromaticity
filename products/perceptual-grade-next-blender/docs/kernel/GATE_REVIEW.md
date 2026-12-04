@@ -1,5 +1,10 @@
 # Grading-stage gates and end-to-end error
 
+The historical receipts below used a corrected-radius limit of `2e-5` and a
+reconstructed-containment allowance of `8e-6`. The current cube-boundary
+accuracy gate measures absolute error on the limiting native AP1 channel.
+See [Independent acceptance](BOUNDARY.md#independent-acceptance).
+
 ## Historical schema-6 contract and acceptance — 2026-11-17
 
 Next uses **field layout schema 6** and **parameter schema 4**. Adaptance has
@@ -193,7 +198,7 @@ the respective maxima are **0.0497332 / 0.0410127 / 0.0262500 / 0.0236280**.
 
 All current CPU baseline rows pass final RGB. Toe 768 introduces **four** failed rows at alternating Web extremes in Rec.2020 and ACEScg, both contexts. Boundary 257 × 161 introduces **two** failed rows at `adaptance_half_1.0` in ACEScg, both contexts. Boundary 129 × 81 introduces **six** failed rows: that case in both ACEScg and Rec.2020, plus `exposure_0_6` in ACEScg, both contexts. All candidate rows remain finite and pass containment/alpha checks, with exactly zero validity/saturation flag changes.
 
-The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Both reduced boundaries fail their required `2e-5` corrected-radius gate in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. These scalar values precede Color/view/PQ and are not HDR code errors.
+The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries failed the `2e-5` corrected-radius limit in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. Current boundary acceptance is described in [BOUNDARY.md](BOUNDARY.md#independent-acceptance). These scalar values precede Color/view/PQ and are not HDR code errors.
 
 The **0.05-code value is a diagnostic comparison in this study**. Tone, Web parameters and boundary retain their own scalar/local requirements. Existing Color, toe and Compact admission policies—including their explicitly frozen historical baselines—remain unchanged. This report promotes no candidate; runtime sizes stay fixed. Reduced Color-field scalar/local audits are not rerun by this HDR sweep, so absent scalar failures there do not certify scalar accuracy.
 
@@ -571,13 +576,14 @@ the native stage comparisons.
 | Sensitive field interpolation | Chroma coefficients and Web radial log coefficients: absolute error `≤ 3e-6`; positive Web toes: relative error `≤ 1e-6`, at the represented float32 coordinate. | Additional limits protect exponentiation and the quartic radial toe from amplifying interpolation error. These supplement, not replace, the conditioned field gate. |
 | Color substages | At identical float32 handoffs and frozen selectors, conditioned H, opponent and signed-energy errors each `≤ 1e-5`; significant energy-sign mismatches are disallowed. Returned Web scale has a relative `1e-5` limit. | Measures each substage independently so later stages cannot conceal a local discrepancy. |
 | H–K repair | Coordinate `max(abs(delta_q))/(1+max(abs(q_ref))) ≤ 1e-5`; carried energy `abs(delta_E)/(1+abs(E_ref)) ≤ 1e-5`. | Checks the raw repair before output projection. |
-| Boundary projection | Corrected radius `abs(delta_radius)/(1+radius_ref) ≤ 2e-5`, plus legal decoded native AP1 containment in `[0,1024]`. | Radius accuracy and containment are different properties; legal RGB alone does not prove the projected radius is accurate. |
+| Boundary projection | Historical corrected-radius metric `abs(delta_radius)/(1+radius_ref) ≤ 2e-5` (diagnostic today), plus legal decoded native AP1 containment in `[0,1024]`. Current accuracy acceptance is limiting-channel absolute AP1 error `≤1e-3`. | Radius accuracy and cube legality are separate properties. Exact native cube bounds remain a safety invariant. |
 | Complete guarded output | `max(abs(actual-reference)) / (1 + max(abs(reference))) ≤ 1e-4`; validity agrees, outputs are finite, invalid output is black, and alpha error is `≤ 2e-6`. Saturation cases remain included. | Measures the final product output across the retained end-to-end corpus. It cannot identify which intermediate stage caused an error. |
 | Raw Linear + Tone regression | Ordinary-response gate `≤ 1e-4` where reference response magnitudes are `≤ 300`; valid near-pole cases above 300 are separately reported, and invalidity must agree. | Preserves the isolated raw-stage contract without applying the full output guards. |
 
-The complete report also checks reconstructed AP1 containment with a normalized
-`8e-6` endpoint-rounding allowance. This is distinct from the isolated guard's
-exact native `[0,1024]` assertion. The scalar Tone reference test separates
+The historical complete report checked reconstructed AP1 containment with a
+normalized `8e-6` endpoint-rounding allowance; reconstructed containment is a
+diagnostic today. The isolated guard checked exact native `[0,1024]` containment.
+The scalar Tone reference test separates
 float64 function parity (`rtol=2e-9, atol=2e-10`) from the quantized total Tone
 stage's `1e-4` normalized limit and the table's stricter `1e-5` limit.
 
@@ -627,10 +633,10 @@ worst-case maxima as though they were one causal sample.
   summaries and do not identify a same-pixel, same-control propagation path.
   Their size difference alone cannot prove amplification, cancellation, or
   suppression by any particular later stage.
-- `BOUNDARY.md` documents a near-white GPU power-rounding defect caught by the
-  isolated boundary-radius gate even though the complete RGB gate passed. This
-  demonstrates that final RGB acceptance alone can miss an internal boundary
-  defect; it does not quantify the defect's induced RGB delta.
+- The historical boundary-radius gate caught a near-white GPU power-rounding
+  defect even though the complete RGB gate passed. This shows that final RGB
+  acceptance alone can miss an internal boundary defect; it does not quantify
+  the defect's induced RGB delta. Radius is diagnostic under current policy.
 - The field-bound analysis in `COLOR_TABLES.md` establishes that a large source
   chroma ratio suppresses Adaptance reach. This is a model sensitivity relation,
   not evidence that an observed numerical residual was suppressed in a paired

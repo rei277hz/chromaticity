@@ -163,18 +163,21 @@ class ColorTransportTests(unittest.TestCase):
         class LookupGraph(FloatGraph):
             def __init__(self, prepared):
                 super().__init__(prepared)
-                self.parameters = object()
+                self.parameters = self
                 self.adaptance_pixels = prepare_parameters(prepared).roles['adaptance']
 
-            def sample_field(self, table, coordinate, row, *, interpolation="Linear"):
-                if (table is self.prepared.color.adaptance_table
-                        and interpolation == "Closest"):
-                    columns = np.asarray(coordinate, dtype=np.int64)
-                    rows = np.asarray(row, dtype=np.int64)
-                    values = self.adaptance_pixels[rows, columns]
-                    return tuple(self.f(values[..., index]) for index in range(4))
-                return super().sample_field(table, coordinate, row,
-                                            interpolation=interpolation)
+            def sample_rect_field(self, role, x, y, first_row, cells):
+                pixels = self.adaptance_pixels
+                x0 = np.minimum(np.floor(x).astype(int), cells - 1)
+                y0 = np.minimum(np.floor(y).astype(int), cells - 1)
+                tx = self.f(x - x0)[..., None]
+                ty = self.f(y - y0)[..., None]
+                row = first_row + y0
+                left = pixels[row, x0, :3]
+                upper_left = pixels[row + 1, x0, :3]
+                lower = left + tx * (pixels[row, x0 + 1, :3] - left)
+                upper = upper_left + tx * (pixels[row + 1, x0 + 1, :3] - upper_left)
+                return self.split(lower + ty * (upper - lower))
 
         alternating = (-8., 8., -8., 8., -8., 8.)
         settings = (

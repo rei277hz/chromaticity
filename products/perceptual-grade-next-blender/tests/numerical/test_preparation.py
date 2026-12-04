@@ -262,7 +262,7 @@ class FixedRuntimePreparationTests(unittest.TestCase):
         from color_tools.kernel.layouts import FIELD_CELLS
         baseline = prepare(full_fields=True)
         self.assertIs(prepare_update(Settings(), baseline).color, baseline.color)
-        old_cells = {'adaptance_table': 16384, 'web_table': 32768, 'web_toe_table': 1280}
+        old_cells = {'adaptance_table': 65536, 'web_table': 32768, 'web_toe_table': 1280}
         for attribute, cells in old_cells.items():
             with self.subTest(attribute=attribute):
                 expected = getattr(baseline.color, attribute)
@@ -286,7 +286,7 @@ class FixedRuntimePreparationTests(unittest.TestCase):
     def test_same_size_prior_schema_fields_are_regenerated(self):
         from color_tools.kernel.layouts import LAYOUT_SCHEMA
         baseline = prepare(full_fields=True)
-        self.assertEqual(LAYOUT_SCHEMA, 14)
+        self.assertEqual(LAYOUT_SCHEMA, 20)
         for attribute in ('adaptance_table', 'web_table', 'web_toe_table'):
             with self.subTest(attribute=attribute):
                 expected = getattr(baseline.color, attribute)
@@ -321,7 +321,7 @@ class FixedRuntimePreparationTests(unittest.TestCase):
             np.testing.assert_array_equal(current.color.log_gains, 0.)
             self.assertFalse(hasattr(current.color, 'adaptance_interior_table'))
             self.assertEqual(len(current.color.tables), 3)
-            self.assertEqual(current.color.adaptance_table.cells, 65536)
+            self.assertEqual(current.color.adaptance_table.cells, 16384)
             self.assertEqual(current.color.adaptance_table.mapping, 'response_compact')
             self.assertIs(current.color.web_table, neutral.color.web_table)
             self.assertIs(current.color.web_toe_table, neutral.color.web_toe_table)

@@ -22,6 +22,7 @@ from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES, parameter_bank_images, prepare_parameters,
 )
 from color_tools.kernel.lut import basis, basis_pixels, stack_config_pixels
+from color_tools.template_build.graph import count_nodes
 
 from .template_support import SPACES, TREE_TYPES, complete_prepared, stack_prepared
 
@@ -144,6 +145,11 @@ class NodeTemplateTests(unittest.TestCase):
                     for tree_type in TREE_TYPES:
                         grade[tree_type] = node_templates.instantiate_grade(
                             complete_prepared(space), tree_type,
+                        )
+                        self.assertLess(
+                            count_nodes(grade[tree_type].tree).expanded_nodes,
+                            1000,
+                            (space, tree_type),
                         )
                         stack[tree_type] = node_templates.instantiate_stack(
                             stack_prepared(space, 33), tree_type,
@@ -545,7 +551,7 @@ class NodeTemplateTests(unittest.TestCase):
         finally:
             instance.dispose()
 
-    def test_grade_manifest_validation_rejects_changed_math_and_boundary_pixels(self):
+    def test_grade_manifest_validation_rejects_changed_math_and_static_image_pixels(self):
         for tree_type in TREE_TYPES:
             with self.subTest(tree_type=tree_type):
                 instance = node_templates.instantiate_grade(
@@ -567,35 +573,40 @@ class NodeTemplateTests(unittest.TestCase):
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    boundary = tree.nodes[record.slots[node_templates.SLOT_BOUNDARY][0]].image
-                    pixels = image_pixels(boundary)
-                    pixels[0, 0, 0] += np.float32(0.125)
-                    boundary.pixels.foreach_set(pixels.ravel())
-                    boundary.pack()
-                    self.assertFalse(node_templates.validate_grade_template(tree))
+                    for slot in (node_templates.SLOT_ADAPTANCE_INVERSE,
+                                 node_templates.SLOT_BOUNDARY):
+                        with self.subTest(slot=slot):
+                            images = {tree.nodes[name].image for name in record.slots[slot]}
+                            image, = images
+                            self.assertIn(image, instance.images)
+                            pixels = image_pixels(image)
+                            original = pixels[0, 0, 0]
+                            pixels[0, 0, 0] += np.float32(.125)
+                            image.pixels.foreach_set(pixels.ravel())
+                            image.pack()
+                            self.assertFalse(node_templates.validate_grade_template(tree))
+                            pixels[0, 0, 0] = original
+                            image.pixels.foreach_set(pixels.ravel())
+                            image.pack()
+                            self.assertTrue(node_templates.validate_grade_template(tree))
                 finally:
                     instance.dispose()
 
-    def test_grade_manifest_authenticates_private_appearance_slots(self):
+    def test_grade_template_omits_unused_scope_appearance_nodes(self):
         for tree_type in TREE_TYPES:
             with self.subTest(tree_type=tree_type):
                 instance = node_templates.instantiate_grade(complete_prepared(), tree_type)
                 try:
-                    tree = instance.tree
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    self.assertTrue(node_templates.validate_grade_template(tree))
-                    for slot in (node_templates.SLOT_SCOPE_APPEARANCE,
-                                 node_templates.SLOT_SCOPE_APPEARANCE_ALPHA):
-                        node_name, = record.slots[slot]
-                        node = tree.nodes[node_name]
-                        self.assertTrue(node.hide)
-                        self.assertFalse(any(link.to_node.bl_idname == "NodeGroupOutput"
-                                             for socket in node.outputs for link in socket.links))
-                        del node[node_templates.TEMPLATE_SLOT]
-                        self.assertFalse(node_templates.validate_grade_template(tree))
-                        node[node_templates.TEMPLATE_SLOT] = slot
+                    self.assertNotIn("scope_appearance", record.slots)
+                    self.assertNotIn("scope_appearance_alpha", record.slots)
+                    self.assertFalse(any(
+                        node.label == "Scope final appearance"
+                        for node in instance.tree.nodes
+                    ))
+                    self.assertTrue(node_templates.validate_grade_template(instance.tree))
                 finally:
                     instance.dispose()
 

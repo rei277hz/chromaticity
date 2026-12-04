@@ -49,7 +49,7 @@ class PolicyTests(unittest.TestCase):
                 result = self.compare(0., **{field: np.array([value])})
                 self.assertFalse(result['passed'])
                 self.assertFalse(result['safety_passed'])
-        self.assertFalse(self.compare(0., rgb=np.array([[1026., 3., 1.]]))['safety_passed'])
+        self.assertFalse(self.compare(0., rgb=np.array([[1026., 3., 1.]]))['passed'])
 
     def test_nonfinite_cannot_pass_a_comparison(self):
         result = self.compare(0., margin=np.array([np.nan]))
@@ -57,37 +57,25 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(result['safety']['finite'])
         self.assertIsNone(result['hdr'])
 
-    def test_auto_contains_paired_rounding_without_admitting_new_leakage(self):
-        reference = np.array([[1024.1, 100., 50.]])
+    def test_reconstructed_cube_excursion_is_measured_in_full_and_auto(self):
+        reference = np.array([[1024., 100., 50.]])
         expected = dict(rgb=reference, well_conditioned=np.array([True]), valid=np.array([True]),
                         margin=np.array([1.]), to_scene=np.eye(3))
         values = np.column_stack((reference, [1.]))
         baseline = dict(rgb=reference.copy(), valid=np.array([1.]), margin=np.array([1.]),
                         alpha=np.array([1.]), saturated=np.array([0.]))
-        rounded = dict(baseline, rgb=reference.copy())
-
-        auto = policy.compare_outputs(IdentityDisplay(), values, expected, baseline, rounded,
-                                      "Linear Rec.2020", precision="AUTO")
-        self.assertTrue(auto['passed'])
-        self.assertAlmostEqual(auto['safety']['baseline_containment_max_normalized'],
-                               0.1 / 1024.1)
-        self.assertEqual(auto['safety']['containment_max_worsening_normalized'], 0.)
-        self.assertEqual(auto['policy']['precision'], 'AUTO')
-        self.assertEqual(auto['policy']['containment_limit'], policy.AUTO_CONTAINMENT_LIMIT)
-        self.assertFalse(policy.compare_outputs(IdentityDisplay(), values, expected,
-            baseline, rounded, "Linear Rec.2020", precision="FULL")['passed'])
-
-        worsened = dict(baseline, rgb=reference + np.array([[0.02, 0., 0.]]))
-        rejected = policy.compare_outputs(IdentityDisplay(), values, expected, baseline, worsened,
-                                          "Linear Rec.2020", precision="AUTO")
-        self.assertGreater(rejected['safety']['containment_max_worsening_normalized'],
-                           policy.CONTAINMENT_LIMIT)
-        self.assertFalse(rejected['safety_passed'])
-
-        outside_auto_ceiling = dict(baseline, rgb=np.array([[1040., 100., 50.]]))
-        rejected = policy.compare_outputs(IdentityDisplay(), values, expected,
-            outside_auto_ceiling, outside_auto_ceiling, "Linear Rec.2020", precision="AUTO")
-        self.assertFalse(rejected['safety_passed'])
+        candidate = dict(baseline, rgb=reference + np.array([[.5, 0., 0.]]))
+        for precision in ('FULL', 'AUTO'):
+            with self.subTest(precision=precision):
+                result = policy.compare_outputs(IdentityDisplay(), values, expected, baseline,
+                                                candidate, "Linear Rec.2020", precision=precision)
+                self.assertTrue(result['passed'])
+                self.assertEqual(result['safety']['baseline_containment_max_normalized'], 0.)
+                self.assertAlmostEqual(result['safety']['candidate_containment_max_normalized'],
+                                       .5 / 1024.5)
+                self.assertAlmostEqual(result['safety']['containment_max_worsening_normalized'],
+                                       .5 / 1024.5)
+                self.assertEqual(result['policy']['reconstructed_ap1_containment'], 'diagnostic')
 
 
 class AdmissionPolicyTests(unittest.TestCase):

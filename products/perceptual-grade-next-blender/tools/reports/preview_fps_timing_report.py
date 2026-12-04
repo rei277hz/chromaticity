@@ -11,12 +11,19 @@ from .shader_display_timing_report import summary as timing_summary
 
 SIZES = ((1920, 1080), (3840, 2160))
 SMOKE_SIZE = (320, 180)
+FOCUSED_SIZE = (3840, 2160)
 MODES = ("material", "rendered", "cpu_full", "gpu_full", "gpu_half")
+FOCUSED_MODES = ("cpu_full", "gpu_full")
 DEMANDS = (30, 60)
+PROFILE_CASES = {
+    "full": (SIZES, MODES, DEMANDS),
+    "focused": ((FOCUSED_SIZE,), FOCUSED_MODES, DEMANDS),
+    "smoke": ((SMOKE_SIZE,), MODES, (30,)),
+}
 WORKLOADS = ("bypass", "grade")
 DISPLAY_SIZE = (1920, 1080)
 SPACE = "Linear Rec.2020"
-WINDOW_SECONDS = {"full": 30, "smoke": 4}
+WINDOW_SECONDS = {"full": 30, "focused": 30, "smoke": 4}
 WARMUP_SECONDS = 3
 CAPTURE_INTERVAL_MS = 4
 MODE_LABELS = {
@@ -28,6 +35,7 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
+REPORT_SCHEMA = 3
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
@@ -36,7 +44,17 @@ BANK_INCLUDED_COMPONENTS = (
     "grade_settings_snapshot", "numerical_preparation", "all_role_payloads",
     "helper_image_writes", "image_packing", "signatures", "verification",
 )
-BANK_EXCLUDED_COMPONENTS = ("scheduler", "kernel_rebuild", "selector_delivery")
+BANK_EXCLUDED_COMPONENTS = (
+    "scheduler", "kernel_rebuild", "selector_delivery", "candidate_restore",
+)
+LINEAR_SETTINGS_FIELDS = {"exposure", "source_xy", "balance", "spread", "heading", "matrix"}
+TONE_SETTINGS_FIELDS = {
+    "input_nits", "fit", "reference_nits", "peak_nits", "black_compression_nits",
+    "muted_gain", "vivid_gain", "saturation_crossover", "shadow_chroma",
+    "highlight_chroma", "tone_crossover",
+}
+COLOR_SETTINGS_FIELDS = {"adaptance", "adaptance_half_saturation", "web"}
+WEB_SETTINGS_FIELDS = {"log_chroma", "hue_degrees", "log_scale"}
 
 
 def _is_rgb(color):
@@ -218,14 +236,62 @@ def _case_metrics(case, duration):
     return _capture_metrics(case, duration)
 
 
+def _finite_number(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _finite_vector(value, length):
+    return (isinstance(value, (list, tuple)) and len(value) == length
+            and all(_finite_number(item) for item in value))
+
+
+def _finite_rows(value, rows, columns):
+    return (isinstance(value, (list, tuple)) and len(value) == rows
+            and all(_finite_vector(row, columns) for row in value))
+
+
+def _complete_grade_snapshot(settings):
+    if (not isinstance(settings, dict) or set(settings) != {"linear", "tone", "space", "color"}
+            or settings.get("space") != SPACE):
+        return False
+    linear, tone, color = settings["linear"], settings["tone"], settings["color"]
+    if (not isinstance(linear, dict) or set(linear) != LINEAR_SETTINGS_FIELDS
+            or not _finite_number(linear.get("exposure"))
+            or not _finite_vector(linear.get("source_xy"), 2)
+            or not all(_finite_vector(linear.get(field), 2)
+                       for field in ("balance", "spread", "heading"))
+            or (linear.get("matrix") is not None
+                and not _finite_rows(linear["matrix"], 3, 3))):
+        return False
+    if (not isinstance(tone, dict) or set(tone) != TONE_SETTINGS_FIELDS
+            or not _finite_vector(tone.get("input_nits"), 4)
+            or not all(_finite_number(tone.get(field)) for field in TONE_SETTINGS_FIELDS
+                       if field != "input_nits")):
+        return False
+    web = color.get("web") if isinstance(color, dict) else None
+    if (not isinstance(color, dict) or set(color) != COLOR_SETTINGS_FIELDS
+            or not _finite_rows(color.get("adaptance"), 4, 2)
+            or not _finite_number(color.get("adaptance_half_saturation"))
+            or not isinstance(web, dict) or set(web) != WEB_SETTINGS_FIELDS
+            or any(not _finite_rows(web.get(field), 4, 6) for field in WEB_SETTINGS_FIELDS)):
+        return False
+    return True
+
+
 def _bank_preparation_metrics(preparation, grade_settings, rows):
     samples = preparation.get("samples_seconds") if isinstance(preparation, dict) else None
+    sample_settings = preparation.get("sample_settings") if isinstance(preparation, dict) else None
+    sample_signatures = preparation.get("sample_signatures") if isinstance(preparation, dict) else None
     if (not isinstance(preparation, dict)
             or preparation.get("grade_settings") != grade_settings
             or type(preparation.get("sample_count")) is not int
             or preparation["sample_count"] != BANK_PREPARATION_SAMPLES
             or not isinstance(samples, (list, tuple))
             or preparation["sample_count"] != len(samples)
+            or not isinstance(sample_settings, (list, tuple))
+            or preparation["sample_count"] != len(sample_settings)
+            or not isinstance(sample_signatures, (list, tuple))
+            or preparation["sample_count"] != len(sample_signatures)
             or preparation.get("roles") != list(BANK_ROLES)
             or preparation.get("included_components") != list(BANK_INCLUDED_COMPONENTS)
             or preparation.get("excluded_components") != list(BANK_EXCLUDED_COMPONENTS)
@@ -235,6 +301,21 @@ def _bank_preparation_metrics(preparation, grade_settings, rows):
             or preparation.get("candidate_bank") not in (0, 1)
             or preparation["active_bank"] == preparation["candidate_bank"]):
         raise ValueError("Missing or invalid inactive candidate-bank preparation metadata")
+    if any(not _complete_grade_snapshot(settings) for settings in sample_settings):
+        raise ValueError("Candidate-bank samples must include complete Grade settings snapshots")
+    try:
+        settings_tokens = tuple(json.dumps(
+            settings, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ) for settings in sample_settings)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Candidate-bank settings snapshots must be finite JSON data") from error
+    if len(set(settings_tokens)) != BANK_PREPARATION_SAMPLES:
+        raise ValueError("Candidate-bank preparation must use distinct settings for every sample")
+    if (any(not isinstance(signature, str) or len(signature) != 64
+            or any(character not in "0123456789abcdef" for character in signature)
+            for signature in sample_signatures)
+            or len(set(sample_signatures)) != BANK_PREPARATION_SAMPLES):
+        raise ValueError("Candidate-bank preparation requires distinct complete signatures")
     if (not samples
             or any(type(value) not in (int, float) or not isfinite(value) or value <= 0.
                    for value in samples)):
@@ -261,6 +342,8 @@ def _bank_preparation_metrics(preparation, grade_settings, rows):
         row["bank_preparation_passed"] = passed
     return {
         "sample_count": len(samples),
+        "unique_settings": len(set(settings_tokens)),
+        "unique_signatures": len(set(sample_signatures)),
         "p95_seconds": p95,
         "derived_fps": derived_fps,
         "required_fps": max((item["minimum_bank_preparation_fps"] for item in comparisons),
@@ -272,7 +355,7 @@ def _bank_preparation_metrics(preparation, grade_settings, rows):
 
 def summarize_report(report):
     profile = report["profile"]
-    if report["schema"] != 2 or profile not in WINDOW_SECONDS:
+    if report["schema"] != REPORT_SCHEMA or profile not in WINDOW_SECONDS:
         raise ValueError("Unknown interactive preview benchmark schema or profile")
     if (not isinstance(report.get("run_id"), str) or not report["run_id"]
             or not isinstance(report.get("worker_image"), str) or not report["worker_image"]
@@ -281,10 +364,7 @@ def summarize_report(report):
             or any(value not in "0123456789abcdef" for value in report["extension_sha256"].lower())
             or type(report.get("threads_requested")) is not int or report["threads_requested"] < 1):
         raise ValueError("Missing run, worker, extension, or thread metadata")
-    if profile == "full":
-        sizes, modes, demands = SIZES, MODES, DEMANDS
-    else:
-        sizes, modes, demands = (SMOKE_SIZE,), MODES, (30,)
+    sizes, modes, demands = PROFILE_CASES[profile]
     keys = [(w, h, mode, fps) for w, h in sizes for mode in modes for fps in demands]
     required = {(*key, workload) for key in keys for workload in WORKLOADS}
     cases = {}
@@ -322,7 +402,15 @@ def summarize_report(report):
         if _rgb_distance(direct["palette"][4][0], graded["palette"][4][0]) <= 2 * RGB_TOLERANCE:
             raise ValueError(f"{key}: the fixed witness must distinguish connected from bypassed Grade")
         rows.append(row)
-    _bank_preparation_metrics(report.get("bank_preparation"), grade_settings, rows)
+    if report.get("bank_preparation") is None:
+        if profile != "focused":
+            raise ValueError("This preview profile requires inactive-bank preparation evidence")
+        for row in rows:
+            row["bank_preparation_fps"] = None
+            row["minimum_bank_preparation_fps"] = None
+            row["bank_preparation_passed"] = None
+    else:
+        _bank_preparation_metrics(report["bank_preparation"], grade_settings, rows)
     return rows
 
 
@@ -330,10 +418,12 @@ def write_report(output_dir, report):
     rows = summarize_report(report)
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    bank_summary = _bank_preparation_metrics(
-        report["bank_preparation"],
-        next(case["grade_settings"] for case in report["cases"]
-             if case["workload"] == "grade"), rows)
+    bank_summary = None
+    if report.get("bank_preparation") is not None:
+        bank_summary = _bank_preparation_metrics(
+            report["bank_preparation"],
+            next(case["grade_settings"] for case in report["cases"]
+                 if case["workload"] == "grade"), rows)
     (output / "report.json").write_text(
         json.dumps({**report, "summary": rows,
                     "bank_preparation_summary": bank_summary}, indent=2, allow_nan=False) + "\n",
@@ -352,11 +442,14 @@ def write_report(output_dir, report):
               "period. Frame gaps use capture completion times. The JSON report includes timeline "
               "skips, unobserved source frames, repeated captures, sampling gaps, and the delay "
               "from timeline frame evaluation to its first confirmed preview capture.",
-              f"Full inactive-bank preparation measured {bank_summary['sample_count']} samples. "
-              f"Its p95 is {bank_summary['p95_seconds'] * 1000:.1f} ms "
-              f"({bank_summary['derived_fps']:.2f} derived FPS), against a required "
-              f"{bank_summary['required_fps']:.2f} FPS for half of the fastest Grade preview row. "
-              f"Rate requirement: {'PASS' if bank_summary['passed'] else 'FAIL'}.", "",
+              (f"Full inactive-bank preparation measured {bank_summary['sample_count']} samples. "
+               f"It used {bank_summary['unique_settings']} distinct Grade settings snapshots. "
+               f"Its p95 is {bank_summary['p95_seconds'] * 1000:.1f} ms "
+               f"({bank_summary['derived_fps']:.2f} derived FPS), against a required "
+               f"{bank_summary['required_fps']:.2f} FPS for half of the fastest Grade preview row. "
+               f"Rate requirement: {'PASS' if bank_summary['passed'] else 'FAIL'}.")
+              if bank_summary is not None else
+              "Inactive-bank preparation was not measured in this focused playback profile.", "",
               "| Source | Preview | Region | Requested FPS | Bypassed FPS | Grade FPS | "
               "Bypassed p95 gap (ms) | Grade p95 gap (ms) | Bank prep FPS | "
               "Minimum bank prep FPS | Gate |",
@@ -372,8 +465,11 @@ def write_report(output_dir, report):
         for workload in WORKLOADS:
             intervals = row[workload]["visible_frame_intervals"]
             values.append(f"{intervals['p95_seconds'] * 1000:.1f}" if intervals else "-")
-        values.extend((f"{row['bank_preparation_fps']:.2f}",
-                       f"{row['minimum_bank_preparation_fps']:.2f}",
-                       "PASS" if row["bank_preparation_passed"] else "FAIL"))
+        if row["bank_preparation_fps"] is None:
+            values.extend(("n/a", "n/a", "n/a"))
+        else:
+            values.extend((f"{row['bank_preparation_fps']:.2f}",
+                           f"{row['minimum_bank_preparation_fps']:.2f}",
+                           "PASS" if row["bank_preparation_passed"] else "FAIL"))
         lines.append("| " + " | ".join(values) + " |")
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

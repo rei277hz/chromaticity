@@ -21,6 +21,9 @@ NODE_BUCKETS = (
     "group_endpoints_aux", "output_projection_guard_aux", "alpha_restore_aux",
     "scope_plot_support_aux",
 )
+COLOR_COMPONENT_BUCKETS = (
+    "web", "adaptance", "scale", "chart_state", "hk_repair", "remaining_color",
+)
 
 
 def _reference_values():
@@ -64,7 +67,7 @@ def _configure_grade(nodes, grade, values):
     return observed
 
 
-def _node_counts(kernel, attribution):
+def _node_counts(kernel, attribution, component_attribution=None):
     if set(attribution) - set(NODE_BUCKETS):
         raise ValueError("Template attribution contains unknown Grade node buckets")
     attribution = {bucket: tuple(attribution.get(bucket, ())) for bucket in NODE_BUCKETS}
@@ -72,7 +75,17 @@ def _node_counts(kernel, attribution):
     actual = {node.name for node in kernel.nodes}
     if len(assigned) != len(actual) or set(assigned) != actual:
         raise ValueError(f"{kernel.name}: template attribution differs from installed node names")
-    return {bucket: len(attribution[bucket]) for bucket in NODE_BUCKETS}
+    components = None
+    if component_attribution is not None:
+        if set(component_attribution) != set(COLOR_COMPONENT_BUCKETS):
+            raise ValueError("Template Stage 3 Color detail has unknown or missing components")
+        color_nodes = {name for names in component_attribution.values() for name in names}
+        if (sum(len(names) for names in component_attribution.values()) != len(color_nodes)
+                or color_nodes != set(attribution["stage_3_color"])):
+            raise ValueError("Template Stage 3 Color detail does not partition its aggregate")
+        components = {name: len(component_attribution[name]) for name in COLOR_COMPONENT_BUCKETS}
+    counts = {bucket: len(attribution[bucket]) for bucket in NODE_BUCKETS}
+    return counts, components
 
 
 def _images(nodes, templates, kernel):
@@ -94,15 +107,15 @@ def _images(nodes, templates, kernel):
             raise RuntimeError("Grade bank has invalid content receipts")
         for role, image in nodes.parameter_bank_images(primary).items():
             observe(bank, role, image, image[nodes.PARAMETER_CONTENT_SIGNATURE])
-    boundary_images = {
-        node.image.as_pointer(): node.image for node in kernel.nodes
-        if node.get(templates.TEMPLATE_SLOT) == templates.SLOT_BOUNDARY
-        and node.image is not None
-    }
-    if len(boundary_images) != 1:
-        raise RuntimeError("Expected one shared boundary seed in the live Grade kernel")
-    observe(None, "boundary_seed", next(iter(boundary_images.values())),
-            kernel[templates.GRADE_BOUNDARY_CONTENT])
+    for role, slot, receipt in (
+            ("boundary_seed", templates.SLOT_BOUNDARY, templates.GRADE_BOUNDARY_CONTENT),
+            ("adaptance_inverse", templates.SLOT_ADAPTANCE_INVERSE,
+             templates.GRADE_ADAPTANCE_INVERSE_CONTENT)):
+        readers = [node for node in kernel.nodes if node.get(templates.TEMPLATE_SLOT) == slot]
+        image = readers[0].image if readers else None
+        if image is None or any(node.image != image for node in readers):
+            raise RuntimeError(f"Expected one packed {role} image in the live Grade kernel")
+        observe(None, role, image, kernel[receipt])
     if len({item["pointer"] for item in slots.values()}) != len(slots):
         raise RuntimeError("Grade bank roles are unexpectedly aliased")
     return slots
@@ -145,9 +158,9 @@ def _host_graph(bpy, nodes, tree_type):
 def _trace_helpers(nodes, preparation, color, tone):
     """Time the generators and native writes the production preparation actually calls."""
     roles = {
-        role: {"preparation_seconds": None if role == "boundary_seed" else 0.,
+        role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}
-        for role in (*nodes.PARAMETER_ROLES, "boundary_seed")
+        for role in (*nodes.PARAMETER_ROLES, "boundary_seed", "adaptance_inverse")
     }
     components = {}
 
@@ -272,7 +285,7 @@ def _measure_edit(nodes, modules, runner, node, source, setting, target, referen
     }
 
 
-def _run_cases(config, report, bpy, nodes, modules, attribution):
+def _run_cases(config, report, bpy, nodes, modules, attribution, component_attribution=None):
     tree_type = config["tree_type"]
     _preparation, _color, _tone, templates, publication_type = modules
     tree, incoming, outgoing = _host_graph(bpy, nodes, tree_type)
@@ -313,13 +326,16 @@ def _run_cases(config, report, bpy, nodes, modules, attribution):
                 if not nodes._node_kernel_current(node):
                     raise RuntimeError(f"{setting}: reference kernel was not installed")
                 kernel = nodes._kernel_for_node(node)
-                counts = _node_counts(kernel, attribution)
+                counts, components = _node_counts(kernel, attribution, component_attribution)
                 slots = _images(nodes, templates, kernel)
                 inventory = [{key: value for key, value in item.items()
                               if key not in {"pointer", "signature"}} for item in slots.values()]
                 if "images" not in report:
                     report.update(images=inventory, node_counts=counts, node_total=len(kernel.nodes))
-                if (counts != report["node_counts"] or inventory != report["images"]
+                    if components is not None:
+                        report["node_components"] = components
+                if (counts != report["node_counts"] or components != report.get("node_components")
+                        or inventory != report["images"]
                         or any(slots[0, role]["signature"] != slots[1, role]["signature"]
                                for role in nodes.PARAMETER_ROLES)):
                     raise RuntimeError(f"{setting}: inconsistent reference node or helper inventory")
@@ -377,7 +393,9 @@ def run(config):
         modules = (module("features.grade.preparation"), module("kernel.color_prepare"), module("kernel.prepare"),
                    module("kernel.node_templates"), module("runtime.preparation").Publication)
         manifest = json.loads(Path(config["attribution"]).read_text(encoding="utf-8"))
-        _run_cases(config, report, bpy, nodes, modules, manifest["grade_node_attribution"][tree_type])
+        _run_cases(config, report, bpy, nodes, modules,
+                   manifest["grade_node_attribution"][tree_type],
+                   manifest.get("grade_node_color_attribution", {}).get(tree_type))
         report["completed"] = True
     except Exception:
         report["error"] = traceback.format_exc()
