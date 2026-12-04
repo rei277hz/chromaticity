@@ -28,14 +28,21 @@ def samples(size):
 
 def cases():
     result = {
-        "linear": dict(srcWhite=3, globalExposure=.2, ls=5., ba=7.),
-        "input": {},
+        "linear_new": dict(srcWhite=3, globalExposure=.2, ls=5., ba=7.),
+        "input_new": {},
+        "warp12": dict(hueOffset30=10, hueOffset330=-7, chromaGain60=1.3,
+                       chromaGain300=.75, scaleGain120=.82, scaleGain240=1.12),
+        "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
+        "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
+                           toneHAdaptanceA=-.75, adaptanceHalfSaturation=.33),
+        "appearance": dict(mutedGain=1.15, saturationContrast=1.4, saturationPivot=.4,
+                           shadowChroma=.3, highlightChroma=-.2),
+        "output_new": {},
         "tone_jc": dict(inputShadows=4., inputMidtones=43., remapFit=2,
                         cMutedGain=-.25, cVividGain=.5, cSaturationCrossover=.4,
                         shadowChroma=.3, highlightChroma=-.2),
         "warp": dict(toneMAdaptanceA=2., webhueRotation1=-6, webhueGap10=12,
                      webchroma14=.2, webscale25=-.15),
-        "output": {},
         "surface": dict(toneSJContrast=1.2, toneMJContrast=-.8, toneHCContrast=.12,
                         toneWCContrast=-.2, jSaturationCenter=.42, jSaturationWidth=.35,
                         cSaturationCenter=.65, cSaturationWidth=.75, globalChromaGain=.08),
@@ -65,14 +72,15 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
-    reversible = ("tone_jc", "warp")
-    for stage in (*STAGES, *PROTOTYPES, *SURFACE_PROTOTYPES):
-        inputs = wire if stage in (*reversible, "output") else pixels
-        space = CONE if stage in ("input", *reversible) else XYZ
+    reversible = ("warp12", "tone_stage", "adaptation", "appearance")
+    legacy = ("tone_jc", "warp")
+    for stage in (*STAGES, *legacy, *PROTOTYPES, *SURFACE_PROTOTYPES):
+        inputs = wire if stage in (*reversible, *legacy, "output_new") else pixels
+        space = CONE if stage in ("input_new", *reversible, *legacy) else XYZ
         result = oracle.run(stage, inputs, settings[stage])
         expected = reference.apply(stage, inputs, settings[stage])
         results[stage] = metrics(result, expected, inputs, comparison="Float64 reference", space=space)
-        if stage in reversible:
+        if stage in (*reversible, *legacy):
             inverse = dict(settings[stage], direction=1)
             restored = oracle.run(stage, result, inverse)
             results[stage + "_round_trip"] = metrics(restored, inputs, inputs,
@@ -80,27 +88,28 @@ def run(output, size):
             restored = oracle.run(stage, oracle.run(stage, inputs, inverse), settings[stage])
             results[stage + "_inverse_first"] = metrics(restored, inputs, inputs,
                                                         comparison="Inverse then forward", space=space)
-        if stage in STAGES and stage != "output":
+        if stage in STAGES and stage != "output_new":
             actual_chain = oracle.run(stage, actual_chain, settings[stage])
             expected_chain = reference.apply(stage, expected_chain, settings[stage])
             if stage not in reversible:
                 baseline_chain = reference.apply(stage, baseline_chain, settings[stage])
 
-    forward_output = oracle.run("output", actual_chain)
+    forward_output = oracle.run("output_new", actual_chain)
     results["chain"] = metrics(forward_output, cone.output(expected_chain), pixels,
                                comparison="Float64 forward chain", space=XYZ)
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
-                                                     comparison="Undo Warp and Tone J/C against float64 XYZ Input",
+                                                     comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
-    results["chain_export_after_undo"] = metrics(oracle.run("output", actual_chain), cone.output(baseline_chain),
-                                                pixels, comparison="Export after undoing Warp and Tone J/C", space=XYZ)
+    results["chain_export_after_undo"] = metrics(oracle.run("output_new", actual_chain), cone.output(baseline_chain),
+                                                pixels, comparison="Export after undoing all four grades", space=XYZ)
     report = dict(samples=len(pixels), controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     lines = ["# Float32 DCTL quality", "",
-             f"{len(pixels)} samples per test. The chain evaluates Linear, XYZ Input, Tone J/C, Warp and XYZ Output.",
+             f"{len(pixels)} samples per test. The chain evaluates Linear, XYZ Input, Warp, Tone, "
+             "Adaptation, Appearance and XYZ Output.",
              "The tolerance is 0.1% of the maximum expected channel magnitude in each pixel, with an absolute floor of 1e-7.",
              "", "| Stage | Comparison | Output space | Worst error / tolerance | Pixels outside tolerance |",
              "| --- | --- | --- | ---: | ---: |"]

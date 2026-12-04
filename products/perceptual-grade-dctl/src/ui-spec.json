@@ -178,7 +178,8 @@
   },
   {
     "stages": [
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage"
     ],
     "name": "blackCompression",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -193,7 +194,8 @@
   {
     "stages": [
       "tone",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage"
     ],
     "name": "inputShadows",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -208,7 +210,8 @@
   {
     "stages": [
       "tone",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage"
     ],
     "name": "inputMidtones",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -223,7 +226,8 @@
   {
     "stages": [
       "tone",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage"
     ],
     "name": "inputWhite",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -238,7 +242,8 @@
   {
     "stages": [
       "tone",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage"
     ],
     "name": "inputHighlights",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -266,7 +271,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneSAdaptanceA",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -280,7 +286,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneSAdaptanceB",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -294,7 +301,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneMAdaptanceA",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -308,7 +316,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneMAdaptanceB",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -322,7 +331,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneWAdaptanceA",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -336,7 +346,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneWAdaptanceB",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -350,7 +361,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneHAdaptanceA",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -364,7 +376,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "toneHAdaptanceB",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -381,7 +394,9 @@
       "tone",
       "jc",
       "warp",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage",
+      "adaptation"
     ],
     "name": "peakNits",
     "type": "DCTLUI_COMBO_BOX",
@@ -409,7 +424,8 @@
   {
     "stages": [
       "tone",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "tone_stage"
     ],
     "name": "remapFit",
     "type": "DCTLUI_SLIDER_INT",
@@ -469,7 +485,8 @@
   },
   {
     "stages": [
-      "warp"
+      "warp",
+      "adaptation"
     ],
     "name": "adaptanceHalfSaturation",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -485,7 +502,11 @@
     "stages": [
       "jc",
       "warp",
-      "jc_tone_fit"
+      "jc_tone_fit",
+      "warp12",
+      "tone_stage",
+      "adaptation",
+      "appearance"
     ],
     "name": "direction",
     "type": "DCTLUI_COMBO_BOX",

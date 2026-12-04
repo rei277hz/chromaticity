@@ -8,7 +8,7 @@ from tests.support import cone_color, cone_reference as cone, dctl_reference as 
 from tests.support import jc_global_shape, jc_prototype, jc_surface, oracle
 from tests.support.dctl import (
     ANCHOR_CENTER_PROTOTYPES, GAIN_PROTOTYPES, GLOBAL_SHAPE_PROTOTYPES, OVERLAP_PROTOTYPES,
-    PROTOTYPES, STAGES, STANDALONE_STAGES, SURFACE_PROTOTYPES, TONE_FIT_LINEAR_GAIN_PROTOTYPES,
+    PROTOTYPES, STANDALONE_STAGES, SURFACE_PROTOTYPES, TONE_FIT_LINEAR_GAIN_PROTOTYPES,
     TONE_FIT_PROTOTYPES, TONE_FIT_UNIFIED_CHROMA_PROTOTYPES, UNIFIED_CHROMA_STAGES,
     WARP_QUADRATIC_SCALE_PROTOTYPES,
 )
@@ -1212,7 +1212,8 @@ class NumericalTests(unittest.TestCase):
                     "warp": WARP_CONTROLS}
         edited = SAMPLES
         baseline = SAMPLES
-        for stage in STAGES:
+        legacy_stages = ("linear", "input", "tone_jc", "warp", "output")
+        for stage in legacy_stages:
             edited = oracle.run(stage, edited, settings.get(stage))
             if stage in ("linear", "input"):
                 baseline = reference.apply(stage, baseline, settings.get(stage, {}))

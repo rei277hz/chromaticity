@@ -1,13 +1,7 @@
 """Public DCTL files and section boundaries used by the host and tests."""
 from dctl_testing.parser import controls as parse_controls, section
+from tests.support.stages import DCTL_STAGES as STAGES, LEGACY_STAGES
 
-STAGES = {
-    "linear": "1-Linear",
-    "input": "1B-XYZ-Input",
-    "tone_jc": "2-3A-Cone-Tone-JC",
-    "warp": "3B-Cone-Warp",
-    "output": "4-XYZ-Output",
-}
 STANDALONE_STAGES = {
     "tone": "2-Cone-Tone",
     "jc": "3A-Cone-Color-JC",
@@ -41,7 +35,12 @@ UNIFIED_CHROMA_STAGES = ("tone_jc", *TONE_FIT_UNIFIED_CHROMA_PROTOTYPES)
 WARP_QUADRATIC_SCALE_PROTOTYPES = {
     "warp_quadratic_scale": "3B-Cone-Warp-Quadratic-Scale-Prototype",
 }
-ALL_STAGES = (STAGES | STANDALONE_STAGES | PROTOTYPES | SURFACE_PROTOTYPES | OVERLAP_PROTOTYPES
+LEGACY_ALIASES = {
+    "linear": "linear_legacy",
+    "input": "input_legacy",
+    "output": "output_legacy",
+}
+ALL_STAGES = (STAGES | LEGACY_STAGES | STANDALONE_STAGES | PROTOTYPES | SURFACE_PROTOTYPES | OVERLAP_PROTOTYPES
               | ANCHOR_CENTER_PROTOTYPES | GAIN_PROTOTYPES | GLOBAL_SHAPE_PROTOTYPES | TONE_FIT_PROTOTYPES
               | TONE_FIT_LINEAR_GAIN_PROTOTYPES | TONE_FIT_UNIFIED_CHROMA_PROTOTYPES
               | WARP_QUADRATIC_SCALE_PROTOTYPES)
@@ -51,6 +50,7 @@ END = "/* PG_NUMERICAL_END */"
 
 
 def filename(stage, locale="en"):
+    stage = LEGACY_ALIASES.get(stage, stage)
     suffix = "" if locale == "en" else "-" + locale.replace("_", "-")
     return f"Perceptual-Grade-{ALL_STAGES[stage]}{suffix}.dctl"
 

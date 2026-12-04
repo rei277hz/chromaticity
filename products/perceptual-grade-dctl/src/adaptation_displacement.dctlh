@@ -1,0 +1,60 @@
+__DEVICE__ float pg_adaptation_fourth(float value) {
+    float square = value * value;
+    return square * square;
+}
+
+__DEVICE__ float3 pg_adaptation_displace(float3 point, float3 target, float limit, int invert) {
+    float length = pg_hypot(target.x, target.y);
+    if (length == 0.0f) return point;
+    if (point.y == 0.0f && point.z == 0.0f) {
+        return make_float3(point.x, invert ? -target.x : target.x, invert ? -target.y : target.y);
+    }
+    if (point.y == (invert ? target.x : -target.x) && point.z == (invert ? target.y : -target.y)) {
+        return make_float3(point.x, 0.0f, 0.0f);
+    }
+    float directionA = target.x / length;
+    float directionB = target.y / length;
+
+    // Normalize before taking powers and compare integrated travel over the
+    // proposed displacement. The midpoint expansion stays positive if the
+    // displacement crosses zero.
+    float normalizer = _fmaxf(_fmaxf(_fabs(point.y), _fabs(point.z)), _fmaxf(length, limit));
+    float a = point.y / normalizer;
+    float b = point.z / normalizer;
+    float along = a * directionA + b * directionB;
+    float across = b * directionA - a * directionB;
+    float step = (invert ? -length : length) / normalizer;
+    float limitFourth = pg_adaptation_fourth(limit / normalizer);
+    float centerTravel = limitFourth + pg_adaptation_fourth(step) * 0.2f;
+    if (centerTravel == 0.0f) return point;
+    float acrossSquared = across * across;
+    float speedRadius = along * along + acrossSquared;
+    // The symmetric interval from -length to +length always exceeds the
+    // required travel. Offsetting that interval can only increase the integral.
+    float lower = 0.0f;
+    float upper = 2.0f;
+    if (_fabs(step) <= 0.25f * _sqrtf(speedRadius)) {
+        // The root is at most two steps away. In that interval C stays above
+        // half its initial value, so the integrand is at least 1/16 as large.
+        float localBound = (16.0f * centerTravel) / (limitFourth + speedRadius * speedRadius);
+        upper = _fminf(upper, localBound);
+    }
+    float multiplier = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        multiplier = lower + (upper - lower) * 0.5f;
+        float halfStep = 0.5f * step * multiplier;
+        float halfSquared = halfStep * halfStep;
+        float middle = along + halfStep;
+        float middleSquared = middle * middle;
+        float joint = middleSquared + acrossSquared;
+        float mean = limitFourth + joint * joint
+                     + 2.0f * halfSquared * (middleSquared + acrossSquared / 3.0f)
+                     + 0.2f * halfSquared * halfSquared;
+        float integral = multiplier * mean;
+        if (integral == centerTravel || multiplier == lower || multiplier == upper) break;
+        if (integral < centerTravel) lower = multiplier;
+        else upper = multiplier;
+    }
+    float shift = (invert ? -length : length) * multiplier;
+    return make_float3(point.x, point.y + shift * directionA, point.z + shift * directionB);
+}

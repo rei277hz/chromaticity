@@ -6,7 +6,7 @@ import subprocess
 import numpy as np
 
 from .dctl import (
-    ANCHOR_CENTER_PROTOTYPES, GAIN_PROTOTYPES, GLOBAL_SHAPE_PROTOTYPES,
+    ANCHOR_CENTER_PROTOTYPES, GAIN_PROTOTYPES, GLOBAL_SHAPE_PROTOTYPES, LEGACY_ALIASES, LEGACY_STAGES,
     OVERLAP_PROTOTYPES, PROTOTYPES, STAGES, STANDALONE_STAGES, SURFACE_PROTOTYPES,
     TONE_FIT_LINEAR_GAIN_PROTOTYPES, TONE_FIT_PROTOTYPES, TONE_FIT_UNIFIED_CHROMA_PROTOTYPES,
     WARP_QUADRATIC_SCALE_PROTOTYPES, controls, filename,
@@ -14,6 +14,7 @@ from .dctl import (
 
 RESOURCES = files("tests.support")
 STAGE_DIR = RESOURCES / "stages"
+LEGACY_DIR = RESOURCES / "legacy"
 STANDALONE_DIR = RESOURCES / "standalone_tone_jc"
 PROTOTYPE_DIR = RESOURCES / "prototypes"
 SURFACE_DIR = RESOURCES / "surfaces"
@@ -26,6 +27,7 @@ TONE_FIT_LINEAR_GAIN_DIR = RESOURCES / "tone_fit_linear_gain"
 TONE_FIT_UNIFIED_CHROMA_DIR = RESOURCES / "tone_fit_unified_chroma"
 WARP_QUADRATIC_SCALE_DIR = RESOURCES / "warp_quadratic_scale"
 SOURCE_DIRS = ({stage: STAGE_DIR for stage in STAGES}
+               | {stage: LEGACY_DIR for stage in LEGACY_STAGES}
                | {stage: STANDALONE_DIR for stage in STANDALONE_STAGES}
                | {stage: PROTOTYPE_DIR for stage in PROTOTYPES}
                | {stage: SURFACE_DIR for stage in SURFACE_PROTOTYPES}
@@ -41,6 +43,7 @@ SOURCE_DIRS = ({stage: STAGE_DIR for stage in STAGES}
 
 @cache
 def source(stage, locale="en"):
+    stage = LEGACY_ALIASES.get(stage, stage)
     return (SOURCE_DIRS[stage] / filename(stage, locale)).read_text(encoding="utf-8")
 
 
@@ -50,6 +53,7 @@ def ui(stage):
 
 
 def run(stage, values, settings=None, *, x=0, y=10, width=1920, height=1080):
+    stage = LEGACY_ALIASES.get(stage, stage)
     values = np.asarray(values, dtype=np.float32).reshape(-1, 3)
     settings = settings or {}
     declarations = ui(stage)

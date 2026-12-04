@@ -35,7 +35,7 @@ boundaries.
 | --- | --- | --- |
 | Analytic reference `Model` | Linear, appearance encoding, default Original Unified Chroma 2–3A, optional Stage 3B ChartWarp, and reference RGB boundary handling | Full RGB inverse searches and forward-validates candidates. 2–3A has a uniqueness proof; optional Stage 3B has component monotonicity results and bounded scalar inverse routines. |
 | Blender Grade Stack | Ordered Grade entries in fixed AP1-D65 coordinates, then one sampled Stack LUT and the scene boundary | The Stack inverse uses a bounded 12-iteration damped fit where needed. The LUT records approximation residuals for affected vertices. |
-| Resolve DCTL chain | Linear, XYZ Input, integrated Tone J/C, Warp, then XYZ Output with H--K repair and optional output effects | Tone J/C and Warp expose local Direction controls implemented with bounded numerical solves. |
+| Resolve DCTL chain | Linear, XYZ Input, Warp, Tone, Adaptation, Appearance, then XYZ Output with H--K repair and optional output effects | Warp, Tone, Adaptation, and Appearance expose local Direction controls. Apply inverses in reverse stage order. |
 
 ## Coordinates and carried state
 
@@ -301,11 +301,14 @@ lifecycle and user-visible approximation report.
 
 ### Resolve DCTL
 
-Resolve uses five serial DCTLs. Linear adjusts scene-linear XYZ D65. XYZ Input
-converts to signed cone responses. Cone Tone J/C applies Unified Chroma and
-the saturation-preserving Tone curve. Cone Warp applies hue/chroma, Adaptance,
-and Scale. XYZ Output performs H--K repair, applies Subtractive Density to
-achromatic lightness, optionally compresses saturation, and decodes to XYZ D65.
+Resolve uses seven serial DCTLs. Linear adjusts scene-linear XYZ D65. XYZ Input
+converts to signed cone responses. Cone Warp interpolates Hue Offset, Chroma
+Gain, and Scale Gain across twelve fixed modCAM16 opponent-plane hue anchors.
+Cone Tone applies the saturation-preserving tone curve. Cone Adaptation applies
+tonal a/b targets interpolated linearly in post-Tone absolute (J_A). Cone
+Appearance applies Saturation Contrast around a pivot, Muted Gain, and tonal
+chroma controls. XYZ Output performs H--K repair, applies Subtractive Density
+to achromatic lightness, optionally compresses saturation, and decodes to XYZ D65.
 Subtractive Density scales \(|J_A|\) by \(10^{-D s^2/(s^2+p^2)}\) for
 nonzero \(J_A\), where \(s=C/|J_A|\), \(D\) is Subtractive Density, and
 \(p\) is Density Pivot. The operation preserves the sign of \(J_A\), chroma,
@@ -357,12 +360,11 @@ complete forward paths; neither claims global uniqueness.
 
 ### Resolve DCTL Direction
 
-Tone J/C and Warp can be placed in inverse Direction. Their local inverse
-branches reverse their corresponding forward operations. Tone's softplus
-curve and Stage 3B Warp components use bounded numerical solves, including
-scalar bisections; these inverses are not closed-form analytic expressions.
-To undo the two appearance nodes, apply inverse Warp followed by inverse
-Tone J/C before XYZ Output. Final H--K repair, Subtractive Density, and
+Warp, Tone, Adaptation, and Appearance can each be placed in inverse Direction.
+Their local inverse branches reverse their corresponding forward operations.
+The Warp inverse finds the destination sector and recovers the linear source
+fraction. To undo the complete grade, apply inverse Appearance, Adaptation,
+Tone, then Warp before XYZ Output. Final H--K repair, Subtractive Density, and
 optional saturation compression occur after those inverses.
 
 The distinction is between a unique inverse for the integrated 2–3A map on

@@ -1,20 +1,22 @@
 # Perceptual Grade for DaVinci Resolve
 
-Five DCTLs grade scene-linear **XYZ D65**, with reference white at Y = 1
-(203 nits). XYZ Input converts to signed modCAM16 cone responses for integrated
-Tone and Color J/C and Warp. XYZ Output decodes the responses to linear XYZ D65.
+Seven DCTLs grade scene-linear **XYZ D65**, with reference white at Y = 1
+(203 nits). They convert to signed modCAM16 cone responses, apply Warp, Tone,
+Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 
 | DCTL | Adjustments |
 | --- | --- |
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
-| `Perceptual-Grade-2-3A-Cone-Tone-JC.dctl` | Tone curve, unified C Muted and C Vivid gains, shadow and highlight chroma shaping, direction |
-| `Perceptual-Grade-3B-Cone-Warp.dctl` | Chroma slope, hue rotation and gap ratios, Scale on six Rec.709 handles across four tonal rows, four Adaptance centers, half saturation, direction |
-| `Perceptual-Grade-4-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression, and decode to linear XYZ D65 |
+| `Perceptual-Grade-2-Cone-Warp.dctl` | Twelve hue anchors with linearly interpolated Hue Offset, Chroma Gain, and Scale Gain; direction |
+| `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, black compression, Peak Nits, direction, and optional curve overlay |
+| `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half Saturation, Peak Nits, and direction |
+| `Perceptual-Grade-5-Cone-Appearance.dctl` | Muted Gain, Saturation Contrast and Pivot, Shadow/Highlight Chroma, C Tone Crossover, and direction |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression, and decode to linear XYZ D65 |
 
 ## Install and use
 
-1. Build both locales. Buck prints the directory containing all 10 standard
+1. Build both locales. Buck prints the directory containing all 14 standard
    files.
 
    ```sh
@@ -22,33 +24,37 @@ Tone and Color J/C and Warp. XYZ Output decodes the responses to linear XYZ D65.
    ```
 
 2. In Resolve's **Project Settings → Color Management → Lookup Tables**, open
-   the LUT folder and install the five English files or the five Simplified
+   the LUT folder and install the seven English files or the seven Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
-   Standalone Tone and Color J/C nodes are available only through the opt-in
-   `:standalone_tone_jc` target. Other variants also have explicit opt-in
-   targets and are excluded from the standard `:dctl` bundle.
+   The original five-file chain remains available through `:dctl_legacy`.
+   Prototype targets remain opt-in and are excluded from the standard `:dctl`
+   bundle.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
    the working gamut and gamma. Set tone mapping and gamut mapping to **None**
    on both transforms. Keep display rendering and RGB operations outside the
    cone-response nodes.
-4. Match **Peak Nits** across Tone J/C and Warp. The default is 1000 nits.
-   Linear, Tone J/C, and Warp pass valid input through exactly at their
-   default settings. The XYZ Input and Output pair applies a float32 round trip
-   with export repair where the final appearance requires it.
+4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
+   Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
+   The XYZ Input and Output pair applies a float32 round trip with export
+   repair where the final appearance requires it.
 
 ## Color and export
 
-Use the **Direction** menu on Tone J/C and Warp to audition their inverses.
-To undo both within the same cone chain, place their copies between Forward
-Warp and XYZ Output, in the order Warp **Inverse** → Tone J/C **Inverse**, with
-matching settings and Peak Nits.
+Use the **Direction** menu on Warp, Tone, Adaptation, and Appearance to audition
+their inverses. To undo the complete grade before XYZ Output, place inverse
+copies in reverse order: Appearance, Adaptation, Tone, then Warp. Use matching
+settings and Peak Nits.
 
-Warp uses 57 floating-point sliders and 24 integer controls for hue rotation and
-gap ratios. That keeps the floating-point sliders within Resolve's limit of 64
-per DCTL.
+Warp uses twelve fixed input hues at 30° intervals in the modCAM16 opponent
+plane. Destination hue, Chroma Gain, and Scale Gain interpolate linearly by
+incoming hue, including between 330° and 0°. Every destination sector must
+remain ordered. Chroma Gain changes the opponent radius. Scale Gain multiplies
+signed lightness and both opponent coordinates together, preserving saturation.
+Exact gray passes through. The new Warp stage has 24 float sliders and 12
+integer sliders, within Resolve's per-DCTL limits.
 
 XYZ Output preserves signed and HDR values, including values above 1024. The
 Resolve chain omits the input RGB repair and AP1-D65 boundary mapping used
@@ -92,7 +98,7 @@ Legacy variants use `s = C / (C + (35/75) * abs(J_A))` for their pivots.
 
 | Variant and Buck target | Tone Fit and H–K Influence | Global chroma controls | Saturation pivot or crossover | Global gain near gray | Shadow and Highlight Chroma fade | Inverse |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Unified Chroma baseline](#unified-chroma-baseline) (`:dctl`) | Fit `-2` to `+2`, H–K Influence fixed at `1.0` | C Muted Gain and C Vivid Gain shape one curve after Tone | HDR-picker-compressed `C / abs(J_A)`, default `0.5`, range `0–0.99` | Approaches `2^(C Muted Gain)` at a positive crossover. Zero crossover gives Vivid Gain. | Interpolates the gain multiplier and approaches unity near gray | Chroma closed form. Tone uses a scalar solve. |
+| [Unified Chroma baseline](#unified-chroma-baseline) (`:dctl_legacy`) | Fit `-2` to `+2`, H–K Influence fixed at `1.0` | C Muted Gain and C Vivid Gain shape one curve after Tone | HDR-picker-compressed `C / abs(J_A)`, default `0.5`, range `0–0.99` | Approaches `2^(C Muted Gain)` at a positive crossover. Zero crossover gives Vivid Gain. | Interpolates the gain multiplier and approaches unity near gray | Chroma closed form. Tone uses a scalar solve. |
 | [Legacy Log Gain](#integrated-tone-and-color-jc-prototype) (`:jc_tone_fit_prototype`) | Fit `-2` to `+6`, H–K Influence `0` to `1` | C Contrast followed by C Muted and C Vivid | Adjustable C Pivot for contrast. Muted and Vivid meet at `s = 0.50` after contrast. | Approaches `2^(-C Contrast)` as Muted and Vivid fade | Interpolates in stops and approaches unity near gray | Global curve closed form. Tonal gain and Tone use scalar solves. |
 | [Linear Gain](#linear-gain-audition) (`:jc_tone_fit_linear_gain_prototype`) | Fit `-2` to `+6`, H–K Influence `0` to `1` | C Contrast followed by C Muted and C Vivid | Adjustable C Pivot for contrast. Muted and Vivid meet at `s = 0.50` after contrast. | Approaches `2^(-C Contrast)` as Muted and Vivid fade | Interpolates the gain multiplier and approaches unity near gray | Chroma closed form. Tone uses a scalar solve. |
 
@@ -185,8 +191,9 @@ Tone's inverse still uses a scalar solve. [Linear Gain behavior and Resolve audi
 
 ### Unified Chroma baseline
 
-This is the standard Tone J/C node in the five-stage chain. Its opt-in
-prototype build remains available for comparison with other designs.
+This is the Tone J/C node in the legacy five-stage chain. The default seven
+stage chain exposes Tone and Appearance separately. Its opt-in prototype
+build remains available for comparison with other designs.
 C Muted Gain and C Vivid Gain shape saturation after Tone. C Saturation
 Crossover uses the HDR Color Picker's compressed saturation coordinate,
 `u = s / sqrt(k^2 + s^2)`, where `s = C / abs(J_A)` and

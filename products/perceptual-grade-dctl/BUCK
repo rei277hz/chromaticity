@@ -1,4 +1,5 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
+load(":stages.bzl", "DCTL_STAGES", "LEGACY_STAGES")
 
 source_tree(
     name = "sources",
@@ -18,12 +19,18 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
+export_file(
+    name = "stage_manifest",
+    src = "stages.bzl",
+    visibility = ["PUBLIC"],
+)
+
 python_tool(
     name = "generator",
     srcs = {"pg_dctl_tools/" + name: "tools/" + name for name in [
         "generate_dctl.py",
         "warp_geometry.py",
-    ]},
+    ]} | {"pg_dctl_tools/stages.py": ":stage_manifest"},
     main_module = "pg_dctl_tools.generate_dctl",
     deps = ["//libraries/perceptual-grade-reference:model_code"],
 )
@@ -39,18 +46,18 @@ GENERATOR_ARGS = [
     "$(location //libraries/perceptual-grade-core:catalog_sources)",
 ]
 
-DCTL_STAGES = [
-    ("linear", "1-Linear"),
-    ("input", "1B-XYZ-Input"),
-    ("tone_jc", "2-3A-Cone-Tone-JC"),
-    ("warp", "3B-Cone-Warp"),
-    ("output", "4-XYZ-Output"),
-]
-
 DCTL_FILES = {
     locale: {
         stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
-        for stage, slug in DCTL_STAGES
+        for stage, slug in DCTL_STAGES.items()
+    }
+    for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
+}
+
+LEGACY_DCTL_FILES = {
+    locale: {
+        stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
+        for stage, slug in LEGACY_STAGES.items()
     }
     for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
 }
@@ -59,6 +66,14 @@ generate(
     name = "dctl",
     args = GENERATOR_ARGS,
     outputs = DCTL_FILES["en"] | DCTL_FILES["zh_HANS"],
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+generate(
+    name = "dctl_legacy",
+    args = GENERATOR_ARGS + ["--legacy"],
+    outputs = LEGACY_DCTL_FILES["en"] | LEGACY_DCTL_FILES["zh_HANS"],
     tool = ":generator",
     visibility = ["PUBLIC"],
 )

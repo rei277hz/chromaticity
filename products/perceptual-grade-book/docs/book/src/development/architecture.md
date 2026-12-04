@@ -83,16 +83,18 @@ individual lifecycle contracts.
 ## Resolve DCTL product
 
 The DCTL build assembles shared `.dctlh` fragments with localized control
-declarations. Its product target emits five English DCTL files and five
-Simplified Chinese DCTL files.
+declarations. Its default product target emits seven English DCTL files and
+seven Simplified Chinese DCTL files.
 
 | Position | DCTL | Boundary |
 |---|---|---|
 | 1 | Linear | Scene-linear XYZ D65 adjustments |
 | 1B | XYZ Input | XYZ D65 to signed cone responses |
-| 2-3A | Cone Tone J/C | Integrated Tone and Unified Chroma controls |
-| 3B | Cone Warp | Hue, chroma, Scale, and Adaptance controls |
-| 4 | XYZ Output | H–K repair, Subtractive Density, optional saturation compression, and decode to scene-linear XYZ D65 |
+| 2 | Cone Warp | Twelve fixed hue anchors with linearly interpolated Hue Offset, Chroma Gain, and Scale Gain |
+| 3 | Cone Tone | H–K-aware tone curve and black compression |
+| 4 | Cone Adaptation | Four tonal a/b targets, interpolated in post-Tone absolute (J_A) |
+| 5 | Cone Appearance | Muted Gain, saturation contrast and pivot, shadow/highlight chroma |
+| 6 | XYZ Output | H–K repair, Subtractive Density, optional saturation compression, and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL
@@ -101,12 +103,13 @@ entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
-Resolve users place the five DCTL files on serial nodes in the listed order. Its
-input and output boundaries accept scene-linear XYZ D65. The chain does not
-apply Blender's RGB repair or AP1-D65 boundary mapping. After Warp, XYZ Output
-performs H–K repair, applies Subtractive Density to achromatic lightness, then
-optionally compresses saturation before decoding. Standalone Tone and Color
-J/C and prototype variants have explicit opt-in build targets.
+Resolve users place the seven DCTL files on serial nodes in the listed order.
+Its input and output boundaries accept scene-linear XYZ D65. The chain does not
+apply Blender's RGB repair or AP1-D65 boundary mapping. XYZ Output performs
+H–K repair, applies Subtractive Density to achromatic lightness, then optionally
+compresses saturation before decoding. Standalone Tone and Color J/C and
+prototype variants have explicit opt-in build targets. The original five-file
+workflow is available from `:dctl_legacy`.
 
 ## Change ownership
 

@@ -1,0 +1,51 @@
+typedef struct {
+    float3 adaptanceTargets[4];
+    float halfSaturation;
+} PGAdaptationSettings;
+
+__DEVICE__ float3 pg_adaptation_target(float height, int peakIndex, PGAdaptationSettings settings) {
+    PGFour normalizedAnchors = pg_tone_anchors(peakIndex);
+    float anchors[4] = {100.0f * normalizedAnchors.s, 100.0f * normalizedAnchors.m,
+                        100.0f * normalizedAnchors.w, 100.0f * normalizedAnchors.h};
+    float shadow = anchors[0];
+    if (height < shadow) {
+        float amount = height / shadow;
+        return settings.adaptanceTargets[0] * amount;
+    }
+
+    for (int row = 0; row < 3; ++row) {
+        float left = anchors[row];
+        float right = anchors[row + 1];
+        if (height < right) {
+            float amount = (height - left) / (right - left);
+            return settings.adaptanceTargets[row]
+                 + (settings.adaptanceTargets[row + 1] - settings.adaptanceTargets[row]) * amount;
+        }
+    }
+    return settings.adaptanceTargets[3];
+}
+
+__DEVICE__ PGValue pg_cone_adaptation(float3 wire, PGAdaptationSettings settings, int peakIndex, int invert) {
+    if (!pg_cone_valid(wire) || peakIndex < 0 || peakIndex >= 4 || (invert != 0 && invert != 1) ||
+        !(settings.halfSaturation >= 0.05f && settings.halfSaturation <= 1.0f)) {
+        return pg_value(color_zero3(), 0);
+    }
+
+    int active = 0;
+    for (int row = 0; row < 4; ++row) {
+        float3 target = settings.adaptanceTargets[row];
+        if (!(_fabs(target.x) <= 100.0f && _fabs(target.y) <= 100.0f)) {
+            return pg_value(color_zero3(), 0);
+        }
+        active = active || target.x != 0.0f || target.y != 0.0f;
+    }
+    if (!active) return pg_value(wire, 1);
+
+    float3 point = pg_cone_chart(wire);
+    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+    float height = _fabs(point.x);
+    float3 target = pg_adaptation_target(height, peakIndex, settings);
+    float3 result = pg_adaptation_displace(point, target, settings.halfSaturation * height, invert);
+    if (result.y == point.y && result.z == point.z) return pg_value(wire, 1);
+    return pg_cone_wire(result);
+}

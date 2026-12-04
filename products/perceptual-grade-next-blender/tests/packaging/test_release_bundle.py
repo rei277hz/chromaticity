@@ -16,9 +16,11 @@ MEMBER_DATE = time.gmtime(SOURCE_EPOCH - SOURCE_EPOCH % 2)[:6]
 DCTL_STAGES = (
     "1-Linear",
     "1B-XYZ-Input",
-    "2-3A-Cone-Tone-JC",
-    "3B-Cone-Warp",
-    "4-XYZ-Output",
+    "2-Cone-Warp",
+    "3-Cone-Tone",
+    "4-Cone-Adaptation",
+    "5-Cone-Appearance",
+    "6-XYZ-Output",
 )
 LICENSES = ("LICENSE-MIT", "LICENSE-APACHE")
 
