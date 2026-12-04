@@ -6,6 +6,7 @@ signed energy and both export guards remain native arithmetic.
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
+from time import perf_counter_ns
 from types import MappingProxyType
 import numpy as np
 
@@ -634,7 +635,7 @@ def _runtime_layout_matches(table):
             and table.pixels.shape == packed_shape(table.name, table.semantic_rows))
 
 
-def _prepare_tables(prepared, *, builder=_generate_field, previous=None):
+def _prepare_tables(prepared, *, builder=_generate_field, previous=None, observe_web_chart=None):
     web, web_toe, adaptance = None, None, None
     if (previous is not None and builder is _generate_field
             and getattr(previous, 'layout_schema', None) == LAYOUT_SCHEMA
@@ -725,7 +726,14 @@ def _prepare_tables(prepared, *, builder=_generate_field, previous=None):
         scale_lookup = np.zeros((2, len(hue), 4), dtype=np.float32)
         scale_lookup[0, :, :len(prepared.anchors)] = scale_values
         scale_lookup[1, :, :len(prepared.anchors)] = scale_tangents
-        chart_lookup = _web_chart_lookup(prepared)
+        if observe_web_chart is None:
+            chart_lookup = _web_chart_lookup(prepared)
+        else:
+            started = perf_counter_ns()
+            try:
+                chart_lookup = _web_chart_lookup(prepared)
+            finally:
+                observe_web_chart(started, perf_counter_ns())
         fixed_texels = np.zeros((3 + len(chart_lookup), len(hue), 4), dtype=np.float32)
         fixed_texels[:2] = scale_lookup
         fixed_texels[3:, :chart_lookup.shape[1]] = chart_lookup
@@ -790,12 +798,14 @@ def _prepare_color_parameters(settings, tone, *, full_fields=False, previous=Non
     return prepared
 
 
-def prepare_color(settings, tone, *, full_fields=False, previous=None):
+def prepare_color(settings, tone, *, full_fields=False, previous=None, observe_web_chart=None):
     """Generate fixed parameter fields without any dense accuracy audit."""
     prepared = _prepare_color_parameters(settings, tone, full_fields=full_fields, previous=previous)
     if prepared is previous:
         return prepared
-    return _prepare_tables(prepared, previous=previous)
+    if observe_web_chart is None:
+        return _prepare_tables(prepared, previous=previous)
+    return _prepare_tables(prepared, previous=previous, observe_web_chart=observe_web_chart)
 
 
 def audit_color(prepared, *, select=False):

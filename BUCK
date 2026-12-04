@@ -31,6 +31,16 @@ alias(
     visibility = ["PUBLIC"],
 )
 
+[
+    export_file(
+        name = "perceptual_grade_next_v56_benchmark_archive",
+        src = archive,
+        visibility = ["//products/perceptual-grade-next-blender/tools/reports:white_drag_timing"],
+    )
+    for archive in glob(["perceptual_grade_next-v56.zip"])
+    if read_root_config("white_drag_timing", "run_id", "")
+]
+
 python_library(
     name = "perceptual_grade_release_archiver_lib",
     srcs = {"perceptual_grade_release.py": "build_defs/perceptual_grade_release.py"},

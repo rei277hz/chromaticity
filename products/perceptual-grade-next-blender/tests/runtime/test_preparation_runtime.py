@@ -39,6 +39,7 @@ class PreparationRuntimeTests(unittest.TestCase):
         sys.path.insert(0, str(root))
         cls.runtime_module = importlib.import_module("grade_runtime_test.runtime.preparation")
         cls.scheduler_module = importlib.import_module("grade_runtime_test.runtime.scheduler")
+        cls.timing_module = importlib.import_module("grade_runtime_test.runtime.timing_recording")
         cls.polling_module = importlib.import_module(
             "grade_runtime_test.features.grade.preparation_polling"
         )
@@ -60,6 +61,38 @@ class PreparationRuntimeTests(unittest.TestCase):
 
             runtime.register_async_lane(runtime.default_lane, prepare_async)
         return runtime
+
+    def test_timing_recording_correlates_repeated_edits_and_only_draws_latest_publication(self):
+        source = object()
+        recording = self.timing_module.Recording(1, source, (2, 3), {})
+        white = (.31, .32)
+        for signature, coordinates in (("a", white), ("b", (.33, .34)), ("a", white)):
+            recording.accept_white(1, coordinates)
+            recording.track_request(1, source, signature, signature, coordinates)
+
+        recording.publication("b", 1, desired_signature="a", preparation_signature="b")
+        recording.publication("a", 2, desired_signature="a", preparation_signature="a")
+        for _ in range(2):
+            recording.viewport_draw(width=800, height=600, shading="MATERIAL")
+        report = recording.stop("user")
+
+        self.assertEqual([item["acceptance_sequence"] for item in report["events"]
+                          if item["stage"] == "grade_request"], [1, 3, 5])
+        earlier, later, draw = report["events"][-3:]
+        self.assertFalse(earlier["current"])
+        self.assertTrue(later["current"])
+        self.assertEqual(later["superseded_before_draw"], earlier["sequence"])
+        self.assertEqual(draw["publication_sequence"], later["sequence"])
+        self.assertEqual(draw["signature"], "a")
+
+    def test_stopped_timing_recording_is_bounded_and_discards_late_worker_events(self):
+        recording = self.timing_module.Recording(1, object(), (2, 3), {}, max_events=1)
+        recording.emit("recorded")
+        recording.emit("over_capacity")
+        report = recording.stop("user")
+        recording.emit("late_worker_completion")
+        self.assertEqual(report["dropped_events"], 1)
+        self.assertEqual([event["stage"] for event in report["events"]], ["recorded"])
 
     def register_lut_lane(self, runtime, create_job):
         owner = SimpleNamespace(create_job=create_job, close=lambda: None)

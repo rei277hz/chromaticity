@@ -44,6 +44,7 @@ EVALUATION_SOURCES = {
             TOOL_PREFIX + "preview_fps_*.py",
             TOOL_PREFIX + "vectorscope_latency.py",
             TOOL_PREFIX + "vectorscope_latency_runner.py",
+            TOOL_PREFIX + "white_drag_*.py",
         ],
     )
 }
@@ -387,6 +388,12 @@ python_library(
     deps = ["//third_party:numpy"],
 )
 
+export_file(
+    name = "white_drag_fixture_runner",
+    src = "white_drag_timing_runner.py",
+    visibility = ["//products/perceptual-grade-next-blender/tests:timing_recording_gui"],
+)
+
 python_library(
     name = "preview_fps_timing_report_sources",
     srcs = ["preview_fps_timing_report.py"],
@@ -439,6 +446,55 @@ generate(
     tool = ":preview_fps_timing_tool",
     visibility = ["PUBLIC"],
 )
+
+python_library(
+    name = "white_drag_timing_report_sources",
+    srcs = ["white_drag_timing_report.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["//products/perceptual-grade-next-blender/tests:white_drag_timing_report"],
+)
+
+python_library(
+    name = "white_drag_timing_sources",
+    srcs = ["white_drag_timing.py", "white_drag_timing_probes.py"],
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "white_drag_timing_runner.py": "white_drag_timing_runner.py",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [
+        ":preview_fps_source_sources",
+        ":shader_display_timing_sources",
+        ":white_drag_timing_report_sources",
+    ],
+)
+
+python_binary(
+    name = "white_drag_timing_tool",
+    main_module = "tools.perceptual_grade.reports.white_drag_timing",
+    deps = [":white_drag_timing_sources"],
+)
+
+[
+    generate(
+        name = "white_drag_timing",
+        args = [
+            "--v56", "$(location //:perceptual_grade_next_v56_benchmark_archive)",
+            "--profile", read_root_config("white_drag_timing", "profile", "full"),
+            "--run-id", run_id,
+            "--revision", read_root_config("white_drag_timing", "revision", "unknown"),
+            "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+        ],
+        outputs = {"json": "report.json", "markdown": "report.md", "sessions": "sessions"},
+        tool = ":white_drag_timing_tool",
+        visibility = ["PUBLIC"],
+    )
+    for run_id in [read_root_config("white_drag_timing", "run_id", "")]
+    if run_id
+]
 
 python_library(
     name = "appearance_distribution_timing_sources",

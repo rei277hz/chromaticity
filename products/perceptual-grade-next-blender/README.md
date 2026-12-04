@@ -407,6 +407,30 @@ Set `preview_fps_timing.profile=focused` to measure only 4K CPU Full and GPU
 Full Compositor Viewer playback at 30 and 60 FPS. It retains the 30-second
 windows, paired bypassed and Grade-connected cases, and full-bank timing.
 
+Compare visible white-point drag updates in Shading Material Preview with the
+archived `perceptual_grade_next-v56.zip` at the repository root.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-next-blender/tools/reports:white_drag_timing \
+  -c "white_drag_timing.run_id=$(date -u +%s%N)" \
+  -c "white_drag_timing.revision=$(sl log -r . -T '{node}')" --out /tmp/pg-white-drag
+```
+
+`report.md` and `report.json` include preview FPS from matching X11 pixels,
+timings for Grade preparation and texture publication, and matched white-point
+replays with and without the Gizmo. Both ZIPs use the same static 4K Linear
+Rec.2020 EXR and software-rendered viewport. Set `white_drag_timing.profile=smoke`
+for shorter runs of the same cases.
+
+To record a white-point drag in your project, select the live Grade in the
+Shading workspace and open the Shader Editor sidebar with **N**. In
+**Perceptual Grade → Timing Recording**, click **Start Recording**, drag the
+white point in the Linear Gizmo, then click **Stop & Save Recording**. Send the
+exported JSON for analysis. The recording includes Grade and Gizmo timings and
+the first Blender viewport draw after publication. It does not contain project
+paths, names, or pixels. If you cancel the save dialog, use **Save Recording**
+to export the same capture later.
+
 Measure Grade preparation, texture upload, and node-tree construction with:
 
 ```sh

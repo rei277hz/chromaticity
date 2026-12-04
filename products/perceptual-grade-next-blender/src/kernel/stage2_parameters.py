@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 from functools import lru_cache
+from time import perf_counter_ns
 from types import MappingProxyType
 from typing import Optional
 
@@ -301,7 +302,7 @@ def bind_parameter_bank(images, signatures=None):
     return primary
 
 
-def parameter_image_matches(image, content_signature=None, *, bundle=True) -> bool:
+def parameter_image_matches(image, content_signature=None, *, bundle=True, on_readback=None) -> bool:
     """Check a packed helper against its exact stored RGBA32F content receipt."""
     try:
         if (image.as_pointer() == 0 or image.is_dirty or image.packed_file is None
@@ -314,9 +315,15 @@ def parameter_image_matches(image, content_signature=None, *, bundle=True) -> bo
         if (shape is None or image.get(PARAMETER_IMAGE) != PARAMETER_SCHEMA
                 or tuple(image.size) != (shape[1], shape[0])):
             return False
-        pixels = np.empty(shape, dtype=np.float32)
-        image.pixels.foreach_get(pixels.ravel())
-        actual = parameter_content_signature(pixels)
+        started = perf_counter_ns() if on_readback is not None else None
+        try:
+            pixels = np.empty(shape, dtype=np.float32)
+            image.pixels.foreach_get(pixels.ravel())
+            actual = parameter_content_signature(pixels)
+        finally:
+            if started is not None:
+                on_readback(role, math.prod(shape) * np.dtype(np.float32).itemsize,
+                            started, perf_counter_ns())
         expected = (image.get(PARAMETER_CONTENT_SIGNATURE)
                     if content_signature is None else content_signature)
         if actual != expected:
@@ -324,7 +331,7 @@ def parameter_image_matches(image, content_signature=None, *, bundle=True) -> bo
         if bundle and role == 'parameter':
             images = parameter_bank_images(image)
             return (parameter_bundle_receipt_matches(image)
-                    and all(parameter_image_matches(value, bundle=False)
+                    and all(parameter_image_matches(value, bundle=False, on_readback=on_readback)
                             for value in images.values()))
         return True
     except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):

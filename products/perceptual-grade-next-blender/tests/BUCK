@@ -882,6 +882,13 @@ python_test(
 )
 
 python_test(
+    name = "white_drag_timing_report",
+    srcs = ["tools/test_white_drag_timing_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:white_drag_timing_report_sources"],
+)
+
+python_test(
     name = "appearance_distribution_timing_report",
     srcs = ["tools/test_appearance_distribution_timing_report.py"],
     base_module = "tests.perceptual_grade_blender",
@@ -1407,6 +1414,28 @@ python_test(
             "gesture_reload_runner.py": "installed/gesture_reload_runner.py",
         },
     }),
+)
+
+TIMING_RECORDING_RESOURCES = {
+    "blender": "//third_party:blender_native",
+    "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
+    "timing_recording_runner.py": "installed/timing_recording_runner.py",
+    "white_drag_timing_runner.py": "//products/perceptual-grade-next-blender/tools/reports:white_drag_fixture_runner",
+}
+
+python_test(
+    name = "timing_recording_gui",
+    srcs = [
+        "installed/gui_support.py",
+        "installed/test_timing_recording_gui.py",
+    ],
+    base_module = "tests.perceptual_grade_blender",
+    labels = ["installed", "gui", "acceptance"],
+    resources = select({
+        "prelude//os:linux": dict(TIMING_RECORDING_RESOURCES, xvfb = "//third_party:xvfb_software_linux"),
+        "prelude//os:macos": TIMING_RECORDING_RESOURCES,
+    }),
+    deps = ["//products/perceptual-grade-next-blender/tools/reports:preview_fps_source_sources"],
 )
 
 python_test(

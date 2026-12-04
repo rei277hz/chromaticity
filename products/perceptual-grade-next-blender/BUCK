@@ -211,6 +211,8 @@ python_library(
         "features/__init__.py": PREFIX + "features/__init__.py",
         "features/grade/__init__.py": PREFIX + "features/grade/__init__.py",
         "features/grade/preparation.py": PREFIX + "features/grade/preparation.py",
+        "runtime/__init__.py": PREFIX + "runtime/__init__.py",
+        "runtime/timing_recording.py": PREFIX + "runtime/timing_recording.py",
     },
     base_module = "color_tools",
     visibility = ["PUBLIC"],
