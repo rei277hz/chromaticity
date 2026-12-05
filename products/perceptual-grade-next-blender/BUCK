@@ -947,3 +947,9 @@ python_binary(
     visibility = ["PUBLIC"],
     deps = [":workspace_publish_code"],
 )
+
+export_file(
+    name = "sync_downstream_script",
+    src = "tools/sync_downstream.sh",
+    visibility = ["//products/perceptual-grade-next-blender/tests:publish_extension"],
+)

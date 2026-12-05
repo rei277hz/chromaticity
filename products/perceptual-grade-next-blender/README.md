@@ -580,26 +580,21 @@ buck2 run //products/perceptual-grade-next-blender:install_workspace
 
 ## Sync the Blender extension downstream
 
-Run this command from the Chromaticity checkout to sync the downstream Git worktree.
+Run the checked-in publisher from the Chromaticity checkout:
 
 ```sh
-buck2 run --remote-only //products/perceptual-grade-next-blender:publish -- --version 0.1.0
+products/perceptual-grade-next-blender/tools/sync_downstream.sh
 ```
 
-The sync command fetches the current `main` from `rei277hz/chromaticity` into a
-temporary checkout and builds `:extension[zip]` there using remote execution.
-The source manifest and the completed ZIP must both match `--version`.
+The script compares Chromaticity's latest GitHub `main` with the source SHA in
+the latest downstream sync commit. It rejects an already-synced or divergent
+source. It builds from the pinned upstream SHA, derives the package version
+from that revision, installs into a temporary downstream clone, creates a
+GPG-signed sync commit, and pushes it to downstream `main`. A newer upstream
+SHA is recorded even when the resulting extension files are identical.
 
-The destination defaults to `~/workspace/perceptual-grade`. Use `--destination`
-to select another worktree of `rei277hz/perceptual-grade`. The command stages
-the validated ZIP, then replaces every worktree entry except `.git`, including
-hidden files and untracked content. If replacement fails, it attempts to restore
-the previous contents and reports the backup path if restoration fails.
-
-After a successful sync, review the changes in the downstream worktree. Use the
-full SHA from the `Source commit:` line in the command output to write the
-single-line commit message for routine and release syncs.
-
-```text
-Sync from https://github.com/rei277hz/chromaticity/commit/<full-sha>
-```
+The script uses `gh` authentication and the GPG key configured in Sapling's
+default signing settings. It requires `buck2`, `gh` authenticated as
+`rei277hz`, Sapling, Git, GPG, and a terminal for pinentry. It does not use or
+modify a separate downstream worktree. Downstream `main` must end at a sync
+commit. A manual commit there stops the script for review.

@@ -29,8 +29,10 @@ class PublishExtensionTests(unittest.TestCase):
         self.origin = "git@github.com:rei277hz/perceptual-grade.git"
         self.worktree_root = self.destination
         self.buck_build_fails = False
+        self.source_fetch_fails = False
         self.buck_commands = []
         self.commit = "a" * 40
+        self.expected_fetch_ref = "refs/heads/main"
         self.output = io.StringIO()
         patches = (
             patch.object(publish_extension.shutil, "which", return_value="/tools/buck2"),
@@ -41,13 +43,24 @@ class PublishExtensionTests(unittest.TestCase):
             self.enterContext(context)
 
     def run_command(self, args, **kwargs):
-        if args[:2] == ["git", "clone"]:
-            self.assertEqual(args[2:-1], [
-                "--quiet", "--depth", "1", "--single-branch", "--branch", "main",
-                "https://github.com/rei277hz/chromaticity.git",
-            ])
+        if args[:3] == ["git", "init", "--quiet"]:
             self.assertTrue(kwargs["check"])
-            self.checkout = Path(args[-1])
+            self.checkout = Path(args[3])
+            self.checkout.mkdir()
+        elif args[:2] == ["git", "fetch"]:
+            self.assertEqual(args[2:], [
+                "--quiet", "--no-tags", "--depth", "1",
+                "https://github.com/rei277hz/chromaticity.git",
+                self.expected_fetch_ref,
+            ])
+            self.assertEqual(kwargs["cwd"], self.checkout)
+            self.assertTrue(kwargs["check"])
+            if self.source_fetch_fails:
+                raise subprocess.CalledProcessError(1, args)
+        elif args[:2] == ["git", "checkout"]:
+            self.assertEqual(args[2:], ["--quiet", "--detach", "FETCH_HEAD"])
+            self.assertEqual(kwargs["cwd"], self.checkout)
+            self.assertTrue(kwargs["check"])
             manifest = self.checkout / publish_extension.PRODUCT / "blender_manifest.toml"
             manifest.parent.mkdir(parents=True)
             manifest.write_text(self.manifest(self.source_version), encoding="utf-8")
@@ -115,15 +128,17 @@ class PublishExtensionTests(unittest.TestCase):
 
     def test_rejects_wrong_source_version_before_build(self):
         self.source_version = "0.2.0"
+        self.expected_fetch_ref = self.commit
         with self.assertRaisesRegex(ValueError, "Upstream manifest version"):
-            publish_extension.publish_latest("0.1.0", self.destination)
+            publish_extension.publish_latest("0.1.0", self.destination, source_commit=self.commit)
         self.assertEqual(self.buck_commands, [])
         self.assertTrue(self.old_file.exists())
 
     def test_rejects_wrong_zip_version_before_replacement(self):
         self.archive_version = "0.2.0"
+        self.expected_fetch_ref = self.commit
         with self.assertRaisesRegex(ValueError, r"0\.2\.0"):
-            publish_extension.publish_latest("0.1.0", self.destination)
+            publish_extension.publish_latest(None, self.destination, source_commit=self.commit)
         self.assertTrue(self.old_file.exists())
 
     def test_failed_build_stops_nested_daemon_and_preserves_worktree(self):
@@ -132,6 +147,45 @@ class PublishExtensionTests(unittest.TestCase):
             publish_extension.publish_latest("0.1.0", self.destination)
         self.assertEqual([command[3] for command in self.buck_commands], ["build", "kill"])
         self.assertFalse(self.checkout.exists())
+        self.assertTrue(self.old_file.exists())
+
+    def test_pinned_source_derives_manifest_version_and_verifies_checkout(self):
+        self.expected_fetch_ref = self.commit
+        self.source_version = self.archive_version = "0.3.0"
+        publish_extension.main(["--source-commit", self.commit, "--destination", str(self.destination)])
+
+        self.assertIn(f"Perceptual Grade 0.3.0 from upstream commit {self.commit}",
+                      self.output.getvalue())
+        self.assertIn(f"Source commit: {self.commit}", self.output.getvalue())
+        self.assertEqual((self.destination / "blender_manifest.toml").read_text(),
+                         self.manifest("0.3.0"))
+
+    def test_rejects_source_checkout_that_does_not_match_requested_sha(self):
+        self.expected_fetch_ref = "b" * 40
+        with self.assertRaisesRegex(ValueError, "Checked out source commit"):
+            publish_extension.publish_latest(None, self.destination, source_commit=self.expected_fetch_ref)
+
+        self.assertEqual(self.buck_commands, [])
+        self.assertTrue(self.old_file.exists())
+
+    def test_rejects_invalid_or_abbreviated_source_sha_before_clone(self):
+        with self.assertRaisesRegex(ValueError, "full 40-character"):
+            publish_extension.publish_latest(None, self.destination, source_commit="b" * 12)
+        self.assertFalse(hasattr(self, "checkout"))
+
+    def test_requires_version_for_unpinned_source(self):
+        with self.assertRaisesRegex(ValueError, "--version is required"):
+            publish_extension.publish_latest(None, self.destination)
+        self.assertFalse(hasattr(self, "checkout"))
+
+    def test_failed_pinned_fetch_preserves_destination(self):
+        self.expected_fetch_ref = self.commit
+        self.source_fetch_fails = True
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            publish_extension.publish_latest(None, self.destination, source_commit=self.commit)
+
+        self.assertEqual(self.buck_commands, [])
         self.assertTrue(self.old_file.exists())
 
 
