@@ -273,8 +273,8 @@ python_library(
 
 python_tool(
     name = "grade_tree_measure",
-    main_module = "grade_tree_measure",
     srcs = {"grade_tree_measure.py": "grade_tree_measure.py"},
+    main_module = "grade_tree_measure",
 )
 
 export_file(
@@ -298,13 +298,20 @@ python_binary(
 generate(
     name = "grade_tree_measurements",
     args = [
-        "--blender", "$(location //third_party:blender_native_lts)",
-        "--libraries", "$(location //third_party:bpy_native_abi_linux)",
-        "--extension", "$(location //products/perceptual-grade-next-blender:extension[zip])",
-        "--attribution", "$(location //products/perceptual-grade-next-blender:node_templates[report])",
-        "--runner", "$(location :grade_tree_benchmark_runner)",
-        "--run-id", read_root_config("grade_tree_benchmark", "run_id", "default"),
-        "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+        "--blender",
+        "$(location //third_party:blender_native_lts_525)",
+        "--libraries",
+        "$(location //third_party:bpy_native_abi_linux)",
+        "--extension",
+        "$(location //products/perceptual-grade-next-blender:extension[zip])",
+        "--attribution",
+        "$(location //products/perceptual-grade-next-blender:node_templates[report])",
+        "--runner",
+        "$(location :grade_tree_benchmark_runner)",
+        "--run-id",
+        read_root_config("grade_tree_benchmark", "run_id", "default"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
     ],
     outputs = {"json": "measurements.json"},
     tool = ":grade_tree_measure",
@@ -313,8 +320,10 @@ generate(
 generate(
     name = "grade_tree_benchmark",
     args = [
-        "--measurements", "$(location :grade_tree_measurements[json])",
-        "--baseline", "$(location //products/perceptual-grade-next-blender:grade_tree_baseline)",
+        "--measurements",
+        "$(location :grade_tree_measurements[json])",
+        "--baseline",
+        "$(location //products/perceptual-grade-next-blender:grade_tree_baseline)",
     ],
     outputs = {
         "baseline": "baseline.json",
@@ -343,7 +352,7 @@ python_library(
     base_module = "tools.perceptual_grade.reports",
     resources = {
         "full_image_timing_runner.py": "full_image_timing_runner.py",
-        "timing_blender": "//third_party:blender_native_lts",
+        "timing_blender": "//third_party:blender_native_lts_525",
         "timing_extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "timing_xvfb": "//third_party:xvfb_software_linux",
     },
@@ -371,11 +380,17 @@ python_binary(
 generate(
     name = "full_image_grade_timing",
     args = [
-        "--profile", read_root_config("full_image_grade_timing", "profile", "full"),
-        "--run-id", read_root_config("full_image_grade_timing", "run_id", "default"),
-        "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+        "--profile",
+        read_root_config("full_image_grade_timing", "profile", "full"),
+        "--run-id",
+        read_root_config("full_image_grade_timing", "run_id", "default"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
     ],
-    outputs = {"json": "report.json", "markdown": "report.md"},
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
     tool = ":full_image_timing",
     visibility = ["PUBLIC"],
 )
@@ -438,11 +453,17 @@ python_binary(
 generate(
     name = "preview_fps_timing",
     args = [
-        "--profile", read_root_config("preview_fps_timing", "profile", "full"),
-        "--run-id", read_root_config("preview_fps_timing", "run_id", "default"),
-        "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+        "--profile",
+        read_root_config("preview_fps_timing", "profile", "full"),
+        "--run-id",
+        read_root_config("preview_fps_timing", "run_id", "default"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
     ],
-    outputs = {"json": "report.json", "markdown": "report.md"},
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
     tool = ":preview_fps_timing_tool",
     visibility = ["PUBLIC"],
 )
@@ -456,7 +477,10 @@ python_library(
 
 python_library(
     name = "white_drag_timing_sources",
-    srcs = ["white_drag_timing.py", "white_drag_timing_probes.py"],
+    srcs = [
+        "white_drag_timing.py",
+        "white_drag_timing_probes.py",
+    ],
     base_module = "tools.perceptual_grade.reports",
     resources = {
         "white_drag_timing_runner.py": "white_drag_timing_runner.py",
@@ -482,13 +506,22 @@ python_binary(
     generate(
         name = "white_drag_timing",
         args = [
-            "--v56", "$(location //:perceptual_grade_next_v56_benchmark_archive)",
-            "--profile", read_root_config("white_drag_timing", "profile", "full"),
-            "--run-id", run_id,
-            "--revision", read_root_config("white_drag_timing", "revision", "unknown"),
-            "--worker-image", read_root_config("remote_execution", "worker_image", "unconfigured"),
+            "--v56",
+            "$(location //:perceptual_grade_next_v56_benchmark_archive)",
+            "--profile",
+            read_root_config("white_drag_timing", "profile", "full"),
+            "--run-id",
+            run_id,
+            "--revision",
+            read_root_config("white_drag_timing", "revision", "unknown"),
+            "--worker-image",
+            read_root_config("remote_execution", "worker_image", "unconfigured"),
         ],
-        outputs = {"json": "report.json", "markdown": "report.md", "sessions": "sessions"},
+        outputs = {
+            "json": "report.json",
+            "markdown": "report.md",
+            "sessions": "sessions",
+        },
         tool = ":white_drag_timing_tool",
         visibility = ["PUBLIC"],
     )

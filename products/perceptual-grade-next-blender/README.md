@@ -313,7 +313,7 @@ stops.
 The installed motion-blur test compares animated Grade with a static copy made
 from the same fractional output time. It checks both Shader and Compositor Grade
 while confirming that scene motion still produces visible blur. It runs on each
-available EEVEE or Cycles engine. Stable Blender 5.3.0 and LTS Blender 5.2.4
+available EEVEE or Cycles engine. Stable Blender 5.3.0 and LTS Blender 5.2.5
 installed targets currently expose EEVEE only; Cycles coverage remains
 outstanding:
 
@@ -540,7 +540,7 @@ root-level packages in the archive. See [ARCHITECTURE.md](ARCHITECTURE.md) for
 the ownership map and the development path for new feature work.
 
 The `node_templates` Buck target runs the canonical emitters in pinned Blender
-5.2.4 and produces `kernel/node_templates.blend`, its runtime index
+5.2.5 and produces `kernel/node_templates.blend`, its runtime index
 `kernel/node_templates.json`, and `kernel/grade_stack.glsl`. Its 12 groups are
 Shader and Compositor Grade kernels, one Stack topology per tree type, two
 private bake wrappers, and six pending/error fallbacks for the supported

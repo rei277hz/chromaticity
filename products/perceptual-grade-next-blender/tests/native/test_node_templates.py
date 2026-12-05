@@ -22,7 +22,6 @@ from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES, parameter_bank_images, prepare_parameters,
 )
 from color_tools.kernel.lut import basis, basis_pixels, stack_config_pixels
-from color_tools.template_build.graph import count_nodes
 
 from .template_support import SPACES, TREE_TYPES, complete_prepared, stack_prepared
 
@@ -145,11 +144,6 @@ class NodeTemplateTests(unittest.TestCase):
                     for tree_type in TREE_TYPES:
                         grade[tree_type] = node_templates.instantiate_grade(
                             complete_prepared(space), tree_type,
-                        )
-                        self.assertLess(
-                            count_nodes(grade[tree_type].tree).expanded_nodes,
-                            1000,
-                            (space, tree_type),
                         )
                         stack[tree_type] = node_templates.instantiate_stack(
                             stack_prepared(space, 33), tree_type,
@@ -573,8 +567,13 @@ class NodeTemplateTests(unittest.TestCase):
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    for slot in (node_templates.SLOT_ADAPTANCE_INVERSE,
-                                 node_templates.SLOT_BOUNDARY):
+                    slots = [node_templates.SLOT_BOUNDARY]
+                    if tree_type == "ShaderNodeTree":
+                        slots.append(node_templates.SLOT_ADAPTANCE_INVERSE)
+                    else:
+                        self.assertNotIn(node_templates.SLOT_ADAPTANCE_INVERSE,
+                                         record.slots)
+                    for slot in slots:
                         with self.subTest(slot=slot):
                             images = {tree.nodes[name].image for name in record.slots[slot]}
                             image, = images

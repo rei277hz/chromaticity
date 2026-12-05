@@ -18,7 +18,7 @@ fail() {
     exit 1
 }
 
-for tool in awk base64 buck2 gh git gpg mktemp realpath sl tty; do
+for tool in awk base64 buck2 gh git gpg mktemp python3 realpath sl tty; do
     command -v "$tool" >/dev/null 2>&1 || fail "Required command is missing: $tool"
 done
 [[ -t 0 && -t 1 ]] || fail 'Run this script in an interactive terminal for GPG pinentry.'
@@ -58,9 +58,13 @@ comparison="$(gh api "repos/${upstream_repository}/compare/${synced_sha}...${ups
 [[ "$comparison" == ahead ]] || fail "Upstream main is not a strict descendant of the latest downstream sync source ($synced_sha)."
 
 versions_encoded="$(gh api "repos/${upstream_repository}/contents/${versions_path}?ref=${upstream_sha}" --jq '.content')"
-versions="$(base64 --decode <<<"$versions_encoded")" || fail 'Could not decode the pinned product version registry.'
-version="$(awk -F'"' '$0 == "[perceptual_grade]" { selected = 1; next } /^\[/ { selected = 0 } selected && $1 == "version = " { print $2; exit }' <<<"$versions")"
-[[ "$version" =~ ^[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z.-]+)?$ ]] || fail 'The pinned upstream manifest has an invalid extension version.'
+version="$(base64 --decode <<<"$versions_encoded" | python3 -c '
+import re, sys, tomllib
+value = tomllib.load(sys.stdin.buffer)["perceptual_grade"]["version"]
+if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+    sys.exit("Expected a plain semantic version")
+print(value)
+')" || fail 'Could not read the pinned product version registry.'
 
 github_git() {
     git -c credential.interactive=never -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"

@@ -13,7 +13,9 @@ from color_tools.kernel import (
 )
 from color_tools.kernel.boundary import prepare_boundary
 from color_tools.kernel.settings import SPACES
-from color_tools.kernel.adaptance_lookup import CELLS as ADAPTANCE_LOOKUP_CELLS, grid as adaptance_grid, rho as adaptance_rho
+from color_tools.kernel.adaptance_lookup import (
+    CELLS as ADAPTANCE_LOOKUP_CELLS, grid as adaptance_grid, rho as adaptance_rho,
+)
 from color_tools.kernel.stage2_parameters import (
     ADAPTANCE_ANCHORS_SLOT, ADAPTANCE_SUPPORT_SLOT,
     MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT, MATRIX_RED_SLOT,

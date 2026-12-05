@@ -446,6 +446,10 @@ class BakeManagerTests(unittest.TestCase):
         self.assertFalse(self.events)
 
     def test_cancelled_helper_completion_retires_without_resolving_node_signature(self):
+        class InvalidatedNode:
+            def __repr__(self):
+                raise AssertionError("Retirement accessed a node from the previous file")
+
         completions = (
             (1, {"request_signature": "source-1"}),
             (2, RuntimeError("helper failed")),
@@ -459,6 +463,7 @@ class BakeManagerTests(unittest.TestCase):
 
                 self.assertTrue(self.manager.withdraw(entry["node_key"]))
                 self.assertEqual(entry["state"].phase, "cancelling")
+                entry["node"] = InvalidatedNode()
                 entry["current_signature"] = lambda *_args: self.fail(
                     "cancelled completion must not resolve the node signature")
 

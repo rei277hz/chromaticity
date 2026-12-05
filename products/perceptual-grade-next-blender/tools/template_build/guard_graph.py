@@ -158,9 +158,11 @@ def _retained_tone_responses(g,tone):
     return retain,tuple(g.dot(raw,row) for row in INVERSE_OPPONENT)
 
 
-def retain_legal_reset(g, result, source, cones, state):
+def retain_legal_reset(g, result, source, cones, flags=None):
     """Keep the original scene sample when the identity Grade exports it unchanged."""
-    if g.parameters is None:
+    if flags is not None:
+        reset, native_space = flags
+    elif g.parameters is None:
         if not g.prepared.identity_grade:
             return result
         reset, native_space = True, g.prepared.space == 'ACEScg'
@@ -206,7 +208,7 @@ def compositor_stage2_output_guard(g,state,*,source=None,retained_tone=None,sour
     result=_output_projection(g,state,data,t,deficit,j,data.white,
                               retained_responses=direct_responses)
     if source_cones is not None:
-        result = retain_legal_reset(g, result, source, source_cones, state)
+        result = retain_legal_reset(g, result, source, source_cones)
     from .compositor_output import finite_color
     observed=(state.H,state.a,state.b,state.chroma,state.energy,state.reference_energy)
     if source is not None:
@@ -264,13 +266,18 @@ def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_re
     normalized_radius=g.minimum(limits[0],g.minimum(limits[1],limits[2]))
     radius=g.minimum(chroma,g.mul(normalized_radius,g.mul(rw,g.mul(t,physical_delta))))
     final_responses=tuple(g.madd(radius,d,neutral) for d in direction)
-    projected=_native(g,_inverse_vector(g,g.vector(final_responses)),data.matrix)
-    # A ray hits the endpoint of its limiting channel. Compute each channel
-    # selector separately so close contenders keep their decoded values.
-    channels=g.split(projected)
-    snapped=tuple(g.select(g.lt(normalized_radius,limit),value,
-                           g.mul(1024.,g.lt(512.,value))) for limit,value in zip(limits,channels))
-    native=g.vop('MINIMUM',g.vop('MAXIMUM',g.vector(snapped),(0.,)*3),(1024.,)*3)
+    responses=g.vector(final_responses)
+    cones=_inverse_vector(g,responses)
+    projected=_native(g,cones,data.matrix)
+    # Intersect the actual decoder's tangent at the sampled radius with all
+    # three cube faces. The common derivative factor P cancels.
+    denominator=g.vmul(responses,g.vsub((1.,)*3,g.vscale(g.vop('ABSOLUTE',responses),1./400)))
+    slope=_native(g,g.vmul(direction_vector,g.vdiv(cones,denominator)),data.matrix)
+    faces=g.vscale(g.vop('MAXIMUM',g.vop('SIGN',slope),(0.,)*3),1024.)
+    steps=g.split(g.vdiv(g.vsub(faces,projected),slope))
+    step=g.minimum(steps[0],g.minimum(steps[1],steps[2]))
+    native=g.vadd(projected,g.vscale(slope,step))
+    native=g.vop('MINIMUM',g.vop('MAXIMUM',native,(0.,)*3),(1024.,)*3)
     final_legal=_legal(g,native)
     neutral_fraction=g.div(g.mul(t,400-rw),g.sub(400,neutral))
     neutral_cone=g.minimum(1024,g.mul(1024,g.power(neutral_fraction,P)))

@@ -880,7 +880,7 @@ def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade 
             if export:
                 decoded = graph.output_guard(state)
                 from .guard_graph import retain_legal_reset
-                decoded = retain_legal_reset(graph, decoded, source.outputs['Color'], cones, state)
+                decoded = retain_legal_reset(graph, decoded, source.outputs['Color'], cones)
             else:
                 raw = graph.decode_coordinates(state.J_A, state.a, state.b)
                 decoded = DecodeSockets(raw.color, raw.valid, raw.pole_margin, state.saturated)

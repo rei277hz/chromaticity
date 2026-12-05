@@ -76,6 +76,8 @@ class ChartSockets:
     b: object
     saturated: object
     chroma_value: Optional[object] = None
+    delta_a: Optional[object] = None
+    delta_b: Optional[object] = None
 
     @cached_property
     def chroma(self):
@@ -460,8 +462,19 @@ class ColorGraph:
                                                        self.abs(self.add(state.b, db))))
         output_a = self.mul(off_negative_target, self.select(off_neutral, output_a, da))
         output_b = self.mul(off_negative_target, self.select(off_neutral, output_b, db))
-        result = ChartSockets(self, ja, output_a, output_b, state.saturated)
         enabled = self.mul(active, self._color_enabled('adaptance'))
+        movement_a = self.mul(delta, direction_a)
+        movement_b = self.mul(delta, direction_b)
+        movement_a = self.select(off_neutral, movement_a, da)
+        movement_b = self.select(off_neutral, movement_b, db)
+        movement_a = self.select(off_negative_target, movement_a, self.mul(-1., state.a))
+        movement_b = self.select(off_negative_target, movement_b, self.mul(-1., state.b))
+        movement_a = self.mul(enabled, movement_a)
+        movement_b = self.mul(enabled, movement_b)
+        if hasattr(self, 'adaptance_delta'):
+            self.adaptance_delta = movement_a, movement_b
+        result = ChartSockets(self, ja, output_a, output_b, state.saturated,
+                              delta_a=movement_a, delta_b=movement_b)
         return self._chart_route(enabled, result, state)
 
     def _chart_stretch_integral(self, value, knots, slopes):

@@ -11,7 +11,7 @@ def main():
     config = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
     bpy = __import__("bpy")
     __import__("numpy")
-    expected_version = tuple(config.get("blender_version", (5, 2, 4)))
+    expected_version = tuple(config.get("blender_version", (5, 2, 5)))
     if tuple(bpy.app.version) != expected_version:
         raise RuntimeError(
             f"Template tests require Blender {expected_version}, got {bpy.app.version_string}")

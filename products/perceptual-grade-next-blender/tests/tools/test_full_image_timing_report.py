@@ -95,7 +95,7 @@ class FullImageTimingReportTests(unittest.TestCase):
             {**witness, "observed": list(witness["observed"])}
             for witness in graded["samples"][0]["witnesses"]
         ]
-        with self.assertRaisesRegex(ValueError, "differs from expected output"):
+        with self.assertRaisesRegex(ValueError, "cannot distinguish this sample"):
             summarize_report(report)
         for grade_sample, direct_sample in zip(graded["samples"], direct["samples"]):
             grade_sample["witnesses"] = direct_sample["witnesses"]

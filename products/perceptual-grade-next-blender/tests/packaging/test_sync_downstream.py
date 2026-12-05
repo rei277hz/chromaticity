@@ -139,10 +139,12 @@ elif endpoint.startswith("repos/rei277hz/chromaticity/compare/"):
     emit(state["compare_status"])
 elif endpoint.startswith("repos/rei277hz/chromaticity/contents/"):
     import base64
-    emit(base64.b64encode(
-        b'[perceptual_grade]\\nversion = "0.2.0"\\n'
-        b'release_repository = "rei277hz/perceptual-grade"\\n'
-    ).decode("ascii"))
+    version = state.get("upstream_version", "0.2.0")
+    registry = (
+        f"[other]\\nversion='9.9.9'\\n[perceptual_grade]  # selected product\\nversion='{version}'\\n"
+        'release_repository = "rei277hz/perceptual-grade"\\n'
+    )
+    emit(base64.b64encode(registry.encode("ascii")).decode("ascii"))
 elif endpoint.startswith("repos/rei277hz/perceptual-grade/commits/"):
     query = next((value for value in arguments if value.startswith(".commit.")), "")
     if query == ".commit.verification.verified":
@@ -525,6 +527,18 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *arguments])
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self._remote_tip(), self.downstream_sha)
         self.assertFalse(any("push" in args for args in self._git_invocations()))
+
+    def test_rejects_invalid_registry_version_before_cloning_or_building(self):
+        for version in ("00.2.0", "0.2.0-alpha"):
+            with self.subTest(version=version):
+                self._write_state(upstream_version=version)
+
+                result = self._run_script()
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("product version registry", result.stderr)
+                self.assertFalse(any("clone" in args for args in self._git_invocations()))
+                self.assertEqual(self._remote_tip(), self.downstream_sha)
 
     def test_rejects_a_manual_downstream_tip(self):
         self._write_state(recorded_message="Manual package edit")

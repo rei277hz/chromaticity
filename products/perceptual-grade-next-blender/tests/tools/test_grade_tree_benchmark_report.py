@@ -75,16 +75,24 @@ def sample(index):
 def make_report():
     trees = {}
     for tree_type in ("ShaderNodeTree", "CompositorNodeTree"):
+        images = image_rows()
+        sample_roles = role_sample
+        if tree_type == "CompositorNodeTree":
+            images = [image for image in images if image["role"] != "adaptance_inverse"]
+            sample_roles = lambda index: {
+                role: value for role, value in role_sample(index).items()
+                if role != "adaptance_inverse"
+            }
         trees[tree_type] = {
             "tree_type": tree_type,
             "node_counts": {name: index + 1 for index, name in enumerate(BUCKETS)},
             "node_total": sum(range(1, len(BUCKETS) + 1)),
-            "images": image_rows(),
+            "images": images,
             "reference": dict(REFERENCE),
             "cases": [{
                 "setting": setting,
                 "value": value,
-                "samples": [sample(index) for index in range(5)],
+                "samples": [dict(sample(index), roles=sample_roles(index)) for index in range(5)],
             } for setting, value in EDITS.items()],
         }
     return {

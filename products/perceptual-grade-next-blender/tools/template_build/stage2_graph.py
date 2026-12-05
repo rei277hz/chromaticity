@@ -343,8 +343,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             decoded = compositor_stage2_output_guard(
                 graph, guarded, source=source_color, retained_tone=toned, source_cones=cones)
         else:
-            decoded = retain_legal_reset(graph, graph.output_guard(guarded), source_color,
-                                        cones, guarded)
+            decoded = retain_legal_reset(graph, graph.output_guard(guarded), source_color, cones)
         record_nodes("output_projection_guard_aux")
         if tree_type == "ShaderNodeTree":
             color, alpha = decoded.color, source.outputs["Alpha"]

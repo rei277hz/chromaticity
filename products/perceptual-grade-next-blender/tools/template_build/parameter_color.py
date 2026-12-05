@@ -86,6 +86,11 @@ class ParameterColorGraph(ColorGraph):
         return super().sample_field(table, coordinate, row, interpolation=interpolation)
 
     def _chart_adaptance_rho(self, b, p):
+        # The live AUTO Compositor rounds image samples to binary16. Evaluate
+        # the fit directly so that rounding cannot amplify the inverse error.
+        if self.tree.bl_idname == "CompositorNodeTree":
+            return super()._chart_adaptance_rho(b, p)
+
         from ..kernel.adaptance_lookup import rgba_grid
         from ..kernel.layouts import LAYOUT_SCHEMA
 

@@ -27,7 +27,7 @@ def _failure_details(output, report=None):
     return "\n".join(details)
 
 
-def run(args):
+def run(args, *, write_timing_report=True):
     if sys.platform != "linux" or os.uname().machine not in ("x86_64", "amd64"):
         raise RuntimeError("Grade update timing currently requires Linux x86_64")
     resources = files(__package__)
@@ -80,11 +80,13 @@ def run(args):
         report = json.loads(result_path.read_text(encoding="utf8"))
         report.update(process_returncode=code, process_wall_seconds=process_seconds,
                       target="//products/perceptual-grade-next-blender/tools/reports:grade_update_timing")
-        write_report(output, report)
+        if write_timing_report:
+            write_report(output, report)
         if code or not report.get("completed"):
             raise RuntimeError(f"Grade update timing failed (exit {code})\n" +
                                _failure_details(output, report))
-    print(f"Wrote {output / 'report.json'} and {output / 'report.md'}")
+    if write_timing_report:
+        print(f"Wrote {output / 'report.json'} and {output / 'report.md'}")
     return report
 
 

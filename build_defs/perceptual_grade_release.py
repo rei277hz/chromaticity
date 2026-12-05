@@ -31,8 +31,12 @@ def main():
     args = parser.parse_args()
 
     versions = tomllib.loads(args.versions_file.read_text(encoding="utf-8"))
-    version = versions.get("perceptual_grade", {}).get("version")
-    if not isinstance(version, str) or re.fullmatch(r"\d+\.\d+\.\d+", version) is None:
+    product = versions.get("perceptual_grade")
+    version = product.get("version") if isinstance(product, dict) else None
+    if not isinstance(version, str) or re.fullmatch(
+        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)",
+        version,
+    ) is None:
         parser.error("products/versions.toml must define a plain Perceptual Grade semantic version")
     tag = f"v{version}-alpha"
 

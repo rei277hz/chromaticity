@@ -107,10 +107,15 @@ def _images(nodes, templates, kernel):
             raise RuntimeError("Grade bank has invalid content receipts")
         for role, image in nodes.parameter_bank_images(primary).items():
             observe(bank, role, image, image[nodes.PARAMETER_CONTENT_SIGNATURE])
-    for role, slot, receipt in (
-            ("boundary_seed", templates.SLOT_BOUNDARY, templates.GRADE_BOUNDARY_CONTENT),
+    fixed_roles = [
+        ("boundary_seed", templates.SLOT_BOUNDARY, templates.GRADE_BOUNDARY_CONTENT),
+    ]
+    if kernel.bl_idname == "ShaderNodeTree":
+        fixed_roles.append(
             ("adaptance_inverse", templates.SLOT_ADAPTANCE_INVERSE,
-             templates.GRADE_ADAPTANCE_INVERSE_CONTENT)):
+             templates.GRADE_ADAPTANCE_INVERSE_CONTENT)
+        )
+    for role, slot, receipt in fixed_roles:
         readers = [node for node in kernel.nodes if node.get(templates.TEMPLATE_SLOT) == slot]
         image = readers[0].image if readers else None
         if image is None or any(node.image != image for node in readers):
@@ -155,12 +160,14 @@ def _host_graph(bpy, nodes, tree_type):
 
 
 @contextmanager
-def _trace_helpers(nodes, preparation, color, tone):
+def _trace_helpers(nodes, preparation, color, tone, tree_type):
     """Time the generators and native writes the production preparation actually calls."""
+    include_adaptance_inverse = tree_type == "ShaderNodeTree"
     roles = {
         role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}
-        for role in (*nodes.PARAMETER_ROLES, "boundary_seed", "adaptance_inverse")
+        for role in (*nodes.PARAMETER_ROLES, "boundary_seed",
+                     *(("adaptance_inverse",) if include_adaptance_inverse else ()))
     }
     components = {}
 
@@ -248,7 +255,8 @@ def _measure_edit(nodes, modules, runner, node, source, setting, target, referen
     group, field = setting.split(".")
     controls = getattr(node.pg_grade, "pg_" + group)
     old_bank, generation, before = baseline
-    with (_trace_helpers(nodes, preparation, color, tone) as (components, roles),
+    with (_trace_helpers(nodes, preparation, color, tone, node.id_data.bl_idname)
+          as (components, roles),
           _capture_requests(nodes) as requests):
         started = time.perf_counter()
         setattr(controls, field, target)

@@ -156,13 +156,13 @@ python_library(
     base_module = "",
     resources = select({
         "prelude//os:linux": {
-            "pg_template_build/blender": "//third_party:blender_native_lts",
+            "pg_template_build/blender": "//third_party:blender_native_lts_525",
             "pg_template_build/generate_node_templates.py": "tools/generate_node_templates.py",
             "pg_template_build/packages": ":template_build_bundle",
             "pg_template_build/native-libs": "//third_party:bpy_native_abi_linux",
         },
         "DEFAULT": {
-            "pg_template_build/blender": "//third_party:blender_native_lts",
+            "pg_template_build/blender": "//third_party:blender_native_lts_525",
             "pg_template_build/generate_node_templates.py": "tools/generate_node_templates.py",
             "pg_template_build/packages": ":template_build_bundle",
         },

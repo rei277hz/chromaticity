@@ -6,7 +6,9 @@ import re
 import tomllib
 
 
-VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
+VERSION_PATTERN = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)",
+)
 
 
 def generate_metadata(versions_path, product, templates, output_dir):

@@ -66,8 +66,10 @@ def _inventory(tree):
                  "Helper image dimensions and RGBA32F byte count disagree")
         images[role, bank] = image
     present_roles = {role for role, _bank in images}
-    required_roles = set(ROLE_BANKS) - {"adaptance_inverse"}
-    _require(present_roles in (required_roles, set(ROLE_BANKS)),
+    required_roles = set(ROLE_BANKS)
+    if tree["tree_type"] == "CompositorNodeTree":
+        required_roles.remove("adaptance_inverse")
+    _require(present_roles == required_roles,
              "Helper image inventory is missing or has unexpected roles")
     role_bytes = {}
     for role, banks in ROLE_BANKS.items():

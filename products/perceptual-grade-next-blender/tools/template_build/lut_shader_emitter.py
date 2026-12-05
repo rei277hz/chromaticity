@@ -136,8 +136,7 @@ class _ComputeGraph(ParameterColorGraph, Graph):
         )
 
     def _chart_adaptance_rho(self, b, p):
-        # Compute shaders inline the fixed rational fit. Blender-backed native
-        # node graphs use the 2D fitted table to reduce their node count.
+        # Compute shaders inline the same rational fit used by the Compositor.
         from .adaptance_inverse import rho
         return rho(self, b, p)
 

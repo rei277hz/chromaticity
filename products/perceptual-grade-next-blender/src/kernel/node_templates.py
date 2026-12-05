@@ -248,12 +248,17 @@ def _fixed_grade_images(tree, record):
     from .boundary import SEED_HIGH_CELLS, SEED_HUE_CELLS, SEED_LOW_CELLS
     from .layouts import ADAPTANCE_LOOKUP_CELLS, LAYOUT_SCHEMA
 
-    inverse_size = ADAPTANCE_LOOKUP_CELLS + 1
-    for slot, receipt, size in (
-            (SLOT_BOUNDARY, GRADE_BOUNDARY_CONTENT,
-             (SEED_HUE_CELLS + 1, SEED_LOW_CELLS + SEED_HIGH_CELLS + 1)),
+    fixed_images = [
+        (SLOT_BOUNDARY, GRADE_BOUNDARY_CONTENT,
+         (SEED_HUE_CELLS + 1, SEED_LOW_CELLS + SEED_HIGH_CELLS + 1)),
+    ]
+    if tree.bl_idname == "ShaderNodeTree":
+        inverse_size = ADAPTANCE_LOOKUP_CELLS + 1
+        fixed_images.append(
             (SLOT_ADAPTANCE_INVERSE, GRADE_ADAPTANCE_INVERSE_CONTENT,
-             (inverse_size, inverse_size))):
+             (inverse_size, inverse_size))
+        )
+    for slot, receipt, size in fixed_images:
         readers = tuple(tree.nodes[name] for name in record.slots.get(slot, ()))
         image = readers[0].image if readers else None
         if (image is None or any(node.image != image for node in readers)

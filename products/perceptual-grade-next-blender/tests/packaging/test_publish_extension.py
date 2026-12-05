@@ -130,13 +130,18 @@ class PublishExtensionTests(unittest.TestCase):
         self.assertFalse(hasattr(self, "checkout"))
         self.assertTrue(self.old_file.exists())
 
-    def test_rejects_invalid_registry_version_before_build(self):
-        self.registry_version = "0.2"
+    def test_rejects_invalid_registry_versions_before_build(self):
         self.expected_fetch_ref = self.commit
-        with self.assertRaisesRegex(ValueError, "invalid.*version"):
-            publish_extension.publish_latest(self.destination, source_commit=self.commit)
-        self.assertEqual(self.buck_commands, [])
-        self.assertTrue(self.old_file.exists())
+        for version in ("0.2", "00.2.0", "0.2.0-alpha"):
+            with self.subTest(version=version):
+                self.registry_version = version
+                with self.assertRaisesRegex(ValueError, "invalid.*version"):
+                    publish_extension.publish_latest(
+                        self.destination,
+                        source_commit=self.commit,
+                    )
+                self.assertEqual(self.buck_commands, [])
+                self.assertTrue(self.old_file.exists())
 
     def test_rejects_wrong_zip_version_before_replacement(self):
         self.archive_version = "0.3.0"

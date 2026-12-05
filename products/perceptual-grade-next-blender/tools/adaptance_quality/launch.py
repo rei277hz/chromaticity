@@ -68,8 +68,13 @@ def main():
         raise RuntimeError((output/"blender.log").read_text(errors="replace")[-4000:])
     receipt = json.loads(report.read_text())
     if not receipt["passed"] or receipt.get("complete") is False or receipt.get("error"):
-        failures = [(row["case"], row["space"], row["context"], row["safety"])
-                    for row in receipt["rows"] if not row["passed"]]
+        failures = [
+            dict(case=row["case"], space=row["space"], context=row["context"],
+                 safety=None if row["safety_passed"] else row["safety"],
+                 hdr_worsening_witness=(row["hdr"]["witnesses"]["worsening"]
+                                        if row["hdr"] else None))
+            for row in receipt["rows"] if not row["passed"]
+        ]
         raise RuntimeError(f"Adaptance quality gate failed {failures[:2]} {receipt.get('error')}")
 
 

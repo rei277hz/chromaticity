@@ -20,7 +20,9 @@ DOWNSTREAM_REPOSITORY = "rei277hz/perceptual-grade"
 BUILD_TARGET = "//products/perceptual-grade-next-blender:extension[zip]"
 VERSIONS_PATH = Path("products/versions.toml")
 PRODUCT_VERSION_KEY = "perceptual_grade"
-VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
+VERSION_PATTERN = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)",
+)
 
 
 def _source_version(path):
@@ -133,7 +135,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--source-commit",
-        help="Build from this full upstream Git SHA and use its manifest version by default",
+        help="Build the version in products/versions.toml at this full upstream Git SHA",
     )
     parser.add_argument(
         "--destination",

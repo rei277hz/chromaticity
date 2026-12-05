@@ -15,7 +15,7 @@ SECOND = 1_000_000_000
 PALETTE_DIGITS = tuple((8 + 28 * digit,) * 3 for digit in range(8))
 ENVIRONMENT = {
     "renderer": "llvmpipe (LLVM 19.1.7)", "gpu_backend": "OPENGL",
-    "blender": "5.2.4", "blender_build": "build-hash", "cpu": "AMD EPYC",
+    "blender": "5.2.5", "blender_build": "build-hash", "cpu": "AMD EPYC",
 }
 GRADE_SETTINGS = {"linear": {"exposure": 0.25}, "tone": {"fit": 0.35}}
 

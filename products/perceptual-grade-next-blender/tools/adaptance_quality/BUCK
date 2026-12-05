@@ -2,7 +2,14 @@ load("//build_defs:artifacts.bzl", "generate")
 
 python_library(
     name = "sources",
-    srcs = ["admission.py", "baseline.py", "launch.py", "live_runner.py", "policy.py", "report.py"],
+    srcs = [
+        "admission.py",
+        "baseline.py",
+        "launch.py",
+        "live_runner.py",
+        "policy.py",
+        "report.py",
+    ],
     base_module = "tools.perceptual_grade.adaptance_quality",
     deps = [
         "//products/perceptual-grade-next-blender/tools/reports:evaluation_sources",
@@ -18,12 +25,19 @@ python_binary(
 [generate(
     name = mode.replace("-", "_") + "_" + profile,
     args = [
-        "--blender", "$(location //third_party:blender_native_lts)",
-        "--xvfb", "$(location //third_party:xvfb_software_linux)",
-        "--profile", profile,
-        "--backend", mode,
+        "--blender",
+        "$(location //third_party:blender_native_lts_525)",
+        "--xvfb",
+        "$(location //third_party:xvfb_software_linux)",
+        "--profile",
+        profile,
+        "--backend",
+        mode,
     ],
-    outputs = {"json": "report.json", "markdown": "report.md"},
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
     tool = ":launch",
     visibility = ["PUBLIC"],
 ) for mode in ("cpu", "software-gpu", "live-auto") for profile in ("smoke", "full")]

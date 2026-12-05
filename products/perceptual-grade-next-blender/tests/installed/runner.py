@@ -1380,7 +1380,9 @@ compositor_kernel.links.new(compositor_source, compositor_target)
 assert nodes._parameter_kernel_valid(compositor_kernel)
 other_map_uv = next(item for item in compositor_kernel.nodes
                     if item.bl_idname == "CompositorNodeMapUV"
-                    and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) != sample_id)
+                    and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) != sample_id
+                    and item.inputs["UV"].is_linked
+                    and item.inputs["UV"].links[0].from_socket != map_uv.inputs["UV"].links[0].from_socket)
 wrong_uv_link = other_map_uv.inputs["UV"].links[0]
 wrong_uv = (wrong_uv_link.from_socket, wrong_uv_link.to_socket)
 original_uv_link = map_uv.inputs["UV"].links[0]

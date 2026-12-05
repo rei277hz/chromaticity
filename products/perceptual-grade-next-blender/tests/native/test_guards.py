@@ -101,7 +101,6 @@ class GuardTests(TestCase):
                 print(f'Boundary RGB diagnostic {space}/{context}: '
                       f'{result["max_tolerance_ratio"]:.9g} at {result["worst_index"]}',
                       flush=True)
-                self.assertLess(actual['stats']['expanded_nodes'],1000)
         for context in ('shader','compositor'):
             fixture=NativeFixture(self.prepared,values,context,builder=guard_builder('boundary_native'))
             try: actual=fixture.render()

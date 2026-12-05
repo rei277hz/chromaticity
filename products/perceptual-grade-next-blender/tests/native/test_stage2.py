@@ -63,7 +63,8 @@ class Stage2Tests(unittest.TestCase):
                     self.assertEqual(inputs, expected)
                     self.assertEqual(outputs, expected)
                     self.assertTrue(built.tree["_perceptual_grade_stage2_complete"])
-                    self.assertEqual(len(built.images), 10)
+                    self.assertEqual(len(built.images),
+                                     10 if tree_type == "ShaderNodeTree" else 9)
                     self.assertTrue(all(image.packed_file for image in built.images))
                     parameter_images = tuple(
                         image for image in built.images
@@ -71,7 +72,8 @@ class Stage2Tests(unittest.TestCase):
                     )
                     self.assertEqual(len(parameter_images), 8)
                     self.assertEqual(sum(image.get("perceptual_grade_nodes_field_role")
-                                         == "adaptance_inverse" for image in built.images), 1)
+                                         == "adaptance_inverse" for image in built.images),
+                                     int(tree_type == "ShaderNodeTree"))
                     self.assertTrue(any(node.label == "AP1 boundary root seed"
                                         for node in built.tree.nodes))
                 finally:

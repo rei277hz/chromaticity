@@ -10,9 +10,10 @@ import zipfile
 
 
 SOURCE_EPOCH = int(os.environ["PG_RELEASE_SOURCE_EPOCH"])
-PRODUCT_VERSION = tomllib.loads(
+PRODUCTS = tomllib.loads(
     (files("tests.perceptual_grade_blender") / "versions.toml").read_text(encoding="utf-8")
-)["perceptual_grade"]["version"]
+)
+PRODUCT_VERSION = PRODUCTS["perceptual_grade"]["version"]
 RELEASE_TAG = f"v{PRODUCT_VERSION}-alpha"
 BLENDER_ZIP = f"perceptual_grade-{RELEASE_TAG}.zip"
 DCTL_ZIP = f"perceptual_grade_dctl-{RELEASE_TAG}.zip"
@@ -40,6 +41,21 @@ class ReleaseBundleTests(unittest.TestCase):
             {entry.name for entry in self.release.iterdir()},
             {BLENDER_ZIP, DCTL_ZIP},
         )
+
+    def test_product_registry_has_publishable_versions_and_repositories(self):
+        for product, metadata in PRODUCTS.items():
+            with self.subTest(product=product):
+                self.assertRegex(product, r"\A[A-Za-z0-9_-]+\Z")
+                self.assertIsInstance(metadata, dict)
+                version = metadata.get("version")
+                repository = metadata.get("release_repository")
+                self.assertIsInstance(version, str)
+                self.assertIsInstance(repository, str)
+                self.assertRegex(version, r"\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z")
+                self.assertRegex(repository, r"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+
+        self.assertEqual(PRODUCTS["perceptual_grade"]["release_repository"],
+                         "rei277hz/perceptual-grade")
 
     def test_blender_archive_matches_the_packaged_extension(self):
         with (
