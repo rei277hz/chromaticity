@@ -781,7 +781,7 @@ extension_tree(
         for path in glob([PREFIX + "*.py"])
         if path != PREFIX + "localization.py"
     } | {
-        "blender_manifest.toml": "blender_manifest.toml",
+        "blender_manifest.toml": "//:product_metadata[blender]",
         "LICENSE": "LICENSE",
         "README.md": "README.md",
     } | POLICY_ENTRYPOINTS | RUNTIME_ENTRYPOINTS | FEATURE_ENTRYPOINTS | HOST_ENTRYPOINTS,
@@ -790,6 +790,12 @@ extension_tree(
         ":kernel_runtime_bundle",
         ":localization_runtime_bundle",
     ],
+)
+
+export_file(
+    name = "manifest_template",
+    src = "blender_manifest.toml.in",
+    visibility = ["//:product_metadata"],
 )
 
 CATALOG_PREFIX = PREFIX + "locales/"

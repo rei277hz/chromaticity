@@ -14,9 +14,9 @@ source_tree(
 )
 
 export_file(
-    name = "metadata",
-    src = "product.toml",
-    visibility = ["PUBLIC"],
+    name = "metadata_template",
+    src = "product.toml.in",
+    visibility = ["//:product_metadata"],
 )
 
 export_file(
@@ -41,7 +41,7 @@ GENERATOR_ARGS = [
     "--color-source",
     "$(location //libraries/color-dctl:linear)",
     "--metadata",
-    "$(location :metadata)",
+    "$(location //:product_metadata[dctl])",
     "--catalog-dir",
     "$(location //libraries/perceptual-grade-core:catalog_sources)",
 ]

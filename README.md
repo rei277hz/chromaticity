@@ -92,32 +92,32 @@ their ZIP members. Set the exported ZIP file mtimes after Buck copies them out.
 ```bash
 (
   set -eu
-  release_tag=v0.1.0-alpha
   status=$(sl status)
   test -z "$status"
   source_commit=$(sl log -r remote/main -T '{node} {get(extras, "committer_date")}\n')
   IFS=' ' read -r source_revision source_epoch _ <<< "$source_commit"
   test "$(sl log -r . -T '{node}')" = "$source_revision"
-  release_dir="buck-out/releases/$release_tag"
+  release_dir="buck-out/releases"
 
   buck2 build --remote-only //:perceptual_grade_release \
-    -c "perceptual_grade_release.tag=$release_tag" \
     -c "perceptual_grade_release.source_epoch=$source_epoch" \
     --out "$release_dir"
-  for attachment in "perceptual_grade-$release_tag.zip" "perceptual_grade_dctl-$release_tag.zip"; do
-    touch -cm -d "@$source_epoch" "$release_dir/$attachment"
-    test "$(stat -c %Y "$release_dir/$attachment")" = "$source_epoch"
+  for attachment in "$release_dir"/*.zip; do
+    touch -cm -d "@$source_epoch" "$attachment"
+    test "$(stat -c %Y "$attachment")" = "$source_epoch"
   done
 )
 ```
 
-The directory contains `perceptual_grade-<tag>.zip` for Blender and
+The version comes from `products/versions.toml`. Both product archives use the
+same `v<version>-alpha` release tag in their filenames. The directory contains
+`perceptual_grade-<tag>.zip` for Blender and
 `perceptual_grade_dctl-<tag>.zip` for DaVinci Resolve. The DCTL archive contains
-the five standard files for each language under `en/` and `zh-Hans/`, with both
+the seven standard stages for each language under `en/` and `zh-Hans/`, with both
 license files at the root. Each archive member uses the commit's UTC calendar
 time in its DOS timestamp. The timestamp has no timezone field, and odd seconds
 round down to the previous even second. The tag labels the attachments, and
-their internal versions come from the individual products.
+both product metadata versions come from the shared registry.
 
 ## Development documentation
 

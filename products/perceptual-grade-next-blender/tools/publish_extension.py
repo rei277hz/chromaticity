@@ -17,22 +17,19 @@ from product_install.install_workspace import install_archive
 UPSTREAM_URL = "https://github.com/rei277hz/chromaticity.git"
 UPSTREAM_BRANCH = "main"
 DOWNSTREAM_REPOSITORY = "rei277hz/perceptual-grade"
-PRODUCT = "products/perceptual-grade-next-blender"
-BUILD_TARGET = f"//{PRODUCT}:extension[zip]"
+BUILD_TARGET = "//products/perceptual-grade-next-blender:extension[zip]"
+VERSIONS_PATH = Path("products/versions.toml")
+PRODUCT_VERSION_KEY = "perceptual_grade"
+VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
 
 
-def _source_version(path, expected_version):
+def _source_version(path):
     with path.open("rb") as source:
-        manifest = tomllib.load(source)
-    if manifest.get("id") != "perceptual_grade":
-        raise ValueError(f"Unexpected Blender extension in {path}")
-    version = manifest.get("version")
-    if not isinstance(version, str) or not version:
-        raise ValueError(f"Missing Blender extension version in {path}")
-    if expected_version is not None and version != expected_version:
-        raise ValueError(
-            f"Upstream manifest version is {version!r}, expected {expected_version!r}"
-        )
+        versions = tomllib.load(source)
+    product = versions.get(PRODUCT_VERSION_KEY)
+    version = product.get("version") if isinstance(product, dict) else None
+    if not isinstance(version, str) or VERSION_PATTERN.fullmatch(version) is None:
+        raise ValueError(f"Missing or invalid {PRODUCT_VERSION_KEY!r} version in {path}")
     return version
 
 
@@ -73,9 +70,7 @@ def _destination(path):
     return destination
 
 
-def publish_latest(version, destination, *, source_commit=None):
-    if source_commit is None and version is None:
-        raise ValueError("--version is required when --source-commit is not provided")
+def publish_latest(destination, *, source_commit=None):
     if source_commit is not None:
         if (not isinstance(source_commit, str)
                 or re.fullmatch(r"[0-9a-fA-F]{40}", source_commit) is None):
@@ -110,7 +105,7 @@ def publish_latest(version, destination, *, source_commit=None):
             raise ValueError(
                 f"Checked out source commit is {commit}, expected {source_commit}"
             )
-        version = _source_version(checkout / PRODUCT / "blender_manifest.toml", version)
+        version = _source_version(checkout / VERSIONS_PATH)
         print(f"Building Perceptual Grade {version} from upstream commit {commit}", flush=True)
         # The temporary root has its own Buck daemon. Use the standard isolation
         # directory so action paths can match the remote cache.
@@ -136,7 +131,6 @@ def publish_latest(version, destination, *, source_commit=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", help="Expected extension version (required without --source-commit)")
     parser.add_argument(
         "--source-commit",
         help="Build from this full upstream Git SHA and use its manifest version by default",
@@ -149,7 +143,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
-        publish_latest(args.version, args.destination, source_commit=args.source_commit)
+        publish_latest(args.destination, source_commit=args.source_commit)
     except subprocess.CalledProcessError as error:
         detail = error.stderr.strip() if error.stderr else str(error)
         parser.exit(1, f"Extension publication failed: {detail}\n")

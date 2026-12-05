@@ -11,7 +11,7 @@ readonly downstream_repository="rei277hz/perceptual-grade"
 readonly upstream_url="https://github.com/${upstream_repository}.git"
 readonly downstream_url="https://github.com/${downstream_repository}.git"
 readonly downstream_main="refs/heads/main"
-readonly manifest_path="products/perceptual-grade-next-blender/blender_manifest.toml"
+readonly versions_path="products/versions.toml"
 
 fail() {
     printf 'Perceptual Grade sync stopped: %s\n' "$1" >&2
@@ -57,11 +57,9 @@ fi
 comparison="$(gh api "repos/${upstream_repository}/compare/${synced_sha}...${upstream_sha}" --jq '.status')"
 [[ "$comparison" == ahead ]] || fail "Upstream main is not a strict descendant of the latest downstream sync source ($synced_sha)."
 
-manifest_encoded="$(gh api "repos/${upstream_repository}/contents/${manifest_path}?ref=${upstream_sha}" --jq '.content')"
-manifest="$(base64 --decode <<<"$manifest_encoded")" || fail 'Could not decode the pinned upstream manifest.'
-manifest_id="$(awk -F'"' '$1 == "id = " { print $2 }' <<<"$manifest")"
-version="$(awk -F'"' '$1 == "version = " { print $2 }' <<<"$manifest")"
-[[ "$manifest_id" == perceptual_grade ]] || fail 'The pinned upstream manifest is not the Perceptual Grade extension.'
+versions_encoded="$(gh api "repos/${upstream_repository}/contents/${versions_path}?ref=${upstream_sha}" --jq '.content')"
+versions="$(base64 --decode <<<"$versions_encoded")" || fail 'Could not decode the pinned product version registry.'
+version="$(awk -F'"' '$0 == "[perceptual_grade]" { selected = 1; next } /^\[/ { selected = 0 } selected && $1 == "version = " { print $2; exit }' <<<"$versions")"
 [[ "$version" =~ ^[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z.-]+)?$ ]] || fail 'The pinned upstream manifest has an invalid extension version.'
 
 github_git() {

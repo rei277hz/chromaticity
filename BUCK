@@ -1,5 +1,39 @@
-load("//build_defs:artifacts.bzl", "verification_group")
+load("//build_defs:artifacts.bzl", "generate", "python_tool", "verification_group")
 load("//build_defs:perceptual_grade_release.bzl", "perceptual_grade_release")
+
+export_file(
+    name = "product_versions",
+    src = "products/versions.toml",
+    visibility = ["PUBLIC"],
+)
+
+python_tool(
+    name = "product_metadata_generator",
+    srcs = {"product_metadata.py": "build_defs/product_metadata.py"},
+    main_module = "product_metadata",
+)
+
+generate(
+    name = "product_metadata",
+    args = [
+        "--versions-file",
+        "$(location :product_versions)",
+        "--template",
+        "$(location //products/perceptual-grade-next-blender:manifest_template)",
+        "blender/blender_manifest.toml",
+        "--template",
+        "$(location //products/perceptual-grade-dctl:metadata_template)",
+        "dctl/product.toml",
+        "--product",
+        "perceptual_grade",
+    ],
+    outputs = {
+        "blender": "blender/blender_manifest.toml",
+        "dctl": "dctl/product.toml",
+    },
+    tool = ":product_metadata_generator",
+    visibility = ["PUBLIC"],
+)
 
 export_file(
     name = "documentation",

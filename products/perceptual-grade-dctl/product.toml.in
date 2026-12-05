@@ -1,0 +1,2 @@
+id = "perceptual_grade_dctl"
+# The build inserts the shared version from products/versions.toml.

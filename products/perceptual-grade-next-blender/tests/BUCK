@@ -1143,12 +1143,16 @@ python_test(
     srcs = [
         "packaging/test_publish_extension.py",
         "packaging/test_sync_downstream.py",
+        "packaging/test_bump_product_version.py",
     ],
     base_module = "tests.perceptual_grade_blender",
     resources = {
         "sync_downstream.sh": "//products/perceptual-grade-next-blender:sync_downstream_script",
     },
-    deps = ["//products/perceptual-grade-next-blender:workspace_publish_code"],
+    deps = [
+        "//products/perceptual-grade-next-blender:workspace_publish_code",
+        "//tools/release:bump_product_version_lib",
+    ],
 )
 
 RELEASE_SOURCE_EPOCH = read_root_config("perceptual_grade_release", "source_epoch", "1796105417")
@@ -1156,7 +1160,6 @@ RELEASE_SOURCE_EPOCH = read_root_config("perceptual_grade_release", "source_epoc
 perceptual_grade_release(
     name = "release_bundle_fixture",
     source_epoch = RELEASE_SOURCE_EPOCH,
-    tag = "v0.1.0-alpha",
 )
 
 python_test(
@@ -1168,6 +1171,7 @@ python_test(
         "release": ":release_bundle_fixture",
         "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "dctl": "//products/perceptual-grade-dctl:dctl",
+        "versions.toml": "//:product_versions",
         "LICENSE-MIT": "//:license_mit",
         "LICENSE-APACHE": "//:license_apache",
     },

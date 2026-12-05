@@ -18,8 +18,12 @@ SIGNING_KEY = "35C91C0361F52209"
 SIGNING_FINGERPRINT = "16C91356883950CF319E9B7A35C91C0361F52209"
 PACKAGE_FILES = {
     "__init__.py": "# Perceptual Grade package\n",
-    "blender_manifest.toml": 'id = "perceptual_grade"\nversion = "0.1.0"\n',
+    "blender_manifest.toml": 'id = "perceptual_grade"\nversion = "0.2.0"\n',
 }
+UPSTREAM_VERSIONS = (
+    '[perceptual_grade]\nversion = "0.2.0"\n'
+    'release_repository = "rei277hz/perceptual-grade"\n'
+)
 class SyncDownstreamTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -136,7 +140,8 @@ elif endpoint.startswith("repos/rei277hz/chromaticity/compare/"):
 elif endpoint.startswith("repos/rei277hz/chromaticity/contents/"):
     import base64
     emit(base64.b64encode(
-        b'id = "perceptual_grade"\\nversion = "0.1.0"\\n'
+        b'[perceptual_grade]\\nversion = "0.2.0"\\n'
+        b'release_repository = "rei277hz/perceptual-grade"\\n'
     ).decode("ascii"))
 elif endpoint.startswith("repos/rei277hz/perceptual-grade/commits/"):
     query = next((value for value in arguments if value.startswith(".commit.")), "")
@@ -178,7 +183,7 @@ if checkout_commit != source_commit:
 if os.environ.get("PACKAGE_UNCHANGED") != "1":
     for relative_path, contents in {
         "__init__.py": "# Published package update\\n",
-        "blender_manifest.toml": 'id = "perceptual_grade"\\nversion = "0.1.0"\\n',
+        "blender_manifest.toml": 'id = "perceptual_grade"\\nversion = "0.2.0"\\n',
     }.items():
         (destination / relative_path).write_text(contents, encoding="utf-8")
 """
@@ -285,6 +290,9 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *arguments])
         )
         manifest.parent.mkdir(parents=True)
         manifest.write_text(PACKAGE_FILES["blender_manifest.toml"], encoding="utf-8")
+        versions = self.upstream_seed / "products" / "versions.toml"
+        versions.parent.mkdir(parents=True, exist_ok=True)
+        versions.write_text(UPSTREAM_VERSIONS, encoding="utf-8")
         self._run_git("-C", str(self.upstream_seed), "add", "--all")
         self._run_git("-C", str(self.upstream_seed), "commit", "--message", "Upstream source")
         self.upstream_previous_sha = self._run_git(
@@ -465,6 +473,7 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *arguments])
         self.assertTrue(any("format=%GP" in " ".join(args)
                             for args in self._git_invocations()))
         self.assertIn("compare", self.gh_log.read_text())
+        self.assertIn("products/versions.toml?ref=", self.gh_log.read_text())
 
     def test_publishes_the_pinned_package_snapshot(self):
         self._write_state()
@@ -485,7 +494,7 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *arguments])
         self.assertEqual(
             self._run_git("--git-dir", str(self.remote), "show",
                           f"{tip}:blender_manifest.toml").stdout,
-            'id = "perceptual_grade"\nversion = "0.1.0"\n',
+            'id = "perceptual_grade"\nversion = "0.2.0"\n',
         )
         self.assertEqual(
             self._run_git("--git-dir", str(self.remote), "show", "-s",

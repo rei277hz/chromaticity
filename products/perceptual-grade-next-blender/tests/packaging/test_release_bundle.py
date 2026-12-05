@@ -4,13 +4,18 @@ from importlib.resources import files
 import os
 import stat
 import time
+import tomllib
 import unittest
 import zipfile
 
 
-BLENDER_ZIP = "perceptual_grade-v0.1.0-alpha.zip"
-DCTL_ZIP = "perceptual_grade_dctl-v0.1.0-alpha.zip"
 SOURCE_EPOCH = int(os.environ["PG_RELEASE_SOURCE_EPOCH"])
+PRODUCT_VERSION = tomllib.loads(
+    (files("tests.perceptual_grade_blender") / "versions.toml").read_text(encoding="utf-8")
+)["perceptual_grade"]["version"]
+RELEASE_TAG = f"v{PRODUCT_VERSION}-alpha"
+BLENDER_ZIP = f"perceptual_grade-{RELEASE_TAG}.zip"
+DCTL_ZIP = f"perceptual_grade_dctl-{RELEASE_TAG}.zip"
 # The DOS timestamp field rounds down to an even UTC second.
 MEMBER_DATE = time.gmtime(SOURCE_EPOCH - SOURCE_EPOCH % 2)[:6]
 DCTL_STAGES = (
@@ -65,9 +70,26 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(archive.namelist(), sorted(expected_sources))
             for entry in archive.infolist():
                 with self.subTest(member=entry.filename):
-                    self.assertEqual(archive.read(entry), expected_sources[entry.filename].read_bytes())
+                    contents = archive.read(entry)
+                    self.assertEqual(contents, expected_sources[entry.filename].read_bytes())
+                    if entry.filename.endswith(".dctl"):
+                        first_line = contents.decode("utf-8").splitlines()[0]
+                        self.assertTrue(
+                            first_line.startswith(f"// Perceptual Grade {PRODUCT_VERSION} |"),
+                            first_line,
+                        )
                     self.assertEqual(entry.date_time, MEMBER_DATE)
                     self.assertEqual(entry.extra, b"")
                     self.assertEqual(entry.create_system, 3)
                     self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
                     self.assertEqual(entry.compress_type, zipfile.ZIP_DEFLATED)
+
+    def test_blender_and_dctl_metadata_share_the_registry_version(self):
+        with (self.release / BLENDER_ZIP).open("rb") as bundle, zipfile.ZipFile(bundle) as archive:
+            manifest = tomllib.loads(archive.read("blender_manifest.toml").decode("utf-8"))
+        self.assertEqual(manifest["version"], PRODUCT_VERSION)
+
+        generated = self.resources / "dctl"
+        for filename in ("Perceptual-Grade-1-Linear.dctl", "Perceptual-Grade-2-Cone-Warp.dctl"):
+            first_line = (generated / filename).read_text(encoding="utf-8").splitlines()[0]
+            self.assertTrue(first_line.startswith(f"// Perceptual Grade {PRODUCT_VERSION} |"), first_line)
