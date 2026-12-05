@@ -28,7 +28,7 @@ class TemplateHostTests(unittest.TestCase):
                                  if path and Path(path).exists()],
                 "test_module": os.environ["PG_TEMPLATE_TEST_MODULE"],
                 "blender_version": [int(part) for part in os.environ.get(
-                    "PG_TEMPLATE_BLENDER_VERSION", "5.2.4").split(".")],
+                    "PG_TEMPLATE_BLENDER_VERSION", "5.2.5").split(".")],
             }), encoding="utf-8")
             environment = {
                 key: value for key, value in os.environ.items()

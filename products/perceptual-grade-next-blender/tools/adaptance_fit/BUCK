@@ -1,0 +1,36 @@
+load("//build_defs:artifacts.bzl", "generate")
+
+python_library(
+    name = "fit_sources",
+    srcs = {"fit_adaptance.py": "fit_adaptance.py"},
+    base_module = "tools.perceptual_grade.adaptance_fit",
+    deps = ["//third_party:numpy"],
+)
+
+python_binary(
+    name = "fit",
+    main_module = "tools.perceptual_grade.adaptance_fit.fit_adaptance",
+    visibility = ["PUBLIC"],
+    deps = [":fit_sources"],
+)
+
+python_test(
+    name = "production_coefficients",
+    srcs = {"test_production_coefficients.py": "test_production_coefficients.py"},
+    base_module = "tools.perceptual_grade.adaptance_fit",
+    deps = [
+        ":fit_sources",
+        "//products/perceptual-grade-next-blender:template_build",
+    ],
+)
+
+generate(
+    name = "coefficients",
+    outputs = {
+        "coefficients": "coefficients.json",
+        "report": "report.md",
+        "details": "report.json",
+    },
+    tool = ":fit",
+    visibility = ["PUBLIC"],
+)

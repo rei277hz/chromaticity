@@ -1,0 +1,6 @@
+python_library(
+    name = "bump_product_version_lib",
+    srcs = {"bump_product_version.py": "bump_product_version.py"},
+    base_module = "",
+    visibility = ["PUBLIC"],
+)

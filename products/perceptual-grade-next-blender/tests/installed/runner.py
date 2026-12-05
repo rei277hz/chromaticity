@@ -1330,17 +1330,46 @@ finally:
 assert nodes._parameter_kernel_valid(shader_kernel)
 
 compositor_kernel = shared_compositor_node.node_tree
-sample_id = next(item[stage2_bindings.PARAMETER_SAMPLE_ID]
-                 for item in compositor_kernel.nodes
-                 if item.get(stage2_bindings.PARAMETER_SAMPLE_SELECTOR))
+compositor_selector = next(item for item in compositor_kernel.nodes
+                           if item.get(stage2_bindings.PARAMETER_SAMPLE_SELECTOR))
+assert compositor_selector.bl_idname == 'CompositorNodeSwitch'
+for input_name in ('Switch', 'Off', 'On'):
+    compositor_link = compositor_selector.inputs[input_name].links[0]
+    compositor_source, compositor_target = (
+        compositor_link.from_socket, compositor_link.to_socket,
+    )
+    compositor_kernel.links.remove(compositor_link)
+    assert not nodes._parameter_kernel_valid(compositor_kernel)
+    compositor_kernel.links.new(compositor_source, compositor_target)
+    assert nodes._parameter_kernel_valid(compositor_kernel)
+off_link = compositor_selector.inputs['Off'].links[0]
+off_source, off_target = off_link.from_socket, off_link.to_socket
+on_source = compositor_selector.inputs['On'].links[0].from_socket
+compositor_kernel.links.remove(off_link)
+compositor_kernel.links.new(on_source, off_target)
+assert not nodes._parameter_kernel_valid(compositor_kernel)
+compositor_kernel.links.remove(off_target.links[0])
+compositor_kernel.links.new(off_source, off_target)
+assert nodes._parameter_kernel_valid(compositor_kernel)
 map_uv = next(item for item in compositor_kernel.nodes
               if item.bl_idname == "CompositorNodeMapUV"
-              and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) == sample_id
-              and item.get(stage2_bindings.PARAMETER_SAMPLE_BANK) == 0)
+              and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) is not None)
+sample_id = map_uv[stage2_bindings.PARAMETER_SAMPLE_ID]
+wrong_role_selector = next(item for item in compositor_kernel.nodes
+                           if item.get(stage2_bindings.PARAMETER_SAMPLE_SELECTOR)
+                           and item[stage2_bindings.PARAMETER_SAMPLE_ROLE]
+                           != map_uv[stage2_bindings.PARAMETER_SAMPLE_ROLE])
+map_image_link = map_uv.inputs['Image'].links[0]
+map_image_source, map_image_target = map_image_link.from_socket, map_image_link.to_socket
+compositor_kernel.links.remove(map_image_link)
+compositor_kernel.links.new(wrong_role_selector.outputs['Image'], map_image_target)
+assert not nodes._parameter_kernel_valid(compositor_kernel)
+compositor_kernel.links.remove(map_image_target.links[0])
+compositor_kernel.links.new(map_image_source, map_image_target)
+assert nodes._parameter_kernel_valid(compositor_kernel)
 separate = next(item for item in compositor_kernel.nodes
                 if item.bl_idname == "CompositorNodeSeparateColor"
-                and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) == sample_id
-                and item.get(stage2_bindings.PARAMETER_SAMPLE_BANK) == 0)
+                and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) == sample_id)
 compositor_link = separate.inputs["Image"].links[0]
 compositor_source, compositor_target = (
     compositor_link.from_socket, compositor_link.to_socket,
@@ -1351,7 +1380,9 @@ compositor_kernel.links.new(compositor_source, compositor_target)
 assert nodes._parameter_kernel_valid(compositor_kernel)
 other_map_uv = next(item for item in compositor_kernel.nodes
                     if item.bl_idname == "CompositorNodeMapUV"
-                    and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) != sample_id)
+                    and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) != sample_id
+                    and item.inputs["UV"].is_linked
+                    and item.inputs["UV"].links[0].from_socket != map_uv.inputs["UV"].links[0].from_socket)
 wrong_uv_link = other_map_uv.inputs["UV"].links[0]
 wrong_uv = (wrong_uv_link.from_socket, wrong_uv_link.to_socket)
 original_uv_link = map_uv.inputs["UV"].links[0]
@@ -1361,6 +1392,14 @@ compositor_kernel.links.new(wrong_uv[0], map_uv.inputs["UV"])
 assert not nodes._parameter_kernel_valid(compositor_kernel)
 compositor_kernel.links.remove(map_uv.inputs["UV"].links[0])
 compositor_kernel.links.new(original_uv[0], original_uv[1])
+assert nodes._parameter_kernel_valid(compositor_kernel)
+interpolated_map = next(item for item in compositor_kernel.nodes
+                        if item.bl_idname == 'CompositorNodeMapUV'
+                        and item.get(stage2_bindings.PARAMETER_SAMPLE_ID) is not None
+                        and item.inputs['Interpolation'].default_value == 'Bilinear')
+interpolated_map.inputs['Interpolation'].default_value = 'Nearest'
+assert not nodes._parameter_kernel_valid(compositor_kernel)
+interpolated_map.inputs['Interpolation'].default_value = 'Bilinear'
 assert nodes._parameter_kernel_valid(compositor_kernel)
 
 # Native removal can invalidate an image without going through node teardown.

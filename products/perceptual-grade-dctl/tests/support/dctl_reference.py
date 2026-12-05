@@ -88,7 +88,7 @@ def apply_tone_fit(stage, wire, tone, controls):
     if compression > 0.:
         origin_gain *= .5
 
-    unified = stage in UNIFIED_CHROMA_STAGES
+    unified = stage in UNIFIED_CHROMA_STAGES or stage == "tone_stage"
     influence = 1. if unified else controls.get("hkInfluence", 1.)
 
     def tone_ray(scale, ja, hk_chroma):
@@ -149,6 +149,9 @@ def apply_tone_fit(stage, wire, tone, controls):
 
     height = abs(ja)
     chroma = np.hypot(ab[:, 0], ab[:, 1])
+    if stage == "tone_stage":
+        gain = tone_gain(height, chroma)
+        return cone_reference.pack(ja * gain, ab[:, 0] * gain, ab[:, 1] * gain)
     if unified != bool(invert):
         gain = tone_gain(height, chroma)
         c_gain = chroma_gain(height * gain, chroma * gain)
@@ -159,14 +162,172 @@ def apply_tone_fit(stage, wire, tone, controls):
     return cone_reference.pack(ja * gain, mapped_ab[:, 0], mapped_ab[:, 1])
 
 
+def warp6(wire, controls):
+    angles = np.arange(30, 360, 60)
+
+    def sliders(name):
+        return np.array([controls.get(f"{name}{angle}", 0.) for angle in angles])
+
+    def rays(degrees):
+        radians = np.deg2rad(degrees)
+        return np.stack((np.cos(radians), np.sin(radians)), axis=-1)
+
+    exposure = sliders("exposureStops")
+    radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
+    radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
+    marker = np.tile([400., 0., 400.], (len(wire), 1))
+    for values, low, high in ((exposure, -6., 6.), (radial_spread, -100., 150.), (tangent_spread, -100., 150.),
+                              (radial_offset, -180., 180.), (tangent_offset, -180., 180.)):
+        if not np.all((low <= values) & (values <= high)):
+            return marker
+    radial_output = (1. + radial_spread / 100.)[:, None] * rays(angles + radial_offset)
+    tangent_output = (1. + tangent_spread / 100.)[:, None] * rays(angles + 90. + tangent_offset)
+    matrices = (radial_output[:, :, None] * rays(angles)[:, None, :]
+                + tangent_output[:, :, None] * rays(angles + 90.)[:, None, :])
+
+    def matrix_at(degrees):
+        sector, fraction = np.divmod((degrees - angles[0]) / 60., 1.)
+        left = sector.astype(int) % 6
+        return matrices[left] + fraction[:, None, None] * (matrices[(left + 1) % 6] - matrices[left])
+
+    def mapped_degrees(degrees, transforms):
+        mapped = np.einsum("nij,nj->ni", transforms, rays(degrees))
+        return np.rad2deg(np.arctan2(mapped[:, 1], mapped[:, 0]))
+
+    # Sample the entire circle independently of the DCTL's analytic certificate.
+    # This also brackets the inverse when one sector spans over half the output circle.
+    grid = np.linspace(angles[0], angles[0] + 360., 6 * 256 + 1)
+    grid_matrices = matrix_at(grid)
+    grid_output = np.unwrap(mapped_degrees(grid, grid_matrices), period=360.)
+    if (np.any(np.linalg.det(grid_matrices) <= 1.e-12) or np.any(np.diff(grid_output) <= 0.)
+            or not np.isclose(grid_output[-1] - grid_output[0], 360.)):
+        return marker
+
+    point = cone_reference.enter(wire)
+    ab = point.q[:, 1:]
+    angle = np.rad2deg(np.arctan2(ab[:, 1], ab[:, 0]))
+    invert = controls.get("direction", 0)
+    if invert:
+        target = grid_output[0] + np.mod(angle - grid_output[0], 360.)
+        right = np.clip(np.searchsorted(grid_output, target), 1, len(grid) - 1)
+        low, high = grid[right - 1], grid[right]
+        output_low = grid_output[right - 1]
+        for _ in range(45):
+            middle = (low + high) / 2.
+            output = mapped_degrees(middle, matrix_at(middle))
+            output += 360. * np.ceil((output_low - output) / 360.)
+            below = output < target
+            low, high = np.where(below, middle, low), np.where(below, high, middle)
+        angle = (low + high) / 2.
+        transformed = np.linalg.solve(matrix_at(angle), ab[..., None])[..., 0]
+    else:
+        transformed = np.einsum("nij,nj->ni", matrix_at(angle), ab)
+
+    # After undoing the chroma matrix, the common exposure gain cancels in saturation.
+    chroma = np.linalg.norm(transformed if invert else ab, axis=-1)
+    total = np.hypot(point.ja, chroma)
+    fade = np.clip(np.divide(chroma, .1 * total, out=np.zeros_like(total), where=total > 0.), 0., 1.)
+    fade = fade * fade * (3. - 2. * fade)
+    hue_stops = np.interp(angle, angles, exposure, period=360.)
+    stops = exposure.mean() + fade * (hue_stops - exposure.mean())
+    gain = np.exp2(-stops if invert else stops)
+    return cone_reference.pack(gain * point.ja, gain * transformed[:, 0], gain * transformed[:, 1])
+
+
+def adaptation(wire, tone, controls):
+    point = cone_reference.enter(wire)
+    height = abs(point.ja)
+    anchors = np.r_[0., 100. * tone.target[1:]]
+    targets = np.column_stack([
+        np.interp(height, anchors, [0.] + [controls.get(f"tone{row}Adaptance{axis}", 0.) for row in "SMWH"])
+        for axis in "AB"
+    ])
+    ab = adaptation_map(point.q[:, 1:], targets,
+                        controls.get("adaptanceHalfSaturation", .25) * height,
+                        bool(controls.get("direction", 0)))
+    return cone_reference.pack(point.ja, ab[:, 0], ab[:, 1])
+
+
+def adaptation_map(ab, targets, reach, invert):
+    """Float64 form of the DCTL's signed, constant-speed chromatic displacement."""
+    length = np.linalg.norm(targets, axis=-1)
+    direction = np.divide(targets, length[:, None], out=np.zeros_like(targets),
+                          where=length[:, None] > 0.)
+    exact = np.zeros_like(length, dtype=bool)
+    if invert:
+        exact = np.all(ab == targets, axis=-1)
+    else:
+        exact = np.all(ab == 0., axis=-1)
+    normalizer = np.maximum.reduce((np.max(np.abs(ab), axis=-1), length, reach))
+    normalizer = np.where(normalizer == 0., 1., normalizer)
+    a, b = ab[:, 0] / normalizer, ab[:, 1] / normalizer
+    along = a * direction[:, 0] + b * direction[:, 1]
+    across = b * direction[:, 0] - a * direction[:, 1]
+    sign = -1. if invert else 1.
+    step = sign * length / normalizer
+    reach_fourth = (reach / normalizer) ** 4
+    center_travel = reach_fourth + step ** 4 * .2
+    low, high = np.zeros_like(length), np.full_like(length, 2.)
+    for _ in range(64):
+        multiplier = (low + high) / 2.
+        half_step = .5 * step * multiplier
+        half_squared = half_step * half_step
+        middle = along + half_step
+        middle_squared = middle * middle
+        joint = middle_squared + across * across
+        mean = (reach_fourth + joint * joint
+                + 2. * half_squared * (middle_squared + across * across / 3.)
+                + .2 * half_squared * half_squared)
+        below = multiplier * mean < center_travel
+        low, high = np.where(below, multiplier, low), np.where(below, high, multiplier)
+    shift = sign * length * ((low + high) / 2.)
+    result = ab + shift[:, None] * direction
+    result[exact | (length == 0.)] = np.where(invert, 0., targets)[exact | (length == 0.)]
+    return result
+
+
+def staged_appearance(wire, controls):
+    point = cone_reference.enter(wire)
+    height = abs(point.ja)
+    chroma = np.hypot(point.q[:, 1], point.q[:, 2])
+    pivot = height * jc_global_shape.saturation_at_position(controls.get("saturationPivot", .5))
+    contrast = controls.get("saturationContrast", 1.)
+    muted = controls.get("mutedGain", 1.)
+    tone = height / (100. * controls.get("cToneCrossover", .45))
+
+    def map_radius(radius):
+        below = radius < pivot
+        weight = np.divide(radius, pivot, out=np.zeros_like(radius), where=below)
+        mapped = np.where(below, radius / (contrast + (1. - contrast) * weight),
+                          pivot + contrast * (radius - pivot))
+        return jc_global_shape.tonal_chroma_gain(tone, height * (35. / 75.), muted * mapped,
+                                                 controls, linear_gain=True)
+
+    if controls.get("direction", 0):
+        # Bound the inverse with the minimum possible total gain, then solve the
+        # forward equation independently of the DCTL's analytic inverse.
+        min_tonal_gain = np.exp2(min(0., controls.get("shadowChroma", 0.), controls.get("highlightChroma", 0.)))
+        high = chroma / (muted * min(contrast, 1. / contrast) * min_tonal_gain)
+        low = np.zeros_like(chroma)
+        for _ in range(60):
+            middle = (low + high) / 2.
+            below = map_radius(middle) < chroma
+            low, high = np.where(below, middle, low), np.where(below, high, middle)
+        radius = (low + high) / 2.
+    else:
+        radius = map_radius(chroma)
+    scale = np.divide(radius, chroma, out=np.ones_like(chroma), where=chroma > 0.)
+    return cone_reference.pack(point.ja, point.q[:, 1] * scale, point.q[:, 2] * scale)
+
+
 def apply(stage, values, controls):
     """Evaluate one node using only its own input for all selectors and repair."""
     values = np.asarray(values, dtype=np.float64)
-    if stage == "linear":
+    if stage in ("linear", "linear_new", "linear_legacy"):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
-    if stage == "input":
+    if stage in ("input", "input_new", "input_legacy"):
         return cone_reference.from_xyz(values)
-    if stage == "output":
+    if stage in ("output", "output_new", "output_legacy"):
         defaults = OutputCompressionSettings()
         compression = OutputCompressionSettings(
             enabled=bool(controls.get("saturationCompression", defaults.enabled)),
@@ -177,11 +338,17 @@ def apply(stage, values, controls):
                                      pivot=controls.get("densityPivot", .5))
     if stage in GLOBAL_SHAPE_PROTOTYPES:
         return jc_global_shape.apply(values, controls)
+    if stage == "warp6":
+        return warp6(values, controls)
+    if stage == "appearance":
+        return staged_appearance(values, controls)
     if stage in OVERLAP_PROTOTYPES:
         controls = overlap_settings(stage, controls)
         stage = "jc"
     tone = Tone(tone_settings(controls))
-    if stage in (*TONE_FIT_PROTOTYPES, *TONE_FIT_LINEAR_GAIN_PROTOTYPES, *UNIFIED_CHROMA_STAGES):
+    if stage == "adaptation":
+        return adaptation(values, tone, controls)
+    if stage in ("tone_stage", *TONE_FIT_PROTOTYPES, *TONE_FIT_LINEAR_GAIN_PROTOTYPES, *UNIFIED_CHROMA_STAGES):
         return apply_tone_fit(stage, values, tone, controls)
     if stage in GAIN_PROTOTYPES:
         return jc_gain.apply(stage, values, tone, overlap_settings(stage, controls))

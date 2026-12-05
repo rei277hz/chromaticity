@@ -35,9 +35,10 @@ class FormattingInventoryTests(unittest.TestCase):
 
     def maintained(self):
         tracked = [f"{PRODUCT}/{name}" for name in
-                   ("BUCK", "PACKAGE", "requirements/inventory.bzl", "blender_manifest.toml", "requirements/node.inv")]
+                   ("BUCK", "PACKAGE", "requirements/inventory.bzl", "blender_manifest.toml.in", "requirements/node.inv")]
+        tracked.append("products/versions.toml")
         untracked = [f"{PRODUCT}/{name}" for name in
-                     ("tests/BUCK", "tools/BUCK_TREE", "tools/query.bxl", "tools/untracked.bzl", "tests/fixture.toml", "tests/sample.inv")]
+                     ("tests/BUCK", "tools/BUCK_TREE", "tools/query.bxl", "tools/untracked.bzl", "tests/fixture.toml", "tests/manifest.toml.in", "tests/sample.inv")]
         for name in tracked + untracked:
             self.write(name)
         self.track(tracked)
@@ -50,6 +51,8 @@ class FormattingInventoryTests(unittest.TestCase):
         self.assertEqual(groups["build"], [f"{PRODUCT}/BUCK", f"{PRODUCT}/tests/BUCK"])
         self.assertIn(f"{PRODUCT}/PACKAGE", groups["starlark"])
         self.assertIn(f"{PRODUCT}/tests/fixture.toml", groups["toml"])
+        self.assertIn(f"{PRODUCT}/blender_manifest.toml.in", groups["toml"])
+        self.assertIn("products/versions.toml", groups["toml"])
         self.assertEqual(groups["json"], [f"{PRODUCT}/requirements/node.inv", f"{PRODUCT}/tests/sample.inv"])
 
     def test_excludes_programs_generated_files_caches_and_symlinks(self):
@@ -64,6 +67,7 @@ class FormattingInventoryTests(unittest.TestCase):
                       "products/perceptual-grade-blender/BUCK",
                       "products/perceptual-grade-blender/requirements/output.inv",
                       "products/perceptual-grade-blender/blender_manifest.toml",
+                      "products/perceptual-grade-dctl/product.toml.in", "products/other.toml",
                       "products/perceptual-grade-next-blender-backup/BUCK",
                       f"{PRODUCT}/.cargo/tracked.toml", f"{PRODUCT}/buck-out/tracked.bzl"]
         for name in protected:
@@ -88,9 +92,10 @@ class FormattingInventoryTests(unittest.TestCase):
     def test_sapling_inventory_collects_tracked_and_unignored_unknown_files(self):
         expected = self.maintained()
         tracked = [f"{PRODUCT}/{name}" for name in
-                   ("BUCK", "PACKAGE", "requirements/inventory.bzl", "blender_manifest.toml", "requirements/node.inv")]
+                   ("BUCK", "PACKAGE", "requirements/inventory.bzl", "blender_manifest.toml.in", "requirements/node.inv")]
+        tracked.append("products/versions.toml")
         unknown = [f"{PRODUCT}/{name}" for name in
-                   ("tests/BUCK", "tools/BUCK_TREE", "tools/query.bxl", "tools/untracked.bzl", "tests/fixture.toml", "tests/sample.inv")]
+                   ("tests/BUCK", "tools/BUCK_TREE", "tools/query.bxl", "tools/untracked.bzl", "tests/fixture.toml", "tests/manifest.toml.in", "tests/sample.inv")]
         unknown += ["libraries/perceptual-grade-core/BUCK", "products/perceptual-grade-blender/BUCK"]
         commands = []
 
@@ -117,7 +122,8 @@ class FormattingInventoryTests(unittest.TestCase):
 
     def test_check_and_fix_pass_only_explicit_product_paths(self):
         self.write(f"{PRODUCT}/BUCK")
-        self.write(f"{PRODUCT}/blender_manifest.toml")
+        self.write(f"{PRODUCT}/blender_manifest.toml.in")
+        self.write("products/versions.toml")
         self.write("libraries/perceptual-grade-core/BUCK")
         self.write("products/perceptual-grade-blender/blender_manifest.toml")
         for arguments, mode in (([], "check"), (["--fix"], "fix")):
@@ -128,7 +134,9 @@ class FormattingInventoryTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[0].args[0],
                              ["buildifier", f"-mode={mode}", "-lint=off", "-type=build", f"{PRODUCT}/BUCK"])
             self.assertEqual(run.call_args_list[1].args[0],
-                             ["taplo", "fmt", *([] if arguments else ["--check"]), f"{PRODUCT}/blender_manifest.toml"])
+                             ["taplo", "fmt", "--config", str(formatting.TAPLO_CONFIG),
+                              *([] if arguments else ["--check"]),
+                              f"{PRODUCT}/blender_manifest.toml.in", "products/versions.toml"])
             self.assertEqual(run.call_count, 2)
 
     def test_missing_starlark_files_do_not_expand_lint_to_other_products(self):

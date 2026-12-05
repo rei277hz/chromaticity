@@ -20,10 +20,10 @@ import numpy as np
 from color_tools.kernel import prepare, prepare_linear
 from color_tools.kernel.boundary import prepare_boundary
 from color_tools.kernel.color_prepare import _generate_field, _prepare_tables
-from color_tools.kernel.layouts import supported_cells
+from color_tools.kernel.layouts import FIELD_CELLS, packed_shape, segment_cells, supported_cells
 from color_tools.kernel.tables import build_diagnostic_table, TABLE_ERROR_LIMIT
 from . import cases, full_cases, oracle
-from .evaluate import assess, evidence_hashes
+from .evaluate import assess, evidence_hashes, reconstructed_ap1_containment
 from .field_effects import ATTRIBUTES, _candidate as color_candidate
 from .gpu_report import _json_values
 from .hdr_metrics import HDRDisplay, compare
@@ -217,14 +217,11 @@ def _render(prepared, values, context, expected, *, required_roles=(), backend='
                               missing_roles=sorted(missing))
         actual = fixture.render()
         assessment = assess(actual, expected, values)
-        native = actual['rgb'] @ np.linalg.inv(expected['to_scene']).T
-        magnitude = np.maximum(1., np.max(abs(native), axis=-1))
-        violation = np.maximum(np.max(-native, axis=-1), np.max(native-1024., axis=-1))
-        containment = float(np.max(np.maximum(0., violation)/magnitude, initial=0))
+        containment = float(np.max(reconstructed_ap1_containment(actual['rgb'], expected), initial=0))
         finite = all(np.isfinite(actual[key]).all() for key in ('rgb','alpha','valid','margin','saturated'))
         result = dict(status='measured' if finite else 'nonfinite', **execution, image_receipts=images,
                       scene_linear=assessment,
-                      final_rgb_passed=bool(assessment['passed'] and finite and containment <= 8e-6),
+                      final_rgb_passed=bool(assessment['passed'] and finite),
                       containment_max_normalized=containment, stats=actual['stats'],
                       node_budget_passed=actual['stats']['expanded_nodes'] < 1000,
                       render_seconds=actual['seconds'], readback_seconds=actual['readback_seconds'],
@@ -284,11 +281,11 @@ def _make_candidate(base, spec, boundary_cache):
         key = (base.fl, base.aw, base.gamma, spec['low_cells'], spec['high_cells'], spec['hue_cells'])
         if key not in boundary_cache:
             boundary_cache[key] = generate_boundary(*key[:3], low_cells=key[3], high_cells=key[4],
-                                                    hue_cells=key[5], enforce_accuracy=False)
+                                                    hue_cells=key[5])
         boundary = boundary_cache[key]
         metadata = dict(**_texture_metadata(role, boundary),
-                        corrected_radius_error=boundary.max_error, corrected_radius_limit=2e-5,
-                        field_passed=bool(boundary.max_error <= 2e-5), probes=boundary.probe_count,
+                        corrected_radius_error=boundary.max_error, radius_precision='diagnostic',
+                        field_passed=True, probes=boundary.probe_count,
                         audit_complete=True, seed_split=boundary.seed_split,
                         low_cells=boundary.seed_low_cells, high_cells=boundary.seed_high_cells,
                         hue_cells=boundary.seed_hue_cells, correction_steps=boundary.correction_steps)
@@ -407,19 +404,15 @@ def toe_admission(report):
             rejected.append('No native toe sampling was measured')
         if any(row.get('final_rgb_passed') is not True for row in measured):
             rejected.append('Final scene-linear RGB comparison failed')
-        if any(not np.isfinite(row.get('containment_max_normalized', np.inf))
-               or row.get('containment_max_normalized', np.inf) > 8e-6 for row in measured):
-            rejected.append('Containment check failed or is missing')
         if any(row.get('changed_validity_pixels') != 0 for row in measured):
             rejected.append('Validity flags changed or were not compared')
         if any(row.get('changed_saturation_pixels') != 0 for row in measured):
             rejected.append('Saturation flags changed or were not compared')
         if any(not row.get('image_receipts', {}).get('Web toes', {}).get('verified') for row in measured):
             rejected.append('Native toe image readback is missing')
-        segment_cells = min(spec['cells'], 8192)
-        segments = spec['cells'] // segment_cells
-        expected_shape = [segments, segment_cells + 1, 4]
-        expected_bytes = segments * (segment_cells + 1) * 16
+        expected_shape = _field_shape('Web toes', spec['cells'])
+        height, width, _ = expected_shape
+        expected_bytes = height * width * 16
         for row in measured:
             metadata = next((item for item in row.get('texture_metadata', ())
                              if item.get('name') == 'Web toes'), None)
@@ -427,7 +420,7 @@ def toe_admission(report):
             if (metadata is None or metadata.get('cells') != spec['cells']
                     or metadata.get('shape') != expected_shape
                     or metadata.get('bytes') != expected_bytes
-                    or receipt.get('size') != [segment_cells + 1, segments]
+                    or receipt.get('size') != [width, height]
                     or receipt.get('bytes') != expected_bytes):
                 rejected.append('Candidate toe dimensions or byte count differ from the requested layout')
                 break
@@ -466,8 +459,10 @@ def toe_admission(report):
 
 
 def _field_shape(role, cells):
-    """Expected RGBA32F packing for Compact Adaptance."""
-    segment = min(cells, 8192)
+    """Expected RGBA32F packing for a single-row Compact Adaptance or Web toe field."""
+    if cells == FIELD_CELLS[role]:
+        return list(packed_shape(role, 1))
+    segment = segment_cells(role, cells)
     height = cells//segment
     return [1 << (height-1).bit_length(), segment+1, 4]
 
@@ -563,9 +558,8 @@ def field_admission(report):
     if len(by_key) != len(baselines) or set(by_key) != expected:
         reasons.append('Baseline coverage is incomplete or duplicated')
     if any(row.get('status') != 'measured' or row.get('final_rgb_passed') is not True
-           or not np.isfinite(row.get('containment_max_normalized', np.inf))
-           or row.get('containment_max_normalized', np.inf) > 8e-6 for row in baselines):
-        reasons.append('Baseline contains a nonfinite or failed final-output/containment comparison')
+           for row in baselines):
+        reasons.append('Baseline final output failed')
     if any(not isinstance(row.get('node_budget_passed'), bool) for row in baselines):
         reasons.append('Baseline node-budget checks are missing')
     if len({spec['id'] for spec in specs}) != len(specs):
@@ -623,9 +617,6 @@ def field_admission(report):
                     rejected.append('Candidate native image does not match the scalar-diagnostic payload')
         if any(row.get('final_rgb_passed') is not True for row in measured):
             rejected.append('Final scene-linear RGB comparison failed')
-        if any(not np.isfinite(row.get('containment_max_normalized', np.inf))
-               or row.get('containment_max_normalized', np.inf) > 8e-6 for row in measured):
-            rejected.append('Containment check failed or is missing')
         if any(row.get('changed_validity_pixels') != 0 for row in measured):
             rejected.append('Validity flags changed or were not compared')
         if any(row.get('changed_saturation_pixels') != 0 for row in measured):
@@ -710,7 +701,7 @@ def _markdown(report):
                      ' | '.join(f'{value:.9g}' for value in maximums) + f' | {percentage} | {failed} |')
     lines += ['', 'The table reports maxima over measured rows, not pooled percentiles. JSON retains per-row distributions and full worst-pixel witnesses.',
               'Code values are fractional full-range 10-bit RGB after the pinned ACES HDR-1000/PQ view. Near-black percentages are excluded below one reference code; their absolute errors remain recorded.',
-              'Web toes and Compact Adaptance retain raw scalar results and use HDR layout budgets with final-output, flag, and containment checks. Other roles use scalar and local gates.', '']
+              'Web toes and Compact Adaptance retain raw scalar results and use HDR layout budgets with final-output and flag checks. Boundary radius and reconstructed AP1 containment are diagnostics.', '']
     admission = report.get('toe_admission')
     if admission is not None:
         lines += [f"Web-toe HDR admission: smallest passing supported size **{admission['selected_cells']} cells** "

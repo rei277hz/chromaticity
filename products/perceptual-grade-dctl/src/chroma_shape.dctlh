@@ -1,0 +1,20 @@
+__DEVICE__ float pg_chroma_contrast_gain(float chroma, float pivotChroma, float gain) {
+    if (pivotChroma == 0.0f) return gain;
+    // Both branches fix the pivot. Using reciprocal gain inverts either branch.
+    if (chroma < pivotChroma) {
+        float ratio = chroma / pivotChroma;
+        return 1.0f / (gain * (1.0f - ratio) + ratio);
+    }
+    float ratio = pivotChroma / chroma;
+    return gain * (1.0f - ratio) + ratio;
+}
+
+__DEVICE__ float pg_picker_saturation(float u) {
+    // HDR Color Picker RADIUS_K / 75 from //libraries/hdr-color-picker-core:radius_fit.
+    return (34.09902169100728f / 75.0f) * u / _sqrtf((1.0f - u) * (1.0f + u));
+}
+
+__DEVICE__ float pg_chroma_tone_amount(float height, float crossoverJ, float shadow, float highlight) {
+    float offset = height / crossoverJ - 1.0f;
+    return (offset < 0.0f ? shadow : highlight) * pg_jc_surface_smoothstep(_fabs(offset));
+}

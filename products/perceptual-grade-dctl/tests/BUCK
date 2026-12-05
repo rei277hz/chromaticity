@@ -3,7 +3,10 @@ load("//build_defs:test_tools.bzl", "compilers")
 
 python_library(
     name = "dctl_parser",
-    srcs = {"dctl.py": "support/dctl.py"},
+    srcs = {
+        "dctl.py": "support/dctl.py",
+        "stages.py": "//products/perceptual-grade-dctl:stage_manifest",
+    },
     base_module = "tests.support",
     visibility = ["PUBLIC"],
     deps = ["//tools/dctl-testing:parser"],
@@ -21,6 +24,8 @@ generate(
     args = [
         "--dctl-dir",
         "$(location //products/perceptual-grade-dctl:dctl)",
+        "--legacy-dir",
+        "$(location //products/perceptual-grade-dctl:dctl_legacy)",
         "--standalone-dir",
         "$(location //products/perceptual-grade-dctl:standalone_tone_jc)",
         "--prototype-dir",
@@ -87,6 +92,7 @@ python_library(
     resources = {
         "oracle": ":oracle",
         "stages": "//products/perceptual-grade-dctl:dctl",
+        "legacy": "//products/perceptual-grade-dctl:dctl_legacy",
         "standalone_tone_jc": "//products/perceptual-grade-dctl:standalone_tone_jc",
         "prototypes": "//products/perceptual-grade-dctl:jc_prototype",
         "surfaces": "//products/perceptual-grade-dctl:jc_surface_prototype",
@@ -120,7 +126,7 @@ python_test(
 
 python_test(
     name = "numerical",
-    srcs = ["test_numerical.py"],
+    srcs = ["test_numerical.py", "test_stage_chain.py"],
     base_module = "tests.dctl",
     deps = [":support"],
 )

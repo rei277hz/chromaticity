@@ -52,24 +52,18 @@ Shader sampling interpolates four nearest texels explicitly at level zero.
 Implicit screen-space mip filtering would mix unrelated geometric coordinates;
 the Compositor uses its native bilinear Map UV operation.
 
-One native **Halley correction** uses the actual appearance decoder's first
-and second radial derivatives. The correction denominator is restricted to
-`[0.5, 1.5]` so distant inactive faces cannot attract the selected root.
-Vector operations evaluate the three cone responses together. A small inward
-radius allowance of `1.2e-5` handles float32 boundary rounding; it preserves
-energy and hue. Black and white tips have explicit policies.
+The guard takes the smallest of the three sampled face radii, limits it to
+the requested chroma, and decodes the resulting ray to AP1. It sets each
+limiting channel to its cube face and bounds the remaining channels to
+`[0, 1024]`. Face selection follows the radius comparison. The guard tests
+the resulting color for legality. Black and white tips have explicit policies.
 
-Near black, the root equations use normalized cone values. Near white they use
-cone deficits, with a stable divided-difference polynomial near zero. A
-compensated white-energy difference and fifth-order expansion preserve the
+A compensated white-energy difference and fifth-order expansion preserve the
 distance to white through a normalized energy deficit of `0.1`. The same stable
-deficit supplies the solver's neutral response, avoiding GPU power-rounding
-amplification in `1-t`. Constant row dots map normalized solver values and
-derivatives; the physical RGB decoders retain neutral-preserving arithmetic.
-The final candidate is decoded and tested against the actual native cube.
+deficit supplies the neutral response and the physical chroma radius.
 An already legal direct decode is preserved. An unresolved numerical trial
-uses the legal neutral at the same energy; the RGB and native-radius gates
-also cover this path, so containment alone cannot certify its accuracy.
+uses the legal neutral at the same energy. The forced-fallback fixture checks
+the returned neutral, radius, validity and pole margin.
 Radius and pole-margin diagnostics describe the returned value, including
 neutral fallback, preserved direct decodes and black/white endpoint policies.
 Scene RGB is produced from the tested native value. It is not clipped to the
@@ -77,14 +71,27 @@ scene RGB cube: valid AP1 colours can have negative Rec.709 channels.
 
 ## Independent acceptance
 
-The build-time generator rejects a nonfinite result or normalized corrected-radius error
-above **`2e-5`**. Its 183,680 deterministic float32 probes include every one of
-the 163,840 cell centers, random positions, both tips and float32 neighbors of
-selector boundaries. The measured maximum is **`1.0623866e-5`** against an
-independent bracketed float64 solve. The bracketed solver is additionally
-compared with the reference model's actual-decoder cube projection. A deliberately
-coarse hue table must fail generation. These finite checks are not an exhaustive
-error proof over continuous hue and energy.
+The boundary accuracy limit is **`0.001` absolute error in a limiting native
+AP1 channel**, in linear units on the `[0, 1024]` cube. The independent
+float64 oracle identifies interior-energy rays that it projected and selects
+the channel closest to either face of the cube, including exact ties. Direct
+decodes close to a face keep the ordinary Grade RGB tolerance. Black and
+white endpoints have explicit checks.
+
+All scene spaces use the same face test. The assessment converts the measured
+scene RGB error to AP1 and scores its limiting channels. The isolated guard
+fixtures also record the remaining scene RGB error as a diagnostic. In the
+complete Grade assessment, that remaining error must meet
+`max(1e-4, 0.05 * abs(reference))` in every scene channel.
+The native guard socket must produce finite, valid RGB inside `[0, 1024]`.
+
+The build-time generator records seed and corrected-radius errors against an
+independent bracketed float64 solve. Its 183,680 deterministic float32 probes
+include all 163,840 cell centers, random positions, both tips and float32
+neighbors of selector boundaries. The generator runs these probes at build
+time. The packager checks the canonical resource layout and finite, nonnegative
+error measurements. The loader validates the packed arrays, recorded errors
+and probe count. Radius magnitudes are diagnostic.
 
 The library-local `tests:guards` target separately renders native Shader and
 Compositor probes with matching float32 carried-energy inputs. It covers the
@@ -95,24 +102,27 @@ reference decoder and 56-step boundary solve.
 
 The full GPU report additionally runs the permanent `gpu_guards` fixture on
 Eevee and Compositor GPU. It shares the independently defined float32 probe
-corpus with the CPU tests and writes `guard-internal.json`. Its strict local
-radius gate caught a near-white GPU power-rounding error even though the complete
-RGB gate passed; the stable energy-deficit calculation above fixes that case.
+corpus with the CPU tests and writes `guard-internal.json` with the worst face
+sample, channel, actual and reference AP1 values, and radius diagnostics.
+
+The table below contains historical measurements. Its corrected-radius limit
+is diagnostic, not a current acceptance threshold; the active accuracy gate is
+the limiting-channel absolute AP1 error described above.
 
 The following Blender 5.2.2 measurements belong to the historical 2D-enabled
 delivery. Current asset-bound receipts are listed in [EVIDENCE.md](EVIDENCE.md):
 
-| Internal or isolated check | Gate | CPU maximum | Available GPU maximum |
+| Internal or isolated check | Historical gate | CPU maximum | Available GPU maximum |
 | --- | ---: | ---: | ---: |
 | H–K coordinates, robust and bounded paths | `1e-5` | `2.02935e-7` | `3.53562e-7` |
 | H–K carried energy | `1e-5` | `2.44019e-6` | `2.44019e-6` |
-| Returned projected radius, including inward rounding | `2e-5` | `1.57196e-5` | `1.62929e-5` |
+| Returned projected radius diagnostic, including inward rounding | `2e-5` | `1.57196e-5` | `1.62929e-5` |
 | Isolated guarded scene RGB, three spaces/two contexts | `1e-4` | `2.44202e-5` | `2.48430e-5` |
 
 Every tested native AP1 channel is exactly within `[0, 1024]`; all decoded
-validity outputs are true. Radius checks apply to projected interior-energy
-rays; preserved direct values, endpoint policies and forced neutral fallback
-have separate assertions. The H–K fixtures exercise both the general and
+validity outputs are true. The historical radius measurements cover projected
+interior-energy rays; preserved direct values, endpoint policies and forced
+neutral fallback have separate assertions. The H–K fixtures exercise both the general and
 statically bounded implementations. GPU coverage is Linux software OpenGL
 llvmpipe, not physical GPU or Metal acceptance.
 

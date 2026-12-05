@@ -159,7 +159,9 @@ class PersistentTests(unittest.TestCase):
                     built.dispose()
 
     def test_updates_keep_authored_stages_all_spaces_and_contexts(self):
-        selected=list(full_cases.grades())
+        # The aggregate target includes the isolated Adaptance case in every space.
+        excluded_case = os.environ.get('PG_PERSISTENT_EXCLUDED_CASE')
+        selected = [row for row in full_cases.grades() if row[0] != excluded_case]
         selected+=[row for row in full_cases.ui_boundaries()
                    if row[0] in ('all_families_max','all_families_max_active_tail','web_alternating_extremes')]
         # One fixed graph per context/space traverses reset, every family,
@@ -183,8 +185,13 @@ class PersistentTests(unittest.TestCase):
                             built.apply(grade,expected_revision=built.revision)
                             self.assertEqual(identity,self.identities(built))
                             actual=fixture.render();expected=oracle.evaluate_full(values[:,:3],linear,tone,color,space)
-                            result=assess(actual,expected,values)
+                            result=assess(actual, expected, values)
                             self.assertTrue(result['passed'],result)
+                            if space == 'ACEScg' and context == 'compositor' and name == 'web_log_chroma':
+                                np.testing.assert_allclose(
+                                    actual['rgb'][207], values[207, :3], rtol=0., atol=1e-3,
+                                    err_msg='Radial chroma growth must preserve an AP1 cube-face input',
+                                )
                             self.assertTrue(np.isfinite(actual['saturated']).all())
                             if name=='reset':np.testing.assert_array_equal(actual['saturated'],0.)
                     # A real Linear drag preserves the authored all-active
@@ -199,7 +206,8 @@ class PersistentTests(unittest.TestCase):
                     receipt=built.apply(update,expected_revision=built.revision)
                     self.assertEqual(receipt['changed_fields'],())
                     actual=fixture.render();expected=oracle.evaluate_full(values[:,:3],edited,tone,color,space)
-                    self.assertTrue(assess(actual,expected,values)['passed'])
+                    result=assess(actual, expected, values)
+                    self.assertTrue(result['passed'],result)
                 finally:fixture.close()
 
     def test_partial_write_rolls_back_and_stale_update_has_no_effect(self):

@@ -35,7 +35,7 @@ boundaries.
 | --- | --- | --- |
 | Analytic reference `Model` | Linear, appearance encoding, default Original Unified Chroma 2–3A, optional Stage 3B ChartWarp, and reference RGB boundary handling | Full RGB inverse searches and forward-validates candidates. 2–3A has a uniqueness proof; optional Stage 3B has component monotonicity results and bounded scalar inverse routines. |
 | Blender Grade Stack | Ordered Grade entries in fixed AP1-D65 coordinates, then one sampled Stack LUT and the scene boundary | The Stack inverse uses a bounded 12-iteration damped fit where needed. The LUT records approximation residuals for affected vertices. |
-| Resolve DCTL chain | Linear, XYZ Input, integrated Tone J/C, Warp, then XYZ Output with H--K repair and optional output effects | Tone J/C and Warp expose local Direction controls implemented with bounded numerical solves. |
+| Resolve DCTL chain | Linear, XYZ Input, Warp, Tone, Adaptation, Appearance, then XYZ Output with H--K repair and optional output effects | Warp, Tone, Adaptation, and Appearance expose local Direction controls. Apply inverses in reverse stage order. |
 
 ## Coordinates and carried state
 
@@ -255,7 +255,9 @@ Stage 3B operates on signed appearance triples (J_A,a,b). Its four tonal rows
 use six Rec.709 hue handles. Hue rotations and positive cyclic gap ratios set
 the target hue ring; chroma stops and Scale stops are specified per handle;
 Adaptance has one a/b destination per tonal row. The reference's
-`ChartWarp` is optional. Resolve's Cone Warp DCTL follows this Stage 3B model.
+`ChartWarp` is optional. The legacy five-stage Resolve chain follows this
+Stage 3B model. Its seven-stage successor uses the two-axis Warp described
+under [Resolve DCTL](#resolve-dctl).
 Blender's Stage 3 Warp is a separate TonalWeb and Adaptance implementation,
 described under [Product boundaries](#product-boundaries).
 
@@ -301,11 +303,28 @@ lifecycle and user-visible approximation report.
 
 ### Resolve DCTL
 
-Resolve uses five serial DCTLs. Linear adjusts scene-linear XYZ D65. XYZ Input
-converts to signed cone responses. Cone Tone J/C applies Unified Chroma and
-the saturation-preserving Tone curve. Cone Warp applies hue/chroma, Adaptance,
-and Scale. XYZ Output performs H--K repair, applies Subtractive Density to
-achromatic lightness, optionally compresses saturation, and decodes to XYZ D65.
+Resolve uses seven serial DCTLs. Linear adjusts scene-linear XYZ D65. XYZ Input
+converts to signed cone responses. Cone Warp transforms the opponent plane
+and applies hue-dependent Exposure. Cone Tone applies the saturation-preserving
+tone curve. Cone Adaptation applies tonal a/b targets interpolated linearly in
+post-Tone absolute (J_A). Cone Appearance applies Saturation Contrast around a
+pivot, Muted Gain, and tonal chroma controls. XYZ Output performs H--K repair,
+applies Subtractive Density to achromatic lightness, optionally compresses
+saturation, and decodes to XYZ D65.
+
+At each of the six Warp anchors (30°, 90°, …, 330°), let \(r\) be the unit
+vector at that hue and \(p\) its counterclockwise perpendicular. Spread and
+Hue Offset independently scale and rotate each vector to give \(r'\) and
+\(p'\). The anchor matrix in the common opponent basis is
+\(A=r'r^\mathsf{T}+p'p^\mathsf{T}\). Warp linearly interpolates the
+neighboring matrices and Exposure stops by incoming hue. At 0° it uses an
+equal blend of the 330° and 30° anchors.
+It applies the interpolated matrix to \((a,b)\). It then multiplies both
+opponent coordinates and signed \(J_A\) by the same exposure gain. Exact
+neutrals use the mean Exposure in stops. A smoothstep in the incoming
+\(C/\sqrt{J_A^2+C^2}\) blends from the mean at zero to the hue-specific
+Exposure at 0.1.
+
 Subtractive Density scales \(|J_A|\) by \(10^{-D s^2/(s^2+p^2)}\) for
 nonzero \(J_A\), where \(s=C/|J_A|\), \(D\) is Subtractive Density, and
 \(p\) is Density Pivot. The operation preserves the sign of \(J_A\), chroma,
@@ -315,7 +334,7 @@ Compression uses the resulting saturation and defaults to off.
 Resolve does not apply the Blender AP1 input repair or AP1 cube boundary.
 Signed and above-range XYZ values are retained by the cone chain.
 
-Resolve's Scale-before-repair ordering is part of its product contract. The
+Resolve applies H--K repair at XYZ Output. The
 optional reference ChartWarp has no internal H--K repair, and the Blender
 extension has its own adapter. A Color-node inverse must be evaluated within
 the matching product chain, not substituted for another product's inverse.
@@ -357,13 +376,19 @@ complete forward paths; neither claims global uniqueness.
 
 ### Resolve DCTL Direction
 
-Tone J/C and Warp can be placed in inverse Direction. Their local inverse
-branches reverse their corresponding forward operations. Tone's softplus
-curve and Stage 3B Warp components use bounded numerical solves, including
-scalar bisections; these inverses are not closed-form analytic expressions.
-To undo the two appearance nodes, apply inverse Warp followed by inverse
-Tone J/C before XYZ Output. Final H--K repair, Subtractive Density, and
-optional saturation compression occur after those inverses.
+Warp, Tone, Adaptation, and Appearance can each be placed in inverse Direction.
+Their local inverse branches reverse their corresponding forward operations.
+The Warp inverse solves for the source hue whose interpolated matrix maps to
+the destination hue, then undoes the matrix at that source hue. At this
+point the chroma-to-lightness ratio equals its original value because the
+common Exposure gain cancels. The inverse can then reconstruct and remove
+that gain, including within the near-neutral fade. Warp requires positive
+matrix determinants throughout each sector and a strictly increasing hue map
+covering exactly one turn. Both directions propagate the invalid diagnostic
+when the settings fail these checks. To undo the complete
+grade, apply inverse Appearance, Adaptation, Tone, then Warp before XYZ Output.
+Final H--K repair, Subtractive Density, and optional saturation compression
+occur after those inverses.
 
 The distinction is between a unique inverse for the integrated 2–3A map on
 signed appearance triples and a full product inverse. Only the former has the

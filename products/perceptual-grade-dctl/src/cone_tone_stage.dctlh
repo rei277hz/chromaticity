@@ -1,0 +1,20 @@
+__DEVICE__ PGValue pg_cone_tone_stage(float3 wire, float blackNits, PGFour levels, int fit,
+                                     int peakIndex, int invert) {
+    if (!pg_cone_valid(wire) || !(blackNits >= 0.0f && blackNits <= 2.0f) ||
+        !pg_tone_input_valid(levels, fit, peakIndex) || fit > 2 ||
+        (invert != 0 && invert != 1))
+        return pg_value(color_zero3(), 0);
+
+    PGFour source = pg_tone_input_anchors(levels, 0.0f);
+    PGFour target = pg_tone_anchors(peakIndex);
+    if (!pg_jc_tone_active(blackNits, levels, peakIndex, source, target))
+        return pg_value(wire, 1);
+
+    float3 input = pg_cone_chart(wire);
+    if (!color_finite3(input)) return pg_value(color_zero3(), 0);
+    PGJCToneCurve curve = pg_jc_tone_curve(source, target, pg_tone_nits_to_j(blackNits), fit);
+    float3 point = pg_jc_tone_map(input, curve, 1.0f, invert);
+    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+    if (point.x == input.x && point.y == input.y && point.z == input.z) return pg_value(wire, 1);
+    return pg_cone_wire(point);
+}

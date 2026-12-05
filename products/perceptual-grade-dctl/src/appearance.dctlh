@@ -1,0 +1,35 @@
+__DEVICE__ PGValue pg_cone_appearance(float3 wire, float gainMuted, float gainContrast, float pivotSaturation,
+                                     float shadow, float highlight, float crossover, int invert) {
+    if (!pg_cone_valid(wire) || !(gainMuted >= 0.1f && gainMuted <= 4.0f) ||
+        !(gainContrast >= 0.1f && gainContrast <= 4.0f) || !(pivotSaturation >= 0.01f && pivotSaturation <= 0.99f) ||
+        !(_fabs(shadow) <= 4.0f && _fabs(highlight) <= 4.0f) ||
+        !(crossover >= 0.1f && crossover <= 1.4f) || (invert != 0 && invert != 1))
+        return pg_value(color_zero3(), 0);
+    if (gainMuted == 1.0f && gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f)
+        return pg_value(wire, 1);
+
+    float3 point = pg_cone_chart(wire);
+    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+    float chroma = pg_hypot(point.y, point.z);
+    if (chroma == 0.0f) return pg_value(wire, 1);
+    float height = _fabs(point.x);
+    float toneAmount = pg_chroma_tone_amount(height, 100.0f * crossover, shadow, highlight);
+    float gain = 1.0f;
+    if (invert) {
+        if (toneAmount != 0.0f)
+            gain = pg_jc_linear_gain_multiplier(chroma, height, toneAmount, 1);
+        gain /= gainMuted;
+    }
+    if (gainContrast != 1.0f) {
+        float pivotChroma = height * pg_picker_saturation(pivotSaturation);
+        gain *= pg_chroma_contrast_gain(chroma * gain, pivotChroma,
+                                        invert ? 1.0f / gainContrast : gainContrast);
+    }
+    if (!invert) {
+        gain *= gainMuted;
+        if (toneAmount != 0.0f)
+            gain *= pg_jc_linear_gain_multiplier(chroma * gain, height, toneAmount, 0);
+    }
+    if (gain == 1.0f) return pg_value(wire, 1);
+    return pg_cone_wire(make_float3(point.x, point.y * gain, point.z * gain));
+}

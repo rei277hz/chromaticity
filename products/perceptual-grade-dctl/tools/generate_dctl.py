@@ -7,16 +7,10 @@ import tomllib
 from color_tools.perceptual_grade_core.model import linear, tone
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.responses import GAMMA
+from .stages import DCTL_STAGES, LEGACY_STAGES
 from .warp_geometry import geometry_source
 
 
-STAGES = {
-    "linear": "1-Linear",
-    "input": "1B-XYZ-Input",
-    "tone_jc": "2-3A-Cone-Tone-JC",
-    "warp": "3B-Cone-Warp",
-    "output": "4-XYZ-Output",
-}
 STANDALONE_TONE_JC = {
     "tone": "2-Cone-Tone",
     "jc": "3A-Cone-Color-JC",
@@ -29,9 +23,13 @@ CONE_DOMAINS = {
     "jc_global_shape": "modCAM16 cone responses",
     "jc_tone_fit": "modCAM16 cone responses",
     "warp": "modCAM16 cone responses",
+    "warp6": "modCAM16 cone responses",
+    "tone_stage": "modCAM16 cone responses",
+    "adaptation": "modCAM16 cone responses",
+    "appearance": "modCAM16 cone responses",
     "output": "modCAM16 cone responses to linear XYZ D65",
 }
-CONE_OUTPUTS = {"input", "tone", "jc", "jc_gain", "jc_global_shape", "jc_tone_fit", "warp"}
+CONE_OUTPUTS = CONE_DOMAINS.keys() - {"output"}
 JC_PROTOTYPES = {
     "lgg": "3A-Color-JC-LGG-Prototype",
     "lgg_nonlog": "3A-Color-JC-LGG-NonLog-Prototype",
@@ -62,6 +60,7 @@ WARP_QUADRATIC_SCALE_PROTOTYPE = {
     "warp_quadratic_scale": "3B-Cone-Warp-Quadratic-Scale-Prototype",
 }
 VARIANT_STAGES = {
+    **{f"{stage}_{edition}": stage for stage in ("linear", "input", "output") for edition in ("new", "legacy")},
     "tone_jc": "jc_tone_fit",
     "jc_tone_fit_linear_gain": "jc_tone_fit",
     "jc_tone_fit_unified_chroma": "jc_tone_fit",
@@ -106,6 +105,24 @@ def web_controls():
                            min=-limit, max=limit, step=step,
                            label_id=f"control.web_{field}_{row}_{handle}.label",
                            tooltip_id=f"tooltip.warp.{field}")
+
+
+ANCHOR_DEGREES = range(30, 360, 60)
+WARP_FIELDS = {
+    "exposureStops": (-6, 6, 0.01),
+    "radialSpread": (-100, 150, 0.1),
+    "radialHueOffset": (-180, 180, 0.1),
+    "perpendicularSpread": (-100, 150, 0.1),
+    "perpendicularHueOffset": (-180, 180, 0.1),
+}
+
+
+def warp6_controls():
+    for angle in ANCHOR_DEGREES:
+        for field, (minimum, maximum, step) in WARP_FIELDS.items():
+            yield dict(name=f"{field}{angle}", type="DCTLUI_SLIDER_FLOAT",
+                       default=0, min=minimum, max=maximum, step=step,
+                       label_id=f"warp6.{field}.{angle}", tooltip_id=f"warp6.tooltip.{field}")
 
 
 def lgg_controls(adjustable_pivot):
@@ -181,6 +198,19 @@ def output_controls():
                    label_id=f"output.{name}", tooltip_id=f"output.tooltip.{name}")
 
 
+def tonal_chroma_controls(unified):
+    tonal_limit = 4 if unified else 2
+    crossover_limits = (0.45, 0.1, 1.4, 0.001) if unified else (45, 10, 160, 0.1)
+    for control in global_shape_sliders((
+        ("shadowChroma", 0, -tonal_limit, tonal_limit, 0.01),
+        ("highlightChroma", 0, -tonal_limit, tonal_limit, 0.01),
+        ("cToneCrossover", *crossover_limits),
+    )):
+        if unified and control["name"] == "cToneCrossover":
+            control["tooltip_id"] = "tone_fit.tooltip.unifiedToneCrossover"
+        yield control
+
+
 def global_chroma_controls(unified=False):
     tonal_limit = 4 if unified else 2
     if unified:
@@ -196,15 +226,7 @@ def global_chroma_controls(unified=False):
             ("cMuted", 0, -1, 1, 0.01),
             ("cVivid", 0, -1, 1, 0.01),
         ))
-    crossover_limits = (0.45, 0.1, 1.4, 0.001) if unified else (45, 10, 160, 0.1)
-    for control in global_shape_sliders((
-        ("shadowChroma", 0, -tonal_limit, tonal_limit, 0.01),
-        ("highlightChroma", 0, -tonal_limit, tonal_limit, 0.01),
-        ("cToneCrossover", *crossover_limits),
-    )):
-        if unified and control["name"] == "cToneCrossover":
-            control["tooltip_id"] = "tone_fit.tooltip.unifiedToneCrossover"
-        yield control
+    yield from tonal_chroma_controls(unified)
 
 
 def jc_global_shape_controls(spec):
@@ -221,17 +243,21 @@ def jc_global_shape_controls(spec):
 
 
 def jc_tone_fit_controls(spec, variant):
-    unified = variant in UNIFIED_CHROMA_STAGES
+    unified = variant in UNIFIED_CHROMA_STAGES or variant == "tone_stage"
     direction = next(control for control in spec if control["name"] == "direction")
+    stage_name = "tone_stage" if variant == "tone_stage" else "jc_tone_fit"
     shared = (control for control in spec
-              if "jc_tone_fit" in control["stages"] and control["name"] != "direction"
+              if stage_name in control["stages"] and control["name"] != "direction"
               and not (unified and control["name"] == "hkInfluence"))
     for control in shared:
         if unified and control["name"] == "remapFit":
             control = dict(control, max=2)
         yield control
-    yield from global_chroma_controls(unified)
-    yield dict(direction, tooltip_id="tone_fit.tooltip.direction")
+    if variant == "tone_stage":
+        yield direction
+    else:
+        yield from global_chroma_controls(unified)
+        yield dict(direction, tooltip_id="tone_fit.tooltip.direction")
     if unified:
         yield dict(name="showToneCurve", type="DCTLUI_CHECK_BOX", default=0,
                    label_id="tone_fit.showToneCurve", tooltip_id="tone_fit.tooltip.showToneCurve")
@@ -317,6 +343,21 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 
 
 def stage_call(stage, variant):
+    if stage == "warp6":
+        arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
+                  for field in WARP_FIELDS]
+        setup = "    PGWarp6Settings settings = {\n        " + ",\n        ".join(arrays) + "\n    };\n"
+        return setup, "pg_cone_warp6(pixel, settings, direction)"
+    if stage == "tone_stage":
+        return "", ("pg_cone_tone_stage(pixel, blackCompression, pg_four(inputShadows, inputMidtones, "
+                    "inputWhite, inputHighlights), remapFit, peakNits, direction)")
+    if stage == "adaptation":
+        centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in TONES)
+        setup = "    PGAdaptationSettings settings = {{" + centers + "}, adaptanceHalfSaturation};\n"
+        return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
+    if stage == "appearance":
+        return "", ("pg_cone_appearance(pixel, mutedGain, saturationContrast, saturationPivot, "
+                    "shadowChroma, highlightChroma, cToneCrossover, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
@@ -407,7 +448,7 @@ def stage_call(stage, variant):
 def entry_point(stage, variant):
     setup, call = stage_call(stage, variant)
     overlay = ""
-    if variant in UNIFIED_CHROMA_STAGES:
+    if variant in UNIFIED_CHROMA_STAGES or stage == "tone_stage":
         overlay = """    if (showToneCurve && result.valid) {
         output = pg_jc_tone_overlay_pixel(output, p_Width, p_Height, p_X, p_Y,
                     pg_four(inputShadows, inputMidtones, inputWhite, inputHighlights),
@@ -431,6 +472,7 @@ def main():
     for arg in ("output-dir", "source-dir", "color-source", "metadata", "catalog-dir"):
         parser.add_argument("--" + arg, type=Path, required=True)
     prototypes = parser.add_mutually_exclusive_group()
+    prototypes.add_argument("--legacy", action="store_true", help="Emit the original five-stage Resolve chain")
     prototypes.add_argument("--standalone-tone-jc", action="store_true",
                             help="Emit the standalone Tone and Color J/C DCTLs")
     prototypes.add_argument("--jc-prototype", action="store_true", help="Emit only the Color J/C LGG prototypes")
@@ -455,7 +497,7 @@ def main():
     spec = json.loads((args.source_dir / "ui-spec.json").read_text())
     catalogs = {file.stem: json.loads(file.read_text(encoding="utf-8"))
                 for file in sorted(args.catalog_dir.glob("*.json"))}
-    stages = STAGES
+    stages = LEGACY_STAGES if args.legacy else DCTL_STAGES
     if args.jc_prototype:
         stages = JC_PROTOTYPES
         lgg_locales = json.loads((args.source_dir / "jc-lgg-locales.json").read_text(encoding="utf-8"))
@@ -488,6 +530,10 @@ def main():
     if not (args.jc_prototype or args.jc_surface):
         cone_locales = json.loads((args.source_dir / "cone-locales.json").read_text(encoding="utf-8"))
         catalogs = {locale: messages | cone_locales[locale] for locale, messages in catalogs.items()}
+        for messages in catalogs.values():
+            for angle in ANCHOR_DEGREES:
+                for field in WARP_FIELDS:
+                    messages[f"warp6.{field}.{angle}"] = f"{angle}° {messages[f'warp6.{field}']}"
     if args.jc_gain:
         for messages in catalogs.values():
             for name in TONES.values():
@@ -517,12 +563,21 @@ def main():
                 controls.extend(output_controls())
                 headers.extend(["hk_repair", "cone_output"])
             elif stage == "jc_tone_fit":
-                headers.extend(["jc_gain_common", "jc_global_shape", "jc_tone_compression", "tone_fit", "jc_tone_fit"])
+                headers.extend(["jc_gain_common", "chroma_shape", "jc_global_shape", "jc_tone_compression",
+                                "tone_fit", "jc_tone_curve", "jc_tone_fit"])
                 if variant in UNIFIED_CHROMA_STAGES:
                     headers.append("jc_tone_overlay")
+            elif stage == "tone_stage":
+                headers.extend(["jc_tone_compression", "tone_fit", "jc_tone_curve", "cone_tone_stage", "jc_tone_overlay"])
+            elif stage == "appearance":
+                headers.extend(["jc_surface_response", "jc_gain_common", "chroma_shape", "appearance"])
+            elif stage == "adaptation":
+                headers.extend(["adaptation_displacement", "adaptation"])
             elif stage != "input":
                 if stage in {"jc_gain", "jc_global_shape"}:
                     headers.append("jc_gain_common")
+                if stage == "jc_global_shape":
+                    headers.append("chroma_shape")
                 if stage == "tone":
                     headers.append("tone_fit")
                 headers.append(stage)
@@ -531,7 +586,14 @@ def main():
         if stage == "warp":
             controls.extend(web_controls())
             helpers += geometry_source(tone.PEAKS, number)
-            headers.append("cone_warp")
+            headers.extend(["adaptation_displacement", "cone_warp"])
+        if stage == "warp6":
+            controls = [*warp6_controls(), *controls]
+        if stage == "appearance":
+            controls = [*global_shape_sliders((("mutedGain", 1, 0.1, 4, 0.01),
+                                               ("saturationContrast", 1, 0.1, 4, 0.01),
+                                               ("saturationPivot", 0.5, 0.01, 0.99, 0.01))),
+                        *tonal_chroma_controls(True), *controls]
         if stage in {"jc", "jc_gain", "jc_global_shape", "jc_tone_fit"} or stage in JC_SURFACE_PROTOTYPE:
             helpers += header("jc_surface_response")
         if overlap in JC_OVERLAP_WEIGHTS:
@@ -543,7 +605,7 @@ def main():
             controls = list(jc_gain_controls(spec))
         if stage == "jc_global_shape":
             controls = list(jc_global_shape_controls(spec))
-        if stage == "jc_tone_fit":
+        if stage in {"jc_tone_fit", "tone_stage"}:
             controls = list(jc_tone_fit_controls(spec, variant))
         if stage in JC_PROTOTYPES:
             helpers += header("jc_weights")

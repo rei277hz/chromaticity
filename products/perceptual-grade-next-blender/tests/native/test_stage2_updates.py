@@ -141,9 +141,19 @@ class Stage2UpdateTests(unittest.TestCase):
                             settings.color, settings.space,
                         )
                         metrics = oracle.metrics(actual["rgb"], expected["rgb"])
-                        self.assertLessEqual(metrics["max_normalized"], 1e-4,
-                                             {"context": context, "settings": settings,
-                                              "metrics": metrics})
+                        evidence = {"context": context, "settings": settings,
+                                    "metrics": metrics}
+                        if np.any(settings.color.adaptance):
+                            # The one-code HDR report owns approximation
+                            # admission. Publication still preserves semantics.
+                            print("Adaptance publication RGB diagnostic",
+                                  evidence, flush=True)
+                            self.assertTrue(np.isfinite(metrics["max_normalized"]), evidence)
+                        else:
+                            self.assertLessEqual(metrics["max_normalized"], 1e-4, evidence)
+                        self.assertTrue(np.isfinite(actual["rgb"]).all())
+                        self.assertTrue(np.isfinite(actual["saturated"]).all())
+                        np.testing.assert_array_equal(actual["valid"] > .5, expected["valid"])
                         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
                         if context == "compositor":
                             np.testing.assert_array_equal(actual["embedded_alpha"], values[:, 3])

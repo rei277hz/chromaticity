@@ -15,6 +15,8 @@ from color_tools.kernel import node_templates
 from color_tools.kernel.stage2_bindings import (
     PARAMETER_ACTIVE_BANK, PARAMETER_BANK_BINDINGS, PARAMETER_GENERATION,
     PARAMETER_READER, PARAMETER_READER_BANK, PARAMETER_READER_ROLE, PARAMETER_SELECTOR,
+    PARAMETER_SAMPLE_ID, PARAMETER_SAMPLE_KIND, PARAMETER_SAMPLE_ROLE,
+    PARAMETER_SAMPLE_SELECTOR,
 )
 from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES, parameter_bank_images, prepare_parameters,
@@ -69,6 +71,37 @@ class NodeTemplateTests(unittest.TestCase):
         value = (selector.outputs["Value"].default_value if tree.bl_idname == "ShaderNodeTree"
                  else selector.inputs[0].default_value)
         self.assertEqual(value, float(active))
+        if tree.bl_idname == 'CompositorNodeTree':
+            role_selectors = tuple(node for node in tree.nodes
+                                   if node.get(PARAMETER_SAMPLE_SELECTOR))
+            self.assertEqual(len(role_selectors), len(PARAMETER_ROLES))
+            self.assertEqual({node[PARAMETER_SAMPLE_ROLE] for node in role_selectors},
+                             set(PARAMETER_ROLES))
+            for role_selector in role_selectors:
+                self.assertEqual(role_selector.bl_idname, 'CompositorNodeSwitch')
+                self.assertEqual(role_selector[PARAMETER_SAMPLE_KIND], 'image')
+                self.assertEqual(role_selector.inputs['Switch'].links[0].from_node,
+                                 selector)
+                role = role_selector[PARAMETER_SAMPLE_ROLE]
+                for bank, input_name in enumerate(('Off', 'On')):
+                    reader = role_selector.inputs[input_name].links[0].from_node
+                    self.assertEqual(reader[PARAMETER_READER_BANK], bank)
+                    self.assertEqual(reader[PARAMETER_READER_ROLE], role)
+            samples = tuple(node for node in tree.nodes
+                            if node.bl_idname == 'CompositorNodeMapUV'
+                            and node.get(PARAMETER_SAMPLE_ID) is not None)
+            self.assertEqual(len({node[PARAMETER_SAMPLE_ID] for node in samples}),
+                             len(samples))
+            for sample in samples:
+                role_selector = sample.inputs['Image'].links[0].from_node
+                self.assertIn(role_selector, role_selectors)
+                self.assertEqual(sample[PARAMETER_SAMPLE_ROLE],
+                                 role_selector[PARAMETER_SAMPLE_ROLE])
+                if sample[PARAMETER_SAMPLE_ROLE] == 'parameter':
+                    self.assertEqual(sample.inputs['Interpolation'].default_value,
+                                     'Nearest')
+            self.assertTrue(any(node.inputs['Interpolation'].default_value == 'Bilinear'
+                                for node in samples))
         self.assert_local(instance)
         return banks
 
@@ -512,7 +545,7 @@ class NodeTemplateTests(unittest.TestCase):
         finally:
             instance.dispose()
 
-    def test_grade_manifest_validation_rejects_changed_math_and_boundary_pixels(self):
+    def test_grade_manifest_validation_rejects_changed_math_and_static_image_pixels(self):
         for tree_type in TREE_TYPES:
             with self.subTest(tree_type=tree_type):
                 instance = node_templates.instantiate_grade(
@@ -534,35 +567,45 @@ class NodeTemplateTests(unittest.TestCase):
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    boundary = tree.nodes[record.slots[node_templates.SLOT_BOUNDARY][0]].image
-                    pixels = image_pixels(boundary)
-                    pixels[0, 0, 0] += np.float32(0.125)
-                    boundary.pixels.foreach_set(pixels.ravel())
-                    boundary.pack()
-                    self.assertFalse(node_templates.validate_grade_template(tree))
+                    slots = [node_templates.SLOT_BOUNDARY]
+                    if tree_type == "ShaderNodeTree":
+                        slots.append(node_templates.SLOT_ADAPTANCE_INVERSE)
+                    else:
+                        self.assertNotIn(node_templates.SLOT_ADAPTANCE_INVERSE,
+                                         record.slots)
+                    for slot in slots:
+                        with self.subTest(slot=slot):
+                            images = {tree.nodes[name].image for name in record.slots[slot]}
+                            image, = images
+                            self.assertIn(image, instance.images)
+                            pixels = image_pixels(image)
+                            original = pixels[0, 0, 0]
+                            pixels[0, 0, 0] += np.float32(.125)
+                            image.pixels.foreach_set(pixels.ravel())
+                            image.pack()
+                            self.assertFalse(node_templates.validate_grade_template(tree))
+                            pixels[0, 0, 0] = original
+                            image.pixels.foreach_set(pixels.ravel())
+                            image.pack()
+                            self.assertTrue(node_templates.validate_grade_template(tree))
                 finally:
                     instance.dispose()
 
-    def test_grade_manifest_authenticates_private_appearance_slots(self):
+    def test_grade_template_omits_unused_scope_appearance_nodes(self):
         for tree_type in TREE_TYPES:
             with self.subTest(tree_type=tree_type):
                 instance = node_templates.instantiate_grade(complete_prepared(), tree_type)
                 try:
-                    tree = instance.tree
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    self.assertTrue(node_templates.validate_grade_template(tree))
-                    for slot in (node_templates.SLOT_SCOPE_APPEARANCE,
-                                 node_templates.SLOT_SCOPE_APPEARANCE_ALPHA):
-                        node_name, = record.slots[slot]
-                        node = tree.nodes[node_name]
-                        self.assertTrue(node.hide)
-                        self.assertFalse(any(link.to_node.bl_idname == "NodeGroupOutput"
-                                             for socket in node.outputs for link in socket.links))
-                        del node[node_templates.TEMPLATE_SLOT]
-                        self.assertFalse(node_templates.validate_grade_template(tree))
-                        node[node_templates.TEMPLATE_SLOT] = slot
+                    self.assertNotIn("scope_appearance", record.slots)
+                    self.assertNotIn("scope_appearance_alpha", record.slots)
+                    self.assertFalse(any(
+                        node.label == "Scope final appearance"
+                        for node in instance.tree.nodes
+                    ))
+                    self.assertTrue(node_templates.validate_grade_template(instance.tree))
                 finally:
                     instance.dispose()
 

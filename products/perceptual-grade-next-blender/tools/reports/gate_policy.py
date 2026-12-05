@@ -104,28 +104,46 @@ def scalar_limits(table, settings):
 
 
 def field_passed(table, settings):
-    """Assess a completed field audit under the effective case policy.
+    """Require a complete finite diagnostic audit for a prepared field.
 
-    A partial audit cannot pass even if its currently observed maximum is below
-    a relaxed threshold.  This prevents early-stop lower bounds from being
-    recorded as complete acceptance evidence.
+    Scalar and interpolation precision remain reportable diagnostics. Final
+    output legality, safety, and RGB acceptance are evaluated independently.
     """
-    limits = scalar_limits(table, settings)
     if not bool(getattr(table, 'audit_complete', False)):
         return False
-    conditioned = getattr(table, 'max_error', None)
-    if conditioned is None or not np.isfinite(float(conditioned)):
+    if type(getattr(table, 'probe_count', None)) is not int or table.probe_count <= 0:
         return False
-    if float(conditioned) > limits['conditioned']:
+    metric_names = (
+        'max_error', 'max_pointwise_error', 'max_mapper_error',
+        'max_relative_interpolation_error', 'max_absolute_interpolation_error',
+    )
+    metrics = tuple(getattr(table, name, None) for name in metric_names)
+    if any(value is None or not np.isfinite(float(value)) or float(value) < 0.
+           for value in metrics):
         return False
-    if getattr(table, 'relative_columns', ()):
-        relative = getattr(table, 'max_relative_interpolation_error', None)
-        if relative is None or not np.isfinite(float(relative)) or float(relative) > limits['relative_interpolation']:
-            return False
-    if getattr(table, 'absolute_columns', ()):
-        absolute = getattr(table, 'max_absolute_interpolation_error', None)
-        if absolute is None or not np.isfinite(float(absolute)) or float(absolute) > limits['absolute_interpolation']:
-            return False
+    field_errors = getattr(table, 'field_errors', None)
+    if field_errors is None:
+        return False
+    try:
+        errors = np.asarray(field_errors, dtype=float)
+    except (TypeError, ValueError):
+        return False
+    return bool(np.isfinite(errors).all() and np.all(errors >= 0.))
+
+
+def scalar_precision_passed(table, settings):
+    """Report whether complete field precision meets its local thresholds."""
+    if not field_passed(table, settings):
+        return False
+    limits = scalar_limits(table, settings)
+    if float(table.max_error) > limits['conditioned']:
+        return False
+    if (getattr(table, 'relative_columns', ())
+            and float(table.max_relative_interpolation_error) > limits['relative_interpolation']):
+        return False
+    if (getattr(table, 'absolute_columns', ())
+            and float(table.max_absolute_interpolation_error) > limits['absolute_interpolation']):
+        return False
     return True
 
 

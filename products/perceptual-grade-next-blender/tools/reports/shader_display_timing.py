@@ -126,7 +126,7 @@ def _validate(args):
         )
 
 
-def _run_session(args, binary, runner, fixture, repository, directory, ordinal):
+def _run_session(args, binary, runner, fixture, repository, directory, ordinal, *, options=None):
     directory.mkdir()
     result_path = directory / "worker-report.json"
     capture_request = directory / "capture-request.json"
@@ -154,25 +154,33 @@ def _run_session(args, binary, runner, fixture, repository, directory, ordinal):
         "capture_interval_ms": args.capture_interval_ms,
         "warmup": args.warmup,
         "timeout": args.timeout,
+        **(options or {}),
     }
     configuration = directory / "configuration.json"
     configuration.write_text(json.dumps(config, indent=2) + "\n", encoding="utf8")
+    width, height = getattr(args, "window_size", (1280, 960))
     command = [str(binary), "--factory-startup", "--disable-autoexec", "--enable-event-simulate",
-               "--window-geometry", "0", "0", "1280", "960",
+               "--window-geometry", "0", "0", str(width), str(height),
                "--python-exit-code", "1", "--python", str(runner), "--",
                str(configuration)]
+    threads = getattr(args, "threads", None)
+    if threads is not None:
+        command[1:1] = ["--gpu-backend", "opengl", "--threads", str(threads)]
     errors = []
     capture_errors = []
     code = None
     started = time.perf_counter()
-    with software_display(fixture, directory) as env:
+    with software_display(fixture, directory, size=(width, height)) as env:
         env.update(BLENDER_USER_CONFIG=str(directory / "config"),
                    BLENDER_USER_EXTENSIONS=str(directory / "extensions"))
+        if threads is not None:
+            env.update(LP_NUM_THREADS=str(threads), XDG_CACHE_HOME=str(directory / "cache"))
 
         def capture():
             try:
                 capture_loop(fixture, env["DISPLAY"], capture_request,
-                             capture_trace, capture_stop, args.capture_interval_ms)
+                             capture_trace, capture_stop, args.capture_interval_ms,
+                             point_counts=getattr(args, "capture_point_counts", (4,)))
             except BaseException:
                 capture_errors.append(traceback.format_exc())
 

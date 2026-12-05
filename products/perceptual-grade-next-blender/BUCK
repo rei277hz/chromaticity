@@ -156,13 +156,13 @@ python_library(
     base_module = "",
     resources = select({
         "prelude//os:linux": {
-            "pg_template_build/blender": "//third_party:blender_native_lts",
+            "pg_template_build/blender": "//third_party:blender_native_lts_525",
             "pg_template_build/generate_node_templates.py": "tools/generate_node_templates.py",
             "pg_template_build/packages": ":template_build_bundle",
             "pg_template_build/native-libs": "//third_party:bpy_native_abi_linux",
         },
         "DEFAULT": {
-            "pg_template_build/blender": "//third_party:blender_native_lts",
+            "pg_template_build/blender": "//third_party:blender_native_lts_525",
             "pg_template_build/generate_node_templates.py": "tools/generate_node_templates.py",
             "pg_template_build/packages": ":template_build_bundle",
         },
@@ -211,6 +211,8 @@ python_library(
         "features/__init__.py": PREFIX + "features/__init__.py",
         "features/grade/__init__.py": PREFIX + "features/grade/__init__.py",
         "features/grade/preparation.py": PREFIX + "features/grade/preparation.py",
+        "runtime/__init__.py": PREFIX + "runtime/__init__.py",
+        "runtime/timing_recording.py": PREFIX + "runtime/timing_recording.py",
     },
     base_module = "color_tools",
     visibility = ["PUBLIC"],
@@ -779,7 +781,7 @@ extension_tree(
         for path in glob([PREFIX + "*.py"])
         if path != PREFIX + "localization.py"
     } | {
-        "blender_manifest.toml": "blender_manifest.toml",
+        "blender_manifest.toml": "//:product_metadata[blender]",
         "LICENSE": "LICENSE",
         "README.md": "README.md",
     } | POLICY_ENTRYPOINTS | RUNTIME_ENTRYPOINTS | FEATURE_ENTRYPOINTS | HOST_ENTRYPOINTS,
@@ -788,6 +790,12 @@ extension_tree(
         ":kernel_runtime_bundle",
         ":localization_runtime_bundle",
     ],
+)
+
+export_file(
+    name = "manifest_template",
+    src = "blender_manifest.toml.in",
+    visibility = ["//:product_metadata"],
 )
 
 CATALOG_PREFIX = PREFIX + "locales/"
@@ -901,6 +909,12 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
+export_file(
+    name = "grade_tree_baseline",
+    src = "docs/performance/grade-tree-baseline.json",
+    visibility = ["//products/perceptual-grade-next-blender/tools/reports:grade_tree_benchmark"],
+)
+
 python_library(
     name = "workspace_install_code",
     srcs = {"install_workspace.py": "tools/install_workspace.py"},
@@ -938,4 +952,10 @@ python_binary(
     main_module = "product_install.publish_extension",
     visibility = ["PUBLIC"],
     deps = [":workspace_publish_code"],
+)
+
+export_file(
+    name = "sync_downstream_script",
+    src = "tools/sync_downstream.sh",
+    visibility = ["//products/perceptual-grade-next-blender/tests:publish_extension"],
 )

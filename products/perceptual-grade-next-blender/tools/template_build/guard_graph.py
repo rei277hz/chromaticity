@@ -107,8 +107,8 @@ def _native(g,vector,matrix):
 
 
 def _linear_map(g,vector,matrix):
-    """Compact constant-row map, separate from neutral-preserving decodes."""
-    return g.vector(tuple(g.dot(vector,row) for row in matrix))
+    """Apply the fixed output conversion as three row dot products."""
+    return g.matrix(vector, matrix)
 
 
 def _legal(g,vector):
@@ -123,28 +123,6 @@ def _inverse_vector(g,responses):
     p=g.vdiv(g.vscale(absolute,27.13),g.vsub((400.,)*3,absolute))
     value=g.vscale(g.vop('POWER',p,(P,)*3),1/g.prepared.fl)
     return g.vmul(g.vop('SIGN',responses),value)
-
-
-def _near_zero_mask(g,vector):
-    # The component Mix clamps its factor, so -1 already selects the direct
-    # branch and does not need a separate vector maximum with zero.
-    return g.vop('SIGN',g.vsub((.1,)*3,g.vop('ABSOLUTE',vector)))
-
-
-def _white_decode(g,t,radius,direction,data,delta):
-    """Decode cone deficits so the white vertex remains exactly representable."""
-    one=(1.,)*3;k=data.response_white/(400-data.response_white)
-    deficit=g.vsub(g.vector((delta,)*3),g.vscale(direction,g.div(radius,data.response_white)))
-    z=g.vdiv(g.vscale(deficit,1+k),g.vadd(one,g.vscale(deficit,k)))
-    base=g.vop('MAXIMUM',g.vsub(one,z),(0.,)*3)
-    direct=g.vsub(one,g.vop('POWER',base,(P,)*3))
-    poly=g.vop('MULTIPLY_ADD',(P*(P-1)*(P-2)*(P-3)*(P-4)/120,)*3,z,(-P*(P-1)*(P-2)*(P-3)/24,)*3)
-    poly=g.vop('MULTIPLY_ADD',poly,z,(P*(P-1)*(P-2)/6,)*3)
-    poly=g.vop('MULTIPLY_ADD',poly,z,(-P*(P-1)/2,)*3)
-    poly=g.vop('MULTIPLY_ADD',poly,z,(P,)*3)
-    stable=g.vmul(z,poly)
-    values=g.vselect_components(_near_zero_mask(g,z),stable,direct)
-    return g.vsub((1024.,)*3,g.vscale(_native(g,values,data.matrix),1024.))
 
 
 def output_guard(g,state):
@@ -180,7 +158,31 @@ def _retained_tone_responses(g,tone):
     return retain,tuple(g.dot(raw,row) for row in INVERSE_OPPONENT)
 
 
-def compositor_stage2_output_guard(g,state,*,source=None,retained_tone=None):
+def retain_legal_reset(g, result, source, cones, flags=None):
+    """Keep the original scene sample when the identity Grade exports it unchanged."""
+    if flags is not None:
+        reset, native_space = flags
+    elif g.parameters is None:
+        if not g.prepared.identity_grade:
+            return result
+        reset, native_space = True, g.prepared.space == 'ACEScg'
+    else:
+        from ..kernel.stage2_parameters import COLOR_FLAGS_SLOT
+        reset, native_space = g.split(g.parameters.sample(COLOR_FLAGS_SLOT)[0])[:2]
+    data = _boundary(g)
+    # Use the neutral-preserving conversion used by the native decoder. Three
+    # independent row dots can tint an equal-channel sample after float32
+    # rounding and incorrectly reject an otherwise legal reset.
+    converted = _native(g, cones, data.matrix)
+    native = g.vselect(native_space, source, converted)
+    # A reset must preserve every legal input, including colored cube faces
+    # whose achromatic coordinate reaches an endpoint. The regular projection
+    # path intentionally maps those endpoints to neutral black or white.
+    retain = g.mul(reset, _legal(g, native))
+    return replace(result, color=g.vselect(retain, source, result.color))
+
+
+def compositor_stage2_output_guard(g,state,*,source=None,retained_tone=None,source_cones=None):
     """Project the scaled Stage 3 carrier through signed J_A.
 
     Interactive GPU compositing can materialize any shared arithmetic result
@@ -204,7 +206,9 @@ def compositor_stage2_output_guard(g,state,*,source=None,retained_tone=None):
     direct_responses=(None if retained_tone is None
                       else _retained_tone_responses(g,retained_tone))
     result=_output_projection(g,state,data,t,deficit,j,data.white,
-                              retained_responses=direct_responses,half_recovery=True)
+                              retained_responses=direct_responses)
+    if source_cones is not None:
+        result = retain_legal_reset(g, result, source, source_cones)
     from .compositor_output import finite_color
     observed=(state.H,state.a,state.b,state.chroma,state.energy,state.reference_energy)
     if source is not None:
@@ -213,8 +217,7 @@ def compositor_stage2_output_guard(g,state,*,source=None,retained_tone=None):
     return replace(result,color=color,valid=valid)
 
 
-def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_responses=None,
-                       half_recovery=False):
+def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_responses=None):
     """Shared actual-decoder projection from bounded solver coordinates."""
     rw=data.response_white
     small=g.minimum(.1,deficit)
@@ -230,7 +233,7 @@ def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_re
     t=g.select(g.lt(deficit,.1),g.sub(1,physical_delta),t)
     # Solver inputs include limiting geometry at both tips. Endpoint policy
     # still uses the original signed coordinate rather than this solver clamp.
-    ts=g.clamp(t,1e-9,.9999999);delta=g.sub(1,ts)
+    ts=g.clamp(t,0.,1.)
     chroma=state.chroma if hasattr(state,"chroma") else g.hypot(state.a,state.b)
     ca,sa=g.div(state.a,chroma),g.div(state.b,chroma)
     polynomial=g.madd(g.madd(g.madd(g.madd(.2312,ca,-.5388),ca,-.2828),ca,.3459),ca,1.0547)
@@ -257,80 +260,25 @@ def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_re
     coordinates=({'pixel_coordinates':(g.mul(width-1,hue),row)}
                  if g.tree.bl_idname=='ShaderNodeTree' else
                  {'u':g.madd((width-1)/width,hue,.5/width),'v':g.madd(1/height,row,.5/height)})
-    sampled,_=g.sample_texture(data.pixels,**coordinates,key='output_boundary_seed',interpolation='Linear',label='AP1 boundary root seed')
-    samples=g.split(sampled)
-    u=g.minimum(samples[0],g.minimum(samples[1],samples[2]))
-    high=g.lt(.5,ts);k=rw/(400-rw)
-    aa=g.div(g.mul(rw,ts),g.sub(400,g.mul(rw,ts)))
-    slope=g.select(high,g.mul(-1,ts),delta)
-    offset=g.select(high,1,g.add(1,aa))
-    den_slope=g.select(high,g.mul(k,delta),g.mul(-1,aa))
-    zscale=g.mul(1+k,delta)
-    derivative_scale=g.mul(P,g.mul(slope,g.mul(offset,g.select(high,1+k,1))))
-    lower_upper=g.power(g.div(g.sub(400,g.mul(rw,ts)),g.mul(400-rw,ts)),P)
-    upper=g.select(high,g.div(1,delta),lower_upper)
-    derivative_vector=g.vscale(direction_vector,derivative_scale)
-    offset_vector=g.vector((offset,)*3)
-    inverse_delta=g.div(1,delta)
-    curvature_scale=g.mul((P-1)/P,g.select(high,g.mul(-1,delta),1.))
-    denominator_derivative=g.vscale(direction_vector,g.mul(2,g.mul(den_slope,slope)))
-    one=(1.,)*3
-    # Halley uses both actual-decoder derivatives. Limit the correction
-    # denominator so a distant, inactive cube face cannot attract the root.
-    for _ in range(data.correction_steps):
-        rel=g.vadd(g.vscale(direction_vector,g.mul(slope,u)),one)
-        den=g.vadd(g.vscale(rel,den_slope),offset_vector)
-        y=g.vdiv(rel,den);z=g.vscale(y,zscale)
-        base=g.vop('MAXIMUM',g.vselect(high,g.vsub(one,z),y),(0.,)*3)
-        power=g.vop('POWER',base,(P,)*3)
-        high_value=g.vscale(g.vsub(one,power),inverse_delta)
-        polynomial=g.vop('MULTIPLY_ADD',(P*(P-1)*(P-2)*(P-3)*(P-4)/120,)*3,z,(-P*(P-1)*(P-2)*(P-3)/24,)*3)
-        polynomial=g.vop('MULTIPLY_ADD',polynomial,z,(P*(P-1)*(P-2)/6,)*3)
-        polynomial=g.vop('MULTIPLY_ADD',polynomial,z,(-P*(P-1)/2,)*3)
-        polynomial=g.vop('MULTIPLY_ADD',polynomial,z,(P,)*3)
-        stable=g.vmul(g.vscale(y,1+k),polynomial)
-        high_value=g.vselect_components(_near_zero_mask(g,z),stable,high_value)
-        value=g.vselect(high,high_value,power)
-        derivative=g.vdiv(g.vmul(derivative_vector,g.vdiv(power,base)),g.vmul(den,den))
-        curvature=g.vmul(derivative,g.vsub(g.vscale(g.vdiv(derivative,power),curvature_scale),g.vdiv(denominator_derivative,den)))
-        values=_linear_map(g,value,data.matrix)
-        derivatives=_linear_map(g,derivative,data.matrix)
-        curvatures=_linear_map(g,curvature,data.matrix)
-        positive=g.vop('MAXIMUM',g.vop('SIGN',derivatives),(0.,)*3)
-        target=g.vscale(positive,upper)
-        step=g.vdiv(g.vsub(target,values),derivatives)
-        denominator=g.vadd(one,g.vscale(g.vmul(step,g.vdiv(curvatures,derivatives)),.5))
-        denominator=g.vop('MINIMUM',g.vop('MAXIMUM',denominator,(.5,)*3),(1.5,)*3)
-        candidates=g.split(g.vadd(g.vector((u,)*3),g.vdiv(step,denominator)))
-        u=g.maximum(0,g.minimum(candidates[0],g.minimum(candidates[1],candidates[2])))
-    radius=g.minimum(chroma,g.mul(rw,g.mul(g.mul(t,physical_delta),u)))
-    # One inward float32 allowance prevents a converged boundary root from
-    # rounding across a face. This acts on radius, preserving energy and hue.
-    radius=g.mul(radius,.999988)
+    faces,_=g.sample_texture(data.pixels,**coordinates,key='output_boundary_seed',
+        interpolation='Linear',label='AP1 boundary root seed')
+    limits=g.split(faces)
+    normalized_radius=g.minimum(limits[0],g.minimum(limits[1],limits[2]))
+    radius=g.minimum(chroma,g.mul(normalized_radius,g.mul(rw,g.mul(t,physical_delta))))
     final_responses=tuple(g.madd(radius,d,neutral) for d in direction)
-    native=_native(g,_inverse_vector(g,g.vector(final_responses)),data.matrix)
-    native=g.vselect(g.lt(.5,t),_white_decode(g,t,radius,direction_vector,data,physical_delta),native)
+    responses=g.vector(final_responses)
+    cones=_inverse_vector(g,responses)
+    projected=_native(g,cones,data.matrix)
+    # Intersect the actual decoder's tangent at the sampled radius with all
+    # three cube faces. The common derivative factor P cancels.
+    denominator=g.vmul(responses,g.vsub((1.,)*3,g.vscale(g.vop('ABSOLUTE',responses),1./400)))
+    slope=_native(g,g.vmul(direction_vector,g.vdiv(cones,denominator)),data.matrix)
+    faces=g.vscale(g.vop('MAXIMUM',g.vop('SIGN',slope),(0.,)*3),1024.)
+    steps=g.split(g.vdiv(g.vsub(faces,projected),slope))
+    step=g.minimum(steps[0],g.minimum(steps[1],steps[2]))
+    native=g.vadd(projected,g.vscale(slope,step))
+    native=g.vop('MINIMUM',g.vop('MAXIMUM',native,(0.,)*3),(1024.,)*3)
     final_legal=_legal(g,native)
-    if half_recovery:
-        # The first inward allowance protects float32 roots. GPU Auto can
-        # materialize the decode in half images and round that root across a
-        # cube face. Retry a slightly smaller radius only after the actual
-        # first decode failed, and accept it only after the same legal check.
-        # Primary legal results, including Full's strict RGB path, stay exact.
-        retry_radius=g.mul(radius,.99609375)
-        retry_responses=tuple(g.madd(retry_radius,d,neutral) for d in direction)
-        retry_native=_native(g,_inverse_vector(g,g.vector(retry_responses)),data.matrix)
-        retry_native=g.vselect(g.lt(.5,t),
-            _white_decode(g,t,retry_radius,direction_vector,data,physical_delta),retry_native)
-        retry_legal=_legal(g,retry_native)
-        retry=g.mul(g.sub(1.,final_legal),retry_legal)
-        native=g.vselect(retry,retry_native,native)
-        radius=g.select(retry,retry_radius,radius)
-        final_responses=tuple(g.select(retry,smaller,first)
-                              for smaller,first in zip(retry_responses,final_responses))
-        final_legal=g.maximum(final_legal,retry_legal)
-    # A final decoded check is authoritative. A rare ill-conditioned corner
-    # uses the interior neutral rather than returning an illegal RGB value.
     neutral_fraction=g.div(g.mul(t,400-rw),g.sub(400,neutral))
     neutral_cone=g.minimum(1024,g.mul(1024,g.power(neutral_fraction,P)))
     native=g.vselect(final_legal,native,g.vector((neutral_cone,)*3))

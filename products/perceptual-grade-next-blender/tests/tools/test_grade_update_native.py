@@ -15,7 +15,7 @@ class GradeRenderPreflightTests(unittest.TestCase):
                 output_dir=Path(directory), stage="both", viewport="solid",
                 duration=.2, interval_ms=0., warmup=.2, timeout=180.,
                 verify_render_preflight=True,
-            ))
+            ), write_timing_report=False)
         self.assertTrue(report["completed"])
         self.assertTrue(report["resource_inventory_preserved"])
         self.assertTrue(report["final_current"])

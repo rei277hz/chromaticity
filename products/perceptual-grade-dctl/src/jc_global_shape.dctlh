@@ -94,15 +94,7 @@ __DEVICE__ float pg_jc_chroma_contrast_gain(float chroma, float base, float pivo
                                            float stops, int invert) {
     float gain = _exp2f(invert ? -stops : stops);
     float pivotChroma = base * pivot / (1.0f - pivot);
-    if (pivotChroma == 0.0f) return gain;
-    // Both branches fix pivotChroma, so replacing gain with its reciprocal
-    // inverts the map without changing which branch applies.
-    if (chroma < pivotChroma) {
-        float ratio = chroma / pivotChroma;
-        return 1.0f / (gain * (1.0f - ratio) + ratio);
-    }
-    float ratio = pivotChroma / chroma;
-    return gain * (1.0f - ratio) + ratio;
+    return pg_chroma_contrast_gain(chroma, pivotChroma, gain);
 }
 
 __DEVICE__ float pg_jc_chroma_end_gain(float chroma, float base, float muted, float vivid, int invert) {
@@ -128,11 +120,8 @@ __DEVICE__ float pg_jc_unified_chroma_gain(float chroma, float height, PGFour cu
 
     float vividGain = _exp2f(curve.h);
     float relativeGain = vividGain / mutedGain;
-    // Decode the HDR Color Picker radius into C/|J_A| and place the knee
-    // so the gain at that saturation is the geometric mean.
-    float u = curve.m;
-    // Picker RADIUS_K / 75; RADIUS_K comes from //libraries/hdr-color-picker-core:radius_fit.
-    float saturation = (34.09902169100728f / 75.0f) * u / _sqrtf((1.0f - u) * (1.0f + u));
+    // Place the knee so the gain at the chosen saturation is the geometric mean.
+    float saturation = pg_picker_saturation(curve.m);
     float knee = height * saturation * _sqrtf(relativeGain);
     if (knee == 0.0f) return invert ? 1.0f / vividGain : vividGain;
     if (invert) {
@@ -194,8 +183,7 @@ __DEVICE__ int pg_jc_global_chroma_valid(PGFour saturation, float shadow, float 
 __DEVICE__ float3 pg_jc_global_chroma_at_tone(float3 point, PGFour saturation, float shadow,
                                               float highlight, float crossover, int invert, int mode) {
     float crossoverJ = mode == PG_JC_CHROMA_UNIFIED ? 100.0f * crossover : crossover;
-    float offset = _fabs(point.x) / crossoverJ - 1.0f;
-    float toneAmount = (offset < 0.0f ? shadow : highlight) * pg_jc_surface_smoothstep(_fabs(offset));
+    float toneAmount = pg_chroma_tone_amount(_fabs(point.x), crossoverJ, shadow, highlight);
     return pg_jc_global_chroma(point, saturation, toneAmount, invert, mode);
 }
 

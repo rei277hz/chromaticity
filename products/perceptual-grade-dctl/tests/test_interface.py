@@ -4,7 +4,7 @@ import unittest
 
 from tests.support import oracle
 from tests.support.dctl import (
-    ALL_STAGES, ANCHOR_CENTER_PROTOTYPES, GAIN_PROTOTYPES, GLOBAL_SHAPE_PROTOTYPES, LOCALES,
+    ALL_STAGES, ANCHOR_CENTER_PROTOTYPES, GAIN_PROTOTYPES, GLOBAL_SHAPE_PROTOTYPES, LEGACY_STAGES, LOCALES,
     OVERLAP_PROTOTYPES, PROTOTYPES, STAGES, STANDALONE_STAGES, SURFACE_PROTOTYPES,
     TONE_FIT_LINEAR_GAIN_PROTOTYPES, TONE_FIT_PROTOTYPES, TONE_FIT_UNIFIED_CHROMA_PROTOTYPES,
     WARP_QUADRATIC_SCALE_PROTOTYPES,
@@ -23,16 +23,41 @@ CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 
 
 class InterfaceTests(unittest.TestCase):
-    def test_product_contains_exactly_five_stages_per_locale(self):
-        self.assertEqual(tuple(STAGES), ("linear", "input", "tone_jc", "warp", "output"))
-        expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
-        self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
+    def test_default_and_legacy_distributions(self):
+        self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
+                                         "adaptation", "appearance", "output_new"))
+        self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
+        self.assertEqual(tuple(LEGACY_STAGES.values()), ("1-Linear", "1B-XYZ-Input", "2-3A-Cone-Tone-JC",
+                                                        "3B-Cone-Warp", "4-XYZ-Output"))
+        for stages, directory in ((STAGES, oracle.STAGE_DIR), (LEGACY_STAGES, oracle.LEGACY_DIR)):
+            expected = {filename(stage, locale) for stage in stages for locale in LOCALES}
+            self.assertEqual({path.name for path in directory.iterdir()}, expected)
 
     def test_standalone_tone_and_jc_are_opt_in_artifacts(self):
         expected = {filename(stage, locale) for stage in STANDALONE_STAGES for locale in LOCALES}
         self.assertEqual({path.name for path in oracle.STANDALONE_DIR.iterdir()}, expected)
 
-    def test_standard_unified_node_matches_opt_in_prototype_in_both_locales(self):
+    def test_warp_and_appearance_control_ranges(self):
+        ranges = {
+            "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
+                      for field, limits in (("exposureStops", (0, -6, 6, .01)),
+                                            ("radialSpread", (0, -100, 150, .1)),
+                                            ("radialHueOffset", (0, -180, 180, .1)),
+                                            ("perpendicularSpread", (0, -100, 150, .1)),
+                                            ("perpendicularHueOffset", (0, -180, 180, .1)))},
+            "appearance": {"mutedGain": (1, .1, 4, .01), "saturationContrast": (1, .1, 4, .01),
+                           "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
+                           "highlightChroma": (0, -4, 4, .01), "cToneCrossover": (.45, .1, 1.4, .001)},
+        }
+        for stage, sliders in ranges.items():
+            records = {item["name"]: item for item in oracle.ui(stage)}
+            self.assertEqual(list(records), [*sliders, "direction"])
+            for name, limits in sliders.items():
+                with self.subTest(stage=stage, slider=name):
+                    self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
+                    self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max", "step")), limits)
+
+    def test_legacy_unified_node_matches_opt_in_prototype_in_both_locales(self):
         for locale in LOCALES:
             with self.subTest(locale=locale):
                 standard = oracle.source("tone_jc", locale)
@@ -227,30 +252,40 @@ class InterfaceTests(unittest.TestCase):
                     self.assertRegex(entry(source), r"\breturn\s+make_float3\(")
 
     def test_hk_repair_is_only_bundled_into_xyz_output(self):
-        for stage in (*STAGES, *STANDALONE_STAGES, *OVERLAP_PROTOTYPES, *ANCHOR_CENTER_PROTOTYPES, *GAIN_PROTOTYPES,
+        for stage in (*STAGES, *LEGACY_STAGES, *STANDALONE_STAGES, *OVERLAP_PROTOTYPES, *ANCHOR_CENTER_PROTOTYPES, *GAIN_PROTOTYPES,
                       *GLOBAL_SHAPE_PROTOTYPES, *TONE_FIT_PROTOTYPES, *TONE_FIT_LINEAR_GAIN_PROTOTYPES,
                       *TONE_FIT_UNIFIED_CHROMA_PROTOTYPES,
                       *WARP_QUADRATIC_SCALE_PROTOTYPES):
             with self.subTest(stage=stage):
-                self.assertEqual("pg_guard(" in body(oracle.source(stage)), stage == "output")
+                self.assertEqual("pg_guard(" in body(oracle.source(stage)), stage in ("output_new", "output_legacy"))
 
     def test_controls_belong_to_their_stage(self):
         expected = {
-            "linear": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
-            "input": set(),
+            "linear_new": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
+            "input_new": set(),
+            "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
+                      for control in ("exposureStops", "radialSpread", "radialHueOffset",
+                                      "perpendicularSpread", "perpendicularHueOffset")} | {"direction"},
+            "tone_stage": {"blackCompression", "inputShadows", "inputMidtones", "inputWhite",
+                           "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
+            "adaptation": CENTER | {"adaptanceHalfSaturation", "peakNits", "direction"},
+            "appearance": {"mutedGain", "saturationContrast", "saturationPivot", "shadowChroma",
+                           "highlightChroma", "cToneCrossover", "direction"},
             "tone_jc": {"blackCompression", "inputShadows", "inputMidtones", "inputWhite",
                         "inputHighlights", "remapFit", "peakNits", "cMutedGain", "cVividGain",
                         "cSaturationCrossover", "shadowChroma", "highlightChroma", "cToneCrossover",
                         "direction", "showToneCurve"},
             "warp": WEB | CENTER | {"adaptanceHalfSaturation", "peakNits", "direction"},
-            "output": {"subtractiveDensity", "densityPivot", "saturationCompression", "saturationKnee",
-                       "saturationCeiling"},
+            "output_new": {"subtractiveDensity", "densityPivot", "saturationCompression", "saturationKnee",
+                           "saturationCeiling"},
         }
-        for stage in STAGES:
+        for base in ("linear", "input", "output"):
+            expected[base + "_legacy"] = expected[base + "_new"]
+        for stage in (*STAGES, *LEGACY_STAGES):
             with self.subTest(stage=stage):
                 records = {item["name"]: item for item in oracle.ui(stage)}
                 self.assertEqual(records.keys(), expected[stage])
-                if stage == "output":
+                if stage in ("output_new", "output_legacy"):
                     toggle = records["saturationCompression"]
                     self.assertEqual((toggle["type"], toggle["default"]), ("DCTLUI_CHECK_BOX", 0))
                     for name, default, minimum, maximum in (("subtractiveDensity", 0., 0., .6),

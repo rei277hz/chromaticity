@@ -17,7 +17,8 @@ from color_tools.template_build.graph import count_nodes, build_group, Graph, Bu
 from color_tools.kernel.boundary import prepare_boundary
 from tools.perceptual_grade.reports import cases, full_cases, oracle
 from tools.perceptual_grade.reports.evaluate import assess
-from tools.perceptual_grade.reports.full_evaluate import _table_checks
+from tools.perceptual_grade.reports.full_evaluate import _corpus, _table_checks
+from tools.perceptual_grade.reports.gate_policy import policy_identity
 from tools.perceptual_grade.reports.native import NativeFixture
 from tools.perceptual_grade.reports.color_local import stage_builder
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
@@ -64,16 +65,26 @@ class FullGradeTests(unittest.TestCase):
         context = prepare()
         cls.boundary = prepare_boundary(context.fl, context.aw, context.gamma)
 
-    def test_diagnostic_precision_preserves_raw_failures_and_safety(self):
-        diagnostic = dict(passed=False, scalar_gate_required=False, audit_complete=True, finite=True)
-        required = dict(passed=True, scalar_gate_required=True, audit_complete=True, finite=True)
+    def test_local_precision_is_diagnostic_and_audit_integrity_is_reported(self):
+        diagnostic = dict(scalar_precision_diagnostic_passed=False,
+                          scalar_gate_required=False, audit_complete=True, finite=True)
+        required = dict(scalar_precision_diagnostic_passed=True,
+                        scalar_gate_required=True, audit_complete=True, finite=True)
         checks = _table_checks([diagnostic, required])
-        self.assertFalse(checks['raw_scalar_passed'])
-        self.assertTrue(checks['required_scalar_passed'])
+        self.assertFalse(checks['raw_scalar_precision_diagnostic_passed'])
+        self.assertTrue(checks['required_scalar_precision_diagnostic_passed'])
         self.assertTrue(checks['field_diagnostics_passed'])
         for key in ('finite', 'audit_complete'):
             self.assertFalse(_table_checks([dict(diagnostic, **{key: False})])['field_diagnostics_passed'])
-        self.assertFalse(_table_checks([dict(required, passed=False)])['required_scalar_passed'])
+        self.assertFalse(_table_checks([dict(required, scalar_precision_diagnostic_passed=False)])[
+            'required_scalar_precision_diagnostic_passed'])
+
+    def test_default_full_gate_retains_exact_alternating_extremes(self):
+        default = [row for row in _corpus(False) if row[0] == 'web_alternating_extremes']
+        expanded = [row for row in _corpus(True) if row[0] == 'web_alternating_extremes']
+        self.assertEqual(len(default), 1)
+        self.assertEqual(len(expanded), 1)
+        self.assertEqual(policy_identity(default[0][3]), 'web_alternating_extremes_1e-4')
 
     def test_parameter_rows_never_blend_unrelated_fields(self):
         prepared = prepare(color=ColorSettings(web=WebSettings(log_chroma=((16.,)*6,)*4,
@@ -96,7 +107,8 @@ class FullGradeTests(unittest.TestCase):
                   if row[0] in ('reset', 'all_active', 'guard_before_scale',
                                 'saturation', 'all_active_saturation')]
         corpus += [row for row in full_cases.ui_boundaries()
-                   if row[0] in ('all_families_max', 'all_families_max_active_tail')]
+                   if row[0] in ('all_families_max', 'all_families_max_active_tail',
+                                 'web_alternating_extremes')]
         prepared_grades = {name: prepare(linear, tone, color=color, boundary=self.boundary)
                            for name, linear, tone, color in corpus}
         for space in cases.SPACES:
@@ -247,7 +259,8 @@ class FullGradeTests(unittest.TestCase):
                     for field in ('rgb', 'alpha', 'valid', 'margin', 'saturated'):
                         np.testing.assert_array_equal(after[field], before[field])
                     expected = oracle.evaluate_full(values[:, :3], linear, tone, color, 'Linear Rec.709')
-                    self.assertTrue(assess(after, expected, values)['passed'])
+                    result = assess(after, expected, values)
+                    self.assertTrue(result['passed'], result)
                 finally:
                     fixture.close()
 

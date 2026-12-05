@@ -1,8 +1,9 @@
-"""Build and publish the latest upstream Blender extension ZIP."""
+"""Build and install an upstream Perceptual Grade Blender extension ZIP."""
 
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,20 +17,22 @@ from product_install.install_workspace import install_archive
 UPSTREAM_URL = "https://github.com/rei277hz/chromaticity.git"
 UPSTREAM_BRANCH = "main"
 DOWNSTREAM_REPOSITORY = "rei277hz/perceptual-grade"
-PRODUCT = "products/perceptual-grade-next-blender"
-BUILD_TARGET = f"//{PRODUCT}:extension[zip]"
+BUILD_TARGET = "//products/perceptual-grade-next-blender:extension[zip]"
+VERSIONS_PATH = Path("products/versions.toml")
+PRODUCT_VERSION_KEY = "perceptual_grade"
+VERSION_PATTERN = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)",
+)
 
 
-def _check_source_version(path, expected_version):
+def _source_version(path):
     with path.open("rb") as source:
-        manifest = tomllib.load(source)
-    if manifest.get("id") != "perceptual_grade":
-        raise ValueError(f"Unexpected Blender extension in {path}")
-    version = manifest.get("version")
-    if version != expected_version:
-        raise ValueError(
-            f"Upstream manifest version is {version!r}, expected {expected_version!r}"
-        )
+        versions = tomllib.load(source)
+    product = versions.get(PRODUCT_VERSION_KEY)
+    version = product.get("version") if isinstance(product, dict) else None
+    if not isinstance(version, str) or VERSION_PATTERN.fullmatch(version) is None:
+        raise ValueError(f"Missing or invalid {PRODUCT_VERSION_KEY!r} version in {path}")
+    return version
 
 
 def _is_downstream(remote):
@@ -69,7 +72,13 @@ def _destination(path):
     return destination
 
 
-def publish_latest(version, destination):
+def publish_latest(destination, *, source_commit=None):
+    if source_commit is not None:
+        if (not isinstance(source_commit, str)
+                or re.fullmatch(r"[0-9a-fA-F]{40}", source_commit) is None):
+            raise ValueError("Source commit must be a full 40-character Git SHA")
+        source_commit = source_commit.lower()
+
     destination = _destination(destination)
     buck2 = shutil.which("buck2")
     if buck2 is None:
@@ -79,17 +88,27 @@ def publish_latest(version, destination):
         temporary = Path(temporary)
         checkout = temporary / "chromaticity"
         archive = temporary / "perceptual_grade.zip"
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True)
         subprocess.run(
             [
-                "git", "clone", "--quiet", "--depth", "1", "--single-branch",
-                "--branch", UPSTREAM_BRANCH, UPSTREAM_URL, str(checkout),
+                "git", "fetch", "--quiet", "--no-tags", "--depth", "1", UPSTREAM_URL,
+                source_commit or f"refs/heads/{UPSTREAM_BRANCH}",
             ],
             check=True,
+            cwd=checkout,
+        )
+        subprocess.run(
+            ["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+            check=True,
+            cwd=checkout,
         )
         commit = _git_output(checkout, "rev-parse", "HEAD")
-        _check_source_version(checkout / PRODUCT / "blender_manifest.toml", version)
-
-        print(f"Building Perceptual Grade {version} from upstream main at {commit}", flush=True)
+        if source_commit is not None and commit != source_commit:
+            raise ValueError(
+                f"Checked out source commit is {commit}, expected {source_commit}"
+            )
+        version = _source_version(checkout / VERSIONS_PATH)
+        print(f"Building Perceptual Grade {version} from upstream commit {commit}", flush=True)
         # The temporary root has its own Buck daemon. Use the standard isolation
         # directory so action paths can match the remote cache.
         buck = [buck2, "--isolation-dir", "v2"]
@@ -114,7 +133,10 @@ def publish_latest(version, destination):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="Expected extension version")
+    parser.add_argument(
+        "--source-commit",
+        help="Build the version in products/versions.toml at this full upstream Git SHA",
+    )
     parser.add_argument(
         "--destination",
         type=Path,
@@ -123,7 +145,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
-        publish_latest(args.version, args.destination)
+        publish_latest(args.destination, source_commit=args.source_commit)
     except subprocess.CalledProcessError as error:
         detail = error.stderr.strip() if error.stderr else str(error)
         parser.exit(1, f"Extension publication failed: {detail}\n")

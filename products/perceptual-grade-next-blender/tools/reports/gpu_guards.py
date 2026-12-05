@@ -8,7 +8,7 @@ from color_tools.kernel.boundary import prepare_boundary
 from color_tools.perceptual_grade_reference.model import Model
 from .guard_cases import guard_builder, hk_probes, boundary_probes
 from .native import NativeFixture
-from .oracle import metrics, exact_boundary
+from .oracle import CUBE_FACE_TOLERANCE, exact_boundary, grade_output_metrics, metrics
 
 
 def _render(prepared, values, context, mode):
@@ -69,21 +69,27 @@ def run(output_dir, boundary=None):
         expected=native[:,1,None]+(native-native[:,1,None])@adapter.T
         for context in ('shader','compositor'):
             actual=_render(candidate,values,context,'boundary')
-            rgb=metrics(actual['rgb'],expected)
+            rgb=grade_output_metrics(actual['rgb'], dict(rgb=expected, native_rgb=native, to_scene=adapter,
+                                                         face_channels=probes['face_channels']))
             row=dict(kind='boundary_rgb',context=context,space=space,samples=len(values),
                 pixels_sha256=_receipt(values),rgb=rgb,finite=_finite(actual),
                 invalid_samples=int(np.count_nonzero(actual['valid']<.5)),stats=actual['stats'])
-            row['passed']=bool(row['finite'] and not row['invalid_samples'] and rgb['max_normalized']<=1e-4)
+            row['passed']=bool(row['finite'] and not row['invalid_samples']
+                               and rgb['cube_face_channels'] and not rgb['cube_face_violations'])
             rows.append(row)
-    energy,chroma,radius,radial=(probes[name] for name in ('energy','chroma','radius','radial'))
+    energy,radius,radial=(probes[name] for name in ('energy','radius','radial'))
     endpoints=(energy<=0)|(energy>=boundary.white*boundary.white)
-    direct=(~endpoints)&(chroma<=radius+1e-10)
+    direct=(~endpoints)&(~radial)
     for context in ('shader','compositor'):
         actual=_render(prepared,values,context,'boundary_native')
         errors=abs(actual['margin']-radius)/(1+radius)
         worst=int(np.argmax(np.where(radial,errors,-1)))
         row=dict(kind='boundary_native',context=context,samples=len(values),
             pixels_sha256=_receipt(values),finite=_finite(actual),stats=actual['stats'],
+            final_rgb=grade_output_metrics(actual['rgb'], dict(rgb=native,native_rgb=native,
+                to_scene=np.eye(3),face_channels=probes['face_channels'])),
+            neutral_fallbacks=int(np.count_nonzero(radial & (actual['margin']==0.))),
+            projected_samples=int(np.count_nonzero(radial)),
             radius_max_normalized=float(np.max(errors[radial],initial=0)),
             radius_worst_index=worst,radius_worst_input=values[worst].tolist(),
             radius_worst_actual=float(actual['margin'][worst]),radius_worst_reference=float(radius[worst]),
@@ -92,7 +98,8 @@ def run(output_dir, boundary=None):
             native_minimum=float(np.min(actual['rgb'])),native_maximum=float(np.max(actual['rgb'])),
             invalid_samples=int(np.count_nonzero(actual['valid']<.5)))
         row['passed']=bool(row['finite'] and not row['invalid_samples'] and
-            row['radius_max_normalized']<=2e-5 and row['direct_radius_max_normalized']<=2e-5 and
+            row['final_rgb']['cube_face_channels'] and not row['final_rgb']['cube_face_violations'] and
+            row['neutral_fallbacks']==0 and
             row['endpoint_radius_max_absolute']==0 and row['native_minimum']>=0 and row['native_maximum']<=1024)
         rows.append(row)
     # The explicit fallback must report the returned neutral, including its
@@ -117,8 +124,10 @@ def run(output_dir, boundary=None):
             row['neutral_max_difference']==0 and row['native_minimum']>0 and row['native_maximum']<1024)
         rows.append(row)
     stable=identities==evidence_hashes()
-    report=dict(schema=1,**identities,reference='independent float64; identical float32 local inputs',
-        hk_limit=1e-5,radius_limit=2e-5,rgb_limit=1e-4,native_cube=[0,1024],
+    report=dict(schema=2,**identities,reference='independent float64; identical float32 local inputs',
+        hk_limit=1e-5,radius_precision='diagnostic',isolated_nonface_rgb='diagnostic',
+        rgb_tolerance='componentwise abs(actual-reference) <= max(1e-4, 0.05*abs(reference))',
+        native_cube=[0,1024],cube_face_absolute_limit=CUBE_FACE_TOLERANCE,
         source_stable_during_run=stable,passed=bool(stable and all(row['passed'] for row in rows)),cases=rows)
     destination=Path(output_dir)/'guard-internal.json'
     destination.parent.mkdir(parents=True,exist_ok=True)

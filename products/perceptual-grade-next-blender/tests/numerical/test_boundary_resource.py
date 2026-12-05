@@ -1,5 +1,5 @@
 """Build-time geometry, portable loading, and immutable resource ownership."""
-from dataclasses import fields
+from dataclasses import fields, replace
 import hashlib
 from importlib import resources
 import io
@@ -30,7 +30,8 @@ class BoundaryResourceTests(unittest.TestCase):
         self.assertEqual(report['asset_sha256'], hashlib.sha256(self.asset).hexdigest())
         self.assertEqual(report['pixel_bytes'], 2634768)
         self.assertEqual(report['probe_count'], self.prepared.probe_count)
-        self.assertLessEqual(self.prepared.max_error, 2e-5)
+        self.assertEqual(report['corrected_radius_max_error'], self.prepared.max_error)
+        self.assertEqual(report['radius_precision'], 'diagnostic')
         self.assertEqual(self.prepared.pixels.shape, (321, 513, 4))
         for value in (self.prepared.matrix, self.prepared.inverse, self.prepared.pixels):
             self.assertFalse(value.flags.writeable)
@@ -49,15 +50,14 @@ class BoundaryResourceTests(unittest.TestCase):
             self.assertEqual(first.read_bytes(), self.asset)
             self.assertEqual(first.read_bytes(), second.read_bytes())
 
-    def test_diagnostic_seed_sizes_keep_grid_metadata_and_report_failed_accuracy(self):
+    def test_diagnostic_seed_sizes_keep_grid_metadata_and_report_measured_error(self):
         candidates = ((64, 96, 256, (161, 257, 4)),
                       (32, 48, 128, (81, 129, 4)),
                       (16, 24, 64, (41, 65, 4)))
         for low, high, hue, shape in candidates:
             with self.subTest(low=low, high=high, hue=hue):
                 candidate = generate_boundary(*self.context, low_cells=low,
-                                              high_cells=high, hue_cells=hue,
-                                              enforce_accuracy=False)
+                                              high_cells=high, hue_cells=hue)
                 self.assertEqual(candidate.pixels.shape, shape)
                 self.assertEqual((candidate.seed_low_cells, candidate.seed_high_cells,
                                   candidate.seed_hue_cells), (low, high, hue))
@@ -65,13 +65,15 @@ class BoundaryResourceTests(unittest.TestCase):
                 self.assertTrue(np.isfinite(candidate.pixels).all())
                 self.assertTrue(np.isfinite(candidate.max_error))
                 self.assertFalse(candidate.pixels.flags.writeable)
-                if candidate.max_error > 2e-5:
-                    with self.assertRaisesRegex(ValueError, 'cannot be packaged'):
-                        resource_payload(candidate)
-        # The regular generator retains the canonical admission gate.
-        with self.assertRaisesRegex(ValueError, 'root internal gate failed'):
-            generate_boundary(*self.context, low_cells=16, high_cells=24,
-                              hue_cells=64)
+                with self.assertRaisesRegex(ValueError, 'cannot be packaged'):
+                    resource_payload(candidate)
+
+    def test_radius_measurement_is_retained_by_packager_and_loader(self):
+        payload = resource_payload(replace(self.prepared, max_error=0.02))
+        archive = io.BytesIO()
+        np.savez(archive, **payload)
+        archive.seek(0)
+        self.assertEqual(boundary._load_boundary(archive, *self.context).max_error, 0.02)
 
     def test_loading_never_generates_or_densely_validates_geometry(self):
         with mock.patch.object(boundary.PreparedBoundary, 'exact', side_effect=AssertionError('runtime solve')), \
@@ -94,7 +96,8 @@ class BoundaryResourceTests(unittest.TestCase):
             'pixels_dtype': lambda data: data.update(pixels=data['pixels'].astype(np.float64)),
             'pixels_nonfinite': lambda data: data['pixels'].__setitem__((0, 0, 0), np.nan),
             'sampling': lambda data: data.update(seed_split=np.array(.8, dtype=np.float64)),
-            'accuracy': lambda data: data.update(max_error=np.array(2.01e-5, dtype=np.float64)),
+            'negative_error': lambda data: data.update(max_error=np.array(-1., dtype=np.float64)),
+            'nonfinite_error': lambda data: data.update(seed_max_error=np.array(np.inf, dtype=np.float64)),
             'probes': lambda data: data.update(probe_count=np.array(0, dtype=np.int64)),
         }
         for name, mutate in mutations.items():

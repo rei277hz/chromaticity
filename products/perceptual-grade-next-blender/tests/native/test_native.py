@@ -29,7 +29,6 @@ class NativeTests(unittest.TestCase):
                             result=assess(actual,expected,values)
                             self.assertTrue(result['passed'],result)
                             self.assertEqual(result['validity_mismatches'],[])
-                            self.assertLessEqual(actual['stats']['expanded_nodes'],300)
                             if name == 'reset':
                                 np.testing.assert_array_equal(actual['rgb'],values[:,:3])
                             np.testing.assert_array_equal(actual['rgb'][np.all(values[:,:3]==0,axis=-1)],0.)

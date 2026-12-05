@@ -381,7 +381,7 @@ energy. A subsequent output boundary guard preserves
 legal decoded values and otherwise projects at fixed achromatic energy and hue
 using packed geometry seeds, native decoder corrections and a decoded legality
 check. The [boundary specification](BOUNDARY.md) records the seed, safeguarded
-Halley correction and independent native radius/containment gates. Containment is in the reference's Bradford-native AP1 `[0,1024]` cube.
+Halley correction and independent native face-accuracy and cube-containment checks. Containment is in the reference's Bradford-native AP1 `[0,1024]` cube.
 Scene-space RGB can legitimately be negative after its endpoint adapter. Black
 and white energy endpoints have explicit behavior. No ordinary RGB clipping
 substitutes for the projection.
@@ -555,26 +555,31 @@ all possible control combinations or all finite float64 inputs.
 
 | Gate | Limit |
 | --- | --- |
-| Quintic 256 scalar error | `1e-5` normalized; monotonicity checked |
-| Color parameter fields | `1e-5` with fixed authored conditioning scales; Web-toe layout admission uses the authorized HDR worsening budget, with raw scalar results retained |
-| Unsaturated isolated Color substages | `1e-5` conditioned H/opponent/energy error at identical float32 inputs; promoted Web-toe diagnostics retain raw failures and enforce safety/final-output checks |
-| Corrected boundary radius | `2e-5` normalized, plus native AP1 containment |
-| Full guarded RGB, including saturation | `max(abs(actual-reference))/(1+max(abs(reference))) <= 1e-4` |
+| Tone and Color fitted-field precision | Error thresholds remain diagnostics for complete-Grade acceptance; all Color audits must be complete/finite and Tone must be complete/finite/monotone. Web-toe and Compact Adaptance layout admission retain their independent HDR-worsening policies |
+| Unsaturated isolated Color substages | `1e-5` conditioned H/opponent/energy error at identical float32 inputs; these focused stage regressions retain their local precision gates |
+| Native AP1 safety | Every native RGB channel is finite and inside `[0, 1024]` |
+| Full guarded RGB, including saturation | Per channel, `abs(actual-reference) <= max(1e-4, 0.05*abs(reference))` on well-conditioned reference samples |
+| Limiting AP1 face in the reference projection | Maximum absolute error ≤`1e-3` in native AP1, including results converted back from Rec.709 and Rec.2020 |
 | Full expanded node count | `<1000`; original acceptance requirement, temporarily not enforced at construction |
 
+Seed error, corrected-radius error and cube excursions reconstructed from scene RGB are diagnostics.
 Field metadata also reports unconditioned pointwise and coordinate-rounding
 errors. Internal checks report energy absolute error and significant sign
-mismatches. The exact `web_alternating_extremes` case has its authorized `1e-4`
-Web-parameter and local Web/returned-scale policy; the table's ordinary-case
-limits remain unchanged. As explicitly agreed, each Color substage receives identical float32
-state/frozen-selector inputs for its local gate. Accumulated raw Color error is
-reported separately: large final scale can amplify an earlier accepted local
-error. Guarded output cannot certify a failing local substage; the separate
-Web-toe HDR admission is the explicit layout-sizing exception and does not
-rewrite the strict local arithmetic regression. The old raw
-Linear/Tone RGB gate separately excludes ill-conditioned decoder responses above
-300, reporting those as pole stress; the complete guarded path has no such
-exclusion.
+mismatches. The exact `web_alternating_extremes` case remains in the default
+full-grade gate set with its named `1e-4` local Web-parameter, toe, and returned-scale
+precision exception. This changes only local-error diagnostics, not the
+componentwise final RGB limit or output-safety requirements. As explicitly
+agreed, each Color substage receives identical float32 state/frozen-selector
+inputs for its focused local gate. Accumulated raw Color error is reported
+separately: large final scale can amplify an earlier local error. Guarded output
+cannot certify a failing local substage; the separate Web-toe HDR admission is
+the explicit layout-sizing policy and does not rewrite the focused local
+arithmetic regression. Linear/Tone and complete guarded RGB tolerances apply to
+reference-valid, well-conditioned samples with response magnitude at most 300.
+Near-pole RGB errors remain reported separately, while validity, finiteness,
+alpha preservation, fail-closed behavior, and exact native AP1 cube bounds
+remain mandatory in isolated native guard checks. Scene-output AP1
+reconstruction and corrected radius are diagnostics.
 
 ## Build and evidence
 

@@ -18,7 +18,7 @@ from .stack_lut_timing_report import validate_profile, write_report
 
 
 @contextmanager
-def software_display(fixture, root):
+def software_display(fixture, root, *, size=(1280, 960)):
     fixture = Path(fixture)
     libraries = fixture / "usr/lib/x86_64-linux-gnu"
     runtime = root / "xdg-runtime"
@@ -52,7 +52,7 @@ def software_display(fixture, root):
             server = subprocess.Popen(
                 [
                     str(fixture / "usr/bin/Xvfb"), "-displayfd", str(write_fd),
-                    "-screen", "0", "1280x960x24", "-nolisten", "tcp", "-ac",
+                    "-screen", "0", f"{size[0]}x{size[1]}x24", "-nolisten", "tcp", "-ac",
                     "+extension", "GLX", "+render", "-noreset", "-xkbdir",
                     str(fixture / "usr/share/X11/xkb"),
                 ],

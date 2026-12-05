@@ -246,7 +246,7 @@ study has **149 cases × 1,024 inputs × three spaces × two contexts**:
 
 All current CPU baseline rows pass final RGB. Toe 768 introduces **four** failed rows at alternating Web extremes in Rec.2020 and ACEScg, both contexts. Boundary 257 × 161 introduces **two** failed rows at `adaptance_half_1.0` in ACEScg, both contexts. Boundary 129 × 81 introduces **six** failed rows: that case in both ACEScg and Rec.2020, plus `exposure_0_6` in ACEScg, both contexts. All candidate rows remain finite and pass containment/alpha checks, with exactly zero validity/saturation flag changes.
 
-The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Both reduced boundaries fail their required `2e-5` corrected-radius gate in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. These scalar values precede Color/view/PQ and are not HDR code errors.
+The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries exceeded the `2e-5` corrected-radius diagnostic in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. Current boundary acceptance is described in [BOUNDARY.md](BOUNDARY.md#independent-acceptance). These scalar values precede Color/view/PQ and are not HDR code errors.
 
 The **0.05-code value is a diagnostic comparison in this study**. Tone, Web parameters and boundary retain their own scalar/local requirements. Existing Color, toe and Compact admission policies—including their explicitly frozen historical baselines—remain unchanged. This report promotes no candidate; runtime sizes stay fixed. Reduced Color-field scalar/local audits are not rerun by this HDR sweep, so absent scalar failures there do not certify scalar accuracy.
 
@@ -519,8 +519,16 @@ Energy signs must agree wherever `abs(E_ref) > 1e-5*S_E`. Absolute energy error
 and `abs(delta_E)/(1+abs(E_ref))` are additional diagnostics. Returned Web scale
 has its own relative `1e-5` gate. These definitions are implemented by the
 development oracle's `state_metrics`; they do not replace the unchanged grading
-equations. Accumulated raw errors across substages are reported separately,
-as agreed, and every complete guarded sample retains the `1e-4` RGB gate.
+equations. Accumulated raw errors across substages are reported separately.
+The current direct Adaptance inverse uses a matched native comparison against
+the previous 24-round solver, with parameter transport and output guards held
+identical. After the pinned ACES 2 HDR1000 Rec.2020/PQ display, signed worsening
+may be at most one fractional full-range 10-bit code. Alpha, validity,
+saturation, finiteness, and native-cube containment remain required. Active
+Adaptance cases retain raw local and final RGB errors as diagnostics. Other
+complete guarded cases retain the `1e-4` RGB gate. The source-bound report
+targets are in `tools/adaptance_quality` and include CPU, software GPU Full,
+and the live GPU Auto Viewer with a binary16 precision witness.
 
 The alternating maximum Web chroma/scale regression exercises the dense toe
 path. The original 524288-cell, 8389632-byte layout is retained for strict

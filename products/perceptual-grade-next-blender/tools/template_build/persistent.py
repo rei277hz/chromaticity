@@ -12,7 +12,7 @@ import numpy as np
 
 from .graph import (Graph, BuiltGrade, AppearanceSockets, DecodeSockets,
                     FLOAT_MAX, TREE_TYPES, _interface, _socket, count_nodes)
-from .guard_graph import hk_guard, output_guard
+from .guard_graph import hk_guard, output_guard, retain_legal_reset
 
 
 def _active(values):
@@ -251,6 +251,35 @@ class _PersistentGraph(Graph):
             for index, name in enumerate(('shadow', 'highlight', 'crossover')))
         return (*gains, active, *stops)
 
+    def retain_radial_boundary(self, decoded, source, encoded, guarded):
+        """A chroma increase from a point on the same AP1 boundary ray returns that point."""
+        def radial_only(prepared):
+            web = prepared.color.settings.web
+            return (prepared.space == 'ACEScg'
+                    and np.array_equal(prepared.linear.xyz_matrix, np.eye(3))
+                    and not (prepared.tone.active or prepared.tone.chroma_active
+                             or prepared.color.adaptance_active
+                             or _active(web.hue_degrees) or _active(web.log_scale))
+                    and _active(web.log_chroma))
+
+        red, green, blue = self.split(source)
+        low = self.minimum(red, self.minimum(green, blue))
+        high = self.maximum(red, self.maximum(green, blue))
+        # A signed distance of exactly zero means all three channels are legal
+        # and at least one lies on a cube face. Interior and exterior colors
+        # must still go through the normal projection.
+        distance = self.minimum(low, self.sub(1024., high))
+        legal = self.sub(1., self.lt(distance, 0.))
+        on_face = self.mul(legal, self.sub(1., self.abs(self.sign(distance))))
+        # Keep the guard's black and white endpoint policy. At interior
+        # positive J_A, a radial Web edit preserves J_A, hue and H-K energy.
+        white = self.cache['prepared_boundary'].white
+        interior = self.mul(self.lt(0., encoded.J_A), self.lt(encoded.J_A, white))
+        outward = self.lt(encoded.chroma, guarded.chroma)
+        retain = self.mul(on_face, self.mul(interior, outward))
+        color = self.route(radial_only, self.vselect(retain, source, decoded.color), decoded.color)
+        return replace(decoded, color=color)
+
     def tone_curve(self, state):
         toned = super().tone_curve(state)
         names = ('J_A', 'raw_a', 'raw_b', 'achromatic', 'factor', 'chroma')
@@ -452,8 +481,13 @@ def build_persistent(prepared,tree_type='ShaderNodeTree',*,name='Perceptual Grad
         _interface(tree,'Color','OUTPUT','NodeSocketColor')
         for n in ('Alpha','Decode Valid','Pole Margin','Saturated'):_interface(tree,n,'OUTPUT','NodeSocketFloat')
         source=graph.node('NodeGroupInput');output=graph.node('NodeGroupOutput');output.is_active_output=True
-        state=graph.encode_cones(graph.matrix(source.outputs['Color'],graph.prepared.linear_to_cones))
-        state=graph.color_and_guard(graph.tone(state));decoded=output_guard(graph,state)
+        cones=graph.matrix(source.outputs['Color'],graph.prepared.linear_to_cones)
+        encoded=graph.encode_cones(cones)
+        state=graph.color_and_guard(graph.tone(encoded));decoded=output_guard(graph,state)
+        decoded=retain_legal_reset(graph,decoded,source.outputs['Color'],cones,(
+            graph.parameter('grade.identity',lambda p: float(p.identity_grade)),
+            graph.parameter('grade.native_space',lambda p: float(p.space=='ACEScg'))))
+        decoded=graph.retain_radial_boundary(decoded,source.outputs['Color'],encoded,state)
         if tree_type=='CompositorNodeTree':
             separate=graph.node('CompositorNodeSeparateColor');separate.mode='RGB'
             graph.connect(source.outputs['Color'],separate.inputs['Image']);alpha=separate.outputs['Alpha']

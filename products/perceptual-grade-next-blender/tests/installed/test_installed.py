@@ -108,7 +108,7 @@ class InstalledExtensionTests(unittest.TestCase):
             data = read_report(report)
             self.assertIsNotNone(data, output + "\n" + timing_summary)
             self.assertFalse(data["registered"])
-            self.assertIn(data["blender"], ([5, 2, 4], [5, 3, 0]))
+            self.assertIn(data["blender"], ([5, 2, 5], [5, 3, 0]))
             self.assertEqual(data["timings"]["unit"], "seconds")
             self.assertTrue(data["timings"]["complete"])
             sections = data["timings"]["sections"]

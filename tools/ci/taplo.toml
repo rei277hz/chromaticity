@@ -1,0 +1,2 @@
+# Taplo applies its include filter even to paths named explicitly by format.py.
+include = ["**/*.toml", "**/*.toml.in"]

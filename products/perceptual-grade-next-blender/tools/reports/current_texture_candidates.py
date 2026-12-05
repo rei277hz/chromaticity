@@ -1,11 +1,13 @@
 """Independent texture reductions from the current runtime layout.
 
-These helpers create diagnostic immutable payloads. They never change runtime
-capacities or admit a smaller production layout, and do not time generation.
-Color field scalar audits are intentionally separate from native accuracy runs.
+These helpers create diagnostic immutable payloads strictly smaller than the
+current compact runtime baseline. They never change runtime capacities or
+admit a smaller production layout, and do not time generation. Color field
+precision audits remain separate from native accuracy runs.
 """
 from dataclasses import replace
 import hashlib
+from unittest.mock import patch
 
 import numpy as np
 
@@ -25,9 +27,9 @@ ATTRIBUTES = {
 }
 REDUCED_CELLS = {
     'Tone': (128,),
-    'Web parameters': (2048,),
+    'Web parameters': (1024,),
     'Web toes': (1280, 1024, 768),
-    'Adaptance parameters': (2048,),
+    'Adaptance parameters': (8192, 4096, 2048, 1024),
 }
 REDUCED_BOUNDARIES = ((64, 96, 256), (32, 48, 128))
 
@@ -158,8 +160,15 @@ def candidate(prepared, spec, cache=None):
     role = spec['role']
     original = _table(prepared, role)
     if role in ATTRIBUTES:
-        args, kwargs = collect_evaluators(prepared)[role]
-        table = _generate_field(*args, **kwargs, cells=spec['cells'])
+        if role == 'Web parameters':
+            from color_tools.kernel import color_prepare, layouts
+            with patch.object(color_prepare, 'WEB_GRID_HUE_CELLS', spec['cells']), \
+                    patch.object(layouts, 'WEB_SEGMENT_CELLS', spec['cells']):
+                args, kwargs = collect_evaluators(prepared)[role]
+                table = _generate_field(*args, **kwargs, cells=spec['cells'])
+        else:
+            args, kwargs = collect_evaluators(prepared)[role]
+            table = _generate_field(*args, **kwargs, cells=spec['cells'])
         result = replace(prepared, color=replace(prepared.color, **{ATTRIBUTES[role]: table}))
         diagnostics = dict(scalar_audit='not_run', field_passed=None)
     elif role == 'Tone':
@@ -177,11 +186,11 @@ def candidate(prepared, spec, cache=None):
         if key not in cache:
             cache[key] = generate_boundary(prepared.fl, prepared.aw, prepared.gamma,
                 low_cells=spec['low_cells'], high_cells=spec['high_cells'],
-                hue_cells=spec['hue_cells'], enforce_accuracy=False)
+                hue_cells=spec['hue_cells'])
         table = cache[key]
         result = replace(prepared, boundary=table)
-        diagnostics = dict(scalar_audit='complete', field_passed=bool(table.max_error <= 2e-5),
-                           corrected_radius_error=table.max_error, corrected_radius_limit=2e-5,
+        diagnostics = dict(scalar_audit='complete', field_passed=True,
+                           corrected_radius_error=table.max_error, radius_precision='diagnostic',
                            probes=table.probe_count)
     for other in baseline_layout():
         if other != role and _table(result, other) is not _table(prepared, other):

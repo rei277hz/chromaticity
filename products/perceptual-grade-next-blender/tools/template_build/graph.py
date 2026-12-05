@@ -817,7 +817,7 @@ def _interface(tree, name, direction, kind):
     return socket
 
 
-def _prune_unused(tree, output, *, extra_roots=(), retained_nodes=(), paired_groups=()):
+def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
     """Remove unused emitted intermediates from a newly owned wrapper only.
 
     Reusable stage builders retain every requested socket. The finalized RGB
@@ -826,15 +826,14 @@ def _prune_unused(tree, output, *, extra_roots=(), retained_nodes=(), paired_gro
     inputs = {}
     for link in tree.links:
         inputs.setdefault(link.to_node.as_pointer(), []).append(link.from_node)
-    # Private output taps and any live receipt pair keep their full upstream
-    # expressions. Isolated reader nodes can be retained without keeping
+    # Paired readers keep their source math; isolated readers do not retain
     # unused UV and interpolation work attached to their inputs.
     paired_by_pointer = {
         node.as_pointer(): group
         for group in paired_groups
         for node in group
     }
-    needed, pending = set(), [output, *extra_roots]
+    needed, pending = set(), [output]
     while pending:
         node = pending.pop()
         pointer = node.as_pointer()
@@ -875,10 +874,13 @@ def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade 
         output.is_active_output = True
 
         if export or prepared.color.active:
-            state = graph.encode_cones(graph.matrix(source.outputs['Color'], prepared.linear_to_cones))
+            cones = graph.matrix(source.outputs['Color'], prepared.linear_to_cones)
+            state = graph.encode_cones(cones)
             state = graph.color(graph.tone(state), guarded=export)
             if export:
                 decoded = graph.output_guard(state)
+                from .guard_graph import retain_legal_reset
+                decoded = retain_legal_reset(graph, decoded, source.outputs['Color'], cones)
             else:
                 raw = graph.decode_coordinates(state.J_A, state.a, state.b)
                 decoded = DecodeSockets(raw.color, raw.valid, raw.pole_margin, state.saturated)
