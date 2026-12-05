@@ -162,34 +162,76 @@ def apply_tone_fit(stage, wire, tone, controls):
     return cone_reference.pack(ja * gain, mapped_ab[:, 0], mapped_ab[:, 1])
 
 
-def warp12(wire, controls):
-    source = np.arange(0, 361, 30)
-    offsets = np.array([controls.get(f"hueOffset{angle % 360}", 0.) for angle in source])
-    target = source + offsets
-    if np.any(np.diff(target) <= 0.):
-        return np.tile([400., 0., 400.], (len(wire), 1))
+def warp6(wire, controls):
+    angles = np.arange(30, 360, 60)
+
+    def sliders(name):
+        return np.array([controls.get(f"{name}{angle}", 0.) for angle in angles])
+
+    def rays(degrees):
+        radians = np.deg2rad(degrees)
+        return np.stack((np.cos(radians), np.sin(radians)), axis=-1)
+
+    exposure = sliders("exposureStops")
+    radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
+    radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
+    marker = np.tile([400., 0., 400.], (len(wire), 1))
+    for values, low, high in ((exposure, -6., 6.), (radial_spread, -100., 150.), (tangent_spread, -100., 150.),
+                              (radial_offset, -180., 180.), (tangent_offset, -180., 180.)):
+        if not np.all((low <= values) & (values <= high)):
+            return marker
+    radial_output = (1. + radial_spread / 100.)[:, None] * rays(angles + radial_offset)
+    tangent_output = (1. + tangent_spread / 100.)[:, None] * rays(angles + 90. + tangent_offset)
+    matrices = (radial_output[:, :, None] * rays(angles)[:, None, :]
+                + tangent_output[:, :, None] * rays(angles + 90.)[:, None, :])
+
+    def matrix_at(degrees):
+        sector, fraction = np.divmod((degrees - angles[0]) / 60., 1.)
+        left = sector.astype(int) % 6
+        return matrices[left] + fraction[:, None, None] * (matrices[(left + 1) % 6] - matrices[left])
+
+    def mapped_degrees(degrees, transforms):
+        mapped = np.einsum("nij,nj->ni", transforms, rays(degrees))
+        return np.rad2deg(np.arctan2(mapped[:, 1], mapped[:, 0]))
+
+    # Sample the entire circle independently of the DCTL's analytic certificate.
+    # This also brackets the inverse when one sector spans over half the output circle.
+    grid = np.linspace(angles[0], angles[0] + 360., 6 * 256 + 1)
+    grid_matrices = matrix_at(grid)
+    grid_output = np.unwrap(mapped_degrees(grid, grid_matrices), period=360.)
+    if (np.any(np.linalg.det(grid_matrices) <= 1.e-12) or np.any(np.diff(grid_output) <= 0.)
+            or not np.isclose(grid_output[-1] - grid_output[0], 360.)):
+        return marker
 
     point = cone_reference.enter(wire)
-    chroma = np.hypot(point.q[:, 1], point.q[:, 2])
-    angle = np.rad2deg(np.arctan2(point.q[:, 2], point.q[:, 1]))
-    if controls.get("direction", 0):
-        wrapped = target[0] + np.mod(angle - target[0], 360.)
-        source_angle = np.interp(wrapped, target, source)
-        output_angle = source_angle
+    ab = point.q[:, 1:]
+    angle = np.rad2deg(np.arctan2(ab[:, 1], ab[:, 0]))
+    invert = controls.get("direction", 0)
+    if invert:
+        target = grid_output[0] + np.mod(angle - grid_output[0], 360.)
+        right = np.clip(np.searchsorted(grid_output, target), 1, len(grid) - 1)
+        low, high = grid[right - 1], grid[right]
+        output_low = grid_output[right - 1]
+        for _ in range(45):
+            middle = (low + high) / 2.
+            output = mapped_degrees(middle, matrix_at(middle))
+            output += 360. * np.ceil((output_low - output) / 360.)
+            below = output < target
+            low, high = np.where(below, middle, low), np.where(below, high, middle)
+        angle = (low + high) / 2.
+        transformed = np.linalg.solve(matrix_at(angle), ab[..., None])[..., 0]
     else:
-        source_angle = np.mod(angle, 360.)
-        output_angle = np.interp(source_angle, source, target)
+        transformed = np.einsum("nij,nj->ni", matrix_at(angle), ab)
 
-    def multiplier(name):
-        gains = [controls.get(f"{name}{hue % 360}", 1.) for hue in source]
-        gain = np.interp(source_angle, source, gains)
-        return 1. / gain if controls.get("direction", 0) else gain
-
-    scale = multiplier("scaleGain")
-    radius = chroma * scale * multiplier("chromaGain")
-    radians = np.deg2rad(output_angle)
-    result = cone_reference.pack(point.ja * scale, radius * np.cos(radians), radius * np.sin(radians))
-    return np.where((chroma == 0.)[:, None], wire, result)
+    # After undoing the chroma matrix, the common exposure gain cancels in saturation.
+    chroma = np.linalg.norm(transformed if invert else ab, axis=-1)
+    total = np.hypot(point.ja, chroma)
+    fade = np.clip(np.divide(chroma, .1 * total, out=np.zeros_like(total), where=total > 0.), 0., 1.)
+    fade = fade * fade * (3. - 2. * fade)
+    hue_stops = np.interp(angle, angles, exposure, period=360.)
+    stops = exposure.mean() + fade * (hue_stops - exposure.mean())
+    gain = np.exp2(-stops if invert else stops)
+    return cone_reference.pack(gain * point.ja, gain * transformed[:, 0], gain * transformed[:, 1])
 
 
 def adaptation(wire, tone, controls):
@@ -296,8 +338,8 @@ def apply(stage, values, controls):
                                      pivot=controls.get("densityPivot", .5))
     if stage in GLOBAL_SHAPE_PROTOTYPES:
         return jc_global_shape.apply(values, controls)
-    if stage == "warp12":
-        return warp12(values, controls)
+    if stage == "warp6":
+        return warp6(values, controls)
     if stage == "appearance":
         return staged_appearance(values, controls)
     if stage in OVERLAP_PROTOTYPES:

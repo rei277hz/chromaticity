@@ -30,8 +30,9 @@ def cases():
     result = {
         "linear_new": dict(srcWhite=3, globalExposure=.2, ls=5., ba=7.),
         "input_new": {},
-        "warp12": dict(hueOffset30=10, hueOffset330=-7, chromaGain60=1.3,
-                       chromaGain300=.75, scaleGain120=.82, scaleGain240=1.12),
+        "warp6": dict(exposureStops30=.25, radialSpread90=30., radialHueOffset150=8.,
+                      perpendicularSpread210=-20., perpendicularHueOffset270=-7.,
+                      exposureStops330=-.35),
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
                            toneHAdaptanceA=-.75, adaptanceHalfSaturation=.33),
@@ -72,7 +73,7 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
-    reversible = ("warp12", "tone_stage", "adaptation", "appearance")
+    reversible = ("warp6", "tone_stage", "adaptation", "appearance")
     legacy = ("tone_jc", "warp")
     for stage in (*STAGES, *legacy, *PROTOTYPES, *SURFACE_PROTOTYPES):
         inputs = wire if stage in (*reversible, *legacy, "output_new") else pixels

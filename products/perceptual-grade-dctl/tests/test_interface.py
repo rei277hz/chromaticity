@@ -24,8 +24,9 @@ CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 
 class InterfaceTests(unittest.TestCase):
     def test_default_and_legacy_distributions(self):
-        self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp12", "tone_stage",
+        self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
                                          "adaptation", "appearance", "output_new"))
+        self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
         self.assertEqual(tuple(LEGACY_STAGES.values()), ("1-Linear", "1B-XYZ-Input", "2-3A-Cone-Tone-JC",
                                                         "3B-Cone-Warp", "4-XYZ-Output"))
         for stages, directory in ((STAGES, oracle.STAGE_DIR), (LEGACY_STAGES, oracle.LEGACY_DIR)):
@@ -38,25 +39,23 @@ class InterfaceTests(unittest.TestCase):
 
     def test_warp_and_appearance_control_ranges(self):
         ranges = {
-            "warp12": {field + str(angle): limits for angle in range(0, 360, 30)
-                       for field, limits in (("hueOffset", (0, -180, 180)),
-                                             ("chromaGain", (1, .05, 4)), ("scaleGain", (1, .05, 4)))},
-            "appearance": {"mutedGain": (1, .1, 4), "saturationContrast": (1, .1, 4),
-                           "saturationPivot": (.5, .01, .99), "shadowChroma": (0, -4, 4),
-                           "highlightChroma": (0, -4, 4), "cToneCrossover": (.45, .1, 1.4)},
+            "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
+                      for field, limits in (("exposureStops", (0, -6, 6, .01)),
+                                            ("radialSpread", (0, -100, 150, .1)),
+                                            ("radialHueOffset", (0, -180, 180, .1)),
+                                            ("perpendicularSpread", (0, -100, 150, .1)),
+                                            ("perpendicularHueOffset", (0, -180, 180, .1)))},
+            "appearance": {"mutedGain": (1, .1, 4, .01), "saturationContrast": (1, .1, 4, .01),
+                           "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
+                           "highlightChroma": (0, -4, 4, .01), "cToneCrossover": (.45, .1, 1.4, .001)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
+            self.assertEqual(list(records), [*sliders, "direction"])
             for name, limits in sliders.items():
                 with self.subTest(stage=stage, slider=name):
-                    self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max")), limits)
-                    if stage == "warp12" and name.startswith("hueOffset"):
-                        self.assertEqual((records[name]["type"], records[name]["step"]),
-                                         ("DCTLUI_SLIDER_INT", 1))
-                    else:
-                        step = .001 if name == "cToneCrossover" else .01
-                        self.assertEqual((records[name]["type"], records[name]["step"]),
-                                         ("DCTLUI_SLIDER_FLOAT", step))
+                    self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
+                    self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max", "step")), limits)
 
     def test_legacy_unified_node_matches_opt_in_prototype_in_both_locales(self):
         for locale in LOCALES:
@@ -264,8 +263,9 @@ class InterfaceTests(unittest.TestCase):
         expected = {
             "linear_new": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
             "input_new": set(),
-            "warp12": {f"{control}{angle}" for angle in range(0, 360, 30)
-                       for control in ("hueOffset", "chromaGain", "scaleGain")} | {"direction"},
+            "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
+                      for control in ("exposureStops", "radialSpread", "radialHueOffset",
+                                      "perpendicularSpread", "perpendicularHueOffset")} | {"direction"},
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones", "inputWhite",
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"adaptanceHalfSaturation", "peakNits", "direction"},

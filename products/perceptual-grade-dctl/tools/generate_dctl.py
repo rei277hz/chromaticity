@@ -23,7 +23,7 @@ CONE_DOMAINS = {
     "jc_global_shape": "modCAM16 cone responses",
     "jc_tone_fit": "modCAM16 cone responses",
     "warp": "modCAM16 cone responses",
-    "warp12": "modCAM16 cone responses",
+    "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
     "appearance": "modCAM16 cone responses",
@@ -107,16 +107,22 @@ def web_controls():
                            tooltip_id=f"tooltip.warp.{field}")
 
 
-ANCHOR_DEGREES = range(0, 360, 30)
+ANCHOR_DEGREES = range(30, 360, 60)
+WARP_FIELDS = {
+    "exposureStops": (-6, 6, 0.01),
+    "radialSpread": (-100, 150, 0.1),
+    "radialHueOffset": (-180, 180, 0.1),
+    "perpendicularSpread": (-100, 150, 0.1),
+    "perpendicularHueOffset": (-180, 180, 0.1),
+}
 
 
-def warp12_controls():
+def warp6_controls():
     for angle in ANCHOR_DEGREES:
-        for field in ("hueOffset", "chromaGain", "scaleGain"):
-            hue = field == "hueOffset"
-            yield dict(name=f"{field}{angle}", type="DCTLUI_SLIDER_INT" if hue else "DCTLUI_SLIDER_FLOAT",
-                       default=0 if hue else 1, min=-180 if hue else 0.05, max=180 if hue else 4,
-                       step=1 if hue else 0.01, label_id=f"warp12.{field}.{angle}", tooltip_id=f"warp12.tooltip.{field}")
+        for field, (minimum, maximum, step) in WARP_FIELDS.items():
+            yield dict(name=f"{field}{angle}", type="DCTLUI_SLIDER_FLOAT",
+                       default=0, min=minimum, max=maximum, step=step,
+                       label_id=f"warp6.{field}.{angle}", tooltip_id=f"warp6.tooltip.{field}")
 
 
 def lgg_controls(adjustable_pivot):
@@ -337,11 +343,11 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 
 
 def stage_call(stage, variant):
-    if stage == "warp12":
-        arrays = ["{" + ", ".join(f"(float){field}{angle}" for angle in ANCHOR_DEGREES) + "}"
-                  for field in ("hueOffset", "chromaGain", "scaleGain")]
-        setup = "    PGWarp12Settings settings = {\n        " + ",\n        ".join(arrays) + "\n    };\n"
-        return setup, "pg_cone_warp12(pixel, settings, direction)"
+    if stage == "warp6":
+        arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
+                  for field in WARP_FIELDS]
+        setup = "    PGWarp6Settings settings = {\n        " + ",\n        ".join(arrays) + "\n    };\n"
+        return setup, "pg_cone_warp6(pixel, settings, direction)"
     if stage == "tone_stage":
         return "", ("pg_cone_tone_stage(pixel, blackCompression, pg_four(inputShadows, inputMidtones, "
                     "inputWhite, inputHighlights), remapFit, peakNits, direction)")
@@ -526,8 +532,8 @@ def main():
         catalogs = {locale: messages | cone_locales[locale] for locale, messages in catalogs.items()}
         for messages in catalogs.values():
             for angle in ANCHOR_DEGREES:
-                for field in ("hueOffset", "chromaGain", "scaleGain"):
-                    messages[f"warp12.{field}.{angle}"] = f"{angle}° {messages[f'warp12.{field}']}"
+                for field in WARP_FIELDS:
+                    messages[f"warp6.{field}.{angle}"] = f"{angle}° {messages[f'warp6.{field}']}"
     if args.jc_gain:
         for messages in catalogs.values():
             for name in TONES.values():
@@ -581,8 +587,8 @@ def main():
             controls.extend(web_controls())
             helpers += geometry_source(tone.PEAKS, number)
             headers.extend(["adaptation_displacement", "cone_warp"])
-        if stage == "warp12":
-            controls = [*warp12_controls(), *controls]
+        if stage == "warp6":
+            controls = [*warp6_controls(), *controls]
         if stage == "appearance":
             controls = [*global_shape_sliders((("mutedGain", 1, 0.1, 4, 0.01),
                                                ("saturationContrast", 1, 0.1, 4, 0.01),

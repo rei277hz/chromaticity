@@ -1,0 +1,227 @@
+#define PG_WARP6_DEG 0.0174532925199433f
+#define PG_WARP6_WIDTH 1.047197551196598f
+#define PG_WARP6_ORIGIN 30.0f
+
+typedef struct {
+    float exposureStops[6];
+    float radialSpread[6];
+    float radialHueOffset[6];
+    float perpendicularSpread[6];
+    float perpendicularHueOffset[6];
+} PGWarp6Settings;
+
+// Columns in the common a,b frame. The unused z components are zero.
+typedef struct { float3 x; float3 y; } PGWarp6Matrix;
+
+__DEVICE__ float pg_warp6_cross(float3 a, float3 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
+__DEVICE__ float3 pg_warp6_direction(float angle) {
+    return make_float3(_cosf(angle), _sinf(angle), 0.0f);
+}
+
+__DEVICE__ float pg_warp6_angle(float position) {
+    return PG_WARP6_DEG * (PG_WARP6_ORIGIN + 60.0f * position);
+}
+
+__DEVICE__ PGWarp6Matrix pg_warp6_anchor(PGWarp6Settings settings, int i) {
+    PGWarp6Matrix matrix;
+    float radialOffset = settings.radialHueOffset[i] * PG_WARP6_DEG;
+    float tangentOffset = settings.perpendicularHueOffset[i] * PG_WARP6_DEG;
+    float radialGain = 1.0f + 0.01f * settings.radialSpread[i];
+    float tangentGain = 1.0f + 0.01f * settings.perpendicularSpread[i];
+    if (radialGain == tangentGain && radialOffset == tangentOffset) {
+        matrix.x = pg_warp6_direction(radialOffset) * radialGain;
+        matrix.y = make_float3(-matrix.x.y, matrix.x.x, 0.0f);
+        return matrix;
+    }
+    float h = pg_warp6_angle((float)i);
+    float3 axis = pg_warp6_direction(h);
+    float3 radial = pg_warp6_direction(h + radialOffset) * radialGain;
+    float3 turned = pg_warp6_direction(h + tangentOffset) * tangentGain;
+    float3 tangent = make_float3(-turned.y, turned.x, 0.0f);
+    matrix.x = radial * axis.x - tangent * axis.y;
+    matrix.y = radial * axis.y + tangent * axis.x;
+    return matrix;
+}
+
+__DEVICE__ PGWarp6Matrix pg_warp6_matrix_at(PGWarp6Matrix a, PGWarp6Matrix b, float t) {
+    PGWarp6Matrix result;
+    result.x = a.x + (b.x - a.x) * t;
+    result.y = a.y + (b.y - a.y) * t;
+    return result;
+}
+
+__DEVICE__ float3 pg_warp6_apply(PGWarp6Matrix matrix, float3 opponent) {
+    return matrix.x * opponent.x + matrix.y * opponent.y;
+}
+
+__DEVICE__ float pg_warp6_min_det(float3 coefficients, float low, float high) {
+    // det(A + t*D) is quadratic. Clamp its minimum to this interval.
+    float minimum = _fminf(_fmaf(low, _fmaf(low, coefficients.z, coefficients.y), coefficients.x),
+                           _fmaf(high, _fmaf(high, coefficients.z, coefficients.y), coefficients.x));
+    if (coefficients.z > 0.0f) {
+        float extremum = -0.5f * coefficients.y / coefficients.z;
+        if (extremum > low && extremum < high)
+            minimum = _fminf(minimum,
+                _fmaf(extremum, _fmaf(extremum, coefficients.z, coefficients.y), coefficients.x));
+    }
+    return minimum;
+}
+
+__DEVICE__ int pg_warp6_sector_valid(PGWarp6Matrix a, PGWarp6Matrix b, int sector) {
+    float3 dx = b.x - a.x, dy = b.y - a.y;
+    float3 det = make_float3(pg_warp6_cross(a.x, a.y),
+                             pg_warp6_cross(dx, a.y) + pg_warp6_cross(a.x, dy),
+                             pg_warp6_cross(dx, dy));
+    float scale = _fmaxf(pg_maximum(a.x), _fmaxf(pg_maximum(a.y),
+                          _fmaxf(pg_maximum(b.x), pg_maximum(b.y))));
+    float epsilon = 0.000002f * scale * scale;
+    float minimumDet = pg_warp6_min_det(det, 0.0f, 1.0f);
+    if (!(minimumDet > epsilon)) return 0;
+
+    // For v=(A+tD)u(h), cross(v,dv/dt) = width*det(A+tD) + cross(Au,Du).
+    // The second term is q0+qc*cos(2h)+qs*sin(2h).
+    float xx = pg_warp6_cross(a.x, dx), yy = pg_warp6_cross(a.y, dy);
+    float q0 = 0.5f * (xx + yy);
+    float qc = 0.5f * (xx - yy);
+    float qs = 0.5f * (pg_warp6_cross(a.x, dy) + pg_warp6_cross(a.y, dx));
+    float amplitude = pg_hypot(qc, qs);
+    if (PG_WARP6_WIDTH * minimumDet + q0 - amplitude > epsilon) return 1;
+
+    // |dq/dt| <= 2*width*amplitude. Use this midpoint error bound on eight
+    // closed intervals so a fold between samples cannot pass validation.
+    for (int i = 0; i < 8; ++i) {
+        float low = (float)i * 0.125f, high = low + 0.125f;
+        float h2 = 2.0f * pg_warp6_angle((float)sector + low + 0.0625f);
+        float q = q0 + qc * _cosf(h2) + qs * _sinf(h2);
+        float bound = PG_WARP6_WIDTH * pg_warp6_min_det(det, low, high)
+                    + q - 0.125f * PG_WARP6_WIDTH * amplitude;
+        if (!(bound > epsilon)) return 0;
+    }
+    return 1;
+}
+
+__DEVICE__ float pg_warp6_wrap_degrees(float angle) {
+    return angle - 360.0f * _floorf(angle / 360.0f);
+}
+
+__DEVICE__ float pg_warp6_inverse_fraction(PGWarp6Matrix left, PGWarp6Matrix right,
+                                           int sector, float destination, float wanted,
+                                           float gap) {
+    if (wanted == 0.0f) return 0.0f;
+    float low = 0.0f, high = 1.0f;
+    for (int i = 0; i < 25; ++i) {
+        float mid = 0.5f * (low + high);
+        if (mid == low || mid == high) break;
+        float3 u = pg_warp6_direction(pg_warp6_angle((float)sector + mid));
+        float3 v = pg_warp6_apply(pg_warp6_matrix_at(left, right, mid), u);
+        float angle = _atan2f(v.y, v.x) / PG_WARP6_DEG - destination;
+        // Lift about the middle of the known output arc. Even roundoff a few
+        // ulps below its left endpoint then compares on the correct turn.
+        float offset = pg_warp6_wrap_degrees(angle - 0.5f * gap + 180.0f)
+                     + 0.5f * gap - 180.0f;
+        if (offset == wanted) return mid;
+        if (offset < wanted) low = mid;
+        else high = mid;
+    }
+    return 0.5f * (low + high);
+}
+
+__DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int invert) {
+    if (!pg_cone_valid(wire) || (invert != 0 && invert != 1))
+        return pg_value(color_zero3(), 0);
+
+    int shape = 0, exposure = 0;
+    float meanStops = 0.0f;
+    for (int i = 0; i < 6; ++i) {
+        float stops = settings.exposureStops[i];
+        float radial = settings.radialSpread[i], tangent = settings.perpendicularSpread[i];
+        float radialOffset = settings.radialHueOffset[i], tangentOffset = settings.perpendicularHueOffset[i];
+        if (!(_fabs(stops) <= 6.0f && radial >= -100.0f && radial <= 150.0f &&
+              tangent >= -100.0f && tangent <= 150.0f &&
+              _fabs(radialOffset) <= 180.0f && _fabs(tangentOffset) <= 180.0f))
+            return pg_value(color_zero3(), 0);
+        meanStops += stops;
+        exposure = exposure || stops != 0.0f;
+        shape = shape || radial != 0.0f || tangent != 0.0f || radialOffset != 0.0f || tangentOffset != 0.0f;
+    }
+    if (!shape && !exposure) return pg_value(wire, 1);
+    meanStops /= 6.0f;
+
+    PGWarp6Matrix matrices[6];
+    float gaps[6];
+    if (shape) {
+        for (int i = 0; i < 6; ++i) matrices[i] = pg_warp6_anchor(settings, i);
+        int winding = 1;
+        for (int i = 0; i < 6; ++i) {
+            int next = (i + 1) % 6;
+            if (!pg_warp6_sector_valid(matrices[i], matrices[next], i))
+                return pg_value(color_zero3(), 0);
+            // A(t)u(start) travels along a straight segment avoiding zero, so
+            // it turns <180 deg. Relative to it, A(t)u(h) stays in [0,180) deg
+            // since det>0 and 0 <= h-start <= 60 deg. The positive sector
+            // sweep is thus <360 deg and equals the radial-anchor gap modulo
+            // 360. Counting removed turns detects multiple laps of the ring.
+            float delta = 60.0f + settings.radialHueOffset[next] - settings.radialHueOffset[i];
+            int turns = (int)_floorf(delta / 360.0f);
+            gaps[i] = delta - 360.0f * (float)turns;
+            if (gaps[i] <= 0.0f) return pg_value(color_zero3(), 0);
+            winding -= turns;
+        }
+        if (winding != 1) return pg_value(color_zero3(), 0);
+    }
+
+    float3 point = pg_cone_chart(wire);
+    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+    if (point.y == 0.0f && point.z == 0.0f) {
+        if (meanStops == 0.0f || point.x == 0.0f) return pg_value(wire, 1);
+        return pg_cone_wire(point * _exp2f(invert ? -meanStops : meanStops));
+    }
+
+    float hue = _atan2f(point.z, point.y) / PG_WARP6_DEG;
+    int sector;
+    float t;
+    if (invert && shape) {
+        float position = pg_warp6_wrap_degrees(hue - PG_WARP6_ORIGIN - settings.radialHueOffset[0]);
+        sector = 0;
+        while (sector < 5 && position >= gaps[sector]) {
+            position -= gaps[sector];
+            ++sector;
+        }
+        float destination = PG_WARP6_ORIGIN + 60.0f * (float)sector + settings.radialHueOffset[sector];
+        t = pg_warp6_inverse_fraction(matrices[sector], matrices[(sector + 1) % 6],
+                                      sector, destination, position, gaps[sector]);
+    } else {
+        float position = pg_warp6_wrap_degrees(hue - PG_WARP6_ORIGIN) / 60.0f;
+        sector = (int)_fminf(5.0f, _floorf(position));
+        t = position - (float)sector;
+    }
+
+    int next = (sector + 1) % 6;
+    float3 opponent = make_float3(point.y, point.z, 0.0f);
+    float3 adjusted = opponent;
+    if (shape) {
+        PGWarp6Matrix m = pg_warp6_matrix_at(matrices[sector], matrices[next], t);
+        adjusted = invert
+            ? make_float3(pg_warp6_cross(opponent, m.y), pg_warp6_cross(m.x, opponent), 0.0f)
+                / pg_warp6_cross(m.x, m.y)
+            : pg_warp6_apply(m, opponent);
+    }
+    float gain = 1.0f;
+    if (exposure) {
+        // Undoing the matrix recovers the source saturation even when the
+        // inverse still carries a common exposure gain on J_A, a and b.
+        float3 source = invert ? adjusted : opponent;
+        float chroma = pg_hypot(source.x, source.y);
+        float weight = _fminf(1.0f, 10.0f * pg_div(chroma, pg_hypot(point.x, chroma)));
+        weight = weight * weight * (3.0f - 2.0f * weight);
+        float hueStops = settings.exposureStops[sector]
+                       + t * (settings.exposureStops[next] - settings.exposureStops[sector]);
+        float stops = meanStops + weight * (hueStops - meanStops);
+        gain = _exp2f(invert ? -stops : stops);
+    }
+    if (gain == 1.0f && adjusted.x == opponent.x && adjusted.y == opponent.y) return pg_value(wire, 1);
+    return pg_cone_wire(make_float3(point.x, adjusted.x, adjusted.y) * gain);
+}

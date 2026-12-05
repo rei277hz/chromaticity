@@ -8,7 +8,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | --- | --- |
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
-| `Perceptual-Grade-2-Cone-Warp.dctl` | Twelve hue anchors with linearly interpolated Hue Offset, Chroma Gain, and Scale Gain; direction |
+| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors, each with Exposure and independent Spread and Hue Offset for its radial and perpendicular axes |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, black compression, Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Muted Gain, Saturation Contrast and Pivot, Shadow/Highlight Chroma, C Tone Crossover, and direction |
@@ -48,19 +48,28 @@ their inverses. To undo the complete grade before XYZ Output, place inverse
 copies in reverse order: Appearance, Adaptation, Tone, then Warp. Use matching
 settings and Peak Nits.
 
-Warp uses twelve fixed input hues at 30° intervals in the modCAM16 opponent
-plane. Destination hue, Chroma Gain, and Scale Gain interpolate linearly by
-incoming hue, including between 330° and 0°. Every destination sector must
-remain ordered. Chroma Gain changes the opponent radius. Scale Gain multiplies
-signed lightness and both opponent coordinates together, preserving saturation.
-Exact gray passes through. The new Warp stage has 24 float sliders and 12
-integer sliders, within Resolve's per-DCTL limits.
+Warp has six fixed input hues at 60° intervals in the modCAM16 opponent plane:
+30°, 90°, 150°, 210°, 270°, and 330°. **Radial Spread** (−100% to +150%) and **Radial Hue Offset**
+(−180° to +180°) change the length and direction of the anchor's own color
+axis. The two **Perpendicular** controls do the same for the axis 90°
+counterclockwise from it. Adjust the radial controls to move a color on the
+anchor. Adjust the perpendicular controls to shape nearby hues while keeping
+the anchor color in place. Between anchors, Warp blends the two axis
+transforms linearly by incoming hue. At 0°, the 330° and 30° anchors contribute
+equally.
+
+**Exposure** (−6 to +6 stops) scales signed lightness and both opponent
+coordinates together. Exact neutrals use the mean of the six Exposure values
+in stops. The influence of the hue-specific Exposure rises smoothly to full
+strength at `C / sqrt(J_A² + C²) = 0.1`. The stage filename is unchanged.
+Grades saved with the twelve-anchor Warp need their Warp settings recreated.
 
 XYZ Output preserves signed and HDR values, including values above 1024. The
 Resolve chain omits the input RGB repair and AP1-D65 boundary mapping used
 for Blender and ACES 2.0 compatibility. Invalid cone data propagates through
-the cone nodes to the magenta diagnostic at XYZ Output. Invalid ordering of
-the Warp hues triggers the diagnostic across the image.
+the cone nodes to the magenta diagnostic at XYZ Output. Both Warp directions
+trigger this diagnostic across the image if any sector collapses, folds, or
+cannot be certified invertible.
 
 **Subtractive Density** applies APD/ADX-inspired base-10 attenuation to the
 modCAM16 achromatic lightness magnitude after H–K repair. It preserves the

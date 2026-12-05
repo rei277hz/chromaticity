@@ -90,7 +90,7 @@ seven Simplified Chinese DCTL files.
 |---|---|---|
 | 1 | Linear | Scene-linear XYZ D65 adjustments |
 | 1B | XYZ Input | XYZ D65 to signed cone responses |
-| 2 | Cone Warp | Twelve fixed hue anchors with linearly interpolated Hue Offset, Chroma Gain, and Scale Gain |
+| 2 | Cone Warp | Six fixed hue anchors with linearly interpolated Exposure and two-axis opponent transforms |
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated in post-Tone absolute (J_A) |
 | 5 | Cone Appearance | Muted Gain, saturation contrast and pivot, shadow/highlight chroma |
