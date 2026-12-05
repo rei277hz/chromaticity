@@ -176,8 +176,8 @@ def warp6(wire, controls):
     radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
-    for values, low, high in ((exposure, -6., 6.), (radial_spread, -100., 150.), (tangent_spread, -100., 150.),
-                              (radial_offset, -180., 180.), (tangent_offset, -180., 180.)):
+    for values, low, high in ((exposure, -1., 1.), (radial_spread, -100., 150.), (tangent_spread, -90., 90.),
+                              (radial_offset, -180., 180.), (tangent_offset, -90., 90.)):
         if not np.all((low <= values) & (values <= high)):
             return marker
     radial_output = (1. + radial_spread / 100.)[:, None] * rays(angles + radial_offset)
@@ -293,7 +293,9 @@ def staged_appearance(wire, controls):
     pivot = height * jc_global_shape.saturation_at_position(controls.get("saturationPivot", .5))
     contrast = controls.get("saturationContrast", 1.)
     muted = controls.get("mutedGain", 1.)
-    tone = height / (100. * controls.get("cToneCrossover", .45))
+    crossover = 100. * controls.get("cToneCrossover", .45)
+    span = crossover * controls.get("cToneWidth", 1.)
+    tone = 1. + (height - crossover) / span
 
     def map_radius(radius):
         below = radius < pivot
@@ -328,14 +330,15 @@ def apply(stage, values, controls):
     if stage in ("input", "input_new", "input_legacy"):
         return cone_reference.from_xyz(values)
     if stage in ("output", "output_new", "output_legacy"):
-        defaults = OutputCompressionSettings()
+        latest = stage == "output_new"
         compression = OutputCompressionSettings(
-            enabled=bool(controls.get("saturationCompression", defaults.enabled)),
-            knee=controls.get("saturationKnee", defaults.knee),
-            ceiling=controls.get("saturationCeiling", defaults.ceiling),
+            enabled=bool(controls.get("saturationCompression", False)),
+            knee=controls.get("saturationKnee", .7 if latest else .5),
+            ceiling=controls.get("saturationCeiling", .9 if latest else 1.),
         )
-        return cone_reference.output(values, compression, density=controls.get("subtractiveDensity", 0.),
-                                     pivot=controls.get("densityPivot", .5))
+        return cone_reference.output(values, compression,
+                                     density=controls.get("subtractiveDensity", .05 if latest else 0.),
+                                     pivot=controls.get("densityPivot", .7 if latest else .5))
     if stage in GLOBAL_SHAPE_PROTOTYPES:
         return jc_global_shape.apply(values, controls)
     if stage == "warp6":

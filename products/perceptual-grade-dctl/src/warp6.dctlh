@@ -139,9 +139,9 @@ __DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int inve
         float stops = settings.exposureStops[i];
         float radial = settings.radialSpread[i], tangent = settings.perpendicularSpread[i];
         float radialOffset = settings.radialHueOffset[i], tangentOffset = settings.perpendicularHueOffset[i];
-        if (!(_fabs(stops) <= 6.0f && radial >= -100.0f && radial <= 150.0f &&
-              tangent >= -100.0f && tangent <= 150.0f &&
-              _fabs(radialOffset) <= 180.0f && _fabs(tangentOffset) <= 180.0f))
+        if (!(_fabs(stops) <= 1.0f && radial >= -100.0f && radial <= 150.0f &&
+              tangent >= -90.0f && tangent <= 90.0f &&
+              _fabs(radialOffset) <= 180.0f && _fabs(tangentOffset) <= 90.0f))
             return pg_value(color_zero3(), 0);
         meanStops += stops;
         exposure = exposure || stops != 0.0f;

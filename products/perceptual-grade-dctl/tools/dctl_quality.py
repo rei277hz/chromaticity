@@ -95,15 +95,17 @@ def run(output, size):
             if stage not in reversible:
                 baseline_chain = reference.apply(stage, baseline_chain, settings[stage])
 
-    forward_output = oracle.run("output_new", actual_chain)
-    results["chain"] = metrics(forward_output, cone.output(expected_chain), pixels,
+    output_settings = settings["output_new"]
+    forward_output = oracle.run("output_new", actual_chain, output_settings)
+    results["chain"] = metrics(forward_output, reference.apply("output_new", expected_chain, output_settings), pixels,
                                comparison="Float64 forward chain", space=XYZ)
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
-    results["chain_export_after_undo"] = metrics(oracle.run("output_new", actual_chain), cone.output(baseline_chain),
+    results["chain_export_after_undo"] = metrics(oracle.run("output_new", actual_chain, output_settings),
+                                                reference.apply("output_new", baseline_chain, output_settings),
                                                 pixels, comparison="Export after undoing all four grades", space=XYZ)
     report = dict(samples=len(pixels), controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)
