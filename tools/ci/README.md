@@ -22,6 +22,8 @@ dependency freshness checks.
 **Formatting does not cover Rust, Python, or other program source files.** The
 maintained `BUCK`, `PACKAGE`, `.bzl`, and `.bxl` files, TOML configuration, and
 `.inv` requirements under `products/perceptual-grade-next-blender` are included.
+The shared `products/versions.toml` registry and the product's `.toml.in`
+templates are checked with the same pinned Taplo version.
 Requirements use two-space JSON indentation and a trailing newline; invalid JSON
 and duplicate keys are rejected. The formatter has the same fixed product scope
 when invoked locally. Files ending in `.json` are outside its scope.
@@ -53,9 +55,10 @@ python3 tools/ci/check_targets.py
 runs the selected test suites from next-blender. These cover policy decisions, runtime
 preparation, numerical and GPU behavior, packaging and installation, and native
 Blender acceptance. The native suites include render preflight, continuous
-slider dragging, undo, image saving, and Stack preparation. The vectorscope
-latency report is selected as evidence for its product-scoped test. Other
-report-generation and experimental candidate suites are not selected.
+slider dragging, undo, image saving, and Stack preparation. Run timing and
+benchmark reports on demand using the product's Buck targets.
+Run the full Adaptance quality reports and their admission check on demand with
+`//products/perceptual-grade-next-blender/tools/adaptance_quality:admission`.
 
 Every selected label belongs to `products/perceptual-grade-next-blender`.
 The dependency-graph guard rejects tests and proofs outside that product,

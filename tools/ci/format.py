@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check next-blender Buck/Starlark, TOML and .inv formatting; --fix uses the same scope."""
+"""Check targeted product Buck/Starlark, TOML and .inv formatting."""
 
 import argparse
 import json
@@ -14,6 +14,8 @@ from install_tools import check_version
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = Path("products/perceptual-grade-next-blender")
+VERSION_REGISTRY = Path("products/versions.toml")
+TAPLO_CONFIG = Path(__file__).resolve().with_name("taplo.toml")
 EXCLUDED_DIRECTORIES = {
     ".git", ".cargo", ".state", ".venv", "__pycache__", "buck-out",
     "dist", "node_modules", "prelude", "target", "vendor",
@@ -25,7 +27,7 @@ def inventory():
     groups = {"build": [], "starlark": [], "toml": [], "json": []}
     for name in sorted(files):
         path = Path(name)
-        if (not path.is_relative_to(PRODUCT)
+        if ((not path.is_relative_to(PRODUCT) and path != VERSION_REGISTRY)
                 or EXCLUDED_DIRECTORIES.intersection(path.parts)
                 or not (ROOT / path).is_file() or (ROOT / path).is_symlink()):
             continue
@@ -33,7 +35,7 @@ def inventory():
             groups["build"].append(name)
         elif path.suffix in {".bzl", ".bxl"} or path.name in {"PACKAGE", "BUCK_TREE"}:
             groups["starlark"].append(name)
-        elif path.suffix == ".toml":
+        elif path.suffix == ".toml" or path.name.endswith(".toml.in"):
             groups["toml"].append(name)
         elif path.suffix == ".inv":
             groups["json"].append(name)
@@ -141,7 +143,7 @@ def format_json(paths, *, fix=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--fix", action="store_true", help="format next-blender Buck/Starlark, TOML and .inv files")
+    mode.add_argument("--fix", action="store_true", help="format targeted product Buck/Starlark, TOML and .inv files")
     mode.add_argument("--starlark-lint", action="store_true", help="run Buck's linter on next-blender .bzl/.bxl files")
     args = parser.parse_args()
     groups = inventory()
@@ -160,10 +162,11 @@ def main():
                 tool("buildifier"), f"-mode={mode}", "-lint=off", f"-type={file_type}", *groups[kind],
             ]))
     if groups["toml"]:
-        results.append(run([tool("taplo"), "fmt", *([] if args.fix else ["--check"]), *groups["toml"]]))
+        results.append(run([tool("taplo"), "fmt", "--config", str(TAPLO_CONFIG),
+                            *([] if args.fix else ["--check"]), *groups["toml"]]))
     results.append(format_json(groups["json"], fix=args.fix))
     print(
-        f"Formatting {'fix' if args.fix else 'check'} for {PRODUCT}: "
+        f"Formatting {'fix' if args.fix else 'check'} for {PRODUCT} and product metadata: "
         f"{len(groups['build'])} Buck files, {len(groups['starlark'])} Starlark/package files, "
         f"{len(groups['toml'])} TOML files, {len(groups['json'])} .inv files as JSON."
     )
