@@ -92,6 +92,15 @@ source_tree(
 )
 
 source_tree(
+    name = "warp6_sources",
+    srcs = {"PerceptualGrade/Warp6.lean": "proofs/PerceptualGrade/Warp6.lean"},
+    visibility = [
+        "//products/perceptual-grade-next-blender:warp6_proof",
+        "//products/perceptual-grade-next-blender/tests:technical_report_audit",
+    ],
+)
+
+source_tree(
     name = "kernel_sources",
     srcs = KERNEL_RUNTIME_SOURCES,
     visibility = ["PUBLIC"],
@@ -105,7 +114,7 @@ generate(
         "--dependencies",
         "$(location //tools/verification:dependencies)",
         "--sources",
-        "$(location //libraries/perceptual-grade-reference/proofs:warp6_sources)",
+        "$(location :warp6_sources)",
     ],
     outputs = {"report": "checked.json"},
     tool = "//tools/verification:color_model_checker",

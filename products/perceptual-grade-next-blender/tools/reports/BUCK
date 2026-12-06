@@ -677,4 +677,3 @@ generate(
     tool = ":vectorscope_latency",
     visibility = ["PUBLIC"],
 )
-

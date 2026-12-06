@@ -203,7 +203,7 @@ class DeclaredTechnicalReportAuditTests(unittest.TestCase):
             PRODUCT + "/tests": resources / "next_tests",
             BOOK: resources / "book_evidence",
             REFERENCE: resources / "reference_sources",
-            "libraries/perceptual-grade-reference/proofs": resources / "warp_proof",
+            "products/perceptual-grade-next-blender/proofs": resources / "warp_proof",
             "products/perceptual-grade-dctl/src": resources / "dctl_sources",
         })
         summary = (resources / "book_report/src/report/SUMMARY.md").read_text(encoding="utf-8")

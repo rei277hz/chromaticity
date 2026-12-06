@@ -347,23 +347,40 @@ python_test(
 
 # Bound each remote Blender invocation while preserving the full render matrix
 # and all five timed creations of each Grade variant.
-_TEMPLATE_CONTEXTS = [("shader", "ShaderNodeTree"), ("compositor", "CompositorNodeTree")]
-_TEMPLATE_SPACES = [("rec709", "Linear Rec.709"), ("rec2020", "Linear Rec.2020"), ("acescg", "ACEScg")]
+_TEMPLATE_CONTEXTS = [
+    ("shader", "ShaderNodeTree"),
+    ("compositor", "CompositorNodeTree"),
+]
+
+_TEMPLATE_SPACES = [
+    ("rec709", "Linear Rec.709"),
+    ("rec2020", "Linear Rec.2020"),
+    ("acescg", "ACEScg"),
+]
+
 _TEMPLATE_CASES = [
-    ("template_parity", context + "_" + phase, {
-        "PG_TEMPLATE_CONTEXT": context,
-        "PG_TEMPLATE_TEST_METHOD": "test_" + method,
-    })
+    (
+        "template_parity",
+        context + "_" + phase,
+        {
+            "PG_TEMPLATE_CONTEXT": context,
+            "PG_TEMPLATE_TEST_METHOD": "test_" + method,
+        },
+    )
     for context, _tree in _TEMPLATE_CONTEXTS
     for phase, method in (
         ("grade", "grade_production_rgb_and_alpha_match_emitter"),
         ("stack", "stack_production_rgb_and_alpha_match_emitter"),
     )
 ] + [
-    ("template_timing", space_id + "_" + context, {
-        "PG_TEMPLATE_SPACE": space,
-        "PG_TEMPLATE_TREE_TYPE": tree,
-    })
+    (
+        "template_timing",
+        space_id + "_" + context,
+        {
+            "PG_TEMPLATE_SPACE": space,
+            "PG_TEMPLATE_TREE_TYPE": tree,
+        },
+    )
     for space_id, space in _TEMPLATE_SPACES
     for context, tree in _TEMPLATE_CONTEXTS
 ]
@@ -703,7 +720,7 @@ python_test(
         "next_sources": "//products/perceptual-grade-next-blender:book_reference_sources",
         "next_tests": ":technical_report_audit_tests",
         "reference_sources": "//libraries/perceptual-grade-reference:sources",
-        "warp_proof": "//libraries/perceptual-grade-reference/proofs:warp6_sources",
+        "warp_proof": "//products/perceptual-grade-next-blender:warp6_sources",
     },
     deps = ["//products/perceptual-grade-next-blender:technical_report_audit_code"],
 )
@@ -824,9 +841,6 @@ python_test(
     }),
 )
 
-
-
-
 python_test(
     name = "installed_motion_blur_conformance",
     srcs = [
@@ -850,8 +864,6 @@ python_test(
         "prelude//cpu:x86_64",
     ],
 )
-
-
 
 python_test(
     name = "gesture_drag_gui",
@@ -909,7 +921,6 @@ python_test(
     }),
 )
 
-
 TIMING_RECORDING_RESOURCES = {
     "blender": "//third_party:blender_native",
     "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
@@ -939,7 +950,6 @@ python_test(
     deps = ["//products/perceptual-grade-next-blender/tools/reports:preview_fps_source_sources"],
 )
 
-
 python_test(
     name = "stack_helper",
     srcs = [
@@ -966,8 +976,6 @@ python_test(
         },
     }),
 )
-
-
 
 python_test(
     name = "render_layers_schedule_gui",
@@ -1010,7 +1018,6 @@ python_test(
     },
     deps = ["//third_party:numpy"],
 )
-
 
 python_test(
     name = "vectorscope_native",
@@ -1088,8 +1095,6 @@ python_test(
     }),
 )
 
-
-
 python_test(
     name = "installed_motion_blur_conformance_lts",
     srcs = [
@@ -1113,8 +1118,6 @@ python_test(
         "prelude//cpu:x86_64",
     ],
 )
-
-
 
 python_test(
     name = "gesture_drag_gui_lts",
@@ -1172,8 +1175,6 @@ python_test(
     }),
 )
 
-
-
 python_test(
     name = "stack_helper_lts",
     srcs = [
@@ -1200,7 +1201,6 @@ python_test(
         },
     }),
 )
-
 
 python_test(
     name = "bake_installed",
@@ -1341,7 +1341,12 @@ python_library(
         ("node_templates_lts", "test_node_templates", "0", {}),
         ("fallback_pool_lts", "test_fallback_pool", "0", {}),
     ] + [
-        (suite + "_lts_" + case, "test_" + suite, "1" if suite == "template_parity" else "0", env)
+        (
+            suite + "_lts_" + case,
+            "test_" + suite,
+            "1" if suite == "template_parity" else "0",
+            env,
+        )
         for suite, case, env in _TEMPLATE_CASES
     ]
 ]

@@ -88,12 +88,12 @@ scale, which proves a unique inverse ray and positive scale recovery.
 `Warp6Settings.conservative_invertibility_witness` returns a
 `Warp6InvertibilityWitness` when the settings lie in this box and returns
 `None` otherwise. `warp6_certificate(settings)` reports the six radial gaps
-when the runtime certificate succeeds. The Lean file
-`proofs/PerceptualGrade/Warp6.lean` checks the rational arithmetic margins. It
-does not formalize the complete matrix interpolation or implementation
-correspondence. Settings outside the conservative box can still be accepted by
-the numerical sector certificate, but are not covered by this analytic
-argument.
+when the runtime certificate succeeds. The
+[Lean proof](../../../products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean)
+checks the rational arithmetic margins. The full matrix argument is in
+[`warp6.py`](warp6.py). Settings outside the conservative box can still be
+accepted by the numerical sector certificate, but are not covered by this
+analytic argument.
 
 ## Stack and baking
 
