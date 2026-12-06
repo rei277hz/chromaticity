@@ -9,9 +9,9 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
 | `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors, each with Exposure and independent Spread and Hue Offset for its radial and perpendicular axes |
-| `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, black compression, Peak Nits, direction, and optional curve overlay |
+| `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance.dctl` | Muted Gain, Saturation Contrast and Pivot, Shadow/Highlight Chroma, C Tone Crossover, and direction |
+| `Perceptual-Grade-5-Cone-Appearance.dctl` | Muted Gain, Saturation Contrast and Pivot, Shadow/Highlight Chroma, C Tone Crossover and Width, and direction |
 | `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression, and decode to linear XYZ D65 |
 
 ## Install and use
@@ -38,8 +38,8 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    cone-response nodes.
 4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   The XYZ Input and Output pair applies a float32 round trip with export
-   repair where the final appearance requires it.
+   XYZ Output applies Subtractive Density at reset. Set it to zero for a
+   float32 XYZ round trip with export repair where the final appearance requires it.
 
 ## Color and export
 
@@ -51,18 +51,25 @@ settings and Peak Nits.
 Warp has six fixed input hues at 60° intervals in the modCAM16 opponent plane:
 30°, 90°, 150°, 210°, 270°, and 330°. **Radial Spread** (−100% to +150%) and **Radial Hue Offset**
 (−180° to +180°) change the length and direction of the anchor's own color
-axis. The two **Perpendicular** controls do the same for the axis 90°
-counterclockwise from it. Adjust the radial controls to move a color on the
-anchor. Adjust the perpendicular controls to shape nearby hues while keeping
+axis. **Perpendicular Spread** (−90% to +90%) and **Perpendicular Hue Offset**
+(−90° to +90°) adjust the axis 90° counterclockwise from it. Adjust the radial
+controls to move a color on the anchor. Adjust the perpendicular controls to shape nearby hues while keeping
 the anchor color in place. Between anchors, Warp blends the two axis
 transforms linearly by incoming hue. At 0°, the 330° and 30° anchors contribute
 equally.
 
-**Exposure** (−6 to +6 stops) scales signed lightness and both opponent
+**Exposure** (−1 to +1 stop) scales signed lightness and both opponent
 coordinates together. Exact neutrals use the mean of the six Exposure values
 in stops. The influence of the hue-specific Exposure rises smoothly to full
 strength at `C / sqrt(J_A² + C²) = 0.1`. The stage filename is unchanged.
 Grades saved with the twelve-anchor Warp need their Warp settings recreated.
+
+In Appearance, **C Tone Crossover** sets the lightness where Shadow Chroma and
+Highlight Chroma both reach zero. **C Tone Crossover Width** scales the fade
+distance on both sides from 0.25× to 2×. At the default 1× and a crossover of
+0.45, the tonal weights reach full strength at normalized lightness 0 and
+0.90. At 0.5× they reach full strength closer to the crossover, at 0.225
+and 0.675.
 
 XYZ Output preserves signed and HDR values, including values above 1024. The
 Resolve chain omits the input RGB repair and AP1-D65 boundary mapping used
@@ -76,8 +83,8 @@ modCAM16 achromatic lightness magnitude after H–K repair. It preserves the
 lightness sign, chroma, and hue. For saturation `s = C / |J_A|` and **Density
 Pivot** `p`, it multiplies `|J_A|` by `10^(-D * s² / (s² + p²))`, where `D`
 is the density amount. Exact neutrals pass through. At the pivot, half the
-density applies. Density ranges from 0 to 0.60 and defaults to 0 (off). The
-pivot ranges from 0.05 to 8 and defaults to 0.50. Both controls must be finite
+density applies. Density ranges from 0 to 0.60 and defaults to 0.05. The
+pivot ranges from 0.05 to 2.0 and defaults to 0.70. Both controls must be finite
 and within their ranges. The calculation uses modCAM16 coordinates alone.
 
 **Saturation Compression** is an optional XYZ Output control, off by default.
@@ -85,8 +92,8 @@ It uses the modCAM16 saturation ratio `C / |J_A|` after Subtractive Density,
 preserving signed achromatic lightness and scaling the opponent axes together.
 Colors up to the **Saturation Knee** pass through the shoulder unchanged. Above
 the knee, the output saturation approaches the **Saturation Ceiling** smoothly. The
-defaults are 0.5 for the knee and 1 for the ceiling. Both controls must be
-finite and satisfy `0 ≤ knee < ceiling ≤ 8` regardless of the switch position.
+defaults are 0.7 for the knee and 0.9 for the ceiling. Both controls must be
+finite and satisfy `0 ≤ knee < ceiling ≤ 2` regardless of the switch position.
 Invalid controls trigger the magenta diagnostic. At zero achromatic lightness,
 enabled compression sends chromatic input to black.
 

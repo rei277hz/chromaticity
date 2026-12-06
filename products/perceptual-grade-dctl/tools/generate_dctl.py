@@ -109,11 +109,11 @@ def web_controls():
 
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
-    "exposureStops": (-6, 6, 0.01),
+    "exposureStops": (-1, 1, 0.01),
     "radialSpread": (-100, 150, 0.1),
     "radialHueOffset": (-180, 180, 0.1),
-    "perpendicularSpread": (-100, 150, 0.1),
-    "perpendicularHueOffset": (-180, 180, 0.1),
+    "perpendicularSpread": (-90, 90, 0.1),
+    "perpendicularHueOffset": (-90, 90, 0.1),
 }
 
 
@@ -187,14 +187,22 @@ def global_shape_sliders(sliders):
                    label_id=f"global_shape.{name}", tooltip_id=f"global_shape.tooltip.{name}")
 
 
-def output_controls():
-    for name, default, minimum, maximum in (("subtractiveDensity", 0., 0., .6), ("densityPivot", .5, .05, 8.)):
+OUTPUT_SATURATION_MAX = {"output_new": 2., "output_legacy": 8.}
+
+
+def output_controls(variant):
+    latest = variant == "output_new"
+    range_max = OUTPUT_SATURATION_MAX[variant]
+    for name, default, minimum, maximum in (
+        ("subtractiveDensity", .05 if latest else 0., 0., .6),
+        ("densityPivot", .7 if latest else .5, .05, range_max),
+    ):
         yield dict(name=name, type="DCTLUI_SLIDER_FLOAT", default=default, min=minimum, max=maximum, step=.01,
                    label_id=f"output.{name}", tooltip_id=f"output.tooltip.{name}")
     yield dict(name="saturationCompression", type="DCTLUI_CHECK_BOX", default=0,
                label_id="output.compression", tooltip_id="output.tooltip.compression")
-    for name, default in (("saturationKnee", .5), ("saturationCeiling", 1.)):
-        yield dict(name=name, type="DCTLUI_SLIDER_FLOAT", default=default, min=0, max=8, step=.01,
+    for name, default in (("saturationKnee", .7 if latest else .5), ("saturationCeiling", .9 if latest else 1.)):
+        yield dict(name=name, type="DCTLUI_SLIDER_FLOAT", default=default, min=0, max=range_max, step=.01,
                    label_id=f"output.{name}", tooltip_id=f"output.tooltip.{name}")
 
 
@@ -250,6 +258,8 @@ def jc_tone_fit_controls(spec, variant):
               if stage_name in control["stages"] and control["name"] != "direction"
               and not (unified and control["name"] == "hkInfluence"))
     for control in shared:
+        if variant != "tone_stage" and control["name"] == "blackCompression":
+            control = dict(control, max=2)
         if unified and control["name"] == "remapFit":
             control = dict(control, max=2)
         yield control
@@ -357,14 +367,15 @@ def stage_call(stage, variant):
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
         return "", ("pg_cone_appearance(pixel, mutedGain, saturationContrast, saturationPivot, "
-                    "shadowChroma, highlightChroma, cToneCrossover, direction)")
+                    "shadowChroma, highlightChroma, cToneCrossover, cToneWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage == "output":
+        control_max = number(OUTPUT_SATURATION_MAX[variant])
         return "", ("pg_cone_output(pixel, subtractiveDensity, densityPivot, "
-                    "saturationCompression, saturationKnee, saturationCeiling)")
+                    f"saturationCompression, saturationKnee, saturationCeiling, {control_max})")
     if stage == "tone":
         return "", ("pg_cone_tone(pixel, inputBlack, pg_four(inputShadows, inputMidtones, inputWhite, "
                     "inputHighlights), remapFit, peakNits)")
@@ -560,7 +571,7 @@ def main():
         if stage in CONE_DOMAINS:
             headers = ["cone_chart"]
             if stage == "output":
-                controls.extend(output_controls())
+                controls.extend(output_controls(variant))
                 headers.extend(["hk_repair", "cone_output"])
             elif stage == "jc_tone_fit":
                 headers.extend(["jc_gain_common", "chroma_shape", "jc_global_shape", "jc_tone_compression",
@@ -593,7 +604,8 @@ def main():
             controls = [*global_shape_sliders((("mutedGain", 1, 0.1, 4, 0.01),
                                                ("saturationContrast", 1, 0.1, 4, 0.01),
                                                ("saturationPivot", 0.5, 0.01, 0.99, 0.01))),
-                        *tonal_chroma_controls(True), *controls]
+                        *tonal_chroma_controls(True),
+                        *global_shape_sliders((("cToneWidth", 1., .25, 2., .01),)), *controls]
         if stage in {"jc", "jc_gain", "jc_global_shape", "jc_tone_fit"} or stage in JC_SURFACE_PROTOTYPE:
             helpers += header("jc_surface_response")
         if overlap in JC_OVERLAP_WEIGHTS:

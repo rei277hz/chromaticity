@@ -1,13 +1,11 @@
 """Native fixtures shared by template correctness and timing acceptance."""
 
-from dataclasses import replace
 import hashlib
 from types import SimpleNamespace
 
 import numpy as np
 
-from color_tools.kernel import LinearSettings, ToneSettings, prepare, prepare_tone
-from color_tools.kernel.boundary import prepare_boundary
+from color_tools.kernel import LinearSettings, Settings, ToneSettings, prepare
 from color_tools.template_build.graph import BuiltGrade, count_nodes
 from color_tools.kernel.lut import LinearCube, axis, basis
 
@@ -18,11 +16,9 @@ SPACES = ("Linear Rec.709", "Linear Rec.2020", "ACEScg")
 
 def complete_prepared(space="Linear Rec.709", *, adjusted=False):
     linear = LinearSettings(exposure=0.5 if adjusted else 0.0)
-    tone = (ToneSettings(input_nits=(5., 45., 230., 1300.), fit=0.25)
+    tone = (ToneSettings(input_nits=(5., 45., 230., 1300.), fit=1)
             if adjusted else ToneSettings())
-    prepared = prepare(linear, tone, space)
-    return replace(prepared, tone=prepare_tone(tone, full_fields=True),
-                   boundary=prepare_boundary(prepared.fl, prepared.aw, prepared.gamma))
+    return prepare(Settings(linear=linear, tone=tone, space=space), full_fields=True)
 
 
 def stack_prepared(space="Linear Rec.709", size=65, *, scale=1.0):

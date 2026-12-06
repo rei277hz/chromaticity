@@ -68,7 +68,7 @@ class KeyframeGuiTests(unittest.TestCase):
                             "frame": 1,
                             "value": value,
                         }
-                        for field, value in (("exposure", 1.25), ("fit", 0.25))
+                        for field, value in (("exposure", 1.25), ("fit", 1))
                     ], details)
                     self.assertEqual(case["keyed_fields"], ["exposure", "fit"], details)
                     self.assertEqual(case["deleted_fields"], ["exposure", "fit"], details)
@@ -77,7 +77,7 @@ class KeyframeGuiTests(unittest.TestCase):
                     self.assertEqual(case["ownership_conversions"],
                                      ["NODE", "DATABLOCK"], details)
                     self.assertEqual(case["converted_values"],
-                                     {"exposure": 1.25, "fit": .125}, details)
+                                     {"exposure": 1.25, "fit": 1}, details)
                     self.assertTrue(case["conversion_undo_redo"], details)
 
 

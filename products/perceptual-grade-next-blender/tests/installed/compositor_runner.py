@@ -151,26 +151,26 @@ def configure(name):
         setattr(grade.pg_linear, field, value)
     for field, value in nodes.TONE_DEFAULTS.items():
         setattr(grade.pg_tone, field, value)
-    for field, value in nodes._COLOR_DEFAULTS.items():
-        setattr(grade.pg_color, field, value)
+    for field, value in nodes._GRADE_DEFAULTS.items():
+        setattr(grade.pg_settings, field, value)
     if name != "reset":
         grade.pg_linear.exposure = .5 if name == "exposure" else 1.
     if name == "tone":
-        grade.pg_tone.fit = .5
+        grade.pg_tone.fit = -1
     elif name == "anchors":
         for field, value in zip(nodes.TONE_LEVEL_FIELDS, (8., 40., 235., 1150.)):
             setattr(grade.pg_tone, field, value)
-        grade.pg_tone.fit = 2.
+        grade.pg_tone.fit = 2
     elif name == "color":
-        grade.pg_tone.fit = .25
-        grade.pg_tone.muted_gain = .0625
-        grade.pg_tone.highlight_chroma = -.0625
-        grade.pg_tone.vivid_gain = .03125
-        grade.pg_color.adaptance_a_1 = .0625
-        grade.pg_color.adaptance_b_2 = -.03125
-        grade.pg_color.web_hue_1_0 = 12.
-        grade.pg_color.web_chroma_1_2 = .0625
-        grade.pg_color.web_scale_2_3 = .125
+        grade.pg_tone.fit = 1
+        grade.pg_settings.chroma_gain = 1.125
+        grade.pg_settings.highlight_chroma = -.0625
+        grade.pg_settings.chroma_contrast = .875
+        grade.pg_settings.adaptance_a_1 = .0625
+        grade.pg_settings.adaptance_b_2 = -.03125
+        grade.pg_settings.warp_radial_hue_offset_0 = 12.
+        grade.pg_settings.warp_radial_spread_2 = 4.
+        grade.pg_settings.warp_exposure_stops_3 = .125
 
 
 def setup():

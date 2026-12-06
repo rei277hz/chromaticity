@@ -1,6 +1,5 @@
 """Audit pinned-template receipts after native Blender library append."""
 
-from dataclasses import replace
 from difflib import unified_diff
 from importlib import resources
 import json
@@ -10,8 +9,7 @@ from unittest.mock import patch
 import bpy
 
 from color_tools.kernel import node_templates
-from color_tools.kernel.boundary import prepare_boundary
-from color_tools.kernel.prepare import prepare
+from color_tools.kernel import Settings, prepare
 
 
 class TemplateReceiptTests(unittest.TestCase):
@@ -83,9 +81,7 @@ class TemplateReceiptTests(unittest.TestCase):
         with patch.object(node_templates, "_validate_tree", audit_validate):
             for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
                 bpy.ops.wm.set_working_color_space(working_space=space)
-                prepared = prepare(space=space, full_fields=True)
-                prepared = replace(prepared, boundary=prepare_boundary(
-                    prepared.fl, prepared.aw, prepared.gamma))
+                prepared = prepare(Settings(space=space), full_fields=True)
                 for tree_type in node_templates.TREE_TYPES:
                     with self.subTest(space=space, tree_type=tree_type):
                         instance = node_templates.instantiate_grade(prepared, tree_type)

@@ -42,23 +42,22 @@ def _load_image(path, space):
 
 
 class _BankSettingsVariation(NamedTuple):
-    fit: float
+    fit: int
     peak_nits: int
     anchor_scale: float
     exposure_offset: float
     adaptance_offset: float
-    chroma_offset: float
-    hue_offset: float
-    scale_offset: float
+    warp_hue_offset: float
+    warp_spread_offset: float
     half_saturation: float
 
 
 _BANK_SETTINGS_VARIATIONS = (
-    _BankSettingsVariation(-1.5, 500, 0.50, -0.25, -0.10, -0.25, -0.10, -0.10, 0.15),
-    _BankSettingsVariation(-0.75, 1000, 0.75, 0.25, 0.10, 0.25, 0.10, 0.10, 0.25),
-    _BankSettingsVariation(0.0, 2000, 1.25, -0.125, 0.20, 0.50, -0.20, -0.20, 0.35),
-    _BankSettingsVariation(0.75, 4000, 2.0, 0.125, -0.20, -0.50, 0.20, 0.20, 0.45),
-    _BankSettingsVariation(1.5, 1000, 0.65, 0.0, 0.30, 0.75, 0.15, 0.15, 0.55),
+    _BankSettingsVariation(-1, 500, 0.50, -0.25, -0.10, -0.25, -0.10, 0.15),
+    _BankSettingsVariation(0, 1000, 0.75, 0.25, 0.10, 0.25, 0.10, 0.25),
+    _BankSettingsVariation(0, 2000, 1.25, -0.125, 0.20, 0.50, -0.20, 0.35),
+    _BankSettingsVariation(1, 4000, 2.0, 0.125, -0.20, -0.50, 0.20, 0.45),
+    _BankSettingsVariation(1, 1000, 0.65, 0.0, 0.30, 0.75, 0.15, 0.55),
 )
 
 
@@ -67,7 +66,11 @@ def _clamped_rows(rows, offset, limit):
                  for row in rows)
 
 
-def _bank_settings(settings, sample_index, resolve_settings, anchor_limits):
+def _clamped_handle_row(values, offset, limit):
+    return tuple(max(-limit, min(limit, value + offset)) for value in values)
+
+
+def _bank_settings(settings, sample_index, anchor_limits):
     variation = _BANK_SETTINGS_VARIATIONS[sample_index]
     anchors = tuple(
         max(low, min(high, variation.anchor_scale * value))
@@ -79,23 +82,39 @@ def _bank_settings(settings, sample_index, resolve_settings, anchor_limits):
     )
     tone = replace(settings.tone, input_nits=anchors,
                    fit=variation.fit, peak_nits=variation.peak_nits)
-    web = replace(
-        settings.color.web,
-        log_chroma=_clamped_rows(
-            settings.color.web.log_chroma, variation.chroma_offset, 16.),
-        hue_degrees=_clamped_rows(
-            settings.color.web.hue_degrees, variation.hue_offset, 360.),
-        log_scale=_clamped_rows(
-            settings.color.web.log_scale, variation.scale_offset, 8.),
+    adaptance = replace(
+        settings.adaptance,
+        targets=_clamped_rows(settings.adaptance.targets, variation.adaptance_offset, 100.),
+        half_saturation=variation.half_saturation,
     )
-    color = replace(
-        settings.color,
-        adaptance=_clamped_rows(
-            settings.color.adaptance, variation.adaptance_offset, 100.),
-        adaptance_half_saturation=variation.half_saturation,
-        web=web,
+    warp = replace(
+        settings.warp,
+        radial_hue_offset=_clamped_handle_row(
+            settings.warp.radial_hue_offset, variation.warp_hue_offset, 90.),
+        perpendicular_hue_offset=_clamped_handle_row(
+            settings.warp.perpendicular_hue_offset, variation.warp_hue_offset, 90.),
+        radial_spread=_clamped_handle_row(
+            settings.warp.radial_spread, variation.warp_spread_offset, 10.),
+        perpendicular_spread=_clamped_handle_row(
+            settings.warp.perpendicular_spread, variation.warp_spread_offset, 10.),
     )
-    return resolve_settings(replace(settings, linear=linear, tone=tone, color=color))
+    appearance = replace(
+        settings.appearance,
+        chroma_gain=(0.7, 0.85, 1.0, 1.2, 1.4)[sample_index],
+        chroma_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
+        tone_crossover_width=(0.5, 0.75, 1.0, 1.25, 1.5)[sample_index],
+    )
+    knee = (0.45, 0.5, 0.55, 0.6, 0.65)[sample_index]
+    ceiling = (0.9, 1.0, 1.1, 1.2, 1.3)[sample_index]
+    output = replace(
+        settings.output,
+        density=(0.1, 0.2, 0.3, 0.4, 0.5)[sample_index],
+        saturation_compression=True,
+        saturation_knee=knee,
+        saturation_ceiling=ceiling,
+    )
+    return replace(settings, linear=linear, tone=tone, warp=warp, adaptance=adaptance,
+                   appearance=appearance, output=output)
 
 
 def _restore_candidate_bank(parameter_module, resources_module, resource,
@@ -142,20 +161,12 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
     bindings = importlib.import_module(extension_package + ".kernel.stage2_bindings")
     resources_module = importlib.import_module(extension_package + ".features.grade.resources")
     preparation = importlib.import_module(extension_package + ".features.grade.preparation")
-    color_resolution = importlib.import_module(extension_package + ".kernel.color_resolution")
     tone_ui = importlib.import_module(extension_package + ".kernel.tone_ui")
     parameter_roles = parameter_module.PARAMETER_ROLES
     parameter_role_shapes = parameter_module.PARAMETER_ROLE_SHAPES
     parameter_content_signature = parameter_module.parameter_content_signature
     resources = nodes._grade_resources
-    color_preparation = importlib.import_module(extension_package + ".kernel.color_prepare")
-    previous_prepare_tone = preparation.prepare_tone
-    previous_prepare_color = preparation.prepare_color
     previous_prepare_parameters = preparation.prepare_parameters
-    previous_color_parameters = color_preparation._prepare_color_parameters
-    previous_color_tables = color_preparation._prepare_tables
-    previous_web_chart_lookup = color_preparation._web_chart_lookup
-    previous_generate_field = color_preparation._generate_field
     report = {
         "grade_settings": settings_description,
         "sample_settings": [],
@@ -165,8 +176,8 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
         "sample_count": sample_count,
         "roles": list(parameter_roles),
         "included_components": [
-            "grade_settings_snapshot", "numerical_preparation", "all_role_payloads",
-            "helper_image_writes", "image_packing", "signatures", "verification",
+            "grade_settings_snapshot", "numerical_preparation", "parameter_image",
+            "image_write", "image_packing", "signatures", "verification",
         ],
         "excluded_components": [
             "scheduler", "kernel_rebuild", "selector_delivery", "candidate_restore",
@@ -207,30 +218,14 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
                     components[name] = time.perf_counter() - phase_started
             return measured
 
-        preparation.prepare_tone = time_preparation("tone_table", previous_prepare_tone)
-        preparation.prepare_color = time_preparation("color_tables", previous_prepare_color)
         preparation.prepare_parameters = time_preparation(
             "parameter_assembly", previous_prepare_parameters)
 
-        color_preparation._prepare_color_parameters = time_preparation(
-            "color_parameters", previous_color_parameters)
-
-        def timed_color_tables(prepared, *, builder=previous_generate_field, previous=None):
-            color_preparation._web_chart_lookup = time_preparation(
-                "web_chart_lookup", previous_web_chart_lookup)
-
-            def timed_field(name, *args, **kwargs):
-                return time_preparation("field_" + name, previous_generate_field)(
-                    name, *args, **kwargs)
-
-            return previous_color_tables(prepared, builder=timed_field, previous=previous)
-
-        color_preparation._prepare_tables = timed_color_tables
         started = time.perf_counter()
         try:
             settings = _bank_settings(
                 nodes._settings_for_node(grade, nodes._working_space()), sample_index,
-                color_resolution.resolve_settings, tone_ui.TONE_LIMITS,
+                tone_ui.TONE_LIMITS,
             )
             report["sample_settings"].append(asdict(settings))
             signature = preparation.preparation_signature(settings)
@@ -299,13 +294,7 @@ def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
             report["sample_components_seconds"].append(components)
         finally:
             preparer.on_timing = previous_timing
-            preparation.prepare_tone = previous_prepare_tone
-            preparation.prepare_color = previous_prepare_color
             preparation.prepare_parameters = previous_prepare_parameters
-            color_preparation._prepare_color_parameters = previous_color_parameters
-            color_preparation._prepare_tables = previous_color_tables
-            color_preparation._web_chart_lookup = previous_web_chart_lookup
-            color_preparation._generate_field = previous_generate_field
             _restore_candidate_bank(
                 parameter_module, resources_module, resource, active_bank, candidate_bank,
             )
@@ -373,21 +362,13 @@ def _shader(scene, area, mode, nodes, workload):
 
 
 def _grade_path(nodes, tree, incoming, workload):
-    from tools.perceptual_grade.reports.grade_tree_benchmark_runner import _reference_values
+    from tools.perceptual_grade.reports.grade_tree_benchmark_runner import (
+        _configure_grade, _reference_values,
+    )
 
     authored = _reference_values()
     node = tree.nodes.new(nodes.PER_NODE_NODE_TYPES[tree.bl_idname])
-    observed = {}
-    for group, fields, controls in (
-        ("linear", nodes._LINEAR_FIELDS, nodes._linear_controls(node)),
-        ("tone", nodes._TONE_FIELDS, nodes._tone_controls(node)),
-        ("color", nodes._COLOR_FIELDS, nodes._color_controls(node)),
-    ):
-        with nodes._suspend(controls):
-            for field in fields:
-                setattr(controls, field, authored[field][0])
-        for field in fields:
-            observed[f"{group}.{field}"] = getattr(controls, field)
+    observed = _configure_grade(nodes, node, authored)
     failures = nodes._refresh_nodes((node,))
     if failures:
         raise failures[-1][1]

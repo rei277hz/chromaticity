@@ -8,7 +8,7 @@ import colour
 import numpy as np
 from colour.appearance.hellwig2022 import viewing_conditions_dependent_parameters
 from ..color_core.scaled import Scalar as S, norm, signed_power
-from .responses import (OPPONENT, INVERSE, GAMMA, eccentricity, Response,
+from .responses import (OPPONENT, INVERSE, GAMMA, eccentricity, Response, State,
                         uncompress, signed_hk, achromatic_response)
 
 CAT16 = np.array([[.401288, .650173, -.051461], [-.250268, 1.204414, .045854],
@@ -45,6 +45,53 @@ def encode(xyz, white, reference=203.):
     q[..., 0] = np.where(neutral, appearance.ja, q[..., 0])
     q[..., 1:] = np.where(neutral[..., None], 0., q[..., 1:])
     return Appearance(q, appearance.ja)
+
+
+def state_from_response(response, aw):
+    """Signed physical or opened cone responses to H-K coordinates and energy."""
+    r, g, b = np.moveaxis(np.asarray(response, dtype=np.float64), -1, 0)
+    ac = 2. * r + g + .05 * b
+    a = (r - g) + (b - g) / 11.
+    b = ((r - b) + (g - b)) / 9.
+    factor = 1204. * eccentricity(np.arctan2(b, a)) / aw
+    a, b = a * factor, b * factor
+    ja = 100. * signed_power(ac / aw, GAMMA)
+    return State(np.stack((signed_hk(ja, np.hypot(a, b)), a, b), axis=-1), ja * abs(ja))
+
+
+def response_from_state(state, aw):
+    a, b = state.q[..., 1], state.q[..., 2]
+    neutral = (aw / 3.05) * signed_power(state.ja / 100., 1. / GAMMA)
+    gain = aw / (1204. * eccentricity(np.arctan2(b, a)))
+    axes = np.stack((gain * a, gain * b), axis=-1)
+    return neutral[..., None] + axes @ INVERSE[:, 1:].T
+
+
+def cone_wire(cones, fl):
+    power = (fl * abs(cones)) ** .42
+    magnitude = np.where(power <= 27.13, 400. * power / (27.13 + power),
+                         400. - 10852. / (27.13 + power))
+    return np.copysign(magnitude, cones)
+
+
+def expand_wire(wire, fl):
+    magnitude = abs(wire)
+    if not np.isfinite(wire).all() or np.any(magnitude >= 400.):
+        raise ValueError('Export exceeds the open physical cone-response interval')
+    return np.copysign((27.13 * magnitude / (400. - magnitude)) ** (1. / .42) / fl, wire)
+
+
+def open_wire(wire):
+    magnitude = abs(wire)
+    if np.any(magnitude >= 400.):
+        raise ValueError('Grade input exceeds the open physical cone-response interval')
+    return np.where(magnitude <= 200., wire, np.copysign(40000. / (400. - magnitude), wire))
+
+
+def close_chart(response):
+    magnitude = abs(response)
+    tail = 400. - 40000. / np.maximum(magnitude, 200.)
+    return np.where(magnitude <= 200., response, np.copysign(tail, response))
 
 
 def encode_cones(cones, reference=203., constants=None):

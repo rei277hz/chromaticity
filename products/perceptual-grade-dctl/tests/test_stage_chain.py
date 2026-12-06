@@ -53,7 +53,7 @@ class StageChainTests(unittest.TestCase):
         # the 330 and 30 degree anchors.
         angles = np.array([359.99, 0., .01, 30., 330.])
         wire = polar(20., 12., angles)
-        settings = dict(radialSpread30=100., exposureStops30=2., exposureStops330=-2.)
+        settings = dict(radialSpread30=100., exposureStops30=1., exposureStops330=-1.)
         graded = oracle.run("warp6", wire, settings)
         self.assert_wire_close(graded, reference.warp6(wire, settings))
         self.assert_wire_close(oracle.run("warp6", graded, dict(settings, direction=1)), wire)
@@ -63,13 +63,13 @@ class StageChainTests(unittest.TestCase):
         expected_zero = np.array([original[1, 0], 12. * 1.375, 12. * .5 * np.cos(np.deg2rad(30.))
                                   * np.sin(np.deg2rad(30.))])
         np.testing.assert_allclose(result[1], expected_zero, rtol=3.e-4, atol=5.e-4)
-        np.testing.assert_allclose(result[3, 1:], 8. * original[3, 1:], rtol=3.e-4, atol=5.e-4)
-        np.testing.assert_allclose(result[4], .25 * original[4], rtol=3.e-4, atol=5.e-4)
+        np.testing.assert_allclose(result[3, 1:], 4. * original[3, 1:], rtol=3.e-4, atol=5.e-4)
+        np.testing.assert_allclose(result[4], .5 * original[4], rtol=3.e-4, atol=5.e-4)
 
     def test_warp_exposure_uses_pre_warp_saturation_and_signed_lightness(self):
         # At hue 30 the radial axis doubles C. The inverse needs to undo the
         # matrix before computing the saturation used by the forward exposure.
-        settings = dict(exposureStops30=3., radialSpread30=100.)
+        settings = dict(exposureStops30=1., radialSpread30=100.)
         saturation = np.array([0., 0., .025, .05, .075, .1, .2])
         heights = np.array([20., -20., 20., -20., 20., -20., 20.])
         radius = abs(heights) * saturation / np.sqrt(1. - saturation ** 2)
@@ -77,7 +77,7 @@ class StageChainTests(unittest.TestCase):
         result = oracle.run("warp6", wire, settings)
         t = np.minimum(saturation / .1, 1.)
         fade = t * t * (3. - 2. * t)
-        gain = np.exp2(.5 + fade * (3. - .5))
+        gain = np.exp2(1. / 6. + fade * (1. - 1. / 6.))
         graded_radius = 2. * radius * gain
         expected = np.column_stack((heights * gain, graded_radius * np.cos(np.pi / 6),
                                     graded_radius * np.sin(np.pi / 6)))
@@ -91,9 +91,12 @@ class StageChainTests(unittest.TestCase):
         wire = polar(np.resize([12., -12., 0.], len(angles)), 8., angles)
         # The first sector spans 182 degrees, so endpoint cross products alone
         # cannot bracket the inverse. The other presets cross the +/-180 cut.
-        for offsets, stops in (((0, 122, 98, 74, 50, 25), 0.), ((180,) * 6, 6.), ((-180,) * 6, -6.)):
+        for offsets, stops, spread in (((-61, 61, 37, 13, -11, -36), 0., 0.),
+                                       ((90,) * 6, 1., 90.), ((-90,) * 6, -1., -90.)):
             settings = {f"{axis}HueOffset{angle}": value for axis in ("radial", "perpendicular")
                         for angle, value in zip(range(30, 360, 60), offsets)}
+            settings.update({f"{axis}Spread{angle}": spread for axis in ("radial", "perpendicular")
+                             for angle in range(30, 360, 60)})
             settings.update({f"exposureStops{angle}": stops for angle in range(30, 360, 60)})
             with self.subTest(offsets=offsets):
                 result = oracle.run("warp6", wire, settings)
@@ -105,15 +108,21 @@ class StageChainTests(unittest.TestCase):
     def test_singular_and_folded_warp_maps_reach_export_diagnostic(self):
         wire = cone.pack([0., 35.], [0., 6.], [0., 4.])
         marker = np.tile([400., 0., 400.], (2, 1))
-        double_turn = {f"{axis}HueOffset{angle}": offset for axis in ("radial", "perpendicular")
-                       for angle, offset in zip(range(30, 360, 60), (0, 60, 120, 180, -120, -60))}
+        # Six advances of 120 degrees wind twice around the opponent plane.
+        double_turn = {}
+        for angle, offset in zip(range(30, 360, 60), (-30, 30, 90, 150, -150, -90)):
+            double_turn[f"radialHueOffset{angle}"] = offset
+            double_turn[f"perpendicularHueOffset{angle}"] = np.clip(offset, -90, 90)
+            double_turn[f"perpendicularSpread{angle}"] = -80.
+        # Two adjacent rotation matrices cancel at their shared midpoint.
+        singular_middle = {f"{axis}HueOffset{angle}": offset for axis in ("radial", "perpendicular")
+                           for angle, offset in zip(range(30, 360, 60), (90, -90, -54, -18, 18, 54))}
         # 90 -> 150 advances two degrees overall but has a negative derivative at its midpoint.
         folded_middle = {f"{axis}HueOffset{angle}": offset for axis in ("radial", "perpendicular")
                          for angle, offset in zip(range(30, 360, 60), (-12, 0, -58, -46, -34, -22))}
         # A -57 degree rotation leaves adjacent endpoints ordered but folds the
-        # angle inside the 330 -> 30 sector. A 180 degree jump collapses its midpoint.
-        for settings in (dict(radialSpread30=-100.), dict(perpendicularSpread270=-100.),
-                         dict(radialHueOffset30=180.), dict(radialHueOffset330=180, perpendicularHueOffset330=180),
+        # angle inside the 330 -> 30 sector.
+        for settings in (dict(radialSpread30=-100.), dict(radialHueOffset30=180.), singular_middle,
                          dict(radialHueOffset30=-57, perpendicularHueOffset30=-57), folded_middle, double_turn):
             for direction in (0, 1):
                 with self.subTest(settings=settings, direction=direction):
@@ -125,6 +134,20 @@ class StageChainTests(unittest.TestCase):
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
         np.testing.assert_allclose(oracle.run("output_new", result, x=60), np.tile(magenta, (2, 1)), rtol=1e-6)
 
+    def test_warp_rejects_settings_just_outside_slider_limits(self):
+        wire = polar(20., 12., np.array([30., 75.]))
+        marker = np.tile([400., 0., 400.], (len(wire), 1))
+        # Uniform gain and rotation are invertible, isolating the slider bounds.
+        for fields, bound in ((("exposureStops",), 1.01),
+                              (("perpendicularSpread", "radialSpread"), 90.1),
+                              (("perpendicularHueOffset", "radialHueOffset"), 90.1)):
+            for value in (bound, -bound):
+                settings = {f"{field}{angle}": value for field in fields for angle in range(30, 360, 60)}
+                for direction in (0, 1):
+                    with self.subTest(fields=fields, value=value, direction=direction):
+                        result = oracle.run("warp6", wire, dict(settings, direction=direction))
+                        np.testing.assert_array_equal(result, marker)
+
     def test_tone_matches_shipping_tone_operation_and_overlay(self):
         wire = cone.pack([0., -25., 50., 180.], [0., 3., 40., -7.], [0., 12., -3., 40.])
         for direction in (0, 1):
@@ -135,6 +158,17 @@ class StageChainTests(unittest.TestCase):
                 coords = dict(x=[8, 24, 45, 80], y=[91, 94, 89, 15], height=100, width=160)
                 expected = oracle.run("tone_jc", wire, active, **coords)
                 np.testing.assert_array_equal(oracle.run("tone_stage", wire, active, **coords), expected)
+
+    def test_tone_black_compression_upper_limit(self):
+        wire = cone.pack([3., -15., 50., 180.], [0., 3., 40., -7.], [0., 12., -3., 40.])
+        settings = dict(blackCompression=10.)
+        result = oracle.run("tone_stage", wire, settings)
+        self.assert_wire_close(result, reference.apply("tone_stage", wire, settings))
+        self.assert_wire_close(oracle.run("tone_stage", result, dict(settings, direction=1)), wire)
+        marker = np.tile([400., 0., 400.], (len(wire), 1))
+        for direction in (0, 1):
+            settings = dict(blackCompression=10.001, direction=direction)
+            np.testing.assert_array_equal(oracle.run("tone_stage", wire, settings), marker)
 
     def test_adaptation_linearly_interpolates_tonal_targets_with_signed_height(self):
         targets = np.array([[0., 0.], [4., -1.], [-2., 5.], [1., 3.], [3., -4.]])
@@ -191,6 +225,27 @@ class StageChainTests(unittest.TestCase):
             self.assert_wire_close(result, oracle.run("tone_jc", intermediate, tonal))
             self.assert_wire_close(oracle.run("appearance", result, dict(controls, **tonal, direction=1)), wire)
 
+    def test_appearance_crossover_width(self):
+        wire = polar(np.array([-30., 40., 50.]), 18., 35.)
+        tonal = dict(shadowChroma=-1., highlightChroma=1., cToneCrossover=.4)
+        default = oracle.run("appearance", wire, tonal)
+        chromas = []
+        for width in (.25, 1., 2.):
+            settings = dict(tonal, cToneWidth=width)
+            result = oracle.run("appearance", wire, settings)
+            self.assert_wire_close(result, reference.staged_appearance(wire, settings))
+            self.assert_wire_close(result[1:2], wire[1:2])
+            self.assert_wire_close(oracle.run("appearance", result, dict(settings, direction=1)), wire)
+            chromas.append(np.linalg.norm(chart(result)[:, 1:], axis=-1))
+            if width == 1.:
+                np.testing.assert_array_equal(result, default)
+        self.assertTrue(np.all(np.diff(chromas, axis=0)[:, 0] > 0.))
+        self.assertTrue(np.all(np.diff(chromas, axis=0)[:, 2] < 0.))
+
+        marker = np.tile([400., 0., 400.], (len(wire), 1))
+        for width in (.24, 2.01, float("nan")):
+            np.testing.assert_array_equal(oracle.run("appearance", wire, {"cToneWidth": width}), marker)
+
     def test_active_chain_can_be_undone_before_xyz_output(self):
         xyz = np.array([[.25, .18, .04], [2., 1., .8], [-.09, -.07, -.04], [.14, .3, .7]], dtype="f4")
         linear = oracle.run("linear_new", xyz, {"globalExposure": .5})
@@ -213,4 +268,4 @@ class StageChainTests(unittest.TestCase):
         for stage, settings in reversed(stages):
             current = oracle.run(stage, current, dict(settings, direction=1))
         self.assert_wire_close(current, wire)
-        self.assert_wire_close(oracle.run("output_new", current), cone.output(wire))
+        self.assert_wire_close(oracle.run("output_new", current), cone.output(wire, density=.05, pivot=.7))

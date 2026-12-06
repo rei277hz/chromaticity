@@ -66,15 +66,16 @@ class TimingRecordingGuiTests(unittest.TestCase):
             events = recording["events"]
             stages = {event["stage"] for event in events}
             self.assertTrue({"white_drag_accept", "grade_request", "prepare_total", "grade_publication",
-                             "viewport_draw", "scope_result_density"} <= stages, stages)
+                             "viewport_draw", "scope_result_vectorscope"} <= stages, stages)
             accepted = next(event for event in events if event["stage"] == "white_drag_accept"
                             and event["source_xy"] == status["final_white"])
             request = next(event for event in events if event["stage"] == "grade_request"
                            and event["acceptance_sequence"] == accepted["sequence"])
             self.assertGreaterEqual(request["start_ns"], accepted["end_ns"], details)
-            density = next(event for event in events if event["stage"] == "scope_result_density")
-            self.assertGreater(density["capture_width"], 0, details)
-            self.assertGreater(density["capture_height"], 0, details)
+            scope_result = next(event for event in events
+                                if event["stage"] == "scope_result_vectorscope")
+            self.assertGreater(scope_result["capture_width"], 0, details)
+            self.assertGreater(scope_result["capture_height"], 0, details)
             publications = {event["sequence"]: event for event in events
                             if event["stage"] == "grade_publication"}
             self.assertTrue(any(event["signature"] == request["signature"]

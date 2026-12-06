@@ -35,14 +35,14 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
-REPORT_SCHEMA = 3
+REPORT_SCHEMA = 4
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
-BANK_ROLES = ("parameter", "web", "web_toe", "adaptance")
+BANK_ROLES = ("parameter",)
 BANK_INCLUDED_COMPONENTS = (
-    "grade_settings_snapshot", "numerical_preparation", "all_role_payloads",
-    "helper_image_writes", "image_packing", "signatures", "verification",
+    "grade_settings_snapshot", "numerical_preparation", "parameter_image",
+    "image_write", "image_packing", "signatures", "verification",
 )
 BANK_EXCLUDED_COMPONENTS = (
     "scheduler", "kernel_rebuild", "selector_delivery", "candidate_restore",
@@ -50,11 +50,20 @@ BANK_EXCLUDED_COMPONENTS = (
 LINEAR_SETTINGS_FIELDS = {"exposure", "source_xy", "balance", "spread", "heading", "matrix"}
 TONE_SETTINGS_FIELDS = {
     "input_nits", "fit", "reference_nits", "peak_nits", "black_compression_nits",
-    "muted_gain", "vivid_gain", "saturation_crossover", "shadow_chroma",
-    "highlight_chroma", "tone_crossover",
 }
-COLOR_SETTINGS_FIELDS = {"adaptance", "adaptance_half_saturation", "web"}
-WEB_SETTINGS_FIELDS = {"log_chroma", "hue_degrees", "log_scale"}
+WARP_SETTINGS_FIELDS = {
+    "exposure_stops", "radial_spread", "radial_hue_offset",
+    "perpendicular_spread", "perpendicular_hue_offset",
+}
+ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_saturation"}
+APPEARANCE_SETTINGS_FIELDS = {
+    "chroma_gain", "chroma_contrast", "saturation_pivot", "shadow_chroma",
+    "highlight_chroma", "tone_crossover", "tone_crossover_width",
+}
+OUTPUT_SETTINGS_FIELDS = {
+    "density", "density_pivot", "saturation_compression", "saturation_knee",
+    "saturation_ceiling",
+}
 
 
 def _is_rgb(color):
@@ -251,10 +260,17 @@ def _finite_rows(value, rows, columns):
 
 
 def _complete_grade_snapshot(settings):
-    if (not isinstance(settings, dict) or set(settings) != {"linear", "tone", "space", "color"}
+    if (not isinstance(settings, dict) or set(settings) != {
+            "linear", "tone", "warp", "adaptance", "appearance", "output", "space",
+    }
             or settings.get("space") != SPACE):
         return False
-    linear, tone, color = settings["linear"], settings["tone"], settings["color"]
+    linear = settings["linear"]
+    tone = settings["tone"]
+    warp = settings["warp"]
+    adaptance = settings["adaptance"]
+    appearance = settings["appearance"]
+    output = settings["output"]
     if (not isinstance(linear, dict) or set(linear) != LINEAR_SETTINGS_FIELDS
             or not _finite_number(linear.get("exposure"))
             or not _finite_vector(linear.get("source_xy"), 2)
@@ -266,14 +282,26 @@ def _complete_grade_snapshot(settings):
     if (not isinstance(tone, dict) or set(tone) != TONE_SETTINGS_FIELDS
             or not _finite_vector(tone.get("input_nits"), 4)
             or not all(_finite_number(tone.get(field)) for field in TONE_SETTINGS_FIELDS
-                       if field != "input_nits")):
+                       if field != "input_nits")
+            or isinstance(tone.get("fit"), bool)
+            or not _finite_number(tone.get("fit"))
+            or tone["fit"] not in (-2, -1, 0, 1, 2)):
         return False
-    web = color.get("web") if isinstance(color, dict) else None
-    if (not isinstance(color, dict) or set(color) != COLOR_SETTINGS_FIELDS
-            or not _finite_rows(color.get("adaptance"), 4, 2)
-            or not _finite_number(color.get("adaptance_half_saturation"))
-            or not isinstance(web, dict) or set(web) != WEB_SETTINGS_FIELDS
-            or any(not _finite_rows(web.get(field), 4, 6) for field in WEB_SETTINGS_FIELDS)):
+    if (not isinstance(warp, dict) or set(warp) != WARP_SETTINGS_FIELDS
+            or any(not _finite_vector(warp.get(field), 6) for field in WARP_SETTINGS_FIELDS)):
+        return False
+    if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
+            or not _finite_rows(adaptance.get("targets"), 4, 2)
+            or not _finite_number(adaptance.get("half_saturation"))):
+        return False
+    if (not isinstance(appearance, dict) or set(appearance) != APPEARANCE_SETTINGS_FIELDS
+            or not all(_finite_number(appearance.get(field))
+                       for field in APPEARANCE_SETTINGS_FIELDS)):
+        return False
+    if (not isinstance(output, dict) or set(output) != OUTPUT_SETTINGS_FIELDS
+            or not all(_finite_number(output.get(field)) for field in OUTPUT_SETTINGS_FIELDS
+                       if field != "saturation_compression")
+            or type(output.get("saturation_compression")) is not bool):
         return False
     return True
 

@@ -1,375 +1,328 @@
-"""Independent stage/preparation comparisons and coefficient data obligations."""
-from dataclasses import replace
-from contextlib import ExitStack
-from unittest.mock import patch
+"""Numerical behavior of the six-stage Grade preparation API."""
+
+from dataclasses import asdict, replace
 import sys
 import unittest
+from unittest.mock import Mock, patch
+
 import numpy as np
 
 from color_tools.kernel import (
-    LinearSettings, ToneSettings, ColorSettings, WebSettings, Settings, prepare, prepare_linear,
-    prepare_tone as runtime_prepare_tone, prepare_update)
-from color_tools.kernel.prepare import linear_matrix, project_source_white
-from color_tools.kernel import project_source_white_component
+    AppearanceSettings,
+    AdaptanceSettings,
+    LinearSettings,
+    OutputSettings,
+    Settings,
+    ToneSettings,
+    Warp6Settings,
+    prepare,
+    prepare_linear,
+    prepare_tone,
+    prepare_update,
+)
+from color_tools.kernel.prepare import linear_matrix
 from color_tools.kernel.settings import D65
-from color_tools.kernel.tables import (
-    TABLE_ERROR_LIMIT, build_diagnostic_table, build_runtime_table, build_table, coefficients, derivative_bernstein,
-    kernel, readonly, select_table, audit_tone)
+from color_tools.perceptual_grade_reference import (
+    BakeStack,
+    InverseResult,
+    Model as PublicReferenceModel,
+    Settings as PublicReferenceSettings,
+    Stack as PublicReferenceStack,
+    Warp6Settings as PublicReferenceWarp6Settings,
+)
 from color_tools.perceptual_grade_reference import model as reference
-from color_tools.perceptual_grade_reference.grading import Tone, ToneSettings as ReferenceTone
-from color_tools.perceptual_grade_reference.unified_chroma import UnifiedChroma, UnifiedChromaSettings
-
-
-def prepare_tone(*args, **kwargs):
-    """These development numerical tests explicitly request dense receipts."""
-    return audit_tone(runtime_prepare_tone(*args, **kwargs))
-
-
-def reference_tone(settings):
-    return UnifiedChroma(UnifiedChromaSettings(**{
-        name: value for name, value in vars(settings).items() if name != 'reference_nits'
-    })).tone
+from color_tools.perceptual_grade_reference.warp6 import (
+    Warp6,
+    Warp6InvertibilityWitness,
+    Warp6Settings as ReferenceWarp6Settings,
+    certificate as reference_warp6_certificate,
+    conservative_witness as reference_warp6_witness,
+)
+from color_tools.perceptual_grade_reference.stack import Stack as ReferenceStack
+from color_tools.perceptual_grade_reference.stack_bake import BakeStack as ReferenceBakeStack
 
 
 class PreparationTests(unittest.TestCase):
-    def test_import_is_host_free(self):
-        self.assertNotIn('bpy', sys.modules)
+    def test_reference_package_exports_current_model_api(self):
+        self.assertIs(PublicReferenceModel, reference.Model)
+        self.assertIs(PublicReferenceSettings, reference.Settings)
+        self.assertIs(PublicReferenceWarp6Settings, ReferenceWarp6Settings)
+        self.assertIs(PublicReferenceStack, ReferenceStack)
+        self.assertIs(BakeStack, ReferenceBakeStack)
 
-    def test_linear_controls_match_independent_matrix(self):
-        cases = [LinearSettings(), LinearSettings(exposure=2.),
-                 LinearSettings(source_xy=project_source_white((.8, 0.))),
-                 LinearSettings(exposure=.7, source_xy=(.34567, .3585),
-                                balance=(.4, -.2), spread=(45., -50.), heading=(-38., 72.))]
-        for field, values in [('balance', (-2., 2.)), ('spread', (-100., 150.)),
-                              ('heading', (-180., 180.))]:
-            for axis in range(2):
-                for value in values:
-                    pair = [0., 0.]; pair[axis] = value
-                    cases.append(replace(LinearSettings(), **{field: tuple(pair)}))
-        white = reference.xyz_from_xy(reference.WHITES['D65'])
-        for settings in cases:
-            with self.subTest(settings=settings):
-                expected = reference.linear_matrix(reference.LinearSettings(**vars(settings)), white)
-                np.testing.assert_allclose(linear_matrix(settings), expected, rtol=2e-12, atol=2e-12)
+    def test_reference_baker_applies_output_and_checks_inverse_results(self):
+        grade = reference.Settings(
+            linear=reference.LinearSettings(
+                exposure=.25, heading=(3., -2.), spread=(5., -4.),
+            ),
+            warp=dict(
+                radial_spread=(3., -2., 1., 0., -1., 2.),
+                perpendicular_hue_offset=(2., 1., -2., -1., 2., 0.),
+                exposure_stops=(.25, 0., -.125, 0., .125, 0.),
+            ),
+            tone=dict(
+                input_nits=(2., 30., 210., 1300.), peak_nits=2000,
+                black_compression_nits=3.,
+            ),
+            adaptance=dict(
+                targets=((1., -1.), (2., .5), (-1., 1.), (0., -2.)),
+            ),
+            output_density=dict(amount=.3, pivot=.45),
+            output_compression=dict(enabled=True, knee=.4, ceiling=1.5),
+            appearance=dict(
+                chroma_gain=1.15, chroma_contrast=1.1,
+                shadow_chroma=.4, highlight_chroma=-.25,
+                tone_crossover=.55, tone_crossover_width=1.75,
+            ),
+        )
+        native = np.array([[[.2, .08, .04], [.3, .15, .12]]])
+        forward = BakeStack([grade]).bake_native(native)
+        expected = reference.Model(grade).forward_native(native)
+        np.testing.assert_array_equal(forward, expected)
+        self.assertGreater(np.max(abs(expected - native)), .01)
+        inverse = BakeStack([grade], ["INVERSE"])
+        np.testing.assert_allclose(inverse.bake_native(forward), native,
+                                   rtol=3.e-8, atol=1.e-9)
+        unverified = InverseResult(native, np.ones(native.shape[:-1]),
+                                   np.full(native.shape[:-1], 'approximate'))
+        with patch.object(inverse.models[0], 'inverse_xyz', return_value=unverified):
+            with self.assertRaisesRegex(ValueError, 'verified preimage'):
+                inverse.bake_native(forward)
 
-    def test_white_projection_matches_reference(self):
-        for point in ((0., 0.), (.9, .9), (.1, .7), (.3127, .329), (1., -1.)):
-            np.testing.assert_allclose(project_source_white(point), reference.source_white(point), atol=1e-14)
+    def test_reference_baker_checks_cancellation_before_each_chunk(self):
+        baker = BakeStack([])
+        values = np.ones((3, 1366, 3))
+        checkpoint = Mock()
+        with patch.object(baker, 'apply_native', wraps=baker.apply_native) as apply:
+            np.testing.assert_array_equal(baker.bake_native(values, checkpoint=checkpoint),
+                                          values)
+            self.assertEqual([len(call.args[0]) for call in apply.call_args_list], [4096, 2])
+            self.assertEqual(checkpoint.call_count, 3)
+            apply.reset_mock()
+            checkpoint.side_effect = [None, InterruptedError('cancelled')]
+            with self.assertRaises(InterruptedError):
+                baker.bake_native(values, checkpoint=checkpoint)
+            apply.assert_called_once()
 
-    def test_white_component_projection_keeps_the_other_coordinate(self):
-        for axis in (0, 1):
-            for value in (0.0, 0.9):
-                point = [D65[0], D65[1]]
-                point[axis] = value
-                point = tuple(point)
-                result = project_source_white_component(point, axis)
-                projected = list(point)
-                projected[axis] = result
-                with self.subTest(point=point, axis=axis):
-                    self.assertEqual(projected[1-axis], D65[1-axis])
-                    np.testing.assert_allclose(
-                        project_source_white(projected), projected, atol=1e-12
-                    )
+    def test_reference_baker_empty_batches_and_backend_requests(self):
+        baker = BakeStack([])
+        checkpoint = Mock()
+        empty = baker.bake_native(np.empty((0, 4, 3)), checkpoint=checkpoint)
+        self.assertEqual(empty.shape, (0, 4, 3))
+        checkpoint.assert_called_once_with()
+        with self.assertRaises(NotImplementedError):
+            baker.bake_native(empty, backend='GPU')
         with self.assertRaises(ValueError):
-            project_source_white_component((.3127, .329), 2)
+            baker.bake_native(empty, program=object())
 
-    def test_matrix_override_is_authoritative_even_when_singular(self):
-        # API robustness; this is not a UI-authored accuracy case.
-        matrix = ((1., .2, 0.), (0., 0., 0.), (0., -.1, 1.))
-        settings = LinearSettings(exposure=6., balance=(2., -2.), matrix=matrix)
-        np.testing.assert_array_equal(linear_matrix(settings), matrix)
-        self.assertEqual(np.linalg.matrix_rank(prepare_linear(settings).rgb_matrix), 2)
+    def test_reference_warp_certificate_covers_conservative_box_boundary(self):
+        settings = ReferenceWarp6Settings(
+            exposure_stops=(1., -1., 1., -1., 1., -1.),
+            radial_spread=(10., -10., 10., -10., 10., -10.),
+            radial_hue_offset=(12., -12., 12., -12., 12., -12.),
+            perpendicular_spread=(-10., 10., -10., 10., -10., 10.),
+            perpendicular_hue_offset=(-12., 12., -12., 12., -12., 12.),
+        )
 
-    def test_scene_adapters_and_scalar_identity(self):
-        for space in reference.RGB_SPACES:
-            actual = prepare_linear(LinearSettings(exposure=2.), space)
-            expected = reference.rgb_matrix(space)
-            rgb_white = reference.xyz_from_xy(
-                reference.colour.RGB_COLOURSPACES[reference.RGB_SPACES[space]].whitepoint)
-            white = reference.xyz_from_xy(reference.WHITES['D65'])
-            expected = reference.adaptation(rgb_white, white, 'Bradford') @ expected
-            np.testing.assert_allclose(actual.rgb_to_xyz, expected, rtol=2e-13, atol=2e-14)
-            np.testing.assert_array_equal(actual.rgb_matrix, 4*np.eye(3))
-            np.testing.assert_allclose(actual.from_cones @ actual.to_cones, np.eye(3), atol=2e-15)
-            np.testing.assert_allclose(actual.linear_to_cones, actual.to_cones*4, atol=3e-15)
-            self.assertFalse(actual.rgb_matrix.flags.writeable)
+        self.assertIsInstance(reference_warp6_witness(settings),
+                              Warp6InvertibilityWitness)
+        self.assertIsNotNone(reference_warp6_certificate(settings))
 
-    def test_analytic_tone_and_quintic_256(self):
-        cases = [ToneSettings(),
-                 ToneSettings(input_nits=(8., 40., 235., 1150.)),
-                 ToneSettings(black_compression_nits=.2, input_nits=(.21, 42., 250., 1300.), fit=2.),
-                 ToneSettings(black_compression_nits=.01, input_nits=(1., 90., 400., 4000.), fit=-2.),
-                 ToneSettings(input_nits=(.01, .1, 203., 10000.), fit=2.),
-                 ToneSettings(input_nits=(.01, .1, 10., 100.), fit=2., peak_nits=4000.)]
-        sizes = []
-        for settings in cases:
+    def test_reference_warp_inverse_round_trips_conservative_grades(self):
+        rng = np.random.default_rng(20261207)
+        values = rng.normal(size=(96, 3))
+        values[:, 0] *= 100.
+        values[:, 1:] *= 70.
+        values = np.concatenate((values, np.array((
+            (0., 0., 0.),
+            (0., 1.e-10, -1.e-10),
+            (100., 0., 0.),
+        ))))
+
+        for _ in range(8):
+            settings = ReferenceWarp6Settings(
+                exposure_stops=tuple(rng.uniform(-1., 1., 6)),
+                radial_spread=tuple(rng.uniform(-10., 10., 6)),
+                radial_hue_offset=tuple(rng.uniform(-12., 12., 6)),
+                perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
+                perpendicular_hue_offset=tuple(rng.uniform(-12., 12., 6)),
+            )
+            warp = Warp6(settings)
+            self.assertIsInstance(warp.conservative_witness,
+                                  Warp6InvertibilityWitness)
+            self.assertIsNotNone(reference_warp6_certificate(settings))
+            restored = warp.inverse(warp.forward(values))
             with self.subTest(settings=settings):
-                prepared = prepare_tone(settings)
-                oracle = reference_tone(settings)
-                probes = np.r_[np.linspace(0., 600., 12001), np.geomspace(1e-10, 1e7, 4097),
-                               100*oracle.source]
-                expected = oracle.remap(probes)
-                actual = prepared.remap(probes)
-                error = np.max(abs(actual-expected)/np.maximum(1., abs(expected)))
-                self.assertLess(error, 2e-12)
-                if not prepared.active:
-                    self.assertIsNone(prepared.table)
-                    continue
-                self.assertLessEqual(prepared.table.max_error, TABLE_ERROR_LIMIT)
-                self.assertTrue(prepared.table.monotone)
-                self.assertFalse(prepared.table.jets.flags.writeable)
-                np.testing.assert_array_equal(prepared.table.pixels.reshape(-1, 4)[:prepared.table.cells+1, :3],
-                                              prepared.table.jets)
-                self.assertGreater(prepared.table.probe_count, prepared.table.cells*16)
-                sizes.append(prepared.table.cells)
-        self.assertIn(256, sizes)
-        self.assertEqual(set(sizes), {256})
+                np.testing.assert_allclose(restored, values, rtol=2.e-10, atol=2.e-9)
 
-    def test_quantized_monotonicity_and_shared_joins(self):
-        tone = prepare_tone(ToneSettings(black_compression_nits=.2, input_nits=(.21, 42., 250., 1300.), fit=2.))
-        for cells in (256, 2048):
-            table = build_table(tone, cells)
-            poly = coefficients(table.jets)
-            self.assertGreaterEqual(float(np.min(derivative_bernstein(poly))), -2e-13)
-            # Adjacent intervals recover the same stored value/derivatives.
-            np.testing.assert_allclose(np.sum(poly, axis=-1), table.jets[1:, 0], atol=2e-15)
-            np.testing.assert_allclose(np.sum(poly[:, 1:]*np.arange(1, 6), axis=-1),
-                                       table.jets[1:, 1], atol=5e-15)
-            np.testing.assert_allclose(np.sum(poly[:, 2:]*np.arange(2, 6)*np.arange(1, 5), axis=-1),
-                                       table.jets[1:, 2], atol=2e-14)
-        self.assertEqual(tone.table.cells, 256)
+    def test_reference_signed_identity_keeps_negative_and_hdr_neutrals(self):
+        grade = reference.Model(reference.Settings(output_density=dict(amount=0.)))
+        rgb = np.broadcast_to(np.array([-.5, 0., 1., 2048., 1.e5])[:, None], (5, 3))
+        np.testing.assert_allclose(grade.forward(rgb), rgb, rtol=2.e-12, atol=1.e-14)
+        np.testing.assert_allclose(grade.forward_xyz(rgb * grade.white), rgb * grade.white,
+                                   rtol=2.e-12, atol=1.e-14)
 
-    def test_diagnostic_tone_sizes_shrink_storage_without_changing_runtime_layout(self):
-        tone = prepare_tone(ToneSettings(black_compression_nits=.2, input_nits=(.21, 42., 250., 1300.), fit=2.))
-        canonical = build_runtime_table(tone, 256)
-        self.assertEqual(canonical.pixels.shape, (1, 512, 4))
-        for cells in (256, 128, 64, 32):
-            with self.subTest(cells=cells):
-                table = build_diagnostic_table(tone, cells)
-                self.assertEqual(table.pixels.shape, (1, cells+1, 4))
-                self.assertLess(table.memory_bytes, canonical.memory_bytes)
-                self.assertTrue(table.monotone)
-                self.assertTrue(np.isfinite(table.max_error))
-                self.assertGreater(table.probe_count, cells*16)
-        with self.assertRaisesRegex(ValueError, '256 or 2048'):
-            build_runtime_table(tone, 512)
-        for cells in (0, 31, 33):
-            with self.subTest(invalid_cells=cells), self.assertRaises(ValueError):
-                build_diagnostic_table(tone, cells)
+    def test_reference_signed_hdr_full_grade_and_stack(self):
+        linear = LinearSettings(exposure=.25, heading=(3., -2.), spread=(5., -4.))
+        warp = Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.),
+                             perpendicular_hue_offset=(2., 1., -2., -1., 2., 0.),
+                             exposure_stops=(.25, 0., -.125, 0., .125, 0.))
+        tone = ToneSettings(input_nits=(2., 30., 210., 1300.), peak_nits=2000.,
+                            black_compression_nits=3.)
+        adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (0., -2.)))
+        appearance = AppearanceSettings(chroma_gain=1.15, chroma_contrast=1.1,
+                                        shadow_chroma=.4, highlight_chroma=-.25,
+                                        tone_crossover_width=1.75)
+        output = OutputSettings(density=.14, saturation_compression=True,
+                                saturation_knee=.7, saturation_ceiling=1.7)
+        settings = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
+                            appearance=appearance, output=output)
+        oracle_settings = reference.Settings(
+            linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp),
+            tone=asdict(tone), adaptance=asdict(adaptance), appearance=asdict(appearance),
+            output_density=dict(amount=output.density, pivot=output.density_pivot),
+            output_compression=dict(enabled=True, knee=output.saturation_knee,
+                                    ceiling=output.saturation_ceiling),
+        )
+        rgb = np.array(((.2, .08, .04), (-.1, .2, .55), (-.3, -.3, -.3),
+                        (2050., 1800., 2600.), (-12000., -10000., -9000.)))
+        rgba = np.column_stack((rgb, np.full(len(rgb), .5)))
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            with self.subTest(space=space):
+                settings = replace(settings, space=space)
+                expected = reference.Model(oracle_settings, space).forward(rgb)
+                result = prepare(settings).forward_rgb(rgba)
+                np.testing.assert_allclose(result[..., :3], expected, rtol=2.e-8, atol=1.e-9)
+                np.testing.assert_array_equal(result[..., 3], rgba[..., 3])
+        model = reference.Model(oracle_settings)
+        sample = rgb[[0, 3]]
+        expected = model.forward(sample)
+        inverse = model.inverse(expected)
+        self.assertTrue(np.all(inverse.status == 'root'))
+        np.testing.assert_allclose(inverse.value, sample, rtol=3.e-8, atol=1.e-9)
+        for native in (False, True):
+            stack = ReferenceStack((oracle_settings, oracle_settings), ('FORWARD', 'INVERSE'))
+            evaluate = stack.apply_native if native else stack.apply
+            np.testing.assert_allclose(evaluate(sample), sample, rtol=3.e-8, atol=1.e-9)
 
-    def test_two_hundred_ui_valid_curves_select_a_passing_table(self):
-        rng = np.random.default_rng(20261027)
-        lower = np.array((.01, .1, 10., 100.))
-        upper = np.array((50., 250., 1000., 10000.))
-        conversion = Tone(ReferenceTone())
-        selected = set()
-        checked = 0
-        for _ in range(1000):
-            anchors = tuple(lower+(upper-lower)*rng.random(4))
-            # The UI clamps an edit against both neighbors in neutral J.
-            # Filter with the independent oracle before preparation so its
-            # minimum-spacing regularization cannot admit crossed anchors.
-            if np.any(np.diff(conversion.nits_to_j(anchors)) < .001):
-                continue
-            settings = ToneSettings(anchors, int(rng.integers(-2, 3)), 203.,
-                                    float(rng.choice((500, 1000, 2000, 4000))))
-            prepared = prepare_tone(settings)
-            oracle = reference_tone(settings)
-            t = np.linspace(0., 8., 4097, dtype=np.float32)
-            h = 100*prepared.span*t.astype(float)
-            expected = oracle.remap(h)
-            z = np.minimum(t/np.float32(prepared.table.domain), np.float32(1))
-            actual = np.float32(100)*(np.float32(prepared.slope)*t+prepared.table.evaluate(z))
-            error = float(np.max(abs(actual-expected)/np.maximum(1., abs(expected))))
-            self.assertLessEqual(error, TABLE_ERROR_LIMIT, settings)
-            selected.add(prepared.table.cells)
-            checked += 1
-            if checked == 200:
-                break
-        self.assertEqual(checked, 200)
-        self.assertEqual(selected, {256})
+    def test_import_is_host_free(self):
+        self.assertNotIn("bpy", sys.modules)
 
-    def test_invalid_preparation_is_explicit(self):
-        for value in (LinearSettings(exposure=float('inf')), LinearSettings(exposure=1000.),
-                      LinearSettings(matrix=((1., 2.), (3., 4.))),
-                      LinearSettings(balance=(0.,))):
-            with self.assertRaises(ValueError): prepare_linear(value)
-        for value in (ToneSettings(fit=3), ToneSettings(fit=4), ToneSettings(fit=6), ToneSettings(fit=7),
-                      ToneSettings(reference_nits=100.),
-                      ToneSettings(input_nits=(1., 2.)), ToneSettings(peak_nits=float('nan'))):
-            with self.assertRaises(ValueError): prepare_tone(value)
-        with self.assertRaises(ValueError): prepare(space='display-sRGB')
+    def test_linear_scalar_and_neutral_transforms(self):
+        reset = prepare_linear()
+        np.testing.assert_array_equal(reset.rgb_matrix, np.eye(3))
+        for exposure in (-2., -.25, 0., .5, 2.):
+            with self.subTest(exposure=exposure):
+                settings = LinearSettings(exposure=exposure)
+                expected = 2. ** exposure * np.eye(3)
+                np.testing.assert_allclose(linear_matrix(settings), expected, atol=1.e-14)
+                np.testing.assert_allclose(prepare_linear(settings).rgb_matrix, expected, atol=1.e-14)
 
-    def test_crossed_anchor_robustness_does_not_relax_quality_gate(self):
-        # This cannot be authored through the UI's neighbor-J constraints.
-        # The reference regularizes it, but that does not excuse shipping a
-        # table that misses the agreed scalar error bound.
-        value = ToneSettings(black_compression_nits=1.68, input_nits=(46.64, 58.98, 920.94, 669.76),
-                             fit=2, peak_nits=500.)
-        prepared = prepare_tone(value)
-        oracle = reference_tone(value)
-        np.testing.assert_allclose(prepared.source, oracle.source, atol=1e-14)
+    def test_linear_white_and_balances_remain_finite(self):
+        for settings in (
+            LinearSettings(),
+            LinearSettings(source_xy=(.34567, .3585)),
+            LinearSettings(balance=(.4, -.2), spread=(45., -50.), heading=(-38., 72.)),
+        ):
+            with self.subTest(settings=settings):
+                prepared = prepare_linear(settings)
+                self.assertTrue(np.isfinite(prepared.rgb_matrix).all())
+                self.assertEqual(prepared.rgb_matrix.shape, (3, 3))
+
+    def test_full_grade_prepares_each_stage_and_preserves_alpha(self):
+        settings = Settings(
+            linear=LinearSettings(exposure=.2),
+            tone=ToneSettings(black_compression_nits=4.),
+            warp=Warp6Settings(exposure_stops=(.1, 0., -.1, 0., .1, 0.)),
+            adaptance=AdaptanceSettings(targets=((1., -1.),) * 4),
+            appearance=AppearanceSettings(tone_crossover_width=1.7),
+            output=OutputSettings(density=.05),
+        )
+        prepared = prepare(settings, full_fields=True)
+        self.assertEqual(prepared.linear.settings, settings.linear)
+        self.assertEqual(prepared.tone.settings, settings.tone)
+        self.assertEqual(prepared.warp, settings.warp)
+        self.assertEqual(prepared.adaptance, settings.adaptance)
+        self.assertEqual(prepared.appearance, settings.appearance)
+        self.assertEqual(prepared.output, settings.output)
         self.assertEqual(prepared.table.cells, 256)
-        self.assertLessEqual(prepared.table.max_error, TABLE_ERROR_LIMIT)
+        rgba = np.array(((.18, .12, .08, .25), (.02, .04, .08, .75)), dtype=np.float64)
+        result = prepared.forward_rgb(rgba)
+        self.assertEqual(result.shape, rgba.shape)
+        np.testing.assert_array_equal(result[:, 3], rgba[:, 3])
+        self.assertTrue(np.isfinite(result).all())
 
-    def test_rounding_bin_probes_reject_a_false_sparse_pass(self):
-        # Fit 4 is outside the public contract. Construct its table directly
-        # to retain the regression that motivated rounding-bin-edge probes:
-        # 16-per-cell probes at 512 cells reported 7.86e-6, but bin edges
-        # exceed 1e-5. The current 256-cell selector must reject it too.
-        settings = ToneSettings(input_nits=(5., 20., 100., 100.33905282838904),
-                                fit=2., peak_nits=4000.)
-        prepared = prepare_tone(settings)
-        width = prepared.width/4
-        norms = readonly([kernel(1., left, right, width)
-                          for left, right in zip(prepared.knots[:-1], prepared.knots[1:])])
-        sharp = replace(prepared, settings=replace(settings, fit=4.),
-                        width=width, norms=norms, table=None)
-        self.assertGreater(build_diagnostic_table(sharp, 512).max_error, TABLE_ERROR_LIMIT)
-        self.assertGreater(build_table(sharp, 256).max_error, TABLE_ERROR_LIMIT)
-        with self.assertRaisesRegex(ValueError, 'Quintic 256 does not meet'):
-            select_table(sharp)
+    def test_full_pipeline_analysis_matches_forward_entrypoint(self):
+        settings = Settings(
+            warp=Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.)),
+            appearance=AppearanceSettings(chroma_gain=1.2, tone_crossover_width=.7),
+        )
+        prepared = prepare(settings, full_fields=True)
+        rgba = np.array(((.1, .2, .4, .4), (.5, .4, .3, .8)), dtype=np.float64)
+        rgb = prepared.forward_rgb(rgba)
+        analyzed, appearance = prepared.analyze_rgb(rgba)
+        np.testing.assert_allclose(analyzed, rgb, rtol=1.e-12, atol=1.e-12)
+        self.assertEqual(appearance.shape, rgba.shape)
+        np.testing.assert_array_equal(appearance[:, 3], rgba[:, 3])
 
+    def test_output_matrix_decodes_each_working_space(self):
+        rng = np.random.default_rng(17)
+        rgba = np.concatenate((rng.uniform(.01, .8, (12, 3)),
+                               np.ones((12, 1))), axis=-1)
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            with self.subTest(space=space):
+                prepared = prepare(Settings(space=space, output=OutputSettings(density=0.)))
+                actual, _appearance = prepared.analyze_rgb(rgba)
+                np.testing.assert_allclose(actual[..., :3], rgba[..., :3],
+                                           rtol=2.e-10, atol=2.e-10)
 
-class FixedRuntimePreparationTests(unittest.TestCase):
-    def test_prior_cached_tone_does_not_bypass_fit_domain(self):
-        current = prepare(full_fields=True)
-        obsolete_settings = replace(current.tone.settings, fit=3.)
-        prior = replace(current, tone=replace(current.tone, settings=obsolete_settings))
-        with self.assertRaisesRegex(ValueError, r'Tone fit domain is \[-2, 2\]'):
-            prepare_update(Settings(tone=obsolete_settings), prior)
+    def test_default_output_density_is_not_an_identity_grade(self):
+        self.assertFalse(prepare(Settings()).identity_grade)
 
-    def test_same_settings_replace_prior_tone_512_and_preserve_current_reuse(self):
-        for settings in (Settings(), Settings(tone=ToneSettings(
-                input_nits=(8., 40., 235., 1150.), fit=2.))):
-            with self.subTest(tone=settings.tone):
-                current = prepare(settings.linear, settings.tone, settings.space,
-                                  color=settings.color, full_fields=True)
-                self.assertEqual(current.table.cells, 256)
-                self.assertEqual(current.table.pixels.shape, (1, 512, 4))
-                self.assertEqual(current.table.memory_bytes, 8192)
-                self.assertIs(prepare_update(settings, current).tone, current.tone)
-                old_table = build_diagnostic_table(current.tone, 512)
-                old_tone = replace(current.tone, table=old_table)
-                prior = replace(current, tone=old_tone)
-                refreshed = prepare_update(settings, prior)
-                self.assertIsNot(refreshed.tone, old_tone)
-                self.assertEqual(refreshed.table.cells, 256)
-                np.testing.assert_array_equal(refreshed.table.pixels, current.table.pixels)
-                self.assertIs(refreshed.color, current.color)
+    def test_saturation_compression_preserves_chroma_below_its_knee(self):
+        appearance = np.array(((30., 2., 1.), (30., 30., 40.)))
+        settings = OutputSettings(
+            density=0., saturation_compression=True,
+            saturation_knee=.7, saturation_ceiling=.9,
+        )
+        output, _energy = prepare(Settings(output=settings))._export(
+            appearance, appearance[:, 0] * np.abs(appearance[:, 0]), settings,
+        )
+        np.testing.assert_array_equal(output[0], appearance[0])
+        self.assertLess(np.hypot(output[1, 1], output[1, 2]),
+                        np.hypot(appearance[1, 1], appearance[1, 2]))
 
-    def test_same_settings_reject_obsolete_fields_and_preserve_current_layout_reuse(self):
-        from color_tools.kernel.layouts import FIELD_CELLS
-        baseline = prepare(full_fields=True)
-        self.assertIs(prepare_update(Settings(), baseline).color, baseline.color)
-        old_cells = {'adaptance_table': 65536, 'web_table': 32768, 'web_toe_table': 1280}
-        for attribute, cells in old_cells.items():
-            with self.subTest(attribute=attribute):
-                expected = getattr(baseline.color, attribute)
-                segment = min(cells, 8192)
-                segments = cells // segment
-                rows = expected.semantic_rows * segments
-                height = 1 << (rows - 1).bit_length()
-                pixels = np.full((height, segment+1, 4), -123., np.float32)
-                obsolete = replace(expected, cells=cells, segments=segments,
-                                   segment_cells=segment, pixels=pixels)
-                prior = replace(baseline, color=replace(baseline.color, **{attribute: obsolete}))
-                refreshed = prepare_update(Settings(), prior)
-                actual = getattr(refreshed.color, attribute)
-                self.assertEqual(actual.cells, FIELD_CELLS[expected.name])
-                self.assertIsNot(actual, obsolete)
-                np.testing.assert_array_equal(actual.pixels, expected.pixels)
-                for other in old_cells:
-                    if other != attribute:
-                        self.assertIs(getattr(refreshed.color, other), getattr(baseline.color, other))
+    def test_update_reuses_only_unchanged_linear_and_tone_preparation(self):
+        baseline = prepare(Settings(), full_fields=True)
+        same = prepare_update(Settings(), baseline)
+        self.assertIs(same.linear, baseline.linear)
+        self.assertIs(same.tone, baseline.tone)
 
-    def test_same_size_prior_schema_fields_are_regenerated(self):
-        from color_tools.kernel.layouts import LAYOUT_SCHEMA
-        baseline = prepare(full_fields=True)
-        self.assertEqual(LAYOUT_SCHEMA, 20)
-        for attribute in ('adaptance_table', 'web_table', 'web_toe_table'):
-            with self.subTest(attribute=attribute):
-                expected = getattr(baseline.color, attribute)
-                obsolete = replace(expected, schema=6)
-                prior = replace(baseline, color=replace(baseline.color, **{attribute: obsolete}))
-                refreshed = prepare_update(Settings(), prior)
-                actual = getattr(refreshed.color, attribute)
-                self.assertIsNot(actual, obsolete)
-                self.assertEqual(actual.schema, LAYOUT_SCHEMA)
-                np.testing.assert_array_equal(actual.pixels, expected.pixels)
+        changed_linear = prepare_update(
+            Settings(linear=LinearSettings(exposure=.3)), baseline,
+        )
+        self.assertIsNot(changed_linear.linear, baseline.linear)
+        self.assertIs(changed_linear.tone, baseline.tone)
 
-    def test_prior_dual_table_color_schema_is_replaced_even_at_reset(self):
-        baseline = prepare(full_fields=True)
-        obsolete_schema = replace(baseline.color, layout_schema=3)
-        obsolete_field = replace(baseline.color)
-        object.__setattr__(obsolete_field, 'adaptance_interior_table', None)
-        for old_color in (obsolete_schema, obsolete_field):
-            with self.subTest(layout_schema=old_color.layout_schema,
-                              legacy_field=hasattr(old_color, 'adaptance_interior_table')):
-                prior = replace(baseline, color=old_color)
-                refreshed = prepare_update(Settings(), prior)
-                self.assertIsNot(refreshed.color, old_color)
-                self.assertEqual(refreshed.color.layout_schema, baseline.color.layout_schema)
-                self.assertFalse(hasattr(refreshed.color, 'adaptance_interior_table'))
+        changed_tone = prepare_update(
+            Settings(tone=ToneSettings(peak_nits=2000.)), baseline,
+        )
+        self.assertIs(changed_tone.linear, baseline.linear)
+        self.assertIsNot(changed_tone.tone, baseline.tone)
 
-    def test_strong_controls_keep_one_fixed_adaptance_field(self):
-        neutral = prepare(full_fields=True)
-        for tail in ((0., 0.), (4., -1.)):
-            settings = ColorSettings(adaptance=((-100., 0.),
-                (0., 0.), (0., 0.), tail))
-            current = prepare_update(Settings(color=settings), neutral)
-            np.testing.assert_array_equal(current.color.log_gains, 0.)
-            self.assertFalse(hasattr(current.color, 'adaptance_interior_table'))
-            self.assertEqual(len(current.color.tables), 3)
-            self.assertEqual(current.color.adaptance_table.cells, 16384)
-            self.assertEqual(current.color.adaptance_table.mapping, 'response_compact')
-            self.assertIs(current.color.web_table, neutral.color.web_table)
-            self.assertIs(current.color.web_toe_table, neutral.color.web_toe_table)
-
-    def test_runtime_never_searches_or_runs_dense_gates(self):
-        import importlib
-        color_module = importlib.import_module('color_tools.kernel.color_prepare')
-        tone_module = importlib.import_module('color_tools.kernel.tables')
-        with ExitStack() as stack:
-            for module, names in ((color_module, ('_build_field', '_audit_field', '_table_probes')),
-                                  (tone_module, ('audit_table', '_probes', 'select_table', 'build_table'))):
-                for name in names:
-                    stack.enter_context(patch.object(module, name, side_effect=AssertionError('runtime audit: '+name)))
-            neutral = prepare(full_fields=True)
-            self.assertFalse(neutral.tone.active)
-            self.assertFalse(neutral.color.active)
-            self.assertIsNotNone(neutral.table)
-            self.assertEqual(len(neutral.color.tables), 3)
-            changed = prepare_update(Settings(tone=ToneSettings(input_nits=(8., 40., 235., 1150.)),
-                color=ColorSettings(web=WebSettings(hue_degrees=((1.,)*6,)*4))), neutral)
-        self.assertIsNone(changed.table.max_error)
-        self.assertIsNone(changed.table.probe_count)
-        for table in changed.color.tables:
-            self.assertIsNone(table.max_error)
-            self.assertIsNone(table.probe_count)
-            self.assertIsNone(table.field_errors)
-            self.assertFalse(table.pixels.flags.writeable)
-        self.assertEqual([t.pixels.shape for t in neutral.color.tables],
-                         [t.pixels.shape for t in changed.color.tables])
-
-    def test_update_reuses_only_dependency_compatible_fields(self):
-        neutral = prepare(full_fields=True)
-        exposure = prepare_update(Settings(linear=LinearSettings(exposure=.2)), neutral)
-        self.assertIs(exposure.tone, neutral.tone)
-        self.assertIsNot(exposure.linear, neutral.linear)
-        self.assertTrue(all(a is b for a, b in zip(exposure.color.tables, neutral.color.tables)))
-        gain = prepare_update(Settings(tone=ToneSettings(muted_gain=.3)), neutral)
-        self.assertTrue(all(a is b for a, b in zip(gain.color.tables, neutral.color.tables)))
-        hue = prepare_update(Settings(color=ColorSettings(web=WebSettings(hue_degrees=((1.,)*6,)*4))), neutral)
-        self.assertIsNot(hue.color.web_table, neutral.color.web_table)
-        self.assertIs(hue.color.web_toe_table, neutral.color.web_toe_table)
-        adapted = prepare_update(Settings(color=ColorSettings(adaptance=((1., 0.),)*4)), neutral)
-        self.assertIsNot(adapted.color.adaptance_table, neutral.color.adaptance_table)
-        self.assertIs(adapted.color.web_table, neutral.color.web_table)
-        peak = prepare_update(Settings(tone=ToneSettings(peak_nits=2000.)), neutral)
-        self.assertTrue(all(a is not b for a, b in zip(peak.color.tables, neutral.color.tables)))
-        self.assertEqual([t.pixels.shape for t in peak.color.tables], [t.pixels.shape for t in neutral.color.tables])
+    def test_invalid_grade_settings_fail_during_construction(self):
+        with self.assertRaises(ValueError):
+            Settings(space="display-sRGB")
+        with self.assertRaises(ValueError):
+            Settings(warp=Warp6Settings(radial_hue_offset=(70.,) * 6))
+        with self.assertRaises(ValueError):
+            ToneSettings(black_compression_nits=10.01)
+        with self.assertRaises(ValueError):
+            AppearanceSettings(tone_crossover_width=2.01)
+        with self.assertRaises(ValueError):
+            OutputSettings(saturation_compression=True,
+                           saturation_knee=1.2, saturation_ceiling=1.)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

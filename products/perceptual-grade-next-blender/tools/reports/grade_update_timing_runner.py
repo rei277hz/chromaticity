@@ -310,7 +310,7 @@ def main():
             if config["stage"] in ("linear", "both"):
                 node.pg_grade.pg_linear.exposure = -1. + 2. * fraction
             if config["stage"] in ("tone", "both"):
-                node.pg_grade.pg_tone.fit = -1.5 + 3. * fraction
+                node.pg_grade.pg_tone.fit = round(-1.5 + 3. * fraction)
             report["edits"].append({
                 "at_seconds": stamp(), "duration_seconds": time.perf_counter() - before,
             })

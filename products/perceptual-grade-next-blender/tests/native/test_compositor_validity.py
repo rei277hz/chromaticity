@@ -10,9 +10,10 @@ import unittest
 import bpy
 import numpy as np
 
-from color_tools.kernel import prepare
+from color_tools.kernel import Settings, prepare
 from color_tools.template_build.compositor_output import finite_color
 from color_tools.template_build.graph import BuiltGrade, Graph, count_nodes
+from color_tools.template_build.stage2_graph import build_stage2_group
 from tools.perceptual_grade.reports.native import NativeFixture
 
 
@@ -84,6 +85,29 @@ class CompositorValidityTests(unittest.TestCase):
         expected = np.tile(np.asarray((.2, .3, .4), dtype=np.float32), (5, 1))
         expected[1:4] = (1., 0., 1.)
         self.assert_outputs(values, expected, observe_state=True)
+
+    def test_production_grade_rejects_nonfinite_pixels_and_preserves_alpha(self):
+        values = np.asarray(((.2, .3, .4, .25), (np.inf, .3, .4, .5),
+                             (.2, np.nan, .4, .75), (.2, .3, -np.inf, 1.),
+                             (0., 0., 0., .125)), dtype=np.float32)
+        prepared = prepare(Settings(), full_fields=True)
+        fixture = NativeFixture(
+            prepared,
+            values,
+            "compositor",
+            builder=lambda grade, tree_type: build_stage2_group(
+                grade, tree_type, diagnostics=True,
+            ),
+        )
+        try:
+            actual = fixture.render()
+        finally:
+            fixture.close()
+
+        np.testing.assert_array_equal(actual["rgb"][1:4],
+                                      np.tile((1., 0., 1.), (3, 1)))
+        np.testing.assert_array_equal(actual["valid"], (1., 0., 0., 0., 1.))
+        np.testing.assert_array_equal(actual["alpha"], values[:, 3])
 
 
 if __name__ == "__main__":

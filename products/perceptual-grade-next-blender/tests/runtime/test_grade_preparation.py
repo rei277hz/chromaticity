@@ -52,7 +52,7 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
             return prepare(*args, **kwargs)
         return run
 
-    async def test_all_components_start_before_any_is_released(self):
+    async def test_grade_preparation_and_parameter_assembly_finish_before_join(self):
         traces = []
         coordinator_thread = threading.get_ident()
         preparer = self.preparer(on_timing=lambda *event: traces.append(
@@ -60,99 +60,68 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
         ))
         release = threading.Event()
         self.addCleanup(release.set)
-        started = [threading.Event() for _ in range(3)]
-        names = ("prepare_linear", "prepare_tone", "prepare_boundary")
+        grade_started, atlas_started = threading.Event(), threading.Event()
+        atlas_release = threading.Event()
+        self.addCleanup(atlas_release.set)
         with (
-            patch.object(self.module, names[0], self.blocked(
-                getattr(self.module, names[0]), started[0], release)),
-            patch.object(self.module, names[1], self.blocked(
-                getattr(self.module, names[1]), started[1], release)),
-            patch.object(self.module, names[2], self.blocked(
-                getattr(self.module, names[2]), started[2], release)),
+            patch.object(self.module, "prepare", self.blocked(
+                self.module.prepare, grade_started, release)),
+            patch.object(self.module, "prepare_parameters", self.blocked(
+                self.module.prepare_parameters, atlas_started, atlas_release)),
         ):
             task = asyncio.create_task(preparer.prepare(self.settings.Settings()))
-            await self.wait_started(*started)
+            await self.wait_started(grade_started)
             self.assertFalse(task.done())
             release.set()
+            await self.wait_started(atlas_started)
+            self.assertFalse(task.done())
+            atlas_release.set()
             prepared = await task
 
         self.assertIsNotNone(prepared.tone.table)
         self.assertFalse(prepared.tone.active)
-        self.assertTrue(prepared.color.full_fields)
-        self.assertEqual(set(event[1] for event in traces), {
-            "linear", "tone", "boundary", "join",
-        })
+        self.assertTrue(prepared.full_fields)
+        self.assertIsNotNone(prepared.parameters)
+        self.assertEqual(set(event[1] for event in traces), {"grade", "join"})
         self.assertTrue(all(event[4] == coordinator_thread for event in traces))
-        components = [event for event in traces if event[1] != "join"]
-        self.assertLess(max(event[2] for event in components), min(event[3] for event in components))
 
-    async def test_boundary_cache_is_shared_across_tone_revisions(self):
+    async def test_tone_revision_builds_a_new_complete_parameter_snapshot(self):
         preparer = self.preparer()
         settings = self.settings.Settings()
-        with patch.object(self.module, "prepare_boundary", wraps=self.module.prepare_boundary) as load:
-            original = await preparer.prepare(settings)
-            changed = await preparer.prepare(replace(
-                settings, tone=replace(settings.tone, fit=1.0),
-            ))
-        self.assertEqual(load.call_count, 1)
-        self.assertIs(original.boundary, changed.boundary)
-        self.assertFalse(original.boundary.pixels.flags.writeable)
+        original = await preparer.prepare(settings)
+        changed_settings = replace(settings, tone=replace(settings.tone, fit=1))
+        changed = await preparer.prepare(changed_settings)
+        self.assertIs(changed.tone.settings, changed_settings.tone)
         self.assertIsNotNone(changed.tone.table)
+        self.assertFalse(original.parameters.pixels.flags.writeable)
+        self.assertFalse(changed.parameters.pixels.flags.writeable)
+        self.assertFalse((original.parameters.pixels == changed.parameters.pixels).all())
         self.assertNotEqual(self.module.preparation_signature(settings),
-                            self.module.preparation_signature(replace(
-                                settings, tone=replace(settings.tone, fit=1.0))))
+                            self.module.preparation_signature(changed_settings))
 
-    async def test_first_worker_failure_waits_for_sibling_retirement(self):
-        failed = asyncio.Event()
+    async def test_grade_worker_failure_is_reported_after_retirement(self):
         timings = []
 
         def record_timing(_signature, name, _started, _finished):
             timings.append(name)
-            if name == "tone":
-                failed.set()
-
         preparer = self.preparer(on_timing=record_timing)
-        tone_error = ValueError("tone failed")
-        release = threading.Event()
-        self.addCleanup(release.set)
-        linear_started, boundary_started = threading.Event(), threading.Event()
-
-        def fail_linear(*_args):
-            raise ValueError("linear failed later")
-
-        with (
-            patch.object(self.module, "prepare_tone", side_effect=tone_error),
-            patch.object(self.module, "prepare_linear", self.blocked(
-                fail_linear, linear_started, release)),
-            patch.object(self.module, "prepare_boundary", self.blocked(
-                self.module.prepare_boundary, boundary_started, release)),
-        ):
-            task = asyncio.create_task(preparer.prepare(self.settings.Settings()))
-            await self.wait_started(linear_started, boundary_started)
-            await asyncio.wait_for(failed.wait(), 10)
-            self.assertFalse(task.done())
-            self.assertEqual(timings, ["tone"])
-            release.set()
+        grade_error = ValueError("grade preparation failed")
+        with patch.object(self.module, "prepare", side_effect=grade_error):
             with self.assertRaises(ValueError) as failure:
-                await task
-        self.assertIs(failure.exception, tone_error)
+                await preparer.prepare(self.settings.Settings())
+        self.assertIs(failure.exception, grade_error)
         self.assertEqual(timings[-1], "join")
+        self.assertEqual(timings[0], "grade")
 
     async def test_cancellation_waits_for_physical_retirement(self):
         preparer = self.preparer()
         release = threading.Event()
         self.addCleanup(release.set)
-        started = [threading.Event() for _ in range(3)]
-        with (
-            patch.object(self.module, "prepare_linear", self.blocked(
-                self.module.prepare_linear, started[0], release)),
-            patch.object(self.module, "prepare_tone", self.blocked(
-                self.module.prepare_tone, started[1], release)),
-            patch.object(self.module, "prepare_boundary", self.blocked(
-                self.module.prepare_boundary, started[2], release)),
-        ):
+        started = threading.Event()
+        with patch.object(self.module, "prepare", self.blocked(
+                self.module.prepare, started, release)):
             task = asyncio.create_task(preparer.prepare(self.settings.Settings()))
-            await self.wait_started(*started)
+            await self.wait_started(started)
             task.cancel()
             await asyncio.sleep(0)
             self.assertFalse(task.done())
@@ -176,7 +145,7 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(publications[0].signature, "grade")
         self.assertIsNone(publications[0].error)
         self.assertIsNotNone(publications[0].prepared.tone.table)
-        self.assertIsNotNone(publications[0].prepared.boundary)
+        self.assertIsNotNone(publications[0].prepared.parameters)
 
     async def test_close_rejects_new_preparation(self):
         preparer = self.preparer()

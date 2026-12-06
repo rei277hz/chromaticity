@@ -1,6 +1,6 @@
 __DEVICE__ PGValue pg_cone_tone_stage(float3 wire, float blackNits, PGFour levels, int fit,
                                      int peakIndex, int invert) {
-    if (!pg_cone_valid(wire) || !(blackNits >= 0.0f && blackNits <= 2.0f) ||
+    if (!pg_cone_valid(wire) || !(blackNits >= 0.0f && blackNits <= 10.0f) ||
         !pg_tone_input_valid(levels, fit, peakIndex) || fit > 2 ||
         (invert != 0 && invert != 1))
         return pg_value(color_zero3(), 0);

@@ -9,11 +9,11 @@ import bpy
 def _settings(nodes, owner):
     linear = owner if nodes._is_per_node_grade_node(owner) else owner.pg_linear
     tone = owner if nodes._is_per_node_grade_node(owner) else owner.pg_tone
-    color = owner if nodes._is_per_node_grade_node(owner) else owner.pg_color
+    settings = nodes._grade_controls(owner)
     return {field: getattr(controls, field)
             for controls, fields in ((linear, nodes._LINEAR_FIELDS),
                                      (tone, nodes._TONE_FIELDS),
-                                     (color, nodes._COLOR_FIELDS))
+                                     (settings, nodes._GRADE_FIELDS))
             for field in fields}
 
 
@@ -125,7 +125,7 @@ def _menu(nodes, tree, node):
 
 def _adaptance_limits(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
-    controls = nodes._color_controls(owner)
+    controls = nodes._grade_controls(owner)
     for row in range(4):
         for axis in ("a", "b"):
             prop = controls.bl_rna.properties[f"adaptance_{axis}_{row}"]
@@ -135,7 +135,7 @@ def _adaptance_limits(nodes, node, assert_grade_current):
     controls.adaptance_a_1 = 100.0
     controls.adaptance_b_1 = -100.0
     raw = nodes._raw_grade_settings(owner, "Linear Rec.709")
-    assert raw == nodes.resolve_settings(raw), raw.color.adaptance[1]
+    assert raw.adaptance.targets[1] == (100.0, -100.0)
     assert (controls.adaptance_a_1, controls.adaptance_b_1) == (100.0, -100.0)
     assert not nodes._drain_preparations()
     assert_grade_current(node)
@@ -164,18 +164,18 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_linear.cr_balance = 0.125
         original_grade.pg_linear.yb_heading = -17.0
     with nodes._suspend(original_grade.pg_tone):
-        original_grade.pg_tone.fit = 0.25
+        original_grade.pg_tone.fit = 1
         original_grade.pg_tone.peak_nits = "4000"
-        original_grade.pg_tone.muted_gain = 0.5
-        original_grade.pg_tone.highlight_chroma = -0.125
-    with nodes._suspend(original_grade.pg_color):
-        original_grade.pg_color.adaptance_a_1 = 0.25
-        original_grade.pg_color.web_scale_1_0 = 0.0625
-    original_grade.pg_color.web_hue_1_0 = 180.0
-    claims = nodes._hue_claims(original_grade.pg_color)
-    assert any(claim is not None for row in claims for claim in row), claims
+    with nodes._suspend(original_grade.pg_settings):
+        original_grade.pg_settings.chroma_gain = 0.5
+        original_grade.pg_settings.highlight_chroma = -0.125
+        original_grade.pg_settings.tone_crossover_width = 1.75
+        original_grade.pg_settings.density = 0.125
+        original_grade.pg_settings.adaptance_a_1 = 0.25
+        original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
+    original_grade.pg_settings.warp_radial_hue_offset_0 = 75.0
+    assert original_grade.pg_settings.warp_radial_hue_offset_0 == 75.0
     copied_grade = nodes._make_grade(original_grade)
-    assert nodes._hue_claims(copied_grade.pg_color) == claims
     _assert_values(_settings(nodes, copied_grade), _settings(nodes, original_grade))
     bpy.data.node_groups.remove(copied_grade)
     expected = _settings(nodes, original_grade)
@@ -225,7 +225,6 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert_subtract_inputs(local)
     assert _edges(tree) == original_edges
     _assert_values(_settings(nodes, local), expected)
-    assert nodes._hue_claims(local) == claims
     assert other.pg_grade == original_grade
     local.exposure = 0.875
     assert original_grade.pg_linear.exposure == 0.625
@@ -235,7 +234,6 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert shared.pg_grade != original_grade
     assert other.pg_grade == original_grade
     _assert_values(_settings(nodes, shared.pg_grade), expected)
-    assert nodes._hue_claims(shared.pg_grade.pg_color) == claims
     assert shared.name == original_name and tree.nodes.active == shared
     assert shared.parent == parent and tuple(shared.location) == (25.0, -75.0)
     assert shared.label == "Preserved conversion label" and shared.width == 305
@@ -278,7 +276,6 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert _edges(tree) == original_edges, (_edges(tree), original_edges)
     assert_subtract_inputs(shared)
     _assert_values(_settings(nodes, shared.pg_grade), expected)
-    assert nodes._hue_claims(shared.pg_grade.pg_color) == claims
 
 
 def _animated_snapshot(nodes, tree, assert_grade_current):
@@ -290,14 +287,14 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         scene.frame_set(frame)
         local.exposure = value
         assert local.keyframe_insert(data_path="exposure", frame=frame)
-        local.web_hue_1_0 = value * 0.25
-        assert local.keyframe_insert(data_path="web_hue_1_0", frame=frame)
+        local.warp_radial_hue_offset_0 = value * 0.25
+        assert local.keyframe_insert(data_path="warp_radial_hue_offset_0", frame=frame)
         local.location.x = 10 + value * 10
         assert local.keyframe_insert(data_path="location", index=0, frame=frame)
         sibling.cr_balance = value * 0.125
         assert sibling.keyframe_insert(data_path="cr_balance", frame=frame)
     grade_path = local.path_from_id("exposure")
-    color_path = local.path_from_id("web_hue_1_0")
+    warp_path = local.path_from_id("warp_radial_hue_offset_0")
     location_path = local.path_from_id("location")
     sibling_path = sibling.path_from_id("cr_balance")
     animation = tree.animation_data
@@ -306,7 +303,7 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
     for curve in _curves(original_action, original_slot):
         for point in curve.keyframe_points:
             point.interpolation = "LINEAR"
-    grade_driver = local.driver_add("fit")
+    grade_driver = local.driver_add("chroma_contrast")
     grade_driver.driver.expression = "frame / 10.0"
     local["preserved_driver"] = 0.0
     generic_driver = local.driver_add('["preserved_driver"]')
@@ -337,8 +334,8 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         [(curve.data_path, tuple(tuple(point.co) for point in curve.keyframe_points))
          for curve in _curves(animation.action, animation.action_slot)],
     )
-    assert abs(local.fit - 0.225) < 1e-6, (
-        tree.bl_idname, scene.frame_current, scene.frame_subframe, local.fit,
+    assert abs(local.chroma_contrast - 0.225) < 1e-6, (
+        tree.bl_idname, scene.frame_current, scene.frame_subframe, local.chroma_contrast,
     )
     expected = _settings(nodes, local)
     location = tuple(local.location)
@@ -380,10 +377,10 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
     assert tuple(shared.location) == location
     assert animation.action != original_action
     assert grade_path not in _paths(animation.action, animation.action_slot)
-    assert color_path not in _paths(animation.action, animation.action_slot)
+    assert warp_path not in _paths(animation.action, animation.action_slot)
     assert {location_path, sibling_path} <= _paths(animation.action, animation.action_slot)
     assert grade_path in _paths(original_action, original_slot)
-    assert color_path in _paths(original_action, original_slot)
+    assert warp_path in _paths(original_action, original_slot)
     assert other_tree.animation_data.action == original_action
     assert strip.action != nla_action
     assert track.mute
@@ -455,8 +452,8 @@ def prepare_persistence(nodes, trees):
         shared = nodes.create_node(tree)
         shared.pg_grade = nodes._make_grade()
         shared.pg_grade.pg_linear.exposure = 0.4375
-        shared.pg_grade.pg_tone.fit = 0.375
-        shared.pg_grade.pg_tone.vivid_gain = 0.0625
+        shared.pg_grade.pg_tone.fit = -1
+        shared.pg_grade.pg_settings.chroma_contrast = 0.625
         local = nodes.convert_grade_node(shared, "NODE")
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)
@@ -470,7 +467,7 @@ def prepare_persistence(nodes, trees):
         })
         local = nodes.create_per_node_node(tree)
         local.exposure = -0.625
-        local.fit = 0.125
+        local.fit = 2
         shared = nodes.convert_grade_node(local, "DATABLOCK")
         shared.name = "Saved converted static Grade"
         fixtures.append({

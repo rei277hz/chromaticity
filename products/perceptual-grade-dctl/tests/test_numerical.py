@@ -478,6 +478,17 @@ class NumericalTests(unittest.TestCase):
         np.testing.assert_allclose(after.ja, before.ja, atol=2.e-3)
         self.assertLess(np.linalg.norm(after.q[0, 1:]), np.linalg.norm(before.q[0, 1:]))
 
+    def test_standard_output_saturation_limits(self):
+        wire = cone.from_xyz(SAMPLES[:1])
+        self.compare("output_new", wire, dict(saturationCompression=1, densityPivot=2.,
+                                              saturationKnee=1.99, saturationCeiling=2.))
+        magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
+        for controls in (dict(densityPivot=2.01), dict(saturationCeiling=2.01),
+                         dict(saturationKnee=2., saturationCeiling=2.)):
+            with self.subTest(controls=controls):
+                np.testing.assert_allclose(oracle.run("output_new", wire, controls, x=60),
+                                           magenta[None, :], rtol=1.e-6)
+
     def test_output_subtractive_density_validates_controls_even_when_off(self):
         wire = cone.from_xyz(SAMPLES[:1])
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]

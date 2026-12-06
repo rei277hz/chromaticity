@@ -13,61 +13,49 @@ import traceback
 from unittest.mock import patch
 
 
-FIELD_ROLES = {
-    "Web parameters": "web", "Web toes": "web_toe", "Adaptance parameters": "adaptance",
-}
 NODE_BUCKETS = (
-    "stage_1_linear", "stage_2_tone", "stage_3_color", "parameter_binding_aux",
-    "group_endpoints_aux", "output_projection_guard_aux", "alpha_restore_aux",
-    "scope_plot_support_aux",
-)
-COLOR_COMPONENT_BUCKETS = (
-    "web", "adaptance", "scale", "chart_state", "hk_repair", "remaining_color",
+    "stage_1_linear", "stage_2_warp", "stage_3_tone", "stage_4_adaptance",
+    "stage_5_appearance", "stage_6_export", "parameter_binding_aux",
+    "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 )
 
 
 def _reference_values():
-    # Keep every numerical stage active, using modest edits away from clamping limits.
-    values = {
-        "exposure": (.25, .75), "source_x": (.3227, .329), "source_y": (.324, .328),
-        "cr_balance": (.2, .28), "yb_balance": (-.15, -.23),
-        "cr_spread": (12., 15.), "yb_spread": (-8., -6.),
-        "cr_heading": (8., 10.), "yb_heading": (-10., -7.),
-        "input_shadows": (1.3, 1.5), "input_midtones": (38., 41.),
-        "input_white": (180., 188.), "input_highlights": (800., 825.),
-        "black_compression_nits": (.4, .45), "muted_gain": (.5, .6), "vivid_gain": (-.35, -.2),
-        "saturation_crossover": (.62, .68), "shadow_chroma": (.35, .45),
-        "highlight_chroma": (-.25, -.15), "tone_crossover": (.58, .62),
-        "fit": (.35, .45), "peak_nits": ("2000", "4000"),
-        "adaptance_half_saturation": (.35, .4),
+    return {
+        "linear.exposure": (0., .5),
+        "tone.fit": (0, 1),
+        "grade.warp_exposure_stops_0": (0., .5),
+        "grade.adaptance_a_0": (0., 5.),
+        "grade.chroma_gain": (1., 1.25),
+        "grade.tone_crossover_width": (1., 1.5),
+        "grade.density": (.05, .15),
     }
-    for row in range(4):
-        for axis, value in (("a", .5 + .1 * row), ("b", -.4 - .1 * row)):
-            values[f"adaptance_{axis}_{row}"] = (value, value + .12)
-        for handle in range(6):
-            hue = 2. * (handle - 2.5)
-            for family, pair in (("chroma", (.12, .2)), ("hue", (hue, hue + 1.)),
-                                 ("scale", (-.08, .04))):
-                values[f"web_{family}_{row}_{handle}"] = pair
-    return values
 
 
 def _configure_grade(nodes, grade, values):
     observed = {}
-    for group, fields in (("linear", nodes._LINEAR_FIELDS), ("tone", nodes._TONE_FIELDS),
-                          ("color", nodes._COLOR_FIELDS)):
-        controls = getattr(grade, "pg_" + group)
-        with nodes._suspend(controls):
-            for field in fields:
-                setattr(controls, field, values[field][0])
-        for field in fields:
-            observed[f"{group}.{field}"] = getattr(controls, field)
-    if {key.split(".")[1] for key in observed} != values.keys():
-        raise ValueError("Benchmark field profile differs from installed Grade controls")
+    controls_by_group = {
+        "linear": (nodes._linear_controls(grade), nodes._LINEAR_FIELDS),
+        "tone": (nodes._tone_controls(grade), nodes._TONE_FIELDS),
+        "grade": (nodes._grade_controls(grade), nodes._GRADE_FIELDS),
+    }
+    with ExitStack() as stack:
+        for controls, _fields in controls_by_group.values():
+            stack.enter_context(nodes._suspend(controls))
+        for setting, pair in values.items():
+            group, field = setting.split(".", 1)
+            controls, fields = controls_by_group[group]
+            if field not in fields:
+                raise ValueError(f"Unknown Grade benchmark control {setting}")
+            setattr(controls, field, pair[0])
+    for setting in values:
+        group, field = setting.split(".", 1)
+        controls = controls_by_group[group][0]
+        observed[setting] = getattr(controls, field)
     return observed
 
 
-def _node_counts(kernel, attribution, component_attribution=None):
+def _node_counts(kernel, attribution):
     if set(attribution) - set(NODE_BUCKETS):
         raise ValueError("Template attribution contains unknown Grade node buckets")
     attribution = {bucket: tuple(attribution.get(bucket, ())) for bucket in NODE_BUCKETS}
@@ -75,20 +63,11 @@ def _node_counts(kernel, attribution, component_attribution=None):
     actual = {node.name for node in kernel.nodes}
     if len(assigned) != len(actual) or set(assigned) != actual:
         raise ValueError(f"{kernel.name}: template attribution differs from installed node names")
-    components = None
-    if component_attribution is not None:
-        if set(component_attribution) != set(COLOR_COMPONENT_BUCKETS):
-            raise ValueError("Template Stage 3 Color detail has unknown or missing components")
-        color_nodes = {name for names in component_attribution.values() for name in names}
-        if (sum(len(names) for names in component_attribution.values()) != len(color_nodes)
-                or color_nodes != set(attribution["stage_3_color"])):
-            raise ValueError("Template Stage 3 Color detail does not partition its aggregate")
-        components = {name: len(component_attribution[name]) for name in COLOR_COMPONENT_BUCKETS}
     counts = {bucket: len(attribution[bucket]) for bucket in NODE_BUCKETS}
-    return counts, components
+    return counts
 
 
-def _images(nodes, templates, kernel):
+def _images(nodes, kernel):
     slots = {}
     def observe(bank, role, image, signature):
         if (image is None or not image.is_float or image.use_half_precision or image.channels != 4
@@ -107,20 +86,8 @@ def _images(nodes, templates, kernel):
             raise RuntimeError("Grade bank has invalid content receipts")
         for role, image in nodes.parameter_bank_images(primary).items():
             observe(bank, role, image, image[nodes.PARAMETER_CONTENT_SIGNATURE])
-    fixed_roles = [
-        ("boundary_seed", templates.SLOT_BOUNDARY, templates.GRADE_BOUNDARY_CONTENT),
-    ]
-    if kernel.bl_idname == "ShaderNodeTree":
-        fixed_roles.append(
-            ("adaptance_inverse", templates.SLOT_ADAPTANCE_INVERSE,
-             templates.GRADE_ADAPTANCE_INVERSE_CONTENT)
-        )
-    for role, slot, receipt in fixed_roles:
-        readers = [node for node in kernel.nodes if node.get(templates.TEMPLATE_SLOT) == slot]
-        image = readers[0].image if readers else None
-        if image is None or any(node.image != image for node in readers):
-            raise RuntimeError(f"Expected one packed {role} image in the live Grade kernel")
-        observe(None, role, image, kernel[receipt])
+    if set(slots) != {(bank, "parameter") for bank in (0, 1)}:
+        raise RuntimeError("Current Grade templates must contain only two parameter-bank images")
     if len({item["pointer"] for item in slots.values()}) != len(slots):
         raise RuntimeError("Grade bank roles are unexpectedly aliased")
     return slots
@@ -160,14 +127,12 @@ def _host_graph(bpy, nodes, tree_type):
 
 
 @contextmanager
-def _trace_helpers(nodes, preparation, color, tone, tree_type):
-    """Time the generators and native writes the production preparation actually calls."""
-    include_adaptance_inverse = tree_type == "ShaderNodeTree"
+def _trace_helpers(nodes, preparation, kernel_prepare):
+    """Time the six-stage preparation and its parameter-image publication."""
     roles = {
         role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}
-        for role in (*nodes.PARAMETER_ROLES, "boundary_seed",
-                     *(("adaptance_inverse",) if include_adaptance_inverse else ()))
+        for role in nodes.PARAMETER_ROLES
     }
     components = {}
 
@@ -186,16 +151,6 @@ def _trace_helpers(nodes, preparation, color, tone, tree_type):
                 components[component] = time.perf_counter() - started
             return result
         return timed
-
-    generate = color._generate_field
-    def timed_field(name, *args, **kwargs):
-        return time_call(FIELD_ROLES[name], "preparation_seconds", generate, name, *args, **kwargs)
-
-    # The default builder is early-bound. Both the explicit argument and the
-    # global identity in the production reuse check must see the same wrapper.
-    prepare_tables = color._prepare_tables
-    def timed_tables(prepared, *, builder=timed_field, previous=None):
-        return prepare_tables(prepared, builder=builder, previous=previous)
 
     original_write = nodes._write_grade_parameters
     def write(image, pixels):
@@ -216,11 +171,10 @@ def _trace_helpers(nodes, preparation, color, tone, tree_type):
 
     with ExitStack() as stack:
         for owner, name, hook in (
-                (tone, "build_runtime_table", timed_role("parameter", tone.build_runtime_table, "tone_table")),
+                (kernel_prepare, "build_runtime_table",
+                 timed_role("parameter", kernel_prepare.build_runtime_table, "tone_table")),
                 (preparation, "prepare_parameters",
                  timed_role("parameter", preparation.prepare_parameters, "parameter_assembly")),
-                (preparation, "prepare_boundary", timed_role("boundary_seed", preparation.prepare_boundary)),
-                (color, "_generate_field", timed_field), (color, "_prepare_tables", timed_tables),
                 (nodes, "_write_grade_parameters", write), (nodes, "_pack_grade_parameters", pack),
                 (nodes._grade_preparer, "on_timing", trace)):
             stack.enter_context(patch.object(owner, name, hook))
@@ -251,11 +205,15 @@ def _capture_requests(nodes):
 
 
 def _measure_edit(nodes, modules, runner, node, source, setting, target, reference_snapshot, baseline):
-    preparation, color, tone, templates, publication_type = modules
+    preparation, kernel_prepare, publication_type = modules
     group, field = setting.split(".")
-    controls = getattr(node.pg_grade, "pg_" + group)
+    controls = {
+        "linear": nodes._linear_controls(node.pg_grade),
+        "tone": nodes._tone_controls(node.pg_grade),
+        "grade": nodes._grade_controls(node.pg_grade),
+    }[group]
     old_bank, generation, before = baseline
-    with (_trace_helpers(nodes, preparation, color, tone, node.id_data.bl_idname)
+    with (_trace_helpers(nodes, preparation, kernel_prepare)
           as (components, roles),
           _capture_requests(nodes) as requests):
         started = time.perf_counter()
@@ -276,11 +234,10 @@ def _measure_edit(nodes, modules, runner, node, source, setting, target, referen
             or kernel[nodes.PARAMETER_BANK_BINDINGS[bank]][nodes.PARAMETER_SIGNATURE]
             != request[0]):
         raise RuntimeError(f"{setting}: intended edit did not become the current kernel")
-    after = _images(nodes, templates, kernel)
+    after = _images(nodes, kernel)
     for role, measurements in roles.items():
-        banked = role in nodes.PARAMETER_ROLES
-        old = before[old_bank if banked else None, role]
-        new = after[bank if banked else None, role]
+        old = before[old_bank, role]
+        new = after[bank, role]
         measurements["changed"] = old["signature"] != new["signature"]
         measurements["replaced"] = any(before[key]["pointer"] != after[key]["pointer"]
                                        for key in before if key[1] == role)
@@ -293,22 +250,22 @@ def _measure_edit(nodes, modules, runner, node, source, setting, target, referen
     }
 
 
-def _run_cases(config, report, bpy, nodes, modules, attribution, component_attribution=None):
+def _run_cases(config, report, bpy, nodes, modules, attribution):
     tree_type = config["tree_type"]
-    _preparation, _color, _tone, templates, publication_type = modules
+    _preparation, _kernel_prepare, publication_type = modules
     tree, incoming, outgoing = _host_graph(bpy, nodes, tree_type)
     values = _reference_values()
     fields = [f"{group}.{field}"
               for group, names in (("linear", nodes._LINEAR_FIELDS), ("tone", nodes._TONE_FIELDS),
-                                   ("color", nodes._COLOR_FIELDS))
+                                   ("grade", nodes._GRADE_FIELDS))
               for field in names]
-    selected = config.get("fields", fields)
+    selected = config.get("fields", tuple(values))
     if not selected or len(set(selected)) != len(selected) or not set(selected) <= set(fields):
         raise ValueError(f"Unknown, empty, or duplicate Grade settings: {selected}")
     reference_snapshot = reference_prepared = None
     with asyncio.Runner() as runner:
         for setting in selected:
-            target = values[setting.split(".")[1]][1]
+            target = values[setting][1]
             case = {"setting": setting, "samples": []}
             report["cases"].append(case)
             for _ in range(config.get("samples", 5)):
@@ -334,15 +291,13 @@ def _run_cases(config, report, bpy, nodes, modules, attribution, component_attri
                 if not nodes._node_kernel_current(node):
                     raise RuntimeError(f"{setting}: reference kernel was not installed")
                 kernel = nodes._kernel_for_node(node)
-                counts, components = _node_counts(kernel, attribution, component_attribution)
-                slots = _images(nodes, templates, kernel)
+                counts = _node_counts(kernel, attribution)
+                slots = _images(nodes, kernel)
                 inventory = [{key: value for key, value in item.items()
                               if key not in {"pointer", "signature"}} for item in slots.values()]
                 if "images" not in report:
                     report.update(images=inventory, node_counts=counts, node_total=len(kernel.nodes))
-                    if components is not None:
-                        report["node_components"] = components
-                if (counts != report["node_counts"] or components != report.get("node_components")
+                if (counts != report["node_counts"]
                         or inventory != report["images"]
                         or any(slots[0, role]["signature"] != slots[1, role]["signature"]
                                for role in nodes.PARAMETER_ROLES)):
@@ -373,7 +328,7 @@ def run(config):
 
     tree_type = config["tree_type"]
     report = {
-        "schema": 1, "completed": False, "tree_type": tree_type, "cases": [],
+        "schema": 2, "completed": False, "tree_type": tree_type, "cases": [],
         "space": "Linear Rec.709", "environment": _environment(bpy, numpy),
     }
     try:
@@ -398,12 +353,11 @@ def run(config):
             time.sleep(.005)
         if nodes._working_space() != report["space"]:
             raise RuntimeError(f"Unexpected Blender working space {nodes._working_space()}")
-        modules = (module("features.grade.preparation"), module("kernel.color_prepare"), module("kernel.prepare"),
-                   module("kernel.node_templates"), module("runtime.preparation").Publication)
+        modules = (module("features.grade.preparation"), module("kernel.prepare"),
+                   module("runtime.preparation").Publication)
         manifest = json.loads(Path(config["attribution"]).read_text(encoding="utf-8"))
         _run_cases(config, report, bpy, nodes, modules,
-                   manifest["grade_node_attribution"][tree_type],
-                   manifest.get("grade_node_color_attribution", {}).get(tree_type))
+                   manifest["grade_node_attribution"][tree_type])
         report["completed"] = True
     except Exception:
         report["error"] = traceback.format_exc()

@@ -3,22 +3,6 @@ load("//build_defs:artifacts.bzl", "generate", "python_tool")
 TOOL_PREFIX = ""
 
 python_library(
-    name = "color_transport_sources",
-    srcs = {
-        "cases.py": "cases.py",
-        "full_cases.py": "full_cases.py",
-        "oracle.py": "oracle.py",
-    },
-    base_module = "tools.perceptual_grade.reports",
-    visibility = ["PUBLIC"],
-    deps = [
-        "//libraries/perceptual-grade-reference:model_code",
-        "//products/perceptual-grade-next-blender:kernel_preparation",
-        "//third_party:numpy",
-    ],
-)
-
-python_library(
     name = "template_fixture_sources",
     srcs = {
         "native.py": "native.py",
@@ -29,33 +13,6 @@ python_library(
     deps = [
         "//products/perceptual-grade-next-blender:kernel_runtime",
         "//products/perceptual-grade-next-blender:template_build",
-        "//third_party:numpy",
-    ],
-)
-
-EVALUATION_SOURCES = {
-    path[len(TOOL_PREFIX):]: path
-    for path in glob(
-        [TOOL_PREFIX + "*.py"],
-        exclude = [
-            TOOL_PREFIX + "gate_policy.py",
-            TOOL_PREFIX + "full_image_*.py",
-            TOOL_PREFIX + "grade_tree_*.py",
-            TOOL_PREFIX + "preview_fps_*.py",
-            TOOL_PREFIX + "vectorscope_latency.py",
-            TOOL_PREFIX + "vectorscope_latency_runner.py",
-            TOOL_PREFIX + "white_drag_*.py",
-        ],
-    )
-}
-
-python_library(
-    name = "gate_policy_sources",
-    srcs = {"gate_policy.py": TOOL_PREFIX + "gate_policy.py"},
-    base_module = "tools.perceptual_grade.reports",
-    visibility = ["PUBLIC"],
-    deps = [
-        "//products/perceptual-grade-next-blender:kernel_preparation",
         "//third_party:numpy",
     ],
 )
@@ -73,71 +30,11 @@ python_library(
 )
 
 python_library(
-    name = "evaluation_sources",
-    srcs = EVALUATION_SOURCES,
+    name = "hdr_metrics_sources",
+    srcs = ["hdr_metrics.py"],
     base_module = "tools.perceptual_grade.reports",
-    visibility = ["PUBLIC"],
-    deps = [
-        ":gate_policy_sources",
-        "//libraries/perceptual-grade-reference:model_code",
-        "//products/perceptual-grade-next-blender:boundary_support_sources",
-        "//products/perceptual-grade-next-blender:kernel_runtime",
-        "//products/perceptual-grade-next-blender:template_build",
-        "//third_party:bpy",
-        "//third_party:numpy",
-    ],
-)
-
-python_binary(
-    name = "evaluate",
-    main_module = "tools.perceptual_grade.reports.evaluate",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-generate(
-    name = "report",
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-    },
-    tool = ":evaluate",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "ui_report",
-    args = [
-        "--ui-boundaries",
-        "--no-warm",
-    ],
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-    },
-    tool = ":evaluate",
-    visibility = ["PUBLIC"],
-)
-
-python_binary(
-    name = "full_evaluate",
-    main_module = "tools.perceptual_grade.reports.full_evaluate",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "benchmark",
-    main_module = "tools.perceptual_grade.reports.benchmark",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "gui_drag",
-    main_module = "tools.perceptual_grade.reports.gui_drag",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
+    visibility = ["//products/perceptual-grade-next-blender/tests:hdr_metrics"],
+    deps = ["//third_party:numpy"],
 )
 
 python_library(
@@ -342,6 +239,13 @@ python_library(
 )
 
 python_library(
+    name = "reference_grade",
+    srcs = ["reference_grade.py"],
+    base_module = "tools.perceptual_grade.reports",
+    deps = ["//libraries/perceptual-grade-reference:model_code"],
+)
+
+python_library(
     name = "full_image_timing_sources",
     srcs = [
         "full_image_compositor.py",
@@ -361,8 +265,8 @@ python_library(
         "prelude//cpu:x86_64",
     ],
     deps = [
-        ":color_transport_sources",
         ":full_image_timing_report_sources",
+        ":reference_grade",
         ":stack_lut_timing_sources",
     ],
 )
@@ -401,6 +305,15 @@ python_library(
     base_module = "tools.perceptual_grade.reports",
     visibility = ["PUBLIC"],
     deps = ["//third_party:numpy"],
+)
+
+export_file(
+    name = "white_drag_probes",
+    src = "white_drag_timing_probes.py",
+    visibility = [
+        "//products/perceptual-grade-next-blender/tests:installed",
+        "//products/perceptual-grade-next-blender/tests:installed_lts",
+    ],
 )
 
 export_file(
@@ -636,10 +549,9 @@ python_library(
     ],
     visibility = ["PUBLIC"],
     deps = [
-        ":color_transport_sources",
+        ":reference_grade",
         ":shader_display_timing_report_sources",
         ":stack_lut_timing_sources",
-        "//libraries/perceptual-grade-reference:model_code",
     ],
 )
 
@@ -763,188 +675,5 @@ generate(
         "markdown": "report.md",
     },
     tool = ":vectorscope_latency",
-    visibility = ["PUBLIC"],
-)
-
-python_binary(
-    name = "audit_fields",
-    main_module = "tools.perceptual_grade.reports.audit_fields",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "field_effects",
-    main_module = "tools.perceptual_grade.reports.field_effects",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "color_field_local",
-    main_module = "tools.perceptual_grade.reports.color_field_local",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "gate_sensitivity",
-    main_module = "tools.perceptual_grade.reports.gate_sensitivity",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "preparation_costs",
-    main_module = "tools.perceptual_grade.reports.preparation_costs",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "field_costs",
-    main_module = "tools.perceptual_grade.reports.field_costs",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "prepared_edit_costs",
-    main_module = "tools.perceptual_grade.reports.prepared_edit_costs",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "hdr_report",
-    main_module = "tools.perceptual_grade.reports.hdr_report",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "current_texture_sensitivity",
-    main_module = "tools.perceptual_grade.reports.current_texture_sensitivity",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "current_texture_costs",
-    main_module = "tools.perceptual_grade.reports.current_texture_costs",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-python_binary(
-    name = "web_toe_local",
-    main_module = "tools.perceptual_grade.reports.web_toe_local",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-generate(
-    name = "hdr_smoke_report",
-    args = [
-        "--samples",
-        "256",
-        "--cases",
-        "all_active",
-        "--spaces",
-        "ACEScg",
-        "--candidate-ids",
-        "Tone/256",
-        "Output boundary/257x161",
-        "Combined Web/4096+32768",
-    ],
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-    },
-    tool = ":hdr_report",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "benchmark_report",
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-    },
-    tool = ":benchmark",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "full_report",
-    args = [
-        "--jobs",
-        "3",
-    ],
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-    },
-    tool = ":full_evaluate",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "full_ui_report",
-    args = [
-        "--ui-boundaries",
-        "--warm-runs",
-        "0",
-        "--jobs",
-        "3",
-    ],
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-    },
-    tool = ":full_evaluate",
-    visibility = ["PUBLIC"],
-)
-
-python_binary(
-    name = "gpu_evaluate",
-    main_module = "tools.perceptual_grade.reports.gpu_report",
-    visibility = ["PUBLIC"],
-    deps = [":evaluation_sources"],
-)
-
-generate(
-    name = "gpu_report",
-    args = select({
-        "prelude//os:linux": [
-            "--xvfb",
-            "$(location //third_party:xvfb_linux)",
-        ],
-        "DEFAULT": [],
-    }),
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-        "log": "native.log",
-    },
-    tool = ":gpu_evaluate",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "full_gpu_report",
-    args = ["--full"] + select({
-        "prelude//os:linux": [
-            "--xvfb",
-            "$(location //third_party:xvfb_linux)",
-        ],
-        "DEFAULT": [],
-    }),
-    outputs = {
-        "json": "report.json",
-        "markdown": "report.md",
-        "log": "native.log",
-    },
-    tool = ":gpu_evaluate",
     visibility = ["PUBLIC"],
 )

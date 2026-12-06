@@ -1,7 +1,7 @@
 """Exercise vectorscope source captures and cached Linear edits in Blender's GUI."""
 
 from dataclasses import asdict
-from functools import partial
+from functools import lru_cache, partial
 import importlib
 import json
 import os
@@ -45,9 +45,10 @@ def _camera(scene, scale):
     scene.camera = camera
 
 
-def _expected_peak(color, exposure):
-    linear = np.asarray(color[:3]) * 2.0 ** exposure
-    code = np.where(linear < 0.018, 4.5 * linear, 1.099 * linear ** 0.45 - 0.099)
+def _expected_peak(linear):
+    magnitude = np.abs(linear)
+    code = np.sign(linear) * np.where(magnitude < 0.018, 4.5 * magnitude,
+                                      1.099 * magnitude ** 0.45 - 0.099)
     luma = np.dot(code, (0.2126, 0.7152, 0.0722))
     chroma = ((code[0] - luma) / 1.5748, (code[2] - luma) / 1.8556)
     return tuple(int((value + 0.65) * 144 / 1.3) for value in chroma)
@@ -72,6 +73,8 @@ class Session:
             custom_directory=config["repository"],
         )
         extension = importlib.import_module("bl_ext.pg_vectorscope_timing.perceptual_grade")
+        prepare = importlib.import_module(extension.__name__ + ".kernel.prepare").prepare
+        self.prepare = lru_cache(maxsize=4)(prepare)
         self.nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
         self.ui = importlib.import_module(extension.__name__ + ".features.vectorscope.ui")
         self.analysis = importlib.import_module(extension.__name__ + ".features.vectorscope.analysis")
@@ -172,6 +175,7 @@ class Session:
         pending.replace(self.report_path)
 
     def editor(self, tree, grade):
+        self.grade = grade
         self.area.type = "NODE_EDITOR"
         self.area.ui_type = tree.bl_idname
         space = self.area.spaces.active
@@ -235,20 +239,25 @@ class Session:
         with bpy.context.temp_override(window=self.window, area=self.area, region=self.region):
             assert bpy.ops.perceptual_grade.toggle_vectorscope() == {"FINISHED"}
 
-    def measure(self, path, ordinal, trigger, edit, color, exposure=0.0):
+    def measure(self, path, ordinal, trigger, edit, color):
         control = trigger == "linear_exposure"
         self.checkpoint(f"{path} / {trigger} / {ordinal}")
         old = self.display()
         previous = None if old is None else old.brightness
         previous_generation = self.runtime._scope_state(self.key).generation
         previous_ticket = self.runtime.demands.get(self.key)
-        expected = _expected_peak(color, exposure)
         self.records.clear()
         if control:
             previous_revision = self.scope_revision()
             self.invalidations = []
         trigger_ns = time.perf_counter_ns()
         edit()
+        settings = self.nodes._settings_for_node(self.grade)
+        grade = self.prepare(settings)
+        sample = np.asarray(color).reshape(1, 1, 4)
+        final_rgb = grade.forward_rgb(sample)
+        rec709 = self.analysis.linear_to_rec709(settings.space) @ final_rgb[0, 0, :3]
+        expected = _expected_peak(rec709)
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             display = self.display()
@@ -262,7 +271,11 @@ class Session:
                 yield
                 continue
             current = [record for record in self.records if record["ticket"]["generation"] == ticket.generation]
-            published = next((record for record in current if record["stage"] == "publish"
+            # An in-flight capture can satisfy a newer identical request.
+            # Its publication keeps the producing generation, while drawing uses the demand.
+            published = next((record for record in self.records if record["stage"] == "publish"
+                              and record["ticket"]["generation"] == scope.published_capture_generation
+                              and record["ticket"]["analysis_signature"] == ticket.analysis_signature
                               and record["metadata"]["current"]), None)
             draw = next((record for record in current if record["stage"] == "draw"), None)
             if published is None or draw is None:
@@ -319,21 +332,36 @@ class Session:
                 self.invalidations = None
             self.report["linear_controls" if control else "samples"].append(sample)
             if not control and ordinal == 2:
-                density = next((record for record in records
-                                if record["stage"] == "result_density"
-                                and record["ticket"]["generation"] == capture_generation), None)
-                if density is None:
-                    raise RuntimeError("Reducer comparison is missing its matching capture density timing")
+                vectorscope = next(record for record in records
+                                   if record["stage"] == "result_vectorscope"
+                                   and record["ticket"]["generation"] == capture_generation)
                 payload = self.runtime.payloads[self.key]
-                capture_ms = (density["start_ns"] - trigger_ns) / 1e6
+                capture_ms = (vectorscope["start_ns"] - trigger_ns) / 1e6
+                final_pixels = rgba if payload.final_pixels else grade.forward_rgb(rgba)
                 self.reducer_dataset = (
-                    path, (rgba.copy(), payload.matrix.copy(), payload.space, capture_ms),
+                    path, (final_pixels.copy(), np.eye(3), payload.space, capture_ms),
                 )
             return
         self.report["pending_timings"] = self.records
         if self.invalidations is not None:
             self.report["pending_invalidations"] = self.invalidations
-        raise TimeoutError(f"No matching current vectorscope draw for {path} / {trigger}")
+        observed_peak = None
+        if display is not None and display.brightness is not None and display.brightness.any():
+            observed_peak = tuple(map(int, np.unravel_index(
+                np.argmax(display.brightness), display.brightness.shape,
+            )))
+        generations = {
+            stage: sorted({(record["ticket"]["generation"], record["metadata"].get("current"))
+                           for record in self.records if record["stage"] == stage})
+            for stage in ("request", "publish", "draw")
+        }
+        raise TimeoutError(
+            f"No matching current vectorscope draw for {path} / {trigger}. "
+            f"Status {None if display is None else display.status}, "
+            f"expected peak {expected}, observed {observed_peak}, "
+            f"previous generation {previous_generation}, demand {ticket}, "
+            f"published generation {scope.published_current_generation}, timings {generations}"
+        )
 
     def compositor(self):
         scene = self.scene
@@ -362,7 +390,7 @@ class Session:
         yield from self.measure(path, 0, "enable_scope", self.toggle, RED)
         for ordinal, color in enumerate((GREEN, BLUE), 1):
             yield from self.measure(path, ordinal, "image_pixels", lambda: _paint(source.image, color), color)
-        yield from self.measure(path, 0, "linear_exposure", lambda: setattr(grade, "exposure", 1.0), BLUE, 1.0)
+        yield from self.measure(path, 0, "linear_exposure", lambda: setattr(grade, "exposure", 1.0), BLUE)
 
     def shader(self):
         scene = self.scene
@@ -413,7 +441,7 @@ class Session:
         yield from self.measure(path, 0, "enable_scope", self.toggle, RED)
         yield from self.measure(path, 1, "mesh_uv", lambda: move_uv(0.75), BLUE)
         yield from self.measure(path, 2, "mesh_uv", lambda: move_uv(0.25), RED)
-        yield from self.measure(path, 0, "linear_exposure", lambda: setattr(grade, "exposure", 1.0), RED, 1.0)
+        yield from self.measure(path, 0, "linear_exposure", lambda: setattr(grade, "exposure", 1.0), RED)
 
     def quit(self):
         with bpy.context.temp_override(window=self.window):

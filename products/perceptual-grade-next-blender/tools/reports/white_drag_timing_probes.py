@@ -1,6 +1,7 @@
 """Observe the installed Grade during a benchmark session."""
 
 from contextlib import ExitStack, contextmanager
+from dataclasses import fields
 from importlib import import_module
 import math
 from threading import local
@@ -30,10 +31,11 @@ def collect_probes(nodes, node, *, detailed):
         before = applied_signature()
         worker_signature = numerical_signature = None
         if detailed:
-            settings = nodes.Settings(
-                linear=prepared.linear.settings, tone=prepared.tone.settings,
-                color=prepared.color.settings, space=prepared.space,
-            )
+            controls = {}
+            for field in fields(nodes.Settings):
+                component = getattr(prepared, field.name)
+                controls[field.name] = getattr(component, "settings", component)
+            settings = nodes.Settings(**controls)
             values = nodes._snapshot_values(settings)
             worker_signature = nodes._preparation_signature(values, prepared.space)
             numerical_signature = preparation.preparation_signature(settings)
@@ -65,7 +67,6 @@ def collect_probes(nodes, node, *, detailed):
 def _install_details(stack, nodes, record, context, package, preparation):
     publisher = import_module(f"{package}.features.grade.publisher")
     parameters = import_module(f"{package}.kernel.stage2_parameters")
-    color = import_module(f"{package}.kernel.color_prepare")
     white = import_module(f"{package}.features.vectorscope.white_drag").WhiteDrag
     scope_module = import_module(f"{package}.features.vectorscope.runtime")
     scope = type(nodes.vectorscope_ui._runtime)
@@ -122,11 +123,10 @@ def _install_details(stack, nodes, record, context, package, preparation):
 
     preparer = nodes._grade_preparer
     previous_timing = preparer.on_timing
-    stage_for_component = {"linear": "prepare_linear", "tone": "prepare_tone_color",
-                           "boundary": "prepare_boundary", "join": "prepare_total"}
 
     def timing(signature, component, start, end):
-        record(stage_for_component[component], round(start * 1e9), round(end * 1e9),
+        stage = "prepare_total" if component == "join" else f"prepare_{component}"
+        record(stage, round(start * 1e9), round(end * 1e9),
                numerical_signature=signature)
         if previous_timing is not None:
             previous_timing(signature, component, start, end)
@@ -159,8 +159,6 @@ def _install_details(stack, nodes, record, context, package, preparation):
                         ("_pack_grade_parameters", "pack_image")):
         install(nodes, name, timed(getattr(nodes, name), stage, image_metadata))
     install(preparation, "prepare_parameters", timed(preparation.prepare_parameters, "prepare_atlas"))
-    if hasattr(color, "_web_chart_lookup"):
-        install(color, "_web_chart_lookup", timed(color._web_chart_lookup, "prepare_web_chart"))
     install(white, "move", timed(white.move, "pointer_solve"))
     if hasattr(scope_module, "_analyze_pixels"):
         install(scope_module, "_analyze_pixels", timed(scope_module._analyze_pixels, "scope_analyze"))

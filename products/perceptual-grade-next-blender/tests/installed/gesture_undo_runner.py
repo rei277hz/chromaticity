@@ -200,53 +200,38 @@ assert third_undo == {"grade": "present", "exposure": 0.0}, third_undo
 assert push_results == [True, True, True], push_results
 
 
-def commit_hue(name, value):
+def commit_handle(name, value):
     node = current_node()
-    nodes._arm_gesture(window_key, node, (0, 0))
-    token = nodes._gesture_token(window_key)
+    token = nodes._arm_gesture(window_key, node, (0, 0))
     nodes._activate_gesture(window_key, token)
-    setattr(node.pg_grade.pg_color, name, value)
+    setattr(node.pg_grade.pg_settings, name, value)
     nodes._end_gesture(window_key, token)
 
 
-# A manual edit at the identical pushed value only detaches provenance. It
-# still needs its own undo checkpoint, without changing grading demand.
-commit_hue("web_hue_0_0", 130.)
-node = current_node()
-claims_before = nodes._hue_claims(node.pg_grade.pg_color)
-assert claims_before[0][1] is not None
-hues_before = nodes._grade_settings(node.pg_grade, nodes._working_space()).color.web.hue_degrees
-math_signature = nodes._settings_signature_for(node)
-neighbor_value = node.pg_grade.pg_color.web_hue_0_1
-del node
-commit_hue("web_hue_0_1", neighbor_value)
-node = current_node()
-assert nodes._hue_claims(node.pg_grade.pg_color)[0][1] is None
-assert nodes._settings_signature_for(node) == math_signature
-assert nodes._grade_settings(node.pg_grade, nodes._working_space()).color.web.hue_degrees == hues_before
-del node
+# Undo each edit together with all of its projected companion handles.
+commit_handle("warp_radial_hue_offset_0", 130.)
+first_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
+assert first_warp.radial_hue_offset[0] == 130.
+assert any(first_warp.radial_hue_offset[1:])
+commit_handle("warp_radial_hue_offset_1", 75.)
+second_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
+assert second_warp.radial_hue_offset[1] == 75. and second_warp != first_warp
 undo()
-node = current_node()
-assert nodes._hue_claims(node.pg_grade.pg_color) == claims_before
-assert nodes._grade_settings(node.pg_grade, nodes._working_space()).color.web.hue_degrees == hues_before
-del node
+assert nodes._warp_settings(current_node().pg_grade.pg_settings) == first_warp
 undo()
-node = current_node()
-assert nodes._hue_claims(node.pg_grade.pg_color) == nodes.color_authoring.EMPTY_CLAIMS
-assert nodes._grade_settings(node.pg_grade, nodes._working_space()).color.web.hue_degrees == ((0.,) * 6,) * 4
-del node
+assert not nodes._warp_settings(current_node().pg_grade.pg_settings).active
 assert push_results == [True] * 5, push_results
 
 node = current_node()
-color = node.pg_grade.pg_color
+color = node.pg_grade.pg_settings
 fields = ("adaptance_a_1", "adaptance_b_1")
-token = nodes._begin_color_gesture(window_key, node, fields)
+token = nodes._begin_pair_gesture(window_key, node, node.pg_grade, color, fields)
 assert token is not None
 assert nodes._edit_color_gesture(window_key, token, node, (1.0, -0.5))
 assert nodes._end_color_gesture(window_key, token, node)
 assert (color.adaptance_a_1, color.adaptance_b_1) == (1.0, -0.5)
 assert push_results == [True] * 6, push_results
-token = nodes._begin_color_gesture(window_key, node, fields)
+token = nodes._begin_pair_gesture(window_key, node, node.pg_grade, color, fields)
 assert token is not None
 assert nodes._edit_color_gesture(window_key, token, node, (0.5, 0.25))
 nodes._cancel_color_gesture(window_key, token)
@@ -254,7 +239,7 @@ assert (color.adaptance_a_1, color.adaptance_b_1) == (1.0, -0.5)
 assert push_results == [True] * 6, push_results
 del node, color
 undo()
-color = current_node().pg_grade.pg_color
+color = current_node().pg_grade.pg_settings
 assert (color.adaptance_a_1, color.adaptance_b_1) == (0.0, 0.0)
 del color
 

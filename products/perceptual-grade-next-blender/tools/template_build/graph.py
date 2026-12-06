@@ -7,9 +7,6 @@ from dataclasses import dataclass
 from functools import cached_property
 import math
 from numbers import Real
-from .color_graph import ColorGraph
-from ..kernel.layouts import LAYOUT_SCHEMA
-from ..kernel.color_prepare import _validate_color_schema
 
 
 FLOAT_MAX = 3.4028234663852886e38
@@ -151,7 +148,7 @@ class BuiltGrade:
                 bpy.data.images.remove(image)
 
 
-class Graph(ColorGraph):
+class Graph:
     """Append reusable stages to a caller-supplied native tree.
 
     The caller owns ``tree`` and any images in ``images``. A Graph has no global
@@ -427,9 +424,6 @@ class Graph(ColorGraph):
         neutral = self.vscale(tuple(math.fsum(float(x) for x in row) for row in matrix), green)
         return self.vadd(self.vadd(red_delta, blue_delta), neutral)
 
-    def linear(self, rgb):
-        return self.matrix(rgb, self.prepared.linear_rgb)
-
     def _cone_response(self, cone):
         p = self.power(self.mul(self.prepared.fl, self.abs(cone)), .42)
         denominator = self.add(27.13, p)
@@ -439,49 +433,98 @@ class Graph(ColorGraph):
     def _eccentricity(self, a, b, *, robust=False):
         if robust:
             scale = self.maximum(self.abs(a), self.abs(b))
-            an, bn = self.div(a, scale), self.div(b, scale)
+            safe_scale = self.select(self.lt(0., scale), scale, 1.)
+            an, bn = self.div(a, safe_scale), self.div(b, safe_scale)
             norm = self.sqrt(self.madd(an, an, self.mul(bn, bn)))
             # Derive hue before reconstructing a possibly overflowing radius.
             # Two finite float32 opponents can have a norm above FLOAT_MAX.
-            c, s = self.div(an, norm), self.div(bn, norm)
+            safe_norm = self.select(self.lt(0., norm), norm, 1.)
+            c, s = self.div(an, safe_norm), self.div(bn, safe_norm)
             radius = self.mul(scale, norm)
         else:
             radius = self.sqrt(self.madd(a, a, self.mul(b, b)))
-            c, s = self.div(a, radius), self.div(b, radius)
+            safe_radius = self.select(self.lt(0., radius), radius, 1.)
+            c, s = self.div(a, safe_radius), self.div(b, safe_radius)
         p = self.madd(self.madd(self.madd(self.madd(.2312, c, -.5388), c, -.2828), c, .3459), c, 1.0547)
         q = self.madd(self.madd(self.madd(.0768, c, .154), c, -.1), c, -.186)
         return self.madd(s, q, p), radius
 
-    def encode_cones(self, cones):
-        # The same response law in three native vector lanes avoids repeating
-        # scalar power/division nodes. Retain pole margins for stable opponents.
-        p = self.vop('POWER', self.vscale(self.vop('ABSOLUTE', cones), self.prepared.fl), (.42,)*3)
-        denominator = self.vadd(p, (27.13,)*3)
-        responses = self.vmul(self.vop('SIGN', cones), self.vdiv(self.vscale(p, 400.), denominator))
-        r = self.split(responses)
-        margins = self.split(self.vdiv((10852.,)*3, denominator))
-        ach = self.madd(2, r[0], self.madd(.05, r[2], r[1]))
-        ja = self.mul(self.mul(100, self.sign(ach)), self.power(self.div(self.abs(ach), self.prepared.aw), self.prepared.gamma))
-
-        # Same-sign responses near the pole retain opponent differences in
-        # their small pole margins. Exact neutrals remain exactly achromatic.
-        low = self.minimum(r[0], self.minimum(r[1], r[2]))
-        high = self.maximum(r[0], self.maximum(r[1], r[2]))
-        same_positive = self.sub(1, self.lt(low, 0))
-        same_negative = self.sub(1, self.lt(0, high))
-        near = self.mul(self.maximum(same_positive, same_negative), self.lt(200, self.maximum(self.abs(low), self.abs(high))))
-        def difference(i, j):
-            stable = self.mul(self.sign(ach), self.sub(margins[j], margins[i]))
-            return self.select(near, stable, self.sub(r[i], r[j]))
-        rg, bg, rb = difference(0, 1), difference(2, 1), difference(0, 2)
-        a = self.madd(1/11, bg, rg)
-        b = self.div(self.sub(rb, bg), 9)
-        eccentricity, radius = self._eccentricity(a, b)
+    def _response_state(self, responses, *, stable=False, margins=None):
+        red, green, blue = responses
+        ach = self.madd(2., red, self.madd(.05, blue, green))
+        ja = self.mul(100., self.mul(self.sign(ach), self.power(
+            self.div(self.abs(ach), self.prepared.aw), self.prepared.gamma)))
+        a = self.madd(1/11, self.sub(blue, green), self.sub(red, green))
+        b = self.div(self.add(self.sub(red, blue), self.sub(green, blue)), 9.)
+        if stable:
+            low = self.minimum(red, self.minimum(green, blue))
+            high = self.maximum(red, self.maximum(green, blue))
+            same_sign = self.maximum(self.sub(1., self.lt(low, 0.)),
+                                     self.sub(1., self.lt(0., high)))
+            near_pole = self.mul(same_sign, self.lt(200., self.maximum(
+                self.abs(low), self.abs(high),
+            )))
+            differences = tuple(self.select(
+                near_pole,
+                self.mul(self.sign(ach), self.sub(margins[j], margins[i])),
+                self.sub(responses[i], responses[j]),
+            ) for i, j in ((0, 1), (2, 1), (0, 2)))
+            rg, bg, rb = differences
+            a = self.madd(1/11, bg, rg)
+            b = self.div(self.sub(rb, bg), 9.)
+        eccentricity, radius = self._eccentricity(a, b, robust=True)
         factor = self.mul(1204 / self.prepared.aw, eccentricity)
         return AppearanceSockets(self, ja, a, b, ach, factor, self.mul(radius, factor))
 
-    def encode(self, rgb):
-        return self.encode_cones(self.matrix(rgb, self.prepared.to_cones))
+    def encode_cones(self, cones, *, open_chart=False):
+        powers = self.vop('POWER', self.vscale(self.vop('ABSOLUTE', cones), self.prepared.fl), (.42,) * 3)
+        denominator = self.vadd(powers, (27.13,) * 3)
+        magnitudes = self.vdiv(self.vscale(powers, 400.), denominator)
+        responses = self.split(self.vmul(self.vop('SIGN', cones), magnitudes))
+        if open_chart:
+            # 40000 / (400 - response) equals 40000 * (power + 27.13) / 10852.
+            responses = tuple(
+                self.mul(self.sign(response), self.select(
+                    self.lt(27.13, power), self.mul(40000./10852., denom), magnitude,
+                ))
+                for power, denom, response, magnitude in zip(
+                    self.split(powers), self.split(denominator), responses,
+                    self.split(magnitudes),
+                )
+            )
+            return self._response_state(responses)
+        margins = self.split(self.vdiv((10852.,) * 3, denominator))
+        return self._response_state(responses, stable=True, margins=margins)
+
+    def chart_responses(self, ja, a, b):
+        eccentricity, _ = self._eccentricity(a, b, robust=True)
+        factor = self.mul(1204 / self.prepared.aw, eccentricity)
+        ach = self.mul(self.mul(self.prepared.aw, self.sign(ja)),
+                       self.power(self.mul(.01, self.abs(ja)), 1/self.prepared.gamma))
+        components = self.vector((ach, self.div(a, factor), self.div(b, factor)))
+        return tuple(self.dot(components, row) for row in INVERSE_OPPONENT)
+
+    def _convert_chart(self, state, *, opening):
+        responses = self.chart_responses(state.J_A, state.a, state.b)
+        magnitudes = tuple(self.abs(response) for response in responses)
+        converted = []
+        for response, magnitude in zip(responses, magnitudes):
+            mapped = (self.div(40000., self.sub(400., magnitude)) if opening else
+                      self.sub(400., self.div(40000., self.maximum(magnitude, 200.))))
+            converted.append(self.select(self.lt(200., magnitude),
+                                         self.mul(self.sign(response), mapped), response))
+        result = self._response_state(converted)
+        active = self.lt(200., self.maximum(magnitudes[0], self.maximum(*magnitudes[1:])))
+        # Retain exact chart coordinates through the common identity branch.
+        ja, a, b = (self.select(active, new, old) for new, old in zip(
+            (result.J_A, result.a, result.b), (state.J_A, state.a, state.b)))
+        return AppearanceSockets(self, ja, a, b, 0., 1., self.hypot(a, b))
+
+    def open_chart(self, state):
+        return self._convert_chart(state, opening=True)
+
+    def close_chart(self, state):
+        return self._convert_chart(state, opening=False)
 
     def _table_image(self):
         if self.parameters is not None:
@@ -632,11 +675,6 @@ class Graph(ColorGraph):
             return self.cache[('sample_components', image.as_pointer(), _key(u), _key(v), interpolation)]
         return (*self.split(color), alpha)
 
-    def lookup_lut(self, cube, rgb):
-        """Sample a baked linear Stack cube and return its native RGB result."""
-        from .lut_graph import append_lut_lookup
-        return append_lut_lookup(self, cube, rgb)
-
     def _sample(self, index):
         image = None if self.parameters is not None else self._table_image()
         width, height = (self.parameters.images[0].size if self.parameters is not None
@@ -684,10 +722,6 @@ class Graph(ColorGraph):
     def tone_parameters(self):
         return self.prepared.tone if self.parameters is None else self.parameters.tone
 
-    def tone_chroma_controls(self):
-        tone = self.tone_parameters
-        return (*tone.chroma_parameters, tone.chroma_active, *tone.chroma_tone)
-
     def tone_position(self, magnitude):
         tone = self.tone_parameters
         x = self.mul(.01, magnitude)
@@ -712,34 +746,6 @@ class Graph(ColorGraph):
         mapped = self.mul(100., self.remap_normalized(self.tone_position(magnitude)))
         return self.select(active, mapped, magnitude)
 
-    def tone_chroma(self, state):
-        low, high, knee, enabled, shadow, highlight, crossover = self.tone_chroma_controls()
-        if isinstance(enabled, Real) and not enabled:
-            return state
-        lightness = self.abs(state.J_A)
-        base = self.mul(35. / 75., lightness)
-        offset = self.sub(self.div(lightness, crossover), 1.)
-        t = self.minimum(1., self.abs(offset))
-        stops = self.select(self.lt(offset, 0.), shadow, highlight)
-        amount = self.mul(stops, self.mul(self.mul(t, t), self.madd(-2., t, 3.)))
-        tonal = self.power(2., amount)
-
-        def radial_gain(c, k, l, h):
-            weight = self.select(self.lt(0., k), self.div(c, self.add(c, k)), 1.)
-            return self.madd(self.sub(h, l), weight, l)
-
-        first = radial_gain(state.chroma, self.mul(base, knee), low, high)
-        second = radial_gain(self.mul(state.chroma, first), self.mul(base, 1. / 9.), 1., tonal)
-        gain = self.select(enabled, self.mul(first, second), 1.)
-        return AppearanceSockets(self, state.J_A, self.mul(state.raw_a, gain),
-                                 self.mul(state.raw_b, gain), state.achromatic,
-                                 state.factor, self.mul(state.chroma, gain))
-
-    def tone(self, state, *, force=False):
-        if state.graph is not self:
-            raise ValueError("Appearance sockets belong to another Graph")
-        return self.tone_chroma(self.tone_curve(state))
-
     def tone_curve(self, state):
         active = self.tone_parameters.active
         if isinstance(active, Real) and not active:
@@ -759,10 +765,6 @@ class Graph(ColorGraph):
         return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(state.raw_a, gain), self.mul(state.raw_b, gain),
                                  self.mul(state.achromatic, self.power(gain, 1 / self.prepared.gamma)), state.factor, self.mul(state.chroma, gain))
 
-    def guard_input(self, appearance):
-        """Freeze post-Tone reference energy without adding a Color stage."""
-        return self._color_input(appearance)
-
     def _decode_responses(self, achromatic, raw_a, raw_b, *, cones_only=False):
         combined = self.vector((achromatic, raw_a, raw_b))
         responses = tuple(self.dot(combined, row) for row in INVERSE_OPPONENT)
@@ -780,7 +782,9 @@ class Graph(ColorGraph):
             cones.append(value)
         vector = self.vector(cones)
         if not cones_only:
-            vector = self.matrix(vector, self.prepared.from_cones)
+            vector = (self.parameters.output_matrix(vector)
+                      if self.parameters is not None
+                      else self.matrix(vector, self.prepared.from_cones))
         components = self.split(vector)
         for component in components:
             valid = self.mul(valid, self.lt(self.abs(component), FLOAT_MAX))
@@ -799,23 +803,6 @@ class Graph(ColorGraph):
         achromatic = self.mul(self.mul(self.prepared.aw, self.sign(J_A)), self.power(self.mul(.01, self.abs(J_A)), 1/self.prepared.gamma))
         return self._decode_responses(achromatic, self.div(a, factor), self.div(b, factor),
                                       cones_only=cones_only)
-
-    def hk_guard(self, state):
-        from .guard_graph import hk_guard
-        return hk_guard(self, state)
-
-    def output_guard(self, state):
-        from .guard_graph import output_guard
-        return output_guard(self, state)
-
-
-def _interface(tree, name, direction, kind):
-    socket = tree.interface.new_socket(name=name, in_out=direction, socket_type=kind)
-    if kind == "NodeSocketFloat":
-        socket.min_value = -FLOAT_MAX
-        socket.max_value = FLOAT_MAX
-    return socket
-
 
 def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
     """Remove unused emitted intermediates from a newly owned wrapper only.
@@ -847,91 +834,8 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
             tree.nodes.remove(node)
 
 
-def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade Native", export=True):
-    """Create a complete guarded grade, or an explicit raw appearance export.
+def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
+    """Build the complete current six-stage Grade node group."""
+    from .stage2_graph import build_stage2_group
 
-    ``export=False`` bypasses both export guards; it never inserts input repair.
-    With reset Color this retains the original Linear/Tone regression path.
-    Full graphs temporarily permit 1000 or more expanded nodes while the 1D
-    Web path is optimized; ``stats`` records the actual count for acceptance.
-    """
-    if tree_type not in TREE_TYPES:
-        raise ValueError("Expected a ShaderNodeTree or CompositorNodeTree")
-    _validate_color_schema(prepared.color)
-    import bpy
-    tree = bpy.data.node_groups.new(name, tree_type)
-    graph = Graph(tree, prepared)
-    try:
-        color = _interface(tree, "Color", "INPUT", "NodeSocketColor")
-        color.default_value = (0, 0, 0, 1)
-        if tree_type == "ShaderNodeTree":
-            _interface(tree, "Alpha", "INPUT", "NodeSocketFloat").default_value = 1
-        _interface(tree, "Color", "OUTPUT", "NodeSocketColor")
-        for socket_name in ("Alpha", "Decode Valid", "Pole Margin", "Saturated"):
-            _interface(tree, socket_name, "OUTPUT", "NodeSocketFloat")
-        source = graph.node("NodeGroupInput", "Scene-linear input")
-        output = graph.node("NodeGroupOutput", "Scene-linear output")
-        output.is_active_output = True
-
-        if export or prepared.color.active:
-            cones = graph.matrix(source.outputs['Color'], prepared.linear_to_cones)
-            state = graph.encode_cones(cones)
-            state = graph.color(graph.tone(state), guarded=export)
-            if export:
-                decoded = graph.output_guard(state)
-                from .guard_graph import retain_legal_reset
-                decoded = retain_legal_reset(graph, decoded, source.outputs['Color'], cones)
-            else:
-                raw = graph.decode_coordinates(state.J_A, state.a, state.b)
-                decoded = DecodeSockets(raw.color, raw.valid, raw.pole_margin, state.saturated)
-        elif prepared.tone.active or prepared.tone.chroma_active:
-            state = graph.encode_cones(graph.matrix(source.outputs["Color"], prepared.linear_to_cones))
-            decoded = graph.decode(graph.tone(state))
-        else:
-            # Preserve signed input and exact Linear/reset behavior without
-            # an unnecessary appearance round trip or coefficient image.
-            linear_rgb = graph.linear(source.outputs["Color"])
-            cones = graph.matrix(source.outputs["Color"], prepared.linear_to_cones)
-            cone_values = graph.split(cones)
-            amplitude = graph.maximum(graph.abs(cone_values[0]), graph.maximum(graph.abs(cone_values[1]), graph.abs(cone_values[2])))
-            pole_margin = graph.div(10852.0, graph.add(27.13, graph.power(graph.mul(prepared.fl, amplitude), .42)))
-            valid = 1.0
-            for component in graph.split(linear_rgb):
-                valid = graph.mul(valid, graph.lt(graph.abs(component), FLOAT_MAX))
-            decoded = DecodeSockets(linear_rgb, valid, pole_margin)
-
-        if tree_type == "CompositorNodeTree":
-            separate = graph.node("CompositorNodeSeparateColor")
-            separate.mode = "RGB"
-            graph.connect(source.outputs["Color"], separate.inputs["Image"])
-            alpha = separate.outputs["Alpha"]
-            restore = graph.node("CompositorNodeSetAlpha")
-            restore.inputs["Type"].default_value = "Replace Alpha"
-            graph.connect(decoded.color, restore.inputs["Image"])
-            graph.connect(alpha, restore.inputs["Alpha"])
-            color_output = restore.outputs["Image"]
-        else:
-            alpha = source.outputs["Alpha"]
-            color_output = decoded.color
-        for value, socket_name in ((color_output, "Color"), (alpha, "Alpha"), (decoded.valid, "Decode Valid"), (decoded.pole_margin, "Pole Margin"), (decoded.saturated, 'Saturated')):
-            graph.connect(value, output.inputs[socket_name])
-        _prune_unused(tree, output)
-        for image in tuple(graph.images):
-            if image.users == 0:
-                graph.images.remove(image)
-                bpy.data.images.remove(image)
-        tree["perceptual_grade_nodes_schema"] = LAYOUT_SCHEMA
-        tree['perceptual_grade_nodes_export'] = bool(export)
-        tree["perceptual_grade_nodes_space"] = prepared.space
-        tree["perceptual_grade_nodes_cells"] = int(prepared.table.cells) if prepared.tone.active else 0
-        stats = count_nodes(tree, graph.images)
-        return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups), prepared, stats)
-    except BaseException:
-        bpy.data.node_groups.remove(tree, do_unlink=True)
-        for helper in graph.helper_groups:
-            if helper.users == 0:
-                bpy.data.node_groups.remove(helper)
-        for image in graph.images:
-            if image.users == 0:
-                bpy.data.images.remove(image)
-        raise
+    return build_stage2_group(prepared, tree_type, name=name)

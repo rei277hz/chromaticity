@@ -97,9 +97,7 @@ def settings():
                                   yb_spread=0., cr_heading=0., yb_heading=0.),
         pg_tone=SimpleNamespace(input_shadows=1., input_midtones=36.54,
                                 input_white=203., input_highlights=1000.,
-                                black_compression_nits=0., muted_gain=0., vivid_gain=0.,
-                                saturation_crossover=.5, shadow_chroma=0.,
-                                highlight_chroma=0., tone_crossover=.45, fit=0.,
+                                black_compression_nits=0., fit=0.,
                                 peak_nits="1000"))
 
 
@@ -118,7 +116,7 @@ class BakeRouteTests(unittest.TestCase):
         cls.graph = importlib.import_module("grade_bake_routes_test.runtime.capture_graph")
         cls.wrapper = importlib.import_module("grade_bake_routes_test.runtime.effective_grade_graph")
         cls.scope = importlib.import_module("grade_bake_routes_test.features.vectorscope.routes")
-        cls.color_ui = importlib.import_module("grade_bake_routes_test.kernel.color_ui")
+        cls.grade_ui = importlib.import_module("grade_bake_routes_test.kernel.grade_ui")
 
     @classmethod
     def tearDownClass(cls):
@@ -151,7 +149,7 @@ class BakeRouteTests(unittest.TestCase):
 
     def make_grade(self, tree, name="Grade", kind=None):
         owner = settings()
-        owner.pg_color = SimpleNamespace(**self.color_ui.COLOR_DEFAULTS)
+        owner.pg_settings = SimpleNamespace(**self.grade_ui.GRADE_DEFAULTS)
         return Node(tree, kind or ("PGCompositorGrade" if tree.bl_idname == "CompositorNodeTree" else "PGShaderGrade"),
                     name, inputs=(("Color", (.1, .2, .3, 1.)), ("Alpha", 1.), ("Vector", (0., 0., 0.))),
                     outputs=(("Color", None), ("Alpha", None)), pg_grade=owner,
@@ -270,7 +268,7 @@ class BakeRouteTests(unittest.TestCase):
         self.grade.bl_idname = "PGShaderGradeStack"
         self.grade.pg_stack_entries = [SimpleNamespace(grade=self.grade.pg_grade, enabled=True)]
         first = self.module.describe(self.grade, self.context)["request_signature"]
-        self.grade.pg_stack_entries[0].grade.pg_tone.fit = .5
+        self.grade.pg_stack_entries[0].grade.pg_tone.fit = 1
         self.assertNotEqual(first, self.module.describe(self.grade, self.context)["request_signature"])
 
     def test_stack_composition_revision_applies_to_multiple_enabled_entries(self):
@@ -350,12 +348,13 @@ class BakeRouteTests(unittest.TestCase):
         entry.direction = "FORWARD"
         self.assertEqual(baked, self.module.describe(self.grade, self.context))
 
-    def assert_color_edit_invalidates(self, controls, names):
+    def assert_grade_edit_invalidates(self, controls, names):
         baseline = self.module.describe(self.grade, self.context)
         for name in names:
             with self.subTest(field=name):
                 previous = getattr(controls, name)
-                setattr(controls, name, previous + .125)
+                edited = not previous if isinstance(previous, bool) else previous + .125
+                setattr(controls, name, edited)
                 try:
                     changed = self.module.describe(self.grade, self.context)
                     for key in ("request_signature", "receipt_signature"):
@@ -367,13 +366,13 @@ class BakeRouteTests(unittest.TestCase):
         self.assertEqual(self.module.describe(self.grade, self.context)["receipt_signature"],
                          baseline["receipt_signature"])
 
-    def test_every_color_control_changes_request_and_persisted_bake_receipt(self):
-        self.assert_color_edit_invalidates(self.grade.pg_grade.pg_color,
-                                          self.color_ui.COLOR_FIELDS)
+    def test_every_grade_control_changes_request_and_persisted_bake_receipt(self):
+        self.assert_grade_edit_invalidates(self.grade.pg_grade.pg_settings,
+                                           self.grade_ui.GRADE_FIELDS)
 
-    def test_upstream_and_stack_color_edits_change_bake_identity(self):
+    def test_upstream_and_stack_grade_edits_change_bake_identity(self):
         names = ("adaptance_half_saturation", "adaptance_b_3",
-                 "web_chroma_0_0", "web_hue_1_2", "web_scale_3_5")
+                 "warp_radial_hue_offset_2", "chroma_contrast", "density")
         for kind in ("PGShaderGrade", "PGShaderGradePerNode", "PGShaderGradeStack"):
             with self.subTest(upstream=kind):
                 self.grade.inputs.get("Color").links.clear()
@@ -384,23 +383,23 @@ class BakeRouteTests(unittest.TestCase):
                     upstream.pg_grade = None
                     upstream.__dict__.update(vars(owner.pg_linear))
                     upstream.__dict__.update(vars(owner.pg_tone))
-                    upstream.__dict__.update(vars(owner.pg_color))
+                    upstream.__dict__.update(vars(owner.pg_settings))
                     controls = upstream
                 else:
-                    controls = owner.pg_color
+                    controls = owner.pg_settings
                 if kind in self.module.STACK_TYPES:
                     upstream.pg_stack_entries = [SimpleNamespace(grade=owner, enabled=True)]
                 link(upstream, "Color", self.grade, "Color")
-                self.assert_color_edit_invalidates(controls, names)
+                self.assert_grade_edit_invalidates(controls, names)
 
         self.grade.inputs.get("Color").links.clear()
         self.grade.bl_idname = "PGShaderGradeStack"
         entry = SimpleNamespace(grade=self.grade.pg_grade, enabled=True)
         self.grade.pg_stack_entries = [entry]
-        self.assert_color_edit_invalidates(entry.grade.pg_color, names)
+        self.assert_grade_edit_invalidates(entry.grade.pg_settings, names)
         entry.enabled = False
         baseline = self.module.describe(self.grade, self.context)["receipt_signature"]
-        entry.grade.pg_color.web_hue_1_2 = 12.
+        entry.grade.pg_settings.warp_radial_hue_offset_2 = 12.
         self.assertEqual(self.module.describe(self.grade, self.context)["receipt_signature"],
                          baseline)
 
@@ -865,7 +864,7 @@ class BakeRouteTests(unittest.TestCase):
         first = self.module.describe(self.grade, self.context, upstream_grades=upstream_grades)
         self.assertEqual(first["images"][0]["reader_path"], ("Baked Image",))
         upstream.pg_grade.pg_linear.exposure = 1.
-        upstream.pg_grade.pg_color.web_hue_1_2 = 12.
+        upstream.pg_grade.pg_settings.warp_radial_hue_offset_2 = 12.
         self.assertEqual(first["request_signature"], self.module.describe(self.grade, self.context)["request_signature"])
         self.assertFalse(upstream_grades)
         upstream.pg_bake_image["_pg_next_bake_operation"] = "rebake"

@@ -159,60 +159,55 @@ assert nodes._node_kernel_current(remaining_user)
 material.node_tree.nodes.remove(remaining_user)
 bpy.data.node_groups.remove(shared_grade)
 
-# Auto Key is captured at gesture press and inserted at the captured frame.
+# Auto Key captures the current frame for the current Grade fields. Warp handles
+# are projected by the authoring callback while keyframes retain the requested
+# frame and path. Adaptance pair gestures share the same undo/keyframe adapter.
 scene.frame_set(6)
 scene.tool_settings.use_keyframe_insert_auto = True
 window_key = 744
+shader_node.fit = -1
+fit_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("fit",))
+assert nodes._edit_gizmo_gesture(window_key, fit_gesture, shader_node, (1.75,))
+assert shader_node.fit == 2
+nodes._cancel_color_gesture(window_key, fit_gesture)
+assert shader_node.fit == -1
+shader_node.property_unset("fit")
 gesture_token = nodes._begin_gesture(window_key, shader_node)
 assert gesture_token in nodes._gesture_keyframe_baselines
 shader_node.exposure = 1.25
-shader_node.web_hue_1_0 = 30.0
-shader_node.web_hue_2_0 = 180.0
-pushed_hues = {f"web_hue_2_{handle}": getattr(shader_node, f"web_hue_2_{handle}")
-               for handle in range(6)
-               if getattr(shader_node, f"web_hue_2_{handle}") != 0.0}
-assert len(pushed_hues) > 1, pushed_hues
-assert any(claim is not None for claim in nodes._hue_claims(shader_node)[2])
+shader_node.warp_radial_hue_offset_1 = 30.0
+assert abs(shader_node.warp_radial_hue_offset_1 - 30.0) < 1e-6
 scene.frame_set(8)
-assert nodes._hue_claims(shader_node, current_frame=False) == nodes.color_authoring.EMPTY_CLAIMS
 scene.tool_settings.use_keyframe_insert_auto = False
 nodes._end_gesture(window_key, gesture_token)
 animation_data = material.node_tree.animation_data
 assert animation_data is not None and animation_data.action is not None
 strip = animation_data.action.layers[0].strips[0]
-exposure_path = shader_node.path_from_id() + ".exposure"
+exposure_path = shader_node.path_from_id() + '.exposure'
 curve = next(item for item in strip.channelbag(animation_data.action_slot).fcurves
              if item.data_path == exposure_path)
 assert any(abs(point.co.x - 6) < 1e-6 and abs(point.co.y - 1.25) < 1e-6
            for point in curve.keyframe_points)
-web_auto_curve = next(item for item in strip.channelbag(animation_data.action_slot).fcurves
-                      if item.data_path == shader_node.path_from_id() + ".web_hue_1_0")
+warp_path = shader_node.path_from_id() + '.warp_radial_hue_offset_1'
+warp_curve = next(item for item in strip.channelbag(animation_data.action_slot).fcurves
+                  if item.data_path == warp_path)
 assert any(abs(point.co.x - 6) < 1e-6 and abs(point.co.y - 30.0) < 1e-6
-           for point in web_auto_curve.keyframe_points)
-curves = strip.channelbag(animation_data.action_slot).fcurves
-for name, value in pushed_hues.items():
-    pushed_curve = next(curve for curve in curves
-                        if curve.data_path == shader_node.path_from_id(name))
-    assert any(abs(point.co.x - 6) < 1e-6 and abs(point.co.y - value) < 1e-5
-               for point in pushed_curve.keyframe_points), (name, value)
-    curves.remove(pushed_curve)
-with nodes._suspend(shader_node):
-    for handle in range(6):
-        setattr(shader_node, f"web_hue_2_{handle}", 0.0)
+           for point in warp_curve.keyframe_points)
 
-fields = ("adaptance_a_0", "adaptance_b_0")
+fields = ('adaptance_a_0', 'adaptance_b_0')
 keyframe_frame = scene.frame_current
 scene.tool_settings.use_keyframe_insert_auto = True
-gesture_token = nodes._begin_color_gesture(window_key, shader_node, fields)
+gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
 assert gesture_token is not None
 assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (0.75, 0.0))
 assert nodes._end_color_gesture(window_key, gesture_token, shader_node)
+assert (shader_node.adaptance_a_0, shader_node.adaptance_b_0) == (0.75, 0.0)
 pair_paths = tuple(shader_node.path_from_id(name) for name in fields)
-pair_curves = tuple(item for item in curves if item.data_path in pair_paths)
+pair_curves = tuple(item for item in strip.channelbag(animation_data.action_slot).fcurves
+                    if item.data_path in pair_paths)
 assert tuple(item.data_path for item in pair_curves) == pair_paths[:1]
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
-
-gesture_token = nodes._begin_color_gesture(window_key, shader_node, fields)
+gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
 assert gesture_token is not None
 assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.25, 0.5))
 nodes._cancel_color_gesture(window_key, gesture_token)
@@ -220,11 +215,11 @@ assert not nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.
 assert not nodes._end_color_gesture(window_key, gesture_token, shader_node)
 assert gesture_token not in nodes._gesture_keyframe_baselines
 assert (shader_node.adaptance_a_0, shader_node.adaptance_b_0) == (0.75, 0.0)
-assert not nodes._color_property_is_set(shader_node, "adaptance_b_0")
-assert tuple(item.data_path for item in curves if item.data_path in pair_paths) == pair_paths[:1]
+assert not shader_node.is_property_set("adaptance_b_0")
+assert tuple(item.data_path for item in strip.channelbag(animation_data.action_slot).fcurves if item.data_path in pair_paths) == pair_paths[:1]
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
-curves.remove(pair_curves[0])
-nodes._unset_color_property(shader_node, "adaptance_a_0")
+strip.channelbag(animation_data.action_slot).fcurves.remove(pair_curves[0])
+shader_node.property_unset("adaptance_a_0")
 scene.tool_settings.use_keyframe_insert_auto = False
 
 stack = nodes.create_stack_node(material.node_tree)
@@ -232,40 +227,28 @@ first_grade = nodes._make_grade()
 second_grade = nodes._make_grade()
 for grade in (first_grade, first_grade, second_grade):
     stack.pg_stack_entries.add().grade = grade
-first_grade.pg_color.adaptance_a_0 = -1.0
+first_grade.pg_settings.adaptance_a_0 = -1.0
 for next_index in (1, 2):
     stack.pg_active_index = 0
-    gesture_token = nodes._begin_color_gesture(window_key, stack, fields)
+    gesture_token = nodes._begin_pair_gesture(window_key, stack, first_grade, first_grade.pg_settings, fields)
     assert gesture_token is not None
     assert nodes._edit_color_gesture(window_key, gesture_token, stack, (1.0, 0.5))
-    assert (first_grade.pg_color.adaptance_a_0, first_grade.pg_color.adaptance_b_0) == (1.0, 0.5)
+    assert (first_grade.pg_settings.adaptance_a_0, first_grade.pg_settings.adaptance_b_0) == (1.0, 0.5)
     stack.pg_active_index = next_index
     assert nodes._gesture_token(window_key) is None
     assert not nodes._edit_color_gesture(window_key, gesture_token, stack, (1.5, 1.0))
-    assert (first_grade.pg_color.adaptance_a_0, first_grade.pg_color.adaptance_b_0) == (-1.0, 0.0)
-    assert (second_grade.pg_color.adaptance_a_0, second_grade.pg_color.adaptance_b_0) == (0.0, 0.0)
+    assert (first_grade.pg_settings.adaptance_a_0, first_grade.pg_settings.adaptance_b_0) == (-1.0, 0.0)
+    assert (second_grade.pg_settings.adaptance_a_0, second_grade.pg_settings.adaptance_b_0) == (0.0, 0.0)
 material.node_tree.nodes.remove(stack)
 for grade in (first_grade, second_grade):
     bpy.data.node_groups.remove(grade)
 
-# Repeated same-time callbacks retain provenance. Actual frame/subframe
-# changes expire every per-node claim, even while publication is deferred.
-shared_claim_grade = nodes._make_grade()
-shared_claim_grade.pg_color.web_hue_3_0 = 180.0
-shared_claims = nodes._hue_claims(shared_claim_grade.pg_color)
-shader_node.web_hue_3_0 = 180.0
-local_claims = nodes._hue_claims(shader_node)
-assert local_claims != nodes.color_authoring.EMPTY_CLAIMS
-nodes._frame_change_pre(scene)
-nodes._frame_change_post(scene)
-assert nodes._hue_claims(shader_node) == local_claims
 gate = nodes._grade_resources.gate
 scene_identity = scene.as_pointer()
 with gate.callback():
     scene.frame_set(8, subframe=0.25)
     scene.frame_set(8)
     assert scene_identity in nodes._frame_reconcile_scenes
-    assert nodes._hue_claims(shader_node, current_frame=False) == nodes.color_authoring.EMPTY_CLAIMS
 original_host = gate._bpy
 try:
     for job, locked, modal in (
@@ -287,44 +270,6 @@ try:
 finally:
     gate._bpy = original_host
 pump_frame_reconciliation(scene_identity)
-assert nodes._hue_claims(shared_claim_grade.pg_color) == shared_claims
-bpy.data.node_groups.remove(shared_claim_grade)
-
-# Hue rings resolve into an ordered snapshot. Adaptance samples retain their
-# chart-space targets within the authored range, with keyframes untouched.
-with nodes._suspend(shader_node), nodes._suspend(compositor_node):
-    shader_node.web_hue_3_0 = 360.0
-    shader_node.web_hue_3_1 = -360.0
-    compositor_node.adaptance_a_3 = 100.0
-    compositor_node.adaptance_b_3 = -100.0
-temporary_curves = []
-for target, names in ((shader_node, ("web_hue_3_0", "web_hue_3_1")),
-                      (compositor_node, ("adaptance_a_3", "adaptance_b_3"))):
-    for name in names:
-        assert target.keyframe_insert(data_path=name, frame=8)
-        data = target.id_data.animation_data
-        bag = data.action.layers[0].strips[0].channelbag(data.action_slot)
-        temporary_curves.append((bag, next(curve for curve in bag.fcurves
-                                         if curve.data_path == target.path_from_id(name))))
-scene.frame_set(8)
-raw_shader = nodes._raw_grade_settings(shader_node, "Linear Rec.709")
-raw_compositor = nodes._raw_grade_settings(compositor_node, "Linear Rec.709")
-key_values = tuple(tuple(tuple(point.co) for point in curve.keyframe_points)
-                   for _bag, curve in temporary_curves)
-assert nodes._settings_for_node(shader_node, "Linear Rec.709") != raw_shader
-assert nodes._settings_for_node(compositor_node, "Linear Rec.709") == raw_compositor
-assert nodes._raw_grade_settings(shader_node, "Linear Rec.709") == raw_shader
-assert nodes._raw_grade_settings(compositor_node, "Linear Rec.709") == raw_compositor
-assert key_values == tuple(tuple(tuple(point.co) for point in curve.keyframe_points)
-                           for _bag, curve in temporary_curves)
-assert nodes._hue_claims(shader_node, current_frame=False) == nodes.color_authoring.EMPTY_CLAIMS
-for bag, curve in temporary_curves:
-    bag.fcurves.remove(curve)
-with nodes._suspend(shader_node), nodes._suspend(compositor_node):
-    for handle in range(6):
-        setattr(shader_node, f"web_hue_3_{handle}", 0.0)
-    compositor_node.adaptance_a_3 = 0.0
-    compositor_node.adaptance_b_3 = 0.0
 
 scene.tool_settings.use_keyframe_insert_auto = old_auto_key
 failures = nodes._refresh_nodes((shader_node, compositor_node))
@@ -336,14 +281,14 @@ for frame, exposure in ((1, 0.0), (3, 2.0)):
     scene.frame_set(frame)
     shader_node.exposure = exposure
     compositor_node.exposure = exposure
-    shader_node.fit = -0.5 if frame == 1 else 0.5
-    shader_node.web_hue_1_0 = -15.0 if frame == 1 else 15.0
+    shader_node.fit = -1 if frame == 1 else 1
+    shader_node.warp_radial_hue_offset_1 = -15.0 if frame == 1 else 15.0
     compositor_node.adaptance_a_1 = 0.0 if frame == 1 else 0.125
     assert material.node_tree.keyframe_insert(data_path=exposure_path, frame=frame)
     fit_path = shader_node.path_from_id() + ".fit"
     assert material.node_tree.keyframe_insert(data_path=fit_path, frame=frame)
-    web_path = shader_node.path_from_id() + ".web_hue_1_0"
-    assert material.node_tree.keyframe_insert(data_path=web_path, frame=frame)
+    warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
+    assert material.node_tree.keyframe_insert(data_path=warp_path, frame=frame)
     compositor_path = compositor_node.path_from_id() + ".exposure"
     assert compositor_tree.keyframe_insert(data_path=compositor_path, frame=frame)
     adaptance_path = compositor_node.path_from_id() + ".adaptance_a_1"
@@ -359,7 +304,7 @@ def action_curve(owner, data_path):
 
 for curve in (action_curve(material.node_tree, exposure_path),
               action_curve(material.node_tree, fit_path),
-              action_curve(material.node_tree, web_path),
+              action_curve(material.node_tree, warp_path),
               action_curve(compositor_tree, compositor_path),
               action_curve(compositor_tree, adaptance_path)):
     for point in curve.keyframe_points:
@@ -369,13 +314,13 @@ for frame, expected in ((1, 0.0), (2, 1.0), (3, 2.0)):
     assert abs(shader_node.exposure - expected) < 1e-6, (
         frame, shader_node.exposure, expected,
     )
-    assert abs(shader_node.fit - (expected / 2.0 - 0.5)) < 1e-6, (
+    assert shader_node.fit == expected - 1.0, (
         frame, shader_node.fit, expected,
     )
     assert abs(compositor_node.exposure - expected) < 1e-6, (
         frame, compositor_node.exposure, expected,
     )
-    assert abs(shader_node.web_hue_1_0 - (expected * 15.0 - 15.0)) < 1e-6
+    assert abs(shader_node.warp_radial_hue_offset_1 - (expected * 15.0 - 15.0)) < 1e-6
     assert abs(compositor_node.adaptance_a_1 - expected * .0625) < 1e-6
 animated_nodes, _, _ = nodes._animation_snapshot(scene)
 assert shader_node in animated_nodes and compositor_node in animated_nodes
@@ -386,8 +331,8 @@ exposure_path = shader_node.path_from_id() + ".exposure"
 fit_path = shader_node.path_from_id() + ".fit"
 assert len(action_curve(material.node_tree, exposure_path).keyframe_points) == 3
 assert len(action_curve(material.node_tree, fit_path).keyframe_points) == 2
-web_path = shader_node.path_from_id() + ".web_hue_1_0"
-assert len(action_curve(material.node_tree, web_path).keyframe_points) == 3
+warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
+assert len(action_curve(material.node_tree, warp_path).keyframe_points) == 3
 assert len(action_curve(compositor_tree,
                         compositor_node.path_from_id() + ".adaptance_a_1").keyframe_points) == 2
 
@@ -409,20 +354,20 @@ shader_node = material.node_tree.nodes[node_names[0]]
 compositor_node = compositor_tree.nodes[node_names[1]]
 exposure_path = shader_node.path_from_id() + ".exposure"
 fit_path = shader_node.path_from_id() + ".fit"
-web_path = shader_node.path_from_id() + ".web_hue_1_0"
+warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
 compositor_path = compositor_node.path_from_id() + ".exposure"
 adaptance_path = compositor_node.path_from_id() + ".adaptance_a_1"
 assert len(action_curve(material.node_tree, exposure_path).keyframe_points) == 3
 assert len(action_curve(material.node_tree, fit_path).keyframe_points) == 2
-assert len(action_curve(material.node_tree, web_path).keyframe_points) == 3
+assert len(action_curve(material.node_tree, warp_path).keyframe_points) == 3
 assert len(action_curve(compositor_tree, compositor_path).keyframe_points) == 2
 assert len(action_curve(compositor_tree, adaptance_path).keyframe_points) == 2
 
 scene.frame_set(2, subframe=0.25)
 assert abs(shader_node.exposure - 1.25) < 1e-6
-assert abs(shader_node.fit - 0.125) < 1e-6
+assert shader_node.fit == 0
 assert abs(compositor_node.exposure - 1.25) < 1e-6
-assert abs(shader_node.web_hue_1_0 - 3.75) < 1e-6
+assert abs(shader_node.warp_radial_hue_offset_1 - 3.75) < 1e-6
 assert abs(compositor_node.adaptance_a_1 - 0.078125) < 1e-6
 failures = nodes._refresh_nodes((shader_node, compositor_node))
 assert not failures, failures
@@ -1005,7 +950,7 @@ def on_render_pre(current_scene, *_args):
             receipt.update(
                 exposure=float(shader_node.exposure),
                 compositor_exposure=float(compositor_node.exposure),
-                web_hue=float(shader_node.web_hue_1_0),
+                warp_hue=float(shader_node.warp_radial_hue_offset_1),
                 adaptance=float(compositor_node.adaptance_a_1),
                 signature=signature,
                 ready=ready, error=error,
@@ -1087,7 +1032,7 @@ def finish_test():
             assert [round(item["compositor_exposure"], 4) for item in receipts[:3]] == [
                 0.0, 1.0, 2.0,
             ], receipts
-            assert [round(item["web_hue"], 4) for item in receipts[:3]] == [-15.0, 0.0, 15.0]
+            assert [round(item["warp_hue"], 4) for item in receipts[:3]] == [-15.0, 0.0, 15.0]
             assert [round(item["adaptance"], 4) for item in receipts[:3]] == [0.0, .0625, .125]
             assert len({item["signature"] for item in receipts[:3]}) == 3, receipts
 

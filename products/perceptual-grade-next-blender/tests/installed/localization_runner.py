@@ -25,6 +25,10 @@ nodes = importlib.import_module(
 )
 localization = nodes.localization
 assert localization._registered
+stage_panels = (nodes.PG_PT_linear, nodes.PG_PT_warp, nodes.PG_PT_tone,
+                nodes.PG_PT_adaptance, nodes.PG_PT_appearance, nodes.PG_PT_output)
+assert all(panel.is_registered for panel in stage_panels)
+assert [panel.bl_order for panel in stage_panels] == list(range(6))
 assert localization.tr("node.grade.title", locale="zh_CN") == "调色"
 assert localization.resolve_locale("zh_CN") == "zh_HANS"
 

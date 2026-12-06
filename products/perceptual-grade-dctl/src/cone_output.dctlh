@@ -29,12 +29,13 @@ __DEVICE__ PGState pg_output_compress(PGState state, float knee, float ceiling) 
     return pg_state(make_float3(pg_hk(ja, mapped), state.q.y * gain, state.q.z * gain), state.e);
 }
 
-__DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int enabled, float knee, float ceiling) {
+__DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int enabled,
+                                 float knee, float ceiling, float controlMaximum) {
     if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
         !color_finite(density) || !color_finite(pivot) ||
-        density < 0.0f || density > 0.60f || pivot < 0.05f || pivot > 8.0f ||
+        density < 0.0f || density > 0.60f || pivot < 0.05f || pivot > controlMaximum ||
         !color_finite(knee) || !color_finite(ceiling) ||
-        knee < 0.0f || knee >= ceiling || ceiling > 8.0f) return pg_value(color_zero3(), 0);
+        knee < 0.0f || knee >= ceiling || ceiling > controlMaximum) return pg_value(color_zero3(), 0);
     // Export repair uses physical appearance coordinates and final energy.
     PGState state = pg_state_from_response(wire);
     PGState repaired = pg_guard(state, state.e);

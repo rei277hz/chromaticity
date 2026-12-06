@@ -61,18 +61,33 @@ class VectorscopeTests(unittest.TestCase):
         cls.modcam16 = importlib.import_module(package_name + ".color_core.modcam16")
         cls.peaks = importlib.import_module(package_name + ".kernel.settings").TONE_PEAKS
 
+    def setUp(self):
+        self._grade_settings = self.kernel.Settings()
+
+    def make_runtime(self, snapshot_scope, working_space, **options):
+        options.setdefault("grade_settings", self.grade_settings)
+        return self.runtime.ScopeRuntime(snapshot_scope, working_space, **options)
+
+    def grade_settings(self, _node, *, frame=None, context=None):
+        return self._grade_settings
+
     def observe(self, runtime, node, *, key=1, tone=None, dragging=False, frame=None):
+        if tone is not None:
+            self._grade_settings = replace(self._grade_settings, tone=tone)
+        runtime.grade_settings = self.grade_settings
         return runtime.observe_editor(
             key, None, node, frame=self.FRAME if frame is None else frame,
-            stage="LINEAR" if tone is None else "TONE", dragging=dragging, tone=tone,
+            stage="LINEAR" if tone is None else "TONE", dragging=dragging,
         )
 
     def observe_appearance(self, runtime, node, *, key=1, dragging=False, frame=None,
                            tone=None):
+        if tone is not None:
+            self._grade_settings = replace(self._grade_settings, tone=tone)
+        runtime.grade_settings = self.grade_settings
         state = runtime.observe_editor(
             key, None, node, frame=self.FRAME if frame is None else frame,
             stage="TONE", dragging=dragging,
-            tone=self.kernel.ToneSettings() if tone is None else tone,
         )
         return self.appearance_result(state)
 
@@ -158,7 +173,7 @@ class VectorscopeTests(unittest.TestCase):
             published_current_generation=1, published_source_generation=11,
         )
         readout = self.policy.project(
-            input_state, stale.state.scope, True, True, True, True, 1, 2, False, False,
+            input_state, stale.state.scope, True, True, True, True, 1, 2,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
@@ -259,7 +274,7 @@ class VectorscopeTests(unittest.TestCase):
         ))
         readout = self.policy.project(
             complete.state.scope, replacement.state.scope,
-            True, True, True, True, 1, 2, False, False,
+            True, True, True, True, 1, 2,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
@@ -274,7 +289,7 @@ class VectorscopeTests(unittest.TestCase):
         ))
         readout = self.policy.project(
             changed_input.state.scope, replacement_source.state.scope,
-            True, True, True, True, 1, 3, False, False,
+            True, True, True, True, 1, 3,
         )
         self.assertEqual(readout.appearance_status, "updating")
         self.assertTrue(readout.appearance_show_plot)
@@ -301,7 +316,7 @@ class VectorscopeTests(unittest.TestCase):
         )
         readout = self.policy.project(
             input_state, replacement.state.scope,
-            True, True, True, True, 3, 4, False, False,
+            True, True, True, True, 3, 4,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
@@ -338,8 +353,9 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(reset.state.scheduler.busy)
 
     def test_runtime_queue_is_fifo_and_coalesces_queued_editor_demand(self):
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: None, lambda _node: None, lambda: None,
+        runtime = self.make_runtime(
+            lambda _route: None,
+            lambda: None,
             create_job=Mock(),
         )
         runtime._dispatch(1, self.policy.Event(
@@ -367,8 +383,9 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(tuple(key for key, _token in runtime.queue), (2,))
 
     def test_runtime_queue_removes_released_editor_and_keeps_other_entry(self):
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: None, lambda _node: None, lambda: None,
+        runtime = self.make_runtime(
+            lambda _route: None,
+            lambda: None,
             create_job=Mock(),
         )
         runtime._dispatch(1, self.policy.Event(
@@ -384,8 +401,9 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(tuple(key for key, _token in runtime.queue), (2,))
 
     def test_stale_start_receipt_cannot_remove_reopened_queue_entry(self):
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: None, lambda _node: None, lambda: None,
+        runtime = self.make_runtime(
+            lambda _route: None,
+            lambda: None,
             create_job=Mock(),
         )
         runtime._dispatch(1, self.policy.Event(
@@ -405,8 +423,9 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(tuple(key for key, _token in runtime.queue), (1,))
 
     def test_reset_removes_all_runtime_queue_entries(self):
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: None, lambda _node: None, lambda: None,
+        runtime = self.make_runtime(
+            lambda _route: None,
+            lambda: None,
             create_job=Mock(),
         )
         for key in (1, 2):
@@ -423,9 +442,11 @@ class VectorscopeTests(unittest.TestCase):
     def test_coordinator_admission_blocks_plots_during_recovery(self):
         scheduler = self.scheduler()
         scheduler.set_phase("recovering")
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
         )
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"))
 
@@ -437,9 +458,11 @@ class VectorscopeTests(unittest.TestCase):
     def test_coordinator_reuses_samples_only_when_its_plot_task_runs(self):
         pixels = np.ones((2, 2, 4), dtype=np.float32)
         scheduler = self.scheduler()
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
         )
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
@@ -476,10 +499,13 @@ class VectorscopeTests(unittest.TestCase):
         scheduler = self.scheduler(clock=lambda: now[0])
         resource_ready = Mock(return_value=True)
         executor = PendingExecutor()
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
-            resource_ready=resource_ready, analysis_executor=executor,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
+            resource_ready=resource_ready,
+            analysis_executor=executor,
         )
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
@@ -493,7 +519,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(scheduler._tasks[runtime._task_key(1)].resources, ())
 
             executor.futures[0].set_result(self.runtime._analyze_pixels(
-                runtime.payloads[1].linear, runtime.payloads[1].tone, pixels,
+                runtime.payloads[1].settings, pixels,
             ))
             resource_ready.return_value = False
             now[0] += 0.02
@@ -509,9 +535,12 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"))
         now = [0.]
         scheduler = self.scheduler(clock=lambda: now[0])
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=Mock(), scheduler=scheduler, analysis_executor=ImmediateExecutor(),
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
+            analysis_executor=ImmediateExecutor(),
         )
         route = {"owner_kind": "compositor", "capture_signature": "initial", "source_signature": "source"}
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
@@ -525,7 +554,7 @@ class VectorscopeTests(unittest.TestCase):
             for frame_number, exposure in ((2, 2.), (3, -2.)):
                 frame = self.FRAME[0], frame_number, 0.
                 route["capture_signature"] = str(frame_number)
-                runtime.linear_settings = lambda _node: self.kernel.LinearSettings(exposure=exposure)
+                self._grade_settings = replace(self._grade_settings, linear=self.kernel.LinearSettings(exposure=exposure))
                 runtime.frame_changed(frame[0])
                 self.observe(runtime, node, frame=frame, tone=initial)
                 now[0] += .1
@@ -549,9 +578,12 @@ class VectorscopeTests(unittest.TestCase):
         create_job = Mock()
         scheduler = self.scheduler()
         snapshot = Mock(return_value=(None, "snapshot.blend", []))
-        runtime = self.runtime.ScopeRuntime(
-            snapshot, lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=create_job, scheduler=scheduler, analysis_executor=ImmediateExecutor(),
+        runtime = self.make_runtime(
+            snapshot,
+            lambda: 'Linear Rec.709',
+            create_job=create_job,
+            scheduler=scheduler,
+            analysis_executor=ImmediateExecutor(),
         )
         route = {"owner_kind": "material", "capture_signature": "frame", "source_signature": "source"}
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
@@ -580,9 +612,11 @@ class VectorscopeTests(unittest.TestCase):
         job = Mock()
         job.advance.return_value = {"rgba": pixels}
         create_job = Mock(return_value=job)
-        runtime = self.runtime.ScopeRuntime(
-            Mock(return_value=(None, "snapshot.blend", [])), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=create_job, scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(return_value=(None, 'snapshot.blend', [])),
+            lambda: 'Linear Rec.709',
+            create_job=create_job,
+            scheduler=scheduler,
             analysis_executor=ImmediateExecutor(),
         )
         route = {"owner_kind": "material", "capture_signature": "frame 1", "source_signature": "source"}
@@ -604,7 +638,7 @@ class VectorscopeTests(unittest.TestCase):
             job.cancel.assert_not_called()
             for index in range(self.runtime.CACHE_LIMIT):
                 runtime._remember_samples(str(index), pixels)
-            runtime.linear_settings = lambda _node: self.kernel.LinearSettings(exposure=1.)
+            self._grade_settings = replace(self._grade_settings, linear=self.kernel.LinearSettings(exposure=1.))
             self.observe(runtime, node, frame=frame)
             now[0] += .1
             scheduler.advance()
@@ -638,18 +672,20 @@ class VectorscopeTests(unittest.TestCase):
         now = [0.0]
         scheduler = self.scheduler(clock=lambda: now[0])
         executor = PendingExecutor()
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
             analysis_executor=executor,
         )
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        first_tone = self.kernel.ToneSettings(fit=.1)
-        intermediate_tone = self.kernel.ToneSettings(fit=.2)
-        latest_tone = self.kernel.ToneSettings(fit=.3)
+        first_tone = self.kernel.ToneSettings(fit=0)
+        intermediate_tone = self.kernel.ToneSettings(fit=1)
+        latest_tone = self.kernel.ToneSettings(fit=2)
         key = runtime._task_key(1)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
@@ -667,7 +703,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertNotIn(1, runtime.queued)
             self.assertTrue(scheduler.has(key))
             first_result = self.runtime._analyze_pixels(
-                first_payload.linear, first_payload.tone, pixels,
+                first_payload.settings, pixels,
             )
             executor.futures[0].set_result(first_result)
             now[0] += 0.02
@@ -677,7 +713,7 @@ class VectorscopeTests(unittest.TestCase):
                 1, node, frame=self.FRAME, stage="TONE",
             )
             self.assertEqual(retained.status, "updating")
-            self.assertIs(retained.tone_histogram, first_result.value.input_plot)
+            self.assertIs(retained.tone_histogram, first_result.value.tone_histogram)
             self.assertEqual(retained.appearance_status, "retained")
             self.assertIs(retained.appearance, first_result.value.appearance)
 
@@ -698,9 +734,9 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(scheduler.has(key))
 
         latest_payload = runtime.payloads[1]
-        self.assertEqual(latest_payload.tone, latest_tone)
+        self.assertEqual(latest_payload.settings.tone, latest_tone)
         latest_result = self.runtime._analyze_pixels(
-            latest_payload.linear, latest_payload.tone, pixels,
+            latest_payload.settings, pixels,
         )
         executor.futures[1].set_result(latest_result)
         now[0] += 0.02
@@ -708,7 +744,7 @@ class VectorscopeTests(unittest.TestCase):
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             current = self.observe(runtime, node, tone=latest_tone)
         self.assertEqual(current.status, "current")
-        self.assertIs(current.tone_histogram, latest_result.value.input_plot)
+        self.assertIs(current.tone_histogram, latest_result.value.tone_histogram)
         self.assertEqual(current.appearance_status, "current")
         self.assertIs(current.appearance, latest_result.value.appearance)
         runtime.finish_shutdown()
@@ -727,9 +763,11 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.ones((4, 4, 4), dtype=np.float32)
         scheduler = self.scheduler()
         executor = PendingExecutor()
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
             analysis_executor=executor,
         )
         tree = self.changed_id(100, "CompositorNodeTree")
@@ -746,7 +784,7 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.discard_ordinary()
             self.assertFalse(scheduler.has(key))
             executor.future.set_result(SimpleNamespace(
-                value=SimpleNamespace(input_plot=pixels, appearance=None),
+                value=SimpleNamespace(vectorscope=pixels, tone_histogram=None, appearance=None),
                 timings=(), started=0, finished=0,
             ))
 
@@ -775,9 +813,11 @@ class VectorscopeTests(unittest.TestCase):
         now = [0.0]
         scheduler = self.scheduler(clock=lambda: now[0])
         executor = PendingExecutor()
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
+            scheduler=scheduler,
             analysis_executor=executor,
         )
         tree = self.changed_id(100, "CompositorNodeTree")
@@ -801,7 +841,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(scheduler._tasks[key].resources, ())
             scheduler.set_phase("ready")
             executor.future.set_result(SimpleNamespace(
-                value=SimpleNamespace(input_plot=None, appearance=None),
+                value=SimpleNamespace(vectorscope=None, tone_histogram=None, appearance=None),
                 timings=(), started=0, finished=0,
             ))
             now[0] += 0.02
@@ -820,9 +860,10 @@ class VectorscopeTests(unittest.TestCase):
         executor = self.thread_pool_executor(
             max_workers=1, thread_name_prefix="vectorscope-test",
         )
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(),
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
             analysis_executor=executor,
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
@@ -833,12 +874,12 @@ class VectorscopeTests(unittest.TestCase):
         publication_threads = []
         analyze_pixels = self.runtime._analyze_pixels
 
-        def blocked_analysis(linear, tone, samples):
+        def blocked_analysis(settings, samples):
             worker_threads.append(threading.get_ident())
             entered.set()
             if not resume.wait(5):
                 raise TimeoutError("test analysis worker was not released")
-            return analyze_pixels(linear, tone, samples)
+            return analyze_pixels(settings, samples)
 
         runtime.on_display = lambda _editors: publication_threads.append(
             threading.get_ident(),
@@ -881,9 +922,10 @@ class VectorscopeTests(unittest.TestCase):
         executor = self.thread_pool_executor(
             max_workers=1, thread_name_prefix="vectorscope-test",
         )
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=Mock(),
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=Mock(),
             analysis_executor=executor,
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
@@ -892,11 +934,11 @@ class VectorscopeTests(unittest.TestCase):
         resume = threading.Event()
         analyze_pixels = self.runtime._analyze_pixels
 
-        def blocked_analysis(linear, tone, samples):
+        def blocked_analysis(settings, samples):
             entered.set()
             if not resume.wait(5):
                 raise TimeoutError("test analysis worker was not released")
-            return analyze_pixels(linear, tone, samples)
+            return analyze_pixels(settings, samples)
 
         try:
             with (patch.object(self.runtime.routes, "describe_vectorscope",
@@ -921,9 +963,11 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retired_capture_keeps_its_original_plot_priority(self):
         scheduler = self.scheduler()
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: None, lambda: None,
-            create_job=Mock(), scheduler=scheduler,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: None,
+            create_job=Mock(),
+            scheduler=scheduler,
         )
         runtime._start = Mock()
         runtime._dispatch(1, self.policy.Event(
@@ -945,9 +989,12 @@ class VectorscopeTests(unittest.TestCase):
     def test_uncached_plot_waits_for_gpu_resource_and_cached_plot_runs_independently(self):
         scheduler = self.scheduler()
         resource_ready = Mock(side_effect=(False, True))
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: None, lambda: None,
-            create_job=Mock(), scheduler=scheduler, resource_ready=resource_ready,
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: None,
+            create_job=Mock(),
+            scheduler=scheduler,
+            resource_ready=resource_ready,
         )
         runtime._advance_scheduled = Mock(return_value=None)
         runtime._dispatch(1, self.policy.Event(
@@ -969,9 +1016,11 @@ class VectorscopeTests(unittest.TestCase):
 
         cached_scheduler = self.scheduler()
         cached_ready = Mock(return_value=False)
-        cached_runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: None, lambda: None,
-            create_job=Mock(), scheduler=cached_scheduler,
+        cached_runtime = self.make_runtime(
+            Mock(),
+            lambda: None,
+            create_job=Mock(),
+            scheduler=cached_scheduler,
             resource_ready=cached_ready,
         )
         cached_runtime._advance_scheduled = Mock(return_value=None)
@@ -1009,9 +1058,10 @@ class VectorscopeTests(unittest.TestCase):
                 roots.append(root)
                 return root, root / "snapshot.blend", []
 
-            runtime = self.runtime.ScopeRuntime(
-                snapshot, lambda _node: self.kernel.LinearSettings(),
-                lambda: "Linear Rec.709", create_job=backend.create_job,
+            runtime = self.make_runtime(
+                snapshot,
+                lambda: 'Linear Rec.709',
+                create_job=backend.create_job,
             )
             with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
                   patch.object(self.runtime, "capture_loaded_image", return_value=None)):
@@ -1040,10 +1090,11 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.ones((2, 2, 4), dtype=np.float32)
         backend = Mock()
         tree = self.changed_id(100, "CompositorNodeTree")
-        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=True)
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(),
-            lambda: "Linear Rec.709", create_job=backend.create_job,
+        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False)
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
+            create_job=backend.create_job,
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame one",
                  "source_signature": "source"}
@@ -1054,22 +1105,23 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(self.input_result(self.observe(runtime, node)),
                              (None, "updating", None))
             self.assertFalse(runtime.poll())
-            self.assertEqual(runtime.tone_changed(node), ())
+            self.assertEqual(runtime.tone_changed(node), (1,))
 
             first, status, error = self.input_result(self.observe(runtime, node, tone=tone))
             self.assertEqual((status, error), ("current", None))
             self.assertEqual(first.shape, (128,))
             self.assertEqual(runtime.tone_changed(node), (1,))
             self.assertEqual(runtime.linear_changed(node), (1,))
-            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
 
             second, status, error = self.input_result(self.observe(runtime, node, tone=edited))
             self.assertEqual((status, error), ("current", None))
             self.assertFalse(np.array_equal(second, first))
 
+            retained = runtime.displays[1]
             route["capture_signature"] = "frame two"
-            self.assertEqual(self.input_result(self.observe(runtime, node)),
-                             (None, "updating", None))
+            updating = self.observe(runtime, node)
+            self.assertEqual((updating.status, updating.error), ("updating", None))
+            self.assertIs(updating.rgba, retained)
             self.assertEqual(capture.call_count, 1)
             self.assertFalse(runtime.poll())
             trace, status, error = self.input_result(self.observe(runtime, node))
@@ -1085,9 +1137,9 @@ class VectorscopeTests(unittest.TestCase):
         backend.create_job.return_value = job
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=True)
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: (None, "snapshot.blend", []),
-            lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+        runtime = self.make_runtime(
+            lambda _route: (None, 'snapshot.blend', []),
+            lambda: 'Linear Rec.709',
             create_job=backend.create_job,
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
@@ -1100,7 +1152,6 @@ class VectorscopeTests(unittest.TestCase):
             self.assertTrue(runtime.poll())
             self.assertEqual(self.input_result(self.observe(runtime, node, tone=tone)),
                              (None, "updating", None))
-            self.assertTrue(runtime.poll())
             self.assertFalse(runtime.poll())
             histogram, status, error = self.input_result(self.observe(runtime, node, tone=tone))
             self.assertEqual(histogram.shape, (128,))
@@ -1119,10 +1170,12 @@ class VectorscopeTests(unittest.TestCase):
         stack_consistency = Mock(return_value=None)
         upstream_ready = Mock(return_value=True)
         prerequisites = [()]
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: (None, "snapshot.blend", []),
-            lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
-            create_job=create_job, scheduler=scheduler, upstream_ready=upstream_ready,
+        runtime = self.make_runtime(
+            lambda _route: (None, 'snapshot.blend', []),
+            lambda: 'Linear Rec.709',
+            create_job=create_job,
+            scheduler=scheduler,
+            upstream_ready=upstream_ready,
             consistency_keys=lambda _grades: prerequisites[0],
         )
         route = {"owner_kind": "compositor", "capture_signature": "source",
@@ -1140,7 +1193,7 @@ class VectorscopeTests(unittest.TestCase):
             prerequisites[0] = (grade_key, stack_key)
             scheduler.submit(grade_key, "consistency", grade_consistency)
             scheduler.submit(stack_key, "consistency", stack_consistency)
-            changed_tone = self.kernel.ToneSettings(fit=.5)
+            changed_tone = self.kernel.ToneSettings(fit=1)
             upstream_ready.reset_mock()
             self.observe(runtime, node, tone=changed_tone)
             task = scheduler._tasks[runtime._task_key(1)]
@@ -1156,7 +1209,7 @@ class VectorscopeTests(unittest.TestCase):
             stack_consistency.assert_not_called()
             upstream_ready.assert_not_called()
 
-            intermediate_tone = self.kernel.ToneSettings(fit=.65)
+            intermediate_tone = self.kernel.ToneSettings(fit=-2)
             self.observe(runtime, node, tone=intermediate_tone)
             intermediate_ticket = runtime.demands[1]
             intermediate_result, _timings = runtime._analyze_payload(
@@ -1166,7 +1219,7 @@ class VectorscopeTests(unittest.TestCase):
             plot_serial = scheduler._tasks[plot_key].serial
 
             latest_tone = None
-            for fit in (.7, .75, .8, .85):
+            for fit in (0, 1, 2, -1):
                 latest_tone = self.kernel.ToneSettings(fit=fit)
                 self.observe(runtime, node, tone=latest_tone)
                 self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
@@ -1177,26 +1230,35 @@ class VectorscopeTests(unittest.TestCase):
                 1, node, frame=self.FRAME, stage="TONE",
             )
             self.assertEqual(retained.appearance_status, "retained")
-            self.assertIs(retained.appearance, intermediate_result.appearance)
+            # fit=1 above already published the newer generation from the cache.
+            self.assertIs(retained.appearance, updated[0])
 
             scheduler.advance()
             final = self.observe_appearance(runtime, node, tone=latest_tone)
             self.assertEqual(final[1], "current")
             self.assertIsNot(final[0], intermediate_result.appearance)
-            self.assertEqual(runtime.displays[1].shape, (128,))
+            self.assertEqual(runtime.display_state(1, node, frame=self.FRAME,
+                                                   stage="TONE").tone_histogram.shape, (128,))
 
             node.pg_use_bake = True
-            self.assertEqual(self.observe_appearance(runtime, node, tone=tone),
-                             (None, "bake", None))
+            route["capture_output"] = True
+            route["capture_signature"] = "baked"
+            self.assertEqual(self.observe_appearance(runtime, node, tone=tone)[1], "retained")
+            task = scheduler._tasks[runtime._task_key(1)]
+            self.assertEqual(task.prerequisites, (grade_key, stack_key))
+            for _ in range(3):
+                scheduler.advance()
+            self.assertEqual(self.observe_appearance(runtime, node, tone=tone)[1], "current")
         create_job.assert_not_called()
-        grade_consistency.assert_not_called()
-        stack_consistency.assert_not_called()
+        grade_consistency.assert_called_once()
+        stack_consistency.assert_called_once()
 
     def test_route_error_keeps_editor_bound_and_retries(self):
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
             create_job=Mock(),
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
@@ -1212,88 +1274,6 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(self.input_result(self.observe(runtime, node)),
                              (None, "updating", None))
 
-    def test_white_drag_receipt_survives_own_edit_until_source_changes(self):
-        pixels = np.ones((2, 2, 4), dtype=np.float32)
-        tree = self.changed_id(100, "CompositorNodeTree")
-        node = self.changed_id(1, "Grade", id_data=tree)
-        image = self.changed_id(4, "Image")
-        linear = Mock(return_value=self.kernel.LinearSettings())
-        runtime = self.runtime.ScopeRuntime(Mock(), linear, lambda: "Linear Rec.709", create_job=Mock())
-
-        def describe(*_args, dependencies, **_kwargs):
-            dependencies.append(image)
-            return {"owner_kind": "compositor", "capture_signature": "frame",
-                    "source_signature": "source"}
-
-        with (patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe),
-              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
-            self.observe(runtime, node)
-            self.assertFalse(runtime.poll())
-            with patch.object(
-                    self.runtime.analysis, "analyze_with_white_target",
-                    side_effect=AssertionError("pointer-down must reuse the analyzed target")):
-                receipt, target, _settings, _space = runtime.begin_white_drag(
-                    1, node, frame=self.FRAME,
-                )
-            self.assertFalse(target.rgb.flags.writeable)
-            self.assertFalse(target.weights.flags.writeable)
-            cached_signature, cached_result = runtime._input_analyses[1]
-            self.assertEqual(cached_signature, runtime.demands[1].analysis_signature)
-            self.assertIs(cached_result.white_target, target)
-            with patch.dict(runtime._input_analyses, {1: ("superseded", cached_result)}):
-                self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
-            linear.return_value = replace(linear.return_value, source_xy=(0.32, 0.33))
-            self.assertEqual(runtime.linear_changed(node), (1,))
-            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
-            self.assertTrue(runtime.white_drag_current(receipt, node, frame=self.FRAME, stage="LINEAR"))
-            self.observe(runtime, node)
-            self.assertTrue(runtime.white_drag_current(receipt, node, frame=self.FRAME, stage="LINEAR"))
-            self.assertEqual(runtime.invalidate(None, (image,)), (1,))
-            self.assertFalse(runtime.white_drag_current(receipt, node, frame=self.FRAME, stage="LINEAR"))
-
-    def test_white_drag_waits_for_matching_linear_analysis(self):
-        pixels = np.full((2, 2, 4), (0.18, 0.18, 0.18, 1.0), dtype=np.float32)
-        tree = self.changed_id(100, "CompositorNodeTree")
-        node = self.changed_id(1, "Grade", id_data=tree)
-        linear = Mock(return_value=self.kernel.LinearSettings())
-        executor = Mock()
-        first, replacement = Future(), Future()
-        executor.submit.side_effect = (first, replacement)
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), linear, lambda: "Linear Rec.709", create_job=Mock(),
-            analysis_executor=executor,
-        )
-        route = {"owner_kind": "compositor", "capture_signature": "frame",
-                 "source_signature": "source"}
-        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
-              patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
-            self.observe(runtime, node)
-            self.assertTrue(runtime.poll())
-            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
-            first_payload = runtime.payloads[1]
-            first_result = self.runtime._analyze_pixels(first_payload.linear, None, pixels)
-            self.assertIsNotNone(first_result.value.white_target)
-
-            linear.return_value = replace(linear.return_value, source_xy=(0.32, 0.33))
-            runtime.linear_changed(node)
-            self.observe(runtime, node)
-            first.set_result(first_result)
-            self.assertTrue(runtime.poll())
-            self.assertNotEqual(
-                runtime._input_analyses[1][0], runtime.demands[1].analysis_signature,
-            )
-            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
-
-            self.assertTrue(runtime.poll())
-            latest_payload = runtime.payloads[1]
-            latest_result = self.runtime._analyze_pixels(latest_payload.linear, None, pixels)
-            replacement.set_result(latest_result)
-            self.assertFalse(runtime.poll())
-            _receipt, target, _settings, _space = runtime.begin_white_drag(
-                1, node, frame=self.FRAME,
-            )
-            self.assertIs(target, latest_result.value.white_target)
-
     def test_shutdown_preserves_snapshot_until_capture_retires(self):
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
@@ -1304,9 +1284,9 @@ class VectorscopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "capture"
             root.mkdir()
-            runtime = self.runtime.ScopeRuntime(
-                lambda _route: (root, root / "snapshot.blend", []),
-                lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+            runtime = self.make_runtime(
+                lambda _route: (root, root / 'snapshot.blend', []),
+                lambda: 'Linear Rec.709',
                 create_job=Mock(return_value=job),
             )
             with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
@@ -1336,15 +1316,15 @@ class VectorscopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "capture"
             root.mkdir()
-            runtime = self.runtime.ScopeRuntime(
-                lambda _route: (root, root / "snapshot.blend", []),
-                lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+            runtime = self.make_runtime(
+                lambda _route: (root, root / 'snapshot.blend', []),
+                lambda: 'Linear Rec.709',
                 create_job=Mock(return_value=job),
             )
             route = {"owner_kind": "compositor", "capture_signature": "frame",
                      "source_signature": "source"}
-            original_tone = self.kernel.ToneSettings(fit=.25)
-            edited_tone = self.kernel.ToneSettings(fit=.75)
+            original_tone = self.kernel.ToneSettings(fit=0)
+            edited_tone = self.kernel.ToneSettings(fit=1)
             with (patch.object(self.runtime.routes, "describe_vectorscope",
                                return_value=route),
                   patch.object(self.runtime, "capture_loaded_image", return_value=None)):
@@ -1364,7 +1344,7 @@ class VectorscopeTests(unittest.TestCase):
                 )
                 self.assertEqual(cached_signature, original_ticket.analysis_signature)
                 np.testing.assert_array_equal(
-                    cached_result.input_plot, expected_result.input_plot,
+                    cached_result.vectorscope, expected_result.vectorscope,
                 )
                 np.testing.assert_array_equal(
                     cached_result.appearance.rgba, expected_result.appearance.rgba,
@@ -1389,13 +1369,14 @@ class VectorscopeTests(unittest.TestCase):
                            [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
-        runtime = self.runtime.ScopeRuntime(
-            Mock(), lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+        runtime = self.make_runtime(
+            Mock(),
+            lambda: 'Linear Rec.709',
             create_job=Mock(),
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        tone = self.kernel.ToneSettings(fit=.25)
+        tone = self.kernel.ToneSettings(fit=0)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe_appearance(runtime, node, tone=tone)
@@ -1416,22 +1397,22 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(retained.appearance_status, "retained")
             self.assertIs(retained.appearance, result.appearance)
 
-    def test_appearance_uses_cached_pre_stage3_tone_result(self):
+    def test_appearance_uses_cached_final_grade_result(self):
         pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
                            [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
         create_job = Mock()
-        runtime = self.runtime.ScopeRuntime(
-            lambda _route: (None, "snapshot.blend", []),
-            lambda _node: self.kernel.LinearSettings(), lambda: "Linear Rec.709",
+        runtime = self.make_runtime(
+            lambda _route: (None, 'snapshot.blend', []),
+            lambda: 'Linear Rec.709',
             create_job=create_job,
         )
         frame = "first frame"
 
         def describe(*_args, **_kwargs):
             return {"owner_kind": "compositor", "capture_signature": frame,
-                    "source_signature": frame}
+                    "source_signature": frame, "capture_output": bool(node.pg_use_bake)}
 
         def dragging(tone=None):
             return self.observe_appearance(runtime, node, dragging=True, tone=tone)
@@ -1448,7 +1429,7 @@ class VectorscopeTests(unittest.TestCase):
 
             previous_histogram = runtime.displays[1]
             previous_trace = trace
-            edited_tone = self.kernel.ToneSettings(fit=.5)
+            edited_tone = self.kernel.ToneSettings(fit=1)
             runtime.tone_changed(node)
             edited_trace, status, error = dragging(edited_tone)
             self.assertEqual((status, error), ("current", None))
@@ -1470,10 +1451,20 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((status, error), ("current", None))
             self.assertIsNot(changed_trace, refreshed[0])
             node.mute = True
-            self.assertEqual(dragging(edited_tone)[1], "unavailable")
+            bypass_trace, status, error = dragging(edited_tone)
+            self.assertEqual((status, error), ("current", None))
+            expected = self.runtime._analyze_pixels(
+                self._grade_settings, pixels, final_pixels=True,
+            ).value.appearance
+            np.testing.assert_array_equal(bypass_trace.rgba, expected.rgba)
             node.mute = False
             node.pg_use_bake = True
-            self.assertEqual(dragging(edited_tone), (None, "bake", None))
+            frame = "baked output"
+            self.assertEqual(dragging(edited_tone)[1], "updating")
+            runtime.poll()
+            baked_trace, status, error = dragging(edited_tone)
+            self.assertEqual((status, error), ("current", None))
+            np.testing.assert_array_equal(baked_trace.rgba, expected.rgba)
             node.pg_use_bake = False
 
             panel_trace, panel_status, panel_error = self.observe_appearance(
@@ -1485,7 +1476,11 @@ class VectorscopeTests(unittest.TestCase):
         create_job.assert_not_called()
 
     def test_cached_input_survives_successive_appearance_evaluations(self):
-        runtime = self.runtime.ScopeRuntime(None, None, None, create_job=Mock())
+        runtime = self.make_runtime(
+            None,
+            None,
+            create_job=Mock(),
+        )
         pixels = np.ones((1, 1, 4), dtype=np.float32)
         runtime._remember_samples("input", pixels.copy())
         for index in range(self.runtime.CACHE_LIMIT + 1):
@@ -1495,8 +1490,12 @@ class VectorscopeTests(unittest.TestCase):
         self.assertNotIn("appearance 0", runtime.samples)
         self.assertEqual(len(runtime.samples), self.runtime.CACHE_LIMIT)
 
-    def make_runtime(self, watch, dependencies):
-        runtime = self.runtime.ScopeRuntime(None, None, None, create_job=Mock())
+    def make_watch_runtime(self, watch, dependencies):
+        runtime = self.make_runtime(
+            None,
+            None,
+            create_job=Mock(),
+        )
         runtime.dependencies = {1: frozenset(dependencies)}
         runtime.watches = {1: watch}
         runtime.source_epochs = {1: next(runtime.epoch)}
@@ -1517,14 +1516,14 @@ class VectorscopeTests(unittest.TestCase):
         watch_type = self.runtime._ScopeWatch
         covered = watch_type(frozenset(), {}, frozenset({pointer}), 31, pointer,
                              True, True, "material", False)
-        runtime = self.make_runtime(covered, (pointer,))
+        runtime = self.make_watch_runtime(covered, (pointer,))
         tree = self.changed_id(pointer, "NodeTree")
         self.assertEqual(runtime.invalidate(None, (tree,)), ())
         self.assertEqual(runtime.source_epochs[1], 1)
 
         unproven = watch_type(frozenset(), {}, frozenset({pointer}), 31, pointer,
                               True, False, "material", False)
-        runtime = self.make_runtime(unproven, (pointer,))
+        runtime = self.make_watch_runtime(unproven, (pointer,))
         self.assertEqual(runtime.invalidate(None, (tree,)), (1,))
         self.assertEqual(runtime.source_epochs[1], 1)
         self.assertEqual(runtime.revisions[1], 1)
@@ -1535,7 +1534,7 @@ class VectorscopeTests(unittest.TestCase):
             frozenset(), {}, frozenset({23}), 31, 23,
             True, True, "material", False,
         )
-        runtime = self.make_runtime(watch, (pointer,))
+        runtime = self.make_watch_runtime(watch, (pointer,))
         tree = self.changed_id(pointer, "NodeTree")
 
         self.assertEqual(runtime.invalidate(None, (tree,)), (1,))
@@ -1553,7 +1552,7 @@ class VectorscopeTests(unittest.TestCase):
             target_grade_pointer, target_kernel_pointer,
             frozenset({59}),
         )
-        runtime = self.make_runtime(
+        runtime = self.make_watch_runtime(
             watch, (image_pointer, target_grade_pointer, target_kernel_pointer, 59),
         )
         grade_data = self.changed_id(target_grade_pointer, "NodeTree")
@@ -1574,7 +1573,7 @@ class VectorscopeTests(unittest.TestCase):
         watch_type = self.runtime._ScopeWatch
         watch = watch_type(frozenset(), {pointer: "before"}, frozenset(), None, None,
                            False, False, "material", False)
-        runtime = self.make_runtime(watch, (pointer,))
+        runtime = self.make_watch_runtime(watch, (pointer,))
         mesh = self.changed_id(pointer, "Mesh", witness="before")
         with patch.object(self.runtime.routes, "vectorscope_mesh_witness",
                           side_effect=lambda value: value.witness):
@@ -1591,12 +1590,12 @@ class VectorscopeTests(unittest.TestCase):
         object_id = self.changed_id(41, "Object")
         without_layers = watch_type(frozenset(), {}, frozenset(), None, None,
                                     False, False, "compositor", False)
-        runtime = self.make_runtime(without_layers, (17,))
+        runtime = self.make_watch_runtime(without_layers, (17,))
         self.assertEqual(runtime.invalidate(None, (object_id,)), ())
 
         with_layers = watch_type(frozenset(), {}, frozenset(), None, None,
                                  False, False, "compositor", True)
-        runtime = self.make_runtime(with_layers, (41,))
+        runtime = self.make_watch_runtime(with_layers, (41,))
         self.assertEqual(runtime.invalidate(None, (object_id,)), (1,))
 
     def test_reopened_scope_rejects_prior_receipt_with_equal_signatures(self):
@@ -1817,56 +1816,113 @@ class VectorscopeTests(unittest.TestCase):
         self.assertFalse(brightness.flags.writeable)
 
     def test_tone_histogram_uses_neutral_lightness_and_finite_alpha_mass(self):
-        pixels = np.array([[[1., 1., 1., .25], [1., 1., 1., 0.], [np.inf, 1., 1., 1.]],
-                           [[1., 1., 1., 1.], [1., 1., 1., np.nan], [0., 0., 0., 2.]]])
-        linear = self.kernel.prepare_linear(space="ACEScg")
         defaults = self.kernel.ToneSettings()
         for peak in self.peaks:
             with self.subTest(peak=peak):
                 tone = replace(defaults, peak_nits=peak, input_nits=(*defaults.input_nits[:3], peak))
-                histogram = self.tone_scope.analyze(pixels, linear, tone)
+                # J_A uses a 100-point scale, while plot coordinates are J_A / 100.
+                ja = 100. * self.tone_scope.peak_j(tone) * .999
+                samples = np.array(
+                    [[[ja, 0., 0., .25], [ja, 0., 0., 0.], [np.inf, 0., 0., 1.]],
+                     [[ja, 0., 0., 1.], [ja, 0., 0., np.nan], [0., 0., 0., 2.]]],
+                )
+                histogram = self.tone_scope.histogram(samples, tone)
                 self.assertEqual(histogram.shape, (128,))
-                white_bin = int(histogram.size / self.kernel.prepare_tone(tone).target[-1])
+                white_bin = histogram.size - 1
                 np.testing.assert_array_equal(np.flatnonzero(histogram), [0, white_bin])
                 np.testing.assert_array_equal(histogram[[0, white_bin]], [1., 1.25])
                 self.assertFalse(histogram.flags.writeable)
 
-    def test_tone_histogram_uses_post_tone_chroma_and_lightness(self):
+    def test_tone_histogram_uses_final_grade_chroma_and_lightness(self):
         pixels = np.array([[[.07, .03, .015, 1.], [.015, .12, .025, .5]]])
-        linear = self.kernel.prepare_linear(space="Linear Rec.709")
-        tone = self.kernel.ToneSettings(
-            input_nits=(3., 80., 216., 1200.), muted_gain=4., vivid_gain=4.,
+        tone = self.kernel.ToneSettings(input_nits=(3., 80., 216., 1200.))
+        settings = self.kernel.Settings(
+            warp=self.kernel.Warp6Settings(
+                radial_spread=(35., -20., 25., -15., 30., -25.),
+            ),
+            tone=tone,
+            adaptance=self.kernel.AdaptanceSettings(
+                targets=((12., -8.), (-10., 9.), (8., 11.), (-9., -7.)),
+                half_saturation=.3,
+            ),
+            appearance=self.kernel.AppearanceSettings(
+                chroma_gain=3.5, chroma_contrast=2.8,
+                shadow_chroma=1.2, highlight_chroma=-.8,
+                tone_crossover_width=.5,
+            ),
+            output=self.kernel.OutputSettings(density=.6),
         )
-        prepared = self.kernel.prepare_tone(tone)
-        cones = pixels[..., :3] @ linear.linear_to_cones.T
-        captured = self.modcam16.encode_cones(cones, constants=(prepared.fl, prepared.aw))
-        points = np.concatenate((captured.ja[..., None], captured.q[..., 1:]), axis=-1)
-        toned = prepared.forward(points)
-        stage2 = self.tone_scope.stage2_appearance(pixels, linear, tone)
-        np.testing.assert_allclose(stage2[..., :3], toned, rtol=1e-12, atol=1e-12)
-        np.testing.assert_array_equal(stage2[..., 3], pixels[..., 3])
-        self.assertFalse(stage2.flags.writeable)
-        chroma = np.hypot(toned[..., 1], toned[..., 2])
-        lightness = self.modcam16.signed_hk(toned[..., 0], chroma) / 100.
-        expected = np.histogram(lightness, bins=128, range=(0., self.tone_scope.peak_j(tone)),
-                                weights=pixels[..., 3])[0]
-        actual = self.tone_scope.analyze(pixels, linear, tone)
+        _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
+        np.testing.assert_array_equal(final_appearance[..., 3], pixels[..., 3])
+        chroma = np.hypot(final_appearance[..., 1], final_appearance[..., 2])
+        lightness = self.modcam16.signed_hk(final_appearance[..., 0], chroma) / 100.
+        visible = lightness <= self.tone_scope.peak_j(tone)
+        expected = np.histogram(
+            lightness[visible], bins=128, range=(0., self.tone_scope.peak_j(tone)),
+            weights=final_appearance[..., 3][visible],
+        )[0]
+        actual = self.tone_scope.histogram(final_appearance, tone)
         np.testing.assert_array_equal(actual, expected)
-        baseline = replace(tone, muted_gain=0., vivid_gain=0.)
-        self.assertFalse(np.array_equal(actual, self.tone_scope.analyze(pixels, linear, baseline)))
+        baseline_appearance = self.kernel.prepare(
+            self.kernel.Settings(tone=tone),
+        ).appearance_rgb(pixels)
+        self.assertFalse(np.array_equal(
+            actual, self.tone_scope.histogram(baseline_appearance, tone),
+        ))
 
-    def test_tone_appearance_and_histogram_share_the_same_pixels(self):
+    def test_all_scope_analyses_share_the_final_grade_result(self):
         pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25],
                             [.4, .2, .1, 0.]]], dtype=np.float32)
-        linear = self.kernel.prepare_linear(space="Linear Rec.709")
-        tone = self.kernel.ToneSettings(fit=.5, muted_gain=1., vivid_gain=-.5)
-        appearance = self.tone_scope.stage2_appearance(pixels, linear, tone)
-        histogram = self.tone_scope.histogram(appearance, tone)
-        np.testing.assert_array_equal(histogram, self.tone_scope.analyze(pixels, linear, tone))
+        settings = self.kernel.Settings(
+            tone=self.kernel.ToneSettings(fit=1),
+            appearance=self.kernel.AppearanceSettings(chroma_gain=1.7),
+            output=self.kernel.OutputSettings(density=.2),
+        )
+        final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
+        histogram = self.tone_scope.histogram(appearance, settings.tone)
         self.assertEqual(appearance.shape, pixels.shape)
         self.assertTrue(np.all(appearance[..., 3] == pixels[..., 3]))
-        trace = self.appearance_scope.analyze(appearance, self.tone_scope.peak_j(tone))
+        trace = self.appearance_scope.analyze(
+            appearance, self.tone_scope.peak_j(settings.tone),
+        )
         self.assertTrue(trace.rgba[..., 3].any())
+        vectorscope = self.analysis.analyze(final_rgb, np.eye(3), settings.space)
+        self.assertTrue(vectorscope[..., 3].any())
+        self.assertEqual(histogram.shape, (128,))
+
+    def test_baked_pixels_are_scoped_without_reapplying_the_grade(self):
+        pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25]]],
+                          dtype=np.float32)
+        settings = self.kernel.Settings(
+            linear=self.kernel.LinearSettings(exposure=2.),
+            warp=self.kernel.Warp6Settings(radial_spread=(20., 0., 0., 0., 0., 0.)),
+            tone=self.kernel.ToneSettings(fit=2, peak_nits=2000),
+            appearance=self.kernel.AppearanceSettings(chroma_gain=3.),
+            output=self.kernel.OutputSettings(density=.6),
+        )
+        result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value
+        identity = self.kernel.Settings(
+            tone=self.kernel.ToneSettings(peak_nits=2000),
+            output=self.kernel.OutputSettings(density=0.),
+        )
+        expected_appearance = self.kernel.prepare(identity).appearance_from_rgb(pixels)
+        np.testing.assert_array_equal(
+            result.vectorscope,
+            self.analysis.analyze(pixels, np.eye(3), settings.space),
+        )
+        np.testing.assert_array_equal(
+            result.appearance.rgba,
+            self.appearance_scope.analyze(
+                expected_appearance, self.tone_scope.peak_j(settings.tone),
+            ).rgba,
+        )
+        self.assertEqual(result.appearance.peak_j,
+                         self.tone_scope.peak_j(settings.tone))
+        graded_rgb, _appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
+        self.assertFalse(np.array_equal(
+            result.vectorscope,
+            self.analysis.analyze(graded_rgb, np.eye(3), settings.space),
+        ))
 
     @staticmethod
     def linear_pixels(code, alpha):
@@ -1989,7 +2045,9 @@ class VectorscopeTests(unittest.TestCase):
 
     def white_drag_model(self, rgba, settings, space="Linear Rec.709"):
         target = self.white_target(rgba, settings, space)
-        return self.white_drag.WhiteDrag.from_target(target, settings, space)
+        return self.white_drag.WhiteDrag.from_target(
+            target, self.kernel.Settings(linear=settings, space=space),
+        )
 
     def test_white_target_picks_cast_cluster_over_denser_colored_peak(self):
         cast = np.array((1.15, 1.0, 0.75))
@@ -2062,7 +2120,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIsNotNone(drag)
             for direction in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 with self.subTest(space=space, direction=direction):
-                    point = drag.move(settings, 10 * direction[0], 10 * direction[1], 200)
+                    point = drag.move(settings.source_xy, 10 * direction[0], 10 * direction[1], 200)
                     candidate = replace(settings, source_xy=point)
                     matrix = self.kernel.prepare_linear(candidate, space).rgb_matrix
                     cr, cb, _, _ = self.analysis.chroma_samples(rgba, matrix, space)
@@ -2080,12 +2138,14 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIsNotNone(target)
         np.testing.assert_allclose(target.rgb[:, 0], target.rgb[:, 1])
         np.testing.assert_allclose(target.rgb[:, 1], target.rgb[:, 2])
-        drag = self.white_drag.WhiteDrag.from_target(target, settings, space)
+        drag = self.white_drag.WhiteDrag.from_target(
+            target, self.kernel.Settings(linear=settings, space=space),
+        )
         self.assertIsNotNone(drag)
-        expected = drag.move(settings, 15, 10, 200)
+        expected = drag.move(settings.source_xy, 15, 10, 200)
         self.assertNotEqual(expected, settings.source_xy)
         rgba[:] = 0.0
-        np.testing.assert_allclose(drag.move(settings, 15, 10, 200), expected, atol=1e-12)
+        np.testing.assert_allclose(drag.move(settings.source_xy, 15, 10, 200), expected, atol=1e-12)
 
     def test_white_drag_has_no_response_in_empty_black_or_overridden_capture(self):
         space = "Linear Rec.709"
@@ -2105,17 +2165,17 @@ class VectorscopeTests(unittest.TestCase):
         settings = self.kernel.LinearSettings()
         drag = self.white_drag_model(rgba, settings)
         self.assertIsNotNone(drag)
-        self.assertNotEqual(drag.move(settings, 10, 10, 200), settings.source_xy)
+        self.assertNotEqual(drag.move(settings.source_xy, 10, 10, 200), settings.source_xy)
 
     def test_white_drag_keeps_long_moves_in_cat16_domain(self):
         settings = self.kernel.LinearSettings()
         rgba = np.array([[[0.003, 0.003, 0.003, 1.0]]])
         drag = self.white_drag_model(rgba, settings)
         self.assertIsNotNone(drag)
-        points = tuple(drag.move(settings, 1000 * dx, 1000 * dy, 100)
+        points = tuple(drag.move(settings.source_xy, 1000 * dx, 1000 * dy, 100)
                        for dx, dy in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
         self.assertTrue(any(point != settings.source_xy for point in points))
         for point in points:
             np.testing.assert_allclose(point, self.kernel.project_source_white(point), atol=1e-12)
-        self.assertEqual(drag.move(settings, np.nan, 1.0, 200), settings.source_xy)
-        self.assertEqual(drag.move(settings, 1.0, 1.0, 0), settings.source_xy)
+        self.assertEqual(drag.move(settings.source_xy, np.nan, 1.0, 200), settings.source_xy)
+        self.assertEqual(drag.move(settings.source_xy, 1.0, 1.0, 0), settings.source_xy)

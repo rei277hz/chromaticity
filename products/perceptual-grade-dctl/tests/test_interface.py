@@ -40,14 +40,15 @@ class InterfaceTests(unittest.TestCase):
     def test_warp_and_appearance_control_ranges(self):
         ranges = {
             "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
-                      for field, limits in (("exposureStops", (0, -6, 6, .01)),
+                      for field, limits in (("exposureStops", (0, -1, 1, .01)),
                                             ("radialSpread", (0, -100, 150, .1)),
                                             ("radialHueOffset", (0, -180, 180, .1)),
-                                            ("perpendicularSpread", (0, -100, 150, .1)),
-                                            ("perpendicularHueOffset", (0, -180, 180, .1)))},
+                                            ("perpendicularSpread", (0, -90, 90, .1)),
+                                            ("perpendicularHueOffset", (0, -90, 90, .1)))},
             "appearance": {"mutedGain": (1, .1, 4, .01), "saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
-                           "highlightChroma": (0, -4, 4, .01), "cToneCrossover": (.45, .1, 1.4, .001)},
+                           "highlightChroma": (0, -4, 4, .01), "cToneCrossover": (.45, .1, 1.4, .001),
+                           "cToneWidth": (1, .25, 2, .01)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
@@ -56,6 +57,12 @@ class InterfaceTests(unittest.TestCase):
                 with self.subTest(stage=stage, slider=name):
                     self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
                     self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max", "step")), limits)
+        tone = {item["name"]: item for item in oracle.ui("tone_stage")}
+        self.assertEqual(tuple(tone["blackCompression"][key] for key in ("default", "min", "max")),
+                         (0, 0, 10))
+        translated = {item["name"]: item["label"] for item in controls(oracle.source("appearance", "zh_HANS"))}
+        self.assertEqual(translated["mutedGain"], "彩度增益")
+        self.assertEqual(translated["cToneWidth"], "彩度调域交界宽度")
 
     def test_legacy_unified_node_matches_opt_in_prototype_in_both_locales(self):
         for locale in LOCALES:
@@ -270,7 +277,7 @@ class InterfaceTests(unittest.TestCase):
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"adaptanceHalfSaturation", "peakNits", "direction"},
             "appearance": {"mutedGain", "saturationContrast", "saturationPivot", "shadowChroma",
-                           "highlightChroma", "cToneCrossover", "direction"},
+                           "highlightChroma", "cToneCrossover", "cToneWidth", "direction"},
             "tone_jc": {"blackCompression", "inputShadows", "inputMidtones", "inputWhite",
                         "inputHighlights", "remapFit", "peakNits", "cMutedGain", "cVividGain",
                         "cSaturationCrossover", "shadowChroma", "highlightChroma", "cToneCrossover",
@@ -288,10 +295,13 @@ class InterfaceTests(unittest.TestCase):
                 if stage in ("output_new", "output_legacy"):
                     toggle = records["saturationCompression"]
                     self.assertEqual((toggle["type"], toggle["default"]), ("DCTLUI_CHECK_BOX", 0))
-                    for name, default, minimum, maximum in (("subtractiveDensity", 0., 0., .6),
-                                                            ("densityPivot", .5, .05, 8.),
-                                                            ("saturationKnee", .5, 0., 8.),
-                                                            ("saturationCeiling", 1., 0., 8.)):
+                    if stage == "output_new":
+                        values = (("subtractiveDensity", .05, 0., .6), ("densityPivot", .7, .05, 2.),
+                                  ("saturationKnee", .7, 0., 2.), ("saturationCeiling", .9, 0., 2.))
+                    else:
+                        values = (("subtractiveDensity", 0., 0., .6), ("densityPivot", .5, .05, 8.),
+                                  ("saturationKnee", .5, 0., 8.), ("saturationCeiling", 1., 0., 8.))
+                    for name, default, minimum, maximum in values:
                         fields = ("type", "default", "min", "max", "step")
                         self.assertEqual(tuple(records[name][key] for key in fields),
                                          ("DCTLUI_SLIDER_FLOAT", default, minimum, maximum, .01))

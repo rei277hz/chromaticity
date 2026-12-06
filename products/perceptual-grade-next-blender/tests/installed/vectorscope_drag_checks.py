@@ -2,6 +2,8 @@
 
 from collections import deque
 from dataclasses import replace
+from functools import lru_cache
+import importlib
 from pathlib import Path
 import runpy
 
@@ -12,6 +14,15 @@ import numpy as np
 gesture_input = runpy.run_path(str(Path(__file__).with_name("gesture_input.py")))
 FixtureClock = gesture_input["FixtureClock"]
 GestureInput = gesture_input["GestureInput"]
+
+
+class ExpectedGrade:
+    def __init__(self, extension):
+        prepare = importlib.import_module(extension.__name__ + ".kernel.prepare").prepare
+        self.prepare = lru_cache(maxsize=8)(prepare)
+
+    def pixel(self, settings, color):
+        return self.prepare(settings).forward_rgb(np.asarray(color).reshape(1, 1, 4))[0, 0]
 
 
 def encoded_rgb(color, exposure=0.0):
@@ -201,17 +212,22 @@ class ScopePointer:
                 box["curve"], tone.source[-1], tone.target[-1],
                 geometry.tone_peak_j(settings),
             )
-        if control == "saturation_crossover":
-            settings = self.settings(node).tone
-            return geometry.saturation_crossover_point(
-                box["appearance"], settings.saturation_crossover,
+        if control == "saturation_pivot":
+            settings = self.settings(node).appearance
+            return geometry.saturation_pivot_point(
+                box["appearance"], settings.saturation_pivot,
             )
         if control == "tone_crossover":
-            settings = self.settings(node).tone
+            settings = self.settings(node)
             point, _pinned = geometry.tone_crossover_point(
-                box["appearance"], geometry.tone_peak_j(settings), settings.tone_crossover,
+                box["appearance"], geometry.tone_peak_j(settings.tone), settings.appearance.tone_crossover,
             )
             return point
+        if control == "tone_crossover_width":
+            return geometry.tone_crossover_width_point(
+                box["appearance"], self.settings(node).appearance.tone_crossover_width,
+                box["scale"],
+            )
         if control in geometry.APPEARANCE_GAIN_FIELDS:
             return self.appearance_gain_point(control, node, box)
         x, y, width, height = box[control]
@@ -222,18 +238,19 @@ class ScopePointer:
         box = self.box() if box is None else box
         geometry = self.ui.editor.geometry
         rect = box["appearance"]
-        tone = self.settings(node).tone
+        settings = self.settings(node)
+        tone, appearance = settings.tone, settings.appearance
         scale = box["scale"]
         x, y, width, height = rect
-        saturation_x = geometry.saturation_crossover_guide_x(rect, tone)
+        saturation_x = geometry.saturation_pivot_guide_x(rect, appearance)
         (_tone_x, tone_y), _pinned = geometry.tone_crossover_point(
-            rect, geometry.tone_peak_j(tone), tone.tone_crossover,
+            rect, geometry.tone_peak_j(tone), appearance.tone_crossover,
         )
         inset = 2.5 * scale
         guide_clearance = 6. * scale
 
-        if control in {"muted_gain", "vivid_gain"}:
-            if control == "muted_gain":
+        if control in {"chroma_gain", "chroma_contrast"}:
+            if control == "chroma_gain":
                 x0, x1 = x + inset, saturation_x - guide_clearance
             else:
                 x0, x1 = saturation_x + guide_clearance, x + width - inset
@@ -248,7 +265,7 @@ class ScopePointer:
             strip = geometry.appearance_gain_strips(rect, tone_y, scale)[control]
             point = (point_x, strip[1] + strip[3] * .5)
 
-        active = geometry.appearance_control_at(rect, tone, point, scale)
+        active = geometry.appearance_control_at(rect, appearance, geometry.tone_peak_j(tone), point, scale)
         assert active == control, (control, point, active, rect, saturation_x, tone_y)
         return point
 
@@ -261,7 +278,7 @@ class ScopePointer:
         key = self.ui.editor.key(self.window, self.area)
         box = self.box()
         active = self.ui._interaction.active_appearance_control(
-            key, box, self.settings(node).tone,
+            key, box, self.settings(node).tone, self.settings(node).appearance,
         )
         assert active == control, (control, active)
         window_key = self.window.as_pointer()

@@ -1,17 +1,16 @@
-"""Complete fixed Grade graphs driven by two four-role parameter banks."""
+"""Native six-stage Grade graphs driven by two parameter banks."""
 
-from dataclasses import replace
 from types import SimpleNamespace
+import math
 
-from .graph import Graph, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
-from .color_graph import COLOR_NODE_COMPONENTS
-from .parameter_color import ParameterColorGraph
-from .guard_graph import compositor_stage2_output_guard, retain_legal_reset
-from ..kernel.color_prepare import prepare_color
+from .graph import Graph, AppearanceSockets, DecodeSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
+from .compositor_output import finite_color
 from ..kernel.stage2_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
-    TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
-    TONE_CHROMA_GAIN_SLOT, TONE_CHROMA_TONE_SLOT,
+    TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
+    ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
+    APPEARANCE_GAIN_SLOT, APPEARANCE_TONE_SLOT,
+    OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -26,8 +25,265 @@ from ..kernel.stage2_bindings import (
 )
 
 
-class ParameterGraph(ParameterColorGraph, Graph):
-    pass
+class ParameterGraph(Graph):
+    """Evaluate the six DCTL stages using sampled Grade parameters."""
+
+    def _safe_hypot(self, first, second):
+        scale = self.maximum(self.abs(first), self.abs(second))
+        safe_scale = self.select(self.lt(0., scale), scale, 1.)
+        x = self.div(first, safe_scale)
+        y = self.div(second, safe_scale)
+        return self.mul(scale, self.sqrt(self.madd(x, x, self.mul(y, y))))
+
+    @staticmethod
+    def _state(graph, ja, a, b, *, achromatic=None, factor=1.):
+        chroma = graph._safe_hypot(a, b)
+        if achromatic is None:
+            achromatic = 0.
+        return AppearanceSockets(graph, ja, a, b, achromatic, factor, chroma)
+
+    def tone(self, state, *, force=False):
+        """Apply Tone's lightness curve in the opened response chart."""
+        if state.graph is not self:
+            raise ValueError("Appearance sockets belong to another Graph")
+        return self.tone_curve(state)
+
+    def _parameter_lanes(self, slot):
+        color, alpha = self.parameters.sample(slot)
+        return (*self.split(color), alpha)
+
+    def _warp_anchor(self, index):
+        slots = WARP_ANCHOR_SLOTS
+        first_color, first_alpha = self.parameters.sample(slots[2 * index])
+        second_color, _second_alpha = self.parameters.sample(slots[2 * index + 1])
+        return (*self.split(first_color), first_alpha,
+                self.split(second_color)[0])
+
+    def _warp_matrix(self, index):
+        values = self._warp_anchor(index)
+        _exposure, radial_spread, radial_hue, perpendicular_spread, perpendicular_hue = values
+        angle = math.radians(30. + 60. * index)
+        axis_x, axis_y = math.cos(angle), math.sin(angle)
+        radial_angle = self.add(self.mul(math.radians(1.), radial_hue), angle)
+        tangent_angle = self.add(self.mul(math.radians(1.), perpendicular_hue), angle)
+        radial_gain = self.add(1., self.mul(.01, radial_spread))
+        tangent_gain = self.add(1., self.mul(.01, perpendicular_spread))
+        radial = self.vector((self.mul(radial_gain, self.op('COSINE', radial_angle)),
+                              self.mul(radial_gain, self.op('SINE', radial_angle)), 0.))
+        turned = self.vector((self.mul(tangent_gain, self.op('COSINE', tangent_angle)),
+                              self.mul(tangent_gain, self.op('SINE', tangent_angle)), 0.))
+        rx, ry, _ = self.split(radial)
+        tx, ty, _ = self.split(turned)
+        return (self.add(self.mul(rx, axis_x), self.mul(ty, axis_y)),
+                self.sub(self.mul(rx, axis_y), self.mul(ty, axis_x)),
+                self.sub(self.mul(ry, axis_x), self.mul(tx, axis_y)),
+                self.add(self.mul(ry, axis_y), self.mul(tx, axis_x)))
+
+    def warp6(self, state):
+        """Apply the six-anchor cone Warp to an AppearanceSockets state."""
+        ja, a, b = state.J_A, state.a, state.b
+        radius = self._safe_hypot(a, b)
+        angle = self.op('ARCTAN2', b, a)
+        angle_degrees = self.div(angle, math.radians(1.))
+        position = self.div(self.op('FLOORED_MODULO',
+                                    self.sub(angle_degrees, 30.), 360.), 60.)
+        sector = self.minimum(5., self.op('FLOOR', position))
+        fraction = self.sub(position, sector)
+
+        # Blender math nodes do not support dynamic array indexing. Emit all
+        # six matrices and select the sector's pair explicitly.
+        matrices = tuple(self._warp_matrix(i) for i in range(6))
+        matrix = matrices[0]
+        for index in range(1, 6):
+            matrix = tuple(self.select(self.op('COMPARE', sector, float(index), .25),
+                                        matrices[index][lane], matrix[lane])
+                           for lane in range(4))
+        next_matrices = tuple(matrices[(i + 1) % 6] for i in range(6))
+        next_matrix = next_matrices[0]
+        for index in range(1, 6):
+            next_matrix = tuple(self.select(self.op('COMPARE', sector, float(index), .25),
+                                             next_matrices[index][lane], next_matrix[lane])
+                                for lane in range(4))
+        m00 = self._texture_mix(fraction, matrix[0], next_matrix[0])
+        m01 = self._texture_mix(fraction, matrix[1], next_matrix[1])
+        m10 = self._texture_mix(fraction, matrix[2], next_matrix[2])
+        m11 = self._texture_mix(fraction, matrix[3], next_matrix[3])
+        out_a = self.add(self.mul(m00, a), self.mul(m01, b))
+        out_b = self.add(self.mul(m10, a), self.mul(m11, b))
+
+        exposure = tuple(
+            self.split(self.parameters.sample(WARP_ANCHOR_SLOTS[2 * i])[0])[0]
+            for i in range(6)
+        )
+        stop = exposure[0]
+        for index in range(1, 6):
+            stop = self.select(self.op('COMPARE', sector, float(index), .25),
+                               exposure[index], stop)
+        next_exposure = tuple(exposure[(i + 1) % 6] for i in range(6))
+        next_stop = next_exposure[0]
+        for index in range(1, 6):
+            next_stop = self.select(self.op('COMPARE', sector, float(index), .25),
+                                    next_exposure[index], next_stop)
+        hue_stops = self.madd(fraction, self.sub(next_stop, stop), stop)
+        mean = exposure[0]
+        for value in exposure[1:]:
+            mean = self.add(mean, value)
+        mean = self.div(mean, 6.)
+        source_radius = radius
+        exposure_denominator = self._safe_hypot(self.abs(ja), source_radius)
+        exposure_denominator = self.select(self.lt(0., exposure_denominator),
+                                           exposure_denominator, 1.)
+        weight = self.minimum(1., self.mul(10., self.div(source_radius, exposure_denominator)))
+        weight = self.mul(self.mul(weight, weight), self.madd(-2., weight, 3.))
+        stops = self.add(mean, self.mul(weight, self.sub(hue_stops, mean)))
+        gain = self.power(2., stops)
+        ja = self.mul(ja, gain)
+        a = self.mul(out_a, gain)
+        b = self.mul(out_b, gain)
+        return AppearanceSockets(self, ja, a, b, state.achromatic,
+                                 1., self._safe_hypot(a, b))
+
+    def _adaptance_target(self, height):
+        # Domain's four lanes carry normalized Tone output anchors.
+        anchors_color, anchors_alpha = self.parameters.sample(TONE_DOMAIN_SLOT)
+        anchors = (*self.split(anchors_color), anchors_alpha)
+        targets = tuple(self.parameters.sample(slot)[0] for slot in ADAPTANCE_TARGET_SLOTS)
+        target = targets[3]
+        for index in (2, 1, 0):
+            left = self.mul(100., anchors[index])
+            right = self.mul(100., anchors[index + 1])
+            amount = self.clamp(self.div(self.sub(height, left), self.sub(right, left)))
+            candidate = self.vadd(targets[index],
+                                  self.vscale(self.vsub(targets[index + 1], targets[index]), amount))
+            target = self.vselect(self.lt(height, right), candidate, target)
+        low_amount = self.div(height, self.mul(100., anchors[0]))
+        low_target = self.vscale(targets[0], low_amount)
+        return self.vselect(self.lt(height, self.mul(100., anchors[0])), low_target, target)
+
+    def adaptance6(self, state):
+        adaptance_color, _adaptance_alpha = self.parameters.sample(ADAPTANCE_SCALARS_SLOT)
+        active = self.split(adaptance_color)[1]
+        height = self.abs(state.J_A)
+        target = self._adaptance_target(height)
+        target_a, target_b, _ = self.split(target)
+        length = self._safe_hypot(target_a, target_b)
+        adaptance_parameters, _adaptance_alpha = self.parameters.sample(ADAPTANCE_SCALARS_SLOT)
+        half_saturation = self.split(adaptance_parameters)[0]
+        reach = self.mul(half_saturation, height)
+        direction = self.vdiv(target, self.vector((length,) * 3))
+        a, b = state.a, state.b
+        normalizer = self.maximum(self.maximum(self.abs(a), self.abs(b)),
+                                  self.maximum(length, reach))
+        safe_normalizer = self.select(self.lt(0., normalizer), normalizer, 1.)
+        na, nb = self.div(a, safe_normalizer), self.div(b, safe_normalizer)
+        dx, dy = self.split(direction)[:2]
+        along = self.add(self.mul(na, dx), self.mul(nb, dy))
+        across = self.sub(self.mul(nb, dx), self.mul(na, dy))
+        step = self.div(length, safe_normalizer)
+        reach4 = self.power(self.div(reach, safe_normalizer), 4.)
+        center = self.add(reach4, self.mul(.2, self.power(step, 4.)))
+        low, high = 0., 2.
+        for _ in range(30):
+            multiplier = self.mul(.5, self.add(low, high))
+            half = self.mul(self.mul(.5, step), multiplier)
+            middle = self.add(along, half)
+            joint = self.add(self.mul(middle, middle), self.mul(across, across))
+            half_squared = self.mul(half, half)
+            middle_squared = self.mul(middle, middle)
+            across_squared = self.mul(across, across)
+            mean = self.add(
+                reach4,
+                self.add(
+                    self.mul(joint, joint),
+                    self.add(
+                        self.mul(self.mul(2., half_squared),
+                                 self.add(middle_squared, self.div(across_squared, 3.))),
+                        self.mul(.2, self.power(half, 4.)),
+                    ),
+                ),
+            )
+            below = self.lt(self.mul(multiplier, mean), center)
+            low = self.select(below, multiplier, low)
+            high = self.select(below, high, multiplier)
+        shift = self.mul(length, self.mul(.5, self.add(low, high)))
+        out_a = self.add(a, self.mul(shift, dx))
+        out_b = self.add(b, self.mul(shift, dy))
+        source_radius = self.maximum(self.abs(a), self.abs(b))
+        source_is_neutral = self.sub(1., self.lt(0., source_radius))
+        target_is_active = self.lt(0., length)
+        out_a = self.select(self.mul(source_is_neutral, target_is_active), target_a, out_a)
+        out_b = self.select(self.mul(source_is_neutral, target_is_active), target_b, out_b)
+        return self._state(self, state.J_A, self.select(active, out_a, a),
+                           self.select(active, out_b, b), achromatic=state.achromatic)
+
+    def appearance6(self, state):
+        gain, contrast, pivot, crossover = self._parameter_lanes(APPEARANCE_GAIN_SLOT)
+        tone_color, tone_alpha = self.parameters.sample(APPEARANCE_TONE_SLOT)
+        shadow, highlight, width = self.split(tone_color)
+        enabled = tone_alpha
+        chroma = self._safe_hypot(state.a, state.b)
+        height = self.abs(state.J_A)
+        pivot_chroma = self.mul(height, self.div(self.mul(34.09902169100728 / 75., pivot),
+                                                 self.sqrt(self.sub(1., self.mul(pivot, pivot)))))
+        below = self.lt(chroma, pivot_chroma)
+        ratio_low = self.div(self.minimum(chroma, pivot_chroma), pivot_chroma)
+        ratio_high = self.div(self.minimum(pivot_chroma, chroma), chroma)
+        low_gain = self.div(1., self.add(self.mul(contrast, self.sub(1., ratio_low)), ratio_low))
+        high_gain = self.add(self.mul(contrast, self.sub(1., ratio_high)), ratio_high)
+        total = self.mul(gain, self.select(below, low_gain, high_gain))
+        after = self.mul(chroma, total)
+        safe_width = self.maximum(width, .25)
+        offset = self.div(self.sub(self.div(height, self.mul(100., crossover)), 1.), safe_width)
+        fade = self.clamp(self.abs(offset))
+        fade = self.mul(self.mul(fade, fade), self.madd(-2., fade, 3.))
+        amount = self.mul(self.select(self.lt(offset, 0.), shadow, highlight), fade)
+        tone_gain = self.power(2., amount)
+        knee = self.mul(35. / (75. * 9.), height)
+        tone_denominator = self.add(after, knee)
+        tone_gain = self.add(1., self.mul(self.sub(tone_gain, 1.),
+                                          self.div(after, tone_denominator)))
+        total = self.mul(total, tone_gain)
+        a, b = self.mul(state.a, total), self.mul(state.b, total)
+        a = self.select(enabled, a, state.a)
+        b = self.select(enabled, b, state.b)
+        return AppearanceSockets(self, state.J_A, a, b, state.achromatic,
+                                 1., self._safe_hypot(a, b))
+
+    def export6(self, state):
+        state = self.close_chart(state)
+        density, pivot, knee, ceiling = self._parameter_lanes(OUTPUT_SCALARS_SLOT)
+        enabled = self.split(self.parameters.sample(OUTPUT_FLAGS_SLOT)[0])[0]
+        from .guard_graph import GuardedSockets, hk_guard
+
+        raw_energy = self.mul(state.J_A, self.abs(state.J_A))
+        repaired = hk_guard(self, GuardedSockets(
+            self, state.H, state.a, state.b, raw_energy, raw_energy,
+            chroma_value=state.chroma, ja_value=state.J_A,
+        ))
+        ja, a, b = repaired.J_A, repaired.a, repaired.b
+        chroma = self._safe_hypot(a, b)
+        threshold = self.mul(pivot, self.abs(ja))
+        scale = self.maximum(chroma, threshold)
+        safe_scale = self.select(self.lt(0., scale), scale, 1.)
+        c = self.div(chroma, safe_scale)
+        t = self.div(threshold, safe_scale)
+        c_square, t_square = self.mul(c, c), self.mul(t, t)
+        weight = self.div(c_square, self.add(c_square, t_square))
+        density_gain = self.power(10., self.mul(self.mul(-1., density), weight))
+        density_active = self.mul(self.lt(0., chroma), self.lt(0., self.abs(ja)))
+        density_gain = self.select(density_active, density_gain, 1.)
+        ja = self.mul(ja, density_gain)
+        start = self.mul(self.abs(ja), knee)
+        width = self.mul(self.abs(ja), self.maximum(self.sub(ceiling, knee), 0.))
+        excess = self.maximum(self.sub(chroma, start), 0.)
+        mapped = self.add(start, self.mul(width, self.div(excess, self.add(width, excess))))
+        saturation_gain = self.div(mapped, chroma)
+        saturation_gain = self.select(self.lt(0., chroma), saturation_gain, 1.)
+        compression_gain = self.select(enabled, saturation_gain, 1.)
+        compression_gain = self.select(self.lt(start, chroma), compression_gain, 1.)
+        a, b = self.mul(a, compression_gain), self.mul(b, compression_gain)
+        return AppearanceSockets(self, ja, a, b, state.achromatic,
+                                 state.factor, self._safe_hypot(a, b))
 
 
 class ParameterBindings:
@@ -105,14 +361,16 @@ class ParameterBindings:
         self.selector_node[PARAMETER_SELECTOR] = True
         scalars, high = self.sample(TONE_SCALARS_SLOT)
         black, span, slope = graph.split(scalars)
-        gains, chroma_active = self.sample(TONE_CHROMA_GAIN_SLOT)
-        stops, curve_active = self.sample(TONE_CHROMA_TONE_SLOT)
+        # Tone owns only the scalar lightness curve. Appearance and Output
+        # controls are read by their dedicated stage methods below.
+        grade_flags = graph.split(self.sample(GRADE_FLAGS_SLOT)[0])
+        curve_active = grade_flags[0]
         self.tone = SimpleNamespace(
             active=curve_active, black=black, span=span, slope=slope, high=high,
-            chroma_parameters=graph.split(gains), chroma_active=chroma_active,
-            chroma_tone=graph.split(stops),
         )
-        self.domain = graph.split(self.sample(TONE_DOMAIN_SLOT)[0])[0]
+        # Tone Domain carries the four normalized output anchors. The table
+        # domain is packed in the second lane of the Grade flags record.
+        self.domain = grade_flags[1]
 
     def sample(self, slot):
         if slot not in self.scalar_samples:
@@ -262,12 +520,8 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
     """Build the fixed Grade tree and optionally record surviving nodes by phase."""
     if tree_type not in TREE_TYPES:
         raise ValueError("Grade nodes require a Shader or Compositor tree")
-    if prepared.table is None or prepared.boundary is None:
-        raise ValueError("Grade requires a complete Tone table and boundary")
-    if not prepared.color.full_fields:
-        prepared = replace(prepared, color=prepare_color(
-            prepared.color.settings, prepared.tone, full_fields=True,
-            previous=prepared.color), full_fields=True)
+    if prepared.table is None:
+        raise ValueError("Grade requires a complete Tone table")
     parameters = prepared.parameters or prepare_parameters(prepared)
     if parameter_image is not None:
         if parameter_images is not None:
@@ -279,10 +533,6 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
 
     tree = bpy.data.node_groups.new(name, tree_type)
     graph = graph_type(tree, prepared)
-    graph._color_node_attribution = (
-        {component: set() for component in COLOR_NODE_COMPONENTS}
-        if node_attribution is not None else None
-    )
     borrowed_images = ()
     accounted = set()
     attribution = {}
@@ -333,20 +583,28 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("group_endpoints_aux")
         source_color = source.outputs["Color"]
         cones = graph.parameters.matrix(source_color)
-        appearance = graph.encode_cones(cones)
+        state = graph.encode_cones(cones, open_chart=True)
         record_nodes("stage_1_linear")
-        toned = graph.tone(appearance, force=True)
-        record_nodes("stage_2_tone")
-        guarded = graph.color_and_guard(toned)
-        record_nodes("stage_3_color")
-        if tree_type == "CompositorNodeTree":
-            decoded = compositor_stage2_output_guard(
-                graph, guarded, source=source_color, retained_tone=toned, source_cones=cones)
-        else:
-            decoded = retain_legal_reset(graph, graph.output_guard(guarded), source_color, cones)
-        record_nodes("output_projection_guard_aux")
+        state = graph.warp6(state)
+        record_nodes("stage_2_warp")
+        state = graph.tone(state)
+        record_nodes("stage_3_tone")
+        state = graph.adaptance6(state)
+        record_nodes("stage_4_adaptance")
+        state = graph.appearance6(state)
+        record_nodes("stage_5_appearance")
+        state = graph.export6(state)
+        record_nodes("stage_6_export")
+        decoded = graph.decode_coordinates(state.J_A, state.a, state.b)
+        record_nodes("decode_aux")
+        color, output_valid = finite_color(
+            graph,
+            decoded.color,
+            observed=(state.J_A, state.a, state.b, *graph.split(source_color)),
+            valid=decoded.valid,
+        )
         if tree_type == "ShaderNodeTree":
-            color, alpha = decoded.color, source.outputs["Alpha"]
+            alpha = source.outputs["Alpha"]
         else:
             separate = graph.node("CompositorNodeSeparateColor")
             separate.mode = "RGB"
@@ -354,7 +612,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             alpha = separate.outputs["Alpha"]
             restore = graph.node("CompositorNodeSetAlpha")
             restore.inputs["Type"].default_value = "Replace Alpha"
-            graph.connect(decoded.color, restore.inputs["Image"])
+            graph.connect(color, restore.inputs["Image"])
             graph.connect(alpha, restore.inputs["Alpha"])
             color = restore.outputs["Image"]
         record_nodes("alpha_restore_aux")
@@ -363,7 +621,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             graph.connect(alpha, output.inputs["Alpha"])
         if diagnostics:
             for value, socket_name in (
-                (decoded.valid, "Decode Valid"),
+                (output_valid, "Decode Valid"),
                 (decoded.pole_margin, "Pole Margin"),
                 (decoded.saturated, "Saturated"),
             ):
@@ -393,27 +651,12 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             live_nodes = {node.as_pointer(): node.name for node in tree.nodes}
             if set(live_nodes) - accounted:
                 raise RuntimeError("Grade template has nodes without stage attribution")
-            stage_nodes = attribution["stage_3_color"]
-            component_nodes = {
-                component: set(pointers)
-                for component, pointers in graph._color_node_attribution.items()
-            }
-            assigned = set().union(*component_nodes.values())
-            if assigned - stage_nodes:
-                raise RuntimeError("Color component attribution includes nodes outside Stage 3")
-            component_nodes["remaining_color"].update(stage_nodes - assigned)
             node_attribution.clear()
             node_attribution.update({
                 bucket: sorted(live_nodes[pointer] for pointer in pointers
                                if pointer in live_nodes)
                 for bucket, pointers in attribution.items()
             })
-            components = {
-                component: sorted(live_nodes[pointer] for pointer in pointers
-                                  if pointer in live_nodes)
-                for component, pointers in component_nodes.items()
-            }
-            node_attribution["stage_3_color_components"] = components
         tree["_perceptual_grade_stage2_complete"] = True
         return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups),
                           prepared, count_nodes(tree, graph.images),

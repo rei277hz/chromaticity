@@ -4,8 +4,6 @@ from ..kernel.node_templates import (
     BAKE_LIVE,
     BAKE_READER,
     PARAMETER_BANK_BINDINGS,
-    SLOT_BOUNDARY,
-    SLOT_ADAPTANCE_INVERSE,
     SLOT_LIVE,
     SLOT_LUT,
     SLOT_BAKE,
@@ -50,12 +48,6 @@ def _discover_slots(tree, kind):
                         break
                 if role is not None:
                     break
-            if role is None and (
-                    image.get("perceptual_grade_nodes_field_role") == "boundary_seed"
-                    or node.label == "AP1 boundary root seed"):
-                role = SLOT_BOUNDARY
-            if role is None and image.get("perceptual_grade_nodes_field_role") == SLOT_ADAPTANCE_INVERSE:
-                role = SLOT_ADAPTANCE_INVERSE
             if role is None and (
                     image.get(STACK_IMAGE)
                     or image.get("perceptual_grade_nodes_field_role") == "stack_lut"):

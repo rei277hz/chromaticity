@@ -92,8 +92,32 @@ source_tree(
 )
 
 source_tree(
+    name = "warp6_sources",
+    srcs = {"PerceptualGrade/Warp6.lean": "proofs/PerceptualGrade/Warp6.lean"},
+    visibility = [
+        "//products/perceptual-grade-next-blender:warp6_proof",
+        "//products/perceptual-grade-next-blender/tests:technical_report_audit",
+    ],
+)
+
+source_tree(
     name = "kernel_sources",
     srcs = KERNEL_RUNTIME_SOURCES,
+    visibility = ["PUBLIC"],
+)
+
+generate(
+    name = "warp6_proof",
+    args = [
+        "--lean",
+        "$(location //tools/verification:lean)",
+        "--dependencies",
+        "$(location //tools/verification:dependencies)",
+        "--sources",
+        "$(location :warp6_sources)",
+    ],
+    outputs = {"report": "checked.json"},
+    tool = "//tools/verification:color_model_checker",
     visibility = ["PUBLIC"],
 )
 
@@ -181,7 +205,7 @@ generate(
         "blend": "node_templates.blend",
         "index": "node_templates.json",
         "manifest": "node_templates.json",
-        "glsl": "grade_stack.glsl",
+        "shader": "grade_stack.glsl",
         "report": "report.json",
     },
     tool = ":node_template_generator",
@@ -193,9 +217,9 @@ component_library(
     srcs = {},
     package = "kernel",
     resources = {
+        "grade_stack.glsl": ":node_templates[shader]",
         "node_templates.blend": ":node_templates[blend]",
         "node_templates.json": ":node_templates[manifest]",
-        "grade_stack.glsl": ":node_templates[glsl]",
     },
     visibility = ["PUBLIC"],
     deps = [":kernel_preparation"],
@@ -276,20 +300,6 @@ python_library(
     },
     base_module = "color_tools",
     visibility = ["PUBLIC"],
-)
-
-python_library(
-    name = "color_authoring_runtime",
-    srcs = {
-        "features/__init__.py": PREFIX + "features/__init__.py",
-        "features/grade/__init__.py": PREFIX + "features/grade/__init__.py",
-        "features/grade/color_authoring.py": PREFIX + "features/grade/color_authoring.py",
-        "features/grade/policy/__init__.py": PREFIX + "features/grade/policy/__init__.py",
-        "features/grade/policy/color_authoring.py": PREFIX + "features/grade/policy/color_authoring.py",
-    },
-    base_module = "color_tools",
-    visibility = ["PUBLIC"],
-    deps = [":kernel_code"],
 )
 
 python_library(
@@ -672,30 +682,6 @@ invariant_proof(
 )
 
 invariant_proof(
-    name = "proof_color_authoring",
-    required_mutations = [
-        "same_owner_recaptures_baseline",
-        "old_owner_can_release_claim",
-        "blocked_restore_releases_claim",
-    ],
-    required_properties = [
-        "same_owner_retains_baseline",
-        "takeover_captures_current_position",
-        "manual_detaches_only_this_claim",
-        "restore_requires_current_owner_and_baseline",
-        "baseline_completion_releases_claim",
-        "clear_removes_claim",
-        "absent_claim_has_no_clear_effect",
-        "invalid_push_has_no_effect",
-    ],
-    required_witnesses = ["push_restore_and_takeover_are_reachable"],
-    requirements = "src/features/grade/requirements/color_authoring.inv",
-    runtime_source = "features/grade/policy/color_authoring.py",
-    source = PREFIX + "features/grade/policy/color_authoring.py",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
     name = "proof_vectorscope",
     required_mutations = [
         "unmatched_receipt_is_admitted",
@@ -749,7 +735,6 @@ invariant_proof(
 )
 
 POLICY_PROOFS = [
-    ":proof_color_authoring",
     ":proof_bake",
     ":proof_bank_publication",
     ":proof_node",

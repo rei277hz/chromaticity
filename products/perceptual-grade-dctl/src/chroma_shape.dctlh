@@ -14,7 +14,10 @@ __DEVICE__ float pg_picker_saturation(float u) {
     return (34.09902169100728f / 75.0f) * u / _sqrtf((1.0f - u) * (1.0f + u));
 }
 
-__DEVICE__ float pg_chroma_tone_amount(float height, float crossoverJ, float shadow, float highlight) {
-    float offset = height / crossoverJ - 1.0f;
+__DEVICE__ float pg_chroma_tone_amount_at_offset(float offset, float shadow, float highlight) {
     return (offset < 0.0f ? shadow : highlight) * pg_jc_surface_smoothstep(_fabs(offset));
+}
+
+__DEVICE__ float pg_chroma_tone_amount(float height, float crossoverJ, float shadow, float highlight) {
+    return pg_chroma_tone_amount_at_offset(height / crossoverJ - 1.0f, shadow, highlight);
 }

@@ -1,18 +1,25 @@
 # Perceptual Grade native nodes
 
-## Unified Chroma and chart-space Warp
+## Current six-stage Grade parameter bank
 
-Field layout schema 11 and parameter schema 7 pack Stage 2's Unified Chroma
-parameters into the 512 × 1 RGBA32F scalar/Tone image. Stage 3 uses
-three field images for Web parameters, Web toes, and Compact Adaptance. A
-complete bank is 5,276,304 bytes. The two banks use 10,552,608 bytes, excluding
-the shared output-boundary image. The Web field includes fixed Scale records
-in its padding. The 65,536-cell Adaptance field stores opponent targets in
-chart coordinates.
+Parameter schema 14 stores the complete Grade in one 512 × 1 RGBA32F image
+per bank. The two banks each contain the Tone table, Linear and Export
+matrices, stage flags, Adaptance targets, Appearance and Output controls, and
+six Warp anchor records. Each bank image is 8,192 bytes.
 
-The layouts and bank contracts are defined in
-[`src/kernel/layouts.py`](../../src/kernel/layouts.py) and
+Processing runs in the order Linear → Warp → Tone → Adaptance → Appearance →
+Export. Warp is a six-anchor transform accepted only when the per-grade
+certificate proves its radial winding and sector maps invertible. The
+reference model also exposes an analytic conservative range with a formal
+arithmetic witness.
+
+The current bank layout is defined in
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+
+## Historical Unified Chroma and chart-space Warp
+
+The schema-11/schema-7 layout below is retained for historical measurements.
+It predates the current single-image Grade bank.
 
 ## Historical schema-6 Stage 3 contract
 

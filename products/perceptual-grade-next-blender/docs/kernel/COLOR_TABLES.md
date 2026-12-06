@@ -1,29 +1,29 @@
-# Native Color parameter fields
+# Six-stage Grade parameters
 
-## Current Stage 2/3B contract
+## Current parameter contract
 
-Next uses field layout schema 11 and parameter schema 7. Stage 2 applies the
-full H–K Tone curve, then Unified Chroma. Its controls include Black Compression,
-Muted/Vivid, the compressed Saturation Crossover, Shadow/Highlight Chroma, and
-the normalized output-neutral C Tone Crossover. H–K influence is fixed at 1.0.
-Stage 3B applies chart-space Warp hue and chroma, Adaptance, then integrated
-radial Scale. Its real-valued chart map is bijective before the downstream H–K
-export repair.
+Next uses parameter schema 14. Processing follows Linear → Warp → Tone →
+Adaptance → Appearance → Export. Each of the two Grade banks contains one
+512 × 1 RGBA32F parameter image. It packs the Tone table, Linear and Export
+matrices, stage flags, Adaptance targets, Appearance and Output controls, and
+six Warp anchor records. Each image is 8,192 bytes.
 
-The 512 x 1 scalar/Tone image packs two texels of Unified Chroma controls. The
-other three role images contain Web parameters (8193 x 32), Web toes
-(1537 x 1), and Compact Adaptance (8193 x 8). A complete four-role bank is
-5,276,304 bytes. Two banks use 10,552,608 bytes, excluding the shared boundary.
-The Web atlas uses its first padding row for four fixed Scale rings. Each ring
-stores six hue edges and one record per sector with its left edge, width, and
-endpoint Scale stops. The toe atlas supplies the shared hue/chroma toe. The
-Adaptance atlas supplies `a` and `b` targets.
+The Tone stage includes Black Compression up to 10 nits. Appearance stores
+Chroma Gain, Chroma Contrast, Saturation Pivot, Shadow and Highlight Chroma,
+Chroma Tone Crossover, and its 0.25×–2× width. Output stores density and
+optional saturation compression. The Warp records contain exposure, radial
+spread, radial hue offset, perpendicular spread, and perpendicular hue offset.
+The reference model certifies every active Warp before evaluation.
 
-See [`src/kernel/layouts.py`](../../src/kernel/layouts.py) and
-[`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py)
-for the current field layouts and four-role bank contract.
+See [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py)
+for the current one-image bank contract.
 
-### Stage 3B inversion
+## Historical field layout schema 11 and parameter schema 7
+
+The historical layout used separate scalar/Tone, Web parameter, Web toe,
+and Compact Adaptance images.
+
+### Historical Stage 3B inversion
 
 1. **Warp** leaves `J_A` fixed. At fixed incoming chroma, the hue lift blends
    the identity with a strictly increasing cyclic spline. The authored 4°
@@ -520,15 +520,7 @@ and `abs(delta_E)/(1+abs(E_ref))` are additional diagnostics. Returned Web scale
 has its own relative `1e-5` gate. These definitions are implemented by the
 development oracle's `state_metrics`; they do not replace the unchanged grading
 equations. Accumulated raw errors across substages are reported separately.
-The current direct Adaptance inverse uses a matched native comparison against
-the previous 24-round solver, with parameter transport and output guards held
-identical. After the pinned ACES 2 HDR1000 Rec.2020/PQ display, signed worsening
-may be at most one fractional full-range 10-bit code. Alpha, validity,
-saturation, finiteness, and native-cube containment remain required. Active
-Adaptance cases retain raw local and final RGB errors as diagnostics. Other
-complete guarded cases retain the `1e-4` RGB gate. The source-bound report
-targets are in `tools/adaptance_quality` and include CPU, software GPU Full,
-and the live GPU Auto Viewer with a binary16 precision witness.
+Complete guarded cases retain the `1e-4` RGB gate.
 
 The alternating maximum Web chroma/scale regression exercises the dense toe
 path. The original 524288-cell, 8389632-byte layout is retained for strict

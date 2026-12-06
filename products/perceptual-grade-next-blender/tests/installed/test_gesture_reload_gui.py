@@ -67,7 +67,7 @@ class GestureReloadGuiTests(unittest.TestCase):
                 self.assertEqual(data["router_before_repair"], [True, False, True], details)
                 self.assertTrue(data["failed_gesture_restore_fenced"], details)
                 for loaded in data["loads"]:
-                    self.assertTrue(loaded["router_timer"], details)
+                    self.assertTrue(loaded["router_repaired"], details)
                     self.assertEqual(loaded["observer_count"], 0, details)
                     self.assertGreater(loaded["restored_token"], loaded["previous_token"], details)
                 self.assertTrue(data["loads"][-1]["pending_router_guarded"], details)

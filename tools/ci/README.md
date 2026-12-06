@@ -51,15 +51,12 @@ python3 tools/ci/check_targets.py
 
 ## Product builds, proofs, and tests
 
-[The CI selection](targets.json) builds `:verify_policies` and `:extension` and
+[The CI selection](targets.json) builds `:verify_policies`, `:warp6_proof`, and `:extension` and
 runs the selected test suites from next-blender. These cover policy decisions, runtime
 preparation, numerical and GPU behavior, packaging and installation, and native
 Blender acceptance. The native suites include render preflight, continuous
 slider dragging, undo, image saving, and Stack preparation. Run timing and
 benchmark reports on demand using the product's Buck targets.
-Run the full Adaptance quality reports and their admission check on demand with
-`//products/perceptual-grade-next-blender/tools/adaptance_quality:admission`.
-
 Every selected label belongs to `products/perceptual-grade-next-blender`.
 The dependency-graph guard rejects tests and proofs outside that product,
 including those in `libraries/perceptual-grade-core` and

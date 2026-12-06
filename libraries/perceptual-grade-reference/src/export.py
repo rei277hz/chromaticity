@@ -15,8 +15,8 @@ class OutputCompressionSettings:
     """Optional saturation shoulder in raw modCAM16 C / |J_A| units."""
 
     enabled: bool = False
-    knee: float = .5
-    ceiling: float = 1.
+    knee: float = .7
+    ceiling: float = .9
 
     def __post_init__(self):
         if type(self.enabled) is not bool:
@@ -26,8 +26,8 @@ class OutputCompressionSettings:
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError('Output saturation limits must be finite numbers') from error
         if (not math.isfinite(knee) or not math.isfinite(ceiling)
-                or not 0. <= knee < ceiling <= 8.):
-            raise ValueError('Output saturation requires 0 <= knee < ceiling <= 8')
+                or not 0. <= knee < ceiling <= 2.):
+            raise ValueError('Output saturation requires 0 <= knee < ceiling <= 2')
         object.__setattr__(self, 'knee', knee)
         object.__setattr__(self, 'ceiling', ceiling)
 
@@ -36,8 +36,8 @@ class OutputCompressionSettings:
 class OutputDensitySettings:
     """Saturation-weighted subtractive density in modCAM16 lightness units."""
 
-    amount: float = 0.
-    pivot: float = .5
+    amount: float = .05
+    pivot: float = .7
 
     def __post_init__(self):
         try:
@@ -46,8 +46,8 @@ class OutputDensitySettings:
             raise ValueError('Output density controls must be finite numbers') from error
         if not math.isfinite(amount) or not 0. <= amount <= .6:
             raise ValueError('Output density amount must be finite and between 0 and 0.6')
-        if not math.isfinite(pivot) or not .05 <= pivot <= 8.:
-            raise ValueError('Output density pivot must be finite and between 0.05 and 8')
+        if not math.isfinite(pivot) or not .05 <= pivot <= 2.:
+            raise ValueError('Output density pivot must be finite and between 0.05 and 2')
         object.__setattr__(self, 'amount', amount)
         object.__setattr__(self, 'pivot', pivot)
 
@@ -176,6 +176,38 @@ def apply_output_effects(state, density, compression):
     """Apply density before the optional saturation shoulder."""
     return compress_saturation(apply_density(state, density), compression)
 
+
+def inverse_output_effects(state, density, compression):
+    """Undo the optional shoulder and solve the monotone density scale at fixed C."""
+    ja = state.ja
+    ab = state.q[..., 1:]
+    chroma = np.hypot(ab[..., 0], ab[..., 1])
+    if compression.enabled:
+        knee = abs(ja) * compression.knee
+        width = abs(ja) * (compression.ceiling - compression.knee)
+        excess = chroma - knee
+        active = excess > 0.
+        if np.any(active & (excess >= width)):
+            raise ValueError('Requested saturation lies beyond the output shoulder')
+        restored = np.divide(width * excess, width - excess, out=np.zeros_like(chroma),
+                             where=active)
+        radius = np.where(active, knee + restored, chroma)
+        gain = np.divide(radius, chroma, out=np.ones_like(chroma), where=chroma > 0.)
+        ab, chroma = ab * gain[..., None], radius
+
+    if density.enabled:
+        target = abs(ja)
+        low, high = target.copy(), target * 10. ** density.amount
+        for _ in range(54):
+            middle = low + .5 * (high - low)
+            norm = np.hypot(chroma, density.pivot * middle)
+            ratio = np.divide(chroma, norm, out=np.zeros_like(chroma), where=norm != 0.)
+            below = middle * 10. ** (-density.amount * ratio ** 2) < target
+            low, high = np.where(below, middle, low), np.where(below, high, middle)
+        ja = np.copysign(low + .5 * (high - low), ja)
+
+    return State(np.concatenate((signed_hk(ja, chroma)[..., None], ab), axis=-1),
+                 ja * abs(ja))
 
 def down(x):return np.nextafter(x,-np.inf)
 

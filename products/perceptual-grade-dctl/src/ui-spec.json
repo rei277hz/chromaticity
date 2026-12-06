@@ -185,7 +185,7 @@
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0,
     "min": 0,
-    "max": 2,
+    "max": 10,
     "step": 0.001,
     "options": null,
     "label_id": "tone_fit.blackCompression",

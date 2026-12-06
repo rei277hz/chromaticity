@@ -88,88 +88,33 @@ work, `loop` repeated work, `alt` alternative paths, and `par` concurrent work.
 The frames describe control flow rather than additional stored states. Related
 policies share a sequence when they participate in the same interaction.
 
-## Color authoring: ownership before preparation
+## Warp projection: certify each complete grade
 
-<a id="grade-policy.color-authoring"></a>
+<a id="grade-policy.warp-projection"></a>
 
-`src/features/grade/color_authoring.py` consults the per-handle ownership policy
-before ordinary Grade preparation. The sparse `Claim(origin_handle,
-restore_offset)` holds the current owner and the exact authored return
-position. An absent claim means the handle has no automatic-restoration owner.
-The symbolic verifier checks a `State` to `State` transition, so the runtime
-projects the claim's owner into `State(origin_handle: Optional[int])` for each
-edit. A capture stores the owner returned by that transition with the new
-return position.
+The six-anchor Warp controls retain their authored ranges while projection
+validates the complete grade. An edit that remains invertible is preserved. If
+an edit would fold a sector, the projection keeps the active value where
+possible and rebalances neighboring handles in the same control family. A
+compensation is accepted only when every interpolated sector passes its
+determinant and angular-derivative certificate and the radial hue ring retains
+degree-one winding. When no compensation certifies the requested value, the
+active move is reduced to the greatest certified value.
 
-The events are `manual`, `push`, `restore`, and `clear`. A push by the current
-owner preserves the earlier return position. A push from another owner returns
-`capture`, authorizing the runtime to capture the handle's current position
-before moving it. Manual editing and explicit clearing return `clear` only
-when a claim exists. Restoration clears a claim only for its current owner
-when the runtime reports `at_baseline`; a constrained or blocked return keeps
-the claim. `Effects(action: Optional["capture" | "clear"])` is the sole
-permission to replace or remove that ownership metadata. Events with no
-authorized mutation have empty effects.
-
-The runtime combines these scalar decisions with a numerical transaction. It
-pins the edited hue, pushes neighbors to preserve every cyclic 4° gap,
-including the seam in either edit direction, and then restores claimed offsets
-as far as the same constraints allow. Manually editing a displaced hue starts
-from its current position and detaches only that handle. Aggregate
-`Effects(settings: Optional[Settings], claims: Optional[Claims])` authorizes
-the single Blender consumer to apply settings and claim replacements together
-in one edit scope. Callbacks and error handlers do not bypass that consumer.
-
-The claims do not affect the mathematical settings signature, prepared image
-payloads, Stack function, or bake freshness digest. A separate undo fingerprint
-includes them, so editing-history changes can still restore correctly even
-when the effective transform is unchanged. `COLOR_RESOLUTION_SCHEMA = 1`
-versions Grade, preparation, and Stack derived signatures independently of
-template topology and texture schemas. Bake freshness still observes the raw
-control values, so equal effective repairs do not hide an authored edit. This
-authoring boundary adds no template group, role Image, or texture-layout change.
-Node-owned claims clear on an
-actual frame or subframe change; repeated notifications at the same time do
-not clear them. Shared Grade claims survive timeline changes. A Peak change
-clears claims and resolves the new hue geometry and radial Adaptance limits in
-one transaction. Reset, copy, conversion, load, and undo adapters must preserve
-this ownership boundary rather than writing metadata on their own.
-
-The 24 hue controls and eight Adaptance axis controls have custom RNA
-getters/setters backed by explicit ID-property keys. Blender's native
-`is_property_set()` and `property_unset()` do not describe or clear that
-storage. Reset therefore removes those keys explicitly, while ordinary Color
-properties retain native RNA handling. The authoring effect consumer records
-the actual key presence before a write and restores it on failure: an absent
-key remains absent rather than becoming an explicitly stored default.
-Ownership metadata stays inside the existing transaction and clear effects;
-this storage repair adds no policy state or numerical signature field.
-
-Animation uses a different admission path. Invalid sampled hue rows are
-projected to the unique closest feasible lifted angles under squared-angle
-distance. The repair solve uses a 4.0001° gap before float32 storage, then
-checks the stored row against the public 4° minimum; an already-valid row is
-preserved exactly. Finite out-of-range Adaptance targets
-are shortened along their a/b ray; nonfinite requests fail visibly. These
-effective settings feed preparation without changing authored values,
-keyframes, or ownership claims. **Limited** compares raw with effective
-settings and is not an independent persisted validity flag.
-
-![Color authoring and evaluated constraints](../assets/illustrations/grade-policy/10-color-authoring-sequence.svg)
-
-<p class="figure-caption">The runtime solves geometry and asks the scalar policy for capture or clear permission. One consumer applies the composed settings/claim effects before requesting ordinary preparation. Invalid animated samples produce effective settings without rewriting keys.</p>
-
-The symbolic requirements establish scalar ownership and effect admission;
-they do not prove the numerical optimizer or float equality at the return
-position. Runtime and numerical tests cover the cyclic geometry, exact captured
-baselines, push/restore interactions, and evaluation projection. The scalar
-proof, nine numerical checks, and 15 reversible-edit runtime checks pass. Native
-animation, conversion, and provenance-only undo checks also pass on current
-Blender and LTS. The [Blender validation record](testing.md#blender-extension)
-separately records LTS native undo crashes before the hue checks and the active
-[fallback-lifetime repair](#persistent-fallback-lifetime-and-undo). Earlier
-passing retries do not establish that this separate defect is fixed. The
-earlier Stage 3 receipts do not certify these authoring adapters.
+The Warp numerical tests cover boundary projection, neighboring-handle
+compensation, control-family isolation, and forward/inverse round trips. The
+reference model also records a conservative analytic box and its
+invertibility witness. All six anchors in this box can simultaneously use
+independent radial and perpendicular spreads in [-10%, 10%], hue offsets in
+[-12°, 12°], and exposure in [-1, 1] stops. The local matrix's squared
+Frobenius distance from identity is at most
+2(0.01 + 1.1(1309/6250)^2), below (171/500)^2. Convex interpolation preserves
+the resulting operator-norm bound e = 171/500. It gives positive determinant
+at least (1-e)^2, and the angular Jacobian numerator stays above
+116137/39250000. Adjacent radial-hue destinations have gaps of at least 36°,
+which sum to 360° around the wheel. The positive, strictly increasing hue map
+therefore has degree one, and the positive radial scale preserves one-to-one
+mapping. The detailed derivation is in the reference model's Warp documentation.
 
 ## Preparation: latest demand, one worker
 
