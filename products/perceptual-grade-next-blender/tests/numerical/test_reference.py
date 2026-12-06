@@ -1,158 +1,58 @@
-"""Independent curve/settings comparison, separate from native transport."""
+"""Check the Blender Linear matrix and Tone table against the independent reference."""
+
 from dataclasses import asdict, replace
-import importlib
-import json
 import unittest
-from unittest.mock import patch
+
 import numpy as np
-from color_tools.kernel import prepare, LinearSettings, ToneSettings
-from color_tools.kernel.tables import build_table, audit_tone
-from color_tools.perceptual_grade_reference import model, grading
-from tools.perceptual_grade.reports import cases, full_cases, oracle
-from tools.perceptual_grade.reports.gpu_report import _json_values
+
+from color_tools.kernel import LinearSettings, ToneSettings
+from color_tools.kernel.prepare import prepare_linear, prepare_tone
+from color_tools.kernel.tables import audit_tone
+from color_tools.perceptual_grade_reference import model
+from color_tools.perceptual_grade_reference.dctl_stages import ToneStage, ToneStageSettings
 
 
 class ReferenceTests(unittest.TestCase):
-    def test_full_ui_settings_are_reportable(self):
-        # Fit-boundary settings retain NumPy integer scalars from their source
-        # arrays. Reporting must preserve those values after a successful run.
-        for name, linear, tone, color in full_cases.ui_boundaries():
-            with self.subTest(case=name):
-                settings = dict(linear=asdict(linear), tone=asdict(tone), color=asdict(color))
-                encoded = json.dumps(_json_values(settings), allow_nan=False)
-                self.assertEqual(json.loads(encoded), _json_values(settings))
-        self.assertEqual(_json_values(np.array([np.int64(7)])), [7])
-        self.assertEqual(_json_values(np.float32(float('inf'))), 'inf')
-        self.assertIs(_json_values(np.bool_(False)), False)
-
     def test_linear_controls_individually_and_combined(self):
-        controls=[LinearSettings()]
-        for name,values in {'exposure':(-6.,6.), 'source_xy':((0.,0.),(.9,.9),(.3,.35)),
-                            'balance':((-2.,0.),(0.,2.)), 'spread':((-100.,0.),(0.,150.)),
-                            'heading':((-180.,0.),(0.,180.))}.items():
-            controls.extend(replace(LinearSettings(),**{name:value}) for value in values)
-        controls.extend(linear for _,linear,_ in cases.grades())
-        controls.append(LinearSettings(matrix=((1.,.2,0.),(0.,0.,0.),(0.,0.,1.))))
-        for linear in controls:
-            with self.subTest(linear=linear):
-                prepared=prepare(linear)
-                lp,_=oracle.parameters(linear,ToneSettings())
-                expected=model.linear_matrix(lp,model.xyz_from_xy(model.WHITES['D65']))
-                np.testing.assert_allclose(prepared.linear.xyz_matrix,expected,rtol=3e-12,atol=3e-12)
+        default = LinearSettings()
+        controls = [default]
+        for field, values in {
+            'exposure': (-6., 6.),
+            'source_xy': ((0., 0.), (.9, .9), (.3, .35)),
+            'balance': ((-2., 0.), (0., 2.)),
+            'spread': ((-100., 0.), (0., 150.)),
+            'heading': ((-180., 0.), (0., 180.)),
+        }.items():
+            controls.extend(replace(default, **{field: value}) for value in values)
+        controls.extend((
+            LinearSettings(exposure=1., source_xy=(.28, .36), balance=(-.5, .25),
+                           spread=(40., -20.), heading=(-45., 35.)),
+            LinearSettings(matrix=((1., .2, 0.), (0., 0., 0.), (0., 0., 1.))),
+        ))
+        white = model.xyz_from_xy(model.WHITES['D65'])
+        for settings in controls:
+            with self.subTest(settings=settings):
+                expected = model.linear_matrix(model.LinearSettings(**asdict(settings)), white)
+                np.testing.assert_allclose(prepare_linear(settings).xyz_matrix, expected,
+                                           rtol=3e-12, atol=3e-12)
 
-    def test_scalar_tone_against_reference_and_selected_quantization(self):
-        for name,linear,tone in cases.grades():
-            prepared=prepare(linear,tone)
-            reference=oracle.reference_chroma(tone).tone
-            h=np.r_[0.,np.geomspace(1e-8,1e7,15000),100*reference.source,
-                    np.nextafter(100*reference.source,np.inf)]
-            expected=reference.remap(h)
-            np.testing.assert_allclose(prepared.tone.remap(h),expected,rtol=2e-9,atol=2e-10)
-            quantized=prepared.tone.remap_table(h)
-            # Rounded H/black/span can amplify the sharp-fit curve slope. The
-            # table itself keeps its separate 1e-5 gate; total stage rounding
-            # is bounded by the experiment's 1e-4 numerical acceptance level.
-            self.assertLessEqual(float(np.max(abs(quantized-expected)/np.maximum(1,abs(expected)))),1e-4,name)
-            if prepared.table:
-                self.assertLessEqual(audit_tone(prepared.tone).table.max_error,1e-5)
-                t=np.r_[0.,np.linspace(0,4,32769),np.geomspace(1e-8,1e6,4097)].astype(np.float32)
-                k=np.stack([grading.normalized_kernel(t.astype(float),l,r,reference.width)
-                            for l,r in zip(reference.knots[:-1],reference.knots[1:])],axis=-1)
-                truth=100*(reference.slope*t.astype(float)+k@reference.residual)
-                z=np.minimum(t/np.float32(prepared.table.domain),np.float32(1))
-                table_value=100*(np.float32(prepared.tone.slope)*t+prepared.table.evaluate(z))
-                self.assertLessEqual(float(np.max(abs(table_value-truth)/np.maximum(1,abs(truth)))),1e-5)
-        smooth=prepare(tone=ToneSettings(input_nits=(8., 40., 235., 1150.)))
-        sharp=prepare(tone=ToneSettings(input_nits=(.21, 42., 250., 1300.), black_compression_nits=.2,fit=2.))
-        self.assertEqual(smooth.table.cells,256)
-        self.assertEqual(sharp.table.cells,256)
-        self.assertLessEqual(build_table(sharp.tone,256).max_error,1e-5)
-
-    def test_precision_corpus_obeys_ui_ranges(self):
-        for name,linear,tone in (*cases.grades(),*cases.ui_boundaries()):
-            with self.subTest(case=name):
-                cases.assert_ui_settings(linear,tone)
-                prepared=prepare(linear,tone)
-                if prepared.table:
-                    self.assertLessEqual(audit_tone(prepared.tone).table.max_error,1e-5)
-
-    def test_signed_raw_oracle_has_both_valid_and_invalid_samples(self):
-        pixels=cases.samples()
-        name,linear,tone=list(cases.grades())[-1]
-        for space in cases.SPACES:
-            result=oracle.evaluate(pixels,linear,tone,space)
-            self.assertTrue(np.any(result['valid']))
-            self.assertTrue(np.any(~result['valid']))
-            self.assertTrue(np.isfinite(result['tone'].q).all())
-            self.assertTrue(np.isfinite(result['rgb']).all())
-
-    def test_full_oracle_applies_one_hk_guard_after_chart_warp(self):
-        _, linear, tone, color = next(row for row in full_cases.grades()
-                                     if row[0] == 'all_active')
-        events = []
-        references = []
-        model_constructor = model.Model
-        chart_module = importlib.import_module(
-            'color_tools.perceptual_grade_reference.chart_warp')
-        cube_module = importlib.import_module(
-            'color_tools.perceptual_grade_reference.cube_guard')
-        hk_guard = grading.guard
-        cube_guard = cube_module.guard
-        repairs = []
-
-        def construct(*args, **kwargs):
-            reference = model_constructor(*args, **kwargs)
-            references.append(reference)
-            return reference
-
-        chart_apply = chart_module.ChartWarp.apply_chart
-
-        def apply_chart(warp, chart, *args, **kwargs):
-            events.append('warp')
-            return chart_apply(warp, chart, *args, **kwargs)
-
-        def apply_hk(*args, **kwargs):
-            events.append('hk')
-            repaired = hk_guard(*args, **kwargs)
-            repairs.append((args, repaired))
-            return repaired
-
-        def apply_cube(*args, **kwargs):
-            events.append('cube')
-            return cube_guard(*args, **kwargs)
-
-        with patch.object(oracle.model, 'Model', side_effect=construct), \
-                patch.object(chart_module.ChartWarp, 'apply_chart', apply_chart), \
-                patch.object(grading, 'guard', side_effect=apply_hk), \
-                patch.object(cube_module, 'guard', side_effect=apply_cube):
-            result = oracle.evaluate_full(full_cases.rgba(count=64)[:, :3], linear, tone, color,
-                                          'Linear Rec.709')
-
-        self.assertEqual(len(references), 1)
-        self.assertEqual(events, ['warp', 'hk', 'cube'])
-        self.assertEqual(len(repairs), 1)
-        np.testing.assert_array_equal(repairs[0][0][2], result['reference_energy'])
-        np.testing.assert_array_equal(repairs[0][0][0], result['color'].q)
-        np.testing.assert_array_equal(repairs[0][0][1], result['color'].energy)
-        np.testing.assert_array_equal(result['hk_q'], repairs[0][1][0])
-        np.testing.assert_array_equal(result['hk_energy'], repairs[0][1][1])
-        self.assertTrue(result['guarded'])
-
-    def test_full_oracle_distinguishes_repair_order_with_adaptance_and_scale(self):
-        color = full_cases.guard_before_scale_grade()
-        color = replace(color, web=replace(color.web, log_scale=((-2.,)*6,)*4))
-        linear, tone = LinearSettings(), ToneSettings()
-        for space in cases.SPACES:
-            with self.subTest(space=space):
-                values = full_cases.rgba(space, count=64)[:, :3]
-                result = oracle.evaluate_full(values, linear, tone, color, space)
-                difference = oracle.metrics(result['color'].q, result['hk_q'])
-                self.assertGreater(difference['max_normalized'], 1e-3, difference)
-                self.assertTrue(np.isfinite(result['rgb']).all())
-                np.testing.assert_array_equal(
-                    result['rgb'][np.all(values == 0., axis=-1)], 0.,
-                )
-
-
-if __name__ == '__main__':
-    unittest.main()
+    def test_scalar_tone_and_quantized_table_across_fit_range(self):
+        cases = [
+            ToneSettings(),
+            ToneSettings(input_nits=(.21, 42., 250., 1300.), black_compression_nits=.2, fit=2),
+            *(ToneSettings(input_nits=(8., 40., 235., 1150.), peak_nits=4000,
+                           black_compression_nits=10., fit=fit) for fit in range(-2, 3)),
+        ]
+        for settings in cases:
+            with self.subTest(settings=settings):
+                curve = prepare_tone(settings)
+                reference = ToneStage(ToneStageSettings(**asdict(settings)))
+                h = np.r_[0., np.geomspace(1e-8, 1e7, 15000), 100*reference.source,
+                          np.nextafter(100*reference.source, np.inf)]
+                expected = reference.remap(h)
+                np.testing.assert_allclose(curve.remap(h), expected, rtol=2e-9, atol=2e-10)
+                error = np.abs(curve.remap_table(h) - expected) / np.maximum(1., np.abs(expected))
+                self.assertLessEqual(np.max(error), 1e-4)
+                if curve.active:
+                    self.assertEqual(curve.table.cells, 256)
+                    self.assertLessEqual(audit_tone(curve).table.max_error, 1e-5)

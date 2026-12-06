@@ -18,12 +18,11 @@ NATIVE = frozenset({'bpy', 'gpu', 'gpu_extras', 'blf', 'mathutils'})
 EMITTERS = frozenset({
     'graph.py', 'color_graph.py', 'guard_graph.py', 'stage2_graph.py',
     'persistent.py', 'lut_graph.py', 'stack_graph.py', 'wrapper_graph.py',
-    'lut_shader_emitter.py',
+    'lut_shader_emitter.py', 'stack_inverse_shader.py',
     'parameter_color.py', 'compositor_output.py',
 })
 KERNEL_RESOURCES = frozenset({
-    'output_boundary.npz', 'node_templates.blend', 'node_templates.json',
-    'grade_stack.glsl',
+    'output_boundary.npz', 'node_templates.blend', 'node_templates.json', 'grade_stack.glsl',
 })
 
 
@@ -88,7 +87,9 @@ class ArchitectureTests(unittest.TestCase):
             api=importlib.import_module(namespace+'.kernel')
             templates=importlib.import_module(namespace+'.kernel.node_templates')
             importlib.import_module(namespace+'.kernel.stage2_bindings')
-            prepared=api.prepare(tone=api.ToneSettings(input_nits=(8.,40.,235.,1150.)))
+            prepared=api.prepare(api.Settings(
+                tone=api.ToneSettings(input_nits=(8.,40.,235.,1150.)),
+            ))
             boundary=importlib.import_module(namespace+'.kernel.boundary')
             geometry=boundary.prepare_boundary(prepared.fl,prepared.aw,prepared.gamma)
             self.assertEqual(geometry.pixels.shape,(321,513,4))

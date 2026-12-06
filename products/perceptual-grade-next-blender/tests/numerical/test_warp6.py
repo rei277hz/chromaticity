@@ -1,0 +1,180 @@
+"""Certified-domain and forward/inverse checks for the six-anchor Warp."""
+
+import math
+import unittest
+
+import numpy as np
+
+from color_tools.kernel.warp6 import (
+    ANCHOR_DEGREES,
+    FIELD_RANGES,
+    Warp6Settings,
+    _radial_gaps,
+    _sector_for_output,
+    apply_state,
+    certificate,
+    project,
+)
+
+
+class Warp6Tests(unittest.TestCase):
+    def test_large_analytic_box_is_certified(self):
+        rng = np.random.default_rng(20261206)
+        for _ in range(64):
+            settings = Warp6Settings(
+                exposure_stops=tuple(rng.uniform(-1., 1., 6)),
+                radial_spread=tuple(rng.uniform(-10., 10., 6)),
+                radial_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
+                perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
+                perpendicular_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
+            )
+            with self.subTest(settings=settings):
+                self.assertTrue(certificate(settings))
+
+    def test_settings_use_blender_rna_binary32_values(self):
+        value = 0.123456789
+        settings = Warp6Settings(exposure_stops=(value,) * 6)
+        self.assertEqual(settings.exposure_stops, (float(np.float32(value)),) * 6)
+        projected = project(
+            Warp6Settings(), active_field="radial_spread", active_index=0,
+            requested=value,
+        )
+        self.assertEqual(projected.radial_spread[0], float(np.float32(value)))
+        self.assertTrue(certificate(projected))
+
+    def test_animation_projection_preserves_independent_exposure(self):
+        settings = Warp6Settings(
+            exposure_stops=(1., -.75, .5, -.25, .125, -.5),
+            radial_spread=(150., -100., 150., -100., 150., -100.),
+            radial_hue_offset=(180., -180., 180., -180., 180., -180.),
+            perpendicular_spread=(90., -90., 90., -90., 90., -90.),
+            perpendicular_hue_offset=(90., -90., 90., -90., 90., -90.),
+        )
+        projected = project(settings)
+        self.assertTrue(certificate(projected))
+        self.assertEqual(projected.exposure_stops, settings.exposure_stops)
+
+    def test_inverse_round_trip_in_the_analytic_box(self):
+        rng = np.random.default_rng(20261207)
+        states = rng.normal(size=(512, 3))
+        states[:, 0] *= 120.
+        states[:, 1:] *= 80.
+        states = np.concatenate((states, np.array(((0., 0., 0.),
+                                                   (0., 1.e-10, -1.e-10),
+                                                   (100., 0., 0.)))), axis=0)
+        for _ in range(24):
+            settings = Warp6Settings(
+                exposure_stops=tuple(rng.uniform(-1., 1., 6)),
+                radial_spread=tuple(rng.uniform(-10., 10., 6)),
+                radial_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
+                perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
+                perpendicular_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
+            )
+            restored = apply_state(apply_state(states, settings), settings, invert=True)
+            with self.subTest(settings=settings):
+                np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
+
+    def test_analytic_box_boundary_is_certified_and_round_trips(self):
+        settings = Warp6Settings(
+            exposure_stops=(1., -1., 1., -1., 1., -1.),
+            radial_spread=(10., -10., 10., -10., 10., -10.),
+            radial_hue_offset=(12.0, -12.0, 12.0, -12.0, 12.0, -12.0),
+            perpendicular_spread=(-10., 10., -10., 10., -10., 10.),
+            perpendicular_hue_offset=(-12.0, 12.0, -12.0, 12.0, -12.0, 12.0),
+        )
+        self.assertTrue(certificate(settings))
+        states = np.asarray(((0., 1., 0.), (40., -2., 3.), (-20., 5., -4.)))
+        restored = apply_state(apply_state(states, settings), settings, invert=True)
+        np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
+
+    def test_output_sector_selection_uses_wrapped_radial_hue_gaps(self):
+        settings = Warp6Settings(
+            radial_hue_offset=(180., -180., 180., -180., 180., -180.),
+        )
+        self.assertEqual(_radial_gaps(settings), (60.,) * 6)
+        sector, position, gap = _sector_for_output(math.radians(-60.), settings)
+        self.assertEqual(sector, 1)
+        self.assertAlmostEqual(position, 30.)
+        self.assertEqual(gap, 60.)
+
+    def test_image_warp_matches_uniform_rotation_and_gain(self):
+        stops = .25
+        degrees = 35.
+        settings = Warp6Settings(
+            radial_hue_offset=(degrees,) * 6,
+            perpendicular_hue_offset=(degrees,) * 6,
+            exposure_stops=(stops,) * 6,
+        )
+        rng = np.random.default_rng(42)
+        states = rng.normal(size=(11, 15, 3))[:, ::2, :]
+        states[0, 0] = 0.
+        states[1, 0] = (1., 0., 0.)
+        cosine, sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        rotation = np.array(((1., 0., 0.), (0., cosine, -sine), (0., sine, cosine)))
+        expected = (states @ rotation.T) * 2.**stops
+        np.testing.assert_allclose(apply_state(states, settings), expected, atol=1.e-14)
+        np.testing.assert_allclose(apply_state(states[2, 1], settings), expected[2, 1], atol=1.e-14)
+        self.assertEqual(apply_state(states[:0], settings).shape, (0, 8, 3))
+
+    def test_projection_preserves_a_certified_active_radial_hue_handle(self):
+        requested = 30.
+        projected = project(
+            Warp6Settings(), active_field="radial_hue_offset",
+            active_index=0, requested=requested,
+        )
+        self.assertTrue(certificate(projected))
+        self.assertEqual(projected.radial_hue_offset[0], requested)
+
+    def test_hue_projection_preserves_large_edits_with_coupled_compensation(self):
+        radial_only_ring = Warp6Settings(radial_hue_offset=(70.,) * 6)
+        self.assertFalse(certificate(radial_only_ring))
+
+        compensated = project(
+            Warp6Settings(), active_field="radial_hue_offset",
+            active_index=0, requested=70.,
+        )
+        self.assertTrue(certificate(compensated))
+        self.assertEqual(compensated.radial_hue_offset[0], 70.)
+        self.assertNotEqual(compensated.perpendicular_hue_offset, (0.,) * 6)
+        states = np.asarray(((0., 1., 0.), (40., -2., 3.), (-20., 5., -4.)))
+        restored = apply_state(apply_state(states, compensated), compensated, invert=True)
+        np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
+
+        settings = Warp6Settings()
+        radial = project(
+            settings, active_field="radial_hue_offset",
+            active_index=0, requested=10.,
+        )
+        self.assertTrue(certificate(radial))
+        self.assertEqual(radial.radial_hue_offset[0], 10.)
+        self.assertEqual(radial.perpendicular_hue_offset,
+                         settings.perpendicular_hue_offset)
+
+        perpendicular = project(
+            Warp6Settings(), active_field="perpendicular_hue_offset",
+            active_index=0, requested=90.,
+        )
+        self.assertTrue(certificate(perpendicular))
+        self.assertEqual(perpendicular.perpendicular_hue_offset[0], 90.)
+        self.assertNotEqual(perpendicular.radial_hue_offset, (0.,) * 6)
+
+    def test_all_projected_values_stay_inside_the_authored_control_bounds(self):
+        candidate = Warp6Settings(
+            exposure_stops=(1., -1., 1., -1., 1., -1.),
+            radial_spread=(150., -100., 150., -100., 150., -100.),
+            radial_hue_offset=(180., -180., 180., -180., 180., -180.),
+            perpendicular_spread=(90., -90., 90., -90., 90., -90.),
+            perpendicular_hue_offset=(90., -90., 90., -90., 90., -90.),
+        )
+        projected = project(candidate)
+        self.assertTrue(certificate(projected))
+        for field, (low, high) in FIELD_RANGES.items():
+            with self.subTest(field=field):
+                self.assertTrue(all(low <= value <= high for value in projected.field(field)))
+
+    def test_anchor_contract_is_fixed(self):
+        self.assertEqual(ANCHOR_DEGREES, (30., 90., 150., 210., 270., 330.))
+
+
+if __name__ == "__main__":
+    unittest.main()

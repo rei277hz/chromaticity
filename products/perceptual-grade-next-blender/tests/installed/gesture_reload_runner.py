@@ -333,12 +333,13 @@ def request_reopen():
 def reopen_with_failed_gesture_restore(path):
     node = current_node()
     window_key = current_window().as_pointer()
-    token = nodes._begin_color_gesture(window_key, node, ("adaptance_a_1", "adaptance_b_1"))
+    token = nodes._begin_pair_gesture(window_key, node, node.pg_grade, node.pg_grade.pg_settings,
+                                      ("adaptance_a_1", "adaptance_b_1"))
     assert token is not None
     assert nodes._edit_color_gesture(window_key, token, node, (4.0, -2.0))
     del node
 
-    def fail_restore(_gesture, values):
+    def fail_restore(_gesture, values, *, token=None):
         if values is None:
             report["failed_gesture_restore"] = True
         raise RuntimeError("Injected Color gesture restore failure")
@@ -377,8 +378,9 @@ def loaded(_filepath):
                     "pending_reset": nodes._lifecycle.reset_pending,
                     "observer_count": len(nodes._gesture_state.observers)}
         report["loads"].append(snapshot)
-        assert snapshot["router_timer"], snapshot
         assert snapshot["observer_count"] == 0, snapshot
+        if mode_index != 1:
+            assert snapshot["router_timer"], snapshot
         if mode_index == 2:
             assert snapshot["pending_reset"], snapshot
             original_dispatch = nodes._dispatch_gesture
@@ -392,6 +394,10 @@ def loaded(_filepath):
             finally:
                 nodes._dispatch_gesture = original_dispatch
             snapshot["pending_router_guarded"] = True
+        if mode_index == 1:
+            # Blender clears nonpersistent add-on timers across a load. The
+            # lifecycle reconciler must restore the observer after recovery.
+            assert snapshot["router_timer"] is False
         start_driver(after_load())
     except BaseException:
         finish(traceback.format_exc())
@@ -401,6 +407,8 @@ def after_load():
     global mode_index
     yield from wait_for(lambda: not nodes._lifecycle.reset_pending and observers_ready(),
                         "Loading did not restore exactly one observer per window")
+    assert bpy.app.timers.is_registered(nodes._gesture_router_tick)
+    report["loads"][-1]["router_repaired"] = True
     token = check_observers()
     assert token > previous_token, (token, previous_token)
     report["loads"][-1]["restored_token"] = token

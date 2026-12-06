@@ -1,0 +1,193 @@
+"""Compare the released XYZ DCTL chain with the reference and Blender Grade kernels."""
+
+from dataclasses import asdict, replace
+import unittest
+
+import numpy as np
+
+from color_tools.kernel import (
+    AdaptanceSettings, AppearanceSettings, LinearSettings, OutputSettings,
+    Settings, ToneSettings, Warp6Settings, prepare,
+)
+from color_tools.kernel.warp6 import project
+from color_tools.perceptual_grade_reference import model as reference
+from color_tools.perceptual_grade_reference.responses import State, signed_hk
+from tests.support import cone_reference, oracle
+from tests.support.dctl import STAGES
+
+
+def warp_controls(warp):
+    return {
+        f"{control}{angle}": value
+        for control, values in (
+            ("exposureStops", warp.exposure_stops), ("radialSpread", warp.radial_spread),
+            ("radialHueOffset", warp.radial_hue_offset),
+            ("perpendicularSpread", warp.perpendicular_spread),
+            ("perpendicularHueOffset", warp.perpendicular_hue_offset),
+        )
+        for angle, value in zip(range(30, 360, 60), values)
+    }
+
+
+def active_grade(width):
+    linear = LinearSettings(exposure=.3, source_xy=(.34567, .3585),
+                            balance=(.08, -.12), spread=(5., -4.), heading=(3., -2.))
+    warp = Warp6Settings(
+        exposure_stops=(-.3, .2, -.1, .35, -.2, .1),
+        radial_spread=(-15., 10., 5., -8., 12., -4.),
+        radial_hue_offset=(4., -3., 2., -4., 3., -2.),
+        perpendicular_spread=(8., -12., 6., 10., -5., 4.),
+        perpendicular_hue_offset=(-2., 3., -4., 2., -3., 4.),
+    )
+    tone = ToneSettings(input_nits=(2., 32., 215., 1400.), peak_nits=2000,
+                        black_compression_nits=10., fit=1)
+    adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)),
+                                  half_saturation=.37)
+    appearance = AppearanceSettings(chroma_gain=1.15, chroma_contrast=1.4, saturation_pivot=.35,
+                                    shadow_chroma=.85, highlight_chroma=-.6,
+                                    tone_crossover=.55, tone_crossover_width=width)
+    output = OutputSettings(density=.14, density_pivot=1.1, saturation_compression=True,
+                            saturation_knee=.3, saturation_ceiling=2.)
+
+    controls = {
+        "linear_new": dict(srcWhite=3, globalExposure=.3, le=.08, be=-.12,
+                           ls=5., bs=-4., la=3., ba=-2.),
+        "warp6": warp_controls(warp),
+        "tone_stage": dict(inputShadows=2., inputMidtones=32., inputWhite=215., inputHighlights=1400.,
+                           remapFit=1, blackCompression=10., peakNits=2),
+        "adaptation": {
+            **{f"tone{row}Adaptance{axis}": value for row, target in zip("SMWH", adaptance.targets)
+               for axis, value in zip("AB", target)},
+            "peakNits": 2, "adaptanceHalfSaturation": .37,
+        },
+        "appearance": dict(mutedGain=1.15, saturationContrast=1.4, saturationPivot=.35,
+                           shadowChroma=.85, highlightChroma=-.6, cToneCrossover=.55,
+                           cToneWidth=width),
+        "output_new": dict(subtractiveDensity=.14, densityPivot=1.1, saturationCompression=1,
+                           saturationKnee=.3, saturationCeiling=2.),
+    }
+    blender = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
+                       appearance=appearance, output=output)
+    ref = reference.Settings(
+        linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp), tone=asdict(tone),
+        adaptance=asdict(adaptance), appearance=asdict(appearance),
+        output_density=dict(amount=.14, pivot=1.1),
+        output_compression=dict(enabled=True, knee=.3, ceiling=2.),
+    )
+    return controls, ref, blender
+
+
+class DctlParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Sweep dark, midtone and bright surfaces with the same chromaticities,
+        # then probe mixed-sign XYZ and positive/negative HDR beyond 1024.
+        rgb = np.asarray(((.02, .12, .85), (.7, .05, .13), (.14, .8, .03),
+                          (.25, .23, .21), (.5, .15, .55), (.9, .8, .12)))
+        xyz = rgb @ reference.rgb_matrix("Linear Rec.709").T
+        cls.xyz = np.vstack([xyz * gain for gain in (.01, .12, .5, 1., 4., 10.)] + [
+            ((0., 0., 0.), (-.1, .2, .05), (-.2, -.1, -.35),
+             (.8, -.3, 1.1), (2500., 2000., 1700.), (-2000., -1450., -2400.)),
+        ]).astype(np.float32)
+
+    def assert_chain_matches(self, controls, ref, blender):
+        dctl_xyz = self.xyz
+        for stage in STAGES:
+            dctl_xyz = oracle.run(stage, dctl_xyz, controls.get(stage))
+
+        with np.errstate(divide="raise", invalid="raise"):
+            outputs = {"reference XYZ": reference.Model(ref).forward_xyz(self.xyz)}
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            working = reference.Model(ref, space)
+            rgb = self.xyz @ working.xyz_to_rgb.T
+            alpha = np.linspace(0., 1., len(rgb))
+            result = prepare(replace(blender, space=space)).forward_rgb(np.column_stack((rgb, alpha)))
+            np.testing.assert_array_equal(result[:, 3], alpha)
+            outputs[space] = result[:, :3] @ working.rgb_to_xyz.T
+
+        # Each DCTL boundary stores float32, including the bounded HDR cone wire.
+        # Apply the released DCTL host's 0.1% per-pixel XYZ peak tolerance.
+        tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(dctl_xyz), axis=1))
+        for name, result in outputs.items():
+            with self.subTest(model=name):
+                error = np.max(abs(result - dctl_xyz), axis=1)
+                worst = np.argmax(error / tolerance)
+                self.assertTrue(np.all(error <= tolerance),
+                                (self.xyz[worst], dctl_xyz[worst], result[worst], tolerance[worst]))
+        return dctl_xyz
+
+    def test_shipping_defaults_match_signed_xyz(self):
+        self.assert_chain_matches({}, reference.Settings(), Settings())
+
+    def test_full_grade_at_both_width_limits_and_default(self):
+        previous = None
+        for width in (.25, 1., 2.):
+            with self.subTest(width=width):
+                result = self.assert_chain_matches(*active_grade(width))
+                if previous is not None:
+                    self.assertGreater(np.max(abs(result - previous)), .01)
+                previous = result
+
+    def test_appearance_gain_and_inverse_at_saturation_pivot(self):
+        picker_pivot = .5
+        height = np.array([45., -45., 45., -45., 0., 0.])
+        pivot = 45. * ((34.09902169100728 / 75.) * picker_pivot / np.sqrt(1. - picker_pivot**2))
+        radius = np.array([pivot / 2., pivot, 2. * pivot, 3. * pivot, 0., 10.])
+        zeros = np.zeros_like(radius)
+        input_chart = np.column_stack((height, radius, zeros))
+        input_state = State(np.column_stack((signed_hk(height, radius), radius, zeros)), height * abs(height))
+        input_wire = cone_reference.pack(height, radius, zeros)
+        gain = 2.
+        for contrast in (.1, .5, 2., 4.):
+            with self.subTest(contrast=contrast), np.errstate(divide="raise", invalid="raise", over="raise"):
+                settings = AppearanceSettings(chroma_gain=gain, chroma_contrast=contrast,
+                                              saturation_pivot=picker_pivot)
+                expected = gain * np.array([pivot / (1. + contrast), pivot, pivot * (1. + contrast),
+                                            pivot * (1. + 2. * contrast), 0., 10. * contrast])
+                expected_chart = np.column_stack((height, expected, zeros))
+                expected_state = State(np.column_stack((signed_hk(height, expected), expected, zeros)),
+                                       input_state.energy)
+                stage = reference.Model(reference.Settings(appearance=asdict(settings))).appearance_stage
+                np.testing.assert_allclose(stage.apply_state(input_state).q, expected_state.q, rtol=2.e-14)
+                np.testing.assert_allclose(stage.inverse_state(expected_state).q, input_state.q, rtol=2.e-14)
+                prepared = prepare(Settings(appearance=settings))
+                np.testing.assert_allclose(prepared._appearance_gain(input_chart, settings),
+                                           expected_chart, rtol=2.e-14)
+
+                controls = dict(mutedGain=gain, saturationContrast=contrast, saturationPivot=picker_pivot)
+                expected_wire = cone_reference.pack(height, expected, zeros)
+                np.testing.assert_allclose(oracle.run("appearance", input_wire, controls),
+                                           expected_wire, atol=2.e-5, rtol=2.e-5)
+                np.testing.assert_allclose(oracle.run("appearance", expected_wire, dict(controls, direction=1)),
+                                           input_wire, atol=2.e-5, rtol=2.e-5)
+
+    def test_certified_ui_hue_edits_are_accepted_by_shipping_warp(self):
+        wire = oracle.run("input_new", self.xyz)
+        for field, degrees in (("radial_hue_offset", 70.), ("perpendicular_hue_offset", -90.)):
+            with self.subTest(field=field):
+                settings = project(Warp6Settings(), active_field=field, active_index=0,
+                                   requested=degrees)
+                self.assertEqual(getattr(settings, field)[0], degrees)
+                controls = warp_controls(settings)
+                self.assert_chain_matches({"warp6": controls}, reference.Settings(warp=asdict(settings)),
+                                          Settings(warp=settings))
+                mapped = oracle.run("warp6", wire, controls)
+                restored = oracle.run("warp6", mapped, dict(controls, direction=1))
+                tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(wire), axis=1))
+                np.testing.assert_array_less(np.max(abs(restored - wire), axis=1), tolerance)
+
+    def test_output_rejects_unordered_knee_and_ceiling_even_when_disabled(self):
+        wire = oracle.run("input_new", ((.2, .4, .3),))
+        magenta_xyz = reference.rgb_matrix("Linear Rec.709") @ (1., 0., 1.)
+        for enabled in (False, True):
+            for knee, ceiling in ((.8, .8), (1.1, .9)):
+                with self.subTest(enabled=enabled, knee=knee, ceiling=ceiling):
+                    invalid = oracle.run("output_new", wire, dict(
+                        saturationCompression=int(enabled), saturationKnee=knee, saturationCeiling=ceiling,
+                    ), x=60)
+                    np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
+                    with self.assertRaises(ValueError):
+                        reference.Settings(output_compression=dict(enabled=enabled, knee=knee, ceiling=ceiling))
+                    with self.assertRaises(ValueError):
+                        OutputSettings(saturation_compression=enabled,
+                                       saturation_knee=knee, saturation_ceiling=ceiling)

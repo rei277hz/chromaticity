@@ -79,7 +79,17 @@ def candidates(model, target, prior, forward=None):
     forward = model.forward_xyz if forward is None else forward
     def residual(points):
         x = to_xyz(model, np.sinh(points))
-        return (from_xyz(model, forward(x))-target)/scale
+        try:
+            return (from_xyz(model, forward(x))-target)/scale
+        except ValueError:
+            # Some trial points can be beyond the physical Export decoder.
+            rows = np.full_like(x, 1.e12)
+            for index, row in enumerate(x):
+                try:
+                    rows[index] = (from_xyz(model, forward(row))-target)/scale
+                except ValueError:
+                    continue
+            return rows
     r = residual(z)
     score = np.sum(r*r, axis=-1)
     damping = np.full(len(z), 1e-3)
@@ -165,11 +175,22 @@ def solve(model, xyz, forward=None):
             continue
         target = from_xyz(model, y)
         prior = linear_prior(model, y)
+        try:
+            preimage = model.inverse_prior(y)
+            error = np.max(abs(from_xyz(model, forward(preimage)) - target)) / (1. + np.max(abs(target)))
+            if error <= TOLERANCE:
+                out[index], errors[index], statuses[index] = preimage, error, 'root'
+                continue
+        except (ValueError, FloatingPointError, np.linalg.LinAlgError):
+            pass
         # Exact linear/reset paths still obey the full-forward acceptance test.
         if not model.nonlinear_active:
             values = np.array([[float(min(S(BOUND), max(S(-BOUND), S(v)))) for v in prior]])
-            reproduced = from_xyz(model, forward(to_xyz(model, values)))
-            residual = np.max(np.abs(reproduced-target), axis=-1)/(1+np.max(np.abs(target)))
+            try:
+                reproduced = from_xyz(model, forward(to_xyz(model, values)))
+                residual = np.max(np.abs(reproduced-target), axis=-1)/(1+np.max(np.abs(target)))
+            except ValueError:
+                residual = np.full(1, np.inf)
             if residual[0] > TOLERANCE:
                 values, residual = candidates(model, target, prior, forward)
         else:

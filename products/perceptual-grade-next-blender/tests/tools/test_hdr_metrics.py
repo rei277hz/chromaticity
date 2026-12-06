@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+
 import numpy as np
 
 from tools.perceptual_grade.reports.hdr_metrics import HDRDisplay, compare
@@ -50,7 +51,8 @@ class HdrMetricTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inputs shape mismatch'):
             compare([[1., 2., 3.]], [[1., 2., 3.]], inputs=[[1., 2.]])
         with self.assertRaisesRegex(ValueError, 'reference_rgb shape mismatch'):
-            compare([[1., 2., 3.]], [[1., 2., 3.]], reference_rgb=[[1., 2., 3.], [4., 5., 6.]])
+            compare([[1., 2., 3.]], [[1., 2., 3.]],
+                    reference_rgb=[[1., 2., 3.], [4., 5., 6.]])
 
     def test_witness_has_matching_scene_and_code_values_and_no_full_arrays(self):
         reference = np.array([[[10., 8., 3.], [2., 3., 4.]]])

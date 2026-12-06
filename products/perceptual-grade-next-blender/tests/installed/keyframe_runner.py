@@ -23,6 +23,7 @@ assert addon_utils.enable(
     extension.__name__, default_set=False, handle_error=errors.append,
 ) is extension
 assert not errors and not bpy.app.background, errors
+runtime = importlib.import_module(extension.__name__ + ".application")._runtime
 bpy.context.preferences.edit.use_global_undo = True
 bpy.context.preferences.view.show_splash = False
 # Suppress Quick Setup as well as the splash in this isolated configuration.
@@ -261,18 +262,13 @@ def convert_from_menu(target_kind):
     region = window_region()
     with bpy.context.temp_override(window=current_window(), area=current_area(),
                                    region=region):
-        assert bpy.ops.node.view_selected() == {"FINISHED"}
-    yield .2
-    node = current_node()
-    x, y = region.view2d.view_to_region(
-        node.location.x + node.width / 2, node.location.y - 12, clip=False,
-    )
-    position = region.x + x, region.y + y
-    del node, region
+        assert bpy.ops.perceptual_grade.convert_grade.poll()
+    position = region.x + region.width // 3, region.y + region.height // 2
     send("MOUSEMOVE", "NOTHING", position)
     yield .1
-    send("RIGHTMOUSE", "PRESS", position)
-    send("RIGHTMOUSE", "RELEASE", position)
+    with bpy.context.temp_override(window=current_window(), area=current_area(),
+                                   region=region):
+        bpy.ops.wm.call_menu("INVOKE_DEFAULT", name="NODE_MT_context_menu")
     yield .2
     # The extension appends its conversion command to the native node popup.
     # Activate that actual item so a missing or disabled menu fails this test.
@@ -337,7 +333,7 @@ def run_case():
     }
     case["action_owner"] = current_tree().name
     bpy.context.scene.frame_set(1)
-    for field, value in zip(FIELDS, (1.25, 0.25)):
+    for field, value in zip(FIELDS, (1.25, 1)):
         yield from insert_key_from_menu(field, positions[field], 1, value)
     assert len(curves()) == len(FIELDS)
     # Reset the fixture so the I checks must insert their own keys.
@@ -345,7 +341,7 @@ def run_case():
     assert not curves()
     current_area().tag_redraw()
     yield .1
-    for frame, values in ((1, (0.0, -0.5)), (3, (2.0, 0.5))):
+    for frame, values in ((1, (0.0, 0)), (3, (2.0, 2))):
         bpy.context.scene.frame_set(frame)
         for field, value in zip(FIELDS, values):
             yield from insert_key(field, positions[field], frame, value)
@@ -353,7 +349,7 @@ def run_case():
         assert len(curve(field).keyframe_points) == 2
         case["keyed_fields"].append(field)
 
-    for field, value in zip(FIELDS, (2.0, 0.5)):
+    for field, value in zip(FIELDS, (2.0, 2)):
         position = positions[field]
         yield from hover(field, position)
         send("I", "PRESS", position, alt=True)
@@ -370,7 +366,7 @@ def run_case():
     bpy.context.scene.frame_set(2)
     yield from wait_for(
         lambda: abs(current_node().exposure - 1.0) < 1e-6
-        and abs(current_node().fit) < 1e-6,
+        and current_node().fit == 1,
         "Native sidebar keys did not evaluate the authoritative Grade settings",
     )
 
@@ -410,7 +406,7 @@ def run_case():
     bpy.context.scene.frame_set(2, subframe=.25)
     yield from wait_for(
         lambda: abs(current_node().exposure - 1.25) < 1e-6
-        and abs(current_node().fit - .125) < 1e-6,
+        and current_node().fit == 1,
         "Grade conversion fixture did not evaluate its current subframe",
     )
     with bpy.context.temp_override(window=current_window(), area=current_area(),
@@ -424,7 +420,7 @@ def run_case():
         "fit": float(grade.pg_tone.fit),
     }
     assert abs(case["converted_values"]["exposure"] - 1.25) < 1e-6
-    assert abs(case["converted_values"]["fit"] - .125) < 1e-6
+    assert case["converted_values"]["fit"] == 1
     del grade
 
     send("Z", "PRESS", position, ctrl=True)
@@ -446,7 +442,7 @@ def run_case():
     bpy.context.scene.frame_set(3)
     grade = current_node().pg_grade
     assert abs(grade.pg_linear.exposure - 1.25) < 1e-6
-    assert abs(grade.pg_tone.fit - .125) < 1e-6
+    assert grade.pg_tone.fit == 1
     del grade
     case["conversion_undo_redo"] = True
 
@@ -456,6 +452,10 @@ def run():
     send("ESC", "PRESS", (10, 10))
     send("ESC", "RELEASE", (10, 10))
     yield .2
+    yield from wait_for(
+        lambda: runtime.scheduler.phase == "ready" and not nodes._lifecycle.reset_pending,
+        "Grade startup reconciliation did not finish",
+    )
     for tree_type in (nodes.SHADER_TREE, nodes.COMPOSITOR_TREE):
         yield from run_case()
     report["passed"] = True

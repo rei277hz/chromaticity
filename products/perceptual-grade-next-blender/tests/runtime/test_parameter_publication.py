@@ -121,7 +121,6 @@ class BankedResourceTests(unittest.TestCase):
         )
         cls.parameter_roles = cls.schema.PARAMETER_ROLES
         cls.role_shapes = cls.schema.PARAMETER_ROLE_SHAPES
-        cls.role_binding = cls.stage2.PARAMETER_ROLE_BINDING
         stage2_parameters = importlib.import_module(
             "grade_banked_resources_test.kernel.stage2_parameters"
         )
@@ -266,17 +265,16 @@ class BankedResourceTests(unittest.TestCase):
         self.assertIs(resource.image, self.first)
         self.assertEqual(resource.generation, 1)
 
-    def test_missing_or_mixed_role_bundle_is_not_adopted(self):
-        role = self.parameter_roles[-1]
-        self.first[self.role_binding + role] = None
-        resource = self.cache.resource(self.node, "linear")
-        self.assertIsNone(resource.banks)
-        self.first[self.role_binding + role] = self.first_images[role]
+    def test_missing_bank_image_is_not_adopted(self):
+        for tree in (self.shader, self.compositor):
+            del tree[self.stage2.PARAMETER_BANK_BINDINGS[0]]
+        self.assertIsNone(self.cache.resource(self.node, "linear").banks)
+
+    def test_reader_pointing_to_the_wrong_bank_is_not_adopted(self):
         for tree in (self.shader, self.compositor):
             reader = next(item for item in tree.nodes
-                          if item.get(self.stage2.PARAMETER_READER_BANK) == 0
-                          and item.get(self.stage2.PARAMETER_READER_ROLE) == role)
-            reader.image = self.second_images[role]
+                          if item.get(self.stage2.PARAMETER_READER_BANK) == 0)
+            reader.image = self.second
         self.assertIsNone(self.cache.resource(self.node, "linear").banks)
 
     def test_mixed_generation_bundle_receipt_is_not_adopted(self):
@@ -285,22 +283,17 @@ class BankedResourceTests(unittest.TestCase):
         self.assertFalse(self.schema.parameter_bundle_receipt_matches(self.first))
         self.assertIsNone(self.cache.resource(self.node, "linear").banks)
 
-    def test_bank_pair_rejects_shared_role_image(self):
-        role = self.parameter_roles[-1]
-        second, second_images = self._make_bank(21, 0.)
-        second_images[role] = self.first_images[role]
-        second[self.role_binding + role] = second_images[role]
-        banks = (self.first, second)
-        self.assertTrue(all(self.schema.parameter_bundle_receipt_matches(bank)
-                            for bank in banks))
+    def test_bank_pair_rejects_the_same_parameter_image(self):
+        banks = (self.first, self.first)
+        self.assertTrue(self.schema.parameter_bundle_receipt_matches(self.first))
         with self.assertRaisesRegex(ValueError, "two valid banks"):
             self.cache.set_banks(self.module.GradeResource(), banks, 0, 0)
 
         for tree in (self.shader, self.compositor):
-            tree[self.stage2.PARAMETER_BANK_BINDINGS[1]] = second
+            tree[self.stage2.PARAMETER_BANK_BINDINGS[1]] = self.first
             for reader in tree.nodes:
                 if reader.get(self.stage2.PARAMETER_READER_BANK) == 1:
-                    reader.image = second_images[reader[self.stage2.PARAMETER_READER_ROLE]]
+                    reader.image = self.first
         self.assertIsNone(self.cache.resource(self.node, "linear").banks)
 
     def test_retirement_retries_preserve_role_identities_after_primary_removal(self):

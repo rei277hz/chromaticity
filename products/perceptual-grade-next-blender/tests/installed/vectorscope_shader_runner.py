@@ -27,6 +27,7 @@ scope_analysis = importlib.import_module(
     extension.__name__ + ".features.vectorscope.analysis",
 )
 drag_checks = runpy.run_path(str(Path(__file__).with_name("vectorscope_drag_checks.py")))
+expected_grade = drag_checks["ExpectedGrade"](extension)
 clock = drag_checks["FixtureClock"](bpy.context.window_manager)
 pointer = drag_checks["ScopePointer"](nodes, vectorscope_ui, clock)
 errors = []
@@ -163,7 +164,7 @@ def runtime_diagnostics():
             log_tail = stream.read().decode(errors="replace")
     return {
         "active_capture": None if active is None else {
-            "source": active.source,
+            "source": active.ticket.source_signature,
             "generation": active.ticket.generation,
             "job_cancelled": job.cancelled,
             "probe_state": None if probe_job is None else probe_job.state,
@@ -216,34 +217,35 @@ def wait_for(predicate, message, timeout=WAIT_TIMEOUT_SECONDS):
         yield 0.05
 
 
-def current(previous=None):
+def current():
     value = state()
-    if value is None or value.status != "current" or value.brightness is None:
-        return False
-    brightness = np.asarray(value.brightness)
-    return previous is None or not np.array_equal(brightness, previous)
+    return value is not None and value.status == "current" and value.brightness is not None
 
 
-def matches(color, exposure=0.0):
+def final_pixel(color):
+    return expected_grade.pixel(pointer.settings(tree.nodes.active), color)
+
+
+def matches(color):
     if not current():
         return False
     brightness = state().brightness
     if not np.any(brightness > 0):
         return False
-    expected = chroma_bin(encoded_rgb(color, exposure))
+    expected = chroma_bin(encoded_rgb(final_pixel(color)))
     peak = np.unravel_index(np.argmax(brightness), brightness.shape)
     return max(abs(actual - target) for actual, target in zip(peak, expected)) <= 1
 
 
-def mixed_peaks(display, linear):
+def mixed_peaks(display, settings):
     if display is None or display.status != "current" or display.rgba is None:
         return None
     trace = complete_trace(display)
     peaks = []
     for sample in (red, blue):
         code, _cb, _cr = scope_analysis._project_rgb(
-            np.asarray(sample[:3], dtype=np.float64), linear.rgb_matrix,
-            scope_analysis.linear_to_rec709(linear.space),
+            expected_grade.pixel(settings, sample)[:3], np.eye(3),
+            scope_analysis.linear_to_rec709(settings.space),
         )
         row, column = chroma_bin(code)
         neighborhood = trace[row - 1:row + 2, column - 1:column + 2]
@@ -325,20 +327,20 @@ def scenario():
     yield from wait_for(lambda: matches(red), "Shader AOV capture did not plot the first UV sample")
     first = np.asarray(state().brightness).copy()
     assert first.shape == (144, 144) and np.sum(first) > 0
-    assert_solid_trace(state(), red)
+    assert_solid_trace(state(), final_pixel(red))
     report["initial_shape"] = list(first.shape)
     report["shader_aov_visible"] = True
     previous_captures = len(capture_jobs)
     grade.exposure = 1.0
-    yield from wait_for(lambda: matches(red, 1.0), "Shader Linear edit did not refresh")
-    assert_solid_trace(state(), red, 1.0)
+    yield from wait_for(lambda: matches(red), "Shader Linear edit did not refresh")
+    assert_solid_trace(state(), final_pixel(red))
     assert len(capture_jobs) == previous_captures, "Shader Linear edit recaptured unchanged inputs"
     report["linear_edit_refreshed"] = True
     for item in uv.uv:
         item.vector = (0.75, 0.5)
     mesh.update()
     mesh.update_tag()
-    yield from wait_for(lambda: matches(blue, 1.0), "Shader UV edit did not move the vectorscope peak")
+    yield from wait_for(lambda: matches(blue), "Shader UV edit did not move the vectorscope peak")
     assert len(capture_jobs) > previous_captures, "Shader UV edit reused stale samples"
     report["uv_edit_refreshed"] = True
     grade.exposure = 0.0
@@ -600,7 +602,6 @@ def scenario():
             kind: capture_jobs.count(kind) for kind in ("input", "appearance")
         }
         before = pointer.settings(shared)
-        previous_trace = np.asarray(state().brightness).copy()
         runtime = vectorscope_ui._runtime
         start = pointer.control_point("R", shared)
         yield from pointer.press_at(start, "R", shared)
@@ -646,7 +647,7 @@ def scenario():
                 "sample_count": len(runtime.samples),
                 "queued": tuple(runtime.queued),
                 "active_capture": (None if runtime.active is None
-                                   else runtime.active[0].capture_signature),
+                                   else runtime.active.ticket.capture_signature),
                 "scheduler_active": scheduler_runtime.coordinator.active,
                 "gpu_owner": (None if "gpu" not in scheduler_runtime.coordinator._resource_owners
                               else scheduler_runtime.coordinator._resource_owners[
@@ -691,9 +692,14 @@ def scenario():
             )
             assert nodes._gesture_token(window.as_pointer()) is not None
             yield 0.01
-        assert current(previous_trace), (
-            label, "matching vectorscope publication did not update the visible trace",
-        )
+        assert current(), (label, "the current Grade has no published trace")
+        ticket = runtime.demands[scope_editor_key]
+        samples = runtime._cached_samples(ticket.capture_signature)
+        settings = pointer.settings(shared)
+        processed = expected_grade.prepare(settings).forward_rgb(samples)
+        expected = scope_analysis.analyze(processed, np.eye(3), settings.space)
+        np.testing.assert_allclose(state().rgba, expected, rtol=0., atol=1e-5,
+                                   err_msg=label)
         published_at = measure["published_at"]
         published_at_ns = measure["published_at_ns"]
         assert published_at is not None, (label, "no current plot publication receipt")
@@ -831,7 +837,7 @@ def scenario():
     mesh.update_tag()
     yield from wait_for(
         lambda: (payload := scheduler_runtime.payloads.get(scope_editor_key)) is not None
-        and mixed_peaks(state(), payload.linear) is not None,
+        and mixed_peaks(state(), payload.settings) is not None,
         "Shared Shader scope did not plot both chroma samples before source-white drag",
     )
 
@@ -879,11 +885,11 @@ def scenario():
     }
     yield from wait_for(
         lambda: (payload := scheduler_runtime.payloads.get(scope_editor_key)) is not None
-        and mixed_peaks(state(), payload.linear) is not None,
+        and mixed_peaks(state(), payload.settings) is not None,
         "Shader UV capture did not plot both encoded source colors",
     )
     red_density, blue_density = mixed_peaks(
-        state(), scheduler_runtime.payloads[scope_editor_key].linear,
+        state(), scheduler_runtime.payloads[scope_editor_key].settings,
     )
     assert red_density > blue_density, (red_density, blue_density)
     report["mixed_trace_rgb"] = True
@@ -899,7 +905,7 @@ def scenario():
     )
     histogram = complete_tone_histogram(state())
     yield from wait_for(appearance_current,
-                        "Shared Shader Tone did not plot pre-Stage-3 appearance")
+                        "Shared Shader Tone did not plot final appearance")
     original_appearance = state().appearance.rgba
     appearance_captures = capture_jobs.count("appearance")
     assert appearance_captures == 0
@@ -915,7 +921,7 @@ def scenario():
     )
     previous_appearance = state().appearance
     panel_edit_started = time.monotonic()
-    shared.pg_grade.pg_tone.fit += 0.1
+    shared.pg_grade.pg_tone.fit = -1
     yield from wait_for(
         lambda: (value := state()) is not None
         and value.appearance_status in {"retained", "updating"}
@@ -1006,7 +1012,7 @@ def scenario():
     )
     yield from wait_for(
         lambda: appearance_current(previous_trace),
-        "Shared Shader Tone Fit did not refresh pre-Stage-3 appearance",
+        "Shared Shader Tone Fit did not refresh final appearance",
     )
     drag_to_current_seconds = time.monotonic() - drag_started
     assert capture_jobs.count("input") == input_captures
@@ -1016,7 +1022,7 @@ def scenario():
         "drag_to_current": drag_to_current_seconds,
     }
     report["appearance_retained_during_update"] = True
-    report["appearance_cpu_stage12_analysis"] = True
+    report["appearance_complete_grade_analysis"] = True
     report["appearance_final_current_after_drag"] = True
     report["appearance_stream_publication_during_drag"] = True
     report["tone_histogram_stream_publication_during_drag"] = True
@@ -1025,57 +1031,66 @@ def scenario():
     tone_appearance = state().appearance.rgba
     tone_histogram = complete_tone_histogram(state())
     appearance_captures = capture_jobs.count("appearance")
-    shared.pg_grade.pg_color.web_chroma_2_5 = -1.0
-    after_warp = state()
-    assert after_warp.appearance_status == "current"
-    assert after_warp.appearance.rgba is tone_appearance
-    assert (after_warp.tone_histogram is not None
-            and np.array_equal(after_warp.tone_histogram, tone_histogram))
+    shared.pg_grade.pg_settings.warp_exposure_stops_0 = -.8
+    shared.pg_grade.pg_settings.warp_exposure_stops_4 = -.8
+    yield from wait_for(lambda: appearance_current(tone_appearance),
+                        "Warp did not change the final Shader Appearance Distribution")
+    assert complete_tone_histogram(state()) is not tone_histogram
     assert capture_jobs.count("input") == input_captures
     assert capture_jobs.count("appearance") == appearance_captures == 0
-    demand = scheduler_runtime.demands.get(scope_editor_key)
-    payload = scheduler_runtime.payloads.get(scope_editor_key)
-    assert after_warp.status == "current"
-    assert (after_warp.tone_histogram is not None
-            and np.array_equal(after_warp.tone_histogram, tone_histogram))
-    report["appearance_pre_stage3_stable_under_warp"] = True
+    report["appearance_final_tracks_warp"] = True
 
-    tone = shared.pg_grade.pg_tone
+    ticket = scheduler_runtime.demands[scope_editor_key]
+    samples = scheduler_runtime._cached_samples(ticket.capture_signature)
+    settings = pointer.settings(shared)
+    processed = expected_grade.prepare(settings).forward_rgb(samples)
+    expected_vectorscope = scope_analysis.analyze(processed, np.eye(3), settings.space)
+    yield from pointer.click_control("linear_tab", shared)
+    yield from wait_for(current, "Warp did not publish the Shader Linear vectorscope")
+    np.testing.assert_allclose(complete_trace(state()), expected_vectorscope,
+                               rtol=0., atol=1e-5)
+    yield from pointer.click_control("tone_tab", shared)
+    yield from wait_for(appearance_current, "The Shader Tone display did not return after Warp")
+    report["vectorscope_final_tracks_warp"] = True
+
+    appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
-    tone.muted_gain = -2.0
-    tone.shadow_chroma = -2.0
-    tone.tone_crossover = .50
+    appearance.chroma_gain = .4
+    appearance.chroma_contrast = 1.8
+    appearance.shadow_chroma = -2.0
+    appearance.tone_crossover = .50
     yield from wait_for(lambda: appearance_current(before_chroma),
-                        "Shared Shader Tone controls did not refresh pre-Stage-3 appearance")
-    for field, delta in (("saturation_crossover", (32, 0)), ("tone_crossover", (0, 18))):
+                        "Shared Shader Tone controls did not refresh final appearance")
+    for field, delta in (("saturation_pivot", (32, 0)), ("tone_crossover", (0, 18)),
+                         ("tone_crossover_width", (24, 0))):
         before_crossover = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
-        crossover = getattr(tone, field)
+        crossover = getattr(appearance, field)
         start = pointer.control_point(field, shared)
         yield from pointer.press_at(start, field, shared)
         end = start[0] + delta[0], start[1] + delta[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        yield from wait_for(lambda: getattr(tone, field) > crossover,
+        yield from wait_for(lambda: getattr(appearance, field) > crossover,
                             f"{field} drag did not change its control")
-        assert getattr(tone, field) > crossover
+        assert getattr(appearance, field) > crossover
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         yield from wait_for(lambda: appearance_current(before_crossover),
-                            f"{field} did not publish its pre-Stage-3 appearance")
+                            f"{field} did not publish its final appearance")
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures
         report[field + "_derived_update"] = True
 
     previous_appearance = state().appearance.rgba
-    tone.tone_crossover = .20
+    appearance.tone_crossover = .20
     yield from wait_for(
         lambda: appearance_current(previous_appearance),
         "Lower tone crossover did not publish its exact appearance",
     )
     pointer.appearance_gain_point("highlight_chroma", shared)
 
-    gain_fields = ("muted_gain", "vivid_gain", "shadow_chroma", "highlight_chroma")
+    gain_fields = ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma")
     for field in gain_fields:
-        before_gain = pointer.settings(shared).tone
+        before_gain = pointer.settings(shared).appearance
         before_appearance = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
         start = pointer.control_point(field, shared)
@@ -1083,17 +1098,17 @@ def scenario():
         end = start[0] + 12, start[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
         yield from wait_for(
-            lambda: getattr(pointer.settings(shared).tone, field) > getattr(before_gain, field),
+            lambda: getattr(pointer.settings(shared).appearance, field) > getattr(before_gain, field),
             f"{field} drag did not change its control",
         )
-        assert getattr(pointer.settings(shared).tone, field) > getattr(before_gain, field)
-        assert all(getattr(pointer.settings(shared).tone, other) == getattr(before_gain, other)
+        assert getattr(pointer.settings(shared).appearance, field) > getattr(before_gain, field)
+        assert all(getattr(pointer.settings(shared).appearance, other) == getattr(before_gain, other)
                    for other in gain_fields if other != field)
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         # A gain can leave the sampled colors in the same density bins.
         yield from wait_for(
             lambda: appearance_current() and state().appearance.rgba is not before_appearance,
-            f"{field} did not publish its pre-Stage-3 appearance",
+            f"{field} did not publish its final appearance",
         )
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures

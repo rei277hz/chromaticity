@@ -15,6 +15,7 @@ import bpy
 
 repository, report_path = map(Path, sys.argv[sys.argv.index("--") + 1:])
 bpy.context.preferences.view.show_splash = False
+bpy.ops.wm.save_userpref()
 bpy.context.preferences.extensions.repos.new(
     name="Perceptual Grade Render Layers test", module="pg_render_layers",
     custom_directory=str(repository),
@@ -26,6 +27,12 @@ assert addon_utils.enable(
     extension.__name__, default_set=False, handle_error=errors.append
 ) is extension
 assert not errors and not bpy.app.background, errors
+runtime = importlib.import_module(extension.__name__ + ".application")._runtime
+deadline = time.monotonic() + 120
+while (runtime.scheduler.phase != "ready" or nodes._lifecycle.reset_pending):
+    assert time.monotonic() < deadline, "Grade startup reconciliation did not finish"
+    runtime._scheduler_tick()
+    time.sleep(.01)
 
 SCENE_TREE = "Render Layers Grade Root"
 GRADE_NAME = "Rendered Grade"
@@ -131,12 +138,15 @@ def setup_scene():
     root.links.new(source.outputs["Image"], grade.inputs["Color"])
     root.links.new(grade.outputs["Color"], viewer.inputs["Image"])
     root.links.new(grade.outputs["Color"], output_node.inputs["Image"])
+    for node in root.nodes:
+        node.select = node == grade
     root.nodes.active = grade
     scene.compositing_node_group = root
 
     area = next(area for area in bpy.context.window.screen.areas if area.type == "VIEW_3D")
     area.type = "NODE_EDITOR"
     area.ui_type = "CompositorNodeTree"
+    area.spaces.active.node_tree = root
     area.spaces.active.show_region_ui = True
     area.spaces.active.show_backdrop = True
     area.spaces.active.edit_tree.nodes.active = grade
@@ -144,6 +154,11 @@ def setup_scene():
 
 
 area, _grade_node = setup_scene()
+deadline = time.monotonic() + 120
+while not nodes._node_kernel_current(_grade_node):
+    assert time.monotonic() < deadline, "Render Layers Grade kernel did not become current"
+    runtime._scheduler_tick()
+    time.sleep(.01)
 bpy.ops.render.render("EXEC_DEFAULT", write_still=False)
 baseline_render_count = render_count
 report["initial_render_count"] = baseline_render_count
@@ -185,9 +200,9 @@ def find_exposure_slider():
     x = region.x + region.width // 2
     manager = bpy.context.window_manager
     previous_clipboard = manager.clipboard
+    observed = set()
     try:
-        for y in range(region.y + region.height - 5,
-                       max(region.y, region.y + region.height - 300), -3):
+        for y in range(region.y + region.height - 5, region.y + 5, -4):
             bpy.context.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x, y=y)
             yield 0.02
             with bpy.context.temp_override(window=bpy.context.window, area=current_area(),
@@ -195,11 +210,23 @@ def find_exposure_slider():
                 if not bpy.ops.ui.copy_data_path_button.poll():
                     continue
                 bpy.ops.ui.copy_data_path_button()
+                observed.add(manager.clipboard)
                 if manager.clipboard.endswith("pg_linear.exposure"):
                     return x, y - 4
     finally:
         manager.clipboard = previous_clipboard
-    raise AssertionError("The real Compositor Grade Exposure slider was not found")
+    space = current_area().spaces.active
+    with bpy.context.temp_override(window=bpy.context.window, area=current_area(),
+                                   region=region):
+        panel_poll = nodes.PG_PT_linear.poll(bpy.context)
+    raise AssertionError(("The real Compositor Grade Exposure slider was not found",
+                          sorted(observed), region.active_panel_category,
+                          {"ui_type": current_area().ui_type,
+                           "edit_tree": getattr(space.edit_tree, "name", None),
+                           "active_node": getattr(space.edit_tree.nodes.active, "name", None)
+                           if space.edit_tree else None,
+                           "panel_poll": panel_poll,
+                           "region": (region.x, region.y, region.width, region.height)}))
 
 
 def wait_for(predicate, message, timeout=15.0):
@@ -217,6 +244,9 @@ def send(kind, value, position):
 
 def run():
     window = bpy.context.window
+    send("ESC", "PRESS", (10, 10))
+    send("ESC", "RELEASE", (10, 10))
+    yield .2
     yield from wait_for(lambda: viewer_hash() is not None,
                         "Initial render did not populate the Compositor Viewer")
     initial_hash = viewer_hash()

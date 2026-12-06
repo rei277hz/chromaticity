@@ -5,6 +5,15 @@ source_tree(
     srcs = {path: path for path in glob(["PerceptualGrade/*.lean"])},
 )
 
+source_tree(
+    name = "warp6_sources",
+    srcs = {"PerceptualGrade/Warp6.lean": "PerceptualGrade/Warp6.lean"},
+    visibility = [
+        "//products/perceptual-grade-next-blender:warp6_proof",
+        "//products/perceptual-grade-next-blender/tests:technical_report_audit",
+    ],
+)
+
 generate(
     name = "color_model",
     args = [

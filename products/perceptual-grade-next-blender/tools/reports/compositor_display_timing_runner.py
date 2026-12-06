@@ -52,9 +52,7 @@ def main():
     config = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="utf8"))
     sys.path[:0] = config.get("import_paths", ())
     import numpy as np
-    from color_tools.perceptual_grade_reference import appearance, model
-    from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, eccentricity
-    from tools.perceptual_grade.reports import oracle
+    from tools.perceptual_grade.reports.reference_grade import reference_palette
 
     playback = config.get("playback", False)
     changed_callback = "_per_node_grade_changed" if playback else "_grade_changed"
@@ -288,7 +286,7 @@ def main():
             "update_interval_ms": config.get("interval_ms", 50.),
             "capture_interval_ms": config.get("capture_interval_ms", 5.),
             "drag_motion": "alternating endpoint scrub through a held native numeric slider",
-            "reference": "independent analytic Linear/Tone; spatial in-gamut swatches",
+            "reference": "Independent six-stage reference with spatial in-gamut patches",
             "observer_off": "external capture disabled; Image Editor draw cadence retained; acceptance snapshots disabled",
         }
         for name, value in zip(nodes.TONE_LEVEL_FIELDS, (10., 20., 300., 1200.)):
@@ -356,35 +354,9 @@ def main():
             else:
                 pending_error = RuntimeError("Compositor cancellation has no evaluation start")
 
-        def reference_palette(settings):
-            # Independent reference code, never production parameters or texture
-            # reads. This is called only during setup/calibration.
-            white = model.xyz_from_xy(model.WHITES["D65"])
-            matrix = model.rgb_matrix(settings.space)
-            if settings.space != "Linear Rec.709":
-                raise RuntimeError("The fixed display fixture requires Linear Rec.709")
-            correction = model.linear_matrix(model.LinearSettings(**asdict(settings.linear)), white)
-            xyz = inputs[:, 1, None] * white + (inputs - inputs[:, 1, None]) @ matrix.T
-            xyz = xyz @ correction.T
-            encoded = appearance.encode(xyz, white, 203.)
-            mapped = oracle.reference_chroma(settings.tone).apply(encoded)
-            _fl, aw = appearance.response_constants(203.)
-            hue = np.arctan2(mapped.q[:, 2], mapped.q[:, 1])
-            ab = mapped.q[:, 1:] * (aw / (1204 * eccentricity(hue)))[:, None]
-            ac = aw * np.sign(mapped.ja) * (abs(mapped.ja) / 100) ** (1 / GAMMA)
-            responses = np.column_stack((ac, ab)) @ INVERSE.T
-            if not np.isfinite(responses).all() or np.max(abs(responses)) >= 300:
-                raise RuntimeError("Reference swatches leave the well-conditioned decode domain")
-            rgb = appearance.decode(mapped.q, mapped.ja * abs(mapped.ja), white, 203.) @ np.linalg.inv(matrix).T
-            if not np.isfinite(rgb).all() or np.min(rgb) < 0 or np.max(rgb) > 1:
-                raise RuntimeError("Reference swatches require export gamut handling")
-            display = np.where(rgb <= .0031308, 12.92 * rgb,
-                               1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - .055)
-            return np.rint(display * 255).astype(int).tolist(), rgb.tolist()
-
         def cache_settings(sig, settings):
             if sig not in palette_cache:
-                expected, linear = reference_palette(settings)
+                expected, linear = reference_palette(settings, inputs)
                 palette_cache[sig] = expected
                 report["calibration"].append({"signature": sig, "settings": asdict(settings),
                                                "expected": expected, "linear_output": linear})
@@ -563,7 +535,7 @@ def main():
             nonlocal active
             active = None
             nodes._linear_controls(grade).exposure = 0.
-            nodes._tone_controls(grade).fit = 0.
+            nodes._tone_controls(grade).fit = 0
             yield from wait_for(current, "Baseline Grade did not become current")
             cache_settings(signature(), snap())
 
@@ -636,7 +608,7 @@ def main():
             save()
             controls = [value.rsplit(".", 1)[-1] for value in config.get(
                 "controls", ("pg_linear.exposure", "pg_tone.fit"))]
-            recipes = {"exposure": (12, -6, 18), "fit": (45, -30, 80)}
+            recipes = {"exposure": (12, -6, 18), "fit": (-110, 6, 110)}
             report["profile"]["native_slider_recipes"] = {
                 "activation_offset_px": 6,
                 "endpoint_offsets_px": {control: list(recipes[control]) for control in controls},
@@ -662,7 +634,9 @@ def main():
                     cache_settings(sig, settings)
                 unique = {sig: palette_cache[sig] for sig, _settings in calibration_callbacks[before:]}
                 if len(unique) != 3:
-                    raise RuntimeError("Endpoint calibration must accept exactly three distinct settings values")
+                    accepted = [getattr(settings.linear if control == "exposure" else settings.tone,
+                                        control) for _, settings in calibration_callbacks[before:]]
+                    raise RuntimeError(f"{control} needs three distinct endpoints; accepted {accepted}")
                 values = list(unique.values())
                 for index, left in enumerate(values):
                     if any(palette_matches(left, right, tolerance=4)

@@ -32,6 +32,7 @@ class GizmoGeometryTests(unittest.TestCase):
             package_name + ".features.vectorscope.appearance_scope")
         cls.display = importlib.import_module(package_name + ".features.vectorscope.display")
         cls.settings = importlib.import_module(package_name + ".kernel.settings")
+        cls.kernel = importlib.import_module(package_name + ".kernel")
 
     def test_linear_layout_has_scope_and_exposure_rail(self):
         box = self.geometry.layout("LINEAR", 1200, 900, 1.0)
@@ -94,105 +95,117 @@ class GizmoGeometryTests(unittest.TestCase):
                 point = self.geometry.curve_point(rect, maximum, maximum, maximum)
                 self.assertEqual(point, (410., 260.))
 
-    def test_saturation_crossover_uses_appearance_axis_at_each_size(self):
-        default = self.settings.ToneSettings().saturation_crossover
+    def test_saturation_pivot_uses_appearance_axis_at_each_size(self):
+        default = self.settings.AppearanceSettings().saturation_pivot
         self.assertEqual(default, .5)
-        values = (0., default, .99)
+        values = (.01, default, .99)
         for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (1600, 1200, 2.)):
             with self.subTest(width=width, height=height, scale=scale):
                 rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
                 x, y, plot_width, plot_height = rect
                 for value in values:
-                    tone = self.settings.ToneSettings(saturation_crossover=value)
-                    marker = self.geometry.saturation_crossover_point(rect, value)
+                    appearance = self.settings.AppearanceSettings(saturation_pivot=value)
+                    marker = self.geometry.saturation_pivot_point(rect, value)
                     self.assertAlmostEqual(marker[0], x + plot_width * value)
                     self.assertEqual(marker[1], y)
-                    guide_x = self.geometry.saturation_crossover_guide_x(rect, tone)
+                    guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
                     self.assertEqual(guide_x, marker[0])
                     direction = 1. if value <= .5 else -1.
-                    hit = self.geometry.saturation_crossover_hit
-                    self.assertEqual(hit(rect, tone, marker, scale), "handle")
-                    self.assertEqual(hit(rect, tone, (marker[0], y - 4 * scale), scale), "handle")
+                    hit = self.geometry.saturation_pivot_hit
+                    self.assertEqual(hit(rect, appearance, marker, scale), "handle")
+                    self.assertEqual(hit(rect, appearance, (marker[0], y - 4 * scale), scale), "handle")
                     near_guide = marker[0] + direction * 4 * scale, y + plot_height / 2
-                    self.assertEqual(hit(rect, tone, near_guide, scale), "segment")
+                    self.assertEqual(hit(rect, appearance, near_guide, scale), "segment")
                     for point in ((marker[0] + direction * 6 * scale, y + plot_height / 2),
                                   (marker[0], y + plot_height + scale)):
-                        self.assertIsNone(hit(rect, tone, point, scale))
+                        self.assertIsNone(hit(rect, appearance, point, scale))
 
-    def test_saturation_crossover_guide_tracks_the_chroma_map_at_the_crossover(self):
+    def test_saturation_pivot_guide_splits_chroma_gain_and_contrast_regions(self):
         rect = (10., 20., 180., 90.)
-        x, y, width, height = rect
-        value = .5
-        lightness = 65.
-        saturation = self.settings.SATURATION_AXIS_SCALE * value / math.sqrt(1. - value**2)
-        chroma = lightness * saturation
-        for muted, vivid in ((2., 0.), (0., 2.), (-3., 1.), (2., -2.)):
-            with self.subTest(muted=muted, vivid=vivid):
-                tone = self.settings.ToneSettings(muted_gain=muted, vivid_gain=vivid)
-                gain = self.geometry.tone_model(tone).chroma_gain(lightness, chroma)
-                expected = self.appearance_scope.saturation_position(chroma * gain / lightness)
-                guide_x = self.geometry.saturation_crossover_guide_x(rect, tone)
-                self.assertAlmostEqual(guide_x, x + width * expected)
-                self.assertEqual(self.geometry.saturation_crossover_guide_x(
-                    rect, replace(tone, saturation_crossover=0.),
-                ), x)
-                handle = self.geometry.saturation_crossover_point(rect, value)
-                self.assertEqual(self.geometry.saturation_crossover_hit(rect, tone, handle, 1.),
-                                 "handle")
-                body_y = y + height / 2
-                self.assertEqual(self.geometry.saturation_crossover_hit(
-                    rect, tone, (guide_x, body_y), 1.,
-                ), "segment")
-                if muted + vivid != 0.:
-                    self.assertIsNone(self.geometry.saturation_crossover_hit(
-                        rect, tone, (handle[0], body_y), 1.,
-                    ))
-                else:
-                    self.assertEqual(guide_x, handle[0])
+        x, _y, width, _height = rect
+        handle = self.geometry.saturation_pivot_point(rect, .7)
+        self.assertEqual(handle[0], x + width * .7)
+        raw_pivot = self.settings.SATURATION_AXIS_SCALE * .7 / np.sqrt(1. - .7 ** 2)
+        guide_positions = {}
+        for gain in (.1, 1., 3.5, 4.):
+            appearance = self.settings.AppearanceSettings(
+                saturation_pivot=.7, chroma_gain=gain, chroma_contrast=.4,
+            )
+            guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
+            output_position = self.appearance_scope.saturation_position(raw_pivot * gain)
+            self.assertAlmostEqual(guide_x, x + width * output_position)
+            self.assertEqual(self.geometry.saturation_pivot_point(
+                rect, appearance.saturation_pivot,
+            ), handle)
+            guide_positions[gain] = guide_x
 
-    def test_saturation_crossover_drag_clamps_to_finite_range(self):
+        self.assertLess(guide_positions[.1], handle[0])
+        self.assertEqual(guide_positions[1.], handle[0])
+        self.assertGreater(guide_positions[3.5], handle[0])
+        self.assertLess(guide_positions[3.5], guide_positions[4.])
+        appearance = self.settings.AppearanceSettings(
+            saturation_pivot=.7, chroma_gain=3.5, chroma_contrast=.4,
+        )
+        guide_x = guide_positions[3.5]
+        other_contrast = replace(appearance, chroma_contrast=4.)
+        self.assertEqual(self.geometry.saturation_pivot_guide_x(rect, other_contrast), guide_x)
+        moved = self.geometry.drag_saturation_pivot_guide(rect, appearance, .7, -20.)
+        moved_x = self.geometry.saturation_pivot_guide_x(
+            rect, replace(appearance, saturation_pivot=moved),
+        )
+        self.assertAlmostEqual(moved_x, guide_x - 20.)
+        regions = self.geometry.appearance_gain_regions(rect, guide_x, 55.)
+        self.assertEqual(regions["chroma_gain"][2], guide_x - x)
+        self.assertEqual(regions["chroma_contrast"][0], guide_x)
+        self.assertEqual(regions["chroma_contrast"][2], x + width - guide_x)
+
+    def test_saturation_pivot_drag_clamps_to_finite_range(self):
         rect = (10., 20., 180., 90.)
-        point = self.geometry.saturation_crossover_point
-        drag = self.geometry.drag_saturation_crossover
-        default = self.settings.ToneSettings().saturation_crossover
-        for start in (0., default, .99):
-            for end in (0., default, .99):
+        point = self.geometry.saturation_pivot_point
+        drag = self.geometry.drag_saturation_pivot
+        default = self.settings.AppearanceSettings().saturation_pivot
+        for start in (.01, default, .99):
+            for end in (.01, default, .99):
                 with self.subTest(start=start, end=end):
                     self.assertAlmostEqual(drag(rect, start, point(rect, end)[0] - point(rect, start)[0]), end)
-        self.assertEqual(drag(rect, default, -180.), 0.)
+        self.assertEqual(drag(rect, default, -180.), .01)
         self.assertEqual(drag(rect, default, 180.), .99)
         self.assertEqual(drag(rect, default, 0.), default)
 
-    def test_saturation_crossover_guide_drag_follows_relative_plot_motion(self):
+    def test_tone_crossover_width_uses_quarter_to_two_times_range(self):
         rect = (10., 20., 180., 90.)
-        position = self.geometry.saturation_crossover_guide_x
-        drag = self.geometry.drag_saturation_crossover_guide
-        for muted, vivid in ((-4., -4.), (0., 0.), (-1., 3.), (4., 4.)):
-            tone = self.settings.ToneSettings(muted_gain=muted, vivid_gain=vivid)
-            for start in (0., .5, .99):
-                starting_x = position(rect, replace(tone, saturation_crossover=start))
-                for end in (0., .25, .75, .99):
-                    with self.subTest(muted=muted, vivid=vivid, start=start, end=end):
-                        dx = position(rect, replace(tone, saturation_crossover=end)) - starting_x
-                        self.assertAlmostEqual(drag(rect, tone, start, dx), end)
-                self.assertEqual(drag(rect, tone, start, 0.), start)
-            self.assertEqual(drag(rect, tone, .5, -rect[2]), 0.)
-            self.assertEqual(drag(rect, tone, .5, rect[2]), .99)
+        scale = 1.
+        width_range = self.geometry.TONE_CROSSOVER_WIDTH_RANGE
+        self.assertEqual(width_range, (.25, 2.))
+        self.assertEqual(self.settings.AppearanceSettings().tone_crossover_width, 1.)
+        points = [self.geometry.tone_crossover_width_point(rect, value, scale)[0]
+                  for value in width_range]
+        midpoint = self.geometry.tone_crossover_width_point(rect, 1., scale)[0]
+        self.assertAlmostEqual(midpoint, sum(points) / 2.)
+        drag = self.geometry.drag_tone_crossover_width
+        for start in width_range + (1.,):
+            for end in width_range + (1.,):
+                x0 = self.geometry.tone_crossover_width_point(rect, start, scale)[0]
+                x1 = self.geometry.tone_crossover_width_point(rect, end, scale)[0]
+                self.assertAlmostEqual(drag(rect, start, x1 - x0, scale), end)
+        self.assertEqual(drag(rect, 1., -500., scale), .25)
+        self.assertEqual(drag(rect, 1., 500., scale), 2.)
 
     def test_tone_crossover_uses_normalized_output_lightness_for_position_and_drag(self):
         tone = self.settings.ToneSettings(peak_nits=2000.)
-        self.assertEqual(tone.tone_crossover, .45)
+        appearance = self.settings.AppearanceSettings()
+        self.assertEqual(appearance.tone_crossover, .45)
         rect = self.geometry.layout("TONE", 1200, 900)["appearance"]
         peak_j = self.geometry.tone_peak_j(tone)
         point = self.geometry.tone_crossover_point
-        marker, pinned = point(rect, peak_j, tone.tone_crossover)
+        marker, pinned = point(rect, peak_j, appearance.tone_crossover)
         self.assertFalse(pinned)
         expected_y = rect[1] + self.appearance_scope.lightness_position(45., peak_j) * rect[3]
         self.assertAlmostEqual(marker[1], expected_y)
         for target in (.1, .45, 1., 1.4):
             end, _ = point(rect, peak_j, target)
             actual = self.geometry.drag_tone_crossover(
-                rect, peak_j, tone.tone_crossover, end[1] - marker[1],
+                rect, peak_j, appearance.tone_crossover, end[1] - marker[1],
             )
             self.assertAlmostEqual(actual, target)
 
@@ -213,44 +226,48 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(drag(rect, 2., .45, 1000.), 1.4)
 
     def test_appearance_crossover_hit_priority_prefers_tone_handle_at_intersection(self):
-        tone = self.settings.ToneSettings(saturation_crossover=0.)
+        tone = self.settings.ToneSettings()
+        peak_j = self.geometry.tone_peak_j(tone)
+        appearance = self.settings.AppearanceSettings(saturation_pivot=.01)
         rect = self.geometry.layout("TONE", 1200, 900)["appearance"]
         marker, pinned = self.geometry.tone_crossover_point(
-            rect, self.geometry.tone_peak_j(tone), tone.tone_crossover,
+            rect, peak_j, appearance.tone_crossover,
         )
         self.assertFalse(pinned)
         self.assertEqual(
-            self.geometry.appearance_control_at(rect, tone, marker, 1.),
+            self.geometry.appearance_control_at(rect, appearance, peak_j, marker, 1.),
             "tone_crossover",
         )
-        saturation = self.geometry.saturation_crossover_point(rect, 0.)
+        saturation = self.geometry.saturation_pivot_point(rect, appearance.saturation_pivot)
         self.assertEqual(
             self.geometry.appearance_control_at(
-                rect, tone, (saturation[0], marker[1]), 1.,
+                rect, appearance, peak_j, (saturation[0], marker[1]), 1.,
             ),
             "tone_crossover",
         )
-        other = self.settings.ToneSettings(muted_gain=2.)
+        other = replace(appearance, saturation_pivot=.7)
         other_marker, _ = self.geometry.tone_crossover_point(
-            rect, self.geometry.tone_peak_j(other), other.tone_crossover,
+            rect, peak_j, other.tone_crossover,
         )
-        saturation_x = self.geometry.saturation_crossover_guide_x(rect, other)
+        saturation_x = self.geometry.saturation_pivot_guide_x(rect, other)
         self.assertEqual(
             self.geometry.appearance_control_at(
-                rect, other, (saturation_x, other_marker[1]), 1.,
+                rect, other, peak_j, (saturation_x, other_marker[1]), 1.,
             ),
-            "saturation_crossover",
+            "saturation_pivot",
         )
 
     def test_appearance_gain_hover_regions_and_horizontal_priority(self):
         for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (1600, 1200, 2.)):
             with self.subTest(width=width, height=height, scale=scale):
-                tone = self.settings.ToneSettings(muted_gain=2.)
+                tone = self.settings.ToneSettings()
+                peak_j = self.geometry.tone_peak_j(tone)
+                appearance = self.settings.AppearanceSettings(chroma_gain=2., saturation_pivot=.5)
                 rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
                 x, y, plot_width, plot_height = rect
-                saturation_x = self.geometry.saturation_crossover_guide_x(rect, tone)
+                saturation_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
                 (_, tone_y), _ = self.geometry.tone_crossover_point(
-                    rect, self.geometry.tone_peak_j(tone), tone.tone_crossover,
+                    rect, peak_j, appearance.tone_crossover,
                 )
                 strips = self.geometry.appearance_gain_strips(rect, tone_y, scale)
                 self.assertAlmostEqual(strips["shadow_chroma"][3], plot_height * .12)
@@ -260,41 +277,55 @@ class GizmoGeometryTests(unittest.TestCase):
                     (y + plot_height * .25, y + plot_height * .75),
                     key=lambda candidate: abs(candidate - tone_y),
                 )
-                muted = (saturation_x - guide_clearance, body_y)
-                vivid = (saturation_x + guide_clearance, body_y)
-                self.assertEqual(self.geometry.appearance_control_at(rect, tone, muted, scale),
-                                 "muted_gain")
-                self.assertEqual(self.geometry.appearance_control_at(rect, tone, vivid, scale),
-                                 "vivid_gain")
-                handle_x = self.geometry.saturation_crossover_point(rect, tone.saturation_crossover)[0]
+                left_area = (saturation_x - guide_clearance, body_y)
+                right_area = (saturation_x + guide_clearance, body_y)
+                self.assertEqual(self.geometry.appearance_control_at(
+                    rect, appearance, peak_j, left_area, scale,
+                ), "chroma_gain")
+                self.assertEqual(self.geometry.appearance_control_at(
+                    rect, appearance, peak_j, right_area, scale,
+                ), "chroma_contrast")
+                handle_x = self.geometry.saturation_pivot_point(
+                    rect, appearance.saturation_pivot,
+                )[0]
                 self.assertEqual(
-                    self.geometry.appearance_control_at(rect, tone, (handle_x, body_y), scale),
-                    "muted_gain",
+                    self.geometry.appearance_control_at(
+                        rect, appearance, peak_j, (handle_x, body_y), scale,
+                    ),
+                    "chroma_gain",
                 )
 
                 # Moving vertically through the plot body preserves the horizontal selection.
-                right_body = (vivid[0], y + plot_height * .85)
-                self.assertEqual(self.geometry.appearance_control_at(rect, tone, right_body, scale),
-                                 "vivid_gain")
-                top_strip = (vivid[0], y + plot_height * .9)
+                right_body = (right_area[0], y + plot_height * .85)
+                self.assertEqual(self.geometry.appearance_control_at(
+                    rect, appearance, peak_j, right_body, scale,
+                ), "chroma_contrast")
+                top_strip = (right_area[0], y + plot_height * .9)
                 self.assertEqual(
-                    self.geometry.appearance_control_at(rect, tone, top_strip, scale),
+                    self.geometry.appearance_control_at(
+                        rect, appearance, peak_j, top_strip, scale,
+                    ),
                     "highlight_chroma",
                 )
-                bottom_strip = (muted[0], y + plot_height * .1)
+                bottom_strip = (left_area[0], y + plot_height * .1)
                 self.assertEqual(
-                    self.geometry.appearance_control_at(rect, tone, bottom_strip, scale),
+                    self.geometry.appearance_control_at(
+                        rect, appearance, peak_j, bottom_strip, scale,
+                    ),
                     "shadow_chroma",
                 )
 
                 self.assertEqual(
                     self.geometry.appearance_control_at(
-                        rect, tone, (saturation_x, y + plot_height * .5), scale,
+                        rect, appearance, peak_j,
+                        (saturation_x, y + plot_height * .5), scale,
                     ),
-                    "saturation_crossover",
+                    "saturation_pivot",
                 )
                 self.assertEqual(
-                    self.geometry.appearance_control_at(rect, tone, (x + 12 * scale, tone_y), scale),
+                    self.geometry.appearance_control_at(
+                        rect, appearance, peak_j, (x + 12 * scale, tone_y), scale,
+                    ),
                     "tone_crossover",
                 )
 
@@ -305,7 +336,8 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertIn("shadow_chroma", strips)
 
     def test_appearance_draws_background_grid_trace_and_crossover_guides(self):
-        tone = self.settings.ToneSettings(muted_gain=2.)
+        tone = self.settings.ToneSettings()
+        appearance = self.settings.AppearanceSettings(chroma_gain=2.)
         box = self.geometry.layout("TONE", 1200, 900)
         rect = box["appearance"]
         x, y, width, height = rect
@@ -319,10 +351,10 @@ class GizmoGeometryTests(unittest.TestCase):
         with (patch.multiple(display, _fill=draw.fill, _lines=draw.lines, _circle=draw.circle,
                              _text=draw.text, _draw_trace=draw.trace),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_appearance(box, state, "grade", peak_j, tone, "muted_gain")
+            display._draw_appearance(box, state, "grade", peak_j, appearance, "chroma_gain")
 
         self.assertEqual(draw.fill.call_args_list[0].args, (rect, colors["plot"]))
-        guide_x = self.geometry.saturation_crossover_guide_x(rect, tone)
+        guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
         self.assertEqual(draw.fill.call_args_list[1].args,
                          ((x, y, guide_x - x, height), colors["plot_highlight"]))
         self.assertGreater(colors["plot_highlight"][0], colors["plot"][0])
@@ -351,7 +383,9 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(set(segments[1]), {(marker_x - radius, y), (marker_x, y + radius),
                                             (marker_x + radius, y), (marker_x, y - radius)})
         circle = draw.circle.call_args.args
-        tone_y = self.geometry.tone_crossover_point(rect, peak_j, .45)[0][1]
+        tone_y = self.geometry.tone_crossover_point(
+            rect, peak_j, appearance.tone_crossover,
+        )[0][1]
         self.assertEqual(circle[:2], ((x, tone_y), radius))
         self.assertEqual(circle[2][:3], colors["orange"][:3])
         horizontal = next(call.args[0] for call in draw.lines.call_args_list
@@ -368,8 +402,10 @@ class GizmoGeometryTests(unittest.TestCase):
                              _draw_appearance=Mock(), _draw_tone_curve=Mock(),
                              _slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_tone(box, None, "grade", self.settings.LinearSettings(),
-                                tone, None, None)
+            display._draw_tone(
+                box, None, "grade", self.settings.LinearSettings(), tone,
+                appearance, None, None,
+            )
         tone_title = next(
             call.args for call in draw.text.call_args_list
             if call.args[0] == "Tone Curve"
@@ -414,27 +450,26 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(skin[0][0], center)
         self.assertEqual(skin[2], 1.)
 
-    def test_appearance_gain_drag_and_prepared_tone_accept_full_stop_range(self):
+    def test_appearance_gain_drag_and_prepared_stage_stays_finite(self):
         rect = (0., 0., 200., 100.)
         for field in self.geometry.APPEARANCE_GAIN_FIELDS:
             with self.subTest(field=field):
-                low, high = self.settings.TONE_CHROMA_LIMITS[field]
-                self.assertEqual((low, high), (-4., 4.))
-                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, 0., 100.), high)
-                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, 0., -100.), low)
+                low, high = self.settings.APPEARANCE_LIMITS[field]
+                value = 1. if field in self.geometry.CHROMA_GAIN_FIELDS else 0.
+                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, 1000.), high)
+                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, -1000.), low)
 
         points = np.asarray(((-85., 28., -14.), (72., 24., 31.), (130., -52., 17.)))
-        for muted, vivid, shadow, highlight in ((-4., 4., -4., 4.), (4., -4., 4., -4.)):
-            with self.subTest(muted=muted, vivid=vivid):
-                tone = self.settings.ToneSettings(
-                    muted_gain=muted, vivid_gain=vivid,
+        for gain, contrast, shadow, highlight in ((.1, 4., -4., 4.), (4., .1, 4., -4.)):
+            with self.subTest(gain=gain, contrast=contrast):
+                settings = self.settings.AppearanceSettings(
+                    chroma_gain=gain, chroma_contrast=contrast,
                     shadow_chroma=shadow, highlight_chroma=highlight,
                 )
-                prepared = self.geometry.tone_model(tone)
-                np.testing.assert_allclose(
-                    prepared.inverse_appearance(prepared.forward(points)),
-                    points, atol=0., rtol=3e-12,
-                )
+                prepared = self.kernel.prepare(self.kernel.Settings(appearance=settings))
+                result = prepared._appearance_gain(points, settings)
+                self.assertTrue(np.isfinite(result).all())
+                self.assertEqual(result.shape, points.shape)
 
     def test_moved_panel_obeys_region_bounds_and_dpi(self):
         normal = self.geometry.layout("LINEAR", 900, 660, 1.0, (40, 50))

@@ -100,8 +100,6 @@ class NodeTemplateTests(unittest.TestCase):
                 if sample[PARAMETER_SAMPLE_ROLE] == 'parameter':
                     self.assertEqual(sample.inputs['Interpolation'].default_value,
                                      'Nearest')
-            self.assertTrue(any(node.inputs['Interpolation'].default_value == 'Bilinear'
-                                for node in samples))
         self.assert_local(instance)
         return banks
 
@@ -365,7 +363,7 @@ class NodeTemplateTests(unittest.TestCase):
         prepared = complete_prepared()
         source = resources.files("color_tools.kernel")
         files = {name: source.joinpath(name).read_bytes()
-                 for name in ("node_templates.json", "node_templates.blend", "grade_stack.glsl")}
+                 for name in ("node_templates.json", "node_templates.blend")}
         for failure in ("missing_blend", "corrupt_blend", "invalid_manifest",
                         "missing_variant", "wrong_structure"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory(
@@ -567,27 +565,9 @@ class NodeTemplateTests(unittest.TestCase):
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    slots = [node_templates.SLOT_BOUNDARY]
-                    if tree_type == "ShaderNodeTree":
-                        slots.append(node_templates.SLOT_ADAPTANCE_INVERSE)
-                    else:
-                        self.assertNotIn(node_templates.SLOT_ADAPTANCE_INVERSE,
-                                         record.slots)
-                    for slot in slots:
-                        with self.subTest(slot=slot):
-                            images = {tree.nodes[name].image for name in record.slots[slot]}
-                            image, = images
-                            self.assertIn(image, instance.images)
-                            pixels = image_pixels(image)
-                            original = pixels[0, 0, 0]
-                            pixels[0, 0, 0] += np.float32(.125)
-                            image.pixels.foreach_set(pixels.ravel())
-                            image.pack()
-                            self.assertFalse(node_templates.validate_grade_template(tree))
-                            pixels[0, 0, 0] = original
-                            image.pixels.foreach_set(pixels.ravel())
-                            image.pack()
-                            self.assertTrue(node_templates.validate_grade_template(tree))
+                    self.assertFalse(any(role in record.slots for role in (
+                        "boundary", "adaptance_inverse",
+                    )))
                 finally:
                     instance.dispose()
 

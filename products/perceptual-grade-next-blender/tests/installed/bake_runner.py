@@ -28,6 +28,12 @@ assert not errors, errors
 runtime = application._runtime
 
 
+def identity_grade():
+    grade = nodes._make_grade()
+    grade.pg_settings.density = 0.
+    return grade
+
+
 def wait_until(complete, message, *, timeout=120):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -292,7 +298,7 @@ def bake_linked_images(scene, mesh_object, material, directory):
     for texture, source in zip((float_texture, byte_texture, decoy_texture), (*linked, decoy)):
         texture.image = source
         texture.interpolation = "Closest"
-    grade = nodes._make_grade()
+    grade = identity_grade()
     shader = nodes.create_node(shader_tree)
     shader.pg_grade = grade
     coordinates = shader_tree.nodes.new("ShaderNodeUVMap")
@@ -496,7 +502,7 @@ material = bpy.data.materials.new("Bake Material")
 material.use_nodes = True
 shader_tree = material.node_tree
 shader_tree.nodes.clear()
-grade_data = nodes._make_grade()
+grade_data = identity_grade()
 shader = nodes.create_node(shader_tree)
 shader.pg_grade = grade_data
 # In-gamut AP1 colors can have negative or above-one channels in Rec.709.
@@ -580,7 +586,7 @@ assert nodes._bake.receipt_signature(shader) == nodes._bake.observed_signature(
 assert shader.pg_bake_image.get(nodes.bake_controller.BAKE_DOMAIN) == "IMAGE"
 assert np.unique(np.round(shader_values.reshape(-1, 4)[:, 3], 5)).size > 1
 image_pixels = shader_values.reshape(-1, 4)
-# The default anchors reproduce these in-gamut values and independent alpha.
+# The identity Grade reproduces the in-gamut values and independent alpha.
 np.testing.assert_allclose(image_pixels, source_rgba, rtol=0, atol=0.002)
 identity_match = True
 
@@ -614,7 +620,7 @@ previous_image = shader.pg_bake_image
 del previous_image[nodes.bake_controller.BAKE_SOURCE_VERIFICATION]
 previous_receipt = nodes._bake.receipt_signature(shader)
 previous_pixels = np.asarray(previous_image.pixels[:], dtype=np.float32).copy()
-previous_gain = grade_data.pg_tone.vivid_gain
+previous_contrast = grade_data.pg_settings.chroma_contrast
 original_activate = nodes._bake._activate
 activation_failures = []
 
@@ -626,7 +632,7 @@ def fail_after_bake_activation(entry, result):
 
 
 try:
-    grade_data.pg_tone.vivid_gain = previous_gain + 0.125
+    grade_data.pg_settings.chroma_contrast = previous_contrast + 0.125
     nodes._bake._activate = fail_after_bake_activation
     operator = SimpleNamespace(cancel=False, node_pointer="", tree_pointer="")
     assert nodes.PG_OT_bake.execute(operator, image_context) == {"FINISHED"}
@@ -635,7 +641,7 @@ try:
     assert activation_failures == ["injected"]
 finally:
     nodes._bake._activate = original_activate
-    grade_data.pg_tone.vivid_gain = previous_gain
+    grade_data.pg_settings.chroma_contrast = previous_contrast
 
 assert_shader_uses_image(shader, previous_image)
 np.testing.assert_array_equal(
@@ -931,7 +937,7 @@ old_live = nodes.bake_graph.live_tree(shared.node_tree)
 old_signature = old_live.get(nodes._KERNEL_SIGNATURE)
 old_wrapper = shared.node_tree
 old_receipt = nodes._bake.receipt_signature(shared)
-grade_data.pg_tone.vivid_gain = 0.375
+grade_data.pg_settings.chroma_contrast = 0.375
 assert_shader_uses_image(shared, shared_image)
 assert_bake_controls(shared, shared_context, "status.bake_stale_inputs")
 wait_ready(shared)
@@ -961,7 +967,7 @@ scene.collection.objects.link(obj)
 mesh.materials.append(material)
 obj.active_material_index = 0
 uv_node = nodes.create_node(shader_tree)
-uv_node.pg_grade = nodes._make_grade()
+uv_node.pg_grade = identity_grade()
 link_source(shader_tree, uv_node, source, uv=True)
 uv_node.pg_bake_width = 16
 uv_node.pg_bake_height = 16
@@ -1117,7 +1123,7 @@ constant_tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="N
 constant_output = constant_tree.nodes.new("NodeGroupOutput")
 constant_output.is_active_output = True
 constant_grade = nodes.create_node(constant_tree)
-constant_grade.pg_grade = nodes._make_grade()
+constant_grade.pg_grade = identity_grade()
 constant_grade.inputs["Color"].default_value = (.2, .3, .4, .65)
 constant_tree.links.new(constant_grade.outputs["Color"], constant_output.inputs["Image"])
 scene.compositing_node_group = constant_tree
@@ -1195,7 +1201,7 @@ stale.pg_grade = stale_grade
 link_source(shader_tree, stale, source, uv=True)
 wait_ready(stale)
 nodes._bake.request(stale, shader_context(material, scene, obj, stale))
-stale_grade.pg_color.adaptance_a_1 = .75
+stale_grade.pg_settings.warp_radial_spread_1 = .75
 wait_bake(stale)
 assert not stale.pg_use_bake and stale.pg_bake_image is None
 assert nodes._bake.manager._node_key(stale) not in nodes._bake.manager.jobs
@@ -1203,7 +1209,7 @@ stale_discarded = True
 
 # Change the foreground engine/device at both queue and execution boundaries.
 pending = nodes.create_node(shader_tree)
-pending.pg_grade = nodes._make_grade()
+pending.pg_grade = identity_grade()
 pending_source = shader_tree.nodes.new("ShaderNodeTexImage")
 pending_source.image = source_image
 link_source(shader_tree, pending, pending_source)
@@ -1231,7 +1237,7 @@ np.testing.assert_allclose(np.asarray(pending.pg_bake_image.pixels[:]).reshape(4
 assert_bake_controls(pending, pending_context, can_bake=True)
 
 # Both shader Bake routes capture the native full Stack, including Inverse.
-inverse_grade = nodes._make_grade()
+inverse_grade = identity_grade()
 inverse_grade.pg_linear.exposure = -1.0
 stack_source_image = image("Stack Bake Source", source_rgba, 2, 2)
 expected_stack_rgba = source_rgba.copy()
@@ -1368,7 +1374,7 @@ scene.compositing_node_group = stack_tree
 entry_context = SimpleNamespace(pg_stack_node=stack)
 assert nodes.PG_OT_stack_action.execute(SimpleNamespace(action="ADD"), entry_context) == {"FINISHED"}
 assert nodes.PG_OT_new_stack_grade.execute(SimpleNamespace(index=0), entry_context) == {"FINISHED"}
-stack.pg_stack_entries[0].grade.pg_color.web_scale_1_0 = .125
+stack.pg_stack_entries[0].grade.pg_settings.warp_radial_spread_1 = .125
 stack_tree.links.new(stack.outputs["Color"], stack_output.inputs["Image"])
 try:
     wait_ready(stack, stack=True)

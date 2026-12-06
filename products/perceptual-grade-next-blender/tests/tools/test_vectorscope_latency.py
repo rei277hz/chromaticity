@@ -106,9 +106,8 @@ class VectorscopeLatencyTests(unittest.TestCase):
         self.assertEqual(clocks, expected)
         host_stages = {record["stage"] for record in records if record["clock"] == "host"}
         self.assertLessEqual({"request", "publish", "draw"}, host_stages)
-        density_stage = ("cached_density" if sample["capture_reused"]
-                         else "result_density")
-        self.assertIn(density_stage, host_stages)
+        self.assertIn("result_vectorscope", host_stages)
+        self.assertEqual("cached_density" in host_stages, sample["capture_reused"])
         if helper:
             self.assertLessEqual({"snapshot", "helper_round_trip", "helper_receive"}, host_stages)
             worker_stages = {record["stage"] for record in records if record["clock"] == "worker"}

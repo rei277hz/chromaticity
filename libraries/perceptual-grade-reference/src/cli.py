@@ -6,18 +6,18 @@ import json
 import sys
 from .model import Model, Settings, LinearSettings
 from .export import OutputCompressionSettings, OutputDensitySettings
-from .grading import ToneSettings, ColorSettings
-from .unified_chroma import UnifiedChromaSettings
+from .dctl_stages import ToneStageSettings, AdaptanceSettings, AppearanceSettings
+from .warp6 import Warp6Settings
 
 
 def main():
     request = json.load(sys.stdin)
-    baseline = request.get('tone_chroma')
     settings = Settings(white=request.get('white', 'D65'),
                         linear=LinearSettings(**request.get('linear', {})),
-                        tone=ToneSettings(**request.get('tone', {})),
-                        color=ColorSettings(**request.get('color', {})),
-                        tone_chroma=UnifiedChromaSettings(**baseline) if baseline is not None else None,
+                        warp=Warp6Settings(**request.get('warp', {})),
+                        tone=ToneStageSettings(**request.get('tone', {})),
+                        adaptance=AdaptanceSettings(**request.get('adaptance', {})),
+                        appearance=AppearanceSettings(**request.get('appearance', {})),
                         output_density=OutputDensitySettings(**request.get('output_density', {})),
                         output_compression=OutputCompressionSettings(**request.get('output_compression', {})))
     model = Model(settings, request.get('space', 'Linear Rec.709'))

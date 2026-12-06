@@ -6,23 +6,15 @@ from pathlib import Path
 from statistics import median
 
 
-SCHEMA = 1
+SCHEMA = 2
 TREE_TYPES = ("ShaderNodeTree", "CompositorNodeTree")
 NODE_BUCKETS = {
-    "stage_1_linear", "stage_2_tone", "stage_3_color", "parameter_binding_aux",
-    "group_endpoints_aux", "output_projection_guard_aux", "alpha_restore_aux",
-    "scope_plot_support_aux",
-}
-NODE_COMPONENTS = {
-    "web", "adaptance", "scale", "chart_state", "hk_repair", "remaining_color",
+    "stage_1_linear", "stage_2_warp", "stage_3_tone", "stage_4_adaptance",
+    "stage_5_appearance", "stage_6_export", "parameter_binding_aux",
+    "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 }
 ROLE_BANKS = {
     "parameter": (0, 1),
-    "web": (0, 1),
-    "web_toe": (0, 1),
-    "adaptance": (0, 1),
-    "boundary_seed": (None,),
-    "adaptance_inverse": (None,),
 }
 PHASES = ("edit_seconds", "preparation_seconds", "publication_seconds", "total_seconds")
 NODE_LIMIT_EXCLUSIVE = 1000
@@ -47,11 +39,6 @@ def _inventory(tree):
     _require(counts.keys() == NODE_BUCKETS and all(_count(n) for n in counts.values())
              and type(tree["node_total"]) is int and sum(counts.values()) == tree["node_total"],
              "Node attribution does not match the measured tree")
-    components = tree.get("node_components")
-    if components is not None:
-        _require(components.keys() == NODE_COMPONENTS and all(_count(n) for n in components.values())
-                 and sum(components.values()) == counts["stage_3_color"],
-                 "Stage 3 Color detail does not match its aggregate node count")
     images = {}
     for image in tree["images"]:
         role, bank = image["role"], image["bank"]
@@ -67,8 +54,6 @@ def _inventory(tree):
         images[role, bank] = image
     present_roles = {role for role, _bank in images}
     required_roles = set(ROLE_BANKS)
-    if tree["tree_type"] == "CompositorNodeTree":
-        required_roles.remove("adaptance_inverse")
     _require(present_roles == required_roles,
              "Helper image inventory is missing or has unexpected roles")
     role_bytes = {}
@@ -103,11 +88,6 @@ def _sample(sample, role_bytes):
                  and (writes > 0 or values["write_seconds"] == values["pack_seconds"] == 0)
                  and all(type(values[key]) is bool for key in ("changed", "replaced")),
                  f"Invalid helper image activity for {role}")
-        if role == "adaptance_inverse":
-            _require(writes == 0 and values["bytes_written"] == 0
-                     and values["write_seconds"] == 0 and values["pack_seconds"] == 0
-                     and not values["changed"] and not values["replaced"],
-                     "Immutable Adaptance lookup must not be edited during preparation")
 
 
 def _summarize_role(samples, role):
@@ -168,7 +148,7 @@ def summarize_report(report):
         _require(tree["tree_type"] == tree_type and tree["reference"] == profile["reference"],
                  f"{tree_type} does not match the benchmark workload")
         role_bytes = _inventory(tree)
-        bank_bytes = sum(role_bytes[role] for role in ("parameter", "web", "web_toe", "adaptance"))
+        bank_bytes = sum(role_bytes.values())
         cases = {case["setting"]: case for case in tree["cases"]}
         _require(len(cases) == len(tree["cases"]) and edits == {
             setting: case["value"] for setting, case in cases.items()
@@ -186,8 +166,6 @@ def summarize_report(report):
             "cases": {setting: _summarize_case(case, sample_count, role_bytes)
                       for setting, case in sorted(cases.items())},
         }
-        if "node_components" in tree:
-            summary["trees"][tree_type]["node_components"] = tree["node_components"]
     return summary
 
 
@@ -282,12 +260,6 @@ def _compare(current, baseline):
                 "node_counts": _delta(tree["node_counts"], old["node_counts"]),
                 "new_node_buckets": sorted(tree["node_counts"].keys() - old["node_counts"].keys()),
                 "missing_node_buckets": sorted(old["node_counts"].keys() - tree["node_counts"].keys()),
-                "node_components": _delta(tree.get("node_components", {}),
-                                           old.get("node_components", {})),
-                "new_node_components": sorted(tree.get("node_components", {}).keys()
-                                               - old.get("node_components", {}).keys()),
-                "missing_node_components": sorted(old.get("node_components", {}).keys()
-                                                   - tree.get("node_components", {}).keys()),
                 "node_total": tree["node_total"] - old["node_total"],
                 "image_bytes": tree["image_bytes"] - old["image_bytes"],
                 "image_bytes_by_bank": _delta(current_images, old_images),
@@ -320,20 +292,12 @@ def _tree_markdown(tree_type, tree):
         f"({tree['node_total']:,} / <{tree['node_limit_exclusive']:,}). "
         f"Mutable helper-bank budget: {'PASS' if tree['bank_image_budget_passed'] else 'FAIL'} "
         f"({tree['bank_image_bytes']:,} / <{tree['bank_image_limit_bytes']:,} bytes). "
-        "The fixed output boundary and Adaptance inverse lookup are outside the mutable banks.", "",
+        "Grade controls are stored in two mutable parameter banks.", "",
         "| Node attribution | Count |",
         "|---|---:|",
         *(f"| {bucket} | {count:,} |" for bucket, count in tree["node_counts"].items()),
         f"| **Total** | **{tree['node_total']:,}** |", "",
     )
-    if "node_components" in tree:
-        yield from (
-            "| Stage 3 Color detail | Count |",
-            "|---|---:|",
-            *(f"| {component} | {count:,} |"
-              for component, count in tree["node_components"].items()),
-            f"| **Stage 3 Color total** | **{tree['node_counts']['stage_3_color']:,}** |", "",
-        )
     yield from (
         "| Helper image | Bank | Width x height | Format | Bytes |",
         "|---|---:|---:|---|---:|",
@@ -390,8 +354,6 @@ def _comparison_markdown(comparison):
     for tree_type, tree in comparison["trees"].items():
         for kind, deltas, new, missing in (
             ("nodes", tree["node_counts"], tree["new_node_buckets"], tree["missing_node_buckets"]),
-            ("Stage 3 Color nodes", tree["node_components"], tree["new_node_components"],
-             tree["missing_node_components"]),
             ("bytes", tree["image_bytes_by_bank"], tree["new_images"], tree["missing_images"]),
         ):
             for name, delta in deltas.items():

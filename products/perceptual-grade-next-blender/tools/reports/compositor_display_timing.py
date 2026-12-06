@@ -25,7 +25,7 @@ def _source_hashes(resources):
     names = ("compositor_display_timing.py", "compositor_display_timing_runner.py",
              "compositor_display_timing_report.py", "shader_display_timing.py",
              "shader_display_capture.py", "shader_display_timing_report.py",
-             "stack_lut_timing.py", "extension.zip")
+             "stack_lut_timing.py", "reference_grade.py", "extension.zip")
     return {name: hashlib.sha256((resources / name).read_bytes()).hexdigest()
             for name in names}
 

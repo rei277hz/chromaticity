@@ -239,24 +239,24 @@ wait_for_lifecycle_recovery()
 reconcile()
 assert_clean_shared_image(users)
 
-# Leave the first settings' receipt on an inactive bundle whose Web pixels
+# Leave the first settings' receipt on an inactive bank whose parameter pixels
 # were edited and packed outside publication. Returning to those settings must
 # rewrite the corrupted role before either reader selects the bank.
 original_exposure = grade.pg_linear.exposure
 inactive_primary = parameter_image(shader)
-inactive_web = nodes.parameter_bank_images(inactive_primary)["web"]
-expected_web = np.asarray(inactive_web.pixels[:], dtype=np.float32)
+inactive_image = inactive_primary
+expected_pixels = np.asarray(inactive_image.pixels[:], dtype=np.float32)
 old_preparation_signature = inactive_primary[nodes.PARAMETER_SIGNATURE]
-old_content_signature = inactive_web[nodes.PARAMETER_CONTENT_SIGNATURE]
+old_content_signature = inactive_image[nodes.PARAMETER_CONTENT_SIGNATURE]
 grade.pg_linear.exposure += 0.125
 assert not reconcile()
 assert assert_clean_shared_image(users) != inactive_primary
-nodes._write_grade_parameters(inactive_web, expected_web + 0.25)
-assert inactive_web.is_dirty
+nodes._write_grade_parameters(inactive_image, expected_pixels + 0.25)
+assert inactive_image.is_dirty
 nodes._save_pre(None)
-assert inactive_web.packed_file is not None and not inactive_web.is_dirty
+assert inactive_image.packed_file is not None and not inactive_image.is_dirty
 assert inactive_primary[nodes.PARAMETER_SIGNATURE] == old_preparation_signature
-assert inactive_web[nodes.PARAMETER_CONTENT_SIGNATURE] == old_content_signature
+assert inactive_image[nodes.PARAMETER_CONTENT_SIGNATURE] == old_content_signature
 assert nodes.parameter_bundle_receipt_matches(inactive_primary)
 assert not nodes.parameter_image_matches(inactive_primary)
 
@@ -264,7 +264,7 @@ grade.pg_linear.exposure = original_exposure
 assert not reconcile()
 assert assert_clean_shared_image(users) == inactive_primary
 assert nodes.parameter_image_matches(inactive_primary)
-np.testing.assert_array_equal(inactive_web.pixels[:], expected_web)
+np.testing.assert_array_equal(inactive_image.pixels[:], expected_pixels)
 
 
 original_invalidation = nodes._invalidate_grade_parameters
@@ -431,9 +431,8 @@ for fail_count, silent in ((1, False), (1, True)):
     assert_clean_shared_image(users)
 assert not bpy.ops.image.save_all_modified.poll()
 
-# Fail after scalar, Color, and Web payloads have staged but before the
-# Adaptance role finishes. The active complete bundle must remain immutable;
-# no selector or successful node receipt may publish that partial candidate.
+# Fail after the edited Warp, Adaptance and Appearance are written to the
+# inactive parameter image. Readers must retain the previous complete bank.
 image = assert_clean_shared_image(users)
 active_roles = tuple(nodes.parameter_bank_images(image).items())
 active_snapshots = tuple((role, target, np.asarray(target.pixels[:], dtype=np.float32),
@@ -444,22 +443,21 @@ for _role, target in active_roles:
 bundle_writes = []
 original_writer = nodes._write_grade_parameters
 
-def fail_adaptance_upload(target, pixels):
+def fail_parameter_upload(target, pixels):
     role = target[nodes.PARAMETER_ROLE]
     bundle_writes.append(role)
     original_writer(target, pixels)
-    if role == "adaptance":
-        raise RuntimeError("simulated final Grade role upload failure")
+    raise RuntimeError("simulated Grade parameter upload failure")
 
-nodes._write_grade_parameters = fail_adaptance_upload
+nodes._write_grade_parameters = fail_parameter_upload
 try:
-    grade.pg_tone.muted_gain = 0.125
-    grade.pg_color.web_hue_1_0 = 12.0
-    grade.pg_color.adaptance_a_1 = 0.125
+    grade.pg_settings.chroma_gain = 0.125
+    grade.pg_settings.warp_radial_hue_offset_1 = 12.0
+    grade.pg_settings.adaptance_a_1 = 0.125
     reconcile()
 finally:
     nodes._write_grade_parameters = original_writer
-assert bundle_writes[-1] == "adaptance" and "web" in bundle_writes, bundle_writes
+assert bundle_writes == list(nodes.PARAMETER_ROLES), bundle_writes
 for role, target, pixels, signature in active_snapshots:
     np.testing.assert_array_equal(target.pixels[:], pixels)
     assert not target.is_dirty and target[nodes.PARAMETER_CONTENT_SIGNATURE] == signature, role

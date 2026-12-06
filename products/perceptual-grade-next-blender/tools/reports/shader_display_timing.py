@@ -29,7 +29,7 @@ TARGET = "//products/perceptual-grade-next-blender/tools/reports:shader_display_
 def _source_hashes(resources):
     names = ("shader_display_timing.py", "shader_display_timing_runner.py",
              "shader_display_capture.py", "shader_display_timing_report.py",
-             "stack_lut_timing.py", "extension.zip")
+             "stack_lut_timing.py", "reference_grade.py", "extension.zip")
     return {name: hashlib.sha256((resources / name).read_bytes()).hexdigest()
             for name in names}
 
@@ -230,6 +230,10 @@ def _run_session(args, binary, runner, fixture, repository, directory, ordinal, 
     if errors:
         result["orchestrator_errors"] = errors
     result["completed"] = bool(result.get("completed") and code == 0 and not errors)
+    if not result["completed"]:
+        native_log = directory / "native.log"
+        detail = native_log.read_text(encoding="utf8", errors="replace")[-4000:] if native_log.exists() else ""
+        print(result.get("error", ""), *errors, detail, sep="\n", file=sys.stderr)
     return result
 
 

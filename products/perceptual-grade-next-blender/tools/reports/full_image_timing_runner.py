@@ -82,11 +82,10 @@ class Fixture:
             raise ValueError(f"Incorrect output dimensions {size}")
         rgb = self.inputs
         if self.node is not None:
-            from tools.perceptual_grade.reports.oracle import evaluate_full
+            from tools.perceptual_grade.reports.reference_grade import reference_rgb
             if not self.nodes._node_kernel_current(self.node):
                 raise RuntimeError("Grade kernel is no longer current")
-            settings = self.settings
-            rgb = evaluate_full(rgb, settings.linear, settings.tone, settings.color, self.space)["rgb"]
+            rgb = reference_rgb(self.settings, rgb)
         witnesses = []
         for (x, y), value in zip(self.coordinates, rgb):
             expected = [*map(float, value), 1.]

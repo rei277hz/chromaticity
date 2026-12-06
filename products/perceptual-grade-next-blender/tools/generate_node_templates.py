@@ -1,4 +1,4 @@
-"""Generate the shipped native node library and Stack GLSL in pinned Blender."""
+"""Generate the shipped native node library in pinned Blender."""
 
 from __future__ import annotations
 
@@ -33,10 +33,9 @@ def generate(packages, output_dir):
 
     _install_packages(packages)
     from color_tools.kernel import lut
-    from color_tools.kernel.boundary import prepare_boundary
     from color_tools.kernel.prepare import prepare, prepare_tone
-    from color_tools.kernel.settings import SPACES, ToneSettings
-    from color_tools.kernel.stage2_bindings import PARAMETER_BANK_BINDINGS, PARAMETER_IMAGE
+    from color_tools.kernel.settings import SPACES, Settings, ToneSettings
+    from color_tools.kernel.stage2_bindings import PARAMETER_BANK_BINDINGS
     from color_tools.kernel.stage2_bindings import PARAMETER_ROLE_BINDING
     from color_tools.kernel.stage2_parameters import PARAMETER_ROLES, parameter_bank_images
     from color_tools.kernel.node_templates import SCHEMA as TEMPLATE_MANIFEST_SCHEMA
@@ -54,17 +53,13 @@ def generate(packages, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     variants = {}
     grade_node_attribution = {}
-    grade_node_color_attribution = {}
     roots = set()
-    boundary = None
     tree_types = ("ShaderNodeTree", "CompositorNodeTree")
     tone = ToneSettings()
 
     space = SPACES[0]
-    base = prepare(tone=tone, space=space)
-    boundary = prepare_boundary(base.fl, base.aw, base.gamma)
-    prepared = replace(base, tone=prepare_tone(tone, full_fields=True),
-                       boundary=boundary)
+    base = prepare(Settings(tone=tone, space=space))
+    prepared = replace(base, tone=prepare_tone(tone, full_fields=True))
     for tree_type in tree_types:
         key = f"grade:{tree_type}"
         node_attribution = {}
@@ -73,12 +68,7 @@ def generate(packages, output_dir):
             name=f"PG Template Grade {tree_type.removesuffix('NodeTree')}",
             node_attribution=node_attribution,
         )
-        grade_node_color_attribution[tree_type] = node_attribution.pop("stage_3_color_components")
         grade_node_attribution[tree_type] = node_attribution
-        for image in built.images:
-            if (image.get(PARAMETER_IMAGE) is None
-                    and image.get("perceptual_grade_nodes_field_role") is None):
-                image["perceptual_grade_nodes_field_role"] = "boundary_seed"
         record = tag_template(built.tree, key, "grade")
         parameter_primaries = [built.tree[key] for key in PARAMETER_BANK_BINDINGS]
         parameter_images = [
@@ -151,17 +141,15 @@ def generate(packages, output_dir):
     if len(variants) != 12:
         raise RuntimeError("Node template generation did not emit all 12 supported variants")
     blend_path = output_dir / "node_templates.blend"
-    shader_path = output_dir / "grade_stack.glsl"
-    shader_path.write_text(grade_source(boundary) + "\n", encoding="utf-8", newline="\n")
     bpy.data.libraries.write(str(blend_path), roots, path_remap="NONE",
                              fake_user=True, compress=True)
+    shader_path = output_dir / "grade_stack.glsl"
+    shader_path.write_text(grade_source() + "\n", encoding="utf-8", newline="\n")
     manifest = {
         "schema": TEMPLATE_MANIFEST_SCHEMA,
         "blender_version": list(bpy.app.version),
         "blend_sha256": _sha256(blend_path),
         "shader_sha256": _sha256(shader_path),
-        "shader_context": {name: float(getattr(boundary, name))
-                           for name in ("fl", "aw", "gamma")},
         "variants": variants,
     }
     manifest_path = output_dir / "node_templates.json"
@@ -175,10 +163,9 @@ def generate(packages, output_dir):
         "variant_count": len(variants),
         "source_sha256": sources,
         "asset_sha256": {path.name: _sha256(path)
-                         for path in (blend_path, shader_path, manifest_path)},
+                         for path in (blend_path, manifest_path, shader_path)},
         "variants": variants,
         "grade_node_attribution": grade_node_attribution,
-        "grade_node_color_attribution": grade_node_color_attribution,
         "structure_receipts": {
             tree[TEMPLATE_VARIANT]: structure_receipt(tree)
             for tree in roots
