@@ -38,6 +38,7 @@ from ...kernel import (
     project_source_white,
     project_source_white_component,
 )
+from ...kernel.warp6 import project_pair as project_warp_pair
 from ...kernel.node_templates import (
     FALLBACK_KERNEL,
     instantiate_grade,
@@ -75,6 +76,8 @@ from ...kernel.grade_ui import (
     GRADE_DEFAULTS as _GRADE_UI_DEFAULTS,
     APPEARANCE_FIELDS as _APPEARANCE_FIELDS, OUTPUT_FIELDS as _OUTPUT_FIELDS,
     GRADE_FIELDS as _ALL_GRADE_FIELDS,
+    WARP_FIELDS as _WARP_FIELDS,
+    ADAPTANCE_FIELDS as _ADAPTANCE_FIELDS,
 )
 from ...kernel.settings import APPEARANCE_LIMITS, OUTPUT_LIMITS
 from .policy import node as node_policy
@@ -206,6 +209,25 @@ _TONE_FIELDS = TONE_FIELDS
 _ANIMATABLE_TONE_FIELDS = tuple(name for name in _TONE_FIELDS if name != "peak_nits")
 _GIZMO_TONE_FIELDS = (*TONE_LEVEL_FIELDS, "fit")
 _ADAPTANCE_TONES = ("shadows", "midtones", "white", "highlights")
+_WARP_GESTURE_PAIRS = {
+    tuple(f"warp_{field}_{anchor}" for field in pair)
+    for anchor in range(6)
+    for pair in (("radial_spread", "radial_hue_offset"),
+                 ("perpendicular_spread", "perpendicular_hue_offset"))
+}
+_ADAPTANCE_GESTURE_PAIRS = {
+    (f"adaptance_a_{tone}", f"adaptance_b_{tone}") for tone in range(len(_ADAPTANCE_TONES))
+}
+_ADAPTANCE_GESTURE_FIELDS = {("adaptance_half_saturation",)}
+_WARP_GESTURE_FIELD_INFO = {
+    f"warp_{field}_{anchor}": (field, anchor)
+    for field in FIELD_RANGES
+    for anchor in range(len(ANCHOR_DEGREES))
+}
+_GIZMO_COLOR_FIELDS = (_WARP_GESTURE_PAIRS | _ADAPTANCE_GESTURE_PAIRS
+                       | _ADAPTANCE_GESTURE_FIELDS
+                       | {(name,) for name in (*_WARP_GESTURE_FIELD_INFO,
+                                                *_APPEARANCE_FIELDS)})
 _GRADE_FIELDS = _ALL_GRADE_FIELDS
 _GRADE_DEFAULTS = _GRADE_UI_DEFAULTS
 _ANIMATABLE_GRADE_FIELDS = _GRADE_FIELDS
@@ -657,6 +679,22 @@ def _scope_appearance_settings(node):
     if settings is None:
         return AppearanceSettings()
     return _stage2_settings(settings)[2]
+
+
+def _scope_warp_settings(node):
+    """Return the projected Warp settings used by the Warp Gizmo."""
+    _owner, settings = _grade_settings_for_node(node)
+    if settings is None:
+        return Warp6Settings()
+    return _stage2_settings(settings)[0]
+
+
+def _scope_adaptance_settings(node):
+    """Return the authoritative Adaptance settings used by the Warp Gizmo."""
+    _owner, settings = _grade_settings_for_node(node)
+    if settings is None:
+        return AdaptanceSettings()
+    return _stage2_settings(settings)[1]
 
 
 def _kernel_signature(tree_type, settings, working_space):
@@ -3268,6 +3306,7 @@ class _ColorGesture:
     owner: object
     entry_identity: str | int | None
     baseline: tuple[tuple[str, float | None], ...]
+    active_fields: tuple[str, ...]
 
     @property
     def stage(self):
@@ -3286,10 +3325,8 @@ def _color_gesture_entry(node):
 
 def _begin_color_gesture(window_key, node, fields):
     """Bind one Adaptance a/b pair to its settings owner."""
-    if fields not in {
-        (f"adaptance_a_{tone}", f"adaptance_b_{tone}")
-        for tone in range(len(_ADAPTANCE_TONES))
-    }:
+    fields = tuple(fields)
+    if fields not in _ADAPTANCE_GESTURE_PAIRS:
         raise ValueError("Invalid Warp gesture fields")
     if not _is_output_node(node):
         return None
@@ -3299,13 +3336,14 @@ def _begin_color_gesture(window_key, node, fields):
 
 def _begin_gizmo_gesture(window_key, node, fields):
     """Bind one supported Gizmo control to the current Grade owner."""
+    fields = tuple(fields)
     if fields in {("source_x", "source_y"), ("exposure",),
                   ("cr_balance",), ("yb_balance",),
                   ("cr_spread", "cr_heading"), ("yb_spread", "yb_heading")}:
         get_controls = _linear_controls
     elif len(fields) == 1 and fields[0] in _GIZMO_TONE_FIELDS:
         get_controls = _tone_controls
-    elif len(fields) == 1 and fields[0] in APPEARANCE_LIMITS:
+    elif fields in _GIZMO_COLOR_FIELDS:
         if not _is_output_node(node):
             return None
         owner, settings = _grade_settings_for_node(node)
@@ -3322,13 +3360,16 @@ def _begin_pair_gesture(window_key, node, owner, settings, fields):
     if (owner is None or _gesture_token(window_key) in _color_gestures
             or any(gesture.owner == owner for gesture in _color_gestures.values())):
         return None
+    fields = tuple(fields)
     entry = _color_gesture_entry(node)
+    baseline_fields = _WARP_FIELDS if fields[0] in _WARP_GESTURE_FIELD_INFO else fields
     baseline = tuple((name, getattr(settings, name)
-                      if settings.is_property_set(name) else None) for name in fields)
-    token = _press_gesture(window_key, node, (0, 0), bpy.context.scene, fields=fields)
+                      if settings.is_property_set(name) else None) for name in baseline_fields)
+    token = _press_gesture(window_key, node, (0, 0), bpy.context.scene,
+                           fields=baseline_fields)
     if token is not None:
         _color_gestures[token] = _ColorGesture(
-            _gesture_identity(node), owner, entry, baseline,
+            _gesture_identity(node), owner, entry, baseline, fields,
         )
         _activate_gesture(window_key, token)
     return token
@@ -3382,10 +3423,10 @@ def _edit_gizmo_gesture(window_key, token, node, values):
         return False
     gesture = _color_gestures[token]
     values = tuple(map(float, values))
-    if len(values) != len(gesture.baseline) or not all(map(math.isfinite, values)):
+    fields = gesture.active_fields
+    if len(values) != len(fields) or not all(map(math.isfinite, values)):
         raise ValueError("Gesture values must match its settings fields and be finite")
     if gesture.stage != "color":
-        fields = tuple(name for name, _value in gesture.baseline)
         controls = (_linear_controls if gesture.stage == "linear" else _tone_controls)(
             gesture.owner,
         )
@@ -3429,11 +3470,32 @@ def _write_color_gesture(gesture, values, *, token=None):
     except ReferenceError:
         # A deleted owner has no surviving settings to restore.
         return
+    active_fields = gesture.active_fields
     if values is None:
         writes = gesture.baseline
+    elif active_fields[0] in _WARP_GESTURE_FIELD_INFO:
+        current = _warp_settings(settings)
+        names = tuple(_WARP_GESTURE_FIELD_INFO[name][0] for name in active_fields)
+        anchors = tuple(_WARP_GESTURE_FIELD_INFO[name][1] for name in active_fields)
+        if len(set(anchors)) != 1:
+            raise ValueError("Warp gesture fields must share an anchor")
+        anchor = anchors[0]
+        if len(active_fields) == 1:
+            projected = project_warp(current, active_field=names[0], active_index=anchor,
+                                     requested=values[0])
+        else:
+            projected = project_warp_pair(current, active_fields=names, active_index=anchor,
+                                          requested=values)
+        projected_values = (value for field in FIELD_RANGES for value in projected.field(field))
+        writes = tuple(zip(_WARP_FIELDS, projected_values, strict=True))
     else:
-        writes = tuple((name, value) for (name, _baseline), value
-                       in zip(gesture.baseline, values, strict=True))
+        if active_fields[0] in _ADAPTANCE_FIELDS:
+            values = tuple(
+                max(settings.bl_rna.properties[name].hard_min,
+                    min(settings.bl_rna.properties[name].hard_max, value))
+                for name, value in zip(active_fields, values, strict=True)
+            )
+        writes = tuple(zip(active_fields, values, strict=True))
     previous = tuple((name, getattr(settings, name)
                       if settings.is_property_set(name) else None)
                      for name, _value in writes)
@@ -6494,6 +6556,8 @@ def register_scope(create_job, *, scheduler=None):
         finish=_end_color_gesture, cancel=_cancel_color_gesture,
         linear_settings=_scope_linear_settings, tone_settings=_scope_tone_settings,
         appearance_settings=_scope_appearance_settings,
+        warp_settings=_scope_warp_settings,
+        adaptance_settings=_scope_adaptance_settings,
         peak_menu=_show_gizmo_peak_menu, timer_router=_host_callbacks,
         scheduler=scheduler)
 

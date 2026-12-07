@@ -1,4 +1,4 @@
-"""Exercise the installed Linear and Tone Gizmo through its node-editor toggle."""
+"""Exercise the installed Grade Gizmo through its node-editor toggle."""
 
 import json
 import os
@@ -93,6 +93,9 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("linear_edit_refreshed"), details)
         self.assertTrue(data.get("linear_gizmo_controls"), details)
         self.assertTrue(data.get("gizmo_hover_and_resize"), details)
+        for check in ("warp_page_switch", "warp_tone_filters",
+                      "warp_center_drag_offset_cancel", "warp_radial_drag_offset_cancel"):
+            self.assertTrue(data.get(check), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
         self.assertTrue(data.get("saturation_pivot_sidebar_sync"), details)
         self.assertTrue(data.get("saturation_pivot_reset_and_cancel"), details)

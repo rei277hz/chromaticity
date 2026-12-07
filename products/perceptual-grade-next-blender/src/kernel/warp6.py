@@ -431,3 +431,91 @@ def project(settings, *, active_field=None, active_index=None, requested=None):
                    for a, b in zip(trial.field(name), settings.field(name)))
         partial.append((distance, cost, trial))
     return min(partial, key=lambda result: result[:2])[2]
+
+
+def project_pair(settings, *, active_fields, active_index, requested):
+    """Project one two-axis anchor edit, preserving it while rebalancing neighbors."""
+    if not isinstance(settings, Warp6Settings):
+        raise TypeError("settings must be Warp6Settings")
+    fields = tuple(active_fields)
+    values = tuple(requested)
+    if (len(fields) != 2 or len(set(fields)) != 2 or len(values) != 2
+            or any(field not in FIELD_RANGES for field in fields)
+            or type(active_index) is not int or active_index not in range(6)
+            or not all(math.isfinite(value) for value in values)):
+        raise ValueError("Warp6 pair edits require two finite fields and one anchor")
+    values = tuple(float(np.float32(min(FIELD_RANGES[field][1],
+                                       max(FIELD_RANGES[field][0], value))))
+                   for field, value in zip(fields, values, strict=True))
+    base = project(settings)
+    candidate = replace(base, **{
+        field: tuple(value if index == active_index else current
+                     for index, current in enumerate(base.field(field)))
+        for field, value in zip(fields, values, strict=True)
+    })
+    if certificate(candidate):
+        return candidate
+
+    # Keep both requested coordinates fixed while bringing nearby anchors
+    # toward them. The third cyclic neighborhood covers the whole wheel.
+    def rebalance(destination):
+        return _first_certified(lambda amount: replace(candidate, **{
+            field: _mix(candidate.field(field), row, amount)
+            for field, row in destination.items()
+        }))
+
+    distances = tuple(min((index - active_index) % 6, (active_index - index) % 6)
+                      for index in range(6))
+    for radius in range(1, 4):
+        neighborhood = {}
+        for field, value in zip(fields, values):
+            low, high = FIELD_RANGES[field]
+            change = value - base.field(field)[active_index]
+            target = list(candidate.field(field))
+            for index, distance in enumerate(distances):
+                if distance == 0 or distance > radius:
+                    continue
+                weight = 1. - distance / (radius + 1.)
+                target[index] = min(
+                    high, max(low, target[index] + weight * change),
+                )
+            neighborhood[field] = tuple(target)
+        adjusted = rebalance(neighborhood)
+        if adjusted is not None:
+            return adjusted
+
+    # A large rotation can require the other hue family to follow. Try the
+    # scalar projector's smooth rotation profile, then a uniform frame.
+    smooth = dict(neighborhood)
+    uniform = {name: (0.,) * 6 for name in FIELD_RANGES if name != "exposure_stops"}
+    uniform.update({field: (value,) * 6 for field, value in zip(fields, values)})
+    for field, other in (("radial_hue_offset", "perpendicular_hue_offset"),
+                         ("perpendicular_hue_offset", "radial_hue_offset")):
+        if field in fields and other not in fields:
+            angle = candidate.field(field)[active_index]
+            low, high = FIELD_RANGES[other]
+            smooth[field] = _smooth_hue_profile(active_index, angle)
+            smooth[other] = tuple(min(high, max(low, value))
+                                  for value in smooth[field])
+            uniform[other] = (min(high, max(low, angle)),) * 6
+    for destination in (smooth, uniform):
+        adjusted = rebalance(destination)
+        if adjusted is not None:
+            return adjusted
+
+    # A singular endpoint still allows part of the drag. Compare the direct
+    # and compensated paths back to the certified starting grade. Both axes
+    # of the selected handle travel together on every path.
+    direct = {field: candidate.field(field) for field in fields}
+    partial = []
+    for destination in (direct, neighborhood, smooth, uniform):
+        trial = _first_certified(lambda amount: replace(base, **{
+            field: _mix(row, base.field(field), amount)
+            for field, row in destination.items()
+        }))
+        remaining = sum(abs(value - trial.field(field)[active_index])
+                        for field, value in zip(fields, values))
+        cost = sum(abs(a - b) for field in destination
+                   for a, b in zip(trial.field(field), base.field(field)))
+        partial.append((remaining, cost, trial))
+    return min(partial, key=lambda result: result[:2])[2]

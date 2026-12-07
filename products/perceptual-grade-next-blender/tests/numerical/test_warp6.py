@@ -14,6 +14,7 @@ from color_tools.kernel.warp6 import (
     apply_state,
     certificate,
     project,
+    project_pair,
 )
 
 
@@ -174,6 +175,40 @@ class Warp6Tests(unittest.TestCase):
 
     def test_anchor_contract_is_fixed(self):
         self.assertEqual(ANCHOR_DEGREES, (30., 90., 150., 210., 270., 330.))
+
+    def test_pair_rebalances_neighbors_across_the_wheel_seam(self):
+        baseline = Warp6Settings(radial_hue_offset=(-30.,) * 6)
+        self.assertTrue(certificate(baseline))
+        direct = Warp6Settings(radial_spread=(0.,) * 5 + (2.,),
+                               radial_hue_offset=(-30.,) * 5 + (30.,))
+        self.assertFalse(certificate(direct))
+        projected = project_pair(
+            baseline, active_fields=("radial_spread", "radial_hue_offset"),
+            active_index=5, requested=(2., 30.),
+        )
+        self.assertTrue(certificate(projected))
+        self.assertEqual((projected.radial_spread[5], projected.radial_hue_offset[5]),
+                         (2., 30.))
+        self.assertGreater(projected.radial_hue_offset[0], -30.)
+        self.assertEqual(projected.perpendicular_hue_offset, baseline.perpendicular_hue_offset)
+        self.assertEqual(projected.perpendicular_spread, baseline.perpendicular_spread)
+
+    def test_pair_can_rotate_the_other_hue_family_to_preserve_both_coordinates(self):
+        baseline = Warp6Settings(exposure_stops=(.5, 0., -.5, .25, 0., -.25))
+        for family, other, angle in (("radial", "perpendicular", 90.),
+                                     ("perpendicular", "radial", -90.)):
+            with self.subTest(family=family):
+                spread = family + "_spread"
+                hue = family + "_hue_offset"
+                projected = project_pair(
+                    baseline, active_fields=(spread, hue),
+                    active_index=4, requested=(10., angle),
+                )
+                self.assertTrue(certificate(projected))
+                self.assertEqual((projected.field(spread)[4], projected.field(hue)[4]),
+                                 (10., angle))
+                self.assertNotEqual(projected.field(other + "_hue_offset")[4], 0.)
+                self.assertEqual(projected.exposure_stops, baseline.exposure_stops)
 
 
 if __name__ == "__main__":

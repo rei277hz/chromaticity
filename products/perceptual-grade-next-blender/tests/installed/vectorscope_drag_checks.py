@@ -228,6 +228,31 @@ class ScopePointer:
                 box["appearance"], self.settings(node).appearance.tone_crossover_width,
                 box["scale"],
             )
+        if control.startswith("warp_tone_"):
+            index = int(control.rsplit("_", 1)[1])
+            x, y, width, height = box["warp_tones"][index]
+            return x + width / 2, y + height / 2
+        if control in {"warp_radial", "warp_perpendicular", "warp_center"}:
+            settings = self.settings(node)
+            key = self.ui.editor.key(self.window, self.area)
+            preferences = self.ui._editors[key]
+            tone_index = None if preferences.warp_tone == 4 else preferences.warp_tone
+            view = self.ui.display.warp_geometry.web(
+                settings.warp, settings.adaptance, settings.tone,
+                tone_index,
+            )
+            index = (preferences.warp_anchor if preferences.warp_anchor is not None else 0)
+            points = {
+                "warp_radial": view.corners,
+                "warp_perpendicular": view.tangents,
+                "warp_center": view.centers,
+            }[control]
+            if control == "warp_center":
+                index = preferences.warp_tone
+                assert index != 4, "All view must not expose an editable Adaptance center"
+            x, y, width, height = box["scope"]
+            return (x + (points[index][0] + 1.) * width / 2.,
+                    y + (points[index][1] + 1.) * height / 2.)
         if control in geometry.APPEARANCE_GAIN_FIELDS:
             return self.appearance_gain_point(control, node, box)
         x, y, width, height = box[control]

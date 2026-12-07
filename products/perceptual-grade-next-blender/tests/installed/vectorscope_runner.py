@@ -173,6 +173,20 @@ def track_tone_draw(box, state, key, linear, tone, appearance, selected, active_
 
 vectorscope_ui.display._draw_tone = track_tone_draw
 
+# Observe completed draws, including the actual density texture passed to Blender.
+warp_draws = {}
+draw_trace = vectorscope_ui.display._draw_trace
+
+
+def track_warp_trace(rect, trace, key, **kwargs):
+    draw_trace(rect, trace, key, **kwargs)
+    if isinstance(key, tuple) and key[-1] == "warp":
+        selection = vectorscope_ui._editors[key[0]].warp_tone
+        warp_draws[selection] = trace
+
+
+vectorscope_ui.display._draw_trace = track_warp_trace
+
 
 def checkpoint(step):
     report["step"] = step
@@ -343,6 +357,61 @@ def check_additive_trace_pixels():
     report["additive_trace_pixels"] = True
 
 
+def exercise_warp_controls():
+    before = pointer.settings(grade)
+    yield from pointer.click_control("warp_tab", grade)
+    preferences = vectorscope_ui._editors[vectorscope_ui.editor.key(window, area)]
+    assert preferences.stage == "WARP" and preferences.warp_tone == 4
+    original_position = preferences.position
+    preferences.position = (88., 64.)
+    box = pointer.box()
+    assert box["rect"][:2] != (24., 24.)
+    report["warp_page_switch"] = True
+    for selection in (0, 1, 2, 3, 4):
+        yield from pointer.click_control(f"warp_tone_{selection}", grade)
+        assert preferences.warp_tone == selection
+        yield from wait_for(
+            lambda: (view := state()) is not None and view.status == "current"
+            and view.warp is not None and warp_draws.get(selection) is view.warp[selection],
+            f"Warp filter {selection} did not draw its current density",
+        )
+    # The fixture contains one solid color. Only its band and All carry density.
+    assert sum(bool(np.any(warp_draws[i][..., 3])) for i in range(4)) == 1
+    assert np.any(warp_draws[4][..., 3])
+    assert pointer.settings(grade) == before
+    report["warp_tone_filters"] = True
+
+    yield from pointer.click_control("warp_tone_1", grade)
+    _, _, width, height = pointer.box()["scope"]
+    dx, dy = 15, 11
+    adjusted = yield from pointer.drag_control("warp_center", grade, (dx, dy), cancel=True)
+    ja = 100. * vectorscope_ui.editor.geometry.tone_model(before.tone).target[2]
+    center = appearance_scope.saturation_coordinates(ja, adjusted.adaptance.targets[1])
+    np.testing.assert_allclose(center, (2. * dx / width, 2. * dy / height), atol=1e-6)
+    targets = list(before.adaptance.targets)
+    targets[1] = adjusted.adaptance.targets[1]
+    assert adjusted == replace(before, adaptance=replace(before.adaptance, targets=targets))
+    assert pointer.settings(grade) == before
+    report["warp_center_drag_offset_cancel"] = True
+
+    center = pointer.control_point("warp_radial", grade)
+    dx, dy = 11, -9
+    adjusted = yield from pointer.drag_control("warp_radial", grade, (dx, dy), cancel=True)
+    assert preferences.warp_anchor == 0
+    assert adjusted.warp.radial_spread[0] != before.warp.radial_spread[0]
+    assert adjusted.warp.radial_hue_offset[0] != before.warp.radial_hue_offset[0]
+    assert adjusted == replace(before, warp=adjusted.warp)
+    corner = vectorscope_ui.display.warp_geometry.warp_point(adjusted.warp, 0, "radial")
+    x, y = pointer.box()["scope"][:2]
+    np.testing.assert_allclose(
+        (x + (1. + corner[0]) * width / 2., y + (1. + corner[1]) * height / 2.),
+        (center[0] + dx, center[1] + dy), atol=1e-4,
+    )
+    assert pointer.settings(grade) == before
+    report["warp_radial_drag_offset_cancel"] = True
+    preferences.position = original_position
+
+
 def exercise_gizmo_controls():
     baseline = pointer.settings(grade)
     yield from pointer.hover_control("R", grade)
@@ -372,6 +441,7 @@ def exercise_gizmo_controls():
         assert balanced.linear.balance[1 - index] == baseline.linear.balance[1 - index]
     report["linear_gizmo_controls"] = True
 
+    yield from exercise_warp_controls()
     yield from pointer.click_control("tone_tab", grade)
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
