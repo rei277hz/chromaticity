@@ -401,7 +401,7 @@ def exercise_warp_controls():
     assert adjusted.warp.radial_spread[0] != before.warp.radial_spread[0]
     assert adjusted.warp.radial_hue_offset[0] != before.warp.radial_hue_offset[0]
     assert adjusted == replace(before, warp=adjusted.warp)
-    corner = vectorscope_ui.display.warp_geometry.warp_point(adjusted.warp, 0, "radial")
+    corner = vectorscope_ui.display.warp_geometry.radial_point(adjusted.warp, 0)
     x, y = pointer.box()["scope"][:2]
     np.testing.assert_allclose(
         (x + (1. + corner[0]) * width / 2., y + (1. + corner[1]) * height / 2.),
@@ -409,6 +409,35 @@ def exercise_warp_controls():
     )
     assert pointer.settings(grade) == before
     report["warp_radial_drag_offset_cancel"] = True
+
+    control = "warp_perpendicular"
+    delta = np.array((4, -3))
+    mirrored_edits = []
+    for side in (-1, 1):
+        diamond = np.array(pointer.control_point(control, grade, side=side))
+        # Start slightly off-center to verify that the handle keeps the grab offset.
+        start = tuple(diamond + (1, 1))
+        yield from pointer.press_at(start, control, grade)
+        end = tuple(start + side * delta)
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        moved = pointer.settings(grade).warp
+        assert moved.perpendicular_spread[0] != before.warp.perpendicular_spread[0]
+        assert moved.perpendicular_hue_offset[0] != before.warp.perpendicular_hue_offset[0]
+        mirrored_edits.append(moved)
+        np.testing.assert_allclose(pointer.control_point(control, grade, side=side),
+                                   diamond + side * delta, atol=1e-4)
+        pointer.reset_drag_at(end)
+        assert pointer.settings(grade) == before
+        continued = tuple(end - side * delta)
+        pointer.event_at("MOUSEMOVE", "NOTHING", continued)
+        np.testing.assert_allclose(pointer.control_point(control, grade, side=side),
+                                   diamond - side * delta, atol=1e-4)
+        pointer.event_at("ESC", "PRESS", continued)
+        pointer.event_at("ESC", "RELEASE", continued)
+        pointer.event_at("LEFTMOUSE", "RELEASE", continued)
+        assert pointer.settings(grade) == before
+    assert mirrored_edits[0] == mirrored_edits[1]
+    report["warp_perpendicular_mirrored_drag_reset_cancel"] = True
     preferences.position = original_position
 
 
@@ -954,6 +983,34 @@ def exercise_drags():
         assert not keyframes(restored_tree), "Undo left crossover Auto Key data behind"
         assert vectorscope_ui._editors[gizmo_key].stage == "TONE"
         report[field + "_autokey_undo"] = True
+
+    warp_node = restored_tree.nodes[NODE_NAME]
+    yield from pointer.click_control("warp_tab", warp_node)
+    before = pointer.settings(warp_node)
+    negative = np.array(pointer.control_point("warp_perpendicular", warp_node, side=-1))
+    positive = np.array(pointer.control_point("warp_perpendicular", warp_node, side=1))
+    offset = .5 * (positive - negative)
+    # Push through the +90 degree limit. Certification must move other
+    # anchors to retain a valid Warp when the two axes would otherwise coincide.
+    delta = 1.5 * np.array((-offset[1], offset[0])) - 1.3 * offset
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.ed.undo_push(message="Before Warp perpendicular drag") == {"FINISHED"}
+    yield from pointer.press_at(tuple(positive), "warp_perpendicular", warp_node)
+    end = tuple(positive + delta)
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    projected = pointer.settings(warp_node).warp
+    assert projected.perpendicular_hue_offset[0] > 85.
+    assert any(projected.perpendicular_hue_offset[1:])
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    assert pointer.settings(warp_node).warp == projected
+    pointer.event_at("LEFTMOUSE", "RELEASE", end)
+    assert pointer.settings(warp_node).warp == projected
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+    restored_tree = bpy.data.node_groups[TREE_NAME]
+    assert pointer.settings(restored_tree.nodes[NODE_NAME]) == before
+    assert not keyframes(restored_tree)
+    report["warp_perpendicular_rebalance_undo"] = True
 
 
 def exercise_animated_frame_cancel():

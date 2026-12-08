@@ -15,6 +15,7 @@ from .geometry import tone_model
 # Keep the target tied to the shared chart equation as it evolves.
 _REFERENCE_RAW_SATURATION = .75 * saturation_value(.9)
 _REFERENCE_SATURATION = float(saturation_position(_REFERENCE_RAW_SATURATION))
+_PERPENDICULAR_HALF_LENGTH = .2 * _REFERENCE_SATURATION
 _ANGLES = np.deg2rad(ANCHOR_DEGREES)
 _RADIAL_AXES = np.column_stack((np.cos(_ANGLES), np.sin(_ANGLES)))
 _TANGENT_AXES = np.column_stack((-np.sin(_ANGLES), np.cos(_ANGLES)))
@@ -38,7 +39,7 @@ _CONTOUR_RAYS = _contour_rays()
 @dataclass(frozen=True, eq=False)
 class WarpWeb:
     corners: np.ndarray
-    tangents: np.ndarray
+    perpendicular_segments: np.ndarray
     centers: np.ndarray
     spokes: np.ndarray
     contours: tuple[np.ndarray, ...]
@@ -46,14 +47,23 @@ class WarpWeb:
     reference: np.ndarray
 
 
-def warp_point(warp, index, family):
-    """Project one Warp matrix axis. Exposure scales J and a/b equally."""
+def radial_point(warp, index):
+    """Project the radial guide tip. Exposure scales J and a/b equally."""
     if type(index) is not int or index not in range(6):
         raise ValueError("Warp anchor index must be an integer from 0 through 5")
-    if family not in ("radial", "perpendicular"):
-        raise ValueError("Warp family must be radial or perpendicular")
-    axis = (_RADIAL_AXES if family == "radial" else _TANGENT_AXES)[index]
-    return saturation_coordinates(1., _REFERENCE_RAW_SATURATION * (anchor_matrix(warp, index) @ axis))
+    ab = anchor_matrix(warp, index) @ _RADIAL_AXES[index]
+    return saturation_coordinates(1., _REFERENCE_RAW_SATURATION * ab)
+
+
+def _perpendicular_offset(warp, index):
+    # The matrix encodes both orientation and linear gain on this axis.
+    a, b = anchor_matrix(warp, index) @ _TANGENT_AXES[index]
+    return _PERPENDICULAR_HALF_LENGTH * np.array((-b, a))
+
+
+def perpendicular_point(warp, index, side):
+    """Return the diamond on the negative or positive side (-1 or +1)."""
+    return .5 * radial_point(warp, index) + side * _perpendicular_offset(warp, index)
 
 
 @lru_cache(maxsize=16)
@@ -63,8 +73,10 @@ def web(warp, adaptance, tone, tone_index):
             type(tone_index) is not int or tone_index not in range(4)):
         raise ValueError("tone_index must be an integer from 0 through 3 or None")
     heights = 100. * tone_model(tone).target[1:]
-    corners = np.array([warp_point(warp, i, "radial") for i in range(6)])
-    tangents = np.array([warp_point(warp, i, "perpendicular") for i in range(6)])
+    corners = np.array([radial_point(warp, i) for i in range(6)])
+    midpoints = .5 * corners
+    offsets = np.array([_perpendicular_offset(warp, i) for i in range(6)])
+    perpendicular_segments = np.stack((midpoints - offsets, midpoints + offsets), axis=1)
     centers = saturation_coordinates(heights, adaptance.targets)
     spokes = np.stack((np.zeros_like(corners), corners), axis=1)
     edges = np.stack((corners, np.roll(corners, -1, axis=0)), axis=1)
@@ -81,9 +93,9 @@ def web(warp, adaptance, tone, tone_index):
         contour_points = saturation_coordinates(height, ab)
         contour_points.setflags(write=False)
         contours = tuple(contour_points)
-    for array in (corners, tangents, centers, spokes, edges):
+    for array in (corners, perpendicular_segments, centers, spokes, edges):
         array.setflags(write=False)
-    return WarpWeb(corners, tangents, centers, spokes, contours, edges, _REFERENCE)
+    return WarpWeb(corners, perpendicular_segments, centers, spokes, contours, edges, _REFERENCE)
 
 
 def _opponent_direction(point):
@@ -95,12 +107,11 @@ def _opponent_direction(point):
     return saturation, np.array((y, -x)) / radius
 
 
-def _anchor_values(warp, index, point, family):
-    saturation, direction = _opponent_direction(point)
-    spread = 100. * (saturation / _REFERENCE_RAW_SATURATION - 1.)
+def _anchor_values(warp, index, family, gain, direction):
+    spread = 100. * (gain - 1.)
     hue_field = family + "_hue_offset"
     offset = warp.field(hue_field)[index]
-    if saturation > 0.:
+    if gain > 0.:
         base = ANCHOR_DEGREES[index] + (90. if family == "perpendicular" else 0.)
         angle = math.degrees(math.atan2(direction[1], direction[0]))
         offset = (angle - base + 180.) % 360. - 180.
@@ -109,11 +120,17 @@ def _anchor_values(warp, index, point, family):
 
 
 def radial_values(warp, index, point):
-    return _anchor_values(warp, index, point, "radial")
+    saturation, direction = _opponent_direction(point)
+    return _anchor_values(warp, index, "radial", saturation / _REFERENCE_RAW_SATURATION, direction)
 
 
-def tangent_values(warp, index, point):
-    return _anchor_values(warp, index, point, "perpendicular")
+def tangent_values(warp, index, point, side):
+    """Invert either diamond's displacement from the current radial midpoint."""
+    dx, dy = side * (np.asarray(point) - .5 * radial_point(warp, index))
+    distance = math.hypot(dx, dy)
+    # A screen-to-chart round trip can put the midpoint a few ulps off zero.
+    gain = distance / _PERPENDICULAR_HALF_LENGTH if distance > 4. * math.ulp(1.) else 0.
+    return _anchor_values(warp, index, "perpendicular", gain, (dy, -dx))
 
 
 def center_values(index, point, *, tone):
@@ -133,11 +150,13 @@ def handle_at(rect, warp, tone_index, point, scale, *, adaptance, tone):
     geometry = web(warp, adaptance, tone, tone_index)
     handles = []
     if tone_index is not None:
-        handles.append(("center", tone_index, geometry.centers[tone_index]))
-    for family, points in (("radial", geometry.corners), ("perpendicular", geometry.tangents)):
-        handles.extend((family, index, value) for index, value in enumerate(points))
-    distance, family, index = min(
-        ((math.dist(point, origin + extent * value), family, index)
-         for family, index, value in handles), key=lambda hit: hit[0],
+        handles.append(("center", tone_index, None, geometry.centers[tone_index]))
+    handles.extend(("radial", index, None, value) for index, value in enumerate(geometry.corners))
+    for index, segment in enumerate(geometry.perpendicular_segments):
+        handles.extend(("perpendicular", index, side, value)
+                       for side, value in zip((-1, 1), segment, strict=True))
+    distance, family, index, side = min(
+        ((math.dist(point, origin + extent * value), family, index, side)
+         for family, index, side, value in handles), key=lambda hit: hit[0],
     )
-    return (family, index) if distance <= 8. * scale else None
+    return (family, index, side) if distance <= 8. * scale else None

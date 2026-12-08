@@ -112,12 +112,23 @@ exactly halfway between two anchors goes to the higher one. Changing the
 tone selection reuses the captured pixels.
 
 Drag a circular handle to change its anchor's radial spread and hue offset.
-Diamond handles edit perpendicular spread and hue offset. The Warp
-certificate allows neighboring anchors to rebalance during a drag.
-Selecting either handle also exposes the five numeric controls for that
-hue anchor, including exposure in stops. The Adaptance center sets the
-selected tone's raw a/b target. Its saturation scale controls how far the
-displacement reaches into saturated colors.
+A pair of diamonds straddles the midpoint of each radial guide in all five
+tone views. Drag either diamond away from the midpoint to increase
+perpendicular spread, or around it to change perpendicular hue offset.
+The opposite diamond mirrors the drag. The line connecting them highlights
+with the selected pair.
+
+At neutral, the line crosses the guide at a right angle and each diamond
+sits 20% of the default guide length from the midpoint. At +50 spread
+that distance grows to 30%. When the radial guide turns, the midpoint
+follows it. The line's direction follows the anchor's perpendicular hue
+offset, so the angle between the line and the guide can change.
+
+Selecting a circle or diamond exposes the five numeric controls for that
+hue anchor, including exposure in stops. The Warp certificate allows
+neighboring anchors to rebalance during a drag. The Adaptance center sets
+the selected tone's raw a/b target. Its saturation scale controls how far
+the displacement reaches into saturated colors.
 
 ## Tone Appearance Distribution
 

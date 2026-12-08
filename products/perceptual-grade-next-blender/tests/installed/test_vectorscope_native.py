@@ -93,8 +93,9 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("linear_edit_refreshed"), details)
         self.assertTrue(data.get("linear_gizmo_controls"), details)
         self.assertTrue(data.get("gizmo_hover_and_resize"), details)
-        for check in ("warp_page_switch", "warp_tone_filters",
-                      "warp_center_drag_offset_cancel", "warp_radial_drag_offset_cancel"):
+        for check in ("warp_page_switch", "warp_tone_filters", "warp_center_drag_offset_cancel",
+                      "warp_radial_drag_offset_cancel", "warp_perpendicular_mirrored_drag_reset_cancel",
+                      "warp_perpendicular_rebalance_undo"):
             self.assertTrue(data.get(check), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
         self.assertTrue(data.get("saturation_pivot_sidebar_sync"), details)

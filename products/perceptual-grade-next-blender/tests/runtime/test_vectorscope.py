@@ -1911,14 +1911,8 @@ class VectorscopeTests(unittest.TestCase):
             perpendicular_hue_offset=(8.,) * 6,
         )
         np.testing.assert_allclose(
-            geometry.radial_values(warp, 2, geometry.warp_point(warp, 2, "radial")),
+            geometry.radial_values(warp, 2, geometry.radial_point(warp, 2)),
             (17., 5.), atol=1.e-10,
-        )
-        np.testing.assert_allclose(
-            geometry.tangent_values(
-                warp, 4, geometry.warp_point(warp, 4, "perpendicular"),
-            ),
-            (-11., 8.), atol=1.e-10,
         )
 
         tone = self.kernel.ToneSettings(fit=1, peak_nits=2000.)
@@ -1947,6 +1941,9 @@ class VectorscopeTests(unittest.TestCase):
             with self.subTest(tone_index=tone_index):
                 view = geometry.web(
                     self.kernel.Warp6Settings(), empty_adaptance, tone, tone_index,
+                )
+                np.testing.assert_array_equal(
+                    view.perpendicular_segments, neutral.perpendicular_segments,
                 )
                 self.assertEqual(len(view.contours), 5)
                 for contour, level in zip(view.contours, contour_levels, strict=True):
@@ -1981,6 +1978,60 @@ class VectorscopeTests(unittest.TestCase):
         )
         for before, after in zip(original.contours, changed.contours, strict=True):
             np.testing.assert_allclose(after, before, rtol=0., atol=1.e-12)
+
+    def test_warp_perpendicular_pairs_follow_midpoints_and_independent_axis(self):
+        geometry = self.warp_geometry
+        settings = self._grade_settings
+        warp = settings.warp
+        neutral = geometry.web(warp, settings.adaptance, settings.tone, None)
+        pairs = neutral.perpendicular_segments
+        self.assertEqual(pairs.shape, (6, 2, 2))
+        self.assertFalse(pairs.flags.writeable)
+        # Rotate the displayed radial vectors 90 degrees in the chart plane.
+        # A neutral diamond is 20% of the default spoke length from its midpoint.
+        tangent = .2 * np.column_stack((-neutral.corners[:, 1], neutral.corners[:, 0]))
+        for side, points in zip((-1, 1), pairs.transpose(1, 0, 2), strict=True):
+            np.testing.assert_allclose(points, .5 * neutral.corners + side * tangent, atol=1e-14)
+
+        radial_edit = replace(warp, radial_spread=(-45.,) * 6, radial_hue_offset=(20.,) * 6)
+        turned = geometry.web(radial_edit, settings.adaptance, settings.tone, None)
+        midpoints = .5 * turned.corners
+        np.testing.assert_allclose(turned.perpendicular_segments.mean(axis=1), midpoints, atol=1e-14)
+        np.testing.assert_allclose(turned.perpendicular_segments[:, 1] - midpoints, tangent, atol=1e-14)
+        edited = replace(radial_edit, perpendicular_spread=(50.,) * 6,
+                         perpendicular_hue_offset=(-15.,) * 6)
+        view = geometry.web(edited, settings.adaptance, settings.tone, None)
+        angle = np.deg2rad(-15.)
+        rotation = np.array(((np.cos(angle), -np.sin(angle)), (np.sin(angle), np.cos(angle))))
+        offsets = 1.5 * (tangent @ rotation.T)
+        for side, points in zip((-1, 1), view.perpendicular_segments.swapaxes(0, 1), strict=True):
+            np.testing.assert_allclose(points, midpoints + side * offsets, atol=1e-14)
+            for index, point in enumerate(points):
+                endpoint = geometry.perpendicular_point(edited, index, side)
+                np.testing.assert_allclose(endpoint, point, atol=1e-14)
+                values = geometry.tangent_values(edited, index, point, side)
+                np.testing.assert_allclose(values, (50., -15.), atol=1e-10)
+                at_midpoint = geometry.tangent_values(edited, index, midpoints[index], side)
+                np.testing.assert_allclose(at_midpoint, (-90., -15.), atol=1e-10)
+
+    def test_warp_picks_each_perpendicular_diamond_and_leaves_the_segment_inert(self):
+        geometry = self.warp_geometry
+        settings = self._grade_settings
+        rect = (18., 41., 400., 400.)
+        view = geometry.web(settings.warp, settings.adaptance, settings.tone, None)
+
+        def hit(point):
+            mouse = np.array(rect[:2]) + .5 * np.array(rect[2:]) * (1. + point)
+            return geometry.handle_at(
+                rect, settings.warp, None, mouse, 1.,
+                adaptance=settings.adaptance, tone=settings.tone,
+            )
+
+        for index, (minus, plus) in enumerate(view.perpendicular_segments):
+            self.assertEqual(hit(minus), ("perpendicular", index, -1))
+            self.assertEqual(hit(plus), ("perpendicular", index, 1))
+            self.assertIsNone(hit(.5 * (minus + plus)))
+            self.assertEqual(hit(view.corners[index]), ("radial", index, None))
 
     def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
         size = 65

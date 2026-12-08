@@ -413,6 +413,37 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(appearance_title[3], tone_title[3])
         self.assertEqual(tone_title[3], 10 * box["scale"])
 
+    def test_warp_draws_connected_diamonds_and_highlights_the_selected_pair(self):
+        display = self.display
+        settings = self.kernel.Settings()
+        box = self.geometry.layout("WARP", 1200, 900)
+        x, y, width, height = box["scope"]
+        strokes = {}
+
+        def edge(start, end):
+            return frozenset(tuple(np.round(p, 6)) for p in (start, end))
+
+        def record_lines(points, color, *_args, **_kwargs):
+            vertices = iter(points)
+            for start, end in zip(vertices, vertices, strict=True):
+                strokes[edge(start, end)] = color
+
+        with (patch.multiple(display, _lines=record_lines, _fill=Mock(), _circle=Mock(),
+                             _text=Mock(), _warp_slider=Mock()),
+              patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+            display._draw_warp(box, None, "grade", settings.warp, settings.adaptance,
+                               settings.tone, selection=4, anchor=2, family="perpendicular")
+
+        view = display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone, None)
+        for index, pair in enumerate(view.perpendicular_segments):
+            color = display._PALETTE["text" if index == 2 else "orange"]
+            endpoints = np.array((x, y)) + (pair + 1.) * (width / 2., height / 2.)
+            self.assertEqual(strokes[edge(*endpoints)], color)
+            for px, py in endpoints:
+                corners = ((px, py + 3.5), (px + 3.5, py), (px, py - 3.5), (px - 3.5, py))
+                for start, end in zip(corners, corners[1:] + corners[:1]):
+                    self.assertEqual(strokes[edge(start, end)], color)
+
     def test_linear_guides_use_half_opacity_orange_and_neutral_skin_line(self):
         rect = self.geometry.layout("LINEAR", 1200, 900)["scope"]
         center = (rect[0] + rect[2] * .5, rect[1] + rect[3] * .5)
