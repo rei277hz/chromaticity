@@ -131,11 +131,11 @@ python_test(
         "runtime/test_grade_transactions.py",
         "runtime/test_helper_runtime.py",
         "runtime/test_lifecycle.py",
-        "runtime/test_stack_codec.py",
-        "runtime/test_stack_helper.py",
         "runtime/test_parameter_publication.py",
         "runtime/test_preparation_runtime.py",
         "runtime/test_publication.py",
+        "runtime/test_stack_codec.py",
+        "runtime/test_stack_helper.py",
     ],
     base_module = "tests.perceptual_grade_blender",
     resources = {
