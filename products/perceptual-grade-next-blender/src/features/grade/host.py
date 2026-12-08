@@ -64,8 +64,8 @@ from ...kernel.stage2_parameters import (
     parameter_image_matches, parameter_bundle_receipt_matches,
     set_parameter_bundle_signature,
 )
-from ...lut_gpu import PreparedStack as _PreparedStack
-from ...lut_helper import StackHelperBackend
+from .stack.lut_gpu import PreparedStack as _PreparedStack
+from .stack.lut_helper import StackHelperBackend
 from ...kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
 from ...kernel.settings import D65, SPACES, StackEntrySettings, split_stack_entries, stack_directions
 from ...kernel.tone_ui import (

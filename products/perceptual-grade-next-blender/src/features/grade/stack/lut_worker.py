@@ -6,10 +6,10 @@ import time
 
 import numpy as np
 
-from .kernel import lut
-from .kernel.settings import stack_directions
+from ....kernel import lut
+from ....kernel.settings import stack_directions
 from .lut_codec import freeze_prepared, thaw_settings
-from .features.grade.preparation import GradePreparer
+from ..preparation import GradePreparer
 
 
 class StackWorker:

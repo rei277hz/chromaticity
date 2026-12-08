@@ -5,8 +5,8 @@ import unittest
 import numpy as np
 
 from color_tools.kernel import lut
-from color_tools.lut_codec import freeze_prepared, thaw_prepared
-from color_tools.lut_gpu import PreparedStack
+from color_tools.features.grade.stack.lut_codec import freeze_prepared, thaw_prepared
+from color_tools.features.grade.stack.lut_gpu import PreparedStack
 
 
 def prepared(backend="GPU"):

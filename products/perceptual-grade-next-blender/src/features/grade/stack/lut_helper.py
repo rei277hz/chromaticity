@@ -4,9 +4,9 @@ from concurrent.futures import CancelledError
 from pathlib import Path
 from threading import current_thread, main_thread
 
-from .kernel.settings import split_stack_entries, stack_directions
+from ....kernel.settings import split_stack_entries, stack_directions
 from .lut_codec import freeze_settings, thaw_prepared
-from .runtime.execution import HelperRuntime
+from ....runtime.execution import HelperRuntime
 
 
 class StackHelperBackend:
@@ -30,8 +30,8 @@ class StackHelperBackend:
                 return runtime, probe
             runtime.close()
         runtime = HelperRuntime(
-            package=Path(__file__).resolve().parent,
-            worker_module="lut_worker",
+            package=_helper_package_root(),
+            worker_module="features.grade.stack.lut_worker",
             role=role,
         )
         self.runtimes[backend] = runtime, None
@@ -128,6 +128,13 @@ class HelperStackJob:
 def _require_main_thread():
     if current_thread() is not main_thread():
         raise RuntimeError("Stack helper transport must be polled on Blender's main thread")
+
+
+def _helper_package_root():
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "runtime" / "worker_main.py").is_file():
+            return parent
+    raise RuntimeError("Could not locate the packaged helper runtime")
 
 
 def _stack_payload(payload):

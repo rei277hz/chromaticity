@@ -13,7 +13,7 @@ from color_tools.kernel.settings import (
 )
 from color_tools.kernel.prepare import prepare
 from color_tools.kernel.lut import axis
-from color_tools.lut_cpu import StackCPUBackend
+from color_tools.features.grade.stack.lut_cpu import StackCPUBackend
 
 
 def bake_until_receipt(job, expected_quality):

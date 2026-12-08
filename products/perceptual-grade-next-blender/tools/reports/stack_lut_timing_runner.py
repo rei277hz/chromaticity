@@ -48,7 +48,7 @@ def main():
     if enabled is not extension or errors:
         raise RuntimeError("Could not enable the packaged extension: " + repr(errors))
     nodes = importlib.import_module(extension.__package__ + ".features.grade.host")
-    lut_helper = importlib.import_module(extension.__package__ + ".lut_helper")
+    lut_helper = importlib.import_module(extension.__package__ + ".features.grade.stack.lut_helper")
     helper_runtime = importlib.import_module(
         extension.__package__ + ".runtime.execution"
     )

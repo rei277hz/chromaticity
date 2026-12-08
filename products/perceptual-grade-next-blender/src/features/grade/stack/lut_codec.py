@@ -5,8 +5,8 @@ import math
 
 import numpy as np
 
-from .kernel import lut
-from .kernel.settings import (
+from ....kernel import lut
+from ....kernel.settings import (
     AdaptanceSettings, AppearanceSettings, LinearSettings, OutputSettings,
     Settings, SPACES, ToneSettings, Warp6Settings, stack_directions,
 )

@@ -4,11 +4,11 @@ import math
 
 import numpy as np
 
-from .kernel import lut
-from .kernel.prepare import _appearance_radius, prepare_linear
-from .kernel.settings import stack_directions
-from .kernel.warp6 import apply_state as apply_warp
-from .color_core.modcam16 import encode_cones
+from ....kernel import lut
+from ....kernel.prepare import _appearance_radius, prepare_linear
+from ....kernel.settings import stack_directions
+from ....kernel.warp6 import apply_state as apply_warp
+from ....color_core.modcam16 import encode_cones
 from .lut_gpu import PreparedStack, _signature
 
 

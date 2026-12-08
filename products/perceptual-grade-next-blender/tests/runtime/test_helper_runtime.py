@@ -80,7 +80,7 @@ class HelperRuntimeTests(unittest.TestCase):
         cls.transport = importlib.import_module("grade_helper_runtime_test.runtime.transport")
         cls.worker = importlib.import_module("grade_helper_runtime_test.runtime.worker")
         cls.host = importlib.import_module("grade_helper_runtime_test.runtime.host")
-        cls.adapter = importlib.import_module("grade_helper_runtime_test.lut_helper")
+        cls.adapter = importlib.import_module("grade_helper_runtime_test.features.grade.stack.lut_helper")
 
     @classmethod
     def tearDownClass(cls):

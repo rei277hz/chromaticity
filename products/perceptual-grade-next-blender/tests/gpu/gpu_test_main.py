@@ -82,7 +82,7 @@ def main():
             config.write_text(json.dumps({
                 "python_paths": [path for path in sys.path
                                  if path and Path(path).exists()],
-                "test_module": "tests.perceptual_grade_blender.gpu.test_lut_gpu",
+                "test_module": "tests.perceptual_grade_blender.gpu.test_stack_gpu",
             }), encoding="utf8")
             command = [
                 str(_blender_binary()), "--background", "--factory-startup",

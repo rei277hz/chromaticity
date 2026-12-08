@@ -10,11 +10,11 @@ from color_tools.kernel import lut
 from color_tools.kernel.settings import (
     AdaptanceSettings, AppearanceSettings, LinearSettings, Settings, ToneSettings, Warp6Settings,
 )
-from color_tools.lut_codec import (
+from color_tools.features.grade.stack.lut_codec import (
     freeze_prepared, freeze_settings, thaw_prepared, thaw_settings,
 )
-from color_tools.lut_gpu import PreparedStack, _inverse_transforms
-from color_tools.lut_worker import StackWorker
+from color_tools.features.grade.stack.lut_gpu import PreparedStack, _inverse_transforms
+from color_tools.features.grade.stack.lut_worker import StackWorker
 
 
 def prepared(size, settings=(), directions=(), backend="GPU"):

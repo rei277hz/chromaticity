@@ -88,7 +88,7 @@ class LUTHelperTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as extension:
             extension.extractall(package)
         sys.path.insert(0, str(root))
-        cls.module = importlib.import_module("grade_helper_test.lut_helper")
+        cls.module = importlib.import_module("grade_helper_test.features.grade.stack.lut_helper")
         settings_module = importlib.import_module("grade_helper_test.kernel.settings")
         cls.settings = settings_module.Settings
         cls.stack_entry_settings = settings_module.StackEntrySettings

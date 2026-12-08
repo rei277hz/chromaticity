@@ -13,7 +13,7 @@ from color_tools.kernel.settings import (
     AdaptanceSettings, AppearanceSettings, LinearSettings, OutputSettings,
     Settings, ToneSettings, Warp6Settings,
 )
-from color_tools.lut_gpu import StackGPUBackend
+from color_tools.features.grade.stack.lut_gpu import StackGPUBackend
 
 from .gpu_support import initialize
 

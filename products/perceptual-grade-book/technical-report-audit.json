@@ -60,7 +60,7 @@
       "review": "Describes Stage 3B and legacy guard routes, Stack appearance handoffs, and distinct reference, Blender, and Resolve export boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/grading.py",
-        "products/perceptual-grade-next-blender/src/lut_gpu.py",
+        "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
         "products/perceptual-grade-next-blender/src/policy/render_preflight.py",
         "products/perceptual-grade-next-blender/tests/policy/test_policy_render_preflight.py",
         "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py",
@@ -85,12 +85,12 @@
       "evidence": [
         "libraries/perceptual-grade-reference/src/cube.py",
         "products/perceptual-grade-next-blender/src/kernel/lut.py",
-        "products/perceptual-grade-next-blender/src/lut_gpu.py",
+        "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
         "products/perceptual-grade-next-blender/src/kernel/layouts.py",
         "products/perceptual-grade-next-blender/src/kernel/stage2_parameters.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_stage2_parameters.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_lut.py",
-        "products/perceptual-grade-next-blender/tests/gpu/test_lut_gpu.py"
+        "products/perceptual-grade-next-blender/tests/gpu/test_stack_gpu.py"
       ]
     },
     {
