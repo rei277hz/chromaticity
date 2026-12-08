@@ -76,7 +76,7 @@ from ...kernel.grade_ui import (
     GRADE_DEFAULTS as _GRADE_UI_DEFAULTS,
     APPEARANCE_FIELDS as _APPEARANCE_FIELDS, OUTPUT_FIELDS as _OUTPUT_FIELDS,
     GRADE_FIELDS as _ALL_GRADE_FIELDS,
-    WARP_FIELDS as _WARP_FIELDS,
+    WARP_ANCHOR_FIELDS as _WARP_ANCHOR_FIELDS,
     ADAPTANCE_FIELDS as _ADAPTANCE_FIELDS,
 )
 from ...kernel.settings import APPEARANCE_LIMITS, OUTPUT_LIMITS
@@ -168,7 +168,7 @@ _frame_change_active = False
 _frame_reconcile_scenes = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 15
+_KERNEL_SCHEMA = 16
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -219,14 +219,14 @@ _ADAPTANCE_GESTURE_PAIRS = {
     (f"adaptance_a_{tone}", f"adaptance_b_{tone}") for tone in range(len(_ADAPTANCE_TONES))
 }
 _ADAPTANCE_GESTURE_FIELDS = {("adaptance_half_saturation",)}
-_WARP_GESTURE_FIELD_INFO = {
+_WARP_SHAPE_FIELDS = {
     f"warp_{field}_{anchor}": (field, anchor)
-    for field in FIELD_RANGES
+    for field in FIELD_RANGES if field != "exposure_stops"
     for anchor in range(len(ANCHOR_DEGREES))
 }
 _GIZMO_COLOR_FIELDS = (_WARP_GESTURE_PAIRS | _ADAPTANCE_GESTURE_PAIRS
                        | _ADAPTANCE_GESTURE_FIELDS
-                       | {(name,) for name in (*_WARP_GESTURE_FIELD_INFO,
+                       | {(name,) for name in (*_WARP_ANCHOR_FIELDS,
                                                 *_APPEARANCE_FIELDS)})
 _GRADE_FIELDS = _ALL_GRADE_FIELDS
 _GRADE_DEFAULTS = _GRADE_UI_DEFAULTS
@@ -483,11 +483,23 @@ def _grade_controls(owner):
 
 
 def _warp_settings(settings):
-    return Warp6Settings(**{
+    anchors = {
         field: tuple(float(getattr(settings, f"warp_{field}_{anchor}"))
                      for anchor in range(6))
         for field in FIELD_RANGES
-    })
+    }
+    # Files and keyframes authored with the former one-stop range can
+    # supply out-of-range values. Bound the evaluated snapshot only.
+    low, high = FIELD_RANGES["exposure_stops"]
+    anchors["exposure_stops"] = tuple(
+        min(high, max(low, value)) if math.isfinite(value) else value
+        for value in anchors["exposure_stops"]
+    )
+    return Warp6Settings(
+        **anchors,
+        exposure_half_saturation=_rna_bounded_float(
+            settings.warp_exposure_half_saturation, (.05, 1.)),
+    )
 
 
 def _warp_authoring_update(field, anchor):
@@ -792,6 +804,7 @@ def _snapshot_values(settings):
         *(value for row in warp.radial_hue_offset for value in (row,)),
         *(value for row in warp.perpendicular_spread for value in (row,)),
         *(value for row in warp.perpendicular_hue_offset for value in (row,)),
+        warp.exposure_half_saturation,
         *(value for pair in adaptance.targets for value in pair), adaptance.half_saturation,
         *(getattr(appearance, name) for name in APPEARANCE_LIMITS),
         output.density, output.density_pivot, output.saturation_knee,
@@ -3386,7 +3399,7 @@ def _begin_pair_gesture(window_key, node, owner, settings, fields):
         return None
     fields = tuple(fields)
     entry = _color_gesture_entry(node)
-    baseline_fields = _WARP_FIELDS if fields[0] in _WARP_GESTURE_FIELD_INFO else fields
+    baseline_fields = tuple(_WARP_SHAPE_FIELDS) if fields[0] in _WARP_SHAPE_FIELDS else fields
     baseline = tuple((name, getattr(settings, name)
                       if settings.is_property_set(name) else None) for name in baseline_fields)
     token = _press_gesture(window_key, node, (0, 0), bpy.context.scene,
@@ -3497,10 +3510,10 @@ def _write_color_gesture(gesture, values, *, token=None):
     active_fields = gesture.active_fields
     if values is None:
         writes = gesture.baseline
-    elif active_fields[0] in _WARP_GESTURE_FIELD_INFO:
+    elif active_fields[0] in _WARP_SHAPE_FIELDS:
         current = _warp_settings(settings)
-        names = tuple(_WARP_GESTURE_FIELD_INFO[name][0] for name in active_fields)
-        anchors = tuple(_WARP_GESTURE_FIELD_INFO[name][1] for name in active_fields)
+        names = tuple(_WARP_SHAPE_FIELDS[name][0] for name in active_fields)
+        anchors = tuple(_WARP_SHAPE_FIELDS[name][1] for name in active_fields)
         if len(set(anchors)) != 1:
             raise ValueError("Warp gesture fields must share an anchor")
         anchor = anchors[0]
@@ -3510,8 +3523,8 @@ def _write_color_gesture(gesture, values, *, token=None):
         else:
             projected = project_warp_pair(current, active_fields=names, active_index=anchor,
                                           requested=values)
-        projected_values = (value for field in FIELD_RANGES for value in projected.field(field))
-        writes = tuple(zip(_WARP_FIELDS, projected_values, strict=True))
+        writes = tuple((name, projected.field(field)[i])
+                       for name, (field, i) in _WARP_SHAPE_FIELDS.items())
     else:
         if active_fields[0] in _ADAPTANCE_FIELDS:
             values = tuple(
@@ -4937,6 +4950,10 @@ def _tone_setting_properties(*, animatable):
 
 def _grade_setting_properties(*, animatable):
     fields = {}
+    fields["warp_exposure_half_saturation"] = _float_setting(
+        "property.warp_exposure_half_saturation", Warp6Settings.exposure_half_saturation,
+        0.05, 1.0, 2, _grade_settings_changed, animatable=animatable, step=1,
+    )
     fields["adaptance_half_saturation"] = _float_setting(
         "property.adaptance_half_saturation", 0.25, 0.05, 1.0, 2,
         _grade_settings_changed, animatable=animatable,
@@ -4951,7 +4968,8 @@ def _grade_setting_properties(*, animatable):
     for field, (minimum, maximum) in FIELD_RANGES.items():
         for anchor in range(6):
             name = f"warp_{field}_{anchor}"
-            update = _warp_authoring_update(field, anchor)
+            update = (_grade_settings_changed if field == "exposure_stops"
+                      else _warp_authoring_update(field, anchor))
             options = {"ANIMATABLE"} if animatable else set()
             fields[name] = FloatProperty(
                 name=localization.native("property.warp_" + field),
@@ -5139,6 +5157,7 @@ def _draw_warp_settings(node, layout):
     settings, column = _grade_settings_panel(node, layout)
     if column is None:
         return
+    column.prop(settings, "warp_exposure_half_saturation", slider=True)
     for field in FIELD_RANGES:
         box = column.box()
         box.label(text=localization.tr("property.warp_" + field))

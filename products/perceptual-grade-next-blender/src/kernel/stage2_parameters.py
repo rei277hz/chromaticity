@@ -15,7 +15,7 @@ from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 14
+PARAMETER_SCHEMA = 15
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -38,6 +38,8 @@ OUTPUT_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
 OUTPUT_FLAGS_SLOT = OUTPUT_SCALARS_SLOT + 1
 WARP_ANCHOR_SLOTS = tuple(range(OUTPUT_FLAGS_SLOT + 1,
                                 OUTPUT_FLAGS_SLOT + 1 + 12))
+# Green in the first anchor's second texel carries the common exposure pivot.
+WARP_HALF_SATURATION_SLOT = WARP_ANCHOR_SLOTS[1]
 LAST_PARAMETER_SLOT = WARP_ANCHOR_SLOTS[-1]
 PARAMETER_ROLES = ("parameter",)
 PARAMETER_ROLE_SHAPES = MappingProxyType({"parameter": PARAMETER_SHAPE})
@@ -294,9 +296,9 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
             )
             pixels[0, OUTPUT_FLAGS_SLOT, 0] = float(output.saturation_compression)
 
+            warp = settings.warp
             for index, slot in enumerate(WARP_ANCHOR_SLOTS[::2]):
                 next_slot = WARP_ANCHOR_SLOTS[2 * index + 1]
-                warp = settings.warp
                 pixels[0, slot] = (
                     warp.exposure_stops[index], warp.radial_spread[index],
                     warp.radial_hue_offset[index], warp.perpendicular_spread[index],
@@ -304,6 +306,7 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 pixels[0, next_slot] = (
                     warp.perpendicular_hue_offset[index], 0., 0., 1.
                 )
+            pixels[0, WARP_HALF_SATURATION_SLOT, 1] = warp.exposure_half_saturation
     except (FloatingPointError, OverflowError) as error:
         raise ValueError("Grade parameters are not representable as float32") from error
     return PreparedParameters(pixels)

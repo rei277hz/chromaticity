@@ -500,6 +500,20 @@
   },
   {
     "stages": [
+      "warp6"
+    ],
+    "name": "exposureHalfSaturation",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.25,
+    "min": 0.05,
+    "max": 1,
+    "step": 0.01,
+    "options": null,
+    "label_id": "control.adaptance_half_saturation.label",
+    "tooltip_id": "warp6.tooltip.exposureHalfSaturation"
+  },
+  {
+    "stages": [
       "jc",
       "warp",
       "jc_tone_fit",

@@ -1031,8 +1031,8 @@ def scenario():
     tone_appearance = state().appearance.rgba
     tone_histogram = complete_tone_histogram(state())
     appearance_captures = capture_jobs.count("appearance")
-    shared.pg_grade.pg_settings.warp_exposure_stops_0 = -.8
-    shared.pg_grade.pg_settings.warp_exposure_stops_4 = -.8
+    shared.pg_grade.pg_settings.warp_exposure_stops_0 = -.5
+    shared.pg_grade.pg_settings.warp_exposure_stops_4 = -.5
     yield from wait_for(lambda: appearance_current(tone_appearance),
                         "Warp did not change the final Shader Appearance Distribution")
     assert complete_tone_histogram(state()) is not tone_histogram

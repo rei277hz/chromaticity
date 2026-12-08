@@ -12,7 +12,7 @@ can vary independently within this box:
 
 * radial and perpendicular spread are each within 10 percent of identity;
 * radial and perpendicular hue offsets are each within 12 degrees;
-* exposure remains at its full DCTL range of -1 through +1 stop.
+* exposure remains at its full DCTL range of -0.5 through +0.5 stops.
 
 At each anchor, express the 2x2 transform in its local radial/tangent frame.
 It has columns ``(r cos(a), r sin(a))`` and ``(-p sin(b), p cos(b))``, where
@@ -93,17 +93,18 @@ class Warp6InvertibilityWitness:
 
 @dataclass(frozen=True)
 class Warp6Settings:
-    """Six fixed hue anchors with the five DCTL Warp controls."""
+    """Six fixed hue anchors with a shared saturation pivot for exposure."""
 
     exposure_stops: tuple = (0.0,) * 6
     radial_spread: tuple = (0.0,) * 6
     radial_hue_offset: tuple = (0.0,) * 6
     perpendicular_spread: tuple = (0.0,) * 6
     perpendicular_hue_offset: tuple = (0.0,) * 6
+    exposure_half_saturation: float = 0.25
 
     def __post_init__(self):
         bounds = (
-            ("exposure_stops", -1.0, 1.0),
+            ("exposure_stops", -0.5, 0.5),
             ("radial_spread", -100.0, 150.0),
             ("radial_hue_offset", -180.0, 180.0),
             ("perpendicular_spread", -90.0, 90.0),
@@ -116,6 +117,8 @@ class Warp6Settings:
             if np.any(values < low) or np.any(values > high):
                 raise ValueError(f"{name} must be between {low} and {high}")
             object.__setattr__(self, name, tuple(float(value) for value in values))
+        if not 0.05 <= self.exposure_half_saturation <= 1.0:
+            raise ValueError("exposure_half_saturation must be between 0.05 and 1")
 
     @property
     def active(self):
@@ -135,7 +138,7 @@ def _direction(angle):
 
 
 def _cross(left, right):
-    return float(left[0] * right[1] - left[1] * right[0])
+    return left[0] * right[1] - left[1] * right[0]
 
 
 def _anchor(settings, index):
@@ -280,7 +283,19 @@ class Warp6:
             raise ValueError("Warp6 settings are outside the accepted invertible domain")
         self.gaps = gaps
         self.matrices = tuple(_anchor(settings, index) for index in range(6))
-        self.mean_stops = float(np.mean(settings.exposure_stops))
+
+    def _weighted_stops(self, ja, opponent, sector, fraction):
+        a, b = opponent
+        scale = max(abs(ja), abs(a), abs(b))
+        if not scale:
+            return 0.0
+        # Exposure depends only on saturation. Normalize before taking any
+        # powers, even when the source chart has extended-exponent coordinates.
+        chroma_fourth = (float(a / scale)**2 + float(b / scale)**2)**2
+        half_fourth = (self.settings.exposure_half_saturation * float(ja / scale))**4
+        weight = chroma_fourth / (chroma_fourth + half_fourth)
+        stops = self.settings.exposure_stops
+        return weight * (stops[sector] + fraction * (stops[(sector + 1) % 6] - stops[sector]))
 
     def _sector(self, hue, inverse):
         settings = self.settings
@@ -300,10 +315,8 @@ class Warp6:
     def _map_one(self, value, inverse):
         point = np.asarray(value, dtype=np.float64)
         opponent = point[1:3].copy()
-        chroma = float(np.hypot(opponent[0], opponent[1]))
-        if chroma == 0.0:
-            gain = 2.0 ** (-self.mean_stops if inverse else self.mean_stops)
-            return point * gain, gain
+        if opponent[0] == 0.0 and opponent[1] == 0.0:
+            return point, 1.0
         hue = math.degrees(math.atan2(opponent[1], opponent[0]))
         fraction, sector, destination = self._sector(hue, inverse)
         if inverse:
@@ -322,13 +335,7 @@ class Warp6:
         else:
             adjusted = matrix @ opponent
         source = adjusted if inverse else opponent
-        source_chroma = float(np.hypot(source[0], source[1]))
-        weight = min(1.0, 10.0 * source_chroma / math.hypot(point[0], source_chroma))
-        weight = weight * weight * (3.0 - 2.0 * weight)
-        hue_stops = (self.settings.exposure_stops[sector]
-                     + fraction * (self.settings.exposure_stops[(sector + 1) % 6]
-                                   - self.settings.exposure_stops[sector]))
-        stops = self.mean_stops + weight * (hue_stops - self.mean_stops)
+        stops = self._weighted_stops(point[0], source, sector, fraction)
         gain = 2.0 ** (-stops if inverse else stops)
         return np.array((point[0], adjusted[0], adjusted[1])) * gain, gain
 
@@ -361,10 +368,8 @@ class Warp6:
     def _scaled_map_one(self, point, inverse=False):
         point = list(map(S, point))
         ja, a, b = point
-        chroma = norm((a, b))
-        if not chroma:
-            gain = S(-self.mean_stops if inverse else self.mean_stops).exp2()
-            return [ja * gain, a * gain, b * gain]
+        if not a and not b:
+            return point
 
         scale = max(abs(a), abs(b))
         hue = math.degrees(math.atan2(float(b / scale), float(a / scale)))
@@ -391,13 +396,8 @@ class Warp6:
         else:
             adjusted_a = S(matrix[0, 0]) * a + S(matrix[0, 1]) * b
             adjusted_b = S(matrix[1, 0]) * a + S(matrix[1, 1]) * b
-        source_chroma = norm((adjusted_a, adjusted_b)) if inverse else chroma
-        weight = min(S(1.0), 10.0 * source_chroma / norm((ja, source_chroma)))
-        weight = weight * weight * (3.0 - 2.0 * weight)
-        hue_stops = (self.settings.exposure_stops[sector]
-                     + fraction * (self.settings.exposure_stops[(sector + 1) % 6]
-                                   - self.settings.exposure_stops[sector]))
-        stops = S(self.mean_stops) + weight * (hue_stops - self.mean_stops)
+        source = (adjusted_a, adjusted_b) if inverse else (a, b)
+        stops = self._weighted_stops(ja, source, sector, fraction)
         gain = S(-stops if inverse else stops).exp2()
         return [ja * gain, adjusted_a * gain, adjusted_b * gain]
 

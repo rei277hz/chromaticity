@@ -53,7 +53,7 @@ class StageChainTests(unittest.TestCase):
         # the 330 and 30 degree anchors.
         angles = np.array([359.99, 0., .01, 30., 330.])
         wire = polar(20., 12., angles)
-        settings = dict(radialSpread30=100., exposureStops30=1., exposureStops330=-1.)
+        settings = dict(radialSpread30=100., exposureStops30=.5, exposureStops330=-.5)
         graded = oracle.run("warp6", wire, settings)
         self.assert_wire_close(graded, reference.warp6(wire, settings))
         self.assert_wire_close(oracle.run("warp6", graded, dict(settings, direction=1)), wire)
@@ -63,28 +63,38 @@ class StageChainTests(unittest.TestCase):
         expected_zero = np.array([original[1, 0], 12. * 1.375, 12. * .5 * np.cos(np.deg2rad(30.))
                                   * np.sin(np.deg2rad(30.))])
         np.testing.assert_allclose(result[1], expected_zero, rtol=3.e-4, atol=5.e-4)
-        np.testing.assert_allclose(result[3, 1:], 4. * original[3, 1:], rtol=3.e-4, atol=5.e-4)
-        np.testing.assert_allclose(result[4], .5 * original[4], rtol=3.e-4, atol=5.e-4)
+        weight = 12. ** 4 / (12. ** 4 + (.25 * 20.) ** 4)
+        np.testing.assert_allclose(result[3, 1:], 2. * np.exp2(.5 * weight) * original[3, 1:], rtol=3.e-4, atol=5.e-4)
+        np.testing.assert_allclose(result[4], np.exp2(-.5 * weight) * original[4], rtol=3.e-4, atol=5.e-4)
+
+    def test_warp_exposure_preserves_neutral_wire_exactly(self):
+        wire = np.array([[0., -0., 0.], [1., 1., 1.], [-3., -3., -3.], [390., 390., 390.]], dtype="f4")
+        all_stops = {f"exposureStops{angle}": .5 for angle in range(30, 360, 60)}
+        for controls in (dict(exposureStops30=.5), all_stops):
+            for direction in (0, 1):
+                with self.subTest(controls=controls, direction=direction):
+                    result = oracle.run("warp6", wire, dict(controls, direction=direction))
+                    np.testing.assert_array_equal(result.view("u4"), wire.view("u4"))
 
     def test_warp_exposure_uses_pre_warp_saturation_and_signed_lightness(self):
-        # At hue 30 the radial axis doubles C. The inverse needs to undo the
-        # matrix before computing the saturation used by the forward exposure.
-        settings = dict(exposureStops30=1., radialSpread30=100.)
-        saturation = np.array([0., 0., .025, .05, .075, .1, .2])
-        heights = np.array([20., -20., 20., -20., 20., -20., 20.])
-        radius = abs(heights) * saturation / np.sqrt(1. - saturation ** 2)
-        wire = polar(heights, radius, 30.)
-        result = oracle.run("warp6", wire, settings)
-        t = np.minimum(saturation / .1, 1.)
-        fade = t * t * (3. - 2. * t)
-        gain = np.exp2(1. / 6. + fade * (1. - 1. / 6.))
-        graded_radius = 2. * radius * gain
-        expected = np.column_stack((heights * gain, graded_radius * np.cos(np.pi / 6),
-                                    graded_radius * np.sin(np.pi / 6)))
-        np.testing.assert_allclose(chart(result), expected, atol=8.e-4, rtol=2.e-4)
-        inverse = dict(settings, direction=1)
-        self.assert_wire_close(oracle.run("warp6", result, inverse), wire)
-        self.assert_wire_close(reference.warp6(result, inverse), wire)
+        heights = np.array([20., -20., 20., 0.])
+        # At half, equal and twice the pivot, the quartic weight is 1/17, 1/2
+        # and 16/17. At zero lightness, a chromatic sample gets full exposure.
+        weights = np.array([1. / 17., .5, 16. / 17., 1.])
+        for half in (.05, .25, 1.):
+            chroma = np.array([10. * half, 20. * half, 40. * half, 10.])
+            wire = polar(heights, chroma, 30.)
+            for stops in (-.5, .5):
+                with self.subTest(half=half, stops=stops):
+                    # Doubling source C at 30 degrees must preserve the weight above.
+                    settings = dict(exposureStops30=stops, radialSpread30=100., exposureHalfSaturation=half)
+                    gain = np.exp2(stops * weights)
+                    expected = polar(heights * gain, 2. * chroma * gain, 30.)
+                    result = oracle.run("warp6", wire, settings)
+                    self.assert_wire_close(result, expected)
+                    inverse = dict(settings, direction=1)
+                    self.assert_wire_close(oracle.run("warp6", result, inverse), wire)
+                    self.assert_wire_close(reference.warp6(result, inverse), wire)
 
     def test_warp_inverse_handles_wide_sectors_and_slider_extremes(self):
         angles = np.r_[0., 5., 30., 55., 60., 130., 245., 330., 359.9]
@@ -92,7 +102,7 @@ class StageChainTests(unittest.TestCase):
         # The first sector spans 182 degrees, so endpoint cross products alone
         # cannot bracket the inverse. The other presets cross the +/-180 cut.
         for offsets, stops, spread in (((-61, 61, 37, 13, -11, -36), 0., 0.),
-                                       ((90,) * 6, 1., 90.), ((-90,) * 6, -1., -90.)):
+                                       ((90,) * 6, .5, 90.), ((-90,) * 6, -.5, -90.)):
             settings = {f"{axis}HueOffset{angle}": value for axis in ("radial", "perpendicular")
                         for angle, value in zip(range(30, 360, 60), offsets)}
             settings.update({f"{axis}Spread{angle}": spread for axis in ("radial", "perpendicular")
@@ -135,10 +145,10 @@ class StageChainTests(unittest.TestCase):
         np.testing.assert_allclose(oracle.run("output_new", result, x=60), np.tile(magenta, (2, 1)), rtol=1e-6)
 
     def test_warp_rejects_settings_just_outside_slider_limits(self):
-        wire = polar(20., 12., np.array([30., 75.]))
+        wire = polar(20., np.array([0., 12.]), np.array([30., 75.]))
         marker = np.tile([400., 0., 400.], (len(wire), 1))
         # Uniform gain and rotation are invertible, isolating the slider bounds.
-        for fields, bound in ((("exposureStops",), 1.01),
+        for fields, bound in ((("exposureStops",), .501),
                               (("perpendicularSpread", "radialSpread"), 90.1),
                               (("perpendicularHueOffset", "radialHueOffset"), 90.1)):
             for value in (bound, -bound):
@@ -147,6 +157,11 @@ class StageChainTests(unittest.TestCase):
                     with self.subTest(fields=fields, value=value, direction=direction):
                         result = oracle.run("warp6", wire, dict(settings, direction=direction))
                         np.testing.assert_array_equal(result, marker)
+        for half in (.049, 1.001, float("nan")):
+            for direction in (0, 1):
+                with self.subTest(half=half, direction=direction):
+                    result = oracle.run("warp6", wire, dict(exposureHalfSaturation=half, direction=direction))
+                    np.testing.assert_array_equal(result, marker)
 
     def test_tone_matches_shipping_tone_operation_and_overlay(self):
         wire = cone.pack([0., -25., 50., 180.], [0., 3., 40., -7.], [0., 12., -3., 40.])

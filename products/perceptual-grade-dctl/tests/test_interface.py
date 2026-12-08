@@ -40,11 +40,12 @@ class InterfaceTests(unittest.TestCase):
     def test_warp_and_appearance_control_ranges(self):
         ranges = {
             "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
-                      for field, limits in (("exposureStops", (0, -1, 1, .01)),
+                      for field, limits in (("exposureStops", (0, -.5, .5, .01)),
                                             ("radialSpread", (0, -100, 150, .1)),
                                             ("radialHueOffset", (0, -180, 180, .1)),
                                             ("perpendicularSpread", (0, -90, 90, .1)),
-                                            ("perpendicularHueOffset", (0, -90, 90, .1)))},
+                                            ("perpendicularHueOffset", (0, -90, 90, .1)))}
+                     | {"exposureHalfSaturation": (.25, .05, 1., .01)},
             "appearance": {"mutedGain": (1, .1, 4, .01), "saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "cToneCrossover": (.45, .1, 1.4, .001),
@@ -60,6 +61,9 @@ class InterfaceTests(unittest.TestCase):
         tone = {item["name"]: item for item in oracle.ui("tone_stage")}
         self.assertEqual(tuple(tone["blackCompression"][key] for key in ("default", "min", "max")),
                          (0, 0, 10))
+        for locale, label in (("en", "Half-influence saturation"), ("zh_HANS", "半影响饱和度")):
+            warp = {item["name"]: item["label"] for item in controls(oracle.source("warp6", locale))}
+            self.assertEqual(warp["exposureHalfSaturation"], label)
         translated = {item["name"]: item["label"] for item in controls(oracle.source("appearance", "zh_HANS"))}
         self.assertEqual(translated["mutedGain"], "彩度增益")
         self.assertEqual(translated["cToneWidth"], "彩度调域交界宽度")
@@ -272,7 +276,8 @@ class InterfaceTests(unittest.TestCase):
             "input_new": set(),
             "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
                       for control in ("exposureStops", "radialSpread", "radialHueOffset",
-                                      "perpendicularSpread", "perpendicularHueOffset")} | {"direction"},
+                                      "perpendicularSpread", "perpendicularHueOffset")}
+                     | {"exposureHalfSaturation", "direction"},
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones", "inputWhite",
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"adaptanceHalfSaturation", "peakNits", "direction"},

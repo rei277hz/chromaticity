@@ -484,6 +484,7 @@ python_test(
     srcs = ["numerical/test_stack_cpu.py"],
     base_module = "tests.perceptual_grade_blender",
     deps = [
+        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:grade_stack_runtime",
         "//third_party:numpy",
     ],

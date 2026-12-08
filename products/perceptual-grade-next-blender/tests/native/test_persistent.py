@@ -37,6 +37,7 @@ def active_settings():
     return Settings(
         warp=Warp6Settings(
             exposure_stops=(.2, -.1, .05, -.15, .1, -.05),
+            exposure_half_saturation=.5,
             radial_spread=(5., -4., 3., -2., 1., -3.),
             radial_hue_offset=(3., -2., 1., -3., 2., -1.),
             perpendicular_spread=(2., -1., 1., -2., 1., -1.),

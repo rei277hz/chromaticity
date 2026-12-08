@@ -22,9 +22,7 @@ mat2 warp_matrix(int sector) {
 }
 
 vec3 inverse_warp(vec3 chart) {
-    float mean_stops = 0.0;
-    for (int i = 0; i < 6; ++i) mean_stops += parameter_at(warp_base + 2*i).x / 6.0;
-    if (length(chart.yz) == 0.0) return chart * exp2(-mean_stops);
+    if (all(equal(chart.yz, vec2(0.0)))) return chart;
     float hue = degrees(atan(chart.z, chart.y));
     float wanted = mod(hue - 30.0 - parameter_at(warp_base).z, 360.0);
     int sector = 0;
@@ -52,8 +50,8 @@ vec3 inverse_warp(vec3 chart) {
     }
     float fraction = .5 * (lo + hi);
     chart.yz = inverse(left + fraction*delta) * chart.yz;
-    float weight = smoothstep(0.0, 1.0, 10.0 * length(chart.yz) / length(chart));
-    return chart * exp2(-mix(mean_stops, mix(a.x, b.x, fraction), weight));
+    // Undoing the matrix recovers source saturation up to a common gain.
+    return chart * exp2(-warp_exposure_weight(chart) * mix(a.x, b.x, fraction));
 }
 
 vec3 inverse_tone(vec3 chart) {

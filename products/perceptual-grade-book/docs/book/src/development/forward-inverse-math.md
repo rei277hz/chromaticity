@@ -321,9 +321,11 @@ neighboring matrices and Exposure stops by incoming hue. At 0° it uses an
 equal blend of the 330° and 30° anchors.
 It applies the interpolated matrix to \((a,b)\). It then multiplies both
 opponent coordinates and signed \(J_A\) by the same exposure gain. Exact
-neutrals use the mean Exposure in stops. A smoothstep in the incoming
-\(C/\sqrt{J_A^2+C^2}\) blends from the mean at zero to the hue-specific
-Exposure at 0.1.
+neutrals pass through with unit gain. For source chroma \(C>0\), Warp
+multiplies the interpolated stops by \(C^4/(C^4+(h|J_A|)^4)\). The Warp
+half-influence saturation \(h\) defaults to 0.25. Inverse Warp first undoes
+the opponent matrix. The common gain cancels from the weight, so the inverse
+can recover the exposure by negating the same weighted stops.
 
 Subtractive Density scales \(|J_A|\) by \(10^{-D s^2/(s^2+p^2)}\) for
 nonzero \(J_A\), where \(s=C/|J_A|\), \(D\) is Subtractive Density, and

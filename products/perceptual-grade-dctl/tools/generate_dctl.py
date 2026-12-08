@@ -109,7 +109,7 @@ def web_controls():
 
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
-    "exposureStops": (-1, 1, 0.01),
+    "exposureStops": (-0.5, 0.5, 0.01),
     "radialSpread": (-100, 150, 0.1),
     "radialHueOffset": (-180, 180, 0.1),
     "perpendicularSpread": (-90, 90, 0.1),
@@ -356,7 +356,8 @@ def stage_call(stage, variant):
     if stage == "warp6":
         arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
                   for field in WARP_FIELDS]
-        setup = "    PGWarp6Settings settings = {\n        " + ",\n        ".join(arrays) + "\n    };\n"
+        fields = ",\n        ".join([*arrays, "exposureHalfSaturation"])
+        setup = "    PGWarp6Settings settings = {\n        " + fields + "\n    };\n"
         return setup, "pg_cone_warp6(pixel, settings, direction)"
     if stage == "tone_stage":
         return "", ("pg_cone_tone_stage(pixel, blackCompression, pg_four(inputShadows, inputMidtones, "

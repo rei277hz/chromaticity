@@ -92,22 +92,25 @@ policies share a sequence when they participate in the same interaction.
 
 <a id="grade-policy.warp-projection"></a>
 
-The six-anchor Warp controls retain their authored ranges while projection
-validates the complete grade. An edit that remains invertible is preserved. If
-an edit would fold a sector, the projection keeps the active value where
-possible and rebalances neighboring handles in the same control family. A
-compensation is accepted only when every interpolated sector passes its
-determinant and angular-derivative certificate and the radial hue ring retains
-degree-one winding. When no compensation certifies the requested value, the
-active move is reduced to the greatest certified value.
+Warp checks the geometry of all six anchors together. If an edit would fold a
+sector, projection first tries to keep the requested value by moving neighboring
+handles in the edited control family. Larger moves can also require adjustments
+to the other shape controls. Every accepted result passes the determinant and
+angular-derivative checks in every sector and preserves degree-one winding of
+the radial hue ring. If the requested position is unreachable, the handle
+stops at a certified position. Releasing the drag keeps the adjusted positions.
+Canceling restores the positions from the start of the drag.
 
 The Warp numerical tests cover boundary projection, neighboring-handle
 compensation, control-family isolation, and forward/inverse round trips. The
 reference model also records a conservative analytic box and its
 invertibility witness. All six anchors in this box can simultaneously use
 independent radial and perpendicular spreads in [-10%, 10%], hue offsets in
-[-12°, 12°], and exposure in [-1, 1] stops. The local matrix's squared
-Frobenius distance from identity is at most
+[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp half-influence
+saturation range [0.05, 1] preserves this guarantee. Exposure scales each
+source ray by a positive factor and leaves the hue compensation decision
+independent of the six stops and the saturation setting. The local matrix's
+squared Frobenius distance from identity is at most
 2(0.01 + 1.1(1309/6250)^2), below (171/500)^2. Convex interpolation preserves
 the resulting operator-norm bound e = 171/500. It gives positive determinant
 at least (1-e)^2, and the angular Jacobian numerator stays above

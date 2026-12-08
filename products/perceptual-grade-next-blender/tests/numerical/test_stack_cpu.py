@@ -1,3 +1,4 @@
+from dataclasses import asdict, replace
 import unittest
 
 import numpy as np
@@ -14,6 +15,7 @@ from color_tools.kernel.settings import (
 from color_tools.kernel.prepare import prepare
 from color_tools.kernel.lut import axis
 from color_tools.features.grade.stack.lut_cpu import StackCPUBackend
+from color_tools.perceptual_grade_reference import Settings as ReferenceSettings, Stack
 
 
 def bake_until_receipt(job, expected_quality):
@@ -27,6 +29,32 @@ def bake_until_receipt(job, expected_quality):
 
 
 class CPUStackLUTTests(unittest.TestCase):
+    def test_mixed_warp_pivots_match_reference_stack(self):
+        first = Settings(space="ACEScg", warp=Warp6Settings(
+            exposure_stops=(.5, -.25, .375, -.5, .125, .25),
+            radial_hue_offset=(4., -3., 1., 0., -2., 3.),
+            exposure_half_saturation=.125,
+        ))
+        second = replace(first, warp=replace(first.warp, exposure_half_saturation=.75))
+        settings = (first, second)
+        directions = ("FORWARD", "INVERSE")
+        grades = tuple(prepare(item, full_fields=True) for item in settings)
+        job = StackCPUBackend().create_prepared(
+            grades, "ACEScg", True, settings=settings, directions=directions,
+        )
+        try:
+            cube = bake_until_receipt(job, "preview").cube
+        finally:
+            job.close()
+
+        ids = np.array(((0, 0, 0), (18, 18, 18), (12, 13, 12), (13, 10, 15), (26, 25, 24)))
+        source = axis()[::2][ids]
+        reference = Stack([ReferenceSettings(warp=asdict(item.warp)) for item in settings],
+                          directions)
+        expected = reference.apply_native(source)
+        self.assertGreater(np.max(np.abs(source - expected) / (1. + np.abs(source))), .01)
+        np.testing.assert_allclose(cube.values[tuple(ids.T)], expected, rtol=3e-4, atol=3e-4)
+
     def test_empty_stack_builds_the_full_identity_cube(self):
         backend = StackCPUBackend()
         job = backend.create_prepared((), "ACEScg", False, settings=(), directions=())
@@ -87,7 +115,9 @@ class CPUStackLUTTests(unittest.TestCase):
         settings = Settings(
             space="Linear Rec.2020",
             linear=LinearSettings(exposure=0.25),
-            warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
+            warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
+                               exposure_stops=(.5, -.25, .1, .3, -.5, .2),
+                               exposure_half_saturation=.6),
             tone=ToneSettings(fit=1, black_compression_nits=0.15),
             adaptance=AdaptanceSettings(
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15)),

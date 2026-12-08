@@ -117,7 +117,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_reference_warp_certificate_covers_conservative_box_boundary(self):
         settings = ReferenceWarp6Settings(
-            exposure_stops=(1., -1., 1., -1., 1., -1.),
+            exposure_stops=(.5, -.5, .5, -.5, .5, -.5),
             radial_spread=(10., -10., 10., -10., 10., -10.),
             radial_hue_offset=(12., -12., 12., -12., 12., -12.),
             perpendicular_spread=(-10., 10., -10., 10., -10., 10.),
@@ -141,7 +141,7 @@ class PreparationTests(unittest.TestCase):
 
         for _ in range(8):
             settings = ReferenceWarp6Settings(
-                exposure_stops=tuple(rng.uniform(-1., 1., 6)),
+                exposure_stops=tuple(rng.uniform(-.5, .5, 6)),
                 radial_spread=tuple(rng.uniform(-10., 10., 6)),
                 radial_hue_offset=tuple(rng.uniform(-12., 12., 6)),
                 perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),

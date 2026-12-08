@@ -14,12 +14,20 @@ model. Regular Grade controls remain disabled until a Grade datablock is selecte
 The [Perceptual Grade handbook](../perceptual-grade-book/README.md) follows the
 latest mathematical reference in English and Simplified Chinese, with HTML,
 PDF, and EPUB editions. Its bilingual User Manual describes current Next
-behavior. Warp has six hue anchors. Exposure ranges from −1 to +1 stops.
+behavior. Warp has six hue anchors. Exposure ranges from −0.5 to +0.5 stop.
+Exact neutrals retain their input exposure. The Warp exposure half-influence
+saturation sets where half the interpolated exposure applies, measured in source
+`C / |J_A|`. The Warp panel exposes this setting for Grades and selected
+Stack entries. It defaults to 0.25 and ranges from 0.05 to 1. Older files
+with exposure stops beyond ±0.5 evaluate at the nearest limit, including
+animated frames.
 Perpendicular spread ranges from −90% to +90% and perpendicular hue offset from −90° to +90°.
 Radial hue offset ranges from −180° to +180°. Grade edits use certified
-per-grade limits with neighboring handles rebalanced to keep movement fluent.
+per-grade limits. A hue drag can move neighboring handles to keep the
+geometry invertible. Those positions persist after release. Canceling the
+drag restores the starting positions. Exposure edits affect only exposure.
 The reference model proves that all six anchors can independently use ±10% spread,
-±12° hue offsets and the full ±1-stop range simultaneously. Larger settings
+±12° hue offsets and the full ±0.5-stop range simultaneously. Larger shape settings
 are accepted when all six sectors pass the grade-specific certificate.
 
 Tone includes the four input anchors, Fit, Peak, and Black Compression, whose

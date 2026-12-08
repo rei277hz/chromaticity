@@ -26,7 +26,7 @@ def warp_controls(warp):
             ("perpendicularHueOffset", warp.perpendicular_hue_offset),
         )
         for angle, value in zip(range(30, 360, 60), values)
-    }
+    } | {"exposureHalfSaturation": warp.exposure_half_saturation}
 
 
 def active_grade(width):
@@ -34,6 +34,7 @@ def active_grade(width):
                             balance=(.08, -.12), spread=(5., -4.), heading=(3., -2.))
     warp = Warp6Settings(
         exposure_stops=(-.3, .2, -.1, .35, -.2, .1),
+        exposure_half_saturation=.4,
         radial_spread=(-15., 10., 5., -8., 12., -4.),
         radial_hue_offset=(4., -3., 2., -4., 3., -2.),
         perpendicular_spread=(8., -12., 6., 10., -5., 4.),

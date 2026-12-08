@@ -17,7 +17,7 @@ import numpy as np
 
 ANCHOR_DEGREES = (30., 90., 150., 210., 270., 330.)
 FIELD_RANGES = {
-    "exposure_stops": (-1., 1.),
+    "exposure_stops": (-.5, .5),
     "radial_spread": (-100., 150.),
     "radial_hue_offset": (-180., 180.),
     "perpendicular_spread": (-90., 90.),
@@ -52,10 +52,13 @@ class Warp6Settings:
     radial_hue_offset: tuple = (0.,) * 6
     perpendicular_spread: tuple = (0.,) * 6
     perpendicular_hue_offset: tuple = (0.,) * 6
+    exposure_half_saturation: float = .25
 
     def __post_init__(self):
         for name in FIELD_RANGES:
             object.__setattr__(self, name, _array(getattr(self, name), name))
+        if not .05 <= self.exposure_half_saturation <= 1.:
+            raise ValueError("exposure_half_saturation must be between 0.05 and 1")
 
     @property
     def active(self):
@@ -268,7 +271,20 @@ def _smooth_hue_profile(active_index, requested):
     )
 
 
-def _forward_state(values, matrices, stops, mean):
+def _exposure_weight(ja, opponent, half_saturation):
+    # Scale before taking the norm so the weight is independent of chart units
+    # even when the unscaled chroma would overflow.
+    a, b = opponent[..., 0], opponent[..., 1]
+    scale = np.maximum(np.abs(ja), np.maximum(np.abs(a), np.abs(b)))
+    scale = np.where(scale > 0., scale, 1.)
+    chroma_squared = np.square(a / scale) + np.square(b / scale)
+    chroma_fourth = np.square(chroma_squared)
+    half_fourth = np.square(np.square(half_saturation * (ja / scale)))
+    total = chroma_fourth + half_fourth
+    return np.divide(chroma_fourth, total, out=np.zeros_like(total), where=total > 0.)
+
+
+def _forward_state(values, matrices, stops, half_saturation):
     opponent = values[..., 1:]
     angle = np.arctan2(opponent[..., 1], opponent[..., 0])
     position = np.remainder(np.rad2deg(angle) - 30., 360.) / 60.
@@ -284,23 +300,19 @@ def _forward_state(values, matrices, stops, mean):
         right = x[following] * opponent[..., 0] + y[following] * opponent[..., 1]
         output[..., axis + 1] = left + fraction * (right - left)
     if np.any(stops):
-        radius = np.hypot(opponent[..., 0], opponent[..., 1])
-        magnitude = np.hypot(values[..., 0], radius)
-        ratio = np.divide(radius, magnitude, out=np.zeros_like(radius), where=magnitude > 0.)
-        weight = np.minimum(1., 10. * ratio)
-        weight = weight * weight * (3. - 2. * weight)
+        weight = _exposure_weight(values[..., 0], opponent, half_saturation)
         hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
-        output *= np.exp2(mean + weight * (hue_stops - mean))[..., None]
-    return output
+        output *= np.exp2(weight * hue_stops)[..., None]
+    neutral = (opponent[..., 0] == 0.) & (opponent[..., 1] == 0.)
+    return np.where(neutral[..., None], values, output)
 
 
-def _inverse_state_batch(values, settings, matrices, stops, mean):
+def _inverse_state_batch(values, settings, matrices, stops):
     """Invert a batch of Warp samples without a Python loop per pixel."""
     shape = values.shape
     flat = values.reshape(-1, 3)
     opponent = flat[:, 1:]
-    radius = np.hypot(opponent[:, 0], opponent[:, 1])
-    neutral = radius == 0.
+    neutral = (opponent[:, 0] == 0.) & (opponent[:, 1] == 0.)
     gaps = np.asarray(_radial_gaps(settings), dtype=np.float64)
     boundaries = np.cumsum(gaps)
     position = np.remainder(
@@ -342,18 +354,14 @@ def _inverse_state_batch(values, settings, matrices, stops, mean):
                       - matrix[:, 0, 1] * opponent[:, 1]) / determinant
     adjusted[:, 1] = (-matrix[:, 1, 0] * opponent[:, 0]
                       + matrix[:, 0, 0] * opponent[:, 1]) / determinant
-    adjusted_radius = np.hypot(adjusted[:, 0], adjusted[:, 1])
-    magnitude = np.hypot(flat[:, 0], adjusted_radius)
-    weight = np.minimum(1., 10. * np.divide(
-        adjusted_radius, magnitude, out=np.zeros_like(magnitude), where=magnitude > 0.
-    ))
-    weight = weight * weight * (3. - 2. * weight)
+    # Undoing the matrix recovers source a/b up to the same gain as J_A.
+    weight = _exposure_weight(flat[:, 0], adjusted, settings.exposure_half_saturation)
     hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
-    gain = np.exp2(-(mean + weight * (hue_stops - mean)))
+    gain = np.exp2(-weight * hue_stops)
     output = np.empty_like(flat)
     output[:, 0] = flat[:, 0] * gain
     output[:, 1:] = adjusted * gain[:, None]
-    output[neutral] = flat[neutral] * (2. ** -mean)
+    output[neutral] = flat[neutral]
     return output.reshape(shape)
 
 
@@ -370,11 +378,10 @@ def apply_state(state, settings, *, invert=False):
         raise ValueError("Warp6 settings must define a certified invertible transform")
     matrices = np.stack([anchor_matrix(settings, index) for index in range(6)])
     stops = np.asarray(settings.exposure_stops)
-    mean = sum(settings.exposure_stops) / 6.
     if not invert:
-        return _forward_state(values, matrices, stops, mean)
+        return _forward_state(values, matrices, stops, settings.exposure_half_saturation)
 
-    return _inverse_state_batch(values, settings, matrices, stops, mean)
+    return _inverse_state_batch(values, settings, matrices, stops)
 
 
 def project(settings, *, active_field=None, active_index=None, requested=None):

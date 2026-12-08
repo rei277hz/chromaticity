@@ -1,5 +1,6 @@
 """Certified-domain and forward/inverse checks for the six-anchor Warp."""
 
+from dataclasses import replace
 import math
 import unittest
 
@@ -23,7 +24,7 @@ class Warp6Tests(unittest.TestCase):
         rng = np.random.default_rng(20261206)
         for _ in range(64):
             settings = Warp6Settings(
-                exposure_stops=tuple(rng.uniform(-1., 1., 6)),
+                exposure_stops=tuple(rng.uniform(-.5, .5, 6)),
                 radial_spread=tuple(rng.uniform(-10., 10., 6)),
                 radial_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
                 perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
@@ -45,7 +46,7 @@ class Warp6Tests(unittest.TestCase):
 
     def test_animation_projection_preserves_independent_exposure(self):
         settings = Warp6Settings(
-            exposure_stops=(1., -.75, .5, -.25, .125, -.5),
+            exposure_stops=(.5, -.375, .25, -.125, .0625, -.25),
             radial_spread=(150., -100., 150., -100., 150., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
             perpendicular_spread=(90., -90., 90., -90., 90., -90.),
@@ -65,7 +66,7 @@ class Warp6Tests(unittest.TestCase):
                                                    (100., 0., 0.)))), axis=0)
         for _ in range(24):
             settings = Warp6Settings(
-                exposure_stops=tuple(rng.uniform(-1., 1., 6)),
+                exposure_stops=tuple(rng.uniform(-.5, .5, 6)),
                 radial_spread=tuple(rng.uniform(-10., 10., 6)),
                 radial_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
                 perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
@@ -77,7 +78,7 @@ class Warp6Tests(unittest.TestCase):
 
     def test_analytic_box_boundary_is_certified_and_round_trips(self):
         settings = Warp6Settings(
-            exposure_stops=(1., -1., 1., -1., 1., -1.),
+            exposure_stops=(.5, -.5, .5, -.5, .5, -.5),
             radial_spread=(10., -10., 10., -10., 10., -10.),
             radial_hue_offset=(12.0, -12.0, 12.0, -12.0, 12.0, -12.0),
             perpendicular_spread=(-10., 10., -10., 10., -10., 10.),
@@ -112,10 +113,58 @@ class Warp6Tests(unittest.TestCase):
         states[1, 0] = (1., 0., 0.)
         cosine, sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
         rotation = np.array(((1., 0., 0.), (0., cosine, -sine), (0., sine, cosine)))
-        expected = (states @ rotation.T) * 2.**stops
+        chroma4 = (states[..., 1] ** 2 + states[..., 2] ** 2) ** 2
+        total = chroma4 + (settings.exposure_half_saturation * states[..., 0]) ** 4
+        weight = np.divide(chroma4, total, out=np.zeros_like(total), where=total > 0.)
+        expected = (states @ rotation.T) * np.exp2(stops * weight)[..., None]
         np.testing.assert_allclose(apply_state(states, settings), expected, atol=1.e-14)
         np.testing.assert_allclose(apply_state(states[2, 1], settings), expected[2, 1], atol=1.e-14)
         self.assertEqual(apply_state(states[:0], settings).shape, (0, 8, 3))
+
+    def test_exposure_and_pivot_bounds(self):
+        self.assertEqual(Warp6Settings().exposure_half_saturation, .25)
+        for half in (.05, .25, 1.):
+            self.assertFalse(Warp6Settings(exposure_half_saturation=half).active)
+        for stops in (-.5001, .5001):
+            with self.assertRaises(ValueError):
+                Warp6Settings(exposure_stops=(stops,) * 6)
+        for half in (.049, 1.001, np.nan, np.inf):
+            with self.assertRaises(ValueError):
+                Warp6Settings(exposure_half_saturation=half)
+
+    def test_exposure_weight_at_extreme_chart_magnitudes(self):
+        settings = Warp6Settings(exposure_stops=(-.5,) * 6, exposure_half_saturation=1.)
+        # C exceeds float64's maximum for the first sample. The coordinates
+        # and the correct gain, 2 ** (-.5 * 4/5), are all representable.
+        values = np.array([[1.4e308] * 3, [1.e-300] * 3])
+        scaled = apply_state(values, settings)
+        np.testing.assert_allclose(scaled / values, np.exp2(-.4), rtol=2.e-15)
+        np.testing.assert_allclose(apply_state(scaled, settings, invert=True) / values,
+                                   1., rtol=3.e-15)
+
+    def test_hue_compensation_depends_only_on_geometry(self):
+        base = Warp6Settings(radial_hue_offset=(-30.,) * 6)
+        singular = replace(base, radial_spread=(0.,) * 5 + (-100.,))
+
+        def projections(settings):
+            return (
+                project(settings, active_field="radial_hue_offset", active_index=0, requested=70.),
+                project_pair(settings, active_fields=("radial_spread", "radial_hue_offset"),
+                             active_index=5, requested=(2., 30.)),
+                project(replace(settings, radial_spread=singular.radial_spread)),
+            )
+
+        expected = projections(base)
+        for half in (.05, .25, 1.):
+            for sign in (-1., 1.):
+                exposure = (sign * .5, -sign * .5) * 3
+                fields = dict(exposure_stops=exposure, exposure_half_saturation=half)
+                with self.subTest(half=half, sign=sign):
+                    self.assertFalse(certificate(replace(singular, **fields)))
+                    edited = replace(base, **fields)
+                    self.assertEqual(projections(edited),
+                                     tuple(replace(item, **fields) for item in expected))
+                    self.assertTrue(all(certificate(item) for item in expected))
 
     def test_projection_preserves_a_certified_active_radial_hue_handle(self):
         requested = 30.
@@ -161,7 +210,7 @@ class Warp6Tests(unittest.TestCase):
 
     def test_all_projected_values_stay_inside_the_authored_control_bounds(self):
         candidate = Warp6Settings(
-            exposure_stops=(1., -1., 1., -1., 1., -1.),
+            exposure_stops=(.5, -.5, .5, -.5, .5, -.5),
             radial_spread=(150., -100., 150., -100., 150., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
             perpendicular_spread=(90., -90., 90., -90., 90., -90.),

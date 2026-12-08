@@ -58,7 +58,7 @@ search profile does not prove global reachability or enumerate every root.
 | Stage | Settings fields | Defaults and ranges |
 | --- | --- | --- |
 | Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform, directional balance, spread, and heading precede cone encoding. |
-| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset` | Stops `[-1, 1]`, radial spread `[-100, 150]`, radial hue `[-180°, 180°]`, perpendicular spread and hue `[-90°, 90°]`. |
+| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `exposure_half_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100, 150]`, radial hue `[-180°, 180°]`, perpendicular spread and hue `[-90°, 90°]`. Exposure half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
 | Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Four positive increasing input anchors `(3.148082606120999, 36.54, 203, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
 | Adaptance | Four `targets` a/b pairs and `half_saturation` | Targets default to zero in `[-100, 100]`; half saturation defaults to 0.25 in `[0.05, 1]`. |
 | Appearance | `chroma_gain`, `chroma_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Gain and contrast default to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
@@ -68,6 +68,14 @@ Dictionary values are accepted for the nested Warp, Tone, Adaptance,
 Appearance, and Export settings. Their field names are the same as the Python
 dataclasses and JSON CLI.
 
+Warp weights the interpolated exposure in stops by `C⁴ / (C⁴ + (h · |J_A|)⁴)`,
+where `C` is the incoming chroma and `h` is Warp's own
+`exposure_half_saturation`. Exact neutrals, including black, receive zero stops.
+A chromatic input receives half the selected stops at the pivot and full exposure
+at zero lightness. The inverse first undoes the hue and spread transform to recover
+the incoming saturation, then reverses the weighted exposure. The common gain
+lies between `2^(-0.5)` and `2^0.5` for every valid pivot.
+
 ## Warp invertibility
 
 Every `Warp6Settings` is checked before evaluation. The runtime certificate
@@ -76,7 +84,7 @@ in each interpolated sector. Settings that fail this check raise a `ValueError`
 when constructing `Warp6` or `Model`.
 
 The DCTL control domain is broader than the analytically proven box. The
-conservative box permits all six exposure stops to use their full `[-1, 1]`
+conservative box permits all six exposure stops to use their full `[-0.5, 0.5]`
 range, with each radial and perpendicular spread within `[-10, 10]` percent and
 each hue offset within `[-12°, 12°]`. Within this box, anchor matrices differ
 from identity by at most `171/500` in operator norm. Interpolation preserves

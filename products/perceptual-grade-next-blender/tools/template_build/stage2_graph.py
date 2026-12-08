@@ -10,7 +10,7 @@ from ..kernel.stage2_parameters import (
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_GAIN_SLOT, APPEARANCE_TONE_SLOT,
-    OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS,
+    OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS, WARP_HALF_SATURATION_SLOT,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -79,11 +79,23 @@ class ParameterGraph(Graph):
                 self.sub(self.mul(ry, axis_x), self.mul(tx, axis_y)),
                 self.add(self.mul(ry, axis_y), self.mul(tx, axis_x)))
 
+    def warp_exposure_weight(self, ja, a, b):
+        """Evaluate the quartic source-saturation weight in normalized chart units."""
+        half_saturation = self._parameter_lanes(WARP_HALF_SATURATION_SLOT)[1]
+        scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
+        x, y = self.div(a, scale), self.div(b, scale)
+        half = self.mul(half_saturation, self.div(ja, scale))
+        chroma2 = self.madd(x, x, self.mul(y, y))
+        chroma4 = self.mul(chroma2, chroma2)
+        half2 = self.mul(half, half)
+        # Both native Math nodes and the compute emitter define 0/0 as zero.
+        return self.div(chroma4, self.madd(half2, half2, chroma4))
+
     def warp6(self, state):
         """Apply the six-anchor cone Warp to an AppearanceSockets state."""
         ja, a, b = state.J_A, state.a, state.b
-        radius = self._safe_hypot(a, b)
-        angle = self.op('ARCTAN2', b, a)
+        chromatic = self.lt(0., self.maximum(self.abs(a), self.abs(b)))
+        angle = self.op('ARCTAN2', b, self.select(chromatic, a, 1.))
         angle_degrees = self.div(angle, math.radians(1.))
         position = self.div(self.op('FLOORED_MODULO',
                                     self.sub(angle_degrees, 30.), 360.), 60.)
@@ -125,18 +137,8 @@ class ParameterGraph(Graph):
             next_stop = self.select(self.op('COMPARE', sector, float(index), .25),
                                     next_exposure[index], next_stop)
         hue_stops = self.madd(fraction, self.sub(next_stop, stop), stop)
-        mean = exposure[0]
-        for value in exposure[1:]:
-            mean = self.add(mean, value)
-        mean = self.div(mean, 6.)
-        source_radius = radius
-        exposure_denominator = self._safe_hypot(self.abs(ja), source_radius)
-        exposure_denominator = self.select(self.lt(0., exposure_denominator),
-                                           exposure_denominator, 1.)
-        weight = self.minimum(1., self.mul(10., self.div(source_radius, exposure_denominator)))
-        weight = self.mul(self.mul(weight, weight), self.madd(-2., weight, 3.))
-        stops = self.add(mean, self.mul(weight, self.sub(hue_stops, mean)))
-        gain = self.power(2., stops)
+        weight = self.warp_exposure_weight(ja, a, b)
+        gain = self.power(2., self.mul(weight, hue_stops))
         ja = self.mul(ja, gain)
         a = self.mul(out_a, gain)
         b = self.mul(out_b, gain)

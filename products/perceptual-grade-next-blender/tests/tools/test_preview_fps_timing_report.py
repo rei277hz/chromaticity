@@ -81,6 +81,7 @@ def _bank_settings_sample(index):
         },
         "warp": {
             "exposure_stops": [offset / 10.] * 6,
+            "exposure_half_saturation": .25,
             "radial_spread": [offset] * 6,
             "radial_hue_offset": [offset] * 6,
             "perpendicular_spread": [offset] * 6,

@@ -43,6 +43,16 @@ python_test(
     ],
 )
 
+python_test(
+    name = "warp6",
+    srcs = ["test_warp6.py"],
+    base_module = "tests.reference",
+    deps = [
+        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
+        "//products/perceptual-grade-dctl/tests:support",
+    ],
+)
+
 python_library(
     name = "legacy_capacity_support",
     srcs = {"legacy_capacity.py": "support/legacy_capacity.py"},

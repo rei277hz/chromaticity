@@ -2,10 +2,11 @@
 
 ## Current six-stage Grade parameter bank
 
-Parameter schema 14 stores the complete Grade in one 512 × 1 RGBA32F image
+Parameter schema 15 stores the complete Grade in one 512 × 1 RGBA32F image
 per bank. The two banks each contain the Tone table, Linear and Export
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
-six Warp anchor records. Each bank image is 8,192 bytes.
+six Warp anchor records with a shared exposure half-influence saturation.
+Each bank image is 8,192 bytes.
 
 Processing runs in the order Linear → Warp → Tone → Adaptance → Appearance →
 Export. Warp is a six-anchor transform accepted only when the per-grade

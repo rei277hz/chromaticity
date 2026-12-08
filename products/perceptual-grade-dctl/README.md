@@ -8,7 +8,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | --- | --- |
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
-| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors, each with Exposure and independent Spread and Hue Offset for its radial and perpendicular axes |
+| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-influence saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Muted Gain, Saturation Contrast and Pivot, Shadow/Highlight Chroma, C Tone Crossover and Width, and direction |
@@ -58,11 +58,19 @@ the anchor color in place. Between anchors, Warp blends the two axis
 transforms linearly by incoming hue. At 0°, the 330° and 30° anchors contribute
 equally.
 
-**Exposure** (−1 to +1 stop) scales signed lightness and both opponent
-coordinates together. Exact neutrals use the mean of the six Exposure values
-in stops. The influence of the hue-specific Exposure rises smoothly to full
-strength at `C / sqrt(J_A² + C²) = 0.1`. The stage filename is unchanged.
-Grades saved with the twelve-anchor Warp need their Warp settings recreated.
+**Exposure** (−0.5 to +0.5 stop) scales signed lightness and both opponent
+coordinates together. Warp interpolates the stops between adjacent input hues
+and applies zero stops to exact neutrals. **Half-influence saturation** sets the
+input saturation `C / |J_A|` at which half the interpolated stops apply. It
+ranges from 0.05 to 1.00 and defaults to 0.25. With that default, an input
+with `C = 10` and `J_A = 40` receives +0.25 stop from a +0.5-stop edit.
+Increasing input saturation smoothly brings the exposure closer to the full
+edit. Warp measures saturation before Spread and Hue Offset, and its slider
+operates independently of Adaptation.
+
+Existing six-anchor grades use the new Exposure response. Saved Exposure values
+outside the new half-stop range must be brought within range. Grades saved with the twelve-anchor Warp
+need their Warp settings recreated.
 
 In Appearance, **C Tone Crossover** sets the lightness where Shadow Chroma and
 Highlight Chroma both reach zero. **C Tone Crossover Width** scales the fade

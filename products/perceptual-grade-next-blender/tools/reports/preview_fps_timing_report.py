@@ -51,7 +51,7 @@ LINEAR_SETTINGS_FIELDS = {"exposure", "source_xy", "balance", "spread", "heading
 TONE_SETTINGS_FIELDS = {
     "input_nits", "fit", "reference_nits", "peak_nits", "black_compression_nits",
 }
-WARP_SETTINGS_FIELDS = {
+WARP_ANCHOR_FIELDS = {
     "exposure_stops", "radial_spread", "radial_hue_offset",
     "perpendicular_spread", "perpendicular_hue_offset",
 }
@@ -287,8 +287,10 @@ def _complete_grade_snapshot(settings):
             or not _finite_number(tone.get("fit"))
             or tone["fit"] not in (-2, -1, 0, 1, 2)):
         return False
-    if (not isinstance(warp, dict) or set(warp) != WARP_SETTINGS_FIELDS
-            or any(not _finite_vector(warp.get(field), 6) for field in WARP_SETTINGS_FIELDS)):
+    if (not isinstance(warp, dict)
+            or set(warp) - {"exposure_half_saturation"} != WARP_ANCHOR_FIELDS
+            or any(not _finite_vector(warp.get(field), 6) for field in WARP_ANCHOR_FIELDS)
+            or not _finite_number(warp.get("exposure_half_saturation", .25))):
         return False
     if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
             or not _finite_rows(adaptance.get("targets"), 4, 2)

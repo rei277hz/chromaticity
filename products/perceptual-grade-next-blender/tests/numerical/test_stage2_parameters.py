@@ -33,6 +33,7 @@ from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES,
     PreparedParameters,
     WARP_ANCHOR_SLOTS,
+    WARP_HALF_SATURATION_SLOT,
     bind_parameter_bank,
     parameter_bank_images,
     parameter_bank_pair_images,
@@ -49,7 +50,8 @@ def _settings():
         linear=LinearSettings(exposure=.35),
         tone=ToneSettings(black_compression_nits=2.),
         warp=Warp6Settings(
-            exposure_stops=(.1, -.2, .3, -.4, .5, -.6),
+            exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
+            exposure_half_saturation=.625,
             radial_spread=(2., -3., 4., -5., 6., -7.),
             radial_hue_offset=(1., -2., 3., -4., 5., -6.),
             perpendicular_spread=(7., -8., 9., -10., 11., -12.),
@@ -138,6 +140,8 @@ class Stage2ParameterTests(unittest.TestCase):
         np.testing.assert_allclose(
             pixels[ADAPTANCE_TARGET_SLOTS, :2], self.settings.adaptance.targets,
         )
+        self.assertEqual(pixels[WARP_HALF_SATURATION_SLOT, 1],
+                         self.settings.warp.exposure_half_saturation)
         for index in range(6):
             self.assertEqual(
                 pixels[WARP_ANCHOR_SLOTS[2 * index], 0],

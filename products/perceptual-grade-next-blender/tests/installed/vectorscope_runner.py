@@ -556,7 +556,7 @@ def exercise_gizmo_controls():
     tone_appearance = peak_state.appearance.rgba
     tone_histogram = complete_tone_histogram(peak_state)
     appearance_jobs = report.get("appearance_jobs", 0)
-    grade.warp_exposure_stops_0 = -.8
+    grade.warp_exposure_stops_0 = -.5
     settings = pointer.settings(grade)
     processed, chart = expected_grade.prepare(settings).analyze_rgb(pixels)
     expected_histogram = tone_scope.histogram(chart, settings.tone)
