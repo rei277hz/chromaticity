@@ -2,7 +2,6 @@
 
 from concurrent.futures import CancelledError
 from types import SimpleNamespace
-from unittest.mock import patch
 import unittest
 
 import numpy as np
@@ -18,8 +17,15 @@ from color_tools.lut_gpu import PreparedStack, _inverse_transforms
 from color_tools.lut_worker import StackWorker
 
 
-def prepared(size, settings=(), directions=()):
+def prepared(size, settings=(), directions=(), backend="GPU"):
+    directions = () if directions is None else directions
     values = np.zeros((size, size, size, 3), dtype=np.float32)
+    if not settings:
+        axis = lut.axis(lut.SIZE)
+        if size == lut.PREVIEW_SIZE:
+            axis = axis[::2]
+        red, green, blue = np.meshgrid(axis, axis, axis, indexing="ij")
+        values = np.stack((red, green, blue), axis=-1).astype(np.float32)
     edges = np.zeros((3, size, size, size, 3), dtype=np.float32)
     cube = lut.LinearCube(values, edges, "signature", "ACEScg", np.eye(3),
                           np.eye(3), size)
@@ -29,13 +35,12 @@ def prepared(size, settings=(), directions=()):
             "inverse_approximate_vertices": size,
             "inverse_max_residual": 2.5,
         }
-    return PreparedStack(settings, "ACEScg", cube, diagnostics, directions)
+    return PreparedStack(settings, "ACEScg", cube, diagnostics, directions, backend)
 
 
 class Context:
-    role = "gpu"
-
-    def __init__(self):
+    def __init__(self, role="gpu"):
+        self.role = role
         self.previews = []
         self.cancelled = False
         self.checks = 0
@@ -50,11 +55,12 @@ class Context:
 
 
 class Job:
-    def __init__(self, settings, progressive, directions):
+    def __init__(self, settings, progressive, directions, backend):
+        self.size = lut.SIZE
         self.receipts = (
-            [None, ("preview", prepared(lut.PREVIEW_SIZE, settings, directions))]
+            [None, ("preview", prepared(lut.PREVIEW_SIZE, settings, directions, backend))]
             if progressive else []
-        ) + [None, ("full", prepared(lut.SIZE, settings, directions))]
+        ) + [None, ("full", prepared(lut.SIZE, settings, directions, backend))]
         self.closed = False
         self._readback_pending = False
         self.texture_allocation_seconds = {"preview": 0.0, "full": 0.0}
@@ -70,10 +76,11 @@ class Job:
 
 
 class Backend:
-    _shaders = {}
+    def __init__(self, name="GPU"):
+        self.name = name
 
     def create_prepared(self, _prepared, _space, progressive, *, settings=(), directions=None):
-        self.job = Job(settings, progressive, directions)
+        self.job = Job(settings, progressive, directions, self.name)
         return self.job
 
     def close(self):
@@ -88,13 +95,15 @@ class LUTWorkerTests(unittest.TestCase):
             _inverse_transforms((SimpleNamespace(linear_to_cones=matrix),), ("INVERSE",), np.eye(3))
 
     def worker(self):
-        backend = Backend()
-        with patch("color_tools.lut_worker.StackGPUBackend", return_value=backend):
-            return StackWorker(), backend
+        backends = {}
+        worker = StackWorker()
+        worker._backend = lambda name: backends.setdefault(name, Backend(name))
+        return worker, backends
 
     def inputs(self, progressive):
         return {"settings": freeze_settings((Settings(linear=LinearSettings(exposure=.4)),)),
-                "working_space": "ACEScg", "progressive": progressive}
+                "working_space": "ACEScg", "progressive": progressive,
+                "backend": "GPU"}
 
     def test_settings_and_complete_cube_receipts_roundtrip(self):
         settings = (Settings(
@@ -151,12 +160,12 @@ class LUTWorkerTests(unittest.TestCase):
                     thaw_prepared(payload)
 
     def test_progressive_operation_publishes_preview_then_finishes_in_one_call(self):
-        worker, backend = self.worker()
+        worker, backends = self.worker()
         context = Context()
         result = worker.dispatch("stack_lut", self.inputs(True), context)
         self.assertEqual([item["size"] for item in context.previews], [33])
         self.assertEqual(result["size"], 65)
-        self.assertTrue(backend.job.closed)
+        self.assertTrue(backends["GPU"].job.closed)
         self.assertGreater(context.checks, 4)
         self.assertEqual(set(result["diagnostics"]["phases"]), {"preview", "full"})
 
@@ -173,15 +182,15 @@ class LUTWorkerTests(unittest.TestCase):
             self.assertEqual(receipt.diagnostics["inverse_max_residual"], 2.5)
 
     def test_direct_operation_has_only_full_receipt(self):
-        worker, backend = self.worker()
+        worker, backends = self.worker()
         context = Context()
         result = worker.dispatch("stack_lut", self.inputs(False), context)
         self.assertEqual(context.previews, [])
         self.assertEqual(result["size"], 65)
-        self.assertTrue(backend.job.closed)
+        self.assertTrue(backends["GPU"].job.closed)
 
     def test_superseded_preview_retires_at_next_checkpoint(self):
-        worker, backend = self.worker()
+        worker, backends = self.worker()
         context = Context()
 
         def cancel_after_preview(value):
@@ -192,15 +201,38 @@ class LUTWorkerTests(unittest.TestCase):
         with self.assertRaises(CancelledError):
             worker.dispatch("stack_lut", self.inputs(True), context)
         self.assertEqual(len(context.previews), 1)
-        self.assertTrue(backend.job.closed)
-        self.assertEqual(len(backend.job.receipts), 2)
+        self.assertTrue(backends["GPU"].job.closed)
+        self.assertEqual(len(backends["GPU"].job.receipts), 2)
 
     def test_non_gpu_role_is_rejected_before_backend_use(self):
         worker, _backend = self.worker()
-        context = Context()
-        context.role = "bulk"
-        with self.assertRaisesRegex(RuntimeError, "GPU helper"):
+        context = Context("bulk")
+        with self.assertRaisesRegex(RuntimeError, "solver does not match"):
             worker.dispatch("stack_lut", self.inputs(False), context)
+
+    def test_cpu_role_selects_cpu_solver_without_gpu_backend(self):
+        worker, backends = self.worker()
+        context = Context("cpu")
+        inputs = self.inputs(False)
+        inputs["backend"] = "CPU"
+        result = worker.dispatch("stack_lut", inputs, context)
+        self.assertEqual(result["backend"], "CPU")
+        self.assertEqual(backends["CPU"].job.size, lut.SIZE)
+
+    def test_cpu_readiness_probe_uses_cpu_solver_only(self):
+        worker, backends = self.worker()
+        result = worker.dispatch("gpu_probe", {}, Context("cpu"))
+        self.assertTrue(result["conformance"])
+        self.assertEqual(result["backend"], "CPU")
+        self.assertEqual(set(backends), {"CPU"})
+
+    def test_backend_role_mismatch_fails_instead_of_falling_back(self):
+        worker, _backend = self.worker()
+        context = Context("gpu")
+        inputs = self.inputs(False)
+        inputs["backend"] = "CPU"
+        with self.assertRaisesRegex(RuntimeError, "solver does not match"):
+            worker.dispatch("stack_lut", inputs, context)
 
 
 if __name__ == "__main__":

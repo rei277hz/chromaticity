@@ -294,6 +294,69 @@ def _forward_state(values, matrices, stops, mean):
     return output
 
 
+def _inverse_state_batch(values, settings, matrices, stops, mean):
+    """Invert a batch of Warp samples without a Python loop per pixel."""
+    shape = values.shape
+    flat = values.reshape(-1, 3)
+    opponent = flat[:, 1:]
+    radius = np.hypot(opponent[:, 0], opponent[:, 1])
+    neutral = radius == 0.
+    gaps = np.asarray(_radial_gaps(settings), dtype=np.float64)
+    boundaries = np.cumsum(gaps)
+    position = np.remainder(
+        np.rad2deg(np.arctan2(opponent[:, 1], opponent[:, 0]))
+        - 30. - settings.radial_hue_offset[0],
+        360.,
+    )
+    sector = np.minimum(np.searchsorted(boundaries, position, side="right"), 5)
+    prior_boundary = np.where(sector == 0, 0., boundaries[np.maximum(sector - 1, 0)])
+    wanted = position - prior_boundary
+    following = (sector + 1) % 6
+    low = np.zeros(len(flat), dtype=np.float64)
+    high = np.ones(len(flat), dtype=np.float64)
+    origin = 30. + 60. * sector
+    destination = origin + np.asarray(settings.radial_hue_offset)[sector]
+    gap = gaps[sector]
+    left = matrices[sector]
+    delta = matrices[following] - left
+
+    for _ in range(25):
+        fraction = .5 * (low + high)
+        angle = np.deg2rad(origin + 60. * fraction)
+        unit = np.stack((np.cos(angle), np.sin(angle)), axis=-1)
+        matrix = left + fraction[:, None, None] * delta
+        ray = np.einsum("nij,nj->ni", matrix, unit)
+        relative = np.rad2deg(np.arctan2(ray[:, 1], ray[:, 0])) - destination
+        relative = (np.remainder(relative - .5 * gap + 180., 360.)
+                    + .5 * gap - 180.)
+        below = relative < wanted
+        low = np.where(below, fraction, low)
+        high = np.where(below, high, fraction)
+
+    fraction = .5 * (low + high)
+    matrix = left + fraction[:, None, None] * delta
+    determinant = (matrix[:, 0, 0] * matrix[:, 1, 1]
+                   - matrix[:, 0, 1] * matrix[:, 1, 0])
+    adjusted = np.empty_like(opponent)
+    adjusted[:, 0] = (matrix[:, 1, 1] * opponent[:, 0]
+                      - matrix[:, 0, 1] * opponent[:, 1]) / determinant
+    adjusted[:, 1] = (-matrix[:, 1, 0] * opponent[:, 0]
+                      + matrix[:, 0, 0] * opponent[:, 1]) / determinant
+    adjusted_radius = np.hypot(adjusted[:, 0], adjusted[:, 1])
+    magnitude = np.hypot(flat[:, 0], adjusted_radius)
+    weight = np.minimum(1., 10. * np.divide(
+        adjusted_radius, magnitude, out=np.zeros_like(magnitude), where=magnitude > 0.
+    ))
+    weight = weight * weight * (3. - 2. * weight)
+    hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
+    gain = np.exp2(-(mean + weight * (hue_stops - mean)))
+    output = np.empty_like(flat)
+    output[:, 0] = flat[:, 0] * gain
+    output[:, 1:] = adjusted * gain[:, None]
+    output[neutral] = flat[neutral] * (2. ** -mean)
+    return output.reshape(shape)
+
+
 def apply_state(state, settings, *, invert=False):
     """Apply the DCTL Warp to a J/a/b triple or an array of triples."""
     if not isinstance(settings, Warp6Settings):
@@ -311,29 +374,7 @@ def apply_state(state, settings, *, invert=False):
     if not invert:
         return _forward_state(values, matrices, stops, mean)
 
-    source = values.reshape(-1, 3)
-    output = np.empty(source.shape, dtype=np.float64)
-    for index, point in enumerate(source):
-        opponent = point[1:]
-        if not np.any(opponent):
-            output[index] = point * 2. ** (-mean)
-            continue
-        angle = math.atan2(opponent[1], opponent[0])
-        sector, position, gap = _sector_for_output(angle, settings)
-        following = (sector + 1) % 6
-        destination = 30. + 60. * sector + settings.radial_hue_offset[sector]
-        fraction = _inverse_fraction(matrices[sector], matrices[following], sector,
-                                     destination, position, gap)
-        matrix = _matrix_at(matrices[sector], matrices[following], fraction)
-        adjusted = np.array((_cross(opponent, matrix[:, 1]),
-                             _cross(matrix[:, 0], opponent))) / _determinant(matrix)
-        radius = math.hypot(*adjusted)
-        weight = min(1., 10. * (radius / math.hypot(point[0], radius)))
-        weight = weight * weight * (3. - 2. * weight)
-        hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
-        gain = 2. ** -(mean + weight * (hue_stops - mean))
-        output[index] = np.array((point[0], adjusted[0], adjusted[1])) * gain
-    return output.reshape(values.shape)
+    return _inverse_state_batch(values, settings, matrices, stops, mean)
 
 
 def project(settings, *, active_field=None, active_index=None, requested=None):

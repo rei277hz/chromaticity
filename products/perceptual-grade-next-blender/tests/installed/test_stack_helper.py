@@ -1,4 +1,4 @@
-"""Install the ZIP and create actual GPU-backed Stacks in pinned Blender."""
+"""Install the ZIP and create GPU- and CPU-backed Stacks in pinned Blender."""
 
 from importlib.resources import files
 import json
@@ -56,7 +56,7 @@ class StackHelperTests(unittest.TestCase):
                 self.assertEqual(json.loads(report.read_text()), {
                     "passed": True,
                     "contexts": ["ShaderNodeTree", "CompositorNodeTree"],
-                    "helper_retired": True,
+                    "helpers_retired": ["CPU", "GPU"],
                 })
 
 

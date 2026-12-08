@@ -1,6 +1,7 @@
 """Verify native sidebar control ownership for the current six-stage Grade."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 class Layout:
@@ -95,6 +96,16 @@ def check_stage_panels(nodes, tree):
     grade = nodes._make_grade()
     other = nodes._make_grade()
     try:
+        assert stack.pg_stack_backend == "GPU"
+        stack_layout = Layout()
+        nodes._draw_stack_node(stack, SimpleNamespace(), stack_layout)
+        assert (stack.as_pointer(), "pg_stack_backend") in stack_layout.properties
+        gpu_signature = nodes._settings_signature_for(stack)
+        with patch.object(nodes, "_refresh_stack_policy") as refresh:
+            stack.pg_stack_backend = "CPU"
+            refresh.assert_called_once_with(stack)
+        assert nodes._settings_signature_for(stack) != gpu_signature
+
         assert_settings(shared, shared.pg_settings, enabled=False)
         shared.pg_grade = grade
         assert_settings(shared, grade.pg_settings)

@@ -151,9 +151,9 @@ def main():
     original_create_job = backend.create_job
 
     def timed_create_job(self, payload, progressive):
-        settings, working_space = payload
+        settings, working_space, solver = payload
         sample = state["active_sample"]
-        signature = nodes._stack_signature(settings, working_space)
+        signature = nodes._stack_signature(settings, working_space, solver)
         print(
             f"PG_STACK_LUT helper request started progressive={bool(progressive)}",
             flush=True,
@@ -168,6 +168,7 @@ def main():
         )
         record = {
             "signature": signature,
+            "backend": solver,
             "progressive": bool(progressive),
             "created_at": started,
             "submitted_at": None,
@@ -197,10 +198,11 @@ def main():
 
     original_ensure_runtime = backend._ensure_runtime
 
-    def timed_ensure_runtime(self):
-        if self.runtime is None and state["gpu_probe_started_at"] is None:
+    def timed_ensure_runtime(self, solver):
+        if (solver == "GPU" and self.runtimes.get(solver) is None
+                and state["gpu_probe_started_at"] is None):
             state["gpu_probe_started_at"] = time.perf_counter()
-        return original_ensure_runtime()
+        return original_ensure_runtime(solver)
 
     backend._ensure_runtime = MethodType(timed_ensure_runtime, backend)
 

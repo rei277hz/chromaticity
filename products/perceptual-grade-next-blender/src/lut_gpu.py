@@ -30,6 +30,7 @@ class PreparedStack:
     cube: object
     diagnostics: Optional[object] = None
     directions: tuple = ()
+    backend: str = "GPU"
 
 
 def _signature(settings, space, directions):

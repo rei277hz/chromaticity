@@ -847,15 +847,17 @@ def _kernel(tree_type, prepared, working_space, signature, parameter_images=None
     return tree
 
 
-def _stack_signature(entries, working_space):
+def _stack_signature(entries, working_space, backend="GPU"):
     settings, directions = split_stack_entries(entries)
-    return _stack_settings_signature(settings, working_space, directions)
+    return _stack_settings_signature(settings, working_space, directions, backend)
 
 
-def _stack_settings_signature(settings, working_space, directions):
+def _stack_settings_signature(settings, working_space, directions, backend="GPU"):
+    if backend not in {"GPU", "CPU"}:
+        raise ValueError("Grade Stack solver must be GPU or CPU")
     directions = stack_directions(len(settings), directions or None)
     values = tuple(_snapshot_values(item) for item in settings)
-    payload = (STACK_COMPOSITION_SCHEMA, values)
+    payload = (STACK_COMPOSITION_SCHEMA, backend, values)
     if "INVERSE" in directions:
         payload += (STACK_INVERSE_SCHEMA, directions)
     return _signature("forward-stack", payload, working_space)
@@ -1552,7 +1554,8 @@ def _record_for(node, desired_signature=None, source=None):
     )
     record = {"node": node, "state": state, "source": source,
               "stack": _is_stack_node(node),
-              "stack_entries": stack_entries}
+              "stack_entries": stack_entries,
+              "stack_backend": node.pg_stack_backend if _is_stack_node(node) else None}
     _node_stores[pointer] = record
     return record
 
@@ -1606,10 +1609,10 @@ def _consume_effects(node, effects, preparation=None, record=None, defer_build=F
         try:
             if preparation is None or _preparation_runtime is None:
                 raise RuntimeError("Grade preparation inputs or runtime are unavailable")
-            source, signature, settings, working_space, lane, progressive = preparation
+            source, signature, settings, working_space, lane, progressive, backend = preparation
             if signature != effects.prepare_signature:
                 raise RuntimeError("Preparation effect does not match its snapshot")
-            payload = settings if lane == "grade" else (settings, working_space)
+            payload = settings if lane == "grade" else (settings, working_space, backend)
             request = (signature, payload, lane, progressive, record.get("playback_session"))
             if _scheduler is not None and recovery is None:
                 _schedule_preparation(source, request)
@@ -1685,10 +1688,12 @@ def _request_node(node, working_space, snapshots=None, *, frame_scene=None, reco
             snapshots[source] = snapshot
     if _is_stack_node(node):
         snapshot = tuple(snapshot)
-        signature = _stack_signature(snapshot, working_space)
+        backend = node.pg_stack_backend
+        signature = _stack_signature(snapshot, working_space, backend)
         preparation_signature = signature
         lane = "lut"
     else:
+        backend = None
         values = _snapshot_values(snapshot)
         signature = _signature(node.id_data.bl_idname, values, working_space)
         preparation_signature = _preparation_signature(values, working_space)
@@ -1743,7 +1748,7 @@ def _request_node(node, working_space, snapshots=None, *, frame_scene=None, reco
             preparation_signature=preparation_signature,
         ),
         (source, preparation_signature, snapshot, working_space, lane,
-         lane == "lut" and bool(state.gesture_active)),
+         lane == "lut" and bool(state.gesture_active), backend),
         recovery=recovery,
     ))
     if ((getattr(node, "pg_use_bake", False)
@@ -1758,7 +1763,9 @@ def _publication_signature(record, prepared):
     if record["stack"]:
         if not isinstance(prepared, _PreparedStack):
             raise TypeError("LUT preparation returned an invalid Stack result")
-        return _stack_settings_signature(prepared.settings, prepared.space, prepared.directions)
+        return _stack_settings_signature(
+            prepared.settings, prepared.space, prepared.directions, prepared.backend,
+        )
     prepared_settings = Settings(
         linear=prepared.linear.settings,
         tone=prepared.tone.settings,
@@ -1791,6 +1798,11 @@ def _publication_records(source, lane):
         except ReferenceError:
             continue
     return tuple(records)
+
+
+def _stack_backend_for_source(source):
+    records = _publication_records(source, "lut")
+    return records[0]["node"].pg_stack_backend if records else "GPU"
 
 
 def _handle_preparation_result(source, preparation_signature, prepared, error,
@@ -2496,8 +2508,10 @@ def _ensure_consistency_task(source, lane):
     prerequisites = (
         _consistency_keys(_stack_grade_users(source)) if lane == "lut" else ()
     )
+    resources = ("gpu",) if lane == "lut" and _stack_backend_for_source(source) == "GPU" else ()
     if (not _scheduler.has(key)
-            or _scheduler.prerequisites(key) != prerequisites):
+            or _scheduler.prerequisites(key) != prerequisites
+            or _scheduler.resources(key) != resources):
         _scheduler.submit(
             key, "consistency", lambda: _advance_preparation(source, lane),
             ready=lambda: _preparation_turn_ready(source, lane),
@@ -2507,7 +2521,7 @@ def _ensure_consistency_task(source, lane):
             ),
             on_error=lambda error: _retry_preparation(source, lane, error),
             pause_group="stack-preparation" if lane in {"grade", "lut"} else None,
-            resources=("gpu",) if lane == "lut" else (),
+            resources=resources,
             prerequisites=prerequisites,
             promotion_satisfied=(
                 lambda: _stack_preview_current(source) if lane == "lut" else False
@@ -3049,6 +3063,11 @@ def _stack_changed(entry, _context):
         _refresh_stack_policy(node)
 
 
+def _stack_backend_changed(node, _context):
+    if _is_stack_node(node) and not _lifecycle.reset_pending:
+        _refresh_stack_policy(node)
+
+
 def _refresh_stack_policy(node):
     _index_output_node(node)
     _cancel_stale_color_gestures(node)
@@ -3060,10 +3079,15 @@ def _refresh_stack_policy(node):
 def _dispatch_stack_replacement(node):
     if _lifecycle.reset_pending:
         return ()
+    had_record = node.as_pointer() in _node_stores
     record = _record_for(node)
     entries = _stack_entry_observations(node)
-    changed = stack_changed(record["stack_entries"], entries)
+    backend = node.pg_stack_backend
+    changed = (not had_record
+               or stack_changed(record["stack_entries"], entries)
+               or record.get("stack_backend", "GPU") != backend)
     record["stack_entries"] = entries
+    record["stack_backend"] = backend
     return _dispatch(node, node_policy.Event("stack_replace", stack_changed=changed))
 
 
@@ -3231,7 +3255,7 @@ def _settings_signature_for(node):
         space = _working_space()
         settings = _settings_for_node(node, space)
         if _is_stack_node(node):
-            return _stack_signature(settings, space)
+            return _stack_signature(settings, space, node.pg_stack_backend)
         return _signature(
             node.id_data.bl_idname,
             _snapshot_values(settings),
@@ -5014,6 +5038,7 @@ class PGStackEntry(bpy.types.PropertyGroup):
 
 def _draw_stack_node(node, context, layout):
     layout.context_pointer_set("pg_stack_node", node)
+    layout.prop(node, "pg_stack_backend")
     for index, entry in enumerate(node.pg_stack_entries):
         row = layout.row(align=True)
         row.alignment = "EXPAND"
@@ -5195,6 +5220,14 @@ class PGShaderGradeStack(bpy.types.ShaderNodeCustomGroup):
     bl_width_default = 320
     pg_stack_entries: CollectionProperty(type=PGStackEntry)
     pg_active_index: IntProperty(default=0, min=0, update=_stack_focus_changed)
+    pg_stack_backend: EnumProperty(
+        name=localization.native("property.stack_backend"),
+        description=localization.native("tooltip.stack_backend"),
+        translation_context=localization.CONTEXT,
+        items=(("GPU", localization.native("enum.stack_backend.gpu"), ""),
+               ("CPU", localization.native("enum.stack_backend.cpu"), "")),
+        default="GPU", options=set(), update=_stack_backend_changed,
+    )
     pg_bake_image: PointerProperty(
         type=bpy.types.Image, name=localization.native("property.bake_image"),
         description=localization.native("tooltip.bake_image"),
@@ -5247,6 +5280,14 @@ class PGCompositorGradeStack(bpy.types.CompositorNodeCustomGroup):
     bl_width_default = 320
     pg_stack_entries: CollectionProperty(type=PGStackEntry)
     pg_active_index: IntProperty(default=0, min=0, update=_stack_focus_changed)
+    pg_stack_backend: EnumProperty(
+        name=localization.native("property.stack_backend"),
+        description=localization.native("tooltip.stack_backend"),
+        translation_context=localization.CONTEXT,
+        items=(("GPU", localization.native("enum.stack_backend.gpu"), ""),
+               ("CPU", localization.native("enum.stack_backend.cpu"), "")),
+        default="GPU", options=set(), update=_stack_backend_changed,
+    )
     pg_bake_image: PointerProperty(
         type=bpy.types.Image, name=localization.native("property.bake_image"),
         description=localization.native("tooltip.bake_image"),

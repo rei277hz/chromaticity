@@ -23,6 +23,7 @@ class PackageTests(unittest.TestCase):
             expected = {
                 "__init__.py",
                 "lut_gpu.py",
+                "lut_cpu.py",
                 "lut_codec.py",
                 "lut_helper.py",
                 "lut_worker.py",

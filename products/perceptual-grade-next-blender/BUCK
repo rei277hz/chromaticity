@@ -229,6 +229,7 @@ python_library(
     name = "lut_gpu_runtime",
     srcs = {
         "lut_gpu.py": PREFIX + "lut_gpu.py",
+        "lut_cpu.py": PREFIX + "lut_cpu.py",
         "lut_codec.py": PREFIX + "lut_codec.py",
         "lut_shader.py": PREFIX + "lut_shader.py",
         "lut_worker.py": PREFIX + "lut_worker.py",
