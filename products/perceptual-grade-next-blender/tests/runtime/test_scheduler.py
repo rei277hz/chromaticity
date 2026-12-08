@@ -50,6 +50,14 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(self.events, ["latest", "background"])
 
+    def test_replacement_updates_reserved_resources(self):
+        self.submit("stack", "consistency", resources=("gpu",))
+        self.assertEqual(self.scheduler.resources("stack"), ("gpu",))
+
+        self.submit("stack", "consistency", resources=())
+
+        self.assertEqual(self.scheduler.resources("stack"), ())
+
     def test_playback_boundary_uses_quiescent_window_for_frame_then_grade(self):
         self.submit("scope", "plot")
         self.submit("frame", "frame", action=lambda: self.events.append("frame"))

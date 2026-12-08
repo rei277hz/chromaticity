@@ -528,8 +528,8 @@ def scenario():
     class ProbedStackOwner:
         def create_job(self, payload, progressive):
             nonlocal held_stack_job, hold_next_stack_job
-            entries, working_space = payload
-            signature = nodes._stack_signature(entries, working_space)
+            entries, working_space, solver = payload
+            signature = nodes._stack_signature(entries, working_space, solver)
             stack_jobs.append({"signature": signature, "time": time.monotonic()})
             if (active_drag_measure is not None
                     and active_drag_measure["published_at"] is None):

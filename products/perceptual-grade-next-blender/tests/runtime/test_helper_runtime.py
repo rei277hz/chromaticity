@@ -79,7 +79,8 @@ class HelperRuntimeTests(unittest.TestCase):
         )
         cls.transport = importlib.import_module("grade_helper_runtime_test.runtime.transport")
         cls.worker = importlib.import_module("grade_helper_runtime_test.runtime.worker")
-        cls.adapter = importlib.import_module("grade_helper_runtime_test.lut_helper")
+        cls.host = importlib.import_module("grade_helper_runtime_test.runtime.host")
+        cls.adapter = importlib.import_module("grade_helper_runtime_test.features.grade.stack.lut_helper")
 
     @classmethod
     def tearDownClass(cls):
@@ -90,11 +91,12 @@ class HelperRuntimeTests(unittest.TestCase):
                 del sys.modules[name]
         cls.directory.cleanup()
 
-    def runtime(self, process):
+    def runtime(self, process, role="gpu"):
         with patch.object(self.module.subprocess, "Popen", return_value=process):
             runtime = self.module.HelperRuntime(
                 package=Path(self.directory.name),
                 worker_module="unused_worker",
+                role=role,
                 launcher=lambda _config: ["fake-blender"],
             )
             probe = runtime.start_probe()
@@ -234,7 +236,7 @@ class HelperRuntimeTests(unittest.TestCase):
                               value=value, files=files))
         handle = runtime.submit("stack_lut", {})
         job = self.adapter.HelperStackJob(
-            SimpleNamespace(runtime=runtime), ((), "ACEScg"), False)
+            SimpleNamespace(), runtime, probe, ((), "ACEScg", "GPU"), False)
         job.handle = handle
         runtime._message(dict(envelope, kind="failed", job=handle._job.identity,
                               error="AttributeError: parameters"))
@@ -311,17 +313,40 @@ class HelperRuntimeTests(unittest.TestCase):
         self.assertFalse(Path(temporary_directory).exists())
 
     def ready_runtime(self, process):
-        runtime, probe = self.runtime(process)
+        return self.ready_runtime_for_role(process, "gpu")
+
+    def ready_runtime_for_role(self, process, role):
+        runtime, probe = self.runtime(process, role)
         runtime._channel = FakeChannel(process)
         envelope = {"session": runtime.session}
         runtime._message(dict(envelope, kind="hello", protocol=self.transport.PROTOCOL,
                               token=runtime.token))
         value, names = runtime.payloads.encode(
-            {"conformance": True, "backend": "GPU"}, prefix="probe")
+            {"conformance": True, "backend": role.upper()}, prefix="probe")
         runtime._message(dict(envelope, kind="complete", job=probe._job.identity,
                               value=value, files=names))
         self.assertTrue(runtime.gpu_ready)
         return runtime, envelope
+
+    def test_cpu_probe_admits_cpu_role_without_gpu_backend_metadata(self):
+        runtime, _envelope = self.ready_runtime_for_role(FakeProcess(), "cpu")
+        self.addCleanup(runtime.close)
+        self.assertTrue(runtime.gpu_ready)
+        self.assertEqual(runtime.role, "cpu")
+
+    def test_cpu_helper_configuration_does_not_import_gpu_module(self):
+        fake_bpy = SimpleNamespace(
+            app=SimpleNamespace(version=(5, 2, 0)),
+            context=SimpleNamespace(preferences=SimpleNamespace(
+                system=SimpleNamespace(gpu_backend="OPENGL"))),
+        )
+        with patch.dict(sys.modules, {"bpy": fake_bpy, "gpu": None}):
+            metadata = self.host.configure_helper({
+                "helper_role": "cpu", "gpu_backend": "METAL",
+            })
+        self.assertEqual(metadata["blender"], [5, 2, 0])
+        self.assertNotIn("renderer", metadata)
+        self.assertEqual(fake_bpy.context.preferences.system.gpu_backend, "OPENGL")
 
     def test_foreign_session_cannot_complete_matching_job_id(self):
         runtime, envelope = self.ready_runtime(FakeProcess())
@@ -376,8 +401,10 @@ class HelperRuntimeTests(unittest.TestCase):
         runtime, envelope = self.ready_runtime(process)
         handle = runtime.submit("stack_lut", {})
         backend = self.adapter.StackHelperBackend()
-        backend.runtime, backend.probe = runtime, runtime._probe
-        job = self.adapter.HelperStackJob(backend, ((), "ACEScg"), False)
+        probe = runtime._probe
+        backend.runtimes["GPU"] = runtime, probe
+        job = self.adapter.HelperStackJob(backend, runtime, probe,
+                                          ((), "ACEScg", "GPU"), False)
         job.handle = handle
         runtime._message(dict(envelope, kind="failed", job=handle._job.identity,
                               error="original worker error"))
@@ -395,15 +422,15 @@ class HelperRuntimeTests(unittest.TestCase):
             self.assertEqual(channel.pump_calls, pump_calls)
             self.assertEqual(close.call_count, 1)
             with self.assertRaisesRegex(RuntimeError, "cleanup is incomplete"):
-                backend._ensure_runtime()
-            self.assertIs(backend.runtime, runtime)
+                backend._ensure_runtime("GPU")
+            self.assertIs(backend.runtimes["GPU"][0], runtime)
             self.assertEqual(close.call_count, 2)
         replacement = SimpleNamespace(start_probe=lambda: object())
         with patch.object(self.adapter, "HelperRuntime", return_value=replacement):
-            backend._ensure_runtime()
+            backend._ensure_runtime("GPU")
         self.assertEqual(runtime.phase, "closed")
         self.assertTrue(channel.closed)
-        self.assertIs(backend.runtime, replacement)
+        self.assertIs(backend.runtimes["GPU"][0], replacement)
         self.assertEqual(runtime.state.error, "original worker error")
         with self.assertRaisesRegex(self.module.HelperError, "original worker error"):
             handle.result()
@@ -521,7 +548,7 @@ class HelperRuntimeTests(unittest.TestCase):
         self.addCleanup(runtime.close)
         handle = runtime.submit("stack_lut", {})
         job = self.adapter.HelperStackJob(
-            SimpleNamespace(runtime=runtime), ((), "ACEScg"), True)
+            SimpleNamespace(), runtime, runtime._probe, ((), "ACEScg", "GPU"), True)
         job.handle = handle
         messages = (
             dict(envelope, kind="preview", job=handle._job.identity, value="preview"),

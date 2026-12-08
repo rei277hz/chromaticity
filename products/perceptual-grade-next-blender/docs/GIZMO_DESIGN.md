@@ -1,7 +1,8 @@
 # Perceptual Grade Gizmo design
 
-The Gizmo shows the Linear controls and vectorscope, Tone Curve and Appearance
-Distribution. The Appearance sidebar and the distribution share the same Grade
+The Gizmo opens on the Linear vectorscope. The Warp tab sits between Linear
+and Tone. Tone contains the Tone Curve and Appearance Distribution.
+The Appearance sidebar and the distribution share the same Grade
 settings. The Warp panel has six hue anchors and rebalances neighboring
 controls when a move would fold a sector.
 
@@ -92,6 +93,32 @@ frozen. A Gizmo opened during playback waits for the stopped-frame capture.
 Stopping playback refreshes the source pixels for the selected frame.
 Capture failures and unavailable contexts appear in the scope.
 
+## Warp saturation scope
+
+The Warp chart places neutral at the center, with positive modCAM16 a upward
+and positive b to the left. Its radius is the Appearance Distribution's
+compressed saturation, `compress(C / |J_A|)`. Infinite saturation lies on
+the unit rim. The six outlined targets lie at 30°, 90°, 150°, 210°, 270°,
+and 330°. Each has radius `compress(0.75 × uncompress(0.9))`, about 0.84,
+so the neutral Warp forms a regular hexagon.
+
+The colored trace bins the selected Grade's final output pixels. Color
+comes from measured RGB, and intensity shows alpha-weighted pixel density.
+All opens with the full trace. Choose S (Shadows), M (Midtones), W (White)
+or H (Highlights) to show a tone's pixels, its editable Adaptance center,
+and saturation contours at that tone's output lightness. Each pixel goes
+to the nearest of the four Tone output anchors by final `|J_A|`. A pixel
+exactly halfway between two anchors goes to the higher one. Changing the
+tone selection reuses the captured pixels.
+
+Drag a circular handle to change its anchor's radial spread and hue offset.
+Diamond handles edit perpendicular spread and hue offset. The Warp
+certificate allows neighboring anchors to rebalance during a drag.
+Selecting either handle also exposes the five numeric controls for that
+hue anchor, including exposure in stops. The Adaptance center sets the
+selected tone's raw a/b target. Its saturation scale controls how far the
+displacement reaches into saturated colors.
+
 ## Tone Appearance Distribution
 
 The plot fills the left column and shares the Tone Curve's height. It
@@ -137,7 +164,7 @@ Opacity shows alpha-weighted density. Each bin's tint follows its weighted
 circular mean hue, with tint strength set by how closely its hues agree.
 Near-neutral samples contribute their full density weight and less hue weight.
 Opposing hues produce a visible gray trace. Edits to the Grade reuse the
-captured input and recalculate all three scopes from the same Grade result.
+captured input and recalculate the scopes from the same Grade result.
 Reduced captures include coverage-averaged pixels, particularly at edges.
 Capture failures show an error.
 

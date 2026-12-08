@@ -9,8 +9,8 @@ import zipfile
 
 EMITTER_MODULES = frozenset({
     "kernel.graph", "kernel.color_graph", "kernel.guard_graph",
-    "kernel.stage2_graph", "kernel.persistent", "kernel.lut_graph",
-    "kernel.stack_graph", "kernel.wrapper_graph", "kernel.lut_shader_emitter",
+    "kernel.stage2_graph", "kernel.persistent", "kernel.stack_lut_graph",
+    "kernel.stack_graph", "kernel.wrapper_graph", "kernel.stack_shader_emitter",
     "kernel.parameter_color", "kernel.compositor_output",
 })
 
@@ -22,10 +22,13 @@ class PackageTests(unittest.TestCase):
             names = set(archive.namelist())
             expected = {
                 "__init__.py",
-                "lut_gpu.py",
-                "lut_codec.py",
-                "lut_helper.py",
-                "lut_worker.py",
+                "features/grade/stack/__init__.py",
+                "features/grade/stack/lut_gpu.py",
+                "features/grade/stack/lut_cpu.py",
+                "features/grade/stack/lut_codec.py",
+                "features/grade/stack/lut_helper.py",
+                "features/grade/stack/lut_shader.py",
+                "features/grade/stack/lut_worker.py",
                 "runtime/__init__.py",
                 "runtime/preparation.py",
                 "runtime/resource_lifecycle.py",
@@ -102,6 +105,10 @@ class PackageTests(unittest.TestCase):
                 "color_core/linear.py",
             }
             self.assertTrue(expected.issubset(names), sorted(expected - names))
+            self.assertFalse({
+                "lut_gpu.py", "lut_cpu.py", "lut_codec.py", "lut_helper.py",
+                "lut_shader.py", "lut_worker.py",
+            }.intersection(names))
             self.assertFalse(any(name.startswith("blender_runtime/") for name in names))
             self.assertFalse(any(name.startswith("perceptual_grade_blender/")
                                  for name in names))

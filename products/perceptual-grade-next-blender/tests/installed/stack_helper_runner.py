@@ -1,4 +1,4 @@
-"""Initialize and populate Stacks using the installed extension's GPU helper."""
+"""Initialize and populate Stacks using the installed GPU and CPU helpers."""
 
 import importlib
 import json
@@ -61,7 +61,8 @@ def assert_clean_stack_images():
 
 
 contexts = []
-runtime = None
+runtimes = {}
+stack_nodes = []
 try:
     # Exercise the Shader Editor's embedded material tree first, before any
     # standalone tree or populated Stack can warm the helper or resource cache.
@@ -73,6 +74,7 @@ try:
             edit_tree=tree, cursor_location=(0.0, 0.0)))
         assert nodes.PG_OT_add_stack.execute(None, context) == {"FINISHED"}
         node = tree.nodes.active
+        node.pg_stack_backend = "GPU"
         assert not node.pg_stack_entries
         settle(node)
         assert_clean_stack_images()
@@ -92,14 +94,24 @@ try:
         settle(node)
         assert_clean_stack_images()
         contexts.append(tree.bl_idname)
+        stack_nodes.append(node)
+
+    # Change solver on a populated Stack and require a fresh CPU result.
+    cpu_node = stack_nodes[0]
+    cpu_node.pg_stack_backend = "CPU"
+    settle(cpu_node)
+    assert_clean_stack_images()
 
     backend = nodes._preparation_runtime._lanes["lut"].host_owner
     assert isinstance(backend, nodes.StackHelperBackend)
-    runtime = backend.runtime
-    assert runtime.gpu_ready
-    assert runtime._process.pid != os.getpid()
-    assert runtime._process.poll() is None
-    assert backend.probe.result()["conformance"] is True
+    assert set(backend.runtimes) == {"GPU", "CPU"}
+    for solver, (runtime, probe) in backend.runtimes.items():
+        runtimes[solver] = runtime
+        assert runtime.gpu_ready
+        assert runtime._process.pid != os.getpid()
+        assert runtime._process.poll() is None
+        assert probe.result()["conformance"] is True
+        assert probe.result()["backend"] == solver
 
     preparation_runtime = nodes._preparation_runtime
     error = RuntimeError("Injected Stack helper shutdown failure")
@@ -112,7 +124,7 @@ try:
     assert failed_disable[0].exceptions == (error,)
     assert nodes._preparation_runtime is preparation_runtime
     assert preparation_runtime._lanes["lut"].host_owner is backend
-    assert not runtime.physical_terminal()
+    assert any(not runtime.physical_terminal() for runtime in runtimes.values())
     assert nodes.PGShaderGrade.is_registered
     assert nodes._load_post in bpy.app.handlers.load_post
     assert nodes._preparation_tick() is None
@@ -122,17 +134,17 @@ try:
     )
     assert enabled is extension, errors
     assert not errors, errors
-    assert runtime.physical_terminal()
+    assert all(runtime.physical_terminal() for runtime in runtimes.values())
     assert nodes._preparation_runtime is not preparation_runtime
     assert nodes._preparation_runtime._lanes["lut"].host_owner is not backend
     assert nodes.PGShaderGrade.is_registered
 finally:
     addon_utils.disable(extension.__name__, default_set=False, handle_error=errors.append)
 assert not errors, errors
-assert runtime is not None and runtime.physical_terminal()
+assert runtimes and all(runtime.physical_terminal() for runtime in runtimes.values())
 assert nodes._preparation_runtime is None
 report.write_text(json.dumps({
     "passed": True,
     "contexts": contexts,
-    "helper_retired": True,
+    "helpers_retired": sorted(runtimes),
 }))

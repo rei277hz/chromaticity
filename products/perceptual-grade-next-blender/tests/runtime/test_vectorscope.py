@@ -55,7 +55,9 @@ class VectorscopeTests(unittest.TestCase):
         cls.scheduler = importlib.import_module(package_name + ".runtime.scheduler").WorkScheduler
         cls.analysis = importlib.import_module(scope + "analysis")
         cls.appearance_scope = importlib.import_module(scope + "appearance_scope")
+        cls.warp_geometry = importlib.import_module(scope + "warp_geometry")
         cls.tone_scope = importlib.import_module(scope + "tone_scope")
+        cls.warp_scope = importlib.import_module(scope + "warp_scope")
         cls.white_drag = importlib.import_module(scope + "white_drag")
         cls.kernel = importlib.import_module(package_name + ".kernel")
         cls.modcam16 = importlib.import_module(package_name + ".color_core.modcam16")
@@ -90,6 +92,13 @@ class VectorscopeTests(unittest.TestCase):
             stage="TONE", dragging=dragging,
         )
         return self.appearance_result(state)
+
+    def observe_warp(self, runtime, node, *, key=1, frame=None):
+        runtime.grade_settings = self.grade_settings
+        return runtime.observe_editor(
+            key, None, node, frame=self.FRAME if frame is None else frame,
+            stage="WARP", dragging=False,
+        )
 
     @staticmethod
     def input_result(state):
@@ -874,12 +883,12 @@ class VectorscopeTests(unittest.TestCase):
         publication_threads = []
         analyze_pixels = self.runtime._analyze_pixels
 
-        def blocked_analysis(settings, samples):
+        def blocked_analysis(settings, samples, **options):
             worker_threads.append(threading.get_ident())
             entered.set()
             if not resume.wait(5):
                 raise TimeoutError("test analysis worker was not released")
-            return analyze_pixels(settings, samples)
+            return analyze_pixels(settings, samples, **options)
 
         runtime.on_display = lambda _editors: publication_threads.append(
             threading.get_ident(),
@@ -934,11 +943,11 @@ class VectorscopeTests(unittest.TestCase):
         resume = threading.Event()
         analyze_pixels = self.runtime._analyze_pixels
 
-        def blocked_analysis(settings, samples):
+        def blocked_analysis(settings, samples, **options):
             entered.set()
             if not resume.wait(5):
                 raise TimeoutError("test analysis worker was not released")
-            return analyze_pixels(settings, samples)
+            return analyze_pixels(settings, samples, **options)
 
         try:
             with (patch.object(self.runtime.routes, "describe_vectorscope",
@@ -1889,6 +1898,190 @@ class VectorscopeTests(unittest.TestCase):
         vectorscope = self.analysis.analyze(final_rgb, np.eye(3), settings.space)
         self.assertTrue(vectorscope[..., 3].any())
         self.assertEqual(histogram.shape, (128,))
+
+    def test_warp_geometry_handles_reference_and_selected_tone_contours(self):
+        geometry = self.warp_geometry
+        prepare = importlib.import_module(self.kernel.__name__ + ".prepare")
+        expected_radius = prepare.saturation_position(.75 * prepare.saturation_value(.9))
+
+        warp = self.kernel.Warp6Settings(
+            radial_spread=(17.,) * 6,
+            radial_hue_offset=(5.,) * 6,
+            perpendicular_spread=(-11.,) * 6,
+            perpendicular_hue_offset=(8.,) * 6,
+        )
+        np.testing.assert_allclose(
+            geometry.radial_values(warp, 2, geometry.warp_point(warp, 2, "radial")),
+            (17., 5.), atol=1.e-10,
+        )
+        np.testing.assert_allclose(
+            geometry.tangent_values(
+                warp, 4, geometry.warp_point(warp, 4, "perpendicular"),
+            ),
+            (-11., 8.), atol=1.e-10,
+        )
+
+        tone = self.kernel.ToneSettings(fit=1, peak_nits=2000.)
+        prepared_tone = prepare.prepare_tone(tone)
+        empty_adaptance = self.kernel.AdaptanceSettings()
+        all_view = geometry.web(warp, empty_adaptance, tone, None)
+        self.assertEqual(all_view.contours, ())
+        np.testing.assert_allclose(
+            [np.linalg.norm(point) for point in all_view.reference],
+            expected_radius, atol=1.e-14,
+        )
+        neutral = geometry.web(self.kernel.Warp6Settings(), empty_adaptance, tone, None)
+        np.testing.assert_allclose(neutral.corners, neutral.reference, atol=1.e-14)
+        for index, point in enumerate(all_view.centers):
+            output_height = 100. * prepared_tone.target[index + 1]
+            np.testing.assert_allclose(
+                point,
+                self.appearance_scope.saturation_coordinates(
+                    output_height, empty_adaptance.targets[index],
+                ),
+                atol=1.e-14,
+            )
+
+        contour_levels = (.2, .4, .6, .8, .95)
+        for tone_index in range(4):
+            with self.subTest(tone_index=tone_index):
+                view = geometry.web(
+                    self.kernel.Warp6Settings(), empty_adaptance, tone, tone_index,
+                )
+                self.assertEqual(len(view.contours), 5)
+                for contour, level in zip(view.contours, contour_levels, strict=True):
+                    np.testing.assert_allclose(
+                        np.linalg.norm(contour, axis=-1), level, atol=1.e-12,
+                    )
+                output_height = 100. * prepared_tone.target[tone_index + 1]
+                np.testing.assert_allclose(
+                    view.centers[tone_index],
+                    self.appearance_scope.saturation_coordinates(
+                        output_height, empty_adaptance.targets[tone_index],
+                    ),
+                    atol=1.e-14,
+                )
+                np.testing.assert_allclose(
+                    geometry.center_values(
+                        tone_index, view.centers[tone_index], tone=tone,
+                    ),
+                    empty_adaptance.targets[tone_index],
+                    atol=1.e-12,
+                )
+
+        first_targets = ((2., -1.), (3., 4.), (-5., 2.), (1., 6.))
+        other_targets_changed = ((90., 90.), (3., 4.), (-90., -90.), (80., -80.))
+        original = geometry.web(
+            self.kernel.Warp6Settings(),
+            self.kernel.AdaptanceSettings(targets=first_targets), tone, 1,
+        )
+        changed = geometry.web(
+            self.kernel.Warp6Settings(),
+            self.kernel.AdaptanceSettings(targets=other_targets_changed), tone, 1,
+        )
+        for before, after in zip(original.contours, changed.contours, strict=True):
+            np.testing.assert_allclose(after, before, rtol=0., atol=1.e-12)
+
+    def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
+        size = 65
+        tone_target = (0., .2, .5, .8, 1.)
+        heights = np.array((15., -35., 65., -90.))
+        directions = np.array(((0., 1.), (0., -1.), (1., 0.), (-1., 0.)))
+        raw_saturation = .35
+        ab = raw_saturation * np.abs(heights[:, None]) * directions
+        weights = (.125, .25, .5, 1.)
+        appearance = np.column_stack((heights, ab, weights))[None]
+        colors = np.array(((.2, .4, .8), (.2, .5, .1), (.9, .3, .1), (.6, .2, .6)))
+        rgb = self.linear_pixels(colors, weights)[..., :3]
+        traces = self.warp_scope.analyze(
+            rgb, appearance, tone_target, "Linear Rec.709", size=size,
+        )
+        self.assertEqual(len(traces), 5)
+        compressed = self.appearance_scope.saturation_position(raw_saturation)
+        low, high = (int(.5 * size * (1. + offset)) for offset in (-compressed, compressed))
+        center = size // 2
+        # Every sample after S lies exactly on a midpoint and belongs to the upper band.
+        bins = ((center, low), (center, high), (high, center), (low, center))
+        all_pixels = traces[4]
+        peak_densities = []
+        for trace, peak, color in zip(traces[:4], bins, colors, strict=True):
+            self.assertEqual(trace.shape, (size, size, 4))
+            self.assertFalse(trace.flags.writeable)
+            alpha = trace[..., 3]
+            self.assertEqual(np.unravel_index(alpha.argmax(), alpha.shape), peak)
+            self.assertEqual(np.count_nonzero(alpha), 7 * 7)
+            peak_densities.append(alpha[peak])
+            np.testing.assert_allclose(trace[peak][:3], color / color.max(), atol=1.e-6)
+            np.testing.assert_array_equal(all_pixels[peak][:3], trace[peak][:3])
+        np.testing.assert_allclose(peak_densities, peak_densities[0])
+        self.assertTrue(np.all(np.diff([all_pixels[peak][3] for peak in bins]) > 0.))
+        self.assertFalse(all_pixels.flags.writeable)
+
+    def test_warp_scope_preserves_zero_lightness_rim_and_excludes_invalid_samples(self):
+        size = 33
+        cam = np.array([[[0., 1., 0., .5], [0., 0., 0., 1.], [1., 2., 3., 0.],
+                         [1., 2., 3., -1.], [1., np.nan, 3., 1.], [1., 2., 3., 1.]]])
+        rgb = np.ones((1, 6, 3))
+        rgb[0, -1, 2] = np.inf
+        args = ((0., .2, .5, .8, 1.), "Linear Rec.709")
+        traces = self.warp_scope.analyze(rgb, cam, *args, size=size)
+        expected = self.warp_scope.analyze(rgb[:, :2], cam[:, :2], *args, size=size)
+        np.testing.assert_array_equal(traces, expected)
+        center = size // 2
+        self.assertGreater(traces[0][-1, center, 3], 0.)
+        self.assertGreater(traces[0][center, center, 3], 0.)
+        self.assertFalse(np.any(traces[1:4]))
+        np.testing.assert_array_equal(traces[0], traces[4])
+
+    def test_warp_scope_reuses_capture_when_switching_stage_and_refreshes_current(self):
+        pixels = np.array([[[.18, .04, .02, 1.], [.02, .1, .4, .5]]],
+                          dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime = self.make_runtime(
+            Mock(), lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        )
+        with (patch.object(self.runtime.routes, "describe_vectorscope",
+                           return_value=route),
+              patch.object(self.runtime, "capture_loaded_image",
+                           return_value=pixels) as capture,
+              patch.object(self.warp_scope, "analyze", wraps=self.warp_scope.analyze) as analyze):
+            self.observe(runtime, node)
+            scheduler.advance()
+            self.assertEqual(self.observe(runtime, node).status, "current")
+            analyze.assert_not_called()
+            pending = self.observe_warp(runtime, node)
+            self.assertEqual((pending.status, pending.error), ("updating", None))
+            self.assertIsNone(pending.warp)
+            now[0] += .1
+            scheduler.advance()
+            current = self.observe_warp(runtime, node)
+            self.assertEqual((current.status, current.error), ("current", None))
+            self.assertIsNotNone(current.warp)
+            self.assertEqual(len(current.warp), 5)
+            self.assertIsNone(current.rgba)
+            self.assertIs(self.observe_warp(runtime, node).warp, current.warp)
+            self.assertEqual(analyze.call_count, 1)
+
+            self._grade_settings = replace(
+                self._grade_settings,
+                linear=self.kernel.LinearSettings(exposure=1.),
+            )
+            runtime.linear_changed(node)
+            changed = self.observe_warp(runtime, node)
+            self.assertEqual(changed.status, "updating")
+            self.assertIs(changed.warp, current.warp)
+            now[0] += .1
+            scheduler.advance()
+            changed = self.observe_warp(runtime, node)
+            self.assertEqual(changed.status, "current")
+            self.assertEqual(capture.call_count, 1)
+            self.assertFalse(np.array_equal(changed.warp, current.warp))
+            self.assertEqual(analyze.call_count, 2)
 
     def test_baked_pixels_are_scoped_without_reapplying_the_grade(self):
         pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25]]],

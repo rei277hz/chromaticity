@@ -226,12 +226,15 @@ component_library(
 )
 
 python_library(
-    name = "lut_gpu_runtime",
+    name = "grade_stack_runtime",
     srcs = {
-        "lut_gpu.py": PREFIX + "lut_gpu.py",
-        "lut_codec.py": PREFIX + "lut_codec.py",
-        "lut_shader.py": PREFIX + "lut_shader.py",
-        "lut_worker.py": PREFIX + "lut_worker.py",
+        "features/grade/stack/__init__.py": PREFIX + "features/grade/stack/__init__.py",
+        "features/grade/stack/lut_gpu.py": PREFIX + "features/grade/stack/lut_gpu.py",
+        "features/grade/stack/lut_cpu.py": PREFIX + "features/grade/stack/lut_cpu.py",
+        "features/grade/stack/lut_codec.py": PREFIX + "features/grade/stack/lut_codec.py",
+        "features/grade/stack/lut_shader.py": PREFIX + "features/grade/stack/lut_shader.py",
+        "features/grade/stack/lut_helper.py": PREFIX + "features/grade/stack/lut_helper.py",
+        "features/grade/stack/lut_worker.py": PREFIX + "features/grade/stack/lut_worker.py",
         "features/__init__.py": PREFIX + "features/__init__.py",
         "features/grade/__init__.py": PREFIX + "features/grade/__init__.py",
         "features/grade/preparation.py": PREFIX + "features/grade/preparation.py",

@@ -17,8 +17,8 @@ FORBIDDEN = frozenset({'perceptual_grade_reference', 'perceptual_grade_core',
 NATIVE = frozenset({'bpy', 'gpu', 'gpu_extras', 'blf', 'mathutils'})
 EMITTERS = frozenset({
     'graph.py', 'color_graph.py', 'guard_graph.py', 'stage2_graph.py',
-    'persistent.py', 'lut_graph.py', 'stack_graph.py', 'wrapper_graph.py',
-    'lut_shader_emitter.py', 'stack_inverse_shader.py',
+    'persistent.py', 'stack_lut_graph.py', 'stack_graph.py', 'wrapper_graph.py',
+    'stack_shader_emitter.py', 'stack_inverse_shader.py',
     'parameter_color.py', 'compositor_output.py',
 })
 KERNEL_RESOURCES = frozenset({

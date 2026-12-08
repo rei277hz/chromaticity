@@ -40,7 +40,7 @@ def generate(packages, output_dir):
     from color_tools.kernel.stage2_parameters import PARAMETER_ROLES, parameter_bank_images
     from color_tools.kernel.node_templates import SCHEMA as TEMPLATE_MANIFEST_SCHEMA
     from color_tools.kernel.node_templates import TEMPLATE_VARIANT, structure_receipt
-    from color_tools.template_build.lut_shader_emitter import grade_source
+    from color_tools.template_build.stack_shader_emitter import grade_source
     from color_tools.template_build.metadata import describe_template, tag_template
     from color_tools.template_build.stack_graph import build_stack_group
     from color_tools.template_build.stage2_graph import build_stage2_group

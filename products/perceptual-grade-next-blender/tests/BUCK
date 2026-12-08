@@ -11,7 +11,7 @@ source_tree(
 )
 
 python_library(
-    name = "lut_gpu_support",
+    name = "stack_gpu_support",
     srcs = {
         "gpu_test_main.py": "gpu/gpu_test_main.py",
         "gpu_support.py": "gpu/gpu_support.py",
@@ -131,16 +131,20 @@ python_test(
         "runtime/test_grade_transactions.py",
         "runtime/test_helper_runtime.py",
         "runtime/test_lifecycle.py",
-        "runtime/test_lut_helper.py",
         "runtime/test_parameter_publication.py",
         "runtime/test_preparation_runtime.py",
         "runtime/test_publication.py",
+        "runtime/test_stack_codec.py",
+        "runtime/test_stack_helper.py",
     ],
     base_module = "tests.perceptual_grade_blender",
     resources = {
         "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
     },
-    deps = ["//third_party:numpy"],
+    deps = [
+        "//products/perceptual-grade-next-blender:grade_stack_runtime",
+        "//third_party:numpy",
+    ],
 )
 
 python_test(
@@ -176,18 +180,18 @@ python_test(
 )
 
 python_test(
-    name = "lut_worker",
-    srcs = ["runtime/test_lut_worker.py"],
+    name = "stack_worker",
+    srcs = ["runtime/test_stack_worker.py"],
     base_module = "tests.perceptual_grade_blender",
-    deps = ["//products/perceptual-grade-next-blender:lut_gpu_runtime"],
+    deps = ["//products/perceptual-grade-next-blender:grade_stack_runtime"],
 )
 
 python_test(
-    name = "lut_shader",
-    srcs = ["numerical/test_lut_shader.py"],
+    name = "stack_shader",
+    srcs = ["numerical/test_stack_shader.py"],
     base_module = "tests.perceptual_grade_blender",
     deps = [
-        "//products/perceptual-grade-next-blender:lut_gpu_runtime",
+        "//products/perceptual-grade-next-blender:grade_stack_runtime",
         "//products/perceptual-grade-next-blender:template_build",
     ],
 )
@@ -457,8 +461,8 @@ python_test(
 )
 
 python_test(
-    name = "lut_gpu",
-    srcs = ["gpu/test_lut_gpu.py"],
+    name = "stack_gpu",
+    srcs = ["gpu/test_stack_gpu.py"],
     base_module = "tests.perceptual_grade_blender",
     labels = ["gpu"],
     main_module = "tests.perceptual_grade_blender.gpu.gpu_test_main",
@@ -469,9 +473,19 @@ python_test(
     },
     target_compatible_with = ["prelude//os:linux"],
     deps = [
-        ":lut_gpu_support",
-        "//products/perceptual-grade-next-blender:lut_gpu_runtime",
+        ":stack_gpu_support",
+        "//products/perceptual-grade-next-blender:grade_stack_runtime",
         "//products/perceptual-grade-next-blender:template_build",
+    ],
+)
+
+python_test(
+    name = "stack_cpu",
+    srcs = ["numerical/test_stack_cpu.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = [
+        "//products/perceptual-grade-next-blender:grade_stack_runtime",
+        "//third_party:numpy",
     ],
 )
 

@@ -1,7 +1,7 @@
 """Build-only Stack graph emitter used by the Buck template generator."""
 
 from .graph import Graph
-from .lut_graph import append_lut_lookup
+from .stack_lut_graph import append_lut_lookup
 
 
 def build_stack_group(prepared, tree_type, *, name="Perceptual Grade Stack"):

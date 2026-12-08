@@ -425,7 +425,7 @@ def exercise_grade_viewer_adoption():
 
 def exercise_viewer_receipts():
     yield from exercise_grade_viewer_adoption()
-    helper = importlib.import_module(extension.__name__ + ".lut_helper")
+    helper = importlib.import_module(extension.__name__ + ".features.grade.stack.lut_helper")
     scene = bpy.context.scene
     scene.render.compositor_device = "CPU"
     scene.render.compositor_precision = "FULL"

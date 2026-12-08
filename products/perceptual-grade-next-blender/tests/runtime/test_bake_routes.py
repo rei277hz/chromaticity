@@ -266,10 +266,17 @@ class BakeRouteTests(unittest.TestCase):
 
     def test_stack_uses_semantic_entries(self):
         self.grade.bl_idname = "PGShaderGradeStack"
+        self.grade.pg_stack_backend = "GPU"
         self.grade.pg_stack_entries = [SimpleNamespace(grade=self.grade.pg_grade, enabled=True)]
-        first = self.module.describe(self.grade, self.context)["request_signature"]
+        first = self.module.describe(self.grade, self.context)
+        self.grade.pg_stack_backend = "CPU"
+        cpu = self.module.describe(self.grade, self.context)
+        self.assertNotEqual(first["request_signature"], cpu["request_signature"])
+        self.assertNotEqual(first["receipt_signature"], cpu["receipt_signature"])
+        self.grade.pg_stack_backend = "GPU"
         self.grade.pg_stack_entries[0].grade.pg_tone.fit = 1
-        self.assertNotEqual(first, self.module.describe(self.grade, self.context)["request_signature"])
+        changed = self.module.describe(self.grade, self.context)
+        self.assertNotEqual(first["request_signature"], changed["request_signature"])
 
     def test_stack_composition_revision_applies_to_multiple_enabled_entries(self):
         self.grade.bl_idname = "PGShaderGradeStack"

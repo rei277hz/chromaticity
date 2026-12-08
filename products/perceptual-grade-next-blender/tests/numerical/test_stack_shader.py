@@ -5,8 +5,8 @@ import unittest
 
 import numpy as np
 
-from color_tools.lut_shader import grade_source
-from color_tools.template_build.lut_shader_emitter import grade_source as emit_grade_source
+from color_tools.features.grade.stack.lut_shader import grade_source
+from color_tools.template_build.stack_shader_emitter import grade_source as emit_grade_source
 
 
 class LUTShaderTests(unittest.TestCase):
