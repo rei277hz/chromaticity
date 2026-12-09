@@ -10,12 +10,13 @@ from typing import Optional
 
 import numpy as np
 
+from .lut import basis
 from .prepare import PreparedGrade
 from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 15
+PARAMETER_SCHEMA = 16
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -40,7 +41,9 @@ WARP_ANCHOR_SLOTS = tuple(range(OUTPUT_FLAGS_SLOT + 1,
                                 OUTPUT_FLAGS_SLOT + 1 + 12))
 # Green in the first anchor's second texel carries the common exposure pivot.
 WARP_HALF_SATURATION_SLOT = WARP_ANCHOR_SLOTS[1]
-LAST_PARAMETER_SLOT = WARP_ANCHOR_SLOTS[-1]
+AP1_OUTPUT_RED_SLOT = WARP_ANCHOR_SLOTS[-1] + 1
+AP1_OUTPUT_BLUE_SLOT = AP1_OUTPUT_RED_SLOT + 1
+LAST_PARAMETER_SLOT = AP1_OUTPUT_BLUE_SLOT
 PARAMETER_ROLES = ("parameter",)
 PARAMETER_ROLE_SHAPES = MappingProxyType({"parameter": PARAMETER_SHAPE})
 
@@ -70,7 +73,7 @@ class PreparedParameters:
         if not np.isfinite(data).all():
             raise ValueError("Grade parameters contain nonfinite values")
         if (not np.all(data[0, :TONE_SCALARS_SLOT, 3] == 1.)
-                or not np.all(data[0, LAST_PARAMETER_SLOT + 1:, 3] == 1.)
+                or not np.all(data[0, AP1_OUTPUT_RED_SLOT:, 3] == 1.)
                 or np.any(data[0, LAST_PARAMETER_SLOT + 1:, :3] != 0.)):
             raise ValueError("Grade parameter reserved lanes are invalid")
         tone_anchors = data[0, TONE_DOMAIN_SLOT]
@@ -262,6 +265,9 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 math.fsum(float(value) for value in row) for row in output_matrix
             ) / 3.
             pixels[0, OUTPUT_MATRIX_ROW_SLOTS, 3] = neutral_gain
+            ap1_to_scene = np.eye(3) if prepared.space == "ACEScg" else basis(prepared.space)[1]
+            pixels[0, AP1_OUTPUT_RED_SLOT, :3] = ap1_to_scene[:, 0]
+            pixels[0, AP1_OUTPUT_BLUE_SLOT, :3] = ap1_to_scene[:, 2]
 
             adaptance = settings.adaptance
             targets = np.asarray(adaptance.targets, dtype=np.float64)

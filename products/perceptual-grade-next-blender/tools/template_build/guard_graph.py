@@ -4,6 +4,7 @@ from functools import cached_property
 import math
 from typing import Optional
 from ..kernel.boundary import P, INVERSE, prepare_boundary
+from ..kernel.stage2_bindings import TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_BOUNDARY
 
 
 @dataclass(frozen=True)
@@ -129,14 +130,15 @@ def output_guard(g,state):
     """Preserve legal raw decodes; otherwise project at fixed J_A and hue."""
     if state.graph is not g: raise ValueError('Guard sockets belong to another Graph')
     data=_boundary(g)
-    e=state.energy
-    t=g.minimum(1,g.power(g.div(g.maximum(0,e),data.white*data.white),1/(2*g.prepared.gamma)))
-    # A compensated white-energy constant retains the small distance to the
-    # white tip when a rounded power would give t == 1.
-    square=data.white*data.white
-    hi=float(data.pixels.dtype.type(square));lo=square-hi
-    deficit=g.maximum(0,g.div(g.add(g.sub(hi,e),lo),square))
-    return _output_projection(g,state,data,t,deficit,e,square)
+    j=state.J_A
+    bounded=g.clamp(j,0.,data.white)
+    t=g.power(g.div(bounded,data.white),1/g.prepared.gamma)
+    # Preserve the small distance to white without squaring J_A in a
+    # half-precision compositor carrier.
+    hi=float(data.pixels.dtype.type(data.white));lo=data.white-hi
+    delta_j=g.clamp(g.add(g.div(g.sub(hi,bounded),data.white),lo/data.white))
+    deficit=g.mul(delta_j,g.sub(2.,delta_j))
+    return _output_projection(g,state,data,t,deficit,j,data.white)
 
 
 def returned_appearance(g, result):
@@ -167,8 +169,9 @@ def retain_legal_reset(g, result, source, cones, flags=None):
             return result
         reset, native_space = True, g.prepared.space == 'ACEScg'
     else:
-        from ..kernel.stage2_parameters import COLOR_FLAGS_SLOT
-        reset, native_space = g.split(g.parameters.sample(COLOR_FLAGS_SLOT)[0])[:2]
+        from ..kernel.stage2_parameters import GRADE_FLAGS_SLOT
+        reset = g.split(g.parameters.sample(GRADE_FLAGS_SLOT)[0])[2]
+        native_space = g.parameters.sample(GRADE_FLAGS_SLOT)[1]
     data = _boundary(g)
     # Use the neutral-preserving conversion used by the native decoder. Three
     # independent row dots can tint an equal-channel sample after float32
@@ -262,6 +265,8 @@ def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_re
                  {'u':g.madd((width-1)/width,hue,.5/width),'v':g.madd(1/height,row,.5/height)})
     faces,_=g.sample_texture(data.pixels,**coordinates,key='output_boundary_seed',
         interpolation='Linear',label='AP1 boundary root seed')
+    image=g.cache[('packed_image','output_boundary_seed')]
+    image[TEMPLATE_IMAGE_ROLE]=TEMPLATE_IMAGE_ROLE_BOUNDARY
     limits=g.split(faces)
     normalized_radius=g.minimum(limits[0],g.minimum(limits[1],limits[2]))
     radius=g.minimum(chroma,g.mul(normalized_radius,g.mul(rw,g.mul(t,physical_delta))))
@@ -274,10 +279,19 @@ def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_re
     denominator=g.vmul(responses,g.vsub((1.,)*3,g.vscale(g.vop('ABSOLUTE',responses),1./400)))
     slope=_native(g,g.vmul(direction_vector,g.vdiv(cones,denominator)),data.matrix)
     faces=g.vscale(g.vop('MAXIMUM',g.vop('SIGN',slope),(0.,)*3),1024.)
-    steps=g.split(g.vdiv(g.vsub(faces,projected),slope))
+    # A zero derivative never intersects a face. Blender's vector divide
+    # returns zero at such a denominator, which would win the minimum.
+    distances=g.split(g.vdiv(g.vsub(faces,projected),slope))
+    moving=tuple(g.lt(0.,g.abs(channel)) for channel in g.split(slope))
+    steps=tuple(g.select(active,distance,3.4028234663852886e38)
+                for active,distance in zip(moving,distances))
     step=g.minimum(steps[0],g.minimum(steps[1],steps[2]))
+    step=g.select(g.maximum(moving[0],g.maximum(*moving[1:])),step,0.)
     native=g.vadd(projected,g.vscale(slope,step))
     native=g.vop('MINIMUM',g.vop('MAXIMUM',native,(0.,)*3),(1024.,)*3)
+    limiting=g.vector(tuple(g.mul(active,g.sub(1.,g.lt(step,distance)))
+                            for active,distance in zip(moving,steps)))
+    native=g.vselect_components(limiting,faces,native)
     final_legal=_legal(g,native)
     neutral_fraction=g.div(g.mul(t,400-rw),g.sub(400,neutral))
     neutral_cone=g.minimum(1024,g.mul(1024,g.power(neutral_fraction,P)))
@@ -292,21 +306,9 @@ def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_re
     returned_radius=g.mul(positive,g.select(white,0.,returned_radius))
     # Keep the tested native value; do not perform another appearance decode.
     parameters=getattr(g,'parameters',None)
-    color=(parameters.output_matrix(native) if parameters is not None
+    color=(parameters.ap1_to_scene(native) if parameters is not None
+           else native if g.prepared.space == 'ACEScg'
            else _linear_map(g,native,g.prepared.from_cones@data.inverse))
-    if retained_responses is not None and parameters is not None:
-        # Compose uniform parameter rows before touching spatial cone values.
-        # This is the same AP1-to-scene map as above, but avoids transporting
-        # a half-precision AP1 intermediate on a retained, legal Tone decode.
-        # The AP1 decode still determines cube legality and endpoint policy.
-        from ..kernel.stage2_parameters import OUTPUT_MATRIX_ROW_SLOTS
-        rows=tuple(g.vector(tuple(g.dot(parameters.sample(slot)[0],data.matrix[:,index])
-                                  for index in range(3)))
-                   for slot in OUTPUT_MATRIX_ROW_SLOTS)
-        retained_color=g.vector(tuple(g.dot(direct_cones,row) for row in rows))
-        retain=g.mul(retained_responses[0],g.mul(legal,
-                     g.mul(positive,g.sub(1.,white))))
-        color=g.vselect(retain,retained_color,color)
     trial_max=g.maximum(g.abs(final_responses[0]),g.maximum(g.abs(final_responses[1]),g.abs(final_responses[2])))
     returned_max=g.select(legal,max_response,g.select(final_legal,trial_max,neutral))
     returned_max=g.mul(positive,g.select(white,rw,returned_max))

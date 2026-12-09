@@ -116,7 +116,7 @@ class StackLUTBaker:
         rgba[:, :3] = working
         rgba[:, 3] = 1.0
         try:
-            result = grade.forward_rgb(rgba)
+            result = grade.forward_rgb_open(rgba)
         except (ArithmeticError, FloatingPointError, OverflowError, ValueError) as error:
             raise ArithmeticError(
                 "An intermediate Grade could not decode to finite RGB"

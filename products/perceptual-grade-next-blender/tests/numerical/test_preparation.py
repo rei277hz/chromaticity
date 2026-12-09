@@ -31,6 +31,7 @@ from color_tools.perceptual_grade_reference import (
     Warp6Settings as PublicReferenceWarp6Settings,
 )
 from color_tools.perceptual_grade_reference import model as reference
+from color_tools.perceptual_grade_reference import cube, cube_guard
 from color_tools.perceptual_grade_reference.warp6 import (
     Warp6,
     Warp6InvertibilityWitness,
@@ -191,7 +192,7 @@ class PreparationTests(unittest.TestCase):
             with self.subTest(space=space):
                 settings = replace(settings, space=space)
                 expected = reference.Model(oracle_settings, space).forward(rgb)
-                result = prepare(settings).forward_rgb(rgba)
+                result = prepare(settings).forward_rgb_open(rgba)
                 np.testing.assert_allclose(result[..., :3], expected, rtol=2.e-8, atol=1.e-9)
                 np.testing.assert_array_equal(result[..., 3], rgba[..., 3])
         model = reference.Model(oracle_settings)
@@ -252,6 +253,12 @@ class PreparationTests(unittest.TestCase):
         np.testing.assert_array_equal(result[:, 3], rgba[:, 3])
         self.assertTrue(np.isfinite(result).all())
 
+    def test_grade_snapshots_share_the_immutable_boundary_resource(self):
+        first = prepare(Settings()).boundary
+        second = prepare(Settings(output=OutputSettings(density=.1))).boundary
+        self.assertIs(first, second)
+        self.assertFalse(first.pixels.flags.writeable)
+
     def test_full_pipeline_analysis_matches_forward_entrypoint(self):
         settings = Settings(
             warp=Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.)),
@@ -275,6 +282,56 @@ class PreparationTests(unittest.TestCase):
                 actual, _appearance = prepared.analyze_rgb(rgba)
                 np.testing.assert_allclose(actual[..., :3], rgba[..., :3],
                                            rtol=2.e-10, atol=2.e-10)
+
+    def test_standalone_export_projects_all_six_acescg_faces_after_output(self):
+        # A different channel crosses its lower or upper face on each row.
+        rgb = np.array(((-.2, 1., 1.), (1., -.2, 1.), (1., 1., -.2),
+                        (1200., 500., 500.), (500., 1200., 500.), (500., 500., 1200.),
+                        (-2., -2., -2.), (2048., 2048., 2048.), (.18, .2, .17)))
+        rgba = np.column_stack((rgb, np.linspace(0., 1., len(rgb))))
+        for output in (OutputSettings(density=0.),
+                       OutputSettings(density=.04, saturation_compression=True,
+                                      saturation_knee=.45, saturation_ceiling=1.1)):
+            with self.subTest(output=output):
+                grade = prepare(Settings(space="ACEScg", output=output))
+                oracle = reference.Model(reference.Settings(
+                    output_density=dict(amount=output.density, pivot=output.density_pivot),
+                    output_compression=dict(enabled=output.saturation_compression,
+                                            knee=output.saturation_knee,
+                                            ceiling=output.saturation_ceiling)), "ACEScg")
+                unbounded = oracle.forward_native(rgb)
+                physical = oracle.encode_cones(unbounded @ np.linalg.inv(oracle.native_matrix).T)
+                white = oracle.encode_cones(np.full((1, 3), 1024.)).ja.item()
+                geometry = cube.Context(white, oracle.fl, oracle.aw, oracle.native_matrix, {})
+                # Bracket and bisect through the independent float64 decoder, without a seed.
+                with patch.object(cube.Context, "capacity", return_value=0.):
+                    energy = physical.ja * np.abs(physical.ja)
+                    _, _, expected = cube_guard.guard(geometry, physical.q, energy)
+                actual, chart = grade.analyze_rgb(rgba)
+                self.assertTrue(np.all((actual[:, :3] >= 0.) & (actual[:, :3] <= 1024.)))
+                np.testing.assert_allclose(actual[:, :3], expected, rtol=2e-6, atol=1e-7)
+                np.testing.assert_array_equal(actual[:, 3], rgba[:, 3])
+                np.testing.assert_array_equal(actual[6:8, :3], [[0.] * 3, [1024.] * 3])
+                np.testing.assert_array_equal(actual, grade.forward_rgb(rgba))
+                np.testing.assert_array_equal(chart, grade.appearance_from_rgb(actual))
+                if output.density == 0.:
+                    np.testing.assert_array_equal(actual[np.arange(6), np.arange(6) % 3],
+                                                  [0.] * 3 + [1024.] * 3)
+                    np.testing.assert_allclose(grade.forward_rgb_open(rgba)[:, :3], rgb,
+                                               rtol=2e-10, atol=1e-11)
+
+    def test_legal_acescg_colors_can_have_signed_scene_channels(self):
+        for space in ("Linear Rec.709", "Linear Rec.2020"):
+            with self.subTest(space=space):
+                oracle = reference.Model(reference.Settings(), space)
+                ap1 = np.array((1., 0., 0.))
+                scene = np.linalg.solve(oracle.to_acescg, ap1)
+                grade = prepare(Settings(space=space, output=OutputSettings(density=0.)))
+                out = grade.forward_rgb(np.append(scene, .625))
+                self.assertLess(min(out[:3]), 0.)
+                np.testing.assert_allclose(out[:3] @ oracle.to_acescg.T, ap1,
+                                           rtol=0., atol=1e-12)
+                self.assertEqual(out[3], .625)
 
     def test_default_output_density_is_not_an_identity_grade(self):
         self.assertFalse(prepare(Settings()).identity_grade)

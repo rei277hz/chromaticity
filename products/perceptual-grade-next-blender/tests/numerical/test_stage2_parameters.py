@@ -2,6 +2,7 @@
 
 import hashlib
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
@@ -16,6 +17,8 @@ from color_tools.kernel import (
     prepare,
 )
 from color_tools.kernel.stage2_parameters import (
+    AP1_OUTPUT_BLUE_SLOT,
+    AP1_OUTPUT_RED_SLOT,
     ADAPTANCE_SCALARS_SLOT,
     ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_GAIN_SLOT,
@@ -43,6 +46,7 @@ from color_tools.kernel.stage2_parameters import (
     parameter_image_matches,
     prepare_parameters,
 )
+from color_tools.kernel.lut import basis
 
 
 def _settings():
@@ -153,6 +157,23 @@ class Stage2ParameterTests(unittest.TestCase):
             )
         self.assertEqual(pixels[GRADE_FLAGS_SLOT, 0], 1.)
         self.assertEqual(pixels[LAST_PARAMETER_SLOT + 1, 0], 0.)
+
+    def test_ap1_boundary_output_conversion_is_packed_for_each_working_space(self):
+        for space in ("ACEScg", "Linear Rec.2020", "Linear Rec.709"):
+            with self.subTest(space=space):
+                prepared = prepare(replace(self.settings, space=space), full_fields=True)
+                parameters = prepare_parameters(prepared)
+                expected = np.eye(3) if space == "ACEScg" else basis(space)[1]
+                pixels = parameters.pixels[0]
+                np.testing.assert_allclose(
+                    pixels[AP1_OUTPUT_RED_SLOT, :3], expected[:, 0], rtol=0, atol=1e-7,
+                )
+                np.testing.assert_allclose(
+                    pixels[AP1_OUTPUT_BLUE_SLOT, :3], expected[:, 2], rtol=0, atol=1e-7,
+                )
+                self.assertEqual(
+                    pixels[GRADE_FLAGS_SLOT, 3], float(space == "ACEScg"),
+                )
 
     def test_parameter_storage_is_immutable_and_hashes_exact_bytes(self):
         source = self.parameters.pixels.copy()

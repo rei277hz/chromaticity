@@ -73,7 +73,7 @@ class LUTGPUComputeTests(unittest.TestCase):
         values = lut.axis()[ids] @ cube.from_lut.T
         rgba = np.column_stack((values, np.ones(len(values))))
         for item in prepared:
-            rgba = item.forward_rgb(rgba)
+            rgba = item.forward_rgb_open(rgba)
         expected = rgba[:, :3] @ cube.to_lut.T
         actual = cube.values[tuple(ids.T)]
         error = np.max(abs(actual - expected), axis=-1) / (1. + np.max(abs(expected), axis=-1))
@@ -96,8 +96,8 @@ class LUTGPUComputeTests(unittest.TestCase):
         source = lut.axis()[ids]
         recovered = result.cube.values[tuple(ids.T)]
         alpha = np.ones(len(ids))
-        expected = grades[0].forward_rgb(np.column_stack((source, alpha)))[:, :3]
-        reconstructed = grades[1].forward_rgb(np.column_stack((recovered, alpha)))[:, :3]
+        expected = grades[0].forward_rgb_open(np.column_stack((source, alpha)))[:, :3]
+        reconstructed = grades[1].forward_rgb_open(np.column_stack((recovered, alpha)))[:, :3]
         self.assertGreater(np.max(abs(source - recovered) / (1. + abs(source))), .01)
         error = np.max(abs(expected - reconstructed), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 3e-4,

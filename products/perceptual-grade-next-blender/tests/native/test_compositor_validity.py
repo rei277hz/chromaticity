@@ -10,7 +10,7 @@ import unittest
 import bpy
 import numpy as np
 
-from color_tools.kernel import Settings, prepare
+from color_tools.kernel import OutputSettings, Settings, prepare
 from color_tools.template_build.compositor_output import finite_color
 from color_tools.template_build.graph import BuiltGrade, Graph, count_nodes
 from color_tools.template_build.stage2_graph import build_stage2_group
@@ -108,6 +108,40 @@ class CompositorValidityTests(unittest.TestCase):
                                       np.tile((1., 0., 1.), (3, 1)))
         np.testing.assert_array_equal(actual["valid"], (1., 0., 0., 0., 1.))
         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
+
+    def test_standalone_grade_projects_in_acescg_and_preserves_legal_faces(self):
+        probes = np.asarray((
+            (0., 0., 0., .25), (1024., 1024., 1024., .5), (0., 4., 1., .75),
+            (.25, .5, .75, 1.), (-2., -2., -2., .25), (1800., 1800., 1800., .5),
+            (8., -1., 1., .75), (1., 8., -1., 1.), (-1., 1., 8., .25),
+        ), dtype=np.float32)
+        values = np.tile(np.asarray((.25, .5, .75, .75), dtype=np.float32), (64, 1))
+        values[:len(probes)] = probes
+        prepared = prepare(Settings(space="ACEScg", output=OutputSettings(density=0.)),
+                           full_fields=True)
+        for context in ("shader", "compositor"):
+            with self.subTest(context=context):
+                fixture = NativeFixture(
+                    prepared, values, context,
+                    builder=lambda grade, tree_type: build_stage2_group(
+                        grade, tree_type, diagnostics=True,
+                    ),
+                )
+                try:
+                    actual = fixture.render()
+                finally:
+                    fixture.close()
+                rgb = actual["rgb"]
+                np.testing.assert_array_equal(actual["alpha"][:len(probes)], probes[:, 3])
+                np.testing.assert_array_equal(actual["valid"], np.ones(len(values)))
+                np.testing.assert_array_equal(rgb[:4], probes[:4, :3])
+                np.testing.assert_array_equal(rgb[4:6], ((0.,) * 3, (1024.,) * 3))
+                self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
+                self.assertTrue(np.all(np.min(rgb[6:9], axis=1) == 0.))
+                np.testing.assert_allclose(
+                    rgb[6:9], prepared.forward_rgb(probes[6:])[:, :3],
+                    rtol=3e-4, atol=1e-4,
+                )
 
 
 if __name__ == "__main__":

@@ -49,6 +49,13 @@ density controls and optional saturation compression. Density saturation
 midpoint and saturation knee default to 0.7, saturation ceiling defaults to 0.9,
 and their upper limits are 2.0. Subtractive density defaults to 0.05.
 
+Standalone Grade maps out-of-bounds colors to the ACEScg/AP1 cube after
+density and saturation compression. It measures hue around D65 and tests
+the RGB boundary at ACES white. In ACEScg, each output channel is in
+`[0, 1024]`. In Linear Rec.2020 and Linear Rec.709, Blender receives the
+same mapped color converted to the scene working space, where channels can
+be negative. Grade Stack uses signed, open-range forward and inverse transforms.
+
 Appearance Distribution uses its left region for Chroma Gain and its right
 region for Chroma Contrast. Vectorscope, Tone, and Appearance scopes analyze the
 final Grade result, including the Linear vectorscope.

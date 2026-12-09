@@ -102,7 +102,7 @@ class DctlParityTests(unittest.TestCase):
             working = reference.Model(ref, space)
             rgb = self.xyz @ working.xyz_to_rgb.T
             alpha = np.linspace(0., 1., len(rgb))
-            result = prepare(replace(blender, space=space)).forward_rgb(np.column_stack((rgb, alpha)))
+            result = prepare(replace(blender, space=space)).forward_rgb_open(np.column_stack((rgb, alpha)))
             np.testing.assert_array_equal(result[:, 3], alpha)
             outputs[space] = result[:, :3] @ working.rgb_to_xyz.T
 

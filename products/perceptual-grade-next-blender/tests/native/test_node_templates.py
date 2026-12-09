@@ -365,7 +365,8 @@ class NodeTemplateTests(unittest.TestCase):
         files = {name: source.joinpath(name).read_bytes()
                  for name in ("node_templates.json", "node_templates.blend")}
         for failure in ("missing_blend", "corrupt_blend", "invalid_manifest",
-                        "missing_variant", "wrong_structure"):
+                        "missing_variant", "wrong_structure", "missing_boundary_slot",
+                        "missing_boundary_receipt"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory(
                     prefix="pg-invalid-template-") as directory:
                 root = Path(directory)
@@ -381,6 +382,12 @@ class NodeTemplateTests(unittest.TestCase):
                         manifest["schema"] = -1
                     elif failure == "missing_variant":
                         del manifest["variants"]["grade:ShaderNodeTree"]
+                    elif failure == "missing_boundary_slot":
+                        del manifest["variants"]["grade:ShaderNodeTree"]["slots"][
+                            node_templates.TEMPLATE_IMAGE_ROLE_BOUNDARY
+                        ]
+                    elif failure == "missing_boundary_receipt":
+                        del manifest["variants"]["grade:ShaderNodeTree"]["boundary_sha256"]
                     else:
                         manifest["variants"]["grade:ShaderNodeTree"][
                             "structure_sha256"] = "0" * 64
@@ -565,9 +572,24 @@ class NodeTemplateTests(unittest.TestCase):
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    self.assertFalse(any(role in record.slots for role in (
-                        "boundary", "adaptance_inverse",
-                    )))
+                    self.assertNotIn("adaptance_inverse", record.slots)
+                    boundary_nodes = tuple(
+                        tree.nodes[name] for name in
+                        record.slots[node_templates.TEMPLATE_IMAGE_ROLE_BOUNDARY]
+                    )
+                    self.assertTrue(boundary_nodes)
+                    boundary_image = boundary_nodes[0].image
+                    self.assertIn(boundary_image, instance.images)
+                    self.assertTrue(all(node.image == boundary_image for node in boundary_nodes))
+                    boundary_nodes[0].image = None
+                    self.assertFalse(node_templates.validate_grade_template(tree))
+                    boundary_nodes[0].image = boundary_image
+                    self.assertTrue(node_templates.validate_grade_template(tree))
+                    pixels = image_pixels(boundary_image)
+                    pixels[0, 0, 0] += np.float32(0.125)
+                    boundary_image.pixels.foreach_set(pixels.ravel())
+                    boundary_image.pack()
+                    self.assertFalse(node_templates.validate_grade_template(tree))
                 finally:
                     instance.dispose()
 

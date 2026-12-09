@@ -107,7 +107,7 @@ class CPUStackLUTTests(unittest.TestCase):
                 source = np.asarray(axis(), dtype=np.float32)[list(index)]
                 working = source @ cube.from_lut.T
                 rgba = np.append(working, 1.)[None, :]
-                expected = grade.forward_rgb(rgba)[0, :3] @ cube.to_lut.T
+                expected = grade.forward_rgb_open(rgba)[0, :3] @ cube.to_lut.T
                 np.testing.assert_allclose(cube.values[index], expected,
                                            atol=5e-4, rtol=1e-5)
 

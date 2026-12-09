@@ -1,5 +1,6 @@
 """Host-independent preparation of static matrices and tone coefficients."""
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Optional, TYPE_CHECKING
 import math
 import numpy as np
@@ -14,6 +15,7 @@ from ..color_core.modcam16 import (encode_cones, eccentricity, INVERSE,
 from .warp6 import apply_state as apply_warp
 from .tables import TEXTURE_WIDTH, kernel, readonly, build_runtime_table
 from .layouts import TONE_CELLS
+from .boundary import P as BOUNDARY_POWER, PreparedBoundary, prepare_boundary
 
 if TYPE_CHECKING:
     from .stage2_parameters import PreparedParameters
@@ -21,6 +23,12 @@ if TYPE_CHECKING:
 GAMMA = .525*(1.48+math.sqrt(.1))
 CAT16 = np.asarray(color_linear.CAT16, dtype=np.float64)
 WHITE_XYZ = np.asarray(color_linear.xyz(D65), dtype=np.float64)
+
+
+@lru_cache(maxsize=1)
+def _prepared_grade_boundary(fl, aw, gamma):
+    """Share the immutable packaged boundary across temporary Grade snapshots."""
+    return prepare_boundary(fl, aw, gamma)
 
 
 def _finite(value, shape, description):
@@ -39,6 +47,14 @@ def _native_array(value, description):
     if np.any((array != 0) & (native == 0)):
         raise ValueError(f'{description} underflows float32')
     return readonly(array)
+
+
+def _boundary_rgb(cones, matrix):
+    """Apply the guard's neutral-preserving three-channel matrix form."""
+    red, green, blue = np.moveaxis(cones, -1, 0)
+    return (green[..., None]
+            + (red - green)[..., None] * matrix[:, 0]
+            + (blue - green)[..., None] * matrix[:, 2])
 
 
 def project_source_white(point):
@@ -471,6 +487,11 @@ class PreparedGrade:
     @property
     def table(self): return self.tone.table
 
+    @property
+    def boundary(self) -> PreparedBoundary:
+        """Packaged AP1 cube geometry shared with the native Grade guard."""
+        return _prepared_grade_boundary(self.fl, self.aw, self.gamma)
+
     @staticmethod
     def _validate_rgba(rgba):
         pixels = np.asarray(rgba, dtype=np.float64)
@@ -512,14 +533,112 @@ class PreparedGrade:
         closed = self._chart_from_response(response)
         return np.where(np.any(extended, axis=-1, keepdims=True), closed, q)
 
-    def _decode(self, q):
+    def _decode_cones(self, q):
         response = self._responses(q)
         if np.any(np.abs(response) >= 400.) or not np.isfinite(response).all():
             raise ValueError('Appearance output is outside the response decoder domain')
         cone = (np.sign(response)
                 * (27.13 * np.abs(response) / (400. - np.abs(response))) ** (1. / .42)
                 / self.tone.fl)
-        return cone @ self.linear.from_cones.T
+        return cone
+
+    def _decode(self, q):
+        return self._decode_cones(q) @ self.linear.from_cones.T
+
+    def _boundary_export(self, q, energy, source_rgb):
+        """Apply the native AP1 cube projection and return scene RGB."""
+        if not np.isfinite(q).all() or not np.isfinite(energy).all():
+            raise ValueError('Appearance output is nonfinite before boundary mapping')
+        data = self.boundary
+        endpoint = np.asarray(energy, dtype=np.float64).reshape(-1)
+        chart = np.asarray(q, dtype=np.float64).reshape(-1, 3)
+        source = np.asarray(source_rgb, dtype=np.float64).reshape(-1, 3)
+        output = np.empty_like(source)
+        white_energy = data.white * data.white
+        black = endpoint <= 0.
+        white = endpoint >= white_energy
+        output[black] = 0.
+        output[white] = 1024.
+
+        active = ~(black | white)
+        if np.any(active):
+            active_chart = chart[active]
+            active_energy = endpoint[active]
+            with np.errstate(over='ignore', invalid='ignore'):
+                responses = self._responses(active_chart)
+            response_max = np.max(np.abs(responses), axis=-1)
+            directly_decodable = response_max < 400.
+            ap1_direct = np.zeros((len(active_chart), 3), dtype=np.float64)
+            if np.any(directly_decodable):
+                cones = self._decode_cones(active_chart[directly_decodable])
+                ap1_direct[directly_decodable] = _boundary_rgb(cones, data.matrix)
+            legal = (directly_decodable
+                     & np.all((ap1_direct >= 0.) & (ap1_direct <= 1024.), axis=-1))
+            mapped = np.empty_like(ap1_direct)
+            mapped[legal] = ap1_direct[legal]
+
+            project = ~legal
+            if np.any(project):
+                height = active_energy[project]
+                exponent = 1. / (2. * self.gamma)
+                t = np.power(height / white_energy, exponent)
+                deficit = np.clip((white_energy - height) / white_energy, 0., 1.)
+                near_white = deficit < .1
+                stable_deficit = np.minimum(deficit, 1. - np.finfo(np.float64).eps)
+                stable_delta = -np.expm1(np.log1p(-stable_deficit) * exponent)
+                physical_delta = np.where(near_white, stable_delta, 1. - t)
+                t = np.where(near_white, 1. - stable_delta, t)
+                requested = active_chart[project]
+                a, b = requested[:, 1], requested[:, 2]
+                chroma = np.hypot(a, b)
+                hue = np.arctan2(b, a)
+                direction = data.direction(hue)
+                neutral = data.response_white * t
+                seed = data.seed(t, hue)
+                radius = np.minimum(chroma, seed * data.response_white * t * physical_delta)
+                projected_response = neutral[:, None] + radius[:, None] * direction
+                projected_cones = ((27.13 * np.abs(projected_response)
+                                    / (400. - np.abs(projected_response))) ** BOUNDARY_POWER
+                                   * np.sign(projected_response) / self.tone.fl)
+                projected = _boundary_rgb(projected_cones, data.matrix)
+
+                denominator = projected_response * (1. - np.abs(projected_response) / 400.)
+                slope_cones = np.divide(direction * projected_cones, denominator,
+                                        out=np.zeros_like(projected_cones),
+                                        where=denominator != 0.)
+                slope = _boundary_rgb(slope_cones, data.matrix)
+                faces = np.where(slope > 0., 1024., 0.)
+                steps = np.divide(faces - projected, slope,
+                                  out=np.full_like(projected, np.inf), where=slope != 0.)
+                step = np.min(steps, axis=-1)
+                finite_step = np.isfinite(step)
+                projected += slope * np.where(finite_step, step, 0.)[:, None]
+                tie = (steps == step[:, None]) & (slope != 0.)
+                projected = np.where(tie, faces, projected)
+                projected = np.clip(projected, 0., 1024.)
+                projected_legal = (finite_step
+                                   & np.all((projected >= 0.) & (projected <= 1024.), axis=-1))
+
+                neutral_fraction = t * (400. - data.response_white) / (400. - neutral)
+                neutral_value = np.minimum(1024., 1024. * neutral_fraction ** BOUNDARY_POWER)
+                mapped[project] = np.where(projected_legal[:, None], projected,
+                                           neutral_value[:, None])
+
+            if self.space == 'ACEScg':
+                output[active] = mapped
+            else:
+                from .lut import basis
+                output[active] = _boundary_rgb(mapped, basis(self.space)[1])
+
+        if self.identity_grade:
+            source_ap1 = source
+            if self.space != 'ACEScg':
+                source_cones = source @ self.linear.linear_to_cones.T
+                source_ap1 = _boundary_rgb(source_cones, data.matrix)
+            preserve = np.all((source_ap1 >= 0.) & (source_ap1 <= 1024.), axis=-1)
+            output[preserve] = source[preserve]
+
+        return output.reshape((*np.asarray(energy).shape, 3))
 
     @staticmethod
     def _export(q, energy, settings):
@@ -615,11 +734,11 @@ class PreparedGrade:
         q = self._appearance_gain(q, self.appearance)
         q = self._physical_chart(q)
         q, energy = self._export(q, q[..., 0] * np.abs(q[..., 0]), self.output)
-        return q, energy, pixels[..., 3]
+        return q, energy, pixels
 
     def appearance_rgb(self, rgba):
-        q, _energy, alpha = self._process(rgba)
-        return np.concatenate((q, alpha[..., None]), axis=-1)
+        _rgb, appearance = self.analyze_rgb(rgba)
+        return appearance
 
     def appearance_from_rgb(self, rgba):
         """Encode already-final working RGB in the appearance chart."""
@@ -632,16 +751,19 @@ class PreparedGrade:
 
     def analyze_rgb(self, rgba):
         """Evaluate the final RGB and appearance state in one pipeline pass."""
-        q, energy, alpha = self._process(rgba)
-        rgb = self._decode(q)
-        appearance = np.concatenate((q, alpha[..., None]), axis=-1)
-        output = np.concatenate((rgb, alpha[..., None]), axis=-1)
-        return output, appearance
+        output = self.forward_rgb(rgba)
+        return output, self.appearance_from_rgb(output)
 
     def forward_rgb(self, rgba):
-        q, energy, alpha = self._process(rgba)
+        q, energy, pixels = self._process(rgba)
+        rgb = self._boundary_export(q, energy, pixels[..., :3])
+        return np.concatenate((rgb, pixels[..., 3:]), axis=-1)
+
+    def forward_rgb_open(self, rgba):
+        """Decode the signed open-range Grade used by CPU Stack baking."""
+        q, _energy, pixels = self._process(rgba)
         rgb = self._decode(q)
-        return np.concatenate((rgb, alpha[..., None]), axis=-1)
+        return np.concatenate((rgb, pixels[..., 3:]), axis=-1)
 
 
 def prepare(settings: Settings = Settings(), *, full_fields=False, previous=None):

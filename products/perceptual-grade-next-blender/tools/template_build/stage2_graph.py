@@ -5,8 +5,10 @@ import math
 
 from .graph import Graph, AppearanceSockets, DecodeSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
+from .guard_graph import output_guard, retain_legal_reset
 from ..kernel.stage2_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
+    AP1_OUTPUT_RED_SLOT, AP1_OUTPUT_BLUE_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_GAIN_SLOT, APPEARANCE_TONE_SLOT,
@@ -513,6 +515,15 @@ class ParameterBindings:
         neutral = graph.vscale(neutral_gain, green)
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
+    def ap1_to_scene(self, rgb):
+        graph = self.graph
+        red, green, blue = graph.split(rgb)
+        red_delta = graph.vscale(self.sample(AP1_OUTPUT_RED_SLOT)[0], graph.sub(red, green))
+        blue_delta = graph.vscale(self.sample(AP1_OUTPUT_BLUE_SLOT)[0], graph.sub(blue, green))
+        converted = graph.vadd(graph.vadd(red_delta, blue_delta), graph.vector((green,) * 3))
+        # Keep the tested AP1 value, including exact zeros at limiting faces.
+        return graph.vselect(self.sample(GRADE_FLAGS_SLOT)[1], rgb, converted)
+
 
 def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                        name="Perceptual Grade", diagnostics=False,
@@ -597,7 +608,8 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("stage_5_appearance")
         state = graph.export6(state)
         record_nodes("stage_6_export")
-        decoded = graph.decode_coordinates(state.J_A, state.a, state.b)
+        guarded = output_guard(graph, state)
+        decoded = retain_legal_reset(graph, guarded, source_color, cones)
         record_nodes("decode_aux")
         color, output_valid = finite_color(
             graph,

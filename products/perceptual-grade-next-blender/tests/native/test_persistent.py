@@ -20,6 +20,8 @@ from color_tools.kernel.stage2_bindings import (
     PARAMETER_ACTIVE_BANK,
     PARAMETER_BANK_BINDINGS,
     PARAMETER_GENERATION,
+    TEMPLATE_IMAGE_ROLE,
+    TEMPLATE_IMAGE_ROLE_BOUNDARY,
 )
 from color_tools.kernel.stage2_parameters import (
     PARAMETER_CONTENT_SIGNATURE,
@@ -77,8 +79,8 @@ def sample_pixels():
     return rgba
 
 
-def read_parameter_pixels(image):
-    pixels = np.empty((1, image.size[0], 4), dtype=np.float32)
+def read_pixels(image):
+    pixels = np.empty((image.size[1], image.size[0], 4), dtype=np.float32)
     image.pixels.foreach_get(pixels.ravel())
     return pixels
 
@@ -98,7 +100,12 @@ class PersistentTests(unittest.TestCase):
             tree_pointer = built.tree.as_pointer()
             node_pointers = tuple(node.as_pointer() for node in built.tree.nodes)
             image_pointers = tuple(image.as_pointer() for image in built.images)
-            self.assertEqual(len(built.images), 2)
+            boundary_image, = (
+                image for image in built.images
+                if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_BOUNDARY
+            )
+            boundary_pixels = read_pixels(boundary_image)
+            self.assertEqual(set(built.images), {*built.parameter_images, boundary_image})
             reset_render = fixture.render()
 
             settings = active_settings()
@@ -118,11 +125,11 @@ class PersistentTests(unittest.TestCase):
             self.assertEqual(image_pointers, tuple(image.as_pointer() for image in built.images))
             self.assertEqual(
                 tuple(built.tree[key].as_pointer() for key in PARAMETER_BANK_BINDINGS),
-                image_pointers,
+                tuple(image.as_pointer() for image in built.parameter_images),
             )
-            self.assertEqual(tuple(image.as_pointer() for image in built.parameter_images), image_pointers)
+            np.testing.assert_array_equal(read_pixels(boundary_image), boundary_pixels)
             for image in built.parameter_images:
-                np.testing.assert_array_equal(read_parameter_pixels(image), expected_pixels)
+                np.testing.assert_array_equal(read_pixels(image), expected_pixels)
                 self.assertEqual(image[PARAMETER_ROLE], "parameter")
                 self.assertEqual(image["_perceptual_grade_parameter_schema"], PARAMETER_SCHEMA)
                 self.assertEqual(image[PARAMETER_CONTENT_SIGNATURE],
@@ -158,7 +165,7 @@ class PersistentTests(unittest.TestCase):
         built = fixture.built
         try:
             before_render = fixture.render()
-            before_pixels = tuple(read_parameter_pixels(image) for image in built.parameter_images)
+            before_pixels = tuple(read_pixels(image) for image in built.parameter_images)
             prepared = prepare_update(active_settings(), built.prepared)
             write_bank = built._write_bank
             calls = 0
@@ -177,7 +184,7 @@ class PersistentTests(unittest.TestCase):
             self.assertTrue(built.valid)
             self.assertEqual(built.revision, 0)
             for image, expected in zip(built.parameter_images, before_pixels):
-                np.testing.assert_array_equal(read_parameter_pixels(image), expected)
+                np.testing.assert_array_equal(read_pixels(image), expected)
                 self.assertTrue(parameter_image_matches(image))
             after_render = fixture.render()
             for name in ("rgb", "alpha", "valid", "margin", "saturated"):
@@ -196,7 +203,7 @@ class PersistentTests(unittest.TestCase):
         try:
             prepared = prepare_update(active_settings(), built.prepared)
             image = built.parameter_images[0]
-            pixels = read_parameter_pixels(image)
+            pixels = read_pixels(image)
             pixels[0, 0, 0] += 1.
             image.pixels.foreach_set(pixels.ravel())
             image.update()
