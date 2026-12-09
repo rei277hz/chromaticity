@@ -10,11 +10,3 @@ DCTL_STAGES = {
     "appearance": "5-Cone-Appearance",
     "output_new": "6-XYZ-Output",
 }
-
-LEGACY_STAGES = {
-    "linear_legacy": "1-Linear",
-    "input_legacy": "1B-XYZ-Input",
-    "tone_jc": "2-3A-Cone-Tone-JC",
-    "warp": "3B-Cone-Warp",
-    "output_legacy": "4-XYZ-Output",
-}

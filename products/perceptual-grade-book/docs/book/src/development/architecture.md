@@ -97,7 +97,7 @@ seven Simplified Chinese DCTL files.
 | 2 | Cone Warp | Six fixed hue anchors with linearly interpolated Exposure and two-axis opponent transforms |
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
-| 5 | Cone Appearance | Muted Gain, Saturation Contrast and Pivot, Shadow and Highlight Chroma, C Tone Crossover and Width |
+| 5 | Cone Appearance | Saturation Gain, Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
 | 6 | XYZ Output | H–K repair, Subtractive Density, optional saturation compression, and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
@@ -110,9 +110,7 @@ against independent calculations.
 Resolve users place the seven DCTL files on serial nodes in the listed order.
 Its input and output boundaries accept scene-linear XYZ D65. XYZ Output performs
 H–K repair, applies Subtractive Density to achromatic lightness, then optionally
-compresses saturation before decoding. Standalone Tone and Color J/C and
-prototype variants have explicit opt-in build targets. The original five-file
-workflow is available from `:dctl_legacy`.
+compresses saturation before decoding.
 
 ## Change ownership
 

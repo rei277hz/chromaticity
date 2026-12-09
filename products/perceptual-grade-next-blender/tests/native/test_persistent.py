@@ -39,7 +39,7 @@ def active_settings():
     return Settings(
         warp=Warp6Settings(
             exposure_stops=(.2, -.1, .05, -.15, .1, -.05),
-            exposure_half_saturation=.5,
+            half_influence_saturation=.5,
             radial_spread=(5., -4., 3., -2., 1., -3.),
             radial_hue_offset=(3., -2., 1., -3., 2., -1.),
             perpendicular_spread=(2., -1., 1., -2., 1., -1.),
@@ -53,8 +53,8 @@ def active_settings():
             targets=((1., -.5), (-.5, 1.), (1.5, .5), (-1., -.5)),
         ),
         appearance=AppearanceSettings(
-            chroma_gain=1.2,
-            chroma_contrast=1.15,
+            saturation_gain=1.2,
+            saturation_contrast=1.15,
             saturation_pivot=.45,
             shadow_chroma=.1,
             highlight_chroma=-.1,
@@ -113,6 +113,8 @@ class PersistentTests(unittest.TestCase):
             receipt = built.apply(prepared, expected_revision=0)
             active_render = fixture.render()
             expected = prepared.forward_rgb(fixture.values)
+            self.assertTrue(np.isfinite(active_render["rgb"][0]).all(),
+                            "a black pixel with active Adaptance targets must stay finite")
             np.testing.assert_allclose(active_render["rgb"], expected[:, :3],
                                        rtol=2e-4, atol=3e-5)
             np.testing.assert_array_equal(active_render["alpha"], expected[:, 3])

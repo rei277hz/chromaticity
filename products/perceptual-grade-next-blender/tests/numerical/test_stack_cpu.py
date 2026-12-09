@@ -33,9 +33,9 @@ class CPUStackLUTTests(unittest.TestCase):
         first = Settings(space="ACEScg", warp=Warp6Settings(
             exposure_stops=(.5, -.25, .375, -.5, .125, .25),
             radial_hue_offset=(4., -3., 1., 0., -2., 3.),
-            exposure_half_saturation=.125,
+            half_influence_saturation=.125,
         ))
-        second = replace(first, warp=replace(first.warp, exposure_half_saturation=.75))
+        second = replace(first, warp=replace(first.warp, half_influence_saturation=.75))
         settings = (first, second)
         directions = ("FORWARD", "INVERSE")
         grades = tuple(prepare(item, full_fields=True) for item in settings)
@@ -117,13 +117,13 @@ class CPUStackLUTTests(unittest.TestCase):
             linear=LinearSettings(exposure=0.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .1, .3, -.5, .2),
-                               exposure_half_saturation=.6),
+                               half_influence_saturation=.6),
             tone=ToneSettings(fit=1, black_compression_nits=0.15),
             adaptance=AdaptanceSettings(
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15)),
-                half_saturation=.5,
+                half_influence_saturation=.5,
             ),
-            appearance=AppearanceSettings(chroma_gain=1.1, chroma_contrast=0.9),
+            appearance=AppearanceSettings(saturation_gain=1.1, saturation_contrast=0.9),
             output=OutputSettings(
                 density=0.06, saturation_compression=True,
                 saturation_knee=.45, saturation_ceiling=1.1,

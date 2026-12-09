@@ -15,15 +15,16 @@ The [Perceptual Grade handbook](../perceptual-grade-book/README.md) follows the
 latest mathematical reference in English and Simplified Chinese, with HTML,
 PDF, and EPUB editions. Its bilingual User Manual describes current Next
 behavior. Warp has six hue anchors. Exposure ranges from −0.5 to +0.5 stop.
-Exact neutrals retain their input exposure. The Warp exposure half-influence
-saturation sets where half the interpolated exposure applies, measured in source
-`C / |J_A|`. The Warp panel exposes this setting for Grades and selected
+Exact neutrals retain their input exposure. Warp’s **Half-Influence Saturation**
+sets the source `C / |J_A|` where half the hue-interpolated exposure in stops
+applies. The Warp panel exposes this setting for Grades and selected
 Stack entries. It defaults to 0.25 and ranges from 0.05 to 1. Older files
 with exposure stops beyond ±0.5 evaluate at the nearest limit, including
 animated frames.
-Perpendicular spread ranges from −90% to +90% and perpendicular hue offset from −90° to +90°.
-Radial hue offset ranges from −180° to +180°. Grade edits use certified
-per-grade limits. Dragging a perpendicular diamond changes only the selected
+Radial spread ranges from −100% to +200%, and perpendicular spread from −95% to +95%.
+Radial hue offset ranges from −180° to +180°, and perpendicular hue offset from
+−90° to +90°. Grade edits use certified per-grade limits. Dragging a
+perpendicular diamond changes only the selected
 anchor's perpendicular spread and hue offset. When the pointer reaches a
 limit, the diamond slides along the reachable boundary for as long as it can
 follow the drag. Each perpendicular slider adjusts its own value up to the
@@ -42,9 +43,13 @@ The reference model proves that all six anchors can independently use ±10% spre
 are accepted when all six sectors pass the grade-specific certificate.
 
 Tone includes the four input anchors, Fit, Peak, and Black Compression, whose
-range extends to 10 nits. Appearance contains Chroma Gain, Chroma Contrast,
-Chroma Tone shadow and highlight controls, and the crossover point. Crossover
-width ranges from 0.25× to 2× and defaults to 1×. The Output section includes
+range extends to 10 nits. Adaptance’s **Half-Influence Saturation** measures
+where the displacement from a small tint falls to half its neutral value.
+For larger tints, its direct rational falloff broadens to preserve invertibility.
+Appearance applies Saturation Contrast around Saturation Pivot, followed by
+Saturation Gain. Shadow Chroma and Highlight Chroma then apply their
+adjustments in stops, weighted by lightness and saturation. Tone Crossover
+Width ranges from 0.25× to 2× and defaults to 1×. The Output section includes
 density controls and optional saturation compression. Density saturation
 midpoint and saturation knee default to 0.7, saturation ceiling defaults to 0.9,
 and their upper limits are 2.0. Subtractive density defaults to 0.05.
@@ -56,8 +61,8 @@ the RGB boundary at ACES white. In ACEScg, each output channel is in
 same mapped color converted to the scene working space, where channels can
 be negative. Grade Stack uses signed, open-range forward and inverse transforms.
 
-Appearance Distribution uses its left region for Chroma Gain and its right
-region for Chroma Contrast. Vectorscope, Tone, and Appearance scopes analyze the
+Appearance Distribution uses its left region for Saturation Gain and its right
+region for Saturation Contrast. Vectorscope, Tone, and Appearance scopes analyze the
 final Grade result, including the Linear vectorscope.
 
 Preparation uses one frozen settings snapshot to produce the complete Grade.

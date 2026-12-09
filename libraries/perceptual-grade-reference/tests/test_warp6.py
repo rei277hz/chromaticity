@@ -10,16 +10,16 @@ from tests.support import cone_reference as cone, oracle
 
 
 class Warp6Tests(unittest.TestCase):
-    def test_default_and_valid_half_saturation(self):
+    def test_default_and_valid_half_influence_saturation(self):
         stops = (.5,) * 6
         omitted = Settings(warp={"exposure_stops": stops})
-        explicit = Settings(warp={"exposure_stops": stops, "exposure_half_saturation": .25})
+        explicit = Settings(warp={"exposure_stops": stops, "half_influence_saturation": .25})
         self.assertEqual(omitted.warp, explicit.warp)
         for half in (.05, .25, 1.):
-            self.assertFalse(Warp6Settings(exposure_half_saturation=half).active)
+            self.assertFalse(Warp6Settings(half_influence_saturation=half).active)
         for half in (.049, 1.001, np.nan, np.inf):
             with self.subTest(half=half), self.assertRaises(ValueError):
-                Warp6Settings(exposure_half_saturation=half)
+                Warp6Settings(half_influence_saturation=half)
 
     def test_neutral_is_fixed_in_both_directions(self):
         points = np.array([[0., 0., 0.], [-23., 0., 0.], [90., 0., 0.]])
@@ -42,13 +42,38 @@ class Warp6Tests(unittest.TestCase):
                 with self.subTest(anchor=anchor, sign=sign), self.assertRaises(ValueError):
                     Settings(warp={"exposure_stops": row})
 
+    def test_new_spread_limits_and_certification(self):
+        for radial, tangent in ((200., 95.), (-95., -95.)):
+            warp = Warp6(Warp6Settings(radial_spread=(radial,) * 6,
+                                       perpendicular_spread=(tangent,) * 6))
+            point = np.array([-20., 0., 5.])
+            np.testing.assert_allclose(warp.forward(point), [-20., 0., 5. * (1. + radial / 100.)],
+                                       atol=1.e-13)
+            np.testing.assert_allclose(warp.inverse(warp.forward(point)), point, atol=1.e-12)
+        for field, value in (("radial_spread", 200.1), ("perpendicular_spread", -95.1),
+                             ("perpendicular_spread", 95.1)):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                Warp6Settings(**{field: (value,) * 6})
+        with self.assertRaises(ValueError):
+            Warp6(Warp6Settings(radial_spread=(-100.,) * 6))
+
+    def test_opposing_stops_cancel_at_sector_midpoints_including_the_seam(self):
+        warp = Warp6(Warp6Settings(exposure_stops=(.5, -.5) * 3))
+        angles = np.deg2rad(np.arange(0., 360., 60.))
+        for radius in (.1, 5., 100.):
+            points = np.column_stack((np.full(6, 20.), radius * np.cos(angles),
+                                      radius * np.sin(angles)))
+            mapped, gains = warp.map(points)
+            np.testing.assert_allclose(gains, 1., atol=2.e-15, rtol=0.)
+            np.testing.assert_allclose(mapped, points, rtol=2.e-15, atol=1.e-14)
+
     def test_float64_gain_at_extreme_chart_scales(self):
-        warp = Warp6(Warp6Settings(exposure_stops=(-.5,) * 6, exposure_half_saturation=1.))
+        warp = Warp6(Warp6Settings(exposure_stops=(-.5,) * 6, half_influence_saturation=1.))
         points = np.array([[1.4e308] * 3, [1e-300] * 3])
         with np.errstate(over="raise", invalid="raise"):
             mapped, gains = warp.map(points)
             restored = warp.inverse(mapped)
-        np.testing.assert_allclose(gains, np.exp2(-.4), rtol=1e-14)
+        np.testing.assert_allclose(gains, np.exp2(-1. / 3.), rtol=1e-14)
         np.testing.assert_allclose(mapped / points, gains[:, None] * np.ones(3), rtol=1e-14)
         np.testing.assert_allclose(restored / points, 1., rtol=1e-14)
 
@@ -65,7 +90,7 @@ class Warp6Tests(unittest.TestCase):
 
     def test_stack_uses_each_entrys_exposure_pivot_in_both_directions(self):
         stops = (.5, -.125, .5, -.25, -.5, .125)
-        settings = [Settings(warp=dict(exposure_stops=stops, exposure_half_saturation=half),
+        settings = [Settings(warp=dict(exposure_stops=stops, half_influence_saturation=half),
                              output_density=dict(amount=0.)) for half in (.05, 1.)]
         points = np.array([[.22, .18, .17], [.18, .22, .2], [.21, .21, .21]])
         directions = ("FORWARD", "INVERSE")
@@ -82,11 +107,11 @@ class Warp6Tests(unittest.TestCase):
             heights = np.array([20., -20., 20., 0.])
             chromas = np.array([10. * half, 20. * half, 40. * half, 10.])
             points = np.column_stack((heights, np.zeros(4), chromas))
-            weights = np.array([1. / 17., .5, 16. / 17., 1.])
+            weights = np.array([.2, .5, .8, 1.])
             for stops in (-.5, .5):
                 with self.subTest(half=half, stops=stops):
                     # The anchor at 90 degrees doubles C after exposure is set.
-                    settings = Warp6Settings(exposure_half_saturation=half,
+                    settings = Warp6Settings(half_influence_saturation=half,
                                              exposure_stops=(0., stops, 0., 0., 0., 0.),
                                              radial_spread=(0., 100., 0., 0., 0., 0.))
                     warp = Warp6(settings)
@@ -126,7 +151,7 @@ class Warp6Tests(unittest.TestCase):
                         "radialHueOffset30": 7., "radialSpread330": 30.}
             fields = {}
             if half is not None:
-                fields["exposure_half_saturation"] = controls["exposureHalfSaturation"] = half
+                fields["half_influence_saturation"] = controls["halfInfluenceSaturation"] = half
             warp = Warp6(Warp6Settings(exposure_stops=(.5, 0., 0., 0., 0., -.5),
                                         radial_hue_offset=(7., 0., 0., 0., 0., 0.),
                                         radial_spread=(0., 0., 0., 0., 0., 30.), **fields))

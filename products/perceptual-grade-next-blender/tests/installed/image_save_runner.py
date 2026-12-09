@@ -451,7 +451,7 @@ def fail_parameter_upload(target, pixels):
 
 nodes._write_grade_parameters = fail_parameter_upload
 try:
-    grade.pg_settings.chroma_gain = 0.125
+    grade.pg_settings.saturation_gain = 0.125
     grade.pg_settings.warp_radial_hue_offset_1 = 12.0
     grade.pg_settings.adaptance_a_1 = 0.125
     reconcile()

@@ -15,11 +15,11 @@ opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together, using
 pre-matrix chroma \(C\):
 
 $$
-w=\frac{C^4}{C^4+(h|J_A|)^4},\qquad g=2^{ew}.
+w=\frac{C^2}{C^2+(h|J_A|)^2},\qquad g=2^{ew}.
 $$
 
 Here \(e\) is the interpolated Exposure in stops and \(h\) is the
-half-influence saturation, default 0.25. Exact neutrals receive unit gain.
+Half-Influence Saturation, default 0.25. Exact neutrals receive unit gain.
 The common scale preserves the post-matrix chroma-to-lightness ratio.
 
 Every accepted Warp must have positive sector determinants, positive angular
@@ -39,8 +39,21 @@ Shadows, Midtones, White and Highlights anchors using \(|J_A|\). Below the
 first anchor the destination fades linearly to zero at black. Above the last
 anchor it remains constant. A bounded scalar displacement moves neutral
 colors to the selected destination and limits its reach into chromatic colors.
-The reach is controlled by half-saturation times \(|J_A|\), with a default
-half-saturation of 0.25. Adaptance preserves \(J_A\) and its signed energy.
+Write \(p=(a,b)\), let \(T\) be the interpolated target, and set
+\(R=h|J_A|\) using Adaptance's own Half-Influence Saturation. The forward
+step for a nonzero target is
+
+$$
+W(p)=\frac{R^2+\tfrac54\|T\|^2}
+{R^2+\|T\|^2+\|p+T/2\|^2},\qquad p'=p+T\,W(p).
+$$
+
+A zero target gives the identity. A nonzero target maps \(0\) to \(T\)
+and \(-T\) to \(0\), keeping the perpendicular coordinate and signed energy.
+In the small-tint limit the weight approaches \(R^2/(R^2+C^2)\), the
+complement of Warp's exposure weight for the same slider value. A finite
+target broadens and recenters this profile. Forward evaluation uses only
+arithmetic. The inverse solves for one scalar in \([0,5/4]\).
 
 ![Adaptance destinations across tone](../assets/figures/adaptance-targets.svg)
 
@@ -48,9 +61,8 @@ half-saturation of 0.25. Adaptance preserves \(J_A\) and its signed energy.
 
 ## Appearance
 
-Appearance changes chroma at fixed \(J_A\) and hue. It applies Chroma
-Contrast around the Saturation Pivot, then Chroma Gain. The English DCTL
-labels these two multipliers **Saturation Contrast** and **Muted Gain**.
+Appearance changes chroma at fixed \(J_A\) and hue. It applies
+**Saturation Contrast** around the **Saturation Pivot**, then **Saturation Gain**.
 Contrast holds the pivot fixed and Gain scales the resulting radius. Both
 multipliers default to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
 chroma is
@@ -70,8 +82,8 @@ g(C-C_p)+C_p, & C\ge C_p.
 \end{cases}
 $$
 
-Shadow and Highlight Chroma act on \(C_1=\text{Chroma Gain}\cdot C_c\).
-Let \(m\) be the C Tone Crossover in normalized lightness (default 0.45)
+Shadow and Highlight Chroma act on \(C_1=\text{Saturation Gain}\cdot C_c\).
+Let \(m\) be the Tone Crossover in normalized lightness (default 0.45)
 and \(w\) its width multiplier (default 1). The offset \(z\) selects the
 Shadow setting below the crossover and the Highlight setting above it.
 For the selected stop setting \(T\), the effective amount \(t\) is
@@ -85,16 +97,17 @@ The resulting chroma is
 
 $$
 k=\frac{35}{75\cdot9}j,\qquad
-C_{\rm out}=C_1\left(1+(2^t-1)\frac{C_1}{C_1+k}\right).
+C_{\rm out}=C_1\,2^{t\,C_1/(C_1+k)}.
 $$
 
 At nonzero lightness this adjustment fades near gray and approaches the
-selected stop gain at high chroma. Exact neutrals stay neutral. Both tonal
+selected stop gain at high chroma. At \(C_1=k>0\), a +2-stop setting
+at full tonal influence gives +1 stop. Exact neutrals stay neutral. Both tonal
 adjustments default to zero.
 
 ![Appearance chroma mapping](../assets/figures/appearance-chroma.svg)
 
-<p class="figure-caption">Chroma Contrast and Gain shape the radius before the tonal chroma adjustment.</p>
+<p class="figure-caption">Saturation Contrast and Gain shape the radius before the tonal chroma adjustment.</p>
 
 Output closes the chart, performs H–K repair, and applies Density and optional
 saturation compression before decoding. Its equations are in

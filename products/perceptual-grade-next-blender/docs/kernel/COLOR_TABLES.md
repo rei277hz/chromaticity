@@ -2,15 +2,15 @@
 
 ## Current parameter contract
 
-Next uses parameter schema 15. Processing follows Linear → Warp → Tone →
+Next uses parameter schema 17. Processing follows Linear → Warp → Tone →
 Adaptance → Appearance → Export. Each of the two Grade banks contains one
 512 × 1 RGBA32F parameter image. It packs the Tone table, Linear and Export
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
 six Warp anchor records. Each image is 8,192 bytes.
 
 The Tone stage includes Black Compression up to 10 nits. Appearance stores
-Chroma Gain, Chroma Contrast, Saturation Pivot, Shadow and Highlight Chroma,
-Chroma Tone Crossover, and its 0.25×–2× width. Output stores density and
+Saturation Gain, Saturation Contrast, Saturation Pivot, Shadow and Highlight Chroma,
+Tone Crossover, and its 0.25×–2× width. Output stores density and
 optional saturation compression. The Warp records contain exposure, radial
 spread, radial hue offset, perpendicular spread, and perpendicular hue offset.
 The green channel of the first anchor's second texel stores the shared

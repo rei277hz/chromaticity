@@ -227,15 +227,6 @@ class StackLUTBaker:
         output[:, 1:] *= gain[:, None]
         return output
 
-    @staticmethod
-    def _inverse_adaptance(chart, grade):
-        source = chart.copy()
-        source[:, 1:] *= -1.
-        reversed_result = grade._adaptance(source)
-        output = chart.copy()
-        output[:, 1:] = -reversed_result[:, 1:]
-        return output
-
     def _inverse(self, targets, grade_index):
         grade = self.prepared[grade_index]
         inverse_linear = self._inverse_matrices[grade_index]
@@ -259,7 +250,7 @@ class StackLUTBaker:
 
         adapted = np.full_like(chart, np.nan)
         if np.any(valid):
-            adapted[valid] = self._inverse_adaptance(chart[valid], grade)
+            adapted[valid] = grade._adaptance(chart[valid], inverse=True)
         valid &= np.isfinite(adapted).all(axis=1)
         chart = adapted
 

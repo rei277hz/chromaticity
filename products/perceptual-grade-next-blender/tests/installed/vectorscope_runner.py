@@ -491,7 +491,7 @@ def exercise_gizmo_controls():
     yield from exercise_fit_reset()
     yield from exercise_saturation_pivot()
     yield from exercise_tone_crossover()
-    yield from exercise_appearance_chroma_gains()
+    yield from exercise_appearance_saturation_gains()
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.perceptual_grade.gizmo_set_peak(
             peak_nits="2000", node_pointer=str(grade.as_pointer()),
@@ -659,8 +659,8 @@ def exercise_saturation_pivot():
     original = pointer.settings(grade).appearance
     grade.saturation_pivot = .7
     handle = pointer.control_point("saturation_pivot", grade)
-    grade.chroma_gain = .4
-    grade.chroma_contrast = .5
+    grade.saturation_gain = .4
+    grade.saturation_contrast = .5
     before = pointer.settings(grade)
     rect = pointer.box()["appearance"]
     _, y, width, height = rect
@@ -708,8 +708,8 @@ def exercise_saturation_pivot():
                         "Saturation crossover drag did not cancel", 5.)
     assert pointer.settings(grade) == before
     grade.saturation_pivot = original.saturation_pivot
-    grade.chroma_gain = original.chroma_gain
-    grade.chroma_contrast = original.chroma_contrast
+    grade.saturation_gain = original.saturation_gain
+    grade.saturation_contrast = original.saturation_contrast
     report["saturation_pivot_reset_and_cancel"] = True
 
 
@@ -794,8 +794,8 @@ def exercise_upper_tone_crossover():
     report["tone_crossover_upper_range_drag"] = True
 
 
-def exercise_appearance_chroma_gains():
-    fields = ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma")
+def exercise_appearance_saturation_gains():
+    fields = ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma")
     for field in fields:
         point = yield from pointer.hover_appearance_control(field, grade)
         before = pointer.settings(grade)
@@ -816,27 +816,27 @@ def exercise_appearance_chroma_gains():
         assert all(getattr(edited.appearance, other) == getattr(before.appearance, other)
                    for other in fields if other != field)
         assert pointer.settings(grade) == before
-    report["appearance_chroma_gain_drag_and_vertical_lock"] = True
+    report["appearance_saturation_gain_drag_and_vertical_lock"] = True
 
-    field = "chroma_contrast"
-    grade.chroma_contrast = 1.5
+    field = "saturation_contrast"
+    grade.saturation_contrast = 1.5
     before = pointer.settings(grade)
     start = pointer.control_point(field, grade)
     yield from pointer.press_at(start, field, grade)
     end = start[0] + 8, start[1]
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    yield from wait_for(lambda: grade.chroma_contrast > before.appearance.chroma_contrast,
-                        "Chroma Contrast drag did not start", 5.)
+    yield from wait_for(lambda: grade.saturation_contrast > before.appearance.saturation_contrast,
+                        "Saturation Contrast drag did not start", 5.)
     pointer.reset_drag_at(end)
-    assert grade.chroma_contrast == 1.
+    assert grade.saturation_contrast == 1.
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     yield from wait_for(lambda: nodes._gesture_token(window.as_pointer()) is None,
-                        "Chroma Contrast reset gesture did not cancel", 5.)
+                        "Saturation Contrast reset gesture did not cancel", 5.)
     assert pointer.settings(grade) == before
-    grade.chroma_contrast = 1.
-    report["appearance_chroma_gain_reset_and_cancel"] = True
+    grade.saturation_contrast = 1.
+    report["appearance_saturation_gain_reset_and_cancel"] = True
 
 
 def exercise_drags():
@@ -961,7 +961,7 @@ def exercise_drags():
     checkpoint("native crossover Auto Key and undo")
     yield from pointer.click_control("tone_tab", restored_tree.nodes[NODE_NAME])
     for field, delta in (("saturation_pivot", (20, 0)), ("tone_crossover", (0, 18)),
-                         ("chroma_gain", (12, 0)), ("chroma_contrast", (12, 0)),
+                         ("saturation_gain", (12, 0)), ("saturation_contrast", (12, 0)),
                          ("tone_crossover_width", (12, 0)),
                          ("shadow_chroma", (12, 0)), ("highlight_chroma", (12, 0))):
         cross_node = restored_tree.nodes[NODE_NAME]

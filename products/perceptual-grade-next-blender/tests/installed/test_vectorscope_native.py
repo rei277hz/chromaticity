@@ -105,9 +105,9 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("tone_crossover_upper_range_drag"), details)
         self.assertTrue(data.get("tone_crossover_autokey_undo"), details)
         self.assertTrue(data.get("tone_crossover_width_autokey_undo"), details)
-        self.assertTrue(data.get("appearance_chroma_gain_drag_and_vertical_lock"), details)
-        self.assertTrue(data.get("appearance_chroma_gain_reset_and_cancel"), details)
-        for field in ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma"):
+        self.assertTrue(data.get("appearance_saturation_gain_drag_and_vertical_lock"), details)
+        self.assertTrue(data.get("appearance_saturation_gain_reset_and_cancel"), details)
+        for field in ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
             self.assertTrue(data.get(field + "_autokey_undo"), details)
         self.assertTrue(data.get("tone_gizmo_drawn"), details)
         self.assertTrue(data.get("fit_reset_before_motion"), details)
@@ -168,7 +168,7 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("saturation_pivot_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_width_derived_update"), details)
-        for field in ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma"):
+        for field in ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
             self.assertTrue(data.get(field + "_derived_update"), details)
         timing = data.get("appearance_timing_seconds", {})
         self.assertEqual(set(timing), {"panel_to_current", "drag_to_current"}, details)

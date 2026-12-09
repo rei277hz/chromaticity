@@ -47,9 +47,9 @@ class Warp6Tests(unittest.TestCase):
     def test_animation_projection_preserves_independent_exposure(self):
         settings = Warp6Settings(
             exposure_stops=(.5, -.375, .25, -.125, .0625, -.25),
-            radial_spread=(150., -100., 150., -100., 150., -100.),
+            radial_spread=(200., -100., 200., -100., 200., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
-            perpendicular_spread=(90., -90., 90., -90., 90., -90.),
+            perpendicular_spread=(95., -95., 95., -95., 95., -95.),
             perpendicular_hue_offset=(90., -90., 90., -90., 90., -90.),
         )
         projected = project(settings)
@@ -113,32 +113,61 @@ class Warp6Tests(unittest.TestCase):
         states[1, 0] = (1., 0., 0.)
         cosine, sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
         rotation = np.array(((1., 0., 0.), (0., cosine, -sine), (0., sine, cosine)))
-        chroma4 = (states[..., 1] ** 2 + states[..., 2] ** 2) ** 2
-        total = chroma4 + (settings.exposure_half_saturation * states[..., 0]) ** 4
-        weight = np.divide(chroma4, total, out=np.zeros_like(total), where=total > 0.)
+        chroma_squared = states[..., 1] ** 2 + states[..., 2] ** 2
+        total = chroma_squared + (settings.half_influence_saturation * states[..., 0]) ** 2
+        weight = np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
         expected = (states @ rotation.T) * np.exp2(stops * weight)[..., None]
         np.testing.assert_allclose(apply_state(states, settings), expected, atol=1.e-14)
         np.testing.assert_allclose(apply_state(states[2, 1], settings), expected[2, 1], atol=1.e-14)
         self.assertEqual(apply_state(states[:0], settings).shape, (0, 8, 3))
 
     def test_exposure_and_pivot_bounds(self):
-        self.assertEqual(Warp6Settings().exposure_half_saturation, .25)
+        self.assertEqual(Warp6Settings().half_influence_saturation, .25)
         for half in (.05, .25, 1.):
-            self.assertFalse(Warp6Settings(exposure_half_saturation=half).active)
+            self.assertFalse(Warp6Settings(half_influence_saturation=half).active)
         for stops in (-.5001, .5001):
             with self.assertRaises(ValueError):
                 Warp6Settings(exposure_stops=(stops,) * 6)
         for half in (.049, 1.001, np.nan, np.inf):
             with self.assertRaises(ValueError):
-                Warp6Settings(exposure_half_saturation=half)
+                Warp6Settings(half_influence_saturation=half)
+
+    def test_spread_endpoints_certify_without_extending_hue_limits(self):
+        for field, values in (("radial_spread", (-100., 200.)),
+                              ("perpendicular_spread", (-95., 95.)),
+                              ("perpendicular_hue_offset", (-90., 90.))):
+            self.assertEqual(FIELD_RANGES[field], values)
+            for value in (values[0] - .01, values[1] + .01):
+                with self.assertRaises(ValueError):
+                    Warp6Settings(**{field: (value,) * 6})
+        for radial, tangent in ((200., 95.), (-95., -95.)):
+            settings = Warp6Settings(radial_spread=(radial,) * 6,
+                                     perpendicular_spread=(tangent,) * 6)
+            self.assertTrue(certificate(settings))
+            states = np.asarray(((4., 2., -3.), (-20., 5., -4.)))
+            restored = apply_state(apply_state(states, settings), settings, invert=True)
+            np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
+
+    def test_opposite_stops_cancel_at_seam_on_source_saturation(self):
+        geometry = Warp6Settings(radial_spread=(75.,) * 6, perpendicular_spread=(75.,) * 6)
+        settings = replace(geometry, exposure_stops=(-.5, .5, -.5, .5, -.5, .5))
+        for angle in (0., 15., 30.):
+            fraction = (angle + 30.) / 60.
+            stops = .5 - fraction
+            for saturation in (.125, .25, 1.):
+                direction = np.deg2rad(angle)
+                state = np.array((1., saturation * np.cos(direction), saturation * np.sin(direction)))
+                weight = saturation ** 2 / (saturation ** 2 + settings.half_influence_saturation ** 2)
+                expected = apply_state(state, geometry) * np.exp2(stops * weight)
+                np.testing.assert_allclose(apply_state(state, settings), expected, atol=2.e-15)
 
     def test_exposure_weight_at_extreme_chart_magnitudes(self):
-        settings = Warp6Settings(exposure_stops=(-.5,) * 6, exposure_half_saturation=1.)
+        settings = Warp6Settings(exposure_stops=(-.5,) * 6, half_influence_saturation=1.)
         # C exceeds float64's maximum for the first sample. The coordinates
-        # and the correct gain, 2 ** (-.5 * 4/5), are all representable.
+        # and the correct gain, 2 ** (-.5 * 2/3), are all representable.
         values = np.array([[1.4e308] * 3, [1.e-300] * 3])
         scaled = apply_state(values, settings)
-        np.testing.assert_allclose(scaled / values, np.exp2(-.4), rtol=2.e-15)
+        np.testing.assert_allclose(scaled / values, np.exp2(-1./3.), rtol=2.e-15)
         np.testing.assert_allclose(apply_state(scaled, settings, invert=True) / values,
                                    1., rtol=3.e-15)
 
@@ -158,7 +187,7 @@ class Warp6Tests(unittest.TestCase):
         for half in (.05, .25, 1.):
             for sign in (-1., 1.):
                 exposure = (sign * .5, -sign * .5) * 3
-                fields = dict(exposure_stops=exposure, exposure_half_saturation=half)
+                fields = dict(exposure_stops=exposure, half_influence_saturation=half)
                 with self.subTest(half=half, sign=sign):
                     self.assertFalse(certificate(replace(singular, **fields)))
                     edited = replace(base, **fields)
@@ -252,9 +281,9 @@ class Warp6Tests(unittest.TestCase):
     def test_all_projected_values_stay_inside_the_authored_control_bounds(self):
         candidate = Warp6Settings(
             exposure_stops=(.5, -.5, .5, -.5, .5, -.5),
-            radial_spread=(150., -100., 150., -100., 150., -100.),
+            radial_spread=(200., -100., 200., -100., 200., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
-            perpendicular_spread=(90., -90., 90., -90., 90., -90.),
+            perpendicular_spread=(95., -95., 95., -95., 95., -95.),
             perpendicular_hue_offset=(90., -90., 90., -90., 90., -90.),
         )
         projected = project(candidate)

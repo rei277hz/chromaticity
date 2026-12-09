@@ -27,20 +27,17 @@ python_test(
 ]
 
 python_test(
-    name = "unified_chroma_dctl",
-    srcs = ["test_unified_chroma_dctl.py"],
-    base_module = "tests.reference",
-    deps = ["//products/perceptual-grade-dctl/tests:support"],
-)
-
-python_test(
     name = "chart_warp",
     srcs = ["test_chart_warp.py"],
     base_module = "tests.reference",
-    deps = [
-        "//libraries/perceptual-grade-reference:runtime",
-        "//products/perceptual-grade-dctl/tests:support",
-    ],
+    deps = ["//libraries/perceptual-grade-reference:runtime"],
+)
+
+python_test(
+    name = "dctl_stages",
+    srcs = ["test_dctl_stages.py"],
+    base_module = "tests.reference",
+    deps = ["//libraries/perceptual-grade-reference:model_code"],
 )
 
 python_test(

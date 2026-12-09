@@ -223,6 +223,9 @@ def grade_source():
     graph = _ComputeGraph()
     weight = graph.warp_exposure_weight(*graph.split(_Expression("chart", "vec3")))
     emit("float warp_exposure_weight(vec3 chart)", graph, _code(weight))
+    graph = _ComputeGraph()
+    target = graph._adaptance_target(_Expression("height"))
+    emit("vec3 adaptance_target(float height)", graph, _code(target))
     sections.extend((
         f"const int warp_base = {WARP_ANCHOR_SLOTS[0]};",
         f"const int appearance_tone = {APPEARANCE_TONE_SLOT};",

@@ -217,39 +217,39 @@ def _adaptance_targets_at(anchors, targets, height):
     return result
 
 
-def adaptance_displacement(ab, targets, reach):
-    """Apply the DCTL Adaptance displacement in raw opponent coordinates."""
-    length = np.linalg.norm(targets, axis=-1)
-    direction = np.divide(targets, length[..., None], out=np.zeros_like(targets),
-                          where=length[..., None] > 0.)
-    exact = np.all(ab == 0., axis=-1)
-    normalizer = np.maximum(np.maximum(np.max(np.abs(ab), axis=-1), length), reach)
-    normalizer = np.where(normalizer == 0., 1., normalizer)
-    normalized = ab / normalizer[..., None]
-    along = np.sum(normalized * direction, axis=-1)
-    across = normalized[..., 1] * direction[..., 0] - normalized[..., 0] * direction[..., 1]
-    step = length / normalizer
-    reach_fourth = (reach / normalizer) ** 4
-    center_travel = reach_fourth + .2 * step ** 4
-    low = np.zeros_like(length)
-    high = np.full_like(length, 2.)
-    for _ in range(40):
+def adaptance_displacement(ab, targets, reach, *, inverse=False):
+    """Translate along the tonal tint, with an explicit rational forward weight."""
+    normalizer = np.maximum(np.maximum(np.max(np.abs(ab), axis=-1),
+                                       np.max(np.abs(targets), axis=-1)), reach)
+    normalizer = np.where(normalizer > 0., normalizer, 1.)
+    opponent = ab / normalizer[..., None]
+    tint = targets / normalizer[..., None]
+    tint_squared = np.sum(tint * tint, axis=-1)
+    base = (reach / normalizer) ** 2 + tint_squared
+    numerator = base + .25 * tint_squared
+
+    def weight(midpoint):
+        denominator = base + np.sum(midpoint * midpoint, axis=-1)
+        return np.divide(numerator, denominator, out=np.zeros_like(denominator),
+                         where=denominator > 0.)
+
+    if inverse:
+        # Recover p = q - m*T from the monotone residual m - W(q - m*T).
+        low = np.zeros_like(base)
+        high = np.full_like(base, 1.25)
+        for _ in range(50):
+            middle = low + .5 * (high - low)
+            below = middle < weight(opponent + (.5 - middle)[..., None] * tint)
+            low = np.where(below, middle, low)
+            high = np.where(below, high, middle)
         multiplier = .5 * (low + high)
-        half_step = .5 * step * multiplier
-        half_squared = half_step * half_step
-        middle = along + half_step
-        middle_squared = middle * middle
-        joint = middle_squared + across * across
-        mean = (reach_fourth + joint * joint
-                + 2. * half_squared * (middle_squared + across * across / 3.)
-                + .2 * half_squared * half_squared)
-        below = multiplier * mean < center_travel
-        low = np.where(below, multiplier, low)
-        high = np.where(below, high, multiplier)
-    shift = length * (.5 * (low + high))
-    output = ab + shift[..., None] * direction
-    output = np.where(exact[..., None], targets, output)
-    return np.where((length == 0.)[..., None], ab, output)
+        # Evaluate the final weight directly to recover shifts below a bisection step.
+        shift = weight(opponent + (.5 - multiplier)[..., None] * tint)
+        source = np.where(np.all(ab == 0., axis=-1)[..., None], -targets,
+                          ab - shift[..., None] * targets)
+        return np.where(np.all(ab == targets, axis=-1)[..., None], 0., source)
+
+    return ab + weight(opponent + .5 * tint)[..., None] * targets
 
 
 def saturation_position(s):
@@ -277,19 +277,14 @@ def _appearance_radius(chroma, height, settings):
     largest = np.maximum(chroma, pivot)
     ratio = np.divide(np.minimum(chroma, pivot), largest,
                       out=np.zeros_like(chroma), where=largest > 0.)
-    blend = settings.chroma_contrast * (1. - ratio) + ratio
+    blend = settings.saturation_contrast * (1. - ratio) + ratio
     contrast = np.where(chroma < pivot, 1. / blend, blend)
-    total_gain = contrast * settings.chroma_gain
+    total_gain = contrast * settings.saturation_gain
     knee = (35. / (75. * 9.)) * height
-    tone_gain = np.exp2(amount)
     after_gain = chroma * total_gain
-    tone_gain = np.where(
-        knee == 0., tone_gain,
-        1. + (tone_gain - 1.) * np.divide(after_gain, after_gain + knee,
-                                           out=np.zeros_like(chroma),
-                                           where=(after_gain + knee) > 0.),
-    )
-    return after_gain * tone_gain
+    denominator = after_gain + knee
+    weight = np.divide(after_gain, denominator, out=np.zeros_like(chroma), where=denominator > 0.)
+    return after_gain * np.exp2(amount * weight)
 
 
 def _radial_gain(chroma, knee, low, high, *, invert=False):
@@ -668,8 +663,8 @@ class PreparedGrade:
                          out=np.zeros_like(allocation),
                          where=np.hypot(2. * allocation, missing) > 0.)
         repaired_chroma = np.minimum(chroma, np.maximum(0., (square + lift - repaired) / 66.))
-        chroma_gain = np.divide(repaired_chroma, chroma, out=np.ones_like(chroma), where=chroma > 0.)
-        ab = np.where(repair[..., None], q[..., 1:] * chroma_gain[..., None], q[..., 1:])
+        chroma_scale = np.divide(repaired_chroma, chroma, out=np.ones_like(chroma), where=chroma > 0.)
+        ab = np.where(repair[..., None], q[..., 1:] * chroma_scale[..., None], q[..., 1:])
         energy = np.where(repair, repaired, energy)
         ja = np.sign(energy) * np.sqrt(np.abs(energy))
 
@@ -703,7 +698,7 @@ class PreparedGrade:
 
         return np.concatenate((ja[..., None], ab), axis=-1), energy
 
-    def _adaptance(self, q):
+    def _adaptance(self, q, *, inverse=False):
         settings = self.adaptance
         targets = np.asarray(settings.targets, dtype=np.float64)
         if not np.any(targets):
@@ -711,8 +706,8 @@ class PreparedGrade:
         height = np.abs(q[..., 0])
         anchors = 100. * np.asarray(self.tone.target[1:], dtype=np.float64)
         target = _adaptance_targets_at(anchors, targets, height)
-        reach = settings.half_saturation * height
-        ab = adaptance_displacement(q[..., 1:], target, reach)
+        reach = settings.half_influence_saturation * height
+        ab = adaptance_displacement(q[..., 1:], target, reach, inverse=inverse)
         return np.concatenate((q[..., :1], ab), axis=-1)
 
     @staticmethod

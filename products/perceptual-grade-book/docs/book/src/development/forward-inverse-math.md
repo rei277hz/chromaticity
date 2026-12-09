@@ -36,7 +36,7 @@ rounded H–K lightness and chroma.
 
 For an input hue, Warp interpolates two adjacent anchor matrices \(A(h)\)
 and stops \(e(h)\). With pre-matrix chroma \(C\) and half-influence \(s\),
-its exposure gain is \(2^{e(h)C^4/(C^4+(s|J_A|)^4)}\). The matrix and
+its exposure gain is \(2^{e(h)C^2/(C^2+(s|J_A|)^2)}\). The matrix and
 common gain act on the opponent plane, and the same gain acts on \(J_A\).
 Exact neutrals retain unit gain.
 
@@ -52,9 +52,15 @@ They concern Warp's map, not global uniqueness of the complete grade.
 
 Tone's monotone scalar curve and rational Black Compression have scalar
 inverses. Tone recovers the ray scale from the mapped magnitude while
-preserving the ratio of chroma to signed achromatic lightness. Adaptance uses
-the reverse displacement along the same tonal destination. Appearance
-reverses tonal chroma, gain and contrast in reverse order. Output's optional
+preserving the ratio of chroma to signed achromatic lightness. Adaptance keeps
+the coordinate perpendicular to its target \(T\). For output \(q\) and
+nonzero \(T\), bisect \(m=W(q-mT)\) on \([0,5/4]\) and recover the input
+as \(q-mT\). The forward coordinate along \(T\) is strictly increasing, so
+the bracket contains exactly one root.
+Appearance first inverts the faded stop gain on chroma radius, then undoes
+Saturation Gain and Saturation Contrast. The radial derivative is positive
+throughout the full ±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
+establish both monotonicity results in exact arithmetic. Output's optional
 saturation shoulder and Density have inverse operations within their valid
 ranges. H–K repair can alter the state, so a candidate assembled from local
 inverses must be evaluated against the complete forward Grade.

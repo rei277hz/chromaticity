@@ -13,7 +13,7 @@ __DEVICE__ PGValue pg_cone_tone_stage(float3 wire, float blackNits, PGFour level
     float3 input = pg_cone_chart(wire);
     if (!color_finite3(input)) return pg_value(color_zero3(), 0);
     PGJCToneCurve curve = pg_jc_tone_curve(source, target, pg_tone_nits_to_j(blackNits), fit);
-    float3 point = pg_jc_tone_map(input, curve, 1.0f, invert);
+    float3 point = pg_jc_tone_map(input, curve, invert);
     if (!color_finite3(point)) return pg_value(color_zero3(), 0);
     if (point.x == input.x && point.y == input.y && point.z == input.z) return pg_value(wire, 1);
     return pg_cone_wire(point);

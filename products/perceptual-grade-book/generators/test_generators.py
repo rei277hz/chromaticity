@@ -27,7 +27,7 @@ class GeneratorsTest(unittest.TestCase):
         self.assertEqual(data['output_compression']['knee'], 0.7)
         self.assertEqual(data['output_compression']['ceiling'], 0.9)
         self.assertEqual(data['appearance_example'], {
-            'chroma_gain': 1.35, 'chroma_contrast': 0.7,
+            'saturation_gain': 1.35, 'saturation_contrast': 0.7,
             'shadow_chroma': 0.5, 'highlight_chroma': -0.35})
         # These samples catch an incorrect shadow anchor or passing normalized
         # H to the reference API, which takes appearance units.

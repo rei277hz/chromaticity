@@ -1055,8 +1055,8 @@ def scenario():
 
     appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
-    appearance.chroma_gain = .4
-    appearance.chroma_contrast = 1.8
+    appearance.saturation_gain = .4
+    appearance.saturation_contrast = 1.8
     appearance.shadow_chroma = -2.0
     appearance.tone_crossover = .50
     yield from wait_for(lambda: appearance_current(before_chroma),
@@ -1088,7 +1088,7 @@ def scenario():
     )
     pointer.appearance_gain_point("highlight_chroma", shared)
 
-    gain_fields = ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma")
+    gain_fields = ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma")
     for field in gain_fields:
         before_gain = pointer.settings(shared).appearance
         before_appearance = state().appearance.rgba

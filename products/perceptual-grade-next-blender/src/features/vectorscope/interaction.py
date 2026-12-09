@@ -103,7 +103,7 @@ def _control_cursor(stage, mode):
     if (mode in {"close", "linear_tab", "warp_tab", "tone_tab", "peak"}
             or mode.startswith("warp_tone_")):
         return "HAND_POINT"
-    if mode in {"warp_field", "adaptance_half_saturation"}:
+    if mode in {"warp_field", "adaptance_half_influence_saturation"}:
         return "SCROLL_X"
     if (mode in {"header", "scope", "warp_center", "warp_radial", "warp_perpendicular"}
             or mode in HANDLE_AXES):
@@ -299,8 +299,8 @@ class Interaction:
         if mode == "warp_center":
             index = int(fields[0].rsplit("_", 1)[1])
             return self.callbacks.adaptance_settings(node).targets[index]
-        if mode == "adaptance_half_saturation":
-            return (self.callbacks.adaptance_settings(node).half_saturation,)
+        if mode == "adaptance_half_influence_saturation":
+            return (self.callbacks.adaptance_settings(node).half_influence_saturation,)
         if mode.startswith("warp_"):
             settings = self.callbacks.warp_settings(node)
             index = int(fields[0].rsplit("_", 1)[1])
@@ -335,8 +335,8 @@ class Interaction:
                     if geometry.contains(rect, point):
                         return _ControlHit("warp_field", (f"warp_{field}_{preferences.warp_anchor}",))
             if (preferences.warp_tone != 4
-                    and geometry.contains(box["adaptance_half_saturation"], point)):
-                return _ControlHit("adaptance_half_saturation", ("adaptance_half_saturation",))
+                    and geometry.contains(box["adaptance_half_influence_saturation"], point)):
+                return _ControlHit("adaptance_half_influence_saturation", ("adaptance_half_influence_saturation",))
             if geometry.contains(box["scope"], point):
                 hit = warp_geometry.handle_at(
                     box["scope"], self.callbacks.warp_settings(node),
@@ -545,7 +545,7 @@ class Interaction:
                     tone=self.callbacks.tone_settings(node),
                 )
             return point
-        if drag.mode in {"warp_field", "adaptance_half_saturation"}:
+        if drag.mode in {"warp_field", "adaptance_half_influence_saturation"}:
             low, high = (.05, 1.)
             if drag.mode == "warp_field":
                 field = drag.fields[0].removeprefix("warp_").rsplit("_", 1)[0]
@@ -636,7 +636,7 @@ class Interaction:
                     values = (_j_to_nits(float(target), tone.reference_nits),)
             elif drag.mode == "fit":
                 values = (TONE_DEFAULTS[drag.mode],)
-            elif drag.mode == "adaptance_half_saturation":
+            elif drag.mode == "adaptance_half_influence_saturation":
                 values = (.25,)
             elif drag.white is not None:
                 values = D65

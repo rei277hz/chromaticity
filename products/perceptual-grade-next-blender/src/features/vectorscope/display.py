@@ -460,7 +460,7 @@ def _draw_appearance(box, state, key, peak_j, appearance_settings, active_contro
     if active_control is not None:
         if tone_active:
             message = localization.tr(
-                "gizmo.output_lightness_crossover",
+                "gizmo.tone_crossover",
                 value=f"{appearance_settings.tone_crossover:.2f}",
             )
         elif saturation_active:
@@ -591,9 +591,9 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
             _warp_slider(rail, localization.tr("property.warp_" + field),
                          warp.field(field)[anchor], FIELD_RANGES[field], scale)
     if tone_index is not None:
-        _warp_slider(box["adaptance_half_saturation"],
-                     localization.tr("property.adaptance_half_saturation"),
-                     adaptance.half_saturation, (.05, 1.), scale)
+        _warp_slider(box["adaptance_half_influence_saturation"],
+                     localization.tr("property.adaptance_half_influence_saturation"),
+                     adaptance.half_influence_saturation, (.05, 1.), scale)
 
 
 def _draw_status(box, state):

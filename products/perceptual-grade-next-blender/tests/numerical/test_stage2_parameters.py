@@ -36,7 +36,7 @@ from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES,
     PreparedParameters,
     WARP_ANCHOR_SLOTS,
-    WARP_HALF_SATURATION_SLOT,
+    WARP_HALF_INFLUENCE_SATURATION_SLOT,
     bind_parameter_bank,
     parameter_bank_images,
     parameter_bank_pair_images,
@@ -55,7 +55,7 @@ def _settings():
         tone=ToneSettings(black_compression_nits=2.),
         warp=Warp6Settings(
             exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
-            exposure_half_saturation=.625,
+            half_influence_saturation=.625,
             radial_spread=(2., -3., 4., -5., 6., -7.),
             radial_hue_offset=(1., -2., 3., -4., 5., -6.),
             perpendicular_spread=(7., -8., 9., -10., 11., -12.),
@@ -63,10 +63,10 @@ def _settings():
         ),
         adaptance=AdaptanceSettings(
             targets=((1., -2.), (3., -4.), (5., -6.), (7., -8.)),
-            half_saturation=.4,
+            half_influence_saturation=.4,
         ),
         appearance=AppearanceSettings(
-            chroma_gain=1.2, chroma_contrast=.8, saturation_pivot=.7,
+            saturation_gain=1.2, saturation_contrast=.8, saturation_pivot=.7,
             shadow_chroma=-.3, highlight_chroma=.4,
             tone_crossover=.55, tone_crossover_width=1.6,
         ),
@@ -122,7 +122,7 @@ class Stage2ParameterTests(unittest.TestCase):
         appearance = self.settings.appearance
         np.testing.assert_allclose(
             pixels[APPEARANCE_GAIN_SLOT],
-            (appearance.chroma_gain, appearance.chroma_contrast,
+            (appearance.saturation_gain, appearance.saturation_contrast,
              appearance.saturation_pivot, appearance.tone_crossover),
         )
         np.testing.assert_allclose(
@@ -139,13 +139,13 @@ class Stage2ParameterTests(unittest.TestCase):
         self.assertEqual(pixels[OUTPUT_FLAGS_SLOT, 0], 1.)
         np.testing.assert_allclose(
             pixels[ADAPTANCE_SCALARS_SLOT, :2],
-            (self.settings.adaptance.half_saturation, 1.),
+            (self.settings.adaptance.half_influence_saturation, 1.),
         )
         np.testing.assert_allclose(
             pixels[ADAPTANCE_TARGET_SLOTS, :2], self.settings.adaptance.targets,
         )
-        self.assertEqual(pixels[WARP_HALF_SATURATION_SLOT, 1],
-                         self.settings.warp.exposure_half_saturation)
+        self.assertEqual(pixels[WARP_HALF_INFLUENCE_SATURATION_SLOT, 1],
+                         self.settings.warp.half_influence_saturation)
         for index in range(6):
             self.assertEqual(
                 pixels[WARP_ANCHOR_SLOTS[2 * index], 0],

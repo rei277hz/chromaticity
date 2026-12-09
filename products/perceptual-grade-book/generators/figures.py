@@ -168,7 +168,7 @@ def numeric_figures(author):
                 "Adaptance interpolates four a/b neutral destinations at the current Tone output anchors, scales the first segment from black, and holds the final target above Highlights.", body)
 
     chroma = np.linspace(0, 150, 400)
-    appearance_settings = ds.AppearanceSettings(chroma_gain=1.35, chroma_contrast=.7,
+    appearance_settings = ds.AppearanceSettings(saturation_gain=1.35, saturation_contrast=.7,
                                                  shadow_chroma=.5, highlight_chroma=-.35)
     appearance = ds.AppearanceStage(appearance_settings)
     appearance_columns = {"x": chroma}
@@ -183,8 +183,8 @@ def numeric_figures(author):
             line(appearance_table, "height25", "$|J_A|=25$", "bookblue"),
             line(appearance_table, "height100", "$|J_A|=100$", "bookorange"),
             line(appearance_table, "height180", "$|J_A|=180$", "bookgreen"), r"\end{axis}"]
-    author.plot("appearance-chroma", "Appearance chroma gain, contrast, and tonal shaping",
-                "Chroma Gain, Chroma Contrast, and the shadow/highlight controls combine with a soft Tone Crossover at three absolute lightness values.", body)
+    author.plot("appearance-chroma", "Appearance saturation gain, contrast, and tonal shaping",
+                "Saturation Gain, Saturation Contrast, and the shadow/highlight controls combine with a soft Tone Crossover at three absolute lightness values.", body)
 
     chroma = np.linspace(0, 160, 400)
     ja = 80.
@@ -263,8 +263,8 @@ def numeric_figures(author):
             "adaptance_target_anchors": anchors.tolist(),
             "tone_example_input_nits": list(tone_example_settings.input_nits),
             "adaptance": {"targets": [list(row) for row in adaptance_settings.targets],
-                          "half_saturation": adaptance_settings.half_saturation},
-            "appearance_example": {"chroma_gain": 1.35, "chroma_contrast": .7,
+                          "half_influence_saturation": adaptance_settings.half_influence_saturation},
+            "appearance_example": {"saturation_gain": 1.35, "saturation_contrast": .7,
                                    "shadow_chroma": .5, "highlight_chroma": -.35},
             "output_density": {"amount": density_settings.amount, "pivot": density_settings.pivot},
             "output_compression": {"enabled_for_figure": compression.enabled,

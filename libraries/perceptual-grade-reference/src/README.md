@@ -20,7 +20,7 @@ settings = Settings(
     linear=LinearSettings(exposure=0.5),
     warp=Warp6Settings(),
     tone=ToneStageSettings(peak_nits=2000),
-    appearance=AppearanceSettings(chroma_gain=1.2),
+    appearance=AppearanceSettings(saturation_gain=1.2),
 )
 model = Model(settings)
 rgb = model.forward([[0.18, 0.18, 0.18]])
@@ -39,7 +39,7 @@ The complete order is Linear → Warp → Tone → Adaptance → Appearance → 
 Linear maps the input into the grading white. The six-anchor cone Warp changes
 opponent hue, perpendicular and radial scale, and exposure by hue. Tone maps
 lightness and applies black compression. Adaptance applies the four neutral
-opponent targets. Appearance applies chroma gain, chroma contrast, and tonal
+opponent targets. Appearance applies Saturation Contrast, Saturation Gain, and tonal
 chroma controls. Export performs H-K repair, subtractive density, optional
 saturation compression, and decoding to the caller's RGB space or XYZ.
 
@@ -58,23 +58,44 @@ search profile does not prove global reachability or enumerate every root.
 | Stage | Settings fields | Defaults and ranges |
 | --- | --- | --- |
 | Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform, directional balance, spread, and heading precede cone encoding. |
-| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `exposure_half_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100, 150]`, radial hue `[-180°, 180°]`, perpendicular spread and hue `[-90°, 90°]`. Exposure half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
+| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `half_influence_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100%, 200%]`, radial hue `[-180°, 180°]`, perpendicular spread `[-95%, 95%]`, and perpendicular hue `[-90°, 90°]`. The half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
 | Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Four positive increasing input anchors `(3.148082606120999, 36.54, 203, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
-| Adaptance | Four `targets` a/b pairs and `half_saturation` | Targets default to zero in `[-100, 100]`; half saturation defaults to 0.25 in `[0.05, 1]`. |
-| Appearance | `chroma_gain`, `chroma_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Gain and contrast default to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
+| Adaptance | Four `targets` a/b pairs and `half_influence_saturation` | Targets default to zero in `[-100, 100]`; Half-Influence Saturation defaults to 0.25 in `[0.05, 1]`. |
+| Appearance | `saturation_gain`, `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Gain and contrast default to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
 | Export | `output_density`, `output_compression` | Density amount defaults to 0.05 in `[0, 0.6]`, with pivot 0.7 in `[0.05, 2]`. Saturation compression is disabled by default with knee 0.7 and ceiling 0.9. When enabled, `0 ≤ knee < ceiling ≤ 2`. |
 
 Dictionary values are accepted for the nested Warp, Tone, Adaptance,
 Appearance, and Export settings. Their field names are the same as the Python
 dataclasses and JSON CLI.
 
-Warp weights the interpolated exposure in stops by `C⁴ / (C⁴ + (h · |J_A|)⁴)`,
-where `C` is the incoming chroma and `h` is Warp's own
-`exposure_half_saturation`. Exact neutrals, including black, receive zero stops.
-A chromatic input receives half the selected stops at the pivot and full exposure
-at zero lightness. The inverse first undoes the hue and spread transform to recover
-the incoming saturation, then reverses the weighted exposure. The common gain
-lies between `2^(-0.5)` and `2^0.5` for every valid pivot.
+Warp weights its hue-interpolated exposure in stops by
+`C² / (C² + (h · |J_A|)²)`, where `C` is incoming chroma and `h` is Warp's
+`half_influence_saturation`. Half the selected stops apply at `C = h · |J_A|`
+for nonzero lightness. Exact neutrals, including black, receive zero stops.
+Chromatic inputs at zero lightness receive full exposure. The common gain
+`2^(selected_stops · weight)` lies between `2^(-0.5)` and `2^0.5`. The
+inverse first undoes the hue and spread transform to recover the incoming
+saturation, then reverses the weighted exposure.
+
+Adaptance places each tone-interpolated target `T` with a direct rational step.
+For source opponent coordinates `p`, reach `R = h · |J_A|` using Adaptance's
+own Half-Influence Saturation setting, and
+`w = (R² + 1.25|T|²) / (R² + |T|² + |p + T/2|²)`, the output is `p + wT`.
+This maps neutral to the target and the opposite target to neutral. For an
+infinitesimal tint the weight tends to `R²/(C² + R²)`, complementary to Warp
+exposure. Finite tints broaden the response around `−T/2`. The directional
+derivative along the tint is bounded below by `1 − 15√3/32 > 0`. The inverse
+recovers its unique source multiplier on `[0, 1.25]` by scalar bisection.
+
+Appearance's shadow and highlight controls are measured in stops. Each control
+uses a smooth Tone Crossover weight and a saturation fade `C/(C + K)`, where
+`K = (35/(75·9)) · |J_A|`. Its applied gain is
+`2^(selected_stops · crossover_weight · C/(C + K))`. Saturation Gain and
+Saturation Contrast are applied before these tonal gains. The inverse recovers
+the source radius for the saturation-dependent tonal gain, then reverses
+Saturation Gain and Saturation Contrast. At the strongest reduction of four
+stops, the radial derivative divided by the applied gain is at least
+`1 − ln(2) > 0`.
 
 ## Warp invertibility
 

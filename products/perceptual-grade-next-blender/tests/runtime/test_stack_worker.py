@@ -110,7 +110,7 @@ class LUTWorkerTests(unittest.TestCase):
             linear=LinearSettings(exposure=.5, balance=(.1, .2),
                                   matrix=((1., 0., 0.), (0., 2., 0.), (0., 0., 3.))),
             tone=ToneSettings(fit=1, black_compression_nits=.4), space="ACEScg",
-            appearance=AppearanceSettings(chroma_gain=.8, chroma_contrast=1.2,
+            appearance=AppearanceSettings(saturation_gain=.8, saturation_contrast=1.2,
                                           shadow_chroma=.3, highlight_chroma=-.25,
                                           tone_crossover=.6, tone_crossover_width=1.4),
             adaptance=AdaptanceSettings(targets=((1., -.5),)*4),

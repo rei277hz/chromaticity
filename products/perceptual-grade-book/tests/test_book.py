@@ -173,8 +173,8 @@ class BookTests(unittest.TestCase):
                        'Heading', 'ACEScg'),
             'tone': ('Black', 'Shadows', 'Midtones', 'White', 'Highlights',
                      'Peak', 'Node-Owned Grade'),
-            'color': ('扭曲', '白偏', '外观', '输出', '彩度增益',
-                      '彩度影调交叉宽度', '密度饱和度中点'),
+            'color': ('扭曲', '白偏', '外观', '输出', '饱和度增益',
+                      '影调交叉宽度', '密度饱和度中点'),
         }
         for name, required in controls.items():
             with self.subTest(chapter=name):

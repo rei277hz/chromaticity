@@ -58,11 +58,11 @@ class LUTGPUComputeTests(unittest.TestCase):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),
-                               exposure_half_saturation=.4,
+                               half_influence_saturation=.4,
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15))),
-            appearance=AppearanceSettings(chroma_gain=1.1, chroma_contrast=.9,
+            appearance=AppearanceSettings(saturation_gain=1.1, saturation_contrast=.9,
                                           shadow_chroma=.2, tone_crossover_width=1.5),
             output=OutputSettings(density=.06, saturation_compression=True),
         )
@@ -79,17 +79,20 @@ class LUTGPUComputeTests(unittest.TestCase):
         error = np.max(abs(actual - expected), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 2e-4)
 
-    def test_mixed_direction_uses_each_grades_warp_pivot(self):
+    def test_mixed_direction_uses_each_grades_warp_pivot_and_inverts_tint(self):
         grade = Settings(
             linear=LinearSettings(exposure=.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .375, -.5, .125, .25),
-                               exposure_half_saturation=.125),
+                               half_influence_saturation=.125),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
-            appearance=AppearanceSettings(chroma_gain=1.1, chroma_contrast=.9),
+            adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.)),
+                                        half_influence_saturation=.12),
+            appearance=AppearanceSettings(saturation_gain=1.1, saturation_contrast=.9,
+                                          shadow_chroma=-1., highlight_chroma=1.),
             output=OutputSettings(density=.06),
         )
-        second = replace(grade, warp=replace(grade.warp, exposure_half_saturation=.75))
+        second = replace(grade, warp=replace(grade.warp, half_influence_saturation=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))
         result = receipts["full"]
         ids = np.array(((0, 0, 0), (15, 24, 21), (32, 31, 35), (62, 54, 60), (64, 64, 64)))

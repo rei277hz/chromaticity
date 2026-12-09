@@ -49,7 +49,7 @@ class _BankSettingsVariation(NamedTuple):
     adaptance_offset: float
     warp_hue_offset: float
     warp_spread_offset: float
-    half_saturation: float
+    half_influence_saturation: float
 
 
 _BANK_SETTINGS_VARIATIONS = (
@@ -85,7 +85,7 @@ def _bank_settings(settings, sample_index, anchor_limits):
     adaptance = replace(
         settings.adaptance,
         targets=_clamped_rows(settings.adaptance.targets, variation.adaptance_offset, 100.),
-        half_saturation=variation.half_saturation,
+        half_influence_saturation=variation.half_influence_saturation,
     )
     warp = replace(
         settings.warp,
@@ -100,8 +100,8 @@ def _bank_settings(settings, sample_index, anchor_limits):
     )
     appearance = replace(
         settings.appearance,
-        chroma_gain=(0.7, 0.85, 1.0, 1.2, 1.4)[sample_index],
-        chroma_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
+        saturation_gain=(0.7, 0.85, 1.0, 1.2, 1.4)[sample_index],
+        saturation_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
         tone_crossover_width=(0.5, 0.75, 1.0, 1.25, 1.5)[sample_index],
     )
     knee = (0.45, 0.5, 0.55, 0.6, 0.65)[sample_index]

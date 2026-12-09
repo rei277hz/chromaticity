@@ -2,7 +2,7 @@
 
 ## Current six-stage Grade parameter bank
 
-Parameter schema 15 stores the complete Grade in one 512 × 1 RGBA32F image
+Parameter schema 17 stores the complete Grade in one 512 × 1 RGBA32F image
 per bank. The two banks each contain the Tone table, Linear and Export
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
 six Warp anchor records with a shared exposure half-influence saturation.

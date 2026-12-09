@@ -94,7 +94,7 @@ def web(warp, adaptance, tone, tone_index):
         ab = warped[..., 1:] * (height / warped[..., :1])
         target = np.asarray(adaptance.targets[tone_index])
         if np.any(target):
-            ab = adaptance_displacement(ab, target, height * adaptance.half_saturation)
+            ab = adaptance_displacement(ab, target, height * adaptance.half_influence_saturation)
         contour_points = saturation_coordinates(height, ab)
         contour_points.setflags(write=False)
         contours = tuple(contour_points)

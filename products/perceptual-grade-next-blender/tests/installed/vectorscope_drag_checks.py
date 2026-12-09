@@ -272,8 +272,8 @@ class ScopePointer:
         inset = 2.5 * scale
         guide_clearance = 6. * scale
 
-        if control in {"chroma_gain", "chroma_contrast"}:
-            if control == "chroma_gain":
+        if control in {"saturation_gain", "saturation_contrast"}:
+            if control == "saturation_gain":
                 x0, x1 = x + inset, saturation_x - guide_clearance
             else:
                 x0, x1 = saturation_x + guide_clearance, x + width - inset

@@ -170,7 +170,7 @@ _frame_change_active = False
 _frame_reconcile_scenes = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 17
+_KERNEL_SCHEMA = 18
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -220,7 +220,7 @@ _WARP_GESTURE_PAIRS = {
 _ADAPTANCE_GESTURE_PAIRS = {
     (f"adaptance_a_{tone}", f"adaptance_b_{tone}") for tone in range(len(_ADAPTANCE_TONES))
 }
-_ADAPTANCE_GESTURE_FIELDS = {("adaptance_half_saturation",)}
+_ADAPTANCE_GESTURE_FIELDS = {("adaptance_half_influence_saturation",)}
 _WARP_SHAPE_FIELDS = {
     f"warp_{field}_{anchor}": (field, anchor)
     for field in FIELD_RANGES if field != "exposure_stops"
@@ -499,8 +499,8 @@ def _warp_settings(settings):
     )
     return Warp6Settings(
         **anchors,
-        exposure_half_saturation=_rna_bounded_float(
-            settings.warp_exposure_half_saturation, (.05, 1.)),
+        half_influence_saturation=_rna_bounded_float(
+            settings.warp_half_influence_saturation, (.05, 1.)),
     )
 
 
@@ -831,8 +831,8 @@ def _stage2_settings(settings):
     warp = project_warp(_warp_settings(settings))
     targets = tuple(tuple(float(getattr(settings, f"adaptance_{axis}_{row}"))
                         for axis in ("a", "b")) for row in range(4))
-    adaptance = AdaptanceSettings(targets=targets, half_saturation=_rna_bounded_float(
-        settings.adaptance_half_saturation, (.05, 1.),
+    adaptance = AdaptanceSettings(targets=targets, half_influence_saturation=_rna_bounded_float(
+        settings.adaptance_half_influence_saturation, (.05, 1.),
     ))
     appearance = AppearanceSettings(**{
         name: _rna_bounded_float(getattr(settings, name), limits)
@@ -875,8 +875,8 @@ def _snapshot_values(settings):
         *(value for row in warp.radial_hue_offset for value in (row,)),
         *(value for row in warp.perpendicular_spread for value in (row,)),
         *(value for row in warp.perpendicular_hue_offset for value in (row,)),
-        warp.exposure_half_saturation,
-        *(value for pair in adaptance.targets for value in pair), adaptance.half_saturation,
+        warp.half_influence_saturation,
+        *(value for pair in adaptance.targets for value in pair), adaptance.half_influence_saturation,
         *(getattr(appearance, name) for name in APPEARANCE_LIMITS),
         output.density, output.density_pivot, output.saturation_knee,
         output.saturation_ceiling, float(output.saturation_compression),
@@ -5092,12 +5092,12 @@ def _tone_setting_properties(*, animatable):
 
 def _grade_setting_properties(*, animatable):
     fields = {}
-    fields["warp_exposure_half_saturation"] = _float_setting(
-        "property.warp_exposure_half_saturation", Warp6Settings.exposure_half_saturation,
+    fields["warp_half_influence_saturation"] = _float_setting(
+        "property.warp_half_influence_saturation", Warp6Settings.half_influence_saturation,
         0.05, 1.0, 2, _grade_settings_changed, animatable=animatable, step=1,
     )
-    fields["adaptance_half_saturation"] = _float_setting(
-        "property.adaptance_half_saturation", 0.25, 0.05, 1.0, 2,
+    fields["adaptance_half_influence_saturation"] = _float_setting(
+        "property.adaptance_half_influence_saturation", 0.25, 0.05, 1.0, 2,
         _grade_settings_changed, animatable=animatable,
     )
     for tone in range(4):
@@ -5299,7 +5299,7 @@ def _draw_warp_settings(node, layout):
     settings, column = _grade_settings_panel(node, layout)
     if column is None:
         return
-    column.prop(settings, "warp_exposure_half_saturation", slider=True)
+    column.prop(settings, "warp_half_influence_saturation", slider=True)
     for field in FIELD_RANGES:
         box = column.box()
         box.label(text=localization.tr("property.warp_" + field))
@@ -5312,7 +5312,7 @@ def _draw_adaptance_settings(node, layout):
     settings, column = _grade_settings_panel(node, layout)
     if column is None:
         return
-    column.prop(settings, "adaptance_half_saturation", slider=True)
+    column.prop(settings, "adaptance_half_influence_saturation", slider=True)
     for tone, tone_name in enumerate(_ADAPTANCE_TONES):
         box = column.box()
         box.label(text=localization.tr("tone." + tone_name))

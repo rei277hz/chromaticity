@@ -93,7 +93,7 @@ source_tree(
 
 source_tree(
     name = "warp6_sources",
-    srcs = {"PerceptualGrade/Warp6.lean": "proofs/PerceptualGrade/Warp6.lean"},
+    srcs = {path.removeprefix("proofs/"): path for path in glob(["proofs/PerceptualGrade/*.lean"])},
     visibility = [
         "//products/perceptual-grade-next-blender:warp6_proof",
         "//products/perceptual-grade-next-blender/tests:technical_report_audit",

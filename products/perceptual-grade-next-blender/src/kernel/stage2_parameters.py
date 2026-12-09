@@ -16,7 +16,7 @@ from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 16
+PARAMETER_SCHEMA = 17
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -40,7 +40,7 @@ OUTPUT_FLAGS_SLOT = OUTPUT_SCALARS_SLOT + 1
 WARP_ANCHOR_SLOTS = tuple(range(OUTPUT_FLAGS_SLOT + 1,
                                 OUTPUT_FLAGS_SLOT + 1 + 12))
 # Green in the first anchor's second texel carries the common exposure pivot.
-WARP_HALF_SATURATION_SLOT = WARP_ANCHOR_SLOTS[1]
+WARP_HALF_INFLUENCE_SATURATION_SLOT = WARP_ANCHOR_SLOTS[1]
 AP1_OUTPUT_RED_SLOT = WARP_ANCHOR_SLOTS[-1] + 1
 AP1_OUTPUT_BLUE_SLOT = AP1_OUTPUT_RED_SLOT + 1
 LAST_PARAMETER_SLOT = AP1_OUTPUT_BLUE_SLOT
@@ -272,7 +272,7 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
             adaptance = settings.adaptance
             targets = np.asarray(adaptance.targets, dtype=np.float64)
             pixels[0, ADAPTANCE_SCALARS_SLOT] = (
-                adaptance.half_saturation, float(np.any(targets)), 0., 0.
+                adaptance.half_influence_saturation, float(np.any(targets)), 0., 0.
             )
             target_pixels = np.zeros((4, 4), dtype=np.float64)
             target_pixels[:, :2] = targets
@@ -281,12 +281,12 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
 
             appearance = settings.appearance
             pixels[0, APPEARANCE_GAIN_SLOT] = (
-                appearance.chroma_gain, appearance.chroma_contrast,
+                appearance.saturation_gain, appearance.saturation_contrast,
                 appearance.saturation_pivot, appearance.tone_crossover,
             )
             appearance_active = any((
-                appearance.chroma_gain != 1.,
-                appearance.chroma_contrast != 1.,
+                appearance.saturation_gain != 1.,
+                appearance.saturation_contrast != 1.,
                 appearance.shadow_chroma != 0.,
                 appearance.highlight_chroma != 0.,
             ))
@@ -312,7 +312,7 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 pixels[0, next_slot] = (
                     warp.perpendicular_hue_offset[index], 0., 0., 1.
                 )
-            pixels[0, WARP_HALF_SATURATION_SLOT, 1] = warp.exposure_half_saturation
+            pixels[0, WARP_HALF_INFLUENCE_SATURATION_SLOT, 1] = warp.half_influence_saturation
     except (FloatingPointError, OverflowError) as error:
         raise ValueError("Grade parameters are not representable as float32") from error
     return PreparedParameters(pixels)

@@ -15,9 +15,7 @@ __DEVICE__ float pg_picker_saturation(float u) {
 }
 
 __DEVICE__ float pg_chroma_tone_amount_at_offset(float offset, float shadow, float highlight) {
-    return (offset < 0.0f ? shadow : highlight) * pg_jc_surface_smoothstep(_fabs(offset));
-}
-
-__DEVICE__ float pg_chroma_tone_amount(float height, float crossoverJ, float shadow, float highlight) {
-    return pg_chroma_tone_amount_at_offset(height / crossoverJ - 1.0f, shadow, highlight);
+    float magnitude = _fminf(1.0f, _fabs(offset));
+    float blend = magnitude * magnitude * (3.0f - 2.0f * magnitude);
+    return (offset < 0.0f ? shadow : highlight) * blend;
 }

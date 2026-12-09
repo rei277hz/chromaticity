@@ -71,6 +71,33 @@ vec3 inverse_tone(vec3 chart) {
     return chart * (2.0*ratio*ratio / denom);
 }
 
+vec3 inverse_adaptance(vec3 chart) {
+    vec2 controls = parameter_at(adaptance_scalars).xy;
+    if (controls.y == 0.0) return chart;
+    float height = abs(chart.x);
+    vec2 target = adaptance_target(height).xy;
+    if (all(equal(target, vec2(0.0)))) return chart;
+    if (all(equal(chart.yz, target))) return vec3(chart.x, 0.0, 0.0);
+    if (all(equal(chart.yz, vec2(0.0)))) return vec3(chart.x, -target);
+    float reach = controls.x * height;
+    float scale = max(reach, max(max(abs(chart.y), abs(chart.z)), max(abs(target.x), abs(target.y))));
+    vec2 tint = target / scale;
+    vec2 opponent = chart.yz / scale;
+    float tint_squared = dot(tint, tint);
+    float r = reach / scale;
+    float base = r*r + tint_squared;
+    float numerator = base + .25*tint_squared;
+    float lo = 0.0, hi = 1.25;
+    for (int j = 0; j < 32; ++j) {
+        float m = .5*(lo + hi);
+        vec2 midpoint = opponent + (.5 - m)*tint;
+        if (m*(base + dot(midpoint, midpoint)) < numerator) lo = m; else hi = m;
+    }
+    vec2 midpoint = opponent + (.5 - .5*(lo + hi))*tint;
+    chart.yz -= (numerator / (base + dot(midpoint, midpoint)))*target;
+    return chart;
+}
+
 vec3 inverse_appearance(vec3 chart) {
     float chroma = length(chart.yz);
     if (parameter_at(appearance_tone).w == 0.0 || chroma == 0.0) return chart;
@@ -123,9 +150,7 @@ vec3 stack_inverse(vec3 target, out float residual) {
     vec3 cones = target_cones(target);
     vec3 chart = open_chart(inverse_export(encode_cones(cones)));
     chart = inverse_appearance(chart);
-    if (parameter_at(adaptance_scalars).y != 0.0) {
-        chart.yz = -stage_adaptance6(vec3(chart.x, -chart.yz)).yz;
-    }
+    chart = inverse_adaptance(chart);
     chart = inverse_warp(inverse_tone(chart));
     chart = close_chart(chart);
     vec3 candidate = inverse_linear(decode_cones(chart));

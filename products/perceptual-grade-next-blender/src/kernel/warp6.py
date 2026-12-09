@@ -19,9 +19,9 @@ import numpy as np
 ANCHOR_DEGREES = (30., 90., 150., 210., 270., 330.)
 FIELD_RANGES = {
     "exposure_stops": (-.5, .5),
-    "radial_spread": (-100., 150.),
+    "radial_spread": (-100., 200.),
     "radial_hue_offset": (-180., 180.),
-    "perpendicular_spread": (-90., 90.),
+    "perpendicular_spread": (-95., 95.),
     "perpendicular_hue_offset": (-90., 90.),
 }
 _DEG = math.pi / 180.
@@ -53,13 +53,13 @@ class Warp6Settings:
     radial_hue_offset: tuple = (0.,) * 6
     perpendicular_spread: tuple = (0.,) * 6
     perpendicular_hue_offset: tuple = (0.,) * 6
-    exposure_half_saturation: float = .25
+    half_influence_saturation: float = .25
 
     def __post_init__(self):
         for name in FIELD_RANGES:
             object.__setattr__(self, name, _array(getattr(self, name), name))
-        if not .05 <= self.exposure_half_saturation <= 1.:
-            raise ValueError("exposure_half_saturation must be between 0.05 and 1")
+        if not .05 <= self.half_influence_saturation <= 1.:
+            raise ValueError("half_influence_saturation must be between 0.05 and 1")
 
     @property
     def active(self):
@@ -283,20 +283,19 @@ def _mix(start, end, amount):
     return tuple(a + amount * (b - a) for a, b in zip(start, end))
 
 
-def _exposure_weight(ja, opponent, half_saturation):
+def _exposure_weight(ja, opponent, half_influence_saturation):
     # Scale before taking the norm so the weight is independent of chart units
     # even when the unscaled chroma would overflow.
     a, b = opponent[..., 0], opponent[..., 1]
     scale = np.maximum(np.abs(ja), np.maximum(np.abs(a), np.abs(b)))
     scale = np.where(scale > 0., scale, 1.)
     chroma_squared = np.square(a / scale) + np.square(b / scale)
-    chroma_fourth = np.square(chroma_squared)
-    half_fourth = np.square(np.square(half_saturation * (ja / scale)))
-    total = chroma_fourth + half_fourth
-    return np.divide(chroma_fourth, total, out=np.zeros_like(total), where=total > 0.)
+    half_squared = np.square(half_influence_saturation * (ja / scale))
+    total = chroma_squared + half_squared
+    return np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
 
 
-def _forward_state(values, matrices, stops, half_saturation):
+def _forward_state(values, matrices, stops, half_influence_saturation):
     opponent = values[..., 1:]
     angle = np.arctan2(opponent[..., 1], opponent[..., 0])
     position = np.remainder(np.rad2deg(angle) - 30., 360.) / 60.
@@ -312,7 +311,7 @@ def _forward_state(values, matrices, stops, half_saturation):
         right = x[following] * opponent[..., 0] + y[following] * opponent[..., 1]
         output[..., axis + 1] = left + fraction * (right - left)
     if np.any(stops):
-        weight = _exposure_weight(values[..., 0], opponent, half_saturation)
+        weight = _exposure_weight(values[..., 0], opponent, half_influence_saturation)
         hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
         output *= np.exp2(weight * hue_stops)[..., None]
     neutral = (opponent[..., 0] == 0.) & (opponent[..., 1] == 0.)
@@ -367,7 +366,7 @@ def _inverse_state_batch(values, settings, matrices, stops):
     adjusted[:, 1] = (-matrix[:, 1, 0] * opponent[:, 0]
                       + matrix[:, 0, 0] * opponent[:, 1]) / determinant
     # Undoing the matrix recovers source a/b up to the same gain as J_A.
-    weight = _exposure_weight(flat[:, 0], adjusted, settings.exposure_half_saturation)
+    weight = _exposure_weight(flat[:, 0], adjusted, settings.half_influence_saturation)
     hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
     gain = np.exp2(-weight * hue_stops)
     output = np.empty_like(flat)
@@ -391,7 +390,7 @@ def apply_state(state, settings, *, invert=False):
     matrices = np.stack([anchor_matrix(settings, index) for index in range(6)])
     stops = np.asarray(settings.exposure_stops)
     if not invert:
-        return _forward_state(values, matrices, stops, settings.exposure_half_saturation)
+        return _forward_state(values, matrices, stops, settings.half_influence_saturation)
 
     return _inverse_state_batch(values, settings, matrices, stops)
 
@@ -550,8 +549,10 @@ def _project_diamond(base, index, spread, hue):
         angle = math.degrees(cmath.phase(point))
         if abs(angle - press_hue) <= 8. * math.ulp(360.):
             angle = press_hue
-        return {"perpendicular_spread": min(90., max(-90., (abs(point) - 1.) * 100.)),
-                "perpendicular_hue_offset": min(90., max(-90., angle))}
+        spread_min, spread_max = FIELD_RANGES["perpendicular_spread"]
+        angle_min, angle_max = FIELD_RANGES["perpendicular_hue_offset"]
+        return {"perpendicular_spread": min(spread_max, max(spread_min, (abs(point) - 1.) * 100.)),
+                "perpendicular_hue_offset": min(angle_max, max(angle_min, angle))}
 
     def margin(point):
         columns = _anchor_columns(index, base.radial_spread[index], base.radial_hue_offset[index],

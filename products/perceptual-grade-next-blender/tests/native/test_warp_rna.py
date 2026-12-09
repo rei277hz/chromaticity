@@ -51,19 +51,19 @@ class WarpRnaTests(unittest.TestCase):
         del self.settings
         self.scene = None
 
-    def test_exposure_half_saturation_round_trips_through_rna(self):
-        name = "warp_exposure_half_saturation"
+    def test_half_influence_saturation_round_trips_through_rna(self):
+        name = "warp_half_influence_saturation"
         settings = self.settings
         self.assertFalse(settings.is_property_set(name))
-        self.assertEqual(self.host._warp_settings(settings).exposure_half_saturation, .25)
+        self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
         for value in (.05, .5, 1.):
             setattr(settings, name, value)
             warp, adaptance, _, _ = self.host._stage2_settings(settings)
-            self.assertEqual(warp.exposure_half_saturation, value)
+            self.assertEqual(warp.half_influence_saturation, value)
             self.assertFalse(warp.active)
-            self.assertEqual(adaptance.half_saturation, .25)
+            self.assertEqual(adaptance.half_influence_saturation, .25)
         settings.property_unset(name)
-        self.assertEqual(self.host._warp_settings(settings).exposure_half_saturation, .25)
+        self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
 
     def test_legacy_exposure_stops_are_bounded_in_snapshot(self):
         for index, value in enumerate((-.8, .8, -.125)):
@@ -74,6 +74,16 @@ class WarpRnaTests(unittest.TestCase):
         actual = self.host._warp_settings(self.settings)
         self.assertEqual(actual.exposure_stops, (-.5, .5, -.125, 0., 0., 0.))
         self.assertAlmostEqual(self.settings["warp_exposure_stops_0"], -.8)
+
+    def test_authored_spread_ranges_include_the_certified_endpoints(self):
+        expected = {
+            "radial_spread": (-100., 200.),
+            "perpendicular_spread": (-95., 95.),
+            "perpendicular_hue_offset": (-90., 90.),
+        }
+        for field, bounds in expected.items():
+            prop = self.settings.bl_rna.properties[f"warp_{field}_0"]
+            self.assertEqual((prop.hard_min, prop.hard_max), bounds)
 
     def test_perpendicular_setter_changes_only_selected_perpendicular_controls(self):
         settings = self.settings
@@ -129,11 +139,11 @@ class WarpRnaTests(unittest.TestCase):
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
         settings.warp_exposure_stops_0 = -.5
-        settings.warp_exposure_half_saturation = .75
+        settings.warp_half_influence_saturation = .75
         projected = self.host._stage2_settings(settings)[0]
         self.assertTrue(self.kernel.certificate(projected))
         self.assertEqual(projected.exposure_stops, (-.5, 0., 0., 0., 0., 0.))
-        self.assertEqual(projected.exposure_half_saturation, .75)
+        self.assertEqual(projected.half_influence_saturation, .75)
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertEqual(tuple(tuple(point.co) for point in curve.keyframe_points), keys)

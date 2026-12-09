@@ -55,9 +55,9 @@ WARP_ANCHOR_FIELDS = {
     "exposure_stops", "radial_spread", "radial_hue_offset",
     "perpendicular_spread", "perpendicular_hue_offset",
 }
-ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_saturation"}
+ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_influence_saturation"}
 APPEARANCE_SETTINGS_FIELDS = {
-    "chroma_gain", "chroma_contrast", "saturation_pivot", "shadow_chroma",
+    "saturation_gain", "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
 }
 OUTPUT_SETTINGS_FIELDS = {
@@ -288,13 +288,13 @@ def _complete_grade_snapshot(settings):
             or tone["fit"] not in (-2, -1, 0, 1, 2)):
         return False
     if (not isinstance(warp, dict)
-            or set(warp) - {"exposure_half_saturation"} != WARP_ANCHOR_FIELDS
+            or set(warp) - {"half_influence_saturation"} != WARP_ANCHOR_FIELDS
             or any(not _finite_vector(warp.get(field), 6) for field in WARP_ANCHOR_FIELDS)
-            or not _finite_number(warp.get("exposure_half_saturation", .25))):
+            or not _finite_number(warp.get("half_influence_saturation", .25))):
         return False
     if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
             or not _finite_rows(adaptance.get("targets"), 4, 2)
-            or not _finite_number(adaptance.get("half_saturation"))):
+            or not _finite_number(adaptance.get("half_influence_saturation"))):
         return False
     if (not isinstance(appearance, dict) or set(appearance) != APPEARANCE_SETTINGS_FIELDS
             or not all(_finite_number(appearance.get(field))

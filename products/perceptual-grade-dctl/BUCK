@@ -1,13 +1,11 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
-load(":stages.bzl", "DCTL_STAGES", "LEGACY_STAGES")
+load(":stages.bzl", "DCTL_STAGES")
 
 source_tree(
     name = "sources",
     srcs = {path[len("src/"):]: path for path in glob([
         "src/*.dctlh",
         "src/ui-spec.json",
-        "src/jc-lgg-locales.json",
-        "src/jc-surface-locales.json",
         "src/cone-locales.json",
     ])},
     visibility = ["PUBLIC"],
@@ -27,10 +25,10 @@ export_file(
 
 python_tool(
     name = "generator",
-    srcs = {"pg_dctl_tools/" + name: "tools/" + name for name in [
-        "generate_dctl.py",
-        "warp_geometry.py",
-    ]} | {"pg_dctl_tools/stages.py": ":stage_manifest"},
+    srcs = {
+        "pg_dctl_tools/generate_dctl.py": "tools/generate_dctl.py",
+        "pg_dctl_tools/stages.py": ":stage_manifest",
+    },
     main_module = "pg_dctl_tools.generate_dctl",
     deps = ["//libraries/perceptual-grade-reference:model_code"],
 )
@@ -54,26 +52,10 @@ DCTL_FILES = {
     for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
 }
 
-LEGACY_DCTL_FILES = {
-    locale: {
-        stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
-        for stage, slug in LEGACY_STAGES.items()
-    }
-    for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-}
-
 generate(
     name = "dctl",
     args = GENERATOR_ARGS,
     outputs = DCTL_FILES["en"] | DCTL_FILES["zh_HANS"],
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "dctl_legacy",
-    args = GENERATOR_ARGS + ["--legacy"],
-    outputs = LEGACY_DCTL_FILES["en"] | LEGACY_DCTL_FILES["zh_HANS"],
     tool = ":generator",
     visibility = ["PUBLIC"],
 )
@@ -105,131 +87,6 @@ generate(
     ],
     outputs = {"zip": "perceptual_grade_dctl.zip"},
     tool = ":release_archiver",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "standalone_tone_jc",
-    args = GENERATOR_ARGS + ["--standalone-tone-jc"],
-    outputs = {
-        stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
-        for stage, slug in [("tone", "2-Cone-Tone"), ("jc", "3A-Cone-Color-JC")]
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_prototype",
-    args = GENERATOR_ARGS + ["--jc-prototype"],
-    outputs = {
-        variant + "_" + locale: "Perceptual-Grade-3A-Color-JC-LGG-" + slug + suffix + ".dctl"
-        for variant, slug in [("lgg", "Prototype"), ("lgg_nonlog", "NonLog-Prototype"), ("lgg_pivot", "Pivot-Prototype")]
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_surface_prototype",
-    args = GENERATOR_ARGS + ["--jc-surface"],
-    outputs = {
-        locale: "Perceptual-Grade-3A-Color-JC-Surface-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_overlap_prototypes",
-    args = GENERATOR_ARGS + ["--jc-overlap"],
-    outputs = {
-        variant + "_" + locale: "Perceptual-Grade-3A-Cone-Color-JC-" + slug + "-Overlap-Prototype" + suffix + ".dctl"
-        for variant, slug in [("jc_adjacent_overlap", "Adjacent"), ("jc_broad_overlap", "Broad")]
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_anchor_centers_prototype",
-    args = GENERATOR_ARGS + ["--jc-anchor-centers"],
-    outputs = {
-        locale: "Perceptual-Grade-3A-Cone-Color-JC-Broad-Overlap-Anchor-Centers-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_gain_prototypes",
-    args = GENERATOR_ARGS + ["--jc-gain"],
-    outputs = {
-        variant + "_" + locale: "Perceptual-Grade-3A-Cone-Color-JC-" + slug + "-Gain-Prototype" + suffix + ".dctl"
-        for variant, slug in [("jc_linear_gain", "Linear"), ("jc_log_gain", "Log")]
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_global_shape_prototype",
-    args = GENERATOR_ARGS + ["--jc-global-shape"],
-    outputs = {
-        locale: "Perceptual-Grade-3A-Cone-Color-JC-Global-Shape-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_tone_fit_prototype",
-    args = GENERATOR_ARGS + ["--jc-tone-fit"],
-    outputs = {
-        locale: "Perceptual-Grade-2-3A-Cone-Tone-JC-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_tone_fit_linear_gain_prototype",
-    args = GENERATOR_ARGS + ["--jc-tone-fit-linear-gain"],
-    outputs = {
-        locale: "Perceptual-Grade-2-3A-Cone-Tone-JC-Linear-Gain-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "jc_tone_fit_unified_chroma_prototype",
-    args = GENERATOR_ARGS + ["--jc-tone-fit-unified-chroma"],
-    outputs = {
-        locale: "Perceptual-Grade-2-3A-Cone-Tone-JC-Unified-Chroma-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "warp_quadratic_scale_prototype",
-    args = GENERATOR_ARGS + ["--warp-quadratic-scale"],
-    outputs = {
-        locale: "Perceptual-Grade-3B-Cone-Warp-Quadratic-Scale-Prototype" + suffix + ".dctl"
-        for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-    },
-    tool = ":generator",
     visibility = ["PUBLIC"],
 )
 

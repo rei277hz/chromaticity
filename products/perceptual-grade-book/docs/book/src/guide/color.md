@@ -11,14 +11,14 @@ Warp has six input hue anchors, shared across all tones, at 30°, 90°, 150°,
 on either side. A hue of 0°, for example, receives equal contributions from
 330° and 30°.
 
-- **Radial Spread** (−100% to +150%) and **Radial Hue Offset** (±180°)
+- **Radial Spread** (−100% to +200%) and **Radial Hue Offset** (±180°)
   change the length and direction of the anchor's own color axis.
-- **Perpendicular Spread** (±90%) and **Perpendicular Hue Offset** (±90°)
+- **Perpendicular Spread** (±95%) and **Perpendicular Hue Offset** (±90°)
   act on the axis 90° counterclockwise from the anchor. Use these to shape
   neighboring colors while keeping a color on the anchor axis in place.
 - **Exposure** (±0.5 stop) scales signed achromatic lightness and both
   opponent coordinates together. Exact neutrals receive zero stops.
-  **Exposure half-influence saturation** sets the input saturation at which
+  **Half-Influence Saturation** sets the input saturation at which
   half the interpolated stops apply. Warp measures saturation as chroma
   divided by absolute achromatic lightness, `C / |J_A|`, before either axis
   is edited. At the default of 0.25, a color on a +0.5-stop anchor with
@@ -45,29 +45,33 @@ Set an a/b destination for **Shadows**, **Midtones**, **White**, or
 **Highlights**. Adaptance blends these destinations according to the
 pixel's current absolute achromatic lightness, fading the displacement to
 zero at black. To tint neutral shadows, for example, move the Shadows
-target and leave the other three at zero. **Adaptance saturation scale**
-sets how far that tint reaches into colored pixels. It defaults to 0.25
-and is independent of Warp's exposure half-influence saturation.
+target and leave the other three at zero. Adaptance has its own
+**Half-Influence Saturation** slider. Both stages accept 0.05 to 1.00 and
+default to 0.25. For a small tint, a pixel at this
+saturation receives about half the neutral displacement. A stronger tint
+broadens the transition so the neutral still reaches the selected target.
 
 In the Warp Gizmo, choose S, M, W, or H to see that tone's pixels and drag
 its Adaptance center. The trace shows the selected Grade's final output.
 
 ## Shape chroma with Appearance
 
-**Chroma Contrast** pivots around the **Saturation Pivot**. Above 1×, it
+**Saturation Contrast** pivots around the **Saturation Pivot**. Above 1×, it
 reduces chroma below the pivot and increases it above. The pivot uses the
 HDR Color Picker's compressed saturation coordinate and defaults to 0.5.
-**Chroma Gain** then multiplies chroma uniformly, including at the pivot.
-Both multipliers default to 1×. In Resolve's English Cone Appearance node,
-the corresponding controls are **Saturation Contrast** and **Muted Gain**.
+**Saturation Gain** then multiplies chroma uniformly, including at the pivot.
+Both multipliers default to 1×.
 
 Use **Shadow Chroma** or **Highlight Chroma** to add or remove up to four
 stops of chroma in its tonal range. Both adjustments fade to zero at the
-**C Tone Crossover**, set in normalized achromatic lightness (`|J_A| / 100`).
-The default crossover is 0.45. **Chroma Tone Crossover Width** sets the
-distance of that fade, from 0.25× to 2× the default distance. In the Tone Gizmo,
-**Appearance Distribution** shows the final output and provides draggable
-guides for the saturation pivot and tonal crossover.
+**Tone Crossover**, set in normalized achromatic lightness (`|J_A| / 100`).
+The default crossover is 0.45. **Tone Crossover Width** sets the
+distance of that fade, from 0.25× to 2× the default distance. In the Tone
+Gizmo, **Appearance Distribution** shows the final output and provides
+draggable guides for the saturation pivot and tonal crossover. The pivot
+handle marks the input saturation. The dashed line tracks its output after
+gain. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
+gives +1 stop (2× chroma).
 
 ## Control saturated colors at Output
 

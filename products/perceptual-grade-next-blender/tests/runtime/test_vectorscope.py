@@ -1852,10 +1852,10 @@ class VectorscopeTests(unittest.TestCase):
             tone=tone,
             adaptance=self.kernel.AdaptanceSettings(
                 targets=((12., -8.), (-10., 9.), (8., 11.), (-9., -7.)),
-                half_saturation=.3,
+                half_influence_saturation=.3,
             ),
             appearance=self.kernel.AppearanceSettings(
-                chroma_gain=3.5, chroma_contrast=2.8,
+                saturation_gain=3.5, saturation_contrast=2.8,
                 shadow_chroma=1.2, highlight_chroma=-.8,
                 tone_crossover_width=.5,
             ),
@@ -1884,7 +1884,7 @@ class VectorscopeTests(unittest.TestCase):
                             [.4, .2, .1, 0.]]], dtype=np.float32)
         settings = self.kernel.Settings(
             tone=self.kernel.ToneSettings(fit=1),
-            appearance=self.kernel.AppearanceSettings(chroma_gain=1.7),
+            appearance=self.kernel.AppearanceSettings(saturation_gain=1.7),
             output=self.kernel.OutputSettings(density=.2),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -2103,7 +2103,7 @@ class VectorscopeTests(unittest.TestCase):
             midpoint = .5 * geometry.radial_point(warp, index)
             tangent = geometry.perpendicular_point(warp, index, side) - midpoint
             at_center = geometry.project_handle(warp, index, midpoint, side)
-            self.assertEqual(at_center.perpendicular_spread[index], -90.)
+            self.assertEqual(at_center.perpendicular_spread[index], -95.)
             self.assertEqual(at_center.perpendicular_hue_offset[index],
                              warp.perpendicular_hue_offset[index])
 
@@ -2263,7 +2263,7 @@ class VectorscopeTests(unittest.TestCase):
             linear=self.kernel.LinearSettings(exposure=2.),
             warp=self.kernel.Warp6Settings(radial_spread=(20., 0., 0., 0., 0., 0.)),
             tone=self.kernel.ToneSettings(fit=2, peak_nits=2000),
-            appearance=self.kernel.AppearanceSettings(chroma_gain=3.),
+            appearance=self.kernel.AppearanceSettings(saturation_gain=3.),
             output=self.kernel.OutputSettings(density=.6),
         )
         result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value
