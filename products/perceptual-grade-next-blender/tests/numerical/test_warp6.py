@@ -195,6 +195,23 @@ class Warp6Tests(unittest.TestCase):
                     restored = apply_state(apply_state(states, settings), settings, invert=True)
                     np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
 
+    def test_perpendicular_sliders_reach_the_first_certification_boundary(self):
+        cases = (("perpendicular_spread", 70., "perpendicular_hue_offset"),
+                 ("perpendicular_hue_offset", 88., "perpendicular_spread"))
+        for fixed, fixed_value, slider in cases:
+            with self.subTest(slider=slider):
+                base = Warp6Settings().replace_field(fixed, (fixed_value,) + (0.,) * 5)
+                self.assertTrue(certificate(base))
+                self.assertFalse(certificate(base.replace_field(slider, (90.,) + (0.,) * 5)))
+                moved = project(base, active_field=slider, active_index=0, requested=90.)
+                self.assertTrue(certificate(moved))
+                self.assertEqual(moved.replace_field(slider, (0.,) + moved.field(slider)[1:]), base)
+                value = moved.field(slider)[0]
+                self.assertGreater(value, 0.)
+                self.assertLess(value, 90.)
+                just_beyond = moved.replace_field(slider, (value + .01,) + moved.field(slider)[1:])
+                self.assertFalse(certificate(just_beyond))
+
     def test_radial_neighbor_push_is_damped_by_selected_spoke_radius(self):
         for spread in (-100., -75., 0., 50.):
             damping = min(1., max(0., 1. + spread / 100.))

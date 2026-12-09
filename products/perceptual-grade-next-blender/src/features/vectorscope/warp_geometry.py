@@ -158,7 +158,7 @@ def project_handle(warp, index, point, side):
     # Converting a straight drag to polar coordinates can add a few ulps
     # to the hue. Keep the original orientation even at the spread limit.
     hue_delta = math.remainder(requested[1] - warp.field(fields[1])[index], 360.)
-    if abs(hue_delta) <= 8. * math.ulp(360.):
+    if side is None and abs(hue_delta) <= 8. * math.ulp(360.):
         return project(warp, active_index=index, active_field=fields[0], requested=requested[0])
     return project_pair(warp, active_index=index,
                         active_fields=fields,

@@ -7,6 +7,7 @@ validated before a grade kernel is published.
 
 # pg-book: technical-report/en#grade-policy.warp-projection
 
+import cmath
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
@@ -132,6 +133,11 @@ def sector_certificate(left, right, sector):
     lower bound uses the eight DCTL intervals and a Lipschitz bound for the
     sinusoidal term, so narrow folds cannot pass between samples.
     """
+    return _sector_margin(left, right, sector, sign_only=True) > 0.
+
+
+def _sector_margin(left, right, sector, *, sign_only=False):
+    """Signed slack of the existing determinant and angular-derivative tests."""
     dx = right[:, 0] - left[:, 0]
     dy = right[:, 1] - left[:, 1]
     determinant = (_cross(left[:, 0], left[:, 1]),
@@ -145,8 +151,10 @@ def sector_certificate(left, right, sector):
         (_EPSILON + 128. * _FLOAT32_EPSILON) * scale * scale,
         math.inf,
     )
-    if _minimum_quadratic(determinant, 0., 1.) <= epsilon:
-        return False
+    minimum = _minimum_quadratic(determinant, 0., 1.)
+    determinant_margin = minimum - epsilon
+    if sign_only and determinant_margin <= 0.:
+        return determinant_margin
 
     xx = _cross(left[:, 0], dx)
     yy = _cross(left[:, 1], dy)
@@ -154,9 +162,11 @@ def sector_certificate(left, right, sector):
     qc = .5 * (xx - yy)
     qs = .5 * (_cross(left[:, 0], dy) + _cross(left[:, 1], dx))
     amplitude = math.hypot(qc, qs)
-    if _SECTOR * _minimum_quadratic(determinant, 0., 1.) + q0 - amplitude > epsilon:
-        return True
+    global_margin = _SECTOR * minimum + q0 - amplitude - epsilon
+    if sign_only and global_margin > 0.:
+        return global_margin
 
+    interval_margin = math.inf
     for interval in range(8):
         low = interval / 8.
         high = (interval + 1) / 8.
@@ -165,9 +175,10 @@ def sector_certificate(left, right, sector):
         angle_twice = 2. * (_ORIGIN + (sector + middle) * _SECTOR)
         q = q0 + qc * math.cos(angle_twice) + qs * math.sin(angle_twice)
         lower_bound = _SECTOR * det_minimum + q - .125 * _SECTOR * amplitude
-        if lower_bound <= epsilon:
-            return False
-    return True
+        interval_margin = min(interval_margin, lower_bound - epsilon)
+        if sign_only and interval_margin <= 0.:
+            return interval_margin
+    return min(determinant_margin, max(global_margin, interval_margin))
 
 
 def _radial_gaps(settings):
@@ -482,6 +493,129 @@ def _push_hues(candidate, index, direction, gap_origins, max_push):
     return moved if moved is not None and certificate(moved) else None
 
 
+def _perpendicular_numeric(base, index, fields, start, wanted):
+    """Walk the authored coordinates to their first certification limit."""
+    def at(fraction):
+        return _set_anchor(base, index, dict(zip(fields, _mix(start, wanted, fraction))))
+
+    previous = base
+    for step in range(1, 25):
+        high = step / 24.
+        trial = at(high)
+        if certificate(trial):
+            previous = trial
+            continue
+        low = (step - 1) / 24.
+        for _ in range(18):
+            middle = .5 * (low + high)
+            trial = at(middle)
+            if certificate(trial):
+                low, previous = middle, trial
+            else:
+                high = middle
+        break
+    return previous
+
+
+def _diamond_target(point, press_hue):
+    """Route a Cartesian pointer continuously through the legal half-annulus."""
+    inner, outer = (1. + .01 * value for value in FIELD_RANGES["perpendicular_spread"])
+    low, high = FIELD_RANGES["perpendicular_hue_offset"]
+    # Behind the midpoint, the nearest point in the legal half-plane lies
+    # on its vertical diameter. Keep its height to follow either hue limit.
+    front = complex(max(0., point.real), point.imag)
+    radius = abs(front)
+    hue = math.degrees(cmath.phase(front))
+    if radius < inner:
+        # At zero the pointer supplies no direction. Crossing straight
+        # through it spends further pointer travel on the inner arc. Turn
+        # toward the limit with more room (positive for a centered press).
+        behind = max(0., -point.real)
+        turn = math.degrees(behind / inner)
+        center = min(high, press_hue + turn) if press_hue <= 0. else max(low, press_hue - turn)
+        hue = center + (hue - center) * (radius / inner)
+    return cmath.rect(max(inner, min(outer, radius)), hue * _DEG)
+
+
+def _project_diamond(base, index, spread, hue):
+    """Continue from the press-time tangent, in units of neutral handle length."""
+    press_hue = base.perpendicular_hue_offset[index]
+    start = cmath.rect(1. + .01 * base.perpendicular_spread[index], press_hue * _DEG)
+    pointer = cmath.rect(max(0., 1. + .01 * spread), hue * _DEG)
+    left = (index - 1) % 6
+    previous_matrix = anchor_matrix(base, left)
+    following_matrix = anchor_matrix(base, (index + 1) % 6)
+
+    def controls(point):
+        angle = math.degrees(cmath.phase(point))
+        if abs(angle - press_hue) <= 8. * math.ulp(360.):
+            angle = press_hue
+        return {"perpendicular_spread": min(90., max(-90., (abs(point) - 1.) * 100.)),
+                "perpendicular_hue_offset": min(90., max(-90., angle))}
+
+    def margin(point):
+        columns = _anchor_columns(index, base.radial_spread[index], base.radial_hue_offset[index],
+                                  (abs(point) - 1.) * 100., math.degrees(cmath.phase(point)))
+        matrix = np.array(columns).T
+        return min(_sector_margin(previous_matrix, matrix, left),
+                   _sector_margin(matrix, following_matrix, index))
+
+    def advance(current, destination, previous, travel):
+        # A single move is local even if a pointer event crosses the entire
+        # chart. Correct the attempted step along the inward certificate
+        # normal so the remaining motion follows the boundary.
+        delta = destination - current
+        trial = current + delta / max(1., abs(delta) / travel)
+        for _ in range(8):
+            trial = _diamond_target(trial, press_hue)
+            candidate = _set_anchor(base, index, controls(trial))
+            if certificate(candidate):
+                return candidate
+            slack = margin(trial)
+            epsilon = 1.e-5
+            normal = complex(margin(trial + epsilon) - margin(trial - epsilon),
+                             margin(trial + epsilon * 1j) - margin(trial - epsilon * 1j))
+            normal /= 2. * epsilon
+            if abs(normal) < 1.e-12:
+                break
+            # Leave enough interior slack for the final binary32 controls.
+            correction = max(0., -slack) / abs(normal) + 2. * _FLOAT32_EPSILON
+            corrected = trial + normal / abs(normal) * correction
+            if abs(corrected - current) > 1.01 * travel:
+                break
+            trial = corrected
+
+        # At a corner the limiting normal can change within the correction.
+        # Keep the certified portion of this local step.
+        low, high = 0., 1.
+        for _ in range(16):
+            middle = .5 * (low + high)
+            point = _diamond_target(current + middle * (trial - current), press_hue)
+            candidate = _set_anchor(base, index, controls(point))
+            if certificate(candidate):
+                low, previous = middle, candidate
+            else:
+                high = middle
+        return previous
+
+    step_length = .08
+    current = start
+    accepted = base
+    distance = abs(pointer - start)
+    direction = (pointer - start) / distance if distance else 0j
+    full_steps = min(64, int(distance / step_length))
+    for step in range(1, full_steps + 1):
+        destination = _diamond_target(start + direction * (step * step_length), press_hue)
+        accepted = advance(current, destination, accepted, step_length)
+        current = cmath.rect(1. + .01 * accepted.perpendicular_spread[index],
+                             accepted.perpendicular_hue_offset[index] * _DEG)
+    remaining = distance - full_steps * step_length
+    if remaining > 0.:
+        destination = _diamond_target(pointer, press_hue)
+        accepted = advance(current, destination, accepted, min(remaining, step_length))
+    return accepted
+
+
 def _author_edit(settings, index, fields, values, target_for_spoke=None):
     if (not isinstance(settings, Warp6Settings) or type(index) is not int or index not in range(6)
             or len(fields) != len(values) or not all(math.isfinite(value) for value in values)):
@@ -494,25 +628,20 @@ def _author_edit(settings, index, fields, values, target_for_spoke=None):
         return tuple(min(high, max(low, value)) for value, (low, high) in zip(values, limits))
 
     wanted = bounded(values)
+    if all(field.startswith("perpendicular_") for field in fields):
+        if target_for_spoke is not None:
+            return _project_diamond(base, index, *target_for_spoke(
+                base.radial_spread[index], base.radial_hue_offset[index]))
+        return _perpendicular_numeric(base, index, fields, start, wanted)
     direct = _set_anchor(base, index, dict(zip(fields, wanted)))
-    if certificate(direct) and (target_for_spoke is None or wanted == values):
+    if certificate(direct):
         return direct
     radial_hue = base.radial_hue_offset[index]
     gaps = _radial_gaps(base)
     gap_origins = tuple(gap - base.radial_hue_offset[(i + 1) % 6] + base.radial_hue_offset[i]
                         for i, gap in enumerate(gaps))
 
-    # When a diamond cannot reach the pointer exactly, compare feasible
-    # handles in the plane. The common half-length and rotation cancel from
-    # the distance between the requested and stored tangent vectors.
     def distance(candidate):
-        if target_for_spoke is not None:
-            spread, hue = target_for_spoke(candidate.radial_spread[index],
-                                           candidate.radial_hue_offset[index])
-            needed = 1. + .01 * spread
-            actual = 1. + .01 * candidate.perpendicular_spread[index]
-            half_angle = .5 * _DEG * (hue - candidate.perpendicular_hue_offset[index])
-            return (actual - needed) ** 2 + 4. * actual * needed * math.sin(half_angle) ** 2
         return sum(((candidate.field(field)[index] - value) / (high - low)) ** 2
                    for field, value, (low, high) in zip(fields, wanted, limits))
 
@@ -524,45 +653,6 @@ def _author_edit(settings, index, fields, values, target_for_spoke=None):
         error = distance(candidate)
         if error < smallest_error:
             closest, smallest_error = candidate, error
-
-    perpendicular_edit = all(field.startswith("perpendicular_") for field in fields)
-    if perpendicular_edit:
-        # Perpendicular authoring owns only the selected tangent. Walk from the
-        # press-time settings toward each requested axis combination and stop
-        # at the first uncertified point without moving the radial spoke.
-        paths = [wanted]
-        if len(fields) == 2:
-            paths.extend(((wanted[0], start[1]), (start[0], wanted[1])))
-        for end in paths:
-            previous_fraction = 0.
-            previous = base
-            for step in range(1, 25):
-                fraction = step / 24.
-                target = tuple(a + fraction * (b - a) for a, b in zip(start, end))
-                trial = _set_anchor(base, index, dict(zip(fields, target)))
-                if certificate(trial):
-                    if target_for_spoke is None or target == values:
-                        return trial
-                    remember(trial)
-                    previous_fraction, previous = fraction, trial
-                    continue
-
-                low, high = previous_fraction, fraction
-                for _ in range(14):
-                    middle = .5 * (low + high)
-                    bounded_target = tuple(a + middle * (b - a)
-                                           for a, b in zip(start, end))
-                    boundary = _set_anchor(base, index, dict(zip(fields, bounded_target)))
-                    if certificate(boundary):
-                        low, previous = middle, boundary
-                    else:
-                        high = middle
-                if target_for_spoke is None or low > 0.:
-                    remember(previous)
-                break
-            else:
-                remember(previous)
-        return closest
 
     def solve(target):
         candidate = _set_anchor(base, index, dict(zip(fields, target)))

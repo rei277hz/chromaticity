@@ -127,9 +127,12 @@ offset, so the angle between the line and the guide can change.
 Selecting a circle or diamond exposes the five numeric controls for that
 hue anchor, including exposure in stops. Perpendicular diamonds and numeric
 controls change only the selected anchor's perpendicular spread and hue
-offset. They keep its radial spoke fixed and cannot push another hue. When a
-requested perpendicular setting would fail certification, the control clamps
-to the closest certified setting.
+offset. A diamond follows the pointer from its press-time position. At a
+control or certification limit, it slides along the reachable boundary while
+that brings it closer to the pointer. At minimum spread (−90%), dragging
+across the midpoint guides the diamond around the minimum-length arc. At the
+midpoint itself, the press-time hue resolves the direction. A perpendicular
+slider adjusts a single value until it reaches its first limit.
 
 A radial circle drag keeps its perpendicular settings fixed. When radial hue
 movement would fold the sector ahead, the immediate neighboring radial hue

@@ -2061,6 +2061,81 @@ class VectorscopeTests(unittest.TestCase):
                     self.assertEqual(after[:index] + after[index + 1:],
                                      before[:index] + before[index + 1:])
 
+    def test_perpendicular_diamond_slides_at_certification_boundary(self):
+        geometry = self.warp_geometry
+        warp = self.kernel.Warp6Settings(exposure_stops=(.25,) * 6)
+        index = 0
+        for side in (-1, 1):
+            midpoint = .5 * geometry.radial_point(warp, index)
+            tangent = geometry.perpendicular_point(warp, index, side) - midpoint
+            normal = np.array((-tangent[1], tangent[0]))
+            # Increasing both controls first reaches the reported 66.56 limit.
+            # Swing farther around the spoke to cross the former switch from
+            # the combined candidate to the offset-only candidate.
+            targets = []
+            for offset in np.arange(62., 129., 1.):
+                angle = np.deg2rad(offset)
+                spread = min(offset, 90.)
+                targets.append(midpoint + (1. + spread / 100.) *
+                               (np.cos(angle) * tangent + np.sin(angle) * normal))
+
+            moves = [geometry.project_handle(warp, index, target, side) for target in targets]
+            for moved in moves:
+                self.assertTrue(self.kernel.certificate(moved))
+                self.assertEqual(replace(
+                    moved, perpendicular_spread=(0.,) + moved.perpendicular_spread[1:],
+                    perpendicular_hue_offset=(0.,) + moved.perpendicular_hue_offset[1:],
+                ), warp)
+            spreads = [moved.perpendicular_spread[index] for moved in moves]
+            offsets = [moved.perpendicular_hue_offset[index] for moved in moves]
+            # A one-degree pointer step used to reset the spread by ~66 points.
+            self.assertLess(np.max(np.abs(np.diff(spreads))), 6.)
+            self.assertLess(np.max(np.abs(np.diff(offsets))), 6.)
+            self.assertGreater(max(offsets) - offsets[0], 8.)
+            for i in range(len(targets) - 1, -1, -8):
+                self.assertEqual(geometry.project_handle(warp, index, targets[i], side), moves[i])
+
+    def test_perpendicular_diamond_routes_around_the_minimum_spread(self):
+        geometry = self.warp_geometry
+        warp = self.kernel.Warp6Settings()
+        index = 0
+        for side in (-1, 1):
+            midpoint = .5 * geometry.radial_point(warp, index)
+            tangent = geometry.perpendicular_point(warp, index, side) - midpoint
+            at_center = geometry.project_handle(warp, index, midpoint, side)
+            self.assertEqual(at_center.perpendicular_spread[index], -90.)
+            self.assertEqual(at_center.perpendicular_hue_offset[index],
+                             warp.perpendicular_hue_offset[index])
+
+            # Cross the midpoint and keep dragging behind it. An exact
+            # crossing must take a reproducible arc rather than flip 90° at
+            # the first pointer event beyond the midpoint.
+            targets = [midpoint - distance * tangent for distance in np.linspace(0., .25, 101)]
+            moves = [geometry.project_handle(warp, index, target, side) for target in targets]
+            self.assertTrue(all(self.kernel.certificate(moved) for moved in moves))
+            offsets = [moved.perpendicular_hue_offset[index] for moved in moves]
+            self.assertLess(np.max(np.abs(np.diff(offsets))), 6.)
+            self.assertGreater(abs(offsets[-1]), 10.)
+            for i in range(len(targets) - 1, -1, -20):
+                self.assertEqual(geometry.project_handle(warp, index, targets[i], side), moves[i])
+
+    def test_perpendicular_diamond_stays_continuous_at_an_aligned_drag(self):
+        geometry = self.warp_geometry
+        index = 5
+        warp = self.kernel.Warp6Settings(perpendicular_hue_offset=(0.,) * 5 + (70.,))
+        midpoint = .5 * geometry.radial_point(warp, index)
+        for side in (-1, 1):
+            tangent = geometry.perpendicular_point(warp, index, side) - midpoint
+            normal = np.array((-tangent[1], tangent[0]))
+            target = midpoint + 1.9 * tangent
+            aligned = geometry.project_handle(warp, index, target, side)
+            for sign in (-1., 1.):
+                nearby = geometry.project_handle(warp, index, target + sign * 1.e-7 * normal, side)
+                self.assertAlmostEqual(nearby.perpendicular_spread[index],
+                                       aligned.perpendicular_spread[index], delta=.001)
+                self.assertAlmostEqual(nearby.perpendicular_hue_offset[index],
+                                       aligned.perpendicular_hue_offset[index], delta=.001)
+
     def test_warp_picks_each_perpendicular_diamond_and_leaves_the_segment_inert(self):
         geometry = self.warp_geometry
         settings = self._grade_settings

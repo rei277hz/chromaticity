@@ -23,10 +23,11 @@ with exposure stops beyond ±0.5 evaluate at the nearest limit, including
 animated frames.
 Perpendicular spread ranges from −90% to +90% and perpendicular hue offset from −90° to +90°.
 Radial hue offset ranges from −180° to +180°. Grade edits use certified
-per-grade limits. Perpendicular controls change only the selected anchor's
-perpendicular spread and hue offset. They cannot turn or resize its radial
-spoke, or push another hue. If the requested setting is not certified, the
-edit clamps to the closest certified perpendicular settings.
+per-grade limits. Dragging a perpendicular diamond changes only the selected
+anchor's perpendicular spread and hue offset. When the pointer reaches a
+limit, the diamond slides along the reachable boundary for as long as it can
+follow the drag. Each perpendicular slider adjusts its own value up to the
+first limit.
 
 Radial controls may push the immediate neighboring radial hue when required
 to preserve invertibility. The maximum push is the selected hue movement times
