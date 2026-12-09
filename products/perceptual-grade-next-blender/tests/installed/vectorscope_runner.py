@@ -1014,7 +1014,7 @@ def exercise_drags():
     assert pointer.settings(warp_node) == before
     offset = .5 * (positive - negative)
     # Request a diamond position beyond the selected perpendicular axis's
-    # range. Its spoke can follow without turning the other five tangents.
+    # range. The anchor's radial spoke remains fixed and the diamond clamps.
     delta = 1.5 * np.array((-offset[1], offset[0])) - 1.3 * offset
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.ed.undo_push(message="Before Warp perpendicular drag") == {"FINISHED"}
@@ -1029,8 +1029,8 @@ def exercise_drags():
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     projected = pointer.settings(warp_node).warp
     assert projected.perpendicular_hue_offset[0] > before.warp.perpendicular_hue_offset[0]
-    assert (projected.radial_hue_offset[0], projected.radial_spread[0]) != (
-        before.warp.radial_hue_offset[0], before.warp.radial_spread[0])
+    assert projected.radial_hue_offset == before.warp.radial_hue_offset
+    assert projected.radial_spread == before.warp.radial_spread
     changed_anchors = {
         index for index in range(6)
         if any(getattr(warp_node, f"warp_{field}_{index}") != before_values[
@@ -1038,8 +1038,8 @@ def exercise_drags():
                for field in ("radial_spread", "radial_hue_offset",
                              "perpendicular_spread", "perpendicular_hue_offset"))
     }
-    assert changed_anchors <= {0, 1, 5} and len(changed_anchors) <= 3, changed_anchors
-    for index in (2, 3, 4):
+    assert changed_anchors <= {0}, changed_anchors
+    for index in range(1, 6):
         for field in ("radial_spread", "radial_hue_offset",
                       "perpendicular_spread", "perpendicular_hue_offset"):
             name = f"warp_{field}_{index}"

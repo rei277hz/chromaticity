@@ -453,8 +453,8 @@ def _first_feasible(probe, *, samples=12):
     return None
 
 
-def _push_hues(candidate, index, direction, gap_origins):
-    """Push one immediate radial neighbor without propagating around the wheel."""
+def _push_hues(candidate, index, direction, gap_origins, max_push):
+    """Push one immediate radial neighbor within its damped hue budget."""
     if direction == 0:
         return None
     neighbor = (index + direction) % 6
@@ -468,7 +468,7 @@ def _push_hues(candidate, index, direction, gap_origins):
     tangent = candidate.perpendicular_hue_offset[neighbor]
     tangent = hue + (tangent - hue + 180.) % 360. - 180.
     travel = max(0., min(direction * (bound - hue),
-                         90. + direction * (tangent - hue)))
+                         90. + direction * (tangent - hue), max_push))
     if travel == 0.:
         return None
 
@@ -497,7 +497,6 @@ def _author_edit(settings, index, fields, values, target_for_spoke=None):
     direct = _set_anchor(base, index, dict(zip(fields, wanted)))
     if certificate(direct) and (target_for_spoke is None or wanted == values):
         return direct
-    radial_spread = base.radial_spread[index]
     radial_hue = base.radial_hue_offset[index]
     gaps = _radial_gaps(base)
     gap_origins = tuple(gap - base.radial_hue_offset[(i + 1) % 6] + base.radial_hue_offset[i]
@@ -526,85 +525,58 @@ def _author_edit(settings, index, fields, values, target_for_spoke=None):
         if error < smallest_error:
             closest, smallest_error = candidate, error
 
-    def solve(target, pointer=None):
-        candidate = _set_anchor(base, index, dict(zip(fields, target)))
-        if certificate(candidate):
-            if pointer is None or target == values:
-                return candidate
-            remember(candidate)
-        radial_delta = candidate.radial_hue_offset[index] - radial_hue
-        tangent_delta = candidate.perpendicular_hue_offset[index] - base.perpendicular_hue_offset[index]
-        turn = radial_delta or tangent_delta
-        direction = (turn > 0.) - (turn < 0.)
-        if not all(field.startswith("perpendicular_") for field in fields):
-            return _push_hues(candidate, index, direction, gap_origins)
-
-        def assisted(spread, hue, allow_push):
-            edits = dict(zip(fields, target))
-            exact = True
-            if pointer is not None:
-                needed = tuple(pointer(spread, hue))
-                clipped = bounded(needed)
-                edits.update(zip(fields, clipped))
-                exact = needed == clipped
-            edits.update(radial_spread=spread, radial_hue_offset=hue)
-            trial = _set_anchor(base, index, edits)
-            if not certificate(trial):
-                if not allow_push:
-                    return None
-                # The two diamonds can need opposite midpoint motion for
-                # the same tangent edit. Follow the actual radial motion.
-                push_direction = (hue > radial_hue) - (hue < radial_hue)
-                back = (index - 1) % 6 if push_direction > 0 else index
-                if not _edge_valid(trial, back, gap_origins):
-                    return None
-                trial = _push_hues(trial, index, push_direction, gap_origins)
-                if trial is None:
-                    return None
-            if not exact:
-                remember(trial)
-                return None
-            return trial
-
-        # A numeric tangent edit can turn the spoke toward its requested hue.
-        # A chart target instead constrains the endpoint of the diamond, so
-        # either sign of spoke rotation may move the midpoint toward it.
-        hue_bound = 180. if direction > 0 else -180.
-        turn_limit = min(abs(turn), abs(hue_bound - radial_hue))
-        turns = [direction * turn_limit] if turn_limit else []
-        if pointer is not None and turns:
-            for bound in (-180., 180.):
-                delta = bound - radial_hue
-                if delta and delta not in turns:
-                    turns.append(delta)
-        motions = [(0., dh) for dh in turns]
-        for limit in (150., -100.):
-            resize = limit - radial_spread
-            if resize:
-                motions.append((resize, 0.))
-                motions.extend((resize, dh) for dh in turns)
-        for allow_push in (False, True):
-            best = None
-            best_cost = math.inf
-            for ds, dh in motions:
-                if allow_push and not dh:
+    perpendicular_edit = all(field.startswith("perpendicular_") for field in fields)
+    if perpendicular_edit:
+        # Perpendicular authoring owns only the selected tangent. Walk from the
+        # press-time settings toward each requested axis combination and stop
+        # at the first uncertified point without moving the radial spoke.
+        paths = [wanted]
+        if len(fields) == 2:
+            paths.extend(((wanted[0], start[1]), (start[0], wanted[1])))
+        for end in paths:
+            previous_fraction = 0.
+            previous = base
+            for step in range(1, 25):
+                fraction = step / 24.
+                target = tuple(a + fraction * (b - a) for a, b in zip(start, end))
+                trial = _set_anchor(base, index, dict(zip(fields, target)))
+                if certificate(trial):
+                    if target_for_spoke is None or target == values:
+                        return trial
+                    remember(trial)
+                    previous_fraction, previous = fraction, trial
                     continue
 
-                def probe(amount):
-                    return assisted(radial_spread + ds * amount,
-                                    radial_hue + dh * amount, allow_push)
+                low, high = previous_fraction, fraction
+                for _ in range(14):
+                    middle = .5 * (low + high)
+                    bounded_target = tuple(a + middle * (b - a)
+                                           for a, b in zip(start, end))
+                    boundary = _set_anchor(base, index, dict(zip(fields, bounded_target)))
+                    if certificate(boundary):
+                        low, previous = middle, boundary
+                    else:
+                        high = middle
+                if target_for_spoke is None or low > 0.:
+                    remember(previous)
+                break
+            else:
+                remember(previous)
+        return closest
 
-                trial = _first_feasible(probe)
-                if trial is not None:
-                    cost = ((trial.radial_spread[index] - radial_spread) / 250.) ** 2
-                    cost += ((trial.radial_hue_offset[index] - radial_hue) / 180.) ** 2
-                    if cost < best_cost:
-                        best, best_cost = trial, cost
-            if best is not None:
-                return best
-        return None
+    def solve(target):
+        candidate = _set_anchor(base, index, dict(zip(fields, target)))
+        if certificate(candidate):
+            return candidate
+        radial_delta = candidate.radial_hue_offset[index] - radial_hue
+        if not all(field.startswith("radial_") for field in fields):
+            return None
+        direction = (radial_delta > 0.) - (radial_delta < 0.)
+        damping = min(1., max(0., 1. + .01 * candidate.radial_spread[index]))
+        max_push = abs(radial_delta) * damping
+        return _push_hues(candidate, index, direction, gap_origins, max_push)
 
-    accepted = solve(wanted, target_for_spoke)
+    accepted = solve(wanted)
     if accepted is not None:
         return accepted
 

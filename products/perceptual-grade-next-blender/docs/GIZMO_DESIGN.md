@@ -125,19 +125,21 @@ follows it. The line's direction follows the anchor's perpendicular hue
 offset, so the angle between the line and the guide can change.
 
 Selecting a circle or diamond exposes the five numeric controls for that
-hue anchor, including exposure in stops. A diamond first changes its own
-perpendicular settings. When that reaches a limit, the selected spoke can
-turn and resize to follow the pointer. A direct circle drag keeps its
-perpendicular settings fixed. When a turn would fold the sector ahead, the
-adjacent radial hue can move in the drag direction. Only the selected anchor
-and its two immediate neighbors may change shape settings. The opposite three
-anchors keep all shape settings fixed. If those local settings cannot satisfy
-the drag while preserving invertibility, the handle stops at the closest
-certified position. A spread-only edit preserves the hues.
+hue anchor, including exposure in stops. Perpendicular diamonds and numeric
+controls change only the selected anchor's perpendicular spread and hue
+offset. They keep its radial spoke fixed and cannot push another hue. When a
+requested perpendicular setting would fail certification, the control clamps
+to the closest certified setting.
 
-The gizmo and sidebar use the same limits. A handle can continue to change
-spread at an angular limit while the local geometry remains invertible.
-Retracing the drag unwinds any adjustments, including those across the
+A radial circle drag keeps its perpendicular settings fixed. When radial hue
+movement would fold the sector ahead, the immediate neighboring radial hue
+can move in the drag direction. Its movement is capped at the selected hue
+movement times `clamp(1 + radial spread / 100, 0, 1)`, measured from the
+press-time settings. The cap is zero at −100% radial spread and reaches
+one-to-one at 0% and above. Only the selected anchor and its immediate neighbor
+can change shape settings. If the cap cannot preserve invertibility, the
+selected radial edit clamps to a certified position. The gizmo and sidebar
+share these rules. Retracing unwinds the adjustments, including across the
 330°–30° seam. Release keeps the result and Escape restores the press-time
 settings.
 

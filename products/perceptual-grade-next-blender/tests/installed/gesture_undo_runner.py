@@ -216,8 +216,12 @@ assert first_warp.radial_hue_offset[1] > 0.
 assert first_warp.perpendicular_hue_offset == (0.,) * 6
 commit_handle("warp_perpendicular_hue_offset_4", -90.)
 second_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
-assert second_warp.perpendicular_hue_offset[4] == -90.
-assert second_warp.radial_hue_offset[4] < first_warp.radial_hue_offset[4]
+assert second_warp.perpendicular_hue_offset[4] < 0.
+assert second_warp.radial_hue_offset == first_warp.radial_hue_offset
+assert second_warp.radial_spread == first_warp.radial_spread
+for field in ("perpendicular_spread", "perpendicular_hue_offset"):
+    for index in set(range(6)) - {4}:
+        assert second_warp.field(field)[index] == first_warp.field(field)[index]
 undo()
 assert nodes._warp_settings(current_node().pg_grade.pg_settings) == first_warp
 undo()

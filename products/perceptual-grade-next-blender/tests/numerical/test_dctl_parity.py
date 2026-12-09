@@ -173,8 +173,12 @@ class DctlParityTests(unittest.TestCase):
                     self.assertLess(settings.radial_hue_offset[0], degrees)
                     self.assertEqual(settings.perpendicular_hue_offset, (0.,) * 6)
                 else:
-                    self.assertEqual(settings.perpendicular_hue_offset[0], degrees)
-                    self.assertEqual(settings.radial_hue_offset[1:], (0.,) * 5)
+                    self.assertLess(settings.perpendicular_hue_offset[0], 0.)
+                    self.assertGreater(settings.perpendicular_hue_offset[0], degrees)
+                    self.assertEqual(settings.radial_hue_offset, (0.,) * 6)
+                    self.assertEqual(settings.radial_spread, (0.,) * 6)
+                    self.assertEqual(settings.perpendicular_hue_offset[1:], (0.,) * 5)
+                    self.assertEqual(settings.perpendicular_spread[1:], (0.,) * 5)
                 controls = warp_controls(settings)
                 self.assert_chain_matches({"warp6": controls}, reference.Settings(warp=asdict(settings)),
                                           Settings(warp=settings))

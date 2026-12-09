@@ -175,16 +175,18 @@ class Warp6Tests(unittest.TestCase):
         self.assertTrue(certificate(projected))
         self.assertEqual(projected.radial_hue_offset[0], requested)
 
-    def test_large_perpendicular_skew_uses_its_own_spoke_first(self):
+    def test_perpendicular_skew_changes_only_the_selected_tangent(self):
         base = Warp6Settings(exposure_stops=(.5, 0., -.5, .25, 0., -.25))
         for sign in (-1., 1.):
-            for index in (0, 5):
+            for index in range(6):
                 settings = project(base, active_field="perpendicular_hue_offset",
                                    active_index=index, requested=sign * 90.)
                 with self.subTest(index=index, sign=sign):
                     self.assertTrue(certificate(settings))
-                    self.assertEqual(settings.perpendicular_hue_offset[index], sign * 90.)
-                    self.assertGreater(sign * settings.radial_hue_offset[index], 0.)
+                    self.assertGreater(sign * settings.perpendicular_hue_offset[index], 0.)
+                    self.assertLessEqual(abs(settings.perpendicular_hue_offset[index]), 90.)
+                    self.assertEqual(settings.radial_hue_offset, base.radial_hue_offset)
+                    self.assertEqual(settings.radial_spread, base.radial_spread)
                     for other in set(range(6)) - {index}:
                         for field in FIELD_RANGES:
                             self.assertEqual(settings.field(field)[other], base.field(field)[other])
@@ -192,6 +194,29 @@ class Warp6Tests(unittest.TestCase):
                     states = np.array(((0., 1., 0.), (40., -2., 3.), (-20., 5., -4.)))
                     restored = apply_state(apply_state(states, settings), settings, invert=True)
                     np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
+
+    def test_radial_neighbor_push_is_damped_by_selected_spoke_radius(self):
+        for spread in (-100., -75., 0., 50.):
+            damping = min(1., max(0., 1. + spread / 100.))
+            for index, sign in ((0, 1.), (0, -1.), (5, 1.), (5, -1.)):
+                radial_spreads = [0.] * 6
+                radial_spreads[index] = spread
+                base = Warp6Settings(radial_spread=tuple(radial_spreads))
+                edited = project(base, active_field="radial_hue_offset", active_index=index,
+                                 requested=sign * 160.)
+                self.assertTrue(certificate(edited))
+                neighbor = (index + int(sign)) % 6
+                selected_motion = abs(edited.radial_hue_offset[index] -
+                                       base.radial_hue_offset[index])
+                neighbor_motion = sign * (edited.radial_hue_offset[neighbor] -
+                                          base.radial_hue_offset[neighbor])
+                with self.subTest(spread=spread, index=index, sign=sign):
+                    self.assertGreaterEqual(neighbor_motion, 0.)
+                    self.assertLessEqual(neighbor_motion, damping * selected_motion + 1.e-4)
+                    if spread == -100.:
+                        self.assertEqual(neighbor_motion, 0.)
+                    if spread == -75.:
+                        self.assertGreater(neighbor_motion, 0.)
 
     def test_pure_spread_edits_preserve_every_hue(self):
         base = Warp6Settings(radial_hue_offset=(8.,) * 6,

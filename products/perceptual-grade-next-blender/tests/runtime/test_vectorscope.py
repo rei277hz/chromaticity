@@ -2033,27 +2033,31 @@ class VectorscopeTests(unittest.TestCase):
                         self.assertEqual(moved.radial_hue_offset, warp.radial_hue_offset)
                         self.assertEqual(moved.perpendicular_hue_offset, warp.perpendicular_hue_offset)
 
-    def test_warp_diamond_tracks_pointer_when_its_spoke_must_move(self):
+    def test_warp_diamond_clamps_without_moving_its_spoke(self):
         geometry = self.warp_geometry
         warp = self.kernel.Warp6Settings()
         index = 2
         midpoint = .5 * geometry.radial_point(warp, index)
-        # Both targets lie beyond the longest tangent at the original midpoint.
-        # Moving the selected spoke makes either target reachable.
+        radial_point = geometry.radial_point(warp, index)
+        # Both targets exceed the tangent controls. The diamond clamps at its
+        # original midpoint rather than turning or resizing the radial spoke.
         for side in (-1, 1):
             with self.subTest(side=side):
                 start = geometry.perpendicular_point(warp, index, side)
                 tangent = start - midpoint
                 target = midpoint + 2. * tangent + .2 * np.array((-tangent[1], tangent[0]))
                 projected = geometry.project_handle(warp, index, target, side)
-                np.testing.assert_allclose(geometry.perpendicular_point(projected, index, side),
-                                           target, atol=1.e-7, rtol=0.)
-                self.assertFalse(np.array_equal(.5 * geometry.radial_point(projected, index),
-                                                midpoint))
-                for name in ("radial_spread", "radial_hue_offset", "perpendicular_spread",
-                             "perpendicular_hue_offset"):
-                    before = warp.field(name)
-                    after = projected.field(name)
+                self.assertGreater(projected.perpendicular_spread[index],
+                                   warp.perpendicular_spread[index])
+                self.assertFalse(np.allclose(
+                    geometry.perpendicular_point(projected, index, side), target,
+                ))
+                np.testing.assert_array_equal(geometry.radial_point(projected, index), radial_point)
+                for field in ("radial_spread", "radial_hue_offset"):
+                    self.assertEqual(projected.field(field), warp.field(field))
+                for field in ("perpendicular_spread", "perpendicular_hue_offset"):
+                    before = warp.field(field)
+                    after = projected.field(field)
                     self.assertEqual(after[:index] + after[index + 1:],
                                      before[:index] + before[index + 1:])
 

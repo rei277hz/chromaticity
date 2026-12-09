@@ -75,14 +75,18 @@ class WarpRnaTests(unittest.TestCase):
         self.assertEqual(actual.exposure_stops, (-.5, .5, -.125, 0., 0., 0.))
         self.assertAlmostEqual(self.settings["warp_exposure_stops_0"], -.8)
 
-    def test_setter_stores_certified_compensation_and_unset_clears_active_value(self):
+    def test_perpendicular_setter_changes_only_selected_perpendicular_controls(self):
         settings = self.settings
+        initial = self.host._warp_settings(settings)
         settings.warp_perpendicular_hue_offset_0 = 90.
         actual = self.host._warp_settings(settings)
         self.assertTrue(self.kernel.certificate(actual))
-        self.assertEqual(actual.perpendicular_hue_offset[0], 90.)
-        self.assertGreater(actual.radial_hue_offset[0], 0.)
-        self.assertEqual(actual.radial_hue_offset[1:], (0.,) * 5)
+        self.assertEqual(actual.radial_hue_offset, initial.radial_hue_offset)
+        self.assertEqual(actual.radial_spread, initial.radial_spread)
+        self.assertEqual(actual.perpendicular_hue_offset[1:], initial.perpendicular_hue_offset[1:])
+        self.assertEqual(actual.perpendicular_spread[1:], initial.perpendicular_spread[1:])
+        self.assertGreater(actual.perpendicular_hue_offset[0], 0.)
+        self.assertLessEqual(actual.perpendicular_hue_offset[0], 90.)
 
         settings.property_unset("warp_perpendicular_hue_offset_0")
         reset = self.host._warp_settings(settings)

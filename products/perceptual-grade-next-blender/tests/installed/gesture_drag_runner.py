@@ -288,19 +288,26 @@ def run():
 
     initial = shape()
     initial_by_name = dict(zip(fields, initial, strict=True))
+
+    def assert_perpendicular_only(current):
+        current_by_name = dict(zip(fields, current, strict=True))
+        changed_anchors = {
+            anchor for name, (_field, anchor) in nodes._WARP_SHAPE_FIELDS.items()
+            if current_by_name[name] != initial_by_name[name]
+        }
+        assert changed_anchors <= {0}, changed_anchors
+        for name, (field, anchor) in nodes._WARP_SHAPE_FIELDS.items():
+            if field.startswith("radial_") or anchor != 0:
+                assert current_by_name[name] == initial_by_name[name], (name, current)
+
     yield from press()
     settings.warp_perpendicular_hue_offset_0 = 20.
     ordinary = shape()
+    assert_perpendicular_only(ordinary)
     settings.warp_perpendicular_hue_offset_0 = 90.
     endpoint = shape()
-    endpoint_by_name = dict(zip(fields, endpoint, strict=True))
-    assert settings.warp_radial_hue_offset_0 > 0.
-    changed_anchors = {
-        anchor for name, (_field, anchor) in nodes._WARP_SHAPE_FIELDS.items()
-        if endpoint_by_name[name] != initial_by_name[name]
-    }
-    assert changed_anchors <= {0, 1, 5} and len(changed_anchors) <= 3, changed_anchors
-    for anchor in (2, 3, 4):
+    assert_perpendicular_only(endpoint)
+    for anchor in range(1, 6):
         for field in ("radial_spread", "radial_hue_offset",
                       "perpendicular_spread", "perpendicular_hue_offset"):
             name = f"warp_{field}_{anchor}"

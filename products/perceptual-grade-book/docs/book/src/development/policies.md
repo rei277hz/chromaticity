@@ -92,17 +92,22 @@ policies share a sequence when they participate in the same interaction.
 
 <a id="grade-policy.warp-projection"></a>
 
-Warp checks the geometry of all six anchors together. Perpendicular edits
-first use the selected tangent. At its limit the selected spoke can follow.
-Direct radial edits keep the tangent fixed. If a turn would fold the sector
-ahead, the adjacent radial hue can move to preserve its certified gap. Only
-the selected anchor and its two immediate neighbors can change shape settings.
-The opposite three anchors remain fixed. When the local settings cannot satisfy
-the request, projection clamps to the closest certified result. Every accepted
-result passes the determinant and angular-derivative checks in every sector
-and preserves degree-one winding of the radial hue ring. Retracing the drag
-unwinds the adjustments. Release keeps the final positions, and cancel restores
-the positions from the start of the drag.
+Warp checks the geometry of all six anchors together. Perpendicular edits can
+change only the selected anchor's perpendicular spread and hue offset. Its
+radial spoke and all other anchors remain fixed. If the requested perpendicular
+settings cannot preserve certification, projection clamps to the closest
+certified pair.
+
+Radial edits can push the immediate neighboring radial hue to preserve its
+certified gap. The push is capped at the selected hue movement times
+`clamp(1 + radial spread / 100, 0, 1)`, measured from the gesture's starting
+settings. The cap is zero at −100% radial spread and reaches one-to-one at 0%
+and above. Only the selected anchor and its immediate neighbor can change shape
+settings. If this cap is insufficient, the selected radial edit clamps. Every
+accepted result passes the determinant and angular-derivative checks in every
+sector and preserves degree-one winding of the radial hue ring. Retracing the
+drag unwinds the adjustments. Release keeps the final positions, and cancel
+restores the positions from the start of the drag.
 
 The Warp numerical tests cover boundary projection, neighboring-handle
 compensation, control-family isolation, and forward/inverse round trips. The
