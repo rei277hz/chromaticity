@@ -12,6 +12,11 @@ import format as formatting
 
 
 PRODUCT = formatting.PRODUCT.as_posix()
+FORMAT_TOOLS = ["--buildifier", "/tools/buildifier", "--taplo", "/tools/taplo"]
+
+
+def format_argv(*arguments):
+    return ["format.py", *FORMAT_TOOLS, *arguments]
 
 
 class FormattingInventoryTests(unittest.TestCase):
@@ -120,43 +125,74 @@ class FormattingInventoryTests(unittest.TestCase):
         self.assertIn(["sl", "files", "--print0"], commands)
         self.assertIn(["sl", "status", "--unknown", "--no-status", "--print0"], commands)
 
-    def test_check_and_fix_pass_only_explicit_product_paths(self):
+    def test_check_and_fix_run_formatters_then_starlark_lint(self):
         self.write(f"{PRODUCT}/BUCK")
+        self.write(f"{PRODUCT}/PACKAGE")
+        self.write(f"{PRODUCT}/tools/example.bzl")
+        self.write(f"{PRODUCT}/tools/query.bxl")
         self.write(f"{PRODUCT}/blender_manifest.toml.in")
         self.write("products/versions.toml")
+        self.write(f"{PRODUCT}/requirements/example.inv", "{}\n")
         self.write("libraries/perceptual-grade-core/BUCK")
         self.write("products/perceptual-grade-blender/blender_manifest.toml")
         for arguments, mode in (([], "check"), (["--fix"], "fix")):
-            with self.subTest(mode=mode), patch.object(formatting.sys, "argv", ["format.py", *arguments]), \
-                    patch.object(formatting, "tool", side_effect=lambda name: name), \
-                    patch.object(formatting, "run", return_value=0) as run:
-                self.assertEqual(formatting.main(), 0)
+            results = [1, 0, 0, 0] if mode == "check" else [0, 0, 0, 0]
+            with self.subTest(mode=mode), patch.object(formatting.sys, "argv", format_argv(*arguments)), \
+                    patch.object(formatting, "tool", return_value="/tools/buck2") as tool, \
+                    patch.object(formatting, "run", side_effect=results) as run:
+                self.assertEqual(formatting.main(), int(mode == "check"))
             self.assertEqual(run.call_args_list[0].args[0],
-                             ["buildifier", f"-mode={mode}", "-lint=off", "-type=build", f"{PRODUCT}/BUCK"])
+                             ["/tools/buildifier", f"-mode={mode}", "-lint=off", "-type=build", f"{PRODUCT}/BUCK"])
             self.assertEqual(run.call_args_list[1].args[0],
-                             ["taplo", "fmt", "--config", str(formatting.TAPLO_CONFIG),
+                             ["/tools/buildifier", f"-mode={mode}", "-lint=off", "-type=bzl",
+                              f"{PRODUCT}/PACKAGE", f"{PRODUCT}/tools/example.bzl"])
+            self.assertEqual(run.call_args_list[2].args[0],
+                             ["/tools/taplo", "fmt", "--config", str(formatting.TAPLO_CONFIG),
                               *([] if arguments else ["--check"]),
                               f"{PRODUCT}/blender_manifest.toml.in", "products/versions.toml"])
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[3].args[0],
+                             ["/tools/buck2", "starlark", "lint",
+                              f"{PRODUCT}/tools/example.bzl", f"{PRODUCT}/tools/query.bxl"])
+            self.assertEqual(run.call_count, 4)
+            tool.assert_called_once_with("buck2")
 
-    def test_missing_starlark_files_do_not_expand_lint_to_other_products(self):
+    def test_starlark_lint_only_runs_for_product_bzl_or_bxl_files(self):
         self.write(f"{PRODUCT}/BUCK")
         self.write("products/perceptual-grade-blender/rules.bzl")
-        with patch.object(formatting.sys, "argv", ["format.py", "--starlark-lint"]), \
-                patch.object(formatting, "tool") as tool, patch.object(formatting, "run") as run:
+        with patch.object(formatting.sys, "argv", format_argv()), \
+                patch.object(formatting, "tool") as tool, patch.object(formatting, "run", return_value=0) as run:
             self.assertEqual(formatting.main(), 0)
         tool.assert_not_called()
-        run.assert_not_called()
+        run.assert_called_once_with(
+            ["/tools/buildifier", "-mode=check", "-lint=off", "-type=build", f"{PRODUCT}/BUCK"])
 
     def test_empty_format_group_never_invokes_a_recursive_default(self):
         self.write(f"{PRODUCT}/BUCK")
-        with patch.object(formatting.sys, "argv", ["format.py"]), \
-                patch.object(formatting, "tool", side_effect=lambda name: name) as tool, \
+        with patch.object(formatting.sys, "argv", format_argv()), \
+                patch.object(formatting, "tool") as tool, \
                 patch.object(formatting, "run", return_value=0) as run:
             self.assertEqual(formatting.main(), 0)
-        tool.assert_called_once_with("buildifier")
+        tool.assert_not_called()
         run.assert_called_once_with(
-            ["buildifier", "-mode=check", "-lint=off", "-type=build", f"{PRODUCT}/BUCK"])
+            ["/tools/buildifier", "-mode=check", "-lint=off", "-type=build", f"{PRODUCT}/BUCK"])
+
+    def test_starlark_lint_failure_fails_check(self):
+        self.write(f"{PRODUCT}/BUCK")
+        self.write(f"{PRODUCT}/tools/example.bzl")
+        with patch.object(formatting.sys, "argv", format_argv()), \
+                patch.object(formatting, "tool", return_value="/tools/buck2") as tool, \
+                patch.object(formatting, "run", side_effect=[0, 0, 1]) as run:
+            self.assertEqual(formatting.main(), 1)
+        self.assertEqual(run.call_args_list[-1].args[0],
+                         ["/tools/buck2", "starlark", "lint", f"{PRODUCT}/tools/example.bzl"])
+        tool.assert_called_once_with("buck2")
+
+    def test_formatter_paths_are_required_arguments(self):
+        with patch.object(formatting.sys, "argv", ["format.py", "--taplo", "/tools/taplo"]), \
+                redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                formatting.main()
+        self.assertEqual(raised.exception.code, 2)
 
     def test_inv_check_is_read_only_and_fix_preserves_unicode_and_order(self):
         name = f"{PRODUCT}/requirements/example.inv"
@@ -165,15 +201,15 @@ class FormattingInventoryTests(unittest.TestCase):
         path = self.root / name
         expected = '{\n  "z": [\n    3,\n    1,\n    2\n  ],\n  "a": "色"\n}\n'.encode("utf-8")
         errors = StringIO()
-        with patch.object(formatting.sys, "argv", ["format.py"]), redirect_stderr(errors):
+        with patch.object(formatting.sys, "argv", format_argv()), redirect_stderr(errors):
             self.assertEqual(formatting.main(), 1)
         self.assertIn(name, errors.getvalue())
         self.assertEqual(path.read_bytes(), original.encode("utf-8"))
-        with patch.object(formatting.sys, "argv", ["format.py", "--fix"]):
+        with patch.object(formatting.sys, "argv", format_argv("--fix")):
             self.assertEqual(formatting.main(), 0)
         self.assertEqual(path.read_bytes(), expected)
         for arguments in ([], ["--fix"]):
-            with patch.object(formatting.sys, "argv", ["format.py", *arguments]):
+            with patch.object(formatting.sys, "argv", format_argv(*arguments)):
                 self.assertEqual(formatting.main(), 0)
             self.assertEqual(path.read_bytes(), expected)
 
@@ -186,7 +222,7 @@ class FormattingInventoryTests(unittest.TestCase):
                 with self.subTest(contents=original, arguments=arguments):
                     self.write(name, original)
                     errors = StringIO()
-                    with patch.object(formatting.sys, "argv", ["format.py", *arguments]), redirect_stderr(errors):
+                    with patch.object(formatting.sys, "argv", format_argv(*arguments)), redirect_stderr(errors):
                         self.assertEqual(formatting.main(), 1)
                     self.assertIn(f"{name}: cannot format JSON:", errors.getvalue())
                     self.assertEqual((self.root / name).read_bytes(), original.encode("utf-8"))
@@ -199,7 +235,7 @@ class FormattingInventoryTests(unittest.TestCase):
         for name in excluded:
             self.write(name, "this is deliberately invalid JSON")
         for arguments in ([], ["--fix"]):
-            with patch.object(formatting.sys, "argv", ["format.py", *arguments]):
+            with patch.object(formatting.sys, "argv", format_argv(*arguments)):
                 self.assertEqual(formatting.main(), 0)
             for name in excluded:
                 self.assertEqual((self.root / name).read_text(), "this is deliberately invalid JSON")

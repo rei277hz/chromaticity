@@ -1,5 +1,10 @@
 load(":debian_package_urls.bzl", "DEBIAN_PACKAGE_URL_PINS")
 
+BUILDIFIER_URL = "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-linux-amd64"
+BUILDIFIER_SHA256 = "470844069d710d0b7740e55007071c63e4d00be89a833dce5d1a91790e84dc28"
+TAPLO_URL = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz"
+TAPLO_SHA256 = "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"
+
 DEBIAN_PACKAGE_URL_PIN_KEYS = sorted(DEBIAN_PACKAGE_URL_PINS.keys())
 DEBIAN_PACKAGE_URL_TARGETS = [
     {
@@ -20,6 +25,29 @@ DEBIAN_PACKAGE_URL_TARGETS = [
     for spec in DEBIAN_PACKAGE_URL_TARGETS
 ]
 
+http_file(
+    name = "buildifier",
+    out = "buildifier",
+    urls = [BUILDIFIER_URL],
+    sha256 = BUILDIFIER_SHA256,
+    executable = True,
+    visibility = ["PUBLIC"],
+)
+
+http_file(
+    name = "taplo_archive",
+    out = "taplo.gz",
+    urls = [TAPLO_URL],
+    sha256 = TAPLO_SHA256,
+)
+
+genrule(
+    name = "taplo",
+    srcs = [":taplo_archive"],
+    out = "taplo",
+    cmd = "gzip -dc $(location :taplo_archive) > $OUT && chmod +x $OUT",
+)
+
 filegroup(
     name = "debian_package_url_preflight",
     srcs = {
@@ -30,8 +58,12 @@ filegroup(
 )
 
 sh_binary(
-    name = "format_fix",
-    main = "format_fix.sh",
+    name = "format",
+    main = "format.sh",
+    resources = [
+        ":buildifier",
+        ":taplo",
+    ],
     visibility = ["PUBLIC"],
 )
 

@@ -23,10 +23,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-buck2
-        with:
-          formatters: "true"
-      - run: python3 tools/ci/format.py
-      - run: python3 tools/ci/format.py --starlark-lint
+      - name: Select local execution for the hosted checkout
+        run: python3 tools/ci/select_local.py .
+      - run: buck2 run //tools/ci:format --
       - name: Reject Debian snapshot package sources
         run: |
           if rg --hidden --glob '!.git/**' --glob '!buck-out/**' -n 'snapshot[.]debian[.]org' .; then
