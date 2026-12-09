@@ -168,7 +168,13 @@ class DctlParityTests(unittest.TestCase):
             with self.subTest(field=field):
                 settings = project(Warp6Settings(), active_field=field, active_index=0,
                                    requested=degrees)
-                self.assertEqual(getattr(settings, field)[0], degrees)
+                if field == "radial_hue_offset":
+                    self.assertGreater(settings.radial_hue_offset[0], 0.)
+                    self.assertLess(settings.radial_hue_offset[0], degrees)
+                    self.assertEqual(settings.perpendicular_hue_offset, (0.,) * 6)
+                else:
+                    self.assertEqual(settings.perpendicular_hue_offset[0], degrees)
+                    self.assertEqual(settings.radial_hue_offset[1:], (0.,) * 5)
                 controls = warp_controls(settings)
                 self.assert_chain_matches({"warp6": controls}, reference.Settings(warp=asdict(settings)),
                                           Settings(warp=settings))

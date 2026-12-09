@@ -10,7 +10,6 @@ import unittest
 
 import bpy
 from bpy.props import PointerProperty
-import numpy as np
 
 
 class WarpRnaTests(unittest.TestCase):
@@ -78,17 +77,26 @@ class WarpRnaTests(unittest.TestCase):
 
     def test_setter_stores_certified_compensation_and_unset_clears_active_value(self):
         settings = self.settings
-        settings.warp_radial_hue_offset_0 = 70.
+        settings.warp_perpendicular_hue_offset_0 = 90.
         actual = self.host._warp_settings(settings)
         self.assertTrue(self.kernel.certificate(actual))
-        self.assertEqual(actual.radial_hue_offset[0], float(np.float32(70.)))
-        self.assertNotEqual(actual.perpendicular_hue_offset, (0.,) * 6)
+        self.assertEqual(actual.perpendicular_hue_offset[0], 90.)
+        self.assertGreater(actual.radial_hue_offset[0], 0.)
+        self.assertEqual(actual.radial_hue_offset[1:], (0.,) * 5)
 
-        settings.property_unset("warp_radial_hue_offset_0")
+        settings.property_unset("warp_perpendicular_hue_offset_0")
         reset = self.host._warp_settings(settings)
-        self.assertFalse(settings.is_property_set("warp_radial_hue_offset_0"))
-        self.assertEqual(reset.radial_hue_offset[0], 0.)
-        self.assertTrue(self.kernel.certificate(reset))
+        self.assertFalse(settings.is_property_set("warp_perpendicular_hue_offset_0"))
+        self.assertEqual(reset.perpendicular_hue_offset[0], 0.)
+
+    def test_direct_radial_assignment_limits_singular_request_with_fixed_tangents(self):
+        self.settings.warp_radial_hue_offset_4 = 180.
+        warp = self.host._warp_settings(self.settings)
+        self.assertTrue(self.kernel.certificate(warp))
+        self.assertGreater(warp.radial_hue_offset[4], 0.)
+        self.assertLess(warp.radial_hue_offset[4], 90.)
+        self.assertEqual(warp.perpendicular_hue_offset, (0.,) * 6)
+        self.assertEqual(warp.radial_spread, (0.,) * 6)
 
     def test_animated_invalid_frame_is_projected_without_changing_keys(self):
         settings = self.settings

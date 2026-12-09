@@ -2009,10 +2009,53 @@ class VectorscopeTests(unittest.TestCase):
             for index, point in enumerate(points):
                 endpoint = geometry.perpendicular_point(edited, index, side)
                 np.testing.assert_allclose(endpoint, point, atol=1e-14)
-                values = geometry.tangent_values(edited, index, point, side)
-                np.testing.assert_allclose(values, (50., -15.), atol=1e-10)
-                at_midpoint = geometry.tangent_values(edited, index, midpoints[index], side)
-                np.testing.assert_allclose(at_midpoint, (-90., -15.), atol=1e-10)
+                self.assertEqual(geometry.project_handle(edited, index, point, side), edited)
+
+    def test_straight_warp_handle_drags_preserve_all_hues_at_spread_limits(self):
+        geometry = self.warp_geometry
+        warp = self.kernel.Warp6Settings(radial_hue_offset=(13.5,) * 6,
+                                         perpendicular_hue_offset=(13.5,) * 6)
+        for index in range(6):
+            tip = geometry.radial_point(warp, index)
+            for side in (None, -1, 1):
+                for factor in (1.05, 2.2):
+                    with self.subTest(index=index, side=side, factor=factor):
+                        if side is None:
+                            target = factor * tip
+                            field = "radial_spread"
+                        else:
+                            midpoint = .5 * tip
+                            start = geometry.perpendicular_point(warp, index, side)
+                            target = midpoint + factor * (start - midpoint)
+                            field = "perpendicular_spread"
+                        moved = geometry.project_handle(warp, index, target, side)
+                        self.assertGreater(moved.field(field)[index], warp.field(field)[index])
+                        self.assertEqual(moved.radial_hue_offset, warp.radial_hue_offset)
+                        self.assertEqual(moved.perpendicular_hue_offset, warp.perpendicular_hue_offset)
+
+    def test_warp_diamond_tracks_pointer_when_its_spoke_must_move(self):
+        geometry = self.warp_geometry
+        warp = self.kernel.Warp6Settings()
+        index = 2
+        midpoint = .5 * geometry.radial_point(warp, index)
+        # Both targets lie beyond the longest tangent at the original midpoint.
+        # Moving the selected spoke makes either target reachable.
+        for side in (-1, 1):
+            with self.subTest(side=side):
+                start = geometry.perpendicular_point(warp, index, side)
+                tangent = start - midpoint
+                target = midpoint + 2. * tangent + .2 * np.array((-tangent[1], tangent[0]))
+                projected = geometry.project_handle(warp, index, target, side)
+                np.testing.assert_allclose(geometry.perpendicular_point(projected, index, side),
+                                           target, atol=1.e-7, rtol=0.)
+                self.assertFalse(np.array_equal(.5 * geometry.radial_point(projected, index),
+                                                midpoint))
+                for name in ("radial_spread", "radial_hue_offset", "perpendicular_spread",
+                             "perpendicular_hue_offset"):
+                    before = warp.field(name)
+                    after = projected.field(name)
+                    self.assertEqual(after[:index] + after[index + 1:],
+                                     before[:index] + before[index + 1:])
 
     def test_warp_picks_each_perpendicular_diamond_and_leaves_the_segment_inert(self):
         geometry = self.warp_geometry

@@ -1,7 +1,7 @@
 """Guarded Grade nodes and their shared six-stage settings UI."""
 
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from itertools import count
 import hashlib
@@ -106,6 +106,7 @@ from ...runtime.lifecycle import LifecycleCoordinator
 from .publisher import GradePublicationOperations, publish_grade_parameters
 from ..bake import controller as bake_controller, graph as bake_graph, routes as bake_routes
 from ..vectorscope import ui as vectorscope_ui
+from ..vectorscope import warp_geometry
 from ..vectorscope.runtime import ScopeRuntime
 from ... import localization
 
@@ -163,6 +164,7 @@ _gesture_nodes = {}
 _gesture_invocations = {}
 _gesture_keyframe_baselines = {}
 _color_gestures = {}
+_sidebar_warp_gestures = {}
 _compositor_receipts = CompositorReceipts()
 _frame_change_active = False
 _frame_reconcile_scenes = {}
@@ -502,26 +504,88 @@ def _warp_settings(settings):
     )
 
 
-def _warp_authoring_update(field, anchor):
+def _property_values(settings, names):
+    return tuple((name, getattr(settings, name) if settings.is_property_set(name) else None)
+                 for name in names)
+
+
+def _write_properties(settings, writes):
+    """Apply one RNA transaction, preserving unset properties on rollback."""
+    previous = _property_values(settings, (name for name, _ in writes))
+    changes = [(name, value) for (name, value), (_, old) in zip(writes, previous)
+               if value != old]
+    if not changes:
+        return False
+
+    def assign(items):
+        for name, value in items:
+            if value is None:
+                settings.property_unset(name)
+            else:
+                setattr(settings, name, value)
+
+    with _suspend(settings):
+        try:
+            assign(changes)
+        except (AttributeError, ReferenceError, RuntimeError, ValueError):
+            assign(previous)
+            raise
+    return True
+
+
+@dataclass(frozen=True)
+class _WarpOrigin:
+    warp: Warp6Settings
+    authored: tuple[tuple[str, float | None], ...]
+
+    @classmethod
+    def capture(cls, settings):
+        return cls(project_warp(_warp_settings(settings)),
+                   _property_values(settings, _WARP_SHAPE_FIELDS))
+
+    def writes(self, projected):
+        if projected == self.warp:
+            return self.authored
+        writes = []
+        for name, prior in self.authored:
+            field, index = _WARP_SHAPE_FIELDS[name]
+            value = projected.field(field)[index]
+            # Compensation that unwinds to an unset shape default releases it.
+            writes.append((name, None if value == 0. and prior is None else value))
+        return tuple(writes)
+
+
+def _warp_authoring_transform(field, anchor):
     name = f"warp_{field}_{anchor}"
+
+    def transform(settings, value, prior, is_set):
+        if settings.as_pointer() in _syncing or _frame_change_active:
+            return value
+        gesture = _sidebar_warp_for(settings, name)
+        # RNA's set transform runs before Blender stores the requested scalar.
+        # This also supplies a correct starting grade for a typed or scripted edit.
+        origin = gesture.origin if gesture is not None else _WarpOrigin.capture(settings)
+        projected = project_warp(origin.warp, active_field=field, active_index=anchor,
+                                 requested=value)
+        writes = origin.writes(projected)
+        _write_properties(settings, tuple(item for item in writes if item[0] != name))
+        active = dict(writes)[name]
+        return 0. if active is None else active
 
     def update(settings, context):
         if settings.as_pointer() in _syncing or _frame_change_active:
             return
-        current = _warp_settings(settings)
-        projected = project_warp(
-            current, active_field=field, active_index=anchor,
-            requested=float(getattr(settings, name)),
-        )
-        with _suspend(settings):
-            for field_name in FIELD_RANGES:
-                for index, (old, new) in enumerate(zip(current.field(field_name),
-                                                       projected.field(field_name))):
-                    if old != new:
-                        setattr(settings, f"warp_{field_name}_{index}", new)
+        gesture = _sidebar_warp_for(settings, name)
+        if gesture is not None:
+            # Blender has just materialized the edited property. Returning to
+            # an unset starting value must also restore its native unset state.
+            original = dict(gesture.origin.authored)[name]
+            if original is None and getattr(settings, name) == 0.:
+                with _suspend(settings):
+                    settings.property_unset(name)
         _grade_settings_changed(settings, context)
 
-    return update
+    return {"set_transform": transform, "update": update}
 
 
 @contextmanager
@@ -699,6 +763,13 @@ def _scope_warp_settings(node):
     if settings is None:
         return Warp6Settings()
     return _stage2_settings(settings)[0]
+
+
+def _scope_warp_origin(node):
+    owner, settings = _grade_settings_for_node(node)
+    if owner is None:
+        raise ValueError("Select a Grade datablock to use the Warp Gizmo")
+    return _WarpOrigin.capture(settings)
 
 
 def _scope_adaptance_settings(node):
@@ -3308,6 +3379,12 @@ def _press_gesture(window_key, node, position, scene, *, observer=None, fields=N
         return None
     if frame is not None:
         _gesture_keyframe_baselines[token] = _capture_gesture_keyframe_baseline(targets, fields)
+    if observer is not None:
+        owner, settings = _grade_settings_for_node(node)
+        if owner is not None and settings is not None:
+            _sidebar_warp_gestures[token] = _SidebarWarpGesture(
+                _gesture_identity(node), owner, _color_gesture_entry(node), _WarpOrigin.capture(settings),
+            )
     return token
 
 
@@ -3344,6 +3421,7 @@ class _ColorGesture:
     entry_identity: str | int | None
     baseline: tuple[tuple[str, float | None], ...]
     active_fields: tuple[str, ...]
+    warp_origin: _WarpOrigin | None = None
 
     @property
     def stage(self):
@@ -3353,6 +3431,34 @@ class _ColorGesture:
         if field in _ANIMATABLE_TONE_FIELDS:
             return "tone"
         return "color"
+
+
+@dataclass
+class _SidebarWarpGesture:
+    node_id: int
+    owner: object
+    entry_identity: str | int | None
+    origin: _WarpOrigin
+    field: str | None = None
+    cancel_requested: bool = False
+
+
+def _sidebar_warp_for(settings, name):
+    window = bpy.context.window
+    if window is None:
+        return None
+    gesture = _sidebar_warp_gestures.get(_gesture_token(window.as_pointer()))
+    if gesture is None or gesture.field not in (None, name):
+        return None
+    node = _gesture_node(gesture.node_id)
+    if node is None:
+        return None
+    owner, controls = _grade_settings_for_node(node)
+    if (controls != settings or owner != gesture.owner
+            or _color_gesture_entry(node) != gesture.entry_identity):
+        return None
+    gesture.field = name
+    return gesture
 
 
 def _color_gesture_entry(node):
@@ -3400,13 +3506,13 @@ def _begin_pair_gesture(window_key, node, owner, settings, fields):
     fields = tuple(fields)
     entry = _color_gesture_entry(node)
     baseline_fields = tuple(_WARP_SHAPE_FIELDS) if fields[0] in _WARP_SHAPE_FIELDS else fields
-    baseline = tuple((name, getattr(settings, name)
-                      if settings.is_property_set(name) else None) for name in baseline_fields)
+    origin = _WarpOrigin.capture(settings) if fields[0] in _WARP_SHAPE_FIELDS else None
+    baseline = origin.authored if origin is not None else _property_values(settings, baseline_fields)
     token = _press_gesture(window_key, node, (0, 0), bpy.context.scene,
                            fields=baseline_fields)
     if token is not None:
         _color_gestures[token] = _ColorGesture(
-            _gesture_identity(node), owner, entry, baseline, fields,
+            _gesture_identity(node), owner, entry, baseline, fields, origin,
         )
         _activate_gesture(window_key, token)
     return token
@@ -3434,6 +3540,15 @@ def _cancel_color_gesture(window_key, token, restore=True):
         ))
 
 
+def _cancel_sidebar_warp_gesture(window_key, token):
+    gesture = _sidebar_warp_gestures.get(token)
+    if gesture is not None and gesture.field is not None:
+        _dispatch_gesture(gesture_policy.Event(
+            "cancel_native_warp", window_id=window_key, gesture_token=token,
+            observed=_gesture_observations(window_key),
+        ))
+
+
 def _cancel_stale_color_gestures(node, *, removed=False):
     identity = _gesture_identity_for_pointer(node.as_pointer())
     if identity is None:
@@ -3443,6 +3558,11 @@ def _cancel_stale_color_gestures(node, *, removed=False):
         if (gesture is not None and gesture.node_id == identity
                 and (removed or not _color_gesture_matches(gesture, node))):
             _cancel_color_gesture(active.window_id, active.token)
+        sidebar = _sidebar_warp_gestures.get(active.token)
+        if (sidebar is not None and sidebar.node_id == identity
+                and (removed or _grade_settings_for_node(node)[0] != sidebar.owner
+                     or _color_gesture_entry(node) != sidebar.entry_identity)):
+            _cancel_sidebar_warp_gesture(active.window_id, active.token)
 
 
 def _color_gesture_is_current(window_key, token, node):
@@ -3455,13 +3575,17 @@ def _color_gesture_is_current(window_key, token, node):
     return False
 
 
-def _edit_gizmo_gesture(window_key, token, node, values):
+def _edit_gizmo_gesture(window_key, token, node, values, *, warp_point=None,
+                        perpendicular_side=None, rebase=False):
     if not _color_gesture_is_current(window_key, token, node):
         return False
     gesture = _color_gestures[token]
     values = tuple(map(float, values))
     fields = gesture.active_fields
-    if len(values) != len(fields) or not all(map(math.isfinite, values)):
+    if warp_point is not None:
+        if fields not in _WARP_GESTURE_PAIRS:
+            raise ValueError("Chart targets require a Warp handle")
+    elif len(values) != len(fields) or not all(map(math.isfinite, values)):
         raise ValueError("Gesture values must match its settings fields and be finite")
     if gesture.stage != "color":
         controls = (_linear_controls if gesture.stage == "linear" else _tone_controls)(
@@ -3481,6 +3605,7 @@ def _edit_gizmo_gesture(window_key, token, node, values):
                   else tuple(float(np.float32(value)) for value in values))
     _dispatch_gesture(gesture_policy.Event(
         "edit_color_pair", window_id=window_key, gesture_token=token, color_values=values,
+        warp_point=warp_point, perpendicular_side=perpendicular_side, rebase=rebase,
     ))
     return True
 
@@ -3496,7 +3621,8 @@ def _end_color_gesture(window_key, token, node):
     return True
 
 
-def _write_color_gesture(gesture, values, *, token=None):
+def _write_color_gesture(gesture, values, *, token=None, warp_point=None,
+                         perpendicular_side=None, rebase=False):
     try:
         controls, changed = {
             "linear": (_linear_controls, _linear_changed),
@@ -3511,20 +3637,22 @@ def _write_color_gesture(gesture, values, *, token=None):
     if values is None:
         writes = gesture.baseline
     elif active_fields[0] in _WARP_SHAPE_FIELDS:
-        current = _warp_settings(settings)
+        origin = gesture.warp_origin
         names = tuple(_WARP_SHAPE_FIELDS[name][0] for name in active_fields)
         anchors = tuple(_WARP_SHAPE_FIELDS[name][1] for name in active_fields)
         if len(set(anchors)) != 1:
             raise ValueError("Warp gesture fields must share an anchor")
         anchor = anchors[0]
-        if len(active_fields) == 1:
-            projected = project_warp(current, active_field=names[0], active_index=anchor,
+        if warp_point is not None:
+            projected = warp_geometry.project_handle(origin.warp, anchor, warp_point,
+                                                     perpendicular_side)
+        elif len(active_fields) == 1:
+            projected = project_warp(origin.warp, active_field=names[0], active_index=anchor,
                                      requested=values[0])
         else:
-            projected = project_warp_pair(current, active_fields=names, active_index=anchor,
+            projected = project_warp_pair(origin.warp, active_fields=names, active_index=anchor,
                                           requested=values)
-        writes = tuple((name, projected.field(field)[i])
-                       for name, (field, i) in _WARP_SHAPE_FIELDS.items())
+        writes = origin.writes(projected)
     else:
         if active_fields[0] in _ADAPTANCE_FIELDS:
             values = tuple(
@@ -3533,31 +3661,14 @@ def _write_color_gesture(gesture, values, *, token=None):
                 for name, value in zip(active_fields, values, strict=True)
             )
         writes = tuple(zip(active_fields, values, strict=True))
-    previous = tuple((name, getattr(settings, name)
-                      if settings.is_property_set(name) else None)
-                     for name, _value in writes)
-    if values is None:
-        writes = tuple((name, value) for (name, value), (_name, prior)
-                       in zip(writes, previous) if value != prior)
-    else:
+    if values is not None and gesture.warp_origin is None:
         writes = tuple((name, value) for name, value in writes
                        if value != float(getattr(settings, name)))
-    if not writes:
+    written = _write_properties(settings, writes)
+    if rebase and gesture.warp_origin is not None:
+        _color_gestures[token] = replace(gesture, warp_origin=_WarpOrigin.capture(settings))
+    if not written:
         return
-
-    def assign(items):
-        for name, value in items:
-            if value is None:
-                settings.property_unset(name)
-            else:
-                setattr(settings, name, value)
-
-    with _suspend(settings):
-        try:
-            assign(writes)
-        except (AttributeError, ReferenceError, RuntimeError, ValueError):
-            assign(previous)
-            raise
     recording = timing_recording.active()
     if (recording is not None and values is not None
             and tuple(name for name, _value in gesture.baseline) == ("source_x", "source_y")):
@@ -3602,10 +3713,21 @@ def _gesture_finished(event):
             or event.type == "WINDOW_DEACTIVATE")
 
 
+def _remember_sidebar_cancel(window_key, token, event):
+    if token == _gesture_token(window_key) and event.type in {
+            "ESC", "RIGHTMOUSE", "WINDOW_DEACTIVATE"}:
+        gesture = _sidebar_warp_gestures.get(token)
+        if gesture is not None:
+            gesture.cancel_requested = True
+
+
 def _observe_gesture_finish(window_key, token):
     """Observe after the native widget has applied release/cancel restoration."""
+    sidebar = _sidebar_warp_gestures.get(token)
+    cancelled = sidebar is not None and sidebar.field is not None and sidebar.cancel_requested
     _dispatch_gesture(gesture_policy.Event(
-        "finish_observed", window_id=window_key, gesture_token=token,
+        "cancel_native_warp" if cancelled else "finish_observed",
+        window_id=window_key, gesture_token=token,
         observed=_gesture_observations(window_key),
     ))
     return None
@@ -3630,7 +3752,7 @@ def _gesture_window(window_key):
 
 def _invoke_gesture_observer(action):
     success = False
-    receipt = {"observation": None, "error": None}
+    receipt = {"observation": None, "error": None, "gesture_token": action.gesture_token}
     _gesture_invocations[action.token] = receipt
     try:
         window = _gesture_window(action.window_id)
@@ -3698,14 +3820,28 @@ def _consume_gesture_effects(effects):
             _gesture_invocations.clear()
             _gesture_keyframe_baselines.clear()
             _color_gestures.clear()
+            _sidebar_warp_gestures.clear()
         elif action.kind == "report_install_failure":
             print("Perceptual Grade could not install gesture observer for window",
                   action.window_id, ":", _gesture_invocations.get(action.token, {}).get("error")
                   or "Blender did not retain the modal observer")
+        elif action.kind == "restore_native_warp":
+            gesture = _sidebar_warp_gestures.get(action.gesture_token)
+            if gesture is not None:
+                try:
+                    settings = _grade_controls(gesture.owner)
+                    if _write_properties(settings, gesture.origin.authored):
+                        _grade_settings_changed(settings, bpy.context)
+                except ReferenceError:
+                    pass  # Removing the owner also removed its authored fields.
         elif action.kind in ("write_color_pair", "restore_color_pair"):
             gesture = _color_gestures.get(action.gesture_token)
             if gesture is not None:
-                _write_color_gesture(gesture, action.color_values, token=action.gesture_token)
+                _write_color_gesture(
+                    gesture, action.color_values, token=action.gesture_token,
+                    warp_point=action.warp_point, perpendicular_side=action.perpendicular_side,
+                    rebase=action.rebase,
+                )
     flush_refresh()
     if effects.undo_window is not None:
         _push_gesture_undo(effects.undo_window)
@@ -3723,6 +3859,7 @@ def _dispatch_gesture(event):
                 if _gesture_token(gesture.window_id) != gesture.token:
                     _gesture_keyframe_baselines.pop(gesture.token, None)
                     _color_gestures.pop(gesture.token, None)
+                    _sidebar_warp_gestures.pop(gesture.token, None)
 
 
 class PG_OT_gesture_router(bpy.types.Operator):
@@ -3750,6 +3887,8 @@ class PG_OT_gesture_router(bpy.types.Operator):
                 _gesture_state, self.window_key, self.token) != "pending"):
             return {"CANCELLED"}
         latest = "finish" if _gesture_finished(event) else "move"
+        if latest == "finish":
+            _remember_sidebar_cancel(self.window_key, receipt["gesture_token"], event)
         receipt["observation"] = latest, int(event.mouse_x), int(event.mouse_y)
         return {"RUNNING_MODAL"}
 
@@ -3778,6 +3917,7 @@ class PG_OT_gesture_router(bpy.types.Operator):
                 x=int(event.mouse_x), y=int(event.mouse_y),
             ))
         elif _gesture_finished(event):
+            _remember_sidebar_cancel(self.window_key, _gesture_token(self.window_key), event)
             _dispatch_gesture(gesture_policy.Event(
                 "finish_requested", window_id=self.window_key, token=self.token,
                 gesture_token=_gesture_token(self.window_key),
@@ -3822,6 +3962,7 @@ def _gesture_router_tick():
     for gesture in _gesture_state.gestures:
         if gesture.window_id not in live_windows:
             _cancel_color_gesture(gesture.window_id, gesture.token)
+            _cancel_sidebar_warp_gesture(gesture.window_id, gesture.token)
     for observer in _gesture_state.observers:
         if observer.window_id not in live_windows:
             _dispatch_gesture(gesture_policy.Event(
@@ -3838,6 +3979,7 @@ def _clear_gestures():
 def _cancel_color_gestures():
     for gesture in _gesture_state.gestures:
         _cancel_color_gesture(gesture.window_id, gesture.token)
+        _cancel_sidebar_warp_gesture(gesture.window_id, gesture.token)
 
 
 def _stack_active_grade(node):
@@ -4968,8 +5110,8 @@ def _grade_setting_properties(*, animatable):
     for field, (minimum, maximum) in FIELD_RANGES.items():
         for anchor in range(6):
             name = f"warp_{field}_{anchor}"
-            update = (_grade_settings_changed if field == "exposure_stops"
-                      else _warp_authoring_update(field, anchor))
+            callbacks = ({"update": _grade_settings_changed} if field == "exposure_stops"
+                         else _warp_authoring_transform(field, anchor))
             options = {"ANIMATABLE"} if animatable else set()
             fields[name] = FloatProperty(
                 name=localization.native("property.warp_" + field),
@@ -4980,7 +5122,7 @@ def _grade_setting_properties(*, animatable):
                 max=maximum,
                 precision=3,
                 options=options,
-                update=update,
+                **callbacks,
             )
     defaults = AppearanceSettings()
     for name, (minimum, maximum) in APPEARANCE_LIMITS.items():
@@ -6616,7 +6758,7 @@ def register_scope(create_job, *, scheduler=None):
         finish=_end_color_gesture, cancel=_cancel_color_gesture,
         linear_settings=_scope_linear_settings, tone_settings=_scope_tone_settings,
         appearance_settings=_scope_appearance_settings,
-        warp_settings=_scope_warp_settings,
+        warp_settings=_scope_warp_settings, warp_origin=_scope_warp_origin,
         adaptance_settings=_scope_adaptance_settings,
         peak_menu=_show_gizmo_peak_menu, timer_router=_host_callbacks,
         scheduler=scheduler)

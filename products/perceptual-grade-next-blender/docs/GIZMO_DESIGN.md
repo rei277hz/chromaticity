@@ -125,10 +125,23 @@ follows it. The line's direction follows the anchor's perpendicular hue
 offset, so the angle between the line and the guide can change.
 
 Selecting a circle or diamond exposes the five numeric controls for that
-hue anchor, including exposure in stops. The Warp certificate allows
-neighboring anchors to rebalance during a drag. The Adaptance center sets
-the selected tone's raw a/b target. Its saturation scale controls how far
-the displacement reaches into saturated colors.
+hue anchor, including exposure in stops. A diamond first changes its own
+perpendicular settings. When that reaches a limit, the selected spoke can
+turn and resize to follow the pointer. A direct circle drag keeps its
+perpendicular settings fixed. When a turn would fold the sector ahead, the
+next radial hue moves in the drag direction. Further neighbors follow only
+as successive sectors reach their limits. Neighboring spreads and
+perpendicular settings stay at their starting values. A spread-only edit
+preserves the hues.
+
+The gizmo and sidebar use the same limits. A handle can continue to change
+spread at an angular limit wherever the resulting geometry is invertible.
+Retracing the drag unwinds any adjustments, including those across the
+330°–30° seam. Release keeps the result and Escape restores the press-time
+settings.
+
+The Adaptance center sets the selected tone's raw a/b target. Its saturation
+scale controls how far the displacement reaches into saturated colors.
 
 ## Tone Appearance Distribution
 

@@ -175,38 +175,37 @@ class Warp6Tests(unittest.TestCase):
         self.assertTrue(certificate(projected))
         self.assertEqual(projected.radial_hue_offset[0], requested)
 
-    def test_hue_projection_preserves_large_edits_with_coupled_compensation(self):
-        radial_only_ring = Warp6Settings(radial_hue_offset=(70.,) * 6)
-        self.assertFalse(certificate(radial_only_ring))
+    def test_large_perpendicular_skew_uses_its_own_spoke_first(self):
+        base = Warp6Settings(exposure_stops=(.5, 0., -.5, .25, 0., -.25))
+        for sign in (-1., 1.):
+            for index in (0, 5):
+                settings = project(base, active_field="perpendicular_hue_offset",
+                                   active_index=index, requested=sign * 90.)
+                with self.subTest(index=index, sign=sign):
+                    self.assertTrue(certificate(settings))
+                    self.assertEqual(settings.perpendicular_hue_offset[index], sign * 90.)
+                    self.assertGreater(sign * settings.radial_hue_offset[index], 0.)
+                    for other in set(range(6)) - {index}:
+                        for field in FIELD_RANGES:
+                            self.assertEqual(settings.field(field)[other], base.field(field)[other])
+                    self.assertEqual(settings.exposure_stops, base.exposure_stops)
+                    states = np.array(((0., 1., 0.), (40., -2., 3.), (-20., 5., -4.)))
+                    restored = apply_state(apply_state(states, settings), settings, invert=True)
+                    np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
 
-        compensated = project(
-            Warp6Settings(), active_field="radial_hue_offset",
-            active_index=0, requested=70.,
-        )
-        self.assertTrue(certificate(compensated))
-        self.assertEqual(compensated.radial_hue_offset[0], 70.)
-        self.assertNotEqual(compensated.perpendicular_hue_offset, (0.,) * 6)
-        states = np.asarray(((0., 1., 0.), (40., -2., 3.), (-20., 5., -4.)))
-        restored = apply_state(apply_state(states, compensated), compensated, invert=True)
-        np.testing.assert_allclose(restored, states, rtol=2.e-6, atol=2.e-6)
-
-        settings = Warp6Settings()
-        radial = project(
-            settings, active_field="radial_hue_offset",
-            active_index=0, requested=10.,
-        )
-        self.assertTrue(certificate(radial))
-        self.assertEqual(radial.radial_hue_offset[0], 10.)
-        self.assertEqual(radial.perpendicular_hue_offset,
-                         settings.perpendicular_hue_offset)
-
-        perpendicular = project(
-            Warp6Settings(), active_field="perpendicular_hue_offset",
-            active_index=0, requested=90.,
-        )
-        self.assertTrue(certificate(perpendicular))
-        self.assertEqual(perpendicular.perpendicular_hue_offset[0], 90.)
-        self.assertNotEqual(perpendicular.radial_hue_offset, (0.,) * 6)
+    def test_pure_spread_edits_preserve_every_hue(self):
+        base = Warp6Settings(radial_hue_offset=(8.,) * 6,
+                             perpendicular_hue_offset=(-5.,) * 6)
+        for field in ("radial_spread", "perpendicular_spread"):
+            for endpoint in FIELD_RANGES[field]:
+                settings = project(base, active_field=field, active_index=1, requested=endpoint)
+                with self.subTest(field=field, endpoint=endpoint):
+                    self.assertTrue(certificate(settings))
+                    self.assertEqual(settings.radial_hue_offset, base.radial_hue_offset)
+                    self.assertEqual(settings.perpendicular_hue_offset, base.perpendicular_hue_offset)
+                    for index in (0, 2, 3, 4, 5):
+                        self.assertEqual(settings.radial_spread[index], base.radial_spread[index])
+                        self.assertEqual(settings.perpendicular_spread[index], base.perpendicular_spread[index])
 
     def test_all_projected_values_stay_inside_the_authored_control_bounds(self):
         candidate = Warp6Settings(
@@ -242,22 +241,44 @@ class Warp6Tests(unittest.TestCase):
         self.assertEqual(projected.perpendicular_hue_offset, baseline.perpendicular_hue_offset)
         self.assertEqual(projected.perpendicular_spread, baseline.perpendicular_spread)
 
-    def test_pair_can_rotate_the_other_hue_family_to_preserve_both_coordinates(self):
-        baseline = Warp6Settings(exposure_stops=(.5, 0., -.5, .25, 0., -.25))
-        for family, other, angle in (("radial", "perpendicular", 90.),
-                                     ("perpendicular", "radial", -90.)):
-            with self.subTest(family=family):
-                spread = family + "_spread"
-                hue = family + "_hue_offset"
-                projected = project_pair(
-                    baseline, active_fields=(spread, hue),
-                    active_index=4, requested=(10., angle),
-                )
+    def test_radial_handle_follows_safe_spread_at_angular_limit(self):
+        baseline = Warp6Settings()
+        for sign in (-1., 1.):
+            projected = project_pair(
+                baseline, active_fields=("radial_spread", "radial_hue_offset"),
+                active_index=2, requested=(10., sign * 90.),
+            )
+            with self.subTest(sign=sign):
                 self.assertTrue(certificate(projected))
-                self.assertEqual((projected.field(spread)[4], projected.field(hue)[4]),
-                                 (10., angle))
-                self.assertNotEqual(projected.field(other + "_hue_offset")[4], 0.)
-                self.assertEqual(projected.exposure_stops, baseline.exposure_stops)
+                self.assertGreater(sign * projected.radial_hue_offset[2], 0.)
+                self.assertLess(sign * projected.radial_hue_offset[2], 90.)
+                self.assertEqual(projected.radial_spread[2], 10.)
+                self.assertEqual(projected.perpendicular_hue_offset, baseline.perpendicular_hue_offset)
+                self.assertEqual(projected.perpendicular_spread, baseline.perpendicular_spread)
+                self.assertEqual(projected.radial_spread[:2] + projected.radial_spread[3:], (0.,) * 5)
+
+    def test_crowded_hues_push_consecutive_neighbors_only(self):
+        base = Warp6Settings()
+        for sign, index in ((1., 5), (-1., 0)):
+            changed_counts = []
+            for degrees in (0., 20., 50., 85., 110., 160.):
+                edited = project(base, active_field="radial_hue_offset",
+                                 active_index=index, requested=degrees * sign)
+                self.assertTrue(certificate(edited))
+                order = [(index + int(sign) * step) % 6 for step in range(1, 6)]
+                moved = [i for i in order if edited.radial_hue_offset[i] != base.radial_hue_offset[i]]
+                self.assertEqual(moved, order[:len(moved)])
+                self.assertTrue(all(sign * (edited.radial_hue_offset[i] -
+                                            base.radial_hue_offset[i]) > 0. for i in moved))
+                for i in moved:
+                    hues = list(edited.radial_hue_offset)
+                    hues[i] = base.radial_hue_offset[i]
+                    self.assertFalse(certificate(replace(edited, radial_hue_offset=tuple(hues))))
+                for field in ("radial_spread", "perpendicular_spread", "perpendicular_hue_offset"):
+                    self.assertEqual(edited.field(field), base.field(field))
+                changed_counts.append(len(moved))
+            self.assertEqual(changed_counts[0], 0)
+            self.assertEqual(max(changed_counts), 5)
 
 
 if __name__ == "__main__":

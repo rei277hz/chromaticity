@@ -1,4 +1,4 @@
-"""Drive the Grade sidebar gesture router and edit Exposure in Blender."""
+"""Drive native Grade sidebar gestures for Exposure and Warp in Blender."""
 
 import addon_utils
 from array import array
@@ -277,6 +277,36 @@ def run():
     report["undo_exposure"] = current_node().pg_grade.pg_linear.exposure
     assert report["undo_exposure"] == 0.0
     yield from wait_for(ready, "Undo did not reconcile the Grade")
+
+    # The widget writes the edited scalar. Retracing must also unwind the
+    # other Warp properties the authoring callback moved.
+    settings = current_node().pg_grade.pg_settings
+    fields = tuple(nodes._WARP_SHAPE_FIELDS)
+
+    def shape():
+        return tuple((getattr(settings, name), settings.is_property_set(name)) for name in fields)
+
+    initial = shape()
+    yield from press()
+    settings.warp_perpendicular_hue_offset_0 = 20.
+    ordinary = shape()
+    settings.warp_perpendicular_hue_offset_0 = 90.
+    endpoint = shape()
+    assert settings.warp_radial_hue_offset_0 > 0.
+    assert all(getattr(settings, f"warp_radial_hue_offset_{i}") == 0. for i in range(1, 6))
+    settings.warp_perpendicular_hue_offset_0 = 20.
+    assert shape() == ordinary, "Retracing left compensation from the larger skew"
+    settings.warp_perpendicular_hue_offset_0 = 0.
+    assert shape() == initial, "Returning to the press point changed stored Warp fields"
+    settings.warp_perpendicular_hue_offset_0 = 90.
+    assert shape() == endpoint
+    send("ESC", "PRESS")
+    yield from wait_for(lambda: nodes._gesture_phase(window_key) is None,
+                        "Cancel did not finish the Warp slider gesture")
+    assert shape() == initial, "Cancel retained a Warp adjustment"
+    send("ESC", "RELEASE")
+    send("LEFTMOUSE", "RELEASE")
+    yield from wait_for(ready, "Canceled Warp did not reconcile")
 
     # Release can arrive before the post-press observer is installed.
     yield from wait_for(lambda: events.ready(current_window()),

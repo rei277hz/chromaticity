@@ -99,6 +99,25 @@ class GestureDecisionTests(unittest.TestCase):
         self.assertIsNone(effects.undo_window)
         self.assertIsNone(runtime.current_gesture(state, 1))
 
+    def test_cancel_native_warp_restores_only_the_matching_gesture(self):
+        state, _ = runtime.step(runtime.new(), runtime.Event(
+            "press", window_id=1, undo_owner="native", frame=6.25,
+            targets=(runtime.Target(10, "before"),)))
+        token = runtime.current_gesture(state, 1)
+        state, _ = runtime.step(state, runtime.Event(
+            "activate", window_id=1, gesture_token=token))
+        event = runtime.Event("cancel_native_warp", window_id=1, gesture_token=token,
+                              observed=(runtime.Target(10, "after"),))
+        self.assertEqual(runtime.step(state, runtime.Event(
+            "cancel_native_warp", window_id=1, gesture_token=token + 1)), (state, runtime.Effects()))
+        finished, effects = runtime.step(state, event)
+        self.assertIsNone(runtime.current_gesture(finished, 1))
+        self.assertEqual(effects, runtime.Effects((
+            runtime.Action("restore_native_warp", gesture_token=token),
+            runtime.Action("node_release", node_id=10),
+        )))
+        self.assertEqual(runtime.step(finished, event), (finished, runtime.Effects()))
+
     def test_native_observation_cannot_finish_color_edit(self):
         state, _ = runtime.step(runtime.new(), runtime.Event("window_seen", window_id=1))
         pending = runtime.pending_observer(state, 1)

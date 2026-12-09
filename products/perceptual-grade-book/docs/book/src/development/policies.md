@@ -92,14 +92,16 @@ policies share a sequence when they participate in the same interaction.
 
 <a id="grade-policy.warp-projection"></a>
 
-Warp checks the geometry of all six anchors together. If an edit would fold a
-sector, projection first tries to keep the requested value by moving neighboring
-handles in the edited control family. Larger moves can also require adjustments
-to the other shape controls. Every accepted result passes the determinant and
-angular-derivative checks in every sector and preserves degree-one winding of
-the radial hue ring. If the requested position is unreachable, the handle
-stops at a certified position. Releasing the drag keeps the adjusted positions.
-Canceling restores the positions from the start of the drag.
+Warp checks the geometry of all six anchors together. Perpendicular edits
+first use the selected tangent. At its limit the selected spoke can follow.
+Direct radial edits keep the tangent fixed. If a turn would fold the sector
+ahead, the neighboring radial hue moves far enough to preserve its certified
+gap. Each further neighbor responds only when the pressure reaches its sector.
+A singular local frame limits angular motion even if other sectors have room.
+Every accepted result passes the determinant and angular-derivative checks
+in every sector and preserves degree-one winding of the radial hue ring.
+Retracing the drag unwinds the adjustments. Release keeps the final
+positions, and cancel restores the positions from the start of the drag.
 
 The Warp numerical tests cover boundary projection, neighboring-handle
 compensation, control-family isolation, and forward/inverse round trips. The

@@ -989,22 +989,64 @@ def exercise_drags():
     before = pointer.settings(warp_node)
     negative = np.array(pointer.control_point("warp_perpendicular", warp_node, side=-1))
     positive = np.array(pointer.control_point("warp_perpendicular", warp_node, side=1))
+    # A different anchor may change after selection but before the first
+    # movement. Even an explicit zero differs from its previously unset RNA.
+    neighbor = "warp_radial_hue_offset_3"
+    assert not warp_node.is_property_set(neighbor)
+    for value, control in ((0., "warp_perpendicular"), (7., "warp_field")):
+        if control == "warp_perpendicular":
+            start = positive
+        else:
+            x, y, width, height = pointer.box()["warp_sliders"]["radial_spread"]
+            start = np.array((x + .5 * width, y + .5 * height))
+        yield from pointer.press_at(tuple(start), control, warp_node)
+        assert vectorscope_ui._interaction.drags[window.as_pointer()].token is None
+        setattr(warp_node, neighbor, value)
+        external = pointer.settings(warp_node)
+        end = tuple(start + (12., 0.))
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        assert window.as_pointer() not in vectorscope_ui._interaction.drags
+        pointer.event_at("LEFTMOUSE", "RELEASE", end)
+        assert pointer.settings(warp_node) == external
+        assert warp_node.is_property_set(neighbor) and getattr(warp_node, neighbor) == value
+        assert not keyframes(restored_tree)
+        warp_node.property_unset(neighbor)
+    assert pointer.settings(warp_node) == before
     offset = .5 * (positive - negative)
-    # Push through the +90 degree limit. Certification must move other
-    # anchors to retain a valid Warp when the two axes would otherwise coincide.
+    # Request a diamond position beyond the selected perpendicular axis's
+    # range. Its spoke can follow without turning the other five tangents.
     delta = 1.5 * np.array((-offset[1], offset[0])) - 1.3 * offset
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.ed.undo_push(message="Before Warp perpendicular drag") == {"FINISHED"}
     yield from pointer.press_at(tuple(positive), "warp_perpendicular", warp_node)
+    fields = [f"warp_{field}_{index}"
+              for field in ("radial_spread", "radial_hue_offset",
+                            "perpendicular_spread", "perpendicular_hue_offset")
+              for index in range(6)]
+    before_values = {field: getattr(warp_node, field) for field in fields}
+    before_properties = {field: warp_node.is_property_set(field) for field in fields}
     end = tuple(positive + delta)
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     projected = pointer.settings(warp_node).warp
-    assert projected.perpendicular_hue_offset[0] > 85.
-    assert any(projected.perpendicular_hue_offset[1:])
+    assert projected.perpendicular_hue_offset[0] > before.warp.perpendicular_hue_offset[0]
+    assert (projected.radial_hue_offset[0], projected.radial_spread[0]) != (
+        before.warp.radial_hue_offset[0], before.warp.radial_spread[0])
+    for field in ("perpendicular_spread", "perpendicular_hue_offset", "radial_spread"):
+        assert projected.field(field)[1:] == before.warp.field(field)[1:], (field, projected)
+    # The same pointer position must restore the same settings regardless of
+    # the number of intermediate events. Returning to the grab point also
+    # restores originally unset RNA properties before the mouse is released.
+    pointer.event_at("MOUSEMOVE", "NOTHING", tuple(positive))
+    assert pointer.settings(warp_node) == before
+    assert {field: warp_node.is_property_set(field) for field in fields} == before_properties
+    for fraction in (.25, .5, .75):
+        pointer.event_at("MOUSEMOVE", "NOTHING", tuple(positive + fraction * delta))
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     assert pointer.settings(warp_node).warp == projected
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     assert pointer.settings(warp_node).warp == projected
+    changed_fields = {name for name in fields if getattr(warp_node, name) != before_values[name]}
+    assert set(keyframes(restored_tree)) == {warp_node.path_from_id(name) for name in changed_fields}
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.ed.undo() == {"FINISHED"}
     restored_tree = bpy.data.node_groups[TREE_NAME]

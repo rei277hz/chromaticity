@@ -23,9 +23,12 @@ with exposure stops beyond ±0.5 evaluate at the nearest limit, including
 animated frames.
 Perpendicular spread ranges from −90% to +90% and perpendicular hue offset from −90° to +90°.
 Radial hue offset ranges from −180° to +180°. Grade edits use certified
-per-grade limits. A hue drag can move neighboring handles to keep the
-geometry invertible. Those positions persist after release. Canceling the
-drag restores the starting positions. Exposure edits affect only exposure.
+per-grade limits. A perpendicular drag first skews its own anchor. When it
+reaches a limit, its radial spoke can turn and resize to follow. If that
+turn crowds the next hue, its radial hue offset moves just enough to make
+room. The push travels around the wheel only as far as needed. Retracing a
+drag unwinds these adjustments. Release keeps them and Escape restores the
+starting settings. The same rules apply to the Warp sliders.
 The reference model proves that all six anchors can independently use ±10% spread,
 ±12° hue offsets and the full ±0.5-stop range simultaneously. Larger shape settings
 are accepted when all six sectors pass the grade-specific certificate.

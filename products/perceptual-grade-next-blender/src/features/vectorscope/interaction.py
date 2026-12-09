@@ -45,6 +45,7 @@ class GestureCallbacks:
     tone_settings: Callable
     appearance_settings: Callable
     warp_settings: Callable
+    warp_origin: Callable
     adaptance_settings: Callable
     peak_menu: Callable
 
@@ -82,6 +83,7 @@ class _Drag:
     panel_size: float | tuple | None = None
     chart_origin: tuple | None = None
     perpendicular_side: int | None = None
+    warp_origin: object | None = None
 
 
 def _tone_hit(rect, point, model, selected, scale, peak_j):
@@ -441,6 +443,7 @@ class Interaction:
         return _Drag(key, editor.binding(node), frame, mode, rect, origin, box["scale"],
                      fields, values, white, pivot_guide=pivot_guide, chart_origin=chart_origin,
                      perpendicular_side=hit.perpendicular_side,
+                     warp_origin=self.callbacks.warp_origin(node) if self._warp_shape(mode, fields) else None,
                      panel_position=self.editors[key].position if mode == "header" or resizing else None,
                      panel_size=self.editors[key].sizes.get(self.editors[key].stage) if resizing else None)
 
@@ -535,16 +538,13 @@ class Interaction:
         if drag.chart_origin is not None:
             point = (drag.chart_origin[0] + 2. * dx / drag.rect[2],
                      drag.chart_origin[1] + 2. * dy / drag.rect[3])
-            index = int(drag.fields[0].rsplit("_", 1)[1])
             if drag.mode == "warp_center":
+                index = int(drag.fields[0].rsplit("_", 1)[1])
                 return warp_geometry.center_values(
                     index, point=point,
                     tone=self.callbacks.tone_settings(node),
                 )
-            warp = self.callbacks.warp_settings(node)
-            if drag.mode == "warp_perpendicular":
-                return warp_geometry.tangent_values(warp, index, point, drag.perpendicular_side)
-            return warp_geometry.radial_values(warp, index, point)
+            return point
         if drag.mode in {"warp_field", "adaptance_half_saturation"}:
             low, high = (.05, 1.)
             if drag.mode == "warp_field":
@@ -592,17 +592,32 @@ class Interaction:
         delta = dy / drag.rect[3] if vertical else dx / drag.rect[2]
         return (min(hi, max(lo, drag.values[0] + delta * (hi - lo))),)
 
-    def _edit_drag(self, drag, node, values):
+    @staticmethod
+    def _warp_shape(mode, fields):
+        return (mode in {"warp_radial", "warp_perpendicular"} or
+                (mode == "warp_field" and not fields[0].startswith("warp_exposure")))
+
+    def _edit_drag(self, drag, node, values, *, handle_point=False, rebase=False):
         if drag.token is None:
-            if values == drag.values:
+            start = tuple(drag.chart_origin) if handle_point else drag.values
+            if values == start:
                 return True
-            unchanged = self._control_values(drag.mode, node, drag.fields) == drag.values
+            if drag.warp_origin is not None:
+                unchanged = self.callbacks.warp_origin(node) == drag.warp_origin
+            else:
+                unchanged = self._control_values(drag.mode, node, drag.fields) == drag.values
             if unchanged:
                 drag.token = self.callbacks.begin(drag.key[0], node, drag.fields)
             if drag.token is None:
                 self._cancel_drag(drag.key[0])
                 return False
-        if not self.callbacks.edit(drag.key[0], drag.token, node, values):
+        options = {}
+        if handle_point:
+            options = {"warp_point": values, "perpendicular_side": drag.perpendicular_side}
+            values = ()
+        elif rebase:
+            options = {"rebase": True}
+        if not self.callbacks.edit(drag.key[0], drag.token, node, values, **options):
             self._cancel_drag(drag.key[0])
             return False
         return True
@@ -629,7 +644,8 @@ class Interaction:
                 values = (getattr(AppearanceSettings(), drag.mode),)
             else:
                 values = (0.,) * len(drag.fields)
-            if not self._edit_drag(drag, node, values):
+            rebase = drag.warp_origin is not None
+            if not self._edit_drag(drag, node, values, rebase=rebase):
                 return
             drag.values = self._control_values(drag.mode, node, drag.fields)
             if drag.chart_origin is not None:
@@ -639,7 +655,7 @@ class Interaction:
             if drag.white is not None:
                 drag.white = replace(drag.white, source_xy=drag.values)
         drag.origin = mouse
-        drag.last = mouse if drag.mode == "warp_perpendicular" else None
+        drag.last = None
 
     def _release_button(self, drag, area, region, click, node):
         if (drag.mode not in {"close", "linear_tab", "warp_tab", "tone_tab", "peak"}
@@ -714,13 +730,9 @@ class Interaction:
                     distance = abs(mouse[0] - drag.origin[0])
                 else:
                     distance = math.dist(mouse, drag.origin)
-                # Rebalance can move the perpendicular pair's midpoint. Keep its
-                # accepted edit when a release repeats the last pointer position.
-                repeat = drag.mode == "warp_perpendicular" and mouse == drag.last
-                if not repeat and (drag.token is not None or distance >= 3 * drag.scale):
-                    self._edit_drag(drag, node, self._drag_values(drag, node, mouse))
-                    if drag.mode == "warp_perpendicular":
-                        drag.last = mouse
+                if drag.token is not None or distance >= 3 * drag.scale:
+                    self._edit_drag(drag, node, self._drag_values(drag, node, mouse),
+                                    handle_point=drag.mode in {"warp_radial", "warp_perpendicular"})
             if releasing and self.drags.pop(window_key, None) is drag:
                 recording = _white_recording(drag)
                 if recording is not None:
