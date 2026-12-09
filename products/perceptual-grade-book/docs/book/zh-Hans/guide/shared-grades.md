@@ -1,6 +1,6 @@
 # 共享与动画 Grade
 
-**Grade** 数据块保存权威的 Linear、Tone 和 Color 设置。着色器与合成器 Grade
+**Grade** 数据块保存权威的 Linear、Warp、Tone、Adaptance、Appearance 和 Output 设置。着色器与合成器 Grade
 节点可共用同一数据块，因此在任一编辑器中修改都会更新所有读取者。Grade Stack
 拥有自己的有序条目列表，每个条目引用一个共享 Grade。
 
@@ -17,13 +17,13 @@
 
 ## 为节点自有 Grade 制作动画
 
-右键 Grade 节点并选择 **转换为节点自有调色**。Next 会把当前设置复制到节点上，
-使其独立于共享 Grade。这种模式适合跟随 Blender 时间轴变化的变换。Linear、Tone
-及 Stage 3 数值字段可使用 Blender 的普通关键帧命令或 Auto Key。离散的 Tone Peak
+右键 Grade 节点并选择 **转换为节点自有调色**。扩展会把当前设置复制到节点上，
+使其独立于共享 Grade。这种模式适合跟随 Blender 时间轴变化的变换。各阶段的数值字段
+可使用 Blender 的普通关键帧命令或 Auto Key。离散的 Tone Peak
 选择为静态设置。
 
 动画属于所在着色器或合成器节点树的 Action。复用材质或节点组会让所有用户共享此
-动画。要恢复共享设置，请选择 **转换为数据块调色**。Next 会根据当前帧值创建 Grade
+动画。要恢复共享设置，请选择 **转换为数据块调色**。扩展会根据当前帧值创建 Grade
 数据块，并移除此节点的 Grade 动画；撤销可恢复之前的节点自有动画。
 
 无论正向还是反向播放，如果当前帧的调色结果尚未就绪，节点自有 Grade 都可以

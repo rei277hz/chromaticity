@@ -26,6 +26,7 @@ of the configured book-site directory. It preserves the parent website
 checkout's `.git` directory and sibling content. Committing and pushing that
 checkout are separate operations.
 
-The User Manual includes one archived extension ZIP. Assembly verifies its
-published bytes against the checked-in SHA256 manifest. Do not regenerate,
-repackage, or substitute that archive as part of publishing.
+The User Manual links the latest published Blender extension and Resolve DCTL
+packages. Book assembly verifies both downloads against their pinned SHA-256
+digests. The manual describes the design in the source tree, which can move
+ahead of the published packages.

@@ -17,7 +17,18 @@ class GeneratorsTest(unittest.TestCase):
         root = RESOURCES / 'figures'
         data = json.loads((root / 'numerical-data.json').read_text())
         self.assertEqual(data['model'], 'perceptual-grade-reference')
-        self.assertEqual(data['shadow_ratio'], 0.015507796089266005)
+        self.assertEqual(data['tone_fit_values'], [-2, 0, 1, 2])
+        self.assertEqual(data['lut_size'], 65)
+        self.assertEqual(data['lut_preview_size'], 33)
+        self.assertEqual(data['lut_minimum'], 0.0)
+        self.assertEqual(data['lut_maximum'], 1024.0)
+        self.assertEqual(data['output_density'], {'amount': 0.05, 'pivot': 0.7})
+        self.assertTrue(data['output_compression']['enabled_for_figure'])
+        self.assertEqual(data['output_compression']['knee'], 0.7)
+        self.assertEqual(data['output_compression']['ceiling'], 0.9)
+        self.assertEqual(data['appearance_example'], {
+            'chroma_gain': 1.35, 'chroma_contrast': 0.7,
+            'shadow_chroma': 0.5, 'highlight_chroma': -0.35})
         # These samples catch an incorrect shadow anchor or passing normalized
         # H to the reference API, which takes appearance units.
         np.testing.assert_allclose(data['tone_targets'],
@@ -26,15 +37,21 @@ class GeneratorsTest(unittest.TestCase):
         landmarks = np.genfromtxt(root / 'tables/tone-landmarks.dat', names=True)
         self.assertGreater(curves['fit3'][-1], 2.)
         self.assertGreater(landmarks['x'][-1], landmarks['y'][-1])
-        weights = np.genfromtxt(root / 'tables/color-tone-weights.dat', names=True)
-        np.testing.assert_allclose(sum(weights[f'weight{i}'] for i in range(4)), 1., atol=1e-14)
-        guard = np.genfromtxt(root / 'tables/guard-boundary.dat', names=True)
-        self.assertTrue(np.all((guard['repaired_h'] >= 50) & (guard['repaired_h'] <= 60)))
-        self.assertTrue(np.all(guard['repaired_c'] <= guard['x']))
+        tone = np.genfromtxt(root / 'tables/tone-saturation.dat', names=True)
+        np.testing.assert_allclose(tone['output_saturation'], tone['input_saturation'], atol=1e-13)
+        adaptance = np.genfromtxt(root / 'tables/adaptance-targets.dat', names=True)
+        self.assertEqual((adaptance['a'][0], adaptance['b'][0]), (0., 0.))
+        appearance = np.genfromtxt(root / 'tables/appearance-chroma.dat', names=True)
+        self.assertTrue(np.all(np.diff(appearance['height100']) > 0.))
+        density = np.genfromtxt(root / 'tables/output-density.dat', names=True)
+        self.assertEqual(density['attenuation'][0], 1.)
+        self.assertTrue(np.all(np.diff(density['attenuation']) <= 0.))
+        compression = np.genfromtxt(root / 'tables/output-compression.dat', names=True)
+        self.assertTrue(np.all(compression['output_chroma'] <= compression['input_chroma']))
         figures = json.loads((root / 'figures.json').read_text())['figures']
         scopes = {figure['id']: figure['scope'] for figure in figures}
-        expected = {'linear-basis', 'tone-curves', 'tone-saturation', 'color-tone-weights',
-                    'color-drivers', 'guard-boundary', 'guard-energy',
+        expected = {'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
+                    'appearance-chroma', 'output-density', 'output-compression',
                     'lut-input-grid', 'lut-interpolation'}
         self.assertEqual(set(scopes), expected)
         self.assertEqual(set(scopes.values()), {'current-reference'})
@@ -44,11 +61,11 @@ class GeneratorsTest(unittest.TestCase):
         interpolation = np.genfromtxt(root / 'tables/lut-interpolation.dat', names=True)
         self.assertGreater(np.max(np.abs(interpolation['shaped'] - interpolation['physical'])), 1e-3)
         np.testing.assert_allclose(interpolation['physical'][[0, -1]], [0., 1.], atol=1e-14)
-        address = np.genfromtxt(root / 'tables/lut-address.dat', names=True)
-        np.testing.assert_allclose(address['y'][[0, -1]], [0., 64.], atol=1e-12)
         inputs = json.loads((root / 'manifest.json').read_text())['inputs']
-        for name in ('reference/grading.py', 'reference/model.py', 'reference/responses.py',
-                     'shared-model/hk_guard.py', 'color-core/scaled.py', 'blender-kernel/lut.py'):
+        for name in ('reference/dctl_stages.py', 'reference/export.py',
+                     'reference/model.py', 'reference/responses.py',
+                     'reference/appearance.py', 'reference/unified_chroma.py',
+                     'reference/grading.py', 'blender-kernel/lut.py'):
             self.assertIn(name, inputs)
 
     def test_provenance_is_independent_of_checkout(self):

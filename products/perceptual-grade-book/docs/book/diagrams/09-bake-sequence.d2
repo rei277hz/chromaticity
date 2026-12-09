@@ -20,20 +20,17 @@ opt file load or undo: {
     }
   }
 }
-manager -> host: "require current kernels; resolve domain/backend;\nfreeze scene, sources, and enabled Cycles GPU devices"
-manager -> freshness: "capture cheap metadata, per-ID generations,\ngraph/settings, engine, and device selection"
+manager -> host: "require current kernels and resolve bake domain;\nfreeze scene and sources"
+manager -> freshness: "capture metadata, dependency generations,\ngraph settings and evaluator identity"
 freshness -> manager: "current request receipt"
 manager -> policy: "request(signature)"
 policy -> manager: "enqueue; reserve this node"
 manager -> policy: "start when the helper slot is free"
 policy -> manager: "start"
 manager -> helper: "submit immutable snapshot with unique artifact directory"
-alt shader evaluator: {
-  eevee_image: "EEVEE Image route" {
-    helper -> helper: "render a private orthographic plane;\nreconstruct signed-HDR values from AOVs"
-  }
-  cycles_shader: "Cycles Image or UV route" {
-    helper -> helper: "evaluate native Grade or Stack LUT\non the selected CPU/GPU device"
+alt bake route: {
+  cycles_shader: "Shader Image or UV route" {
+    helper -> helper: "bake the native Grade or Stack graph\nwith Cycles CPU in the private scene"
   }
   compositor: "Compositor route" {
     helper -> helper: "evaluate native compositor tree\nwith its existing output route"

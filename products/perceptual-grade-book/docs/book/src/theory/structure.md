@@ -1,6 +1,6 @@
 # Appearance coordinates and grading
 
-Stage 1 is a linear color transform. The reference then repairs the input into its native AP1 cube and encodes it in modCAM16. Tone and Color operate on appearance coordinates; RGB export applies cube containment and decoding after Stage 3. This chapter introduces that representation, especially the coordinates used by the Color controls.
+Linear correction precedes modCAM16 cone encoding. Warp, Tone, Adaptance and Appearance operate in the opened appearance chart. Output closes the chart, repairs H–K using final energy, applies Density and optional saturation compression, and decodes. This chapter introduces the coordinates used by those stages.
 
 This chapter describes the analytic model in `libraries/perceptual-grade-reference`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
 
@@ -10,11 +10,11 @@ modCAM16 is a revised color appearance model in the CAM16 family. It describes h
 
 <p class="figure-caption">Reference illustration: Agahian and Stolitzka, “Modeling Perceived Brightness in HDR Displays” (2025), Figure 2. XYZ and viewing conditions lead to relative lightness/chroma/hue or absolute brightness/colorfulness/hue. The figure describes their model framework, not this tool's node graph. <a href="https://doi.org/10.2352/CIC.2025.33.1.7">Source</a>.</p>
 
-The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution and is labelled J in the interface. Lightness J adjustments change this coordinate. Tone and tonal selection use the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters the saturation calculation and the H–K repair.
+The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters the saturation calculation and the H–K repair.
 
-Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Chroma controls change the radius, Hue rotation turns the plane, and the directional pads use its signed \(a\) and \(b\) coordinates.
+Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Appearance changes the radius, Warp transforms the plane, and Adaptance uses signed \(a\) and \(b\) destinations.
 
-In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. Stage 3B Adaptance moves the opponent pair toward a tonal destination while leaving \(J_A\) fixed. The legacy reference Color path's selective cone Adaptance can also change signed energy. Product-specific control and boundary behavior is described in [Stage 3B Warp](color.md).
+In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. Adaptance moves the opponent pair toward a tonal destination while leaving \(J_A\) fixed. The current controls are described in [Warp, Adaptance and Appearance](color.md).
 
 $$
 H=J_{\mathrm{HK}}=\sqrt{J_A^2+66C}\quad (J_A\ge0),\qquad
@@ -27,7 +27,7 @@ $$
 H=2B-\sqrt{J_A^2+B^2}=2B-M\quad (J_A<0).
 $$
 
-The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). The implementation carries this signed energy separately through Color so tiny achromatic values survive even when rounded \(H\) equals \(B\).
+The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). The implementation carries this signed energy separately through grading so tiny achromatic values survive even when rounded \(H\) equals \(B\).
 
 ![Published relationship between modCAM16 lightness, chroma and hue](../assets/illustrations/modcam16-lightness-chroma.png)
 
@@ -41,8 +41,6 @@ The reference fixes \(Y_b=10\) on Colour's scale where the test white has \(Y_w=
 
 The complete analytic `Model` accepts Grade white D65 with Reference Nits 203, matching its cached boundary context. Its lower-level appearance and Tone helpers accept a wider effective reference range. Product controls may expose a different subset of those lower-level parameters.
 
-The distinction matters on the negative branch: Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Original Unified Chroma and Stage 3B use post-Tone \(|J_A|\) for their tonal controls. The legacy reference Color coefficient path selects from post-Tone \(M\). Replacing one coordinate with another would change those legacy compatibility results.
+The distinction matters on the negative branch. Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Adaptance and Appearance select their tonal controls using post-Tone \(|J_A|\).
 
-The [saturation-preserving Tone and integrated Chroma model](tone.md) defines Stage 2. Optional [Stage 3B Warp](color.md) shapes hue, chroma, Adaptance and Scale. [Evaluation and interpolation](evaluation.md) follows the product-specific guard and the analytic, native and sampled implementations.
-
-The default reference Stage 2 is Original Unified Chroma. Its legacy Tone/J/C settings remain a compatibility path. Optional reference Stage 3B ChartWarp operates on \((J_A,a,b)\) and does not invoke the legacy internal H–K guard. Product adapters have their own Warp and guard boundaries. The [guard chapter](hk-guard.md) explains the repair map and its guarantees; [Architecture and runtime](../development/architecture.md) describes where each product applies its boundaries.
+The [Tone model](tone.md) describes the saturation-preserving curve. [Warp, Adaptance and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains repair and output effects, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.

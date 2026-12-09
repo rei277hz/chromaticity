@@ -1,24 +1,24 @@
-# Blender 感知调色
+# Blender 与 DaVinci Resolve 感知调色用户手册
 
-Perceptual Grade 是用于 Blender 着色器和合成器节点编辑器的三阶段色彩变换。
-Perceptual Grade 提供 **Linear**、**Tone** 与 **Color** 控件、共享调色、节点自有
-动画调色、调色栈和受管理的图像烘焙。[技术报告](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
-介绍模型与产品实现。
+Perceptual Grade 分六个阶段处理颜色。在 Blender 中，可以让着色器与合成器节点共享一个
+Grade，为节点自有 Grade 制作动画，或用调色栈组合多个 Grade。在 DaVinci Resolve 中，
+这套变换通过串联的 DCTL 节点运行。[技术报告](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
+介绍共用的模型及其在两款软件中的实现。
 
 <div class="download-grid">
-<a class="download primary" href="downloads/archived-blender-extension.zip"><strong>归档的 Blender 扩展</strong><span>预构建归档</span></a>
+<a class="download primary" href="downloads/perceptual_grade-v0.1.0-alpha.zip"><strong>Blender 扩展</strong><span>最新已发布快照 · ZIP</span></a>
+<a class="download" href="downloads/perceptual_grade_dctl-v0.1.0-alpha.zip"><strong>DaVinci Resolve DCTL</strong><span>最新已发布快照 · ZIP</span></a>
 </div>
 
-此归档 ZIP 是本书唯一提供的扩展下载，其界面与本手册介绍的当前工作流有所不同。
+下载链接提供最新已发布的软件包。本手册按当前源代码介绍各项控件，部分控件可能在这些软件包快照之后加入。
 
-请从[安装与节点连接](guide/install.md)开始，再按[三个阶段调色](guide/workflow.md)
-操作。在 **Linear** 中处理场景工作空间下的白平衡和颜色关系，在 **Tone** 中
-设置影调锚点，在 **Color** 中调整明度、彩度、Adaptance 和六点 Warp 色网。共享
-调色可供多个节点复用；若节点需要独立动画，可转换为节点自有设置。调色栈则把
-按顺序排列的正向条目合并为一次采样变换。
+请从[安装与节点连接](guide/install.md)开始，再按[六个阶段调色](guide/workflow.md)
+操作。在 **Linear** 中处理曝光、白平衡和颜色关系，在 **Warp** 中调整色相，
+在 **Tone** 中设置影调锚点，再使用 **Adaptance**、**Appearance** 和 **Output**
+细化结果。
 
-本手册介绍 Blender 着色器和合成器节点。[参考章节](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
-讲解数学模型；[运行时策略章节](https://rei277hz.github.io/perceptual-grade/technical/en/development/policies.html)记录运行时发布、
+[参考章节](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)讲解调色阶段的数学模型。
+[Blender 运行时策略章节](https://rei277hz.github.io/perceptual-grade/technical/en/development/policies.html)记录运行时发布、
 故障处理和烘焙行为。
 
 模型和实现参考见[致谢](reference/credits.md)，许可信息见[许可证](reference/license.md)。

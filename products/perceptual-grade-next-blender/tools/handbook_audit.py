@@ -5,7 +5,6 @@ import base64
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 import re
-import tomllib
 from xml.etree import ElementTree
 import zipfile
 
@@ -13,7 +12,10 @@ from PIL import Image
 from pypdf import PdfReader
 
 
-ARCHIVED_ZIP = "archived-blender-extension.zip"
+PUBLISHED_PACKAGES = (
+    "perceptual_grade-v0.1.0-alpha.zip",
+    "perceptual_grade_dctl-v0.1.0-alpha.zip",
+)
 EDITIONS = {
     "user-manual": ("en", "zh-Hans"),
     "technical-report": ("en",),
@@ -31,22 +33,47 @@ def audit_sources(docs: Path, generators: Path) -> dict:
     for language, directory in (("en", "src"), ("zh-Hans", "zh-Hans")):
         root = docs / directory
         intro = (root / "README.md").read_text(encoding="utf-8")
-        if ARCHIVED_ZIP not in intro or "Perceptual Grade" not in intro:
-            raise ValueError("Manual must identify Perceptual Grade and retain its archive")
-        paths = [root / "README.md", *sorted((root / "guide").glob("*.md"))]
-        text = "\n".join(path.read_text(encoding="utf-8") for path in paths)
-        for match in re.finditer(r'''(?:href=["']?|\]\()([^\s"')>]+\.zip)''', text):
-            target = match.group(1).split("#", 1)[0].split("?", 1)[0]
-            if PurePosixPath(target).name != ARCHIVED_ZIP:
-                raise ValueError("The active manual must not offer another install ZIP")
+        title = next((line for line in intro.splitlines() if line.startswith("# ")), "")
+        manual_label = "User Manual" if language == "en" else "用户手册"
+        if any(marker not in title for marker in (manual_label, "Blender", "DaVinci Resolve")):
+            raise ValueError("Manual title must identify both hosts")
+        paths = [
+            root / "README.md",
+            *sorted((root / "guide").glob("*.md")),
+            root / "reference/license.md",
+        ]
+        download_pages = {
+            root / "README.md": "downloads/",
+            root / "guide/install.md": "../downloads/",
+            root / "reference/license.md": "../downloads/",
+        }
+        if not download_pages.keys() <= set(paths):
+            raise ValueError("Manual is missing a download page")
+        text_parts = []
+        for path in paths:
+            page = path.read_text(encoding="utf-8")
+            text_parts.append(page)
+            if path == root / "README.md" and "Perceptual Grade" not in page:
+                raise ValueError("Manual must identify Perceptual Grade")
+            links = set(re.findall(r'''(?:href=["']?|\]\()([^\s"')>]+\.zip)''', page))
+            if any(PurePosixPath(link).name not in PUBLISHED_PACKAGES for link in links):
+                raise ValueError("The manual links an unapproved package ZIP")
+            if path in download_pages:
+                for package in PUBLISHED_PACKAGES:
+                    if download_pages[path] + package not in links:
+                        raise ValueError("Missing published package link in " + str(path))
+        text = "\n".join(text_parts)
         for obsolete in ("data-still", "assets/demos/", "assets/intro/",
-                         "DaVinci Resolve", "DCTL", "Preserved release", "保留版本"):
+                         "Preserved release", "保留版本"):
             if obsolete in text:
                 raise ValueError("Obsolete active-manual content: " + obsolete)
         if re.search(r"<(?:video|audio|iframe)\b", text, re.IGNORECASE):
             raise ValueError("The active manual must not embed time-based media")
-        for control in ("Linear", "Tone", "Color", "Adaptance", "Warp", "Scale",
-                        "Bake", "Use Bake", "Node-Owned Grade", "65³"):
+        controls = (
+            "Linear", "Warp", "Tone", "Adaptance", "Appearance", "Output",
+            "Bake", "Use Bake", "Node-Owned Grade", "65³",
+        )
+        for control in controls:
             if control not in text:
                 raise ValueError("Missing Blender manual control: " + control)
         chapters.extend(language + "/" + path.relative_to(root).as_posix() for path in paths)
@@ -56,7 +83,7 @@ def audit_sources(docs: Path, generators: Path) -> dict:
     publication = source.split("ASSETS =", 1)[1].split("source_tree(", 1)[0]
     if re.search(r":(?:intro|demos)\[", publication):
         raise ValueError("Video outputs and provenance must not enter published assets")
-    return {"manual_chapters": chapters, "archived_zip": ARCHIVED_ZIP,
+    return {"manual_chapters": chapters, "published_packages": PUBLISHED_PACKAGES,
             "video_producers_retained": True}
 
 
@@ -167,13 +194,9 @@ def _check_document_images(directory: Path) -> list[str]:
 
 def audit_artifacts(site: Path, archive: Path, exports: dict[str, Path]) -> dict:
     """Inspect the actual site/ZIP and each PDF/EPUB export's static media."""
-    archived_zip = site / "downloads" / ARCHIVED_ZIP
-    if not archived_zip.is_file():
-        raise ValueError("Site lost the archived Blender package")
-    with zipfile.ZipFile(archived_zip) as extension:
-        metadata = tomllib.loads(extension.read("blender_manifest.toml").decode("utf-8"))
-        if not isinstance(metadata.get("version"), str) or not metadata["version"]:
-            raise ValueError("Archived Blender package has no version metadata")
+    downloads = {name: site / "downloads" / name for name in PUBLISHED_PACKAGES}
+    if any(not path.is_file() for path in downloads.values()):
+        raise ValueError("Site lost a published product package")
     images = _image_inventory(site)
     if not images:
         raise ValueError("Site has no image inventory")
@@ -183,10 +206,12 @@ def audit_artifacts(site: Path, archive: Path, exports: dict[str, Path]) -> dict
         raise ValueError("Animation provenance entered the site")
     with zipfile.ZipFile(archive) as package:
         names = set(package.namelist())
-        if "downloads/" + ARCHIVED_ZIP not in names:
-            raise ValueError("Deployment ZIP lost the archived Blender package")
-        if package.read("downloads/" + ARCHIVED_ZIP) != archived_zip.read_bytes():
-            raise ValueError("Site and deployment ZIP extension bytes differ")
+        for name, path in downloads.items():
+            member = "downloads/" + name
+            if member not in names:
+                raise ValueError("Deployment ZIP lost a published product package")
+            if package.read(member) != path.read_bytes():
+                raise ValueError("Site and deployment ZIP package bytes differ: " + name)
         if ("downloads/provenance/intro-video.json" in names
                 or any(name.startswith(("assets/demos/", "assets/intro/")) for name in names)):
             raise ValueError("Animation outputs or provenance entered the deployment ZIP")

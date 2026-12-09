@@ -28,10 +28,10 @@ declarations, slider types, counts, and locale coverage. Numerical and
 portability tests check the generated entry points independently of Resolve's
 interactive UI.
 
-Preserve Resolve-specific interface limits and types. In particular, the Warp
-DCTL uses integer hue sliders so its floating-point slider count remains within
-the host limit. A host-level check requires loading the generated DCTL in
-Resolve.
+The six-anchor Warp uses five floating-point sliders per anchor, including
+radial and perpendicular hue offsets in 0.1° steps. A shared Half-influence
+saturation slider brings the total to 31. Direction is a Forward/Inverse menu.
+Both locales use these control types and ranges.
 
 ## User Manual
 

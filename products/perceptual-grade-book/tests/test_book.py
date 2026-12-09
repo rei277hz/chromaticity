@@ -16,8 +16,8 @@ from pg_book_build import assemble, languages, parts, site, zip_utils
 
 
 NUMERICAL_CHARTS = {
-    'linear-basis', 'tone-curves', 'tone-saturation', 'color-tone-weights',
-    'color-drivers', 'guard-boundary', 'guard-energy', 'lut-input-grid',
+    'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
+    'appearance-chroma', 'output-density', 'output-compression', 'lut-input-grid',
     'lut-interpolation',
 }
 CHART_PATHS = {
@@ -27,6 +27,10 @@ CHART_PATHS = {
 EDITIONS = {
     'user-manual': {'en': 'manual/en', 'zh-Hans': 'manual/zh-Hans'},
     'technical-report': {'en': 'technical/en'},
+}
+RELEASE_PACKAGES = {
+    'perceptual_grade-v0.1.0-alpha.zip': '5583a24ce539d989138e19e58245e8f52a121e2d92e80fc27ae7bafbace7a031',
+    'perceptual_grade_dctl-v0.1.0-alpha.zip': '1840bebe3eff864c63468f382c537bdd6fe8af0fdf5e76f35abb75e75ad82f12',
 }
 
 
@@ -66,13 +70,13 @@ class BookTests(unittest.TestCase):
     def setUpClass(cls):
         cls.resources = Path(__file__).parent
         cls.docs = cls.resources / 'docs'
-        cls.historical = cls.resources / 'historical'
+        cls.packages = cls.resources / 'published-packages'
         cls.inputs = cls.resources / 'book-inputs'
         cls.assets = [cls.resources / name for name in
                       ('generated-assets', 'diagram-assets', 'cdn-assets')]
         cls.output = (cls.resources / 'site').resolve()
         cls.book = cls.docs / 'book'
-        cls.manifest_path = cls.resources / 'historical-manifest.json'
+        cls.manifest_path = cls.resources / 'release-package-manifest.json'
         cls.manifest = json.loads(cls.manifest_path.read_text())
         cls.publication = json.loads((cls.output / 'site-manifest.json').read_text())
         cls.manual = cls.inputs / 'user-manual'
@@ -86,10 +90,10 @@ class BookTests(unittest.TestCase):
 
     def test_authored_and_generated_inputs_are_assembled(self):
         self.assertEqual(self.manifest['schema'], 1)
-        self.assertEqual(inventory(self.historical), self.manifest['files'])
+        self.assertEqual(inventory(self.packages), self.manifest['files'])
         self.assertFalse(any((self.book / 'src/assets/icons').glob('*.png')))
         sources = inventory(self.book)
-        for root in [*self.assets, self.historical]:
+        for root in [*self.assets, self.packages]:
             incoming = inventory(root)
             self.assertFalse(sources.keys() & incoming.keys())
             sources.update(incoming)
@@ -164,12 +168,13 @@ class BookTests(unittest.TestCase):
 
     def test_core_chinese_workflow_chapters_are_complete_translations(self):
         controls = {
-            'workflow': ('Linear', 'Tone', 'Color', 'Adaptance', 'Warp', 'Scale', 'H–K'),
+            'workflow': ('Linear', 'Warp', 'Tone', 'Adaptance', 'Appearance', 'Output'),
             'linear': ('Exposure', 'Match White', 'Working White', 'Balance', 'Spread',
                        'Heading', 'ACEScg'),
             'tone': ('Black', 'Shadows', 'Midtones', 'White', 'Highlights',
                      'Peak', 'Node-Owned Grade'),
-            'color': ('J', 'C', 'Global C Gain', 'Adaptance', 'Warp', 'Scale', '65³'),
+            'color': ('扭曲', '白偏', '外观', '输出', '彩度增益',
+                      '彩度影调交叉宽度', '密度饱和度中点'),
         }
         for name, required in controls.items():
             with self.subTest(chapter=name):
@@ -209,12 +214,9 @@ class BookTests(unittest.TestCase):
                     corresponding_source = ('Corresponding Source' if language == 'en'
                                              else '对应源代码')
                     self.assertIn(corresponding_source, text)
-                    archive_label = ('archived extension ZIP' if language == 'en'
-                                     else '归档的 Blender 扩展 ZIP')
-                    self.assertIn(archive_label.casefold(), text.casefold())
-                    digest_label = 'SHA-256' if language == 'zh-Hans' else 'SHA256'
-                    self.assertIn(digest_label, text)
-                    self.assertTrue('embedded' in text.lower() or '嵌入' in text)
+                    self.assertIn('SHA-256', text)
+                    for package_name in RELEASE_PACKAGES:
+                        self.assertIn(package_name, text)
                     for license_name in ('LICENSE-MIT', 'LICENSE-APACHE'):
                         self.assertIn(repository + license_name, text)
         credits = (self.book / 'src/reference/credits.md').read_text()
@@ -338,34 +340,31 @@ class BookTests(unittest.TestCase):
                     for ref in references
                 ))
 
-    def test_current_reference_scope_and_stage_three_contract(self):
+    def test_current_reference_scope_and_stage_contract(self):
         source = self.report / 'src'
         intro = (source / 'README.md').read_text()
+        architecture = (source / 'development/architecture.md').read_text()
         color = (source / 'theory/color.md').read_text()
         guard = (source / 'theory/hk-guard.md').read_text()
         tone = (source / 'theory/tone.md').read_text()
         self.assertIn('libraries/perceptual-grade-reference', intro)
-        self.assertIn('WarpRepairedScale.lean', color)
-        self.assertIn('hk_guard=True', color)
-        self.assertIn('hk_guard=False', color)
-        self.assertIn('HKCubeLuminance.lean', guard)
-        self.assertIn('hk_cube_guard_positive_luminance', guard)
-        self.assertIn('E_g=E_{\\mathrm{req}}', guard)
-        self.assertIn('H>0', guard)
-        self.assertIn('E_0>0', guard)
-        self.assertIn('W>0', guard)
+        stage_names = (
+            'Linear', 'XYZ Input', 'Cone Warp', 'Cone Tone',
+            'Cone Adaptation', 'Cone Appearance', 'XYZ Output',
+        )
+        self.assertEqual(re.findall(r'^\| [1-6]B? \| ([^|]+?) \|', architecture, re.M),
+                         list(stage_names))
+        self.assertIn('## Six-anchor Warp', color)
+        self.assertIn('## Adaptance', color)
+        self.assertIn('## Appearance', color)
+        self.assertIn('## Repair in physical coordinates', guard)
+        self.assertIn('## Subtractive Density', guard)
+        self.assertIn('## Saturation Compression', guard)
         self.assertIn('0.015507796089266005', tone)
-        self.assertIn('Default landmarks take an exact identity branch.', tone)
-        self.assertIn('Values at and below that threshold map to zero.', tone)
-        order = ('3. Selective cone Adaptance',
-                 '4. With the default guard enabled, [H–K repair]',
-                 "5. The web's final positive scale")
-        positions = [color.index(step) for step in order]
+        self.assertIn('Black Compression', tone)
+        rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())
+        positions = [rendered.index(f'<td>{name}</td>') for name in stage_names]
         self.assertEqual(positions, sorted(positions))
-        rendered = html.unescape((self.output / 'technical/en/theory/color.html').read_text())
-        self.assertIn('WarpRepairedScale.lean', rendered)
-        self.assertIn('HKCubeLuminance.lean', html.unescape(
-            (self.output / 'technical/en/theory/hk-guard.html').read_text()))
 
     def test_blender_policy_chapter_is_only_in_the_english_edition(self):
         relative = 'development/policies.html'
@@ -607,17 +606,11 @@ class BookTests(unittest.TestCase):
 
     def test_published_downloads_and_media(self):
         downloads = self.output / 'downloads'
-        self.assertEqual(len(self.manifest['files']), 1)
-        archive_source, archive_digest = next(iter(self.manifest['files'].items()))
-        self.assertEqual(archive_source,
-                         'src/downloads/archived-blender-extension.zip')
-        self.assertEqual(archive_digest,
-                         'e40ec53987e47addf9840ef55a840a4b62bb49e75a94f0d9fc35c0792b95cf6b')
-        archive_name = PurePosixPath(archive_source).name
-        archive = downloads / archive_name
-        self.assertEqual(sha(archive), archive_digest)
-        with zipfile.ZipFile(archive) as package:
-            self.assertIsNone(package.testzip())
+        self.assertEqual(self.manifest['files'], {
+            'src/downloads/' + name: digest for name, digest in RELEASE_PACKAGES.items()
+        })
+        for name, digest in RELEASE_PACKAGES.items():
+            self.assertEqual(sha(downloads / name), digest)
         self.assertFalse(any(path.suffix.lower() == '.dctl' for path in downloads.rglob('*')))
         tutorial = assignment(self.resources / 'tool-pins.bzl', 'TUTORIAL_ASSETS')['colorchecker2014']
         self.assertEqual(sha(downloads / 'ACEScg_ColorChecker2014.exr'), tutorial['sha256'])
@@ -631,12 +624,14 @@ class BookTests(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertEqual([ref for ref in site.Page(introduction).iframes
                                   if urlsplit(ref).netloc], [])
-                self.assertIn(archive_name, [Path(urlsplit(ref).path).name
-                                             for ref, runtime in site.Page(introduction).refs
-                                             if not runtime])
-                visible_text = html.unescape(re.sub(r'<[^>]+>', ' ', introduction))
-                self.assertNotIn(archive_name, visible_text)
                 self.assertNotIn('assets/intro/', introduction)
+            for page in ('index.html', 'guide/install.html', 'reference/license.html'):
+                path = self.output / route / page
+                with self.subTest(route=route, page=page):
+                    linked = {site.local_target(self.output, path, ref, False)
+                              for ref, runtime in site.Page(path.read_text()).refs
+                              if not runtime and urlsplit(ref).path.endswith('.zip')}
+                    self.assertTrue({downloads / name for name in RELEASE_PACKAGES} <= linked)
 
     def test_archive_bytes_and_fixed_metadata(self):
         expected = inventory(self.output)
@@ -729,7 +724,7 @@ class AssemblyTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.docs = self.root / 'docs'
         self.assets = self.root / 'assets'
-        self.historical = self.root / 'historical'
+        self.packages = self.root / 'packages'
         source = self.docs / 'book/src'
         source.mkdir(parents=True)
         (self.docs / 'book/book.toml').write_text(
@@ -764,11 +759,12 @@ class AssemblyTests(unittest.TestCase):
         self.asset = self.assets / 'src/assets/figure.png'
         self.asset.parent.mkdir(parents=True)
         self.asset.write_bytes(b'generated figure')
-        self.download = self.historical / 'src/downloads/release.zip'
-        self.download.parent.mkdir(parents=True)
-        self.download.write_bytes(b'preserved release bytes')
-        self.manifest = self.root / 'historical-manifest.json'
-        self.spec = {'schema': 1, 'files': inventory(self.historical)}
+        self.downloads = [self.packages / 'src/downloads' / name for name in RELEASE_PACKAGES]
+        self.downloads[0].parent.mkdir(parents=True)
+        for download in self.downloads:
+            download.write_bytes(('fixture ' + download.name).encode())
+        self.manifest = self.root / 'release-package-manifest.json'
+        self.spec = {'schema': 1, 'files': inventory(self.packages)}
         self.write_manifest()
         self.output = self.root / 'assembled'
 
@@ -781,7 +777,7 @@ class AssemblyTests(unittest.TestCase):
 
     def build(self, assets=None):
         return assemble.assemble(self.docs, [self.assets] if assets is None else assets,
-                                 self.historical, self.manifest, self.output)
+                                 self.packages, self.manifest, self.output)
 
     def test_chapter_edits_and_new_generator_results_are_build_inputs(self):
         chapter = self.docs / 'book/src/README.md'
@@ -798,15 +794,17 @@ class AssemblyTests(unittest.TestCase):
         self.assertFalse((report / 'src/guide').exists())
         for edition in (manual, report):
             self.assertEqual((edition / 'src/assets/figure.png').read_bytes(), self.asset.read_bytes())
-            self.assertEqual((edition / 'src/downloads/release.zip').read_bytes(), self.download.read_bytes())
+            for download in self.downloads:
+                self.assertEqual((edition / 'src/downloads' / download.name).read_bytes(),
+                                 download.read_bytes())
             self.assertEqual((edition / 'src/downloads/measurement.md').read_text(),
                              '# Downloadable measurement\n')
         self.assertFalse((report / 'zh-Hans').exists())
 
     def test_read_only_sources_produce_writable_private_assembly(self):
         before = {name: inventory(root) for name, root in
-                  [('docs', self.docs), ('assets', self.assets), ('historical', self.historical)]}
-        for root in (self.docs, self.assets, self.historical):
+                  [('docs', self.docs), ('assets', self.assets), ('packages', self.packages)]}
+        for root in (self.docs, self.assets, self.packages):
             for path in root.rglob('*'):
                 if path.is_file():
                     path.chmod(0o444)
@@ -820,26 +818,27 @@ class AssemblyTests(unittest.TestCase):
                      assembled / 'user-manual/zh-Hans/README.md',
                      assembled / 'technical-report/src/README.md',
                      assembled / 'technical-report/src/assets/figure.png',
-                     assembled / 'technical-report/src/downloads/release.zip'):
+                     *(assembled / 'technical-report/src/downloads' / download.name
+                       for download in self.downloads)):
             self.assertTrue(path.stat().st_mode & 0o200, str(path))
             path.write_bytes(path.read_bytes() + b'\nprivate staging edit')
-        for name, root in [('docs', self.docs), ('assets', self.assets), ('historical', self.historical)]:
+        for name, root in [('docs', self.docs), ('assets', self.assets), ('packages', self.packages)]:
             self.assertEqual(inventory(root), before[name])
 
-    def test_missing_historical_download_fails_before_assembly(self):
-        self.download.unlink()
+    def test_missing_package_fails_before_assembly(self):
+        self.downloads[0].unlink()
         with self.assertRaises(ValueError):
             self.build()
         self.assertFalse(self.output.exists())
 
-    def test_tampered_historical_download_fails_before_assembly(self):
-        self.download.write_bytes(b'changed bytes')
+    def test_tampered_package_fails_before_assembly(self):
+        self.downloads[0].write_bytes(b'changed bytes')
         with self.assertRaises(ValueError):
             self.build()
         self.assertFalse(self.output.exists())
 
-    def test_unlisted_historical_download_fails(self):
-        (self.download.parent / 'unlisted.zip').write_bytes(b'unregistered')
+    def test_unlisted_package_fails(self):
+        (self.downloads[0].parent / 'unlisted.zip').write_bytes(b'unregistered')
         with self.assertRaises(ValueError):
             self.build()
         self.assertFalse(self.output.exists())
@@ -858,12 +857,10 @@ class AssemblyTests(unittest.TestCase):
             self.build()
         self.assertFalse(self.output.exists())
 
-    def test_historical_file_cannot_replace_generated_file(self):
-        conflict = self.historical / 'src/assets/figure.png'
+    def test_package_file_cannot_replace_generated_file(self):
+        conflict = self.assets / 'src/downloads' / self.downloads[0].name
         conflict.parent.mkdir(parents=True)
-        conflict.write_bytes(self.asset.read_bytes())
-        self.spec['files'] = inventory(self.historical)
-        self.write_manifest()
+        conflict.write_bytes(self.downloads[0].read_bytes())
         with self.assertRaises(ValueError):
             self.build()
         self.assertFalse(self.output.exists())
@@ -880,7 +877,7 @@ class AssemblyTests(unittest.TestCase):
             self.build()
         self.assertFalse(self.output.exists())
 
-    def test_invalid_historical_path_fails(self):
+    def test_invalid_package_manifest_path_fails(self):
         self.spec['files']['../outside'] = '0' * 64
         self.write_manifest()
         with self.assertRaises(ValueError):

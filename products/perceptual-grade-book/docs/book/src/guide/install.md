@@ -2,17 +2,40 @@
 
 ## Blender extension
 
-The [archived development ZIP](../downloads/archived-blender-extension.zip)
-is retained as the book's sole extension download. Its interface differs from
-the current workflows described here. Install an extension package through
-Blender's Extensions preferences.
+To install the latest published package, open Blender's Extensions preferences,
+choose **Install from Disk**, and select the
+[Blender extension ZIP](../downloads/perceptual_grade-v0.1.0-alpha.zip).
+The workflows below follow current source and may describe controls added after
+that package snapshot.
 
 In a Shader or Compositor editor, use **Add → Color → Grade** or **Grade Stack**.
 Select a node and open the **Perceptual Grade** sidebar in the editor's N-panel.
-The Linear and Tone controls appear for the selected Grade output. Color controls
-are divided into J, C, Adaptance, and Warp panels.
-Choose an existing Grade in the node's selector, or use **New Grade** to create
-one, before editing the shared controls.
+The sidebar provides Linear, Warp, Tone, Adaptance, Appearance, and Output
+panels. Choose an existing Grade in the node's selector, or use **New Grade**
+to create one, before editing the shared controls. Select a Stack entry to edit
+its shared Grade. For interactive scopes, select a Grade node with an assigned
+datablock or a Node-Owned Grade and open **Gizmo** in the Linear panel.
+
+## DaVinci Resolve DCTLs
+
+Download the [DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip).
+In Resolve's **Project Settings → Color Management → Lookup Tables**, open the
+LUT folder, copy in the extracted DCTL files for your language, and choose
+**Update Lists**. On the Color page, add seven serial nodes. Apply the DCTL
+effect to each node and select its file in the effect controls.
+
+The current source chain runs **Linear → XYZ Input → Cone Warp → Cone Tone →
+Cone Adaptation → Cone Appearance → XYZ Output**. Feed Linear scene-linear XYZ
+D65, with diffuse white at Y = 1 (203 nits). XYZ Output returns scene-linear
+XYZ D65. For RGB or log footage, place a Color Space Transform before Linear
+with output color space **CIE XYZ**, gamma **Linear**, and D65 white. After
+XYZ Output, reverse the conversion to your working gamut and gamma. Set tone
+mapping and gamut mapping to **None** on both transforms. Keep RGB operations
+and display rendering outside the cone nodes. Set **Peak Nits** to the same value
+on Cone Tone and Cone Adaptation because those nodes hold separate controls.
+Both default to 1000 nits. The
+[Technical Report](https://rei277hz.github.io/perceptual-grade/technical/en/development/architecture.html)
+describes each node boundary.
 
 ## Connect a material in Shading
 

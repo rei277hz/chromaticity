@@ -1,6 +1,6 @@
 # Share and animate Grades
 
-A **Grade** datablock stores the authoritative Linear, Tone, and Color settings.
+A **Grade** datablock stores the authoritative settings for all six stages.
 Shader and Compositor Grade nodes can use the same datablock, so an edit made in
 one editor updates every reader. A Grade Stack owns its ordered list of entries;
 each entry refers to a shared Grade.
@@ -22,9 +22,8 @@ setting keeps an otherwise-unused datablock when the file is saved.
 
 Right-click a Grade node and choose **Convert to Node-Owned Grade**. The extension copies
 the node's current settings onto the node, independently of its shared Grade.
-This mode is useful when a transform should follow Blender's timeline. Numeric
-Linear, Tone, and Stage 3 fields can be keyed with Blender's normal keyframe
-commands or Auto Key. The discrete Tone Peak choice is static.
+Use Blender's normal keyframe commands or Auto Key to animate numeric controls.
+The discrete Tone Peak choice is static.
 
 The animation belongs to the containing Shader or Compositor node tree's Action.
 Reusing a material or group shares that animation across its users. To return to

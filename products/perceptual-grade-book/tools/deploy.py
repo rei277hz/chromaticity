@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from pg_book_build.assemble import PUBLISHED_PACKAGES
 from pg_book_build.zip_utils import digest, files, write_zip
 
 
@@ -19,11 +20,9 @@ def main():
     }
     if required - entries.keys():
         raise ValueError(f'Missing deploy resources: {sorted(required - entries.keys())}')
-    frozen_packages = {name for name in entries
-                       if name.startswith('downloads/archived-blender-extension')
-                       and name.endswith('.zip')}
-    if frozen_packages != {'downloads/archived-blender-extension.zip'}:
-        raise ValueError('Deployment must contain exactly one frozen product ZIP')
+    required_packages = {'downloads/' + name for name in PUBLISHED_PACKAGES}
+    if not required_packages <= entries.keys():
+        raise ValueError('Deployment must contain both published product ZIPs')
     expected=json.loads(entries['site-manifest.json'].read_text())['site_files']
     if set(entries)-{'site-manifest.json'}!=set(expected):
         raise ValueError('Deployment file inventory differs from the built site manifest.')

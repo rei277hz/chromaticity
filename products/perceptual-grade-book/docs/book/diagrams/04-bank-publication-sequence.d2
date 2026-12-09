@@ -2,7 +2,7 @@ shape: sequence_diagram
 
 consumer: "Publication consumer"
 policy: "Bank policy"
-blender: "Blender role banks / nodes"
+blender: "Blender banks / nodes"
 
 consumer -> policy: "begin(admitted, active)"
 loop invalid active bank requires closure: {
@@ -14,19 +14,19 @@ loop invalid active bank requires closure: {
 publication: "loop [stage or repair, select, deliver while authorized]" {
   policy -> consumer: "action(candidate)"
   opt stage or repair: {
-    consumer -> blender: "stage five roles; verify pixels before reuse"
-    blender -> consumer: "complete bundle packing and content receipts"
+    consumer -> blender: "stage image; verify pixels before reuse"
+    blender -> consumer: "packing and content receipts"
   }
   opt stage needs a replacement kernel: {
-    consumer -> blender: "append template; bind two complete role banks"
+    consumer -> blender: "append template and bind both bank images"
     blender -> consumer: "complete candidate or failure"
   }
   opt select: {
-    consumer -> blender: "select whole bundle with readback / install"
+    consumer -> blender: "select bank with readback / install"
     blender -> consumer: "selector receipt"
   }
   opt deliver: {
-    consumer -> blender: "invalidate all five active role Images"
+    consumer -> blender: "invalidate selected parameter image"
     consumer -> consumer: "record bound generation; dispatch installation results"
     consumer -> blender: "reassert unchanged scene root through RNA setter"
     blender -> consumer: "live compositor recalc requested / delivery receipt"

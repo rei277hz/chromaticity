@@ -4,18 +4,16 @@ A **Grade Stack** combines an ordered list of shared Grades into one sampled
 transform. Enabled entries run from top to bottom. Use the direction selector
 on each entry to choose **Forward** (the default) or **Inverse**. An Inverse
 entry can appear anywhere, including alone or next to another Inverse. It
-searches for an input whose Grade result before AP1-D65 boundary mapping
-matches the target. This applies to both RGB and appearance targets. Grading
-can discard information, so the recovered input can be approximate or one of
-several possible inputs. Inverse requires an invertible Linear transform.
+searches for an input to the Grade that reproduces the target RGB. It checks
+that input against the complete Forward result, including density and any
+enabled saturation compression. Grading can discard information, so the
+recovered input can be approximate or one of several possible inputs. Inverse
+requires an invertible Linear transform.
 
-An **Inverse → Forward** pair passes the recovered pre-Tone appearance directly
-when the entries have the same Linear transform. Different Linear transforms
-compose in CAT16 cone space. A **Forward → Inverse** pair passes the post-Color
-appearance. Both handoffs carry signed values and avoid an RGB round trip.
-Only a final Forward entry applies the AP1-D65 boundary mapping. A final Inverse
-entry returns recovered signed RGB, which can exceed the LUT grid maximum of
-1024.
+Each entry passes its result to the next in linear ACEScg RGB, in both
+directions. The sampled transform can return signed RGB and HDR values. The
+LUT samples inputs from 0 to 1024 per component and extrapolates outside that
+range.
 
 ## Arrange and edit entries
 
@@ -34,22 +32,21 @@ shared datablock.
 
 ## One LUT for the full sequence
 
-The Stack evaluates all enabled Grades, including each Linear matrix, into one
-65³ GPU-prepared LUT. While editing, a 33³ preview can install first; the final
-65³ result follows. The preview uses every other final-grid coordinate; the GPU
-helper evaluates the two resolutions separately. A complete prior result can
-remain visible during updates, but rendering and normal saving wait for a
-current full result.
+Use **Solver** to choose GPU (default) or CPU. The Stack samples all enabled
+Grades, including each Linear matrix, into one 65³ LUT. While editing, a 33³
+preview can appear first. It uses every other coordinate of the full grid.
+The solver evaluates the two resolutions separately. A complete prior result
+can remain visible with **Updating**. Saving records the settings and committed
+buffers. After loading the file, the extension reconciles the saved LUT
+against those settings. Render preflight requires the current 65³ result.
 
 The Stack can use a LUT with finite inverse approximations outside tolerance.
 It warns how many vertices of the displayed preview or full LUT are affected
 and reports the worst error as a multiple of tolerance.
 
-Changing a referenced Grade, entry direction, enable state, or order changes the sampled
-function. A current setting signature is required before a result can install.
-After file load or before rendering, the extension reconciles the derived LUT. A
-preparation failure is visible and fails closed with magenta output preserving
-alpha.
+Changing a referenced Grade, entry direction, enable state, or order changes the
+sampled function. When preparation fails, the node shows an error and magenta
+output while preserving alpha.
 
 The Stack works in fixed internal linear ACEScg / ACES-white coordinates. Scene
 conversion surrounds the LUT, while all entries are evaluated within it. See

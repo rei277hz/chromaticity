@@ -1,4 +1,4 @@
-"""Assemble authored book editions, generated assets, and the frozen ZIP."""
+"""Assemble authored book editions, generated assets, and release packages."""
 
 import argparse
 import hashlib
@@ -12,7 +12,7 @@ BOOKS = {
     "user-manual": {
         "title": "Perceptual Grade User Manual",
         "description": (
-            "A bilingual guide to using Perceptual Grade."
+            "A bilingual guide to grading in Blender and DaVinci Resolve."
         ),
         "summary_sources": {
             "en": "src/SUMMARY.md",
@@ -22,8 +22,8 @@ BOOKS = {
     "technical-report": {
         "title": "Perceptual Grade Technical Report",
         "description": (
-            "English technical report on the current Perceptual Grade reference "
-            "and project development."
+            "The six-stage Perceptual Grade model, its Blender runtime, "
+            "and its seven-file Resolve DCTL chain."
         ),
         "summary_sources": {"en": "src/report/SUMMARY.md"},
     },
@@ -36,6 +36,10 @@ CHAPTER_DIRECTORIES = {
 NON_CHAPTER_DIRECTORIES = {"assets", "downloads", "vendor"}
 MANIFEST_PATHS = {"SUMMARY.md", "report/SUMMARY.md"}
 REPORT_INTRO = "report/README.md"
+PUBLISHED_PACKAGES = (
+    "perceptual_grade-v0.1.0-alpha.zip",
+    "perceptual_grade_dctl-v0.1.0-alpha.zip",
+)
 
 
 def _files(root):
@@ -152,28 +156,23 @@ def _validate_chapters(book):
     }
 
 
-def verify_historical(historical, manifest):
-    """Validate the one preserved ZIP package; chapters remain editable inputs."""
+def verify_packages(packages, manifest):
+    """Verify the declared release packages before assembling either edition."""
     specification = json.loads(Path(manifest).read_text(encoding="utf-8"))
     if specification.get("schema") != 1:
-        raise ValueError("Expected schema 1 archive package manifest")
+        raise ValueError("Expected schema 1 release package manifest")
     expected = specification["files"]
-    if (len(expected) != 1
-            or any(PurePosixPath(filename).suffix.lower() != ".zip" for filename in expected)):
-        raise ValueError("Historical inventory must contain exactly one ZIP package")
-    for filename in expected:
-        relative = PurePosixPath(filename)
-        if (relative.is_absolute() or ".." in relative.parts
-                or str(relative) != filename or filename in ("", ".")):
-            raise ValueError(f"Invalid archive manifest path: {filename}")
-    actual = _inventory(historical)
+    required = {"src/downloads/" + name for name in PUBLISHED_PACKAGES}
+    if set(expected) != required:
+        raise ValueError("Release inventory must name both published ZIP packages")
+    actual = _inventory(packages)
     missing = sorted(expected.keys() - actual.keys())
     extra = sorted(actual.keys() - expected.keys())
     changed = sorted(name for name in expected.keys() & actual.keys()
                      if expected[name] != actual[name])
     if missing or extra or changed:
         raise ValueError(
-            f"Archive inventory mismatch: missing={missing}, extra={extra}, changed={changed}"
+            f"Package inventory mismatch: missing={missing}, extra={extra}, changed={changed}"
         )
     return specification
 
@@ -233,17 +232,17 @@ def _project_book(sources, book_name, chapters):
     return projected
 
 
-def assemble(docs, assets, historical, manifest, output):
+def assemble(docs, assets, packages, manifest, output):
     """Project authored sources into independent Manual and Report mdBooks."""
     docs, output = Path(docs), Path(output)
-    verify_historical(historical, manifest)
+    verify_packages(packages, manifest)
     source_book = docs / "book"
     if not (source_book / "book.toml").is_file():
         raise ValueError("Missing required docs/book/book.toml")
     chapters = _validate_chapters(source_book)
 
     sources = {}
-    for root in [source_book, *map(Path, assets), Path(historical)]:
+    for root in [source_book, *map(Path, assets), Path(packages)]:
         incoming = _files(root)
         if not incoming:
             raise ValueError(f"Empty book input tree: {root}")
@@ -284,11 +283,11 @@ def assemble(docs, assets, historical, manifest, output):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("docs", "historical", "manifest", "output-dir"):
+    for name in ("docs", "packages", "manifest", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--assets", type=Path, action="append", required=True)
     args = parser.parse_args(argv)
-    assemble(args.docs, args.assets, args.historical, args.manifest, args.output_dir)
+    assemble(args.docs, args.assets, args.packages, args.manifest, args.output_dir)
 
 
 if __name__ == "__main__":

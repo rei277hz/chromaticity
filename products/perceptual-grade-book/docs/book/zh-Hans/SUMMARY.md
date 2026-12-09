@@ -5,10 +5,10 @@
 # 使用工具
 
 - [安装与连接](guide/install.md)
-- [分三个阶段调色](guide/workflow.md)
+- [按六个阶段调色](guide/workflow.md)
   - [线性](guide/linear.md)
   - [影调](guide/tone.md)
-  - [色彩](guide/color.md)
+  - [扭曲、白偏、外观与输出](guide/color.md)
 - [共享与动画 Grade](guide/shared-grades.md)
 - [场景工作空间](guide/working-white.md)
 - [Grade Stack](guide/inverse-stack.md)

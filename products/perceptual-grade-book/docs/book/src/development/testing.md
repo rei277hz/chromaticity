@@ -1,48 +1,25 @@
 # Testing Perceptual Grade
 
-Choose checks that exercise the contract changed. The analytic reference,
-Resolve DCTLs, and Blender runtime have separate test layers. A passing unit or
-proof target establishes only its declared boundary; host execution and
-publication need their own acceptance checks.
+Run the Next Blender targets from the repository root with Buck2 remote
+execution. Choose the tests that exercise the changed contract.
 
-Run targets through Buck2 with remote execution from the monorepo root.
+## Shared model and DCTL sources
 
-## Analytic reference
+The `preparation` target includes `test_dctl_parity.py`. A compiled test host
+runs the seven generated DCTLs in order, with float32 values at each stage
+boundary. The test compares final XYZ D65 with the reference model and the
+open-range Blender CPU evaluation used by Stack baking (`forward_rgb_open`).
+It runs the Blender calculation in Linear Rec.709, Linear Rec.2020 and ACEScg,
+converts each result back to XYZ, and checks exact alpha passthrough.
 
-Reference tests cover appearance coordinates, Tone, Color, Warp, H–K repair,
-and inverse behavior. Useful focused targets include:
-
-```sh
-buck2 test --remote-only \
-  //libraries/perceptual-grade-reference/tests:grading \
-  //libraries/perceptual-grade-reference/tests:unified_chroma \
-  //libraries/perceptual-grade-reference/tests:guarded_warp \
-  //libraries/perceptual-grade-reference/tests:hk_guard \
-  //libraries/perceptual-grade-reference/tests:inverse
-buck2 test --remote-only //libraries/perceptual-grade-reference/proofs:color_model
-```
-
-Use the proof bundle when changing a stated mathematical invariant. Numerical
-round trips and proof obligations answer different questions, so run both
-when the change affects uniqueness, bounds, or continuity claims.
-
-## Resolve DCTL
-
-The DCTL interface suite checks generated control declarations and host slider
-constraints. The numerical suite compares generated float32 entry points with
-independent reference calculations. Portability checks compile the generated
-sources in supported C++ and OpenCL modes.
-
-```sh
-buck2 test --remote-only \
-  //products/perceptual-grade-dctl/tests:interface \
-  //products/perceptual-grade-dctl/tests:numerical \
-  //products/perceptual-grade-dctl/tests:portability
-```
-
-These checks do not replace loading the generated DCTLs in Resolve. For a
-host-level change, inspect both locales, reset behavior, affected controls,
-direction, HDR and signed values, and the final XYZ Output boundary.
+The samples include black, mixed-sign XYZ and positive and negative HDR.
+The test covers the source defaults and a grade with all six stages active
+at three Appearance crossover widths. For each pixel, the largest absolute
+XYZ component error may be at most 0.1% of that pixel's largest absolute DCTL
+output component, with an absolute tolerance floor of \(10^{-7}\). Native
+Blender tests exercise the generated node graph and the standalone Grade's AP1
+output guard. Resolve GPU execution and its localized controls require
+verification in Resolve.
 
 ## Blender extension
 
@@ -58,7 +35,8 @@ Examples of focused target groups include:
 
 ```sh
 buck2 test --remote-only \
-  //products/perceptual-grade-next-blender/tests:color_resolution \
+  //products/perceptual-grade-next-blender/tests:preparation \
+  //products/perceptual-grade-next-blender/tests:warp6 \
   //products/perceptual-grade-next-blender/tests:policy_bank_publication \
   //products/perceptual-grade-next-blender/tests:preparation_runtime \
   //products/perceptual-grade-next-blender/tests:node_templates

@@ -9,8 +9,8 @@ by hand.
 
 The books describe the current Perceptual Grade model and products. The
 Technical Report covers the analytic reference, Blender runtime, and Resolve
-DCTL chain. The bilingual User Manual describes Blender workflows and retains
-one clearly labeled archived extension ZIP.
+DCTL chain. The bilingual User Manual describes grading in both hosts and links
+the latest published installable snapshots.
 
 ## Build and Check
 
@@ -118,8 +118,7 @@ remain inside the correct print and EPUB chapter. The acceptance tests check
 the policy anchors in both editions, including PDF named destinations.
 
 Fonts, KaTeX, and their notices are pinned build inputs. The derived document
-copies only referenced local images; historical downloads link to the published
-site. No published book format includes animated images or animation provenance.
+copies the referenced local images and links downloads to the published site. No published book format includes animated images or animation provenance.
 The original video recordings and generation targets remain in the build graph
 for future work. Do not add animation, video, or script-driven controls to print
 content.

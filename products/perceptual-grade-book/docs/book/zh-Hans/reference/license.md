@@ -20,9 +20,9 @@
 Blender 扩展包中的原创非代码素材依据包内许可证指定为
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。此授权不会改变第三方数据、参考插图、字体或其他署名材料的许可；其原有条款和署名要求仍然适用。详见[致谢与参考文献](credits.md)。
 
-## 归档扩展下载
+## 已发布的下载包
 
-用户手册仅保留[归档的 Blender 扩展 ZIP](../downloads/archived-blender-extension.zip)
-作为扩展下载。书籍构建时会验证该文件的原始字节和 SHA-256 摘要。归档保持原样分发，
-其中嵌入的许可证与声明继续适用于该文件。本页说明当前源代码和扩展包的许可政策，
-不会替代或重新解释归档中的条款。
+[Blender 扩展 ZIP](../downloads/perceptual_grade-v0.1.0-alpha.zip) 和
+[Resolve DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip) 是已发布的
+最新版本快照。书籍构建时会验证两个文件各自的 SHA-256 摘要。
+各版本适用的条款见该软件包随附的许可证与声明。
