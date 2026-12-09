@@ -1031,8 +1031,20 @@ def exercise_drags():
     assert projected.perpendicular_hue_offset[0] > before.warp.perpendicular_hue_offset[0]
     assert (projected.radial_hue_offset[0], projected.radial_spread[0]) != (
         before.warp.radial_hue_offset[0], before.warp.radial_spread[0])
-    for field in ("perpendicular_spread", "perpendicular_hue_offset", "radial_spread"):
-        assert projected.field(field)[1:] == before.warp.field(field)[1:], (field, projected)
+    changed_anchors = {
+        index for index in range(6)
+        if any(getattr(warp_node, f"warp_{field}_{index}") != before_values[
+                f"warp_{field}_{index}"]
+               for field in ("radial_spread", "radial_hue_offset",
+                             "perpendicular_spread", "perpendicular_hue_offset"))
+    }
+    assert changed_anchors <= {0, 1, 5} and len(changed_anchors) <= 3, changed_anchors
+    for index in (2, 3, 4):
+        for field in ("radial_spread", "radial_hue_offset",
+                      "perpendicular_spread", "perpendicular_hue_offset"):
+            name = f"warp_{field}_{index}"
+            assert getattr(warp_node, name) == before_values[name], (name, projected)
+            assert warp_node.is_property_set(name) == before_properties[name], name
     # The same pointer position must restore the same settings regardless of
     # the number of intermediate events. Returning to the grab point also
     # restores originally unset RNA properties before the mouse is released.

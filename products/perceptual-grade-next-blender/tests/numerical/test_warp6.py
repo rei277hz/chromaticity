@@ -257,28 +257,38 @@ class Warp6Tests(unittest.TestCase):
                 self.assertEqual(projected.perpendicular_spread, baseline.perpendicular_spread)
                 self.assertEqual(projected.radial_spread[:2] + projected.radial_spread[3:], (0.,) * 5)
 
-    def test_crowded_hues_push_consecutive_neighbors_only(self):
+    def test_crowded_hues_push_only_the_immediate_neighbor_and_clamp_locally(self):
         base = Warp6Settings()
-        for sign, index in ((1., 5), (-1., 0)):
-            changed_counts = []
-            for degrees in (0., 20., 50., 85., 110., 160.):
-                edited = project(base, active_field="radial_hue_offset",
-                                 active_index=index, requested=degrees * sign)
-                self.assertTrue(certificate(edited))
-                order = [(index + int(sign) * step) % 6 for step in range(1, 6)]
-                moved = [i for i in order if edited.radial_hue_offset[i] != base.radial_hue_offset[i]]
-                self.assertEqual(moved, order[:len(moved)])
-                self.assertTrue(all(sign * (edited.radial_hue_offset[i] -
-                                            base.radial_hue_offset[i]) > 0. for i in moved))
-                for i in moved:
-                    hues = list(edited.radial_hue_offset)
-                    hues[i] = base.radial_hue_offset[i]
-                    self.assertFalse(certificate(replace(edited, radial_hue_offset=tuple(hues))))
-                for field in ("radial_spread", "perpendicular_spread", "perpendicular_hue_offset"):
-                    self.assertEqual(edited.field(field), base.field(field))
-                changed_counts.append(len(moved))
-            self.assertEqual(changed_counts[0], 0)
-            self.assertEqual(max(changed_counts), 5)
+        for index in range(6):
+            for sign in (-1., 1.):
+                changed_counts = []
+                for degrees in (0., 20., 50., 85., 110., 160.):
+                    edited = project(base, active_field="radial_hue_offset",
+                                     active_index=index, requested=degrees * sign)
+                    self.assertTrue(certificate(edited))
+                    order = [(index + int(sign) * step) % 6 for step in range(1, 6)]
+                    moved = [i for i in order
+                             if edited.radial_hue_offset[i] != base.radial_hue_offset[i]]
+                    self.assertTrue(set(moved).issubset(set(order[:1])))
+                    self.assertTrue(all(sign * (edited.radial_hue_offset[i] -
+                                                base.radial_hue_offset[i]) > 0. for i in moved))
+                    allowed = {index, (index - 1) % 6, (index + 1) % 6}
+                    for anchor in set(range(6)) - allowed:
+                        for field in FIELD_RANGES:
+                            self.assertEqual(edited.field(field)[anchor], base.field(field)[anchor])
+                    for i in moved:
+                        hues = list(edited.radial_hue_offset)
+                        hues[i] = base.radial_hue_offset[i]
+                        self.assertFalse(certificate(replace(edited, radial_hue_offset=tuple(hues))))
+                    for field in ("radial_spread", "perpendicular_spread", "perpendicular_hue_offset"):
+                        self.assertEqual(edited.field(field), base.field(field))
+                    changed_counts.append(len(moved))
+                self.assertEqual(changed_counts[0], 0)
+                self.assertEqual(max(changed_counts), 1)
+                self.assertLess(edited.radial_hue_offset[index] * sign, 160.)
+                self.assertLessEqual(len({i for i in range(6)
+                                          if any(edited.field(field)[i] != base.field(field)[i]
+                                                 for field in FIELD_RANGES)}), 3)
 
 
 if __name__ == "__main__":

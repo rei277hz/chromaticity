@@ -95,13 +95,14 @@ policies share a sequence when they participate in the same interaction.
 Warp checks the geometry of all six anchors together. Perpendicular edits
 first use the selected tangent. At its limit the selected spoke can follow.
 Direct radial edits keep the tangent fixed. If a turn would fold the sector
-ahead, the neighboring radial hue moves far enough to preserve its certified
-gap. Each further neighbor responds only when the pressure reaches its sector.
-A singular local frame limits angular motion even if other sectors have room.
-Every accepted result passes the determinant and angular-derivative checks
-in every sector and preserves degree-one winding of the radial hue ring.
-Retracing the drag unwinds the adjustments. Release keeps the final
-positions, and cancel restores the positions from the start of the drag.
+ahead, the adjacent radial hue can move to preserve its certified gap. Only
+the selected anchor and its two immediate neighbors can change shape settings.
+The opposite three anchors remain fixed. When the local settings cannot satisfy
+the request, projection clamps to the closest certified result. Every accepted
+result passes the determinant and angular-derivative checks in every sector
+and preserves degree-one winding of the radial hue ring. Retracing the drag
+unwinds the adjustments. Release keeps the final positions, and cancel restores
+the positions from the start of the drag.
 
 The Warp numerical tests cover boundary projection, neighboring-handle
 compensation, control-family isolation, and forward/inverse round trips. The

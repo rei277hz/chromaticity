@@ -129,13 +129,14 @@ hue anchor, including exposure in stops. A diamond first changes its own
 perpendicular settings. When that reaches a limit, the selected spoke can
 turn and resize to follow the pointer. A direct circle drag keeps its
 perpendicular settings fixed. When a turn would fold the sector ahead, the
-next radial hue moves in the drag direction. Further neighbors follow only
-as successive sectors reach their limits. Neighboring spreads and
-perpendicular settings stay at their starting values. A spread-only edit
-preserves the hues.
+adjacent radial hue can move in the drag direction. Only the selected anchor
+and its two immediate neighbors may change shape settings. The opposite three
+anchors keep all shape settings fixed. If those local settings cannot satisfy
+the drag while preserving invertibility, the handle stops at the closest
+certified position. A spread-only edit preserves the hues.
 
 The gizmo and sidebar use the same limits. A handle can continue to change
-spread at an angular limit wherever the resulting geometry is invertible.
+spread at an angular limit while the local geometry remains invertible.
 Retracing the drag unwinds any adjustments, including those across the
 330°–30° seam. Release keeps the result and Escape restores the press-time
 settings.

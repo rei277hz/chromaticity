@@ -454,37 +454,32 @@ def _first_feasible(probe, *, samples=12):
 
 
 def _push_hues(candidate, index, direction, gap_origins):
-    """Only a failed front edge authorizes pushing its next radial hue."""
+    """Push one immediate radial neighbor without propagating around the wheel."""
     if direction == 0:
         return None
-    current = index
-    for _ in range(5):
-        neighbor = (current + direction) % 6
-        edge = current if direction > 0 else neighbor
-        if _edge_valid(candidate, edge, gap_origins):
-            break
-        hue = candidate.radial_hue_offset[neighbor]
-        bound = 180. if direction > 0 else -180.
-        # Beyond a quarter turn from its own tangent, the neighbor would
-        # itself fold. Lift its tangent onto the same angular branch as hue.
-        tangent = candidate.perpendicular_hue_offset[neighbor]
-        tangent = hue + (tangent - hue + 180.) % 360. - 180.
-        travel = max(0., min(direction * (bound - hue),
-                             90. + direction * (tangent - hue)))
-        if travel == 0.:
-            return None
+    neighbor = (index + direction) % 6
+    edge = index if direction > 0 else neighbor
+    if _edge_valid(candidate, edge, gap_origins):
+        return candidate if certificate(candidate) else None
+    hue = candidate.radial_hue_offset[neighbor]
+    bound = 180. if direction > 0 else -180.
+    # Beyond a quarter turn from its own tangent, the neighbor would itself
+    # fold. Lift its tangent onto the same angular branch as hue.
+    tangent = candidate.perpendicular_hue_offset[neighbor]
+    tangent = hue + (tangent - hue + 180.) % 360. - 180.
+    travel = max(0., min(direction * (bound - hue),
+                         90. + direction * (tangent - hue)))
+    if travel == 0.:
+        return None
 
-        def open_edge(amount):
-            moved = _set_anchor(candidate, neighbor, {
-                "radial_hue_offset": hue + direction * travel * amount,
-            })
-            return moved if _edge_valid(moved, edge, gap_origins) else None
+    def open_edge(amount):
+        moved = _set_anchor(candidate, neighbor, {
+            "radial_hue_offset": hue + direction * travel * amount,
+        })
+        return moved if _edge_valid(moved, edge, gap_origins) else None
 
-        moved = _first_feasible(open_edge)
-        if moved is None:
-            return None
-        candidate, current = moved, neighbor
-    return candidate if certificate(candidate) else None
+    moved = _first_feasible(open_edge)
+    return moved if moved is not None and certificate(moved) else None
 
 
 def _author_edit(settings, index, fields, values, target_for_spoke=None):
