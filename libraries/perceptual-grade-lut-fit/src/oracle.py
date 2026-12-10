@@ -4,7 +4,7 @@ from functools import lru_cache
 import numpy as np
 import PyOpenColorIO as ocio
 
-from .linear import AP1_TO_XYZ_D65, XYZ_D65_TO_AP1, reference_matrix
+from . import full, joint, linear
 from .metric import reference_ucs
 
 CONFIG = "ocio://cg-config-v4.0.0_aces-v2.0_ocio-v2.5"
@@ -25,8 +25,16 @@ def display_encoded(graded_ap1):
 
 
 def replay(theta, input_ap1):
-    to_ap1 = XYZ_D65_TO_AP1 @ reference_matrix(theta) @ AP1_TO_XYZ_D65
-    codes = display_encoded(input_ap1 @ to_ap1.T)
+    theta = np.asarray(theta, dtype=np.float64)
+    if theta.shape not in ((9,), (15,), (len(full.NAMES),)):
+        raise ValueError("Expected 9, 15 or 66 Grade controls")
+    to_ap1 = linear.XYZ_D65_TO_AP1 @ linear.reference_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
+    graded = input_ap1 @ to_ap1.T
+    if theta.size == 15:
+        graded = joint.reference_guarded_ap1(graded, theta[9:])
+    elif theta.size == len(full.NAMES):
+        graded = full.reference_guarded_ap1(graded, theta)
+    codes = display_encoded(graded)
     # OCIO's XYZ/display matrix round-trip can leave float noise at a
     # nominally zero Rec.709 channel. Apply the physical SDR display range.
     codes = np.clip(codes, 0.0, 1.0)

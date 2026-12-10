@@ -11,10 +11,19 @@ import scipy
 from scipy.optimize import minimize
 from scipy.stats import qmc
 
-from . import cube, linear, metric, objective, oracle
+from . import cube, full, full_search, joint, linear, metric, objective, oracle, tone
 
 SEED = 2383
 MAX_ITERATIONS = 350
+TONE_MAX_ITERATIONS = 1500
+VARIANTS = {"linear": linear, "linear-tone": joint, "full": full}
+
+# Independent OCIO replay from the original Linear run (commit 41515a6d405c).
+BASELINE_TARGET_SHA256 = "711a29555999319c77502d6898907491bc7ed33dd5c1ae5eba3cf5226ccea7a3"
+BASELINE_LOSS = 282.84917398393014
+BASELINE_LINEAR = (-.5645888780730335, .3004639429172576, .3188364135523143,
+                   .023975436711636267, .04003525818306075, 21.17957279516368,
+                   .11924614140771439, -.667143835035688, -.19719407362143215)
 
 
 def inputs(path):
@@ -22,11 +31,17 @@ def inputs(path):
     return linear.cineon_to_ap1(codes), metric.reference_ucs(target**2.4)
 
 
-def initial_points():
-    reset = np.asarray(linear.to_unit(linear.DEFAULTS))
-    near = qmc.Sobol(9, scramble=True, seed=SEED).random_base2(4)[:15]
-    wide = qmc.Sobol(9, scramble=True, seed=SEED + 1).random_base2(4)
-    return np.vstack((reset, np.clip(reset + 0.24 * (near - 0.5), 0, 1), wide))
+def initial_points(variant="linear"):
+    if variant == "full":
+        return full_search.initial_points()
+    model = VARIANTS[variant]
+    reset = model.to_unit(model.DEFAULTS)
+    near = qmc.Sobol(len(reset), scramble=True, seed=SEED).random_base2(4)[:15]
+    wide = qmc.Sobol(len(reset), scramble=True, seed=SEED + 1).random_base2(4)
+    starts = np.vstack((reset, np.clip(reset + 0.24 * (near - 0.5), 0, 1), wide))
+    if model is joint:
+        starts[1] = joint.to_unit(np.concatenate((BASELINE_LINEAR, tone.DEFAULTS)))
+    return starts
 
 
 def solve(compiled, initial, ap1, targets):
@@ -44,11 +59,15 @@ def solve(compiled, initial, ap1, targets):
             best_loss, best_coords = value, z.copy()
         return value, gradient
 
+    model = objective.controls(initial)
+    options = {"maxiter": MAX_ITERATIONS, "maxls": 35, "ftol": 1e-12, "gtol": 1e-6}
+    if model is joint:
+        options.update(maxiter=TONE_MAX_ITERATIONS, maxcor=25)
     result = minimize(evaluate, initial, jac=True, method="L-BFGS-B",
                       bounds=[(0.0, 1.0)] * len(initial),
-                      options={"maxiter": MAX_ITERATIONS, "maxls": 35, "ftol": 1e-12, "gtol": 1e-6})
+                      options=options)
     return {
-        "settings": np.asarray(linear.from_unit(best_coords)).tolist(),
+        "settings": np.asarray(model.from_unit(best_coords)).tolist(),
         "jax_loss": best_loss,
         "converged": bool(result.success),
         "termination": str(result.message),
@@ -57,20 +76,36 @@ def solve(compiled, initial, ap1, targets):
     }
 
 
-def run_starts(cube_path, indices):
-    ap1, targets = map(jnp.asarray, inputs(cube_path))
-    starts = initial_points()
+def prepare_worker(cube_path, variant):
+    """Prepare one worker's persistent lattice, starts and XLA executable."""
+    scene, reference_targets = inputs(cube_path)
+    ap1, targets = map(jnp.asarray, (scene, reference_targets))
+    starts = initial_points(variant)
     before_compile = perf_counter()
     compiled = objective.unit_value_gradient.lower(starts[0], ap1, targets).compile()
     compile_seconds = perf_counter() - before_compile
-    records = []
-    for index in indices:
+
+    def fit_start(index):
         before = perf_counter()
-        record = solve(compiled, starts[index], ap1, targets)
+        if VARIANTS[variant] is full:
+            record = full_search.solve(compiled, starts[index], ap1, targets)
+            # Replay in the same pinned worker so all 128 independent
+            # reference transforms can share the available CPUs.
+            _, coords = oracle.replay(record["settings"], scene)
+            record["reference_loss"] = statistics(coords - reference_targets)["loss"]
+        else:
+            record = solve(compiled, starts[index], ap1, targets)
         record.update(start=int(index), initial_unit=starts[index].tolist(),
                       seconds=perf_counter() - before)
-        records.append(record)
         print(f"start {index:02d}: {record['jax_loss']:.7g}, {record['iterations']} iterations", flush=True)
+        return record
+
+    return fit_start, compile_seconds
+
+
+def run_starts(cube_path, indices, variant="linear"):
+    fit_start, compile_seconds = prepare_worker(cube_path, variant)
+    records = [fit_start(index) for index in indices]
     return {"compile_seconds": compile_seconds, "records": records}
 
 
@@ -125,14 +160,17 @@ def warm_timing(ap1, targets):
     }
 
 
-def finish(cube_path, output_dir, worker_results):
+def finish(cube_path, output_dir, worker_results, variant="linear", *, utilization=None):
     ap1, targets = inputs(cube_path)
-    _, reset = oracle.replay(linear.DEFAULTS, ap1)
+    model = VARIANTS[variant]
+    names = model.NAMES
+    _, reset = oracle.replay(model.DEFAULTS, ap1)
     reset_stats = statistics(reset - targets)
     records = sorted((r for worker in worker_results for r in worker["records"]), key=lambda r: r["start"])
-    for record in records:
-        _, coords = oracle.replay(record["settings"], ap1)
-        record["reference_loss"] = statistics(coords - targets)["loss"]
+    if model is not full:
+        for record in records:
+            _, coords = oracle.replay(record["settings"], ap1)
+            record["reference_loss"] = statistics(coords - targets)["loss"]
     best = min(records, key=lambda r: r["reference_loss"])
     theta = np.array(best["settings"])
     output_codes, best_ucs = oracle.replay(theta, ap1)
@@ -147,7 +185,7 @@ def finish(cube_path, output_dir, worker_results):
 
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
-    cube_path_out = directory / "linear.cube"
+    cube_path_out = directory / f"{variant}.cube"
     cube.write_cube(cube_path_out, output_codes)
     np.save(directory / "residuals.npy", residual, allow_pickle=False)
     _, written = cube.load_cube(cube_path_out)
@@ -159,21 +197,54 @@ def finish(cube_path, output_dir, worker_results):
         "target_sha256": sha256(Path(cube_path).read_bytes()).hexdigest(),
         "lattice": {"size": 33, "vertices": len(ap1), "order": "red fastest", "weights": "uniform"},
         "source": "standard Kodak Cineon on Rec.709/D65; Bradford from/to ACEScg (ACES white)",
-        "grade": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
+        "grade": {
+            "linear": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
+            "linear-tone": "D65 XYZ Linear + continuous Tone, physical H–K export repair and native AP1 cube guard",
+            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance, H–K export repair, "
+                    "subtractive density, saturation compression, native AP1 cube guard",
+        }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},
         "metric": {"name": "mean squared Euclidean Hellwig 2022 J'a'b'", "adopted_white": "D65 Y=100",
                    "display_white_Y": 100, "L_A": 20.3, "Y_b": 10, "surround": "Dark",
                    "discount_illuminant": True, "residuals": "candidate minus target in J', a', b'"},
-        "search": {"solver": "L-BFGS-B", "seed": SEED, "max_iterations": MAX_ITERATIONS,
+        "search": {"solver": "L-BFGS-B", "seed": SEED,
+                   "max_iterations": TONE_MAX_ITERATIONS if model is joint else MAX_ITERATIONS,
+                   "correction_pairs": 25 if model is joint else 10,
                    "jax": jax.__version__, "scipy": scipy.__version__, "starts": records,
-                   "control_order": list(linear.NAMES), "workers": [
+                   "control_order": list(names), "workers": [
                        {k: v for k, v in w.items() if k != "records"} for w in worker_results]},
         "reset": reset_stats,
-        "best": {**stats, "start": best["start"], "settings": dict(zip(linear.NAMES, theta.tolist())),
+        "best": {**stats, "start": best["start"], "settings": dict(zip(names, theta.tolist(), strict=True)),
                  "gradient_per_native_unit": gradients, "jax_loss": jax_loss,
                  "exported_cube_loss": encoded_loss, "max_jax_ocio_linear_rgb_difference": linear_disagreement},
-        "gradient_check_and_timing": warm_timing(ap1, targets),
     }
+    if model is linear:
+        report["gradient_check_and_timing"] = warm_timing(ap1, targets)
+    elif model is joint:
+        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000, "remap_fit_domain": "continuous [-2, 2]",
+                          "subtractive_density": 0, "saturation_compression": False}
+        if report["target_sha256"] == BASELINE_TARGET_SHA256:
+            report["linear_baseline"] = {
+                "recorded_loss": BASELINE_LOSS, "source_commit": "41515a6d405c",
+                "combined_tone_and_guards_loss_reduction": BASELINE_LOSS - stats["loss"],
+            }
+    else:
+        report["search"].update(solver="Projected limited-memory BFGS with certified backtracking",
+                                max_iterations=full_search.MAX_ITERATIONS,
+                                correction_pairs=full_search.MEMORY,
+                                start_count=len(records))
+        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000, "remap_fit_domain": "continuous [-2, 2]"}
+        report["output"] = {"saturation_compression": True, "hk_repair": True, "native_ap1_projection": True}
+        report["search"]["cpu_usage"] = utilization
+        if report["target_sha256"] == BASELINE_TARGET_SHA256:
+            warm = full_search.warm_settings()
+            _, coords = oracle.replay(warm, ap1)
+            report["comparison"] = {
+                "recorded_linear_loss": BASELINE_LOSS,
+                "recorded_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
+                "linear_tone_with_compression": statistics(coords - targets),
+                "warm_settings": dict(zip(full.NAMES, warm.tolist(), strict=True)),
+            }
     (directory / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(f"Reset loss {reset_stats['loss']:.9g}; best continuous loss {stats['loss']:.9g}", flush=True)

@@ -1,0 +1,196 @@
+"""Continuous, certificate-constrained search for the full Grade benchmark."""
+import numpy as np
+from scipy.stats import qmc
+
+from . import full
+
+
+SEED = 2383
+START_COUNT = 128
+MAX_ITERATIONS = 1500
+MEMORY = 25
+TONE_BASELINE_LOSS = 242.83251602811552
+TONE_BASELINE_SETTINGS = (
+    1.3249917256901131, .3111536466119901, .31965874029185065,
+    -.028799834354865217, .010587672252583946, -4.715633573918666,
+    -13.768695179664519, 2.9707532771398633, .18154444236841982,
+    .01, 15.275842688510771, 1000., 10000., 10., -.07867398408241333,
+)
+# Only the four geometric sliders at each anchor enter the sector certificate.
+# Exposure and both saturation gates can still move at a sector boundary.
+_ANCHOR_GEOMETRY = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, 5)[:, 1:]
+_GEOMETRY = _ANCHOR_GEOMETRY.ravel()
+
+
+def warm_settings():
+    """Embed the previous 15-slider winner, with zero density and compression on."""
+    theta = full.DEFAULTS.copy()
+    theta[:15] = TONE_BASELINE_SETTINGS
+    theta[full.NAMES.index("subtractive_density")] = 0.
+    return theta
+
+
+def _admit_start(point, origin):
+    # Contract only the Warp geometry covered by the sector certificate.
+    for _ in range(64):
+        if full.warp_certified_unit(point):
+            return point
+        point[_GEOMETRY] = (origin[_GEOMETRY] + point[_GEOMETRY]) * .5
+    point[_GEOMETRY] = origin[_GEOMETRY]
+    if full.warp_certified_unit(point):
+        return point
+    raise ValueError("The Warp start and its contraction origin are uncertified")
+
+
+def initial_points():
+    reset = full.to_unit(full.DEFAULTS)
+    warm = full.to_unit(warm_settings())
+    near = qmc.Sobol(len(reset), scramble=True, seed=SEED).random_base2(6)
+    wide = qmc.Sobol(len(reset), scramble=True, seed=SEED + 1).random_base2(6)
+    base_shapes = qmc.Sobol(2, scramble=True, seed=SEED + 2).random_base2(6)
+    points = [reset, warm]
+
+    for i, sample in enumerate(near[:62]):
+        center = reset if i % 2 == 0 else warm
+        points.append(_admit_start(np.clip(center + .24 * (sample - .5), 0., 1.), center))
+    for i, (sample, base_shape) in enumerate(zip(wide, base_shapes, strict=True)):
+        origin = reset
+        if i % 2:
+            # A common rotation and isotropic positive gain have a valid
+            # one-turn Warp, including settings far outside the conservative box.
+            spread, rotation = (2. * base_shape - 1.) * [85., 80.]
+            theta = full.DEFAULTS.copy()
+            theta[_ANCHOR_GEOMETRY] = [spread, rotation, spread, rotation]
+            origin = full.to_unit(theta)
+        points.append(_admit_start(sample.copy(), origin))
+    return np.stack(points)
+
+
+def _lbfgs_direction(gradient, history):
+    """Two-loop inverse-Hessian product in normalized slider coordinates."""
+    vector = gradient.copy()
+    weights = []
+    for step, change, inv_curvature in reversed(history):
+        weight = inv_curvature * np.dot(step, vector)
+        vector -= weight * change
+        weights.append(weight)
+    if history:
+        _, change, inv_curvature = history[-1]
+        scale = 1. / (inv_curvature * np.dot(change, change))
+    else:
+        scale = .125 / max(np.max(np.abs(gradient)), 1.)
+    vector *= scale
+    for (step, change, inv_curvature), weight in zip(history, reversed(weights), strict=True):
+        vector += step * (weight - inv_curvature * np.dot(change, vector))
+    return -vector
+
+
+def solve(compiled, initial, ap1, targets, *, max_iterations=None):
+    """Projected limited-memory BFGS with feasible, Armijo-backtracked steps."""
+    x = np.asarray(initial, dtype=np.float64).copy()
+    if np.any((x < 0.) | (x > 1.)) or not full.warp_certified_unit(x):
+        raise ValueError("Expected a certified full-fit start inside the unit box")
+    evaluations = certificate_rejections = nonfinite_trials = 0
+    best_x, best_loss = x.copy(), np.inf
+
+    def evaluate(point):
+        nonlocal best_x, best_loss, evaluations, nonfinite_trials
+        evaluations += 1
+        value, gradient = compiled(point, ap1, targets)
+        value, gradient = float(value), np.asarray(gradient, dtype=np.float64)
+        if not np.isfinite(value) or not np.isfinite(gradient).all():
+            nonfinite_trials += 1
+            return np.inf, gradient
+        if value < best_loss:
+            best_x, best_loss = point.copy(), value
+        return value, gradient
+
+    def certified(point):
+        nonlocal certificate_rejections
+        if full.warp_certified_unit(point):
+            return True
+        certificate_rejections += 1
+        return False
+
+    def feasible_endpoint(direction):
+        point = np.clip(x + direction, 0., 1.)
+        if certified(point):
+            return point
+        # If the entire Warp can move together, preserve the quasi-Newton
+        # direction. A blocking sector must not stall unrelated anchors.
+        original = point.copy()
+        for alpha in (.5, .25, .125):
+            point[_GEOMETRY] = x[_GEOMETRY] + alpha * (original[_GEOMETRY] - x[_GEOMETRY])
+            if certified(point):
+                return point
+        point[_GEOMETRY] = x[_GEOMETRY]
+        for anchor in _ANCHOR_GEOMETRY:
+            delta = original[anchor] - x[anchor]
+            for power in range(10):
+                point[anchor] = x[anchor] + .5**power * delta
+                if certified(point):
+                    break
+            else:
+                point[anchor] = x[anchor]
+        return point
+
+    def line_search(direction):
+        # Work along the projected feasible chord. Its interior also needs
+        # admission because the reference's numerical certificate is nonconvex.
+        endpoint = feasible_endpoint(direction)
+        delta = endpoint - x
+        descent = np.dot(g, delta)
+        if descent >= 0. or not np.any(delta):
+            return None
+        for power in range(30):
+            alpha = .5**power
+            trial = endpoint if power == 0 else x + alpha * delta
+            if power and not certified(trial):
+                continue
+            trial_loss, trial_grad = evaluate(trial)
+            if trial_loss <= value + 1e-4 * alpha * descent:
+                return trial, trial_loss, trial_grad
+        return None
+
+    value, g = evaluate(x)
+    if not np.isfinite(value):
+        raise FloatingPointError("Nonfinite loss or gradient at certified full-fit start")
+    history = []
+    converged = False
+    termination = "iteration limit"
+    iterations = quiet_steps = 0
+    limit = MAX_ITERATIONS if max_iterations is None else max_iterations
+    while iterations < limit:
+        projected = g.copy()
+        projected[((x <= 0.) & (g > 0.)) | ((x >= 1.) & (g < 0.))] = 0.
+        if np.max(np.abs(projected)) <= 1e-6:
+            converged, termination = True, "box-projected gradient tolerance"
+            break
+        candidate = line_search(_lbfgs_direction(projected, history))
+        if candidate is None and history:
+            history.clear()
+            candidate = line_search(_lbfgs_direction(projected, history))
+        if candidate is None:
+            termination = "no certified descent step accepted"
+            break
+
+        next_x, next_value, next_g = candidate
+        step, change = next_x - x, next_g - g
+        curvature = np.dot(step, change)
+        if curvature > 1e-10 * np.linalg.norm(step) * np.linalg.norm(change):
+            history.append((step, change, 1. / curvature))
+            history = history[-MEMORY:]
+        reduction = (value - next_value) / max(1., abs(value))
+        quiet_steps = quiet_steps + 1 if reduction <= 1e-12 else 0
+        x, value, g = next_x, next_value, next_g
+        iterations += 1
+        if quiet_steps >= 3:
+            converged, termination = True, "three successive relative loss reductions <= 1e-12"
+            break
+
+    return {
+        "settings": np.asarray(full.from_unit(best_x)).tolist(), "jax_loss": best_loss,
+        "converged": converged, "termination": termination,
+        "iterations": iterations, "evaluations": evaluations,
+        "certificate_rejections": certificate_rejections, "nonfinite_trials": nonfinite_trials,
+    }

@@ -8,7 +8,7 @@ python_library(
     deps = [
         "//libraries/color-core:runtime",
         "//libraries/perceptual-grade-core:model_code",
-        "//libraries/perceptual-grade-reference:model_code",
+        "//libraries/perceptual-grade-reference:runtime",
         "//third_party:colour-science",
         "//third_party:numpy",
         "//third_party/lut-fit:jax",
@@ -20,6 +20,12 @@ python_library(
 python_binary(
     name = "runner",
     main_module = "color_tools.perceptual_grade_lut_fit.cli",
+    deps = [":model"],
+)
+
+python_binary(
+    name = "cpu_timing_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.cpu_timing",
     deps = [":model"],
 )
 
@@ -40,6 +46,13 @@ _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
 [export_file(name = "target_lut", src = target, mode = "reference") for target in _PRIVATE_INPUT]
 
 [generate(
+    name = "cpu-timing",
+    args = ["--cube", "$(location :target_lut)"],
+    outputs = {"report": "cpu-timing.json"},
+    tool = ":cpu_timing_runner",
+) for _ in _PRIVATE_INPUT]
+
+[generate(
     name = "fit",
     args = ["--cube", "$(location :target_lut)"],
     outputs = {
@@ -49,3 +62,14 @@ _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
     },
     tool = ":runner",
 ) for _ in _PRIVATE_INPUT]
+
+[generate(
+    name = "fit-" + variant,
+    args = ["--cube", "$(location :target_lut)", "--variant", variant],
+    outputs = {
+        "cube": variant + ".cube",
+        "report": "report.json",
+        "residuals": "residuals.npy",
+    },
+    tool = ":runner",
+) for _ in _PRIVATE_INPUT for variant in ["linear-tone", "full"]]

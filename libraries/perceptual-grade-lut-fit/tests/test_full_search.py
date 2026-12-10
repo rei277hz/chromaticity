@@ -1,0 +1,66 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from color_tools.perceptual_grade_lut_fit import full, full_search
+
+
+class FullSearchTests(unittest.TestCase):
+    def test_deterministic_certified_starts_and_warm_settings(self):
+        starts = full_search.initial_points()
+        self.assertEqual(starts.shape, (128, 66))
+        np.testing.assert_array_equal(starts, full_search.initial_points())
+        self.assertEqual(len(np.unique(starts, axis=0)), len(starts))
+        self.assertTrue(np.all((0. <= starts) & (starts <= 1.)))
+        self.assertTrue(all(full.warp_certified_unit(point) for point in starts))
+        warm = full_search.warm_settings()
+        np.testing.assert_array_equal(warm[:15], full_search.TONE_BASELINE_SETTINGS)
+        self.assertEqual(warm[full.NAMES.index("subtractive_density")], 0.)
+        np.testing.assert_allclose(full.from_unit(starts[0]), full.DEFAULTS, atol=1e-10)
+        np.testing.assert_allclose(full.from_unit(starts[1]), warm, atol=1e-10)
+
+    def test_certificate_blocks_geometry_while_other_sliders_improve(self):
+        initial = full.to_unit(full.DEFAULTS)
+        radius = full.NAMES.index("warp_radial_spread_30")
+        gain = full.NAMES.index("saturation_gain")
+        target = initial.copy()
+        target[radius] += .4
+        target[gain] += .31
+        # A synthetic certificate with a known boundary lets the test assert
+        # that the costly objective is never called on a rejected candidate.
+        limit = initial[radius] + .06
+
+        def certified(z):
+            return z[radius] <= limit
+
+        def quadratic(z, ap1, targets):
+            self.assertTrue(certified(z))
+            delta = z - target
+            return np.dot(delta, delta), 2. * delta
+
+        with patch.object(full, "warp_certified_unit", side_effect=certified):
+            result = full_search.solve(quadratic, initial, None, None)
+        winner = full.to_unit(result["settings"])
+        self.assertLessEqual(winner[radius], limit + 1e-14)
+        self.assertGreater(winner[radius], limit - .001)
+        self.assertAlmostEqual(winner[gain], target[gain], places=6)
+        self.assertGreater(result["certificate_rejections"], 0)
+        self.assertAlmostEqual(result["jax_loss"], np.sum((winner - target)**2))
+
+    def test_finite_best_at_iteration_limit(self):
+        initial = full.to_unit(full.DEFAULTS)
+        target = initial.copy()
+        target[:3] += .1
+
+        def quadratic(z, ap1, targets):
+            delta = z - target
+            return np.dot(delta, delta), 2. * delta
+
+        with patch.object(full_search, "MAX_ITERATIONS", 1):
+            result = full_search.solve(quadratic, initial, None, None)
+        self.assertFalse(result["converged"])
+        self.assertEqual(result["termination"], "iteration limit")
+        self.assertEqual(result["iterations"], 1)
+        self.assertGreaterEqual(result["evaluations"], 2)
+        self.assertTrue(0. < result["jax_loss"] < np.sum((initial - target)**2))
