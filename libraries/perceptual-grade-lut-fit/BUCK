@@ -1,11 +1,22 @@
-load("//build_defs:artifacts.bzl", "generate")
+load("//build_defs:artifacts.bzl", "generate", "source_tree")
+
+python_library(
+    name = "weights",
+    srcs = {"weights.py": "src/weights.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = ["//third_party:numpy"],
+)
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
-    resources = {"sdr_profile.bin": "//libraries/perceptual-grade-lut-fit/profile:sdr_profile"},
+    resources = {
+        "photo_weights.npz": "photo_weights.npz",
+        "sdr_profile.bin": "//libraries/perceptual-grade-lut-fit/profile:sdr_profile",
+    },
     deps = [
+        ":weights",
         "//libraries/color-core:runtime",
         "//libraries/perceptual-grade-core:model_code",
         "//libraries/perceptual-grade-reference:runtime",
@@ -29,6 +40,25 @@ python_binary(
     deps = [":model"],
 )
 
+python_library(
+    name = "weight_generator_model",
+    srcs = {"generate_photo_weights.py": "tools/generate_photo_weights.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [
+        ":weights",
+        "//libraries/color-core:runtime",
+        "//third_party:colour-science",
+        "//third_party:numpy",
+        "//third_party/lut-fit:openexr",
+    ],
+)
+
+python_binary(
+    name = "weight_generator",
+    main_module = "color_tools.perceptual_grade_lut_fit.generate_photo_weights",
+    deps = [":weight_generator_model"],
+)
+
 python_test(
     name = "tests",
     srcs = glob(["tests/test_*.py"]),
@@ -38,8 +68,38 @@ python_test(
         "JAX_PLATFORMS": "cpu",
         "OPENBLAS_NUM_THREADS": "1",
     },
-    deps = [":model"],
+    deps = [":model", ":weight_generator_model"],
 )
+
+_INITIAL_PHOTOS = [
+    "photos/_DSC3131-rec2020.exr",
+    "photos/_DSC3158-rec2020_1.exr",
+    "photos/_DSC3179-rec2020.exr",
+    "photos/_DSC3252-rec2020.exr",
+    "photos/_DSC3303-rec2020.exr",
+    "photos/_DSC3315-rec2020.exr",
+    "photos/_DSC3317-rec2020.exr",
+    "photos/_DSC3319-rec2020.exr",
+    "photos/_DSC3320-rec2020.exr",
+]
+
+_ALL_PHOTOS = glob(["photos/*.[eE][xX][rR]"])
+_PHOTO_SETS = {
+    "initial": _INITIAL_PHOTOS if all([p in _ALL_PHOTOS for p in _INITIAL_PHOTOS]) else [],
+    "all-photos": _ALL_PHOTOS,
+}
+
+[source_tree(
+    name = "inputs-" + name,
+    srcs = {p[len("photos/"):]: p for p in photos},
+) for name, photos in _PHOTO_SETS.items() if photos]
+
+[generate(
+    name = "weights-" + name,
+    args = ["--photos", "$(location :inputs-" + name + ")"],
+    outputs = {"profile": "photo_weights.npz"},
+    tool = ":weight_generator",
+) for name, photos in _PHOTO_SETS.items() if photos]
 
 _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
 
@@ -73,3 +133,14 @@ _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
     },
     tool = ":runner",
 ) for _ in _PRIVATE_INPUT for variant in ["linear-tone", "full"]]
+
+[generate(
+    name = "fit-full-32",
+    args = ["--cube", "$(location :target_lut)", "--variant", "full", "--starts", "32"],
+    outputs = {
+        "cube": "full-32.cube",
+        "report": "report.json",
+        "residuals": "residuals.npy",
+    },
+    tool = ":runner",
+) for _ in _PRIVATE_INPUT]

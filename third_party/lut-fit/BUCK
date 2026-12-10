@@ -15,6 +15,11 @@ _WHEELS = {
         "5fb56999e1a03f47af5583af4089e00d04b68f87d4fadd659a5927ecd7687c3d",
         ["//third_party:numpy"],
     ),
+    "openexr": (
+        "96/34/b7b4315706846861767f3e4551d374b548adc9629a24712143bac028c9c1/openexr-3.5.5-cp313-cp313-manylinux_2_28_x86_64.whl",
+        "a3b3d14960efd59188a0a6226f871753faa75ddd139a806a3e2bf9192f985d90",
+        ["//third_party:numpy"],
+    ),
     "opt-einsum": (
         "23/cd/066e86230ae37ed0be70aae89aabf03ca8d9f39c8aea0dec8029455b5540/opt_einsum-3.4.0-py3-none-any.whl",
         "69bb92469f86a1565195ece4ac0323943e83477171b91d24c35afe028a90d7cd",

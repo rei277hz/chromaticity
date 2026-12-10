@@ -1,6 +1,6 @@
 # Perceptual Grade LUT fit
 
-Fit Grade controls to the private 140lab repair of the Kodak 2383 print-look LUT. Each benchmark compares all 35,937 stored vertices of its red-fastest 33³ lattice with equal weight. The experiment assigns Rec.709 primaries at D65 to the Cineon input. [140lab](https://140lab.top)
+Fit Grade controls to the private 140lab repair of the Kodak 2383 print-look LUT. The default fit weights the 35,937 vertices of its Cineon/Rec.709-D65 input lattice by their use in real photographs. The tracked `photo_weights.npz` supplies these weights to every fit variant. [140lab](https://140lab.top)
 
 ## Run
 
@@ -9,11 +9,14 @@ Place `Rec709_Kodak_2383_D65_repaired.cube` in this directory. The fit action se
 ```sh
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:tests
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full --show-output
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-32[report]' --show-output
 ```
 
-`:fit-full` fits the 66 full-model sliders with saturation compression enabled. The two smaller benchmarks are `:fit` for Linear and `:fit-linear-tone` for Linear and Tone with H–K and AP1 guards. The compression-on warm start applies the full benchmark's output policy to the previous 15-slider winner at zero subtractive density.
+`:fit-full` fits the 66 full-model sliders with saturation compression enabled using 128 deterministic starts. `:fit-full-32` uses the first 32 starts from that same sequence. The two smaller benchmarks are `:fit` for Linear and `:fit-linear-tone` for Linear and Tone with H–K and AP1 guards. The compression-on warm start applies the full benchmark's output policy to the previous 15-slider winner at zero subtractive density.
 
-| Kodak 2383 fit | Mean squared ΔE | Mean ΔE | 95th percentile ΔE | Maximum ΔE |
+The recorded runs below used the historical uniform objective.
+
+| Kodak 2383 fit, uniform weights | Mean squared ΔE | Mean ΔE | 95th percentile ΔE | Maximum ΔE |
 |---|---:|---:|---:|---:|
 | Recorded Linear fit | 282.849174 | 14.9451 | 30.0951 | 40.0283 |
 | Linear + Tone with both guards | 242.832516 | 13.7056 | 27.0090 | 38.3205 |
@@ -26,11 +29,36 @@ All 32 Linear + Tone starts converged. The best used the lower limit of Input Sh
 
 Both full-fit winners reached the 1,500-iteration cap. Different CPU layouts change floating-point reductions, which can lead the line search along different paths even with the same starts. These are independent replay scores for the best observed settings in each run.
 
+The all-photo profile was also used for a 32-start `full` fit with saturation compression. The best independent replay came from start 13. Its weighted loss is the mean squared ΔE shown below. All 32 starts reached the 1,500-iteration cap.
+
+| All-photo full fit, 32 starts | Mean squared ΔE | Mean ΔE | 95th percentile ΔE | Maximum ΔE |
+|---|---:|---:|---:|---:|
+| Best independently replayed result | 11.828813 | 2.7059 | 7.1341 | 38.1842 |
+
+The reset loss was 55.513396. The run used 32 workers and took 382.7 seconds wall time. Its profile contains 26 photos and has SHA-256 `1e47fe46178209e80f52dada3ad3421cf5f1dacf6df62d00eb197b5ba9410658`, with 25,759 positively weighted vertices. The report records per-start termination, timings, slider settings, and the complete replay metrics.
+
 Each target writes three private files.
 
-- `report.json` contains the reset and fitted loss, native slider settings and gradients, solver termination for every start, independent replay scores, ΔE statistics and transform provenance.
+- `report.json` contains the reset and fitted loss, native slider settings and gradients, solver termination for every start, independent replay scores, ΔE statistics and transform provenance. For photo-weighted runs, the lattice metadata records the profile SHA-256, photo count and number of vertices with positive weight.
 - `full.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
-- `residuals.npy` contains 35,937 float64 triples, candidate minus target in J′, a′, b′ in cube row order. The squared row norms average to the reported loss.
+- `residuals.npy` contains 35,937 float64 triples, candidate minus target in J′, a′, b′ in cube row order. The weighted average of their squared norms gives the reported replay loss.
+
+## Photo weights
+
+Place scene-linear Rec.2020-D65 OpenEXRs with HALF R, G and B channels in the ignored `photos/` directory. The generator uses the RGB samples as stored and ignores alpha. It accepts signed and HDR RGB. Missing color-space tags use the declared input space. Conflicting tags or nonfinite RGB stop generation and identify the input file.
+
+From the repository root, regenerate the tracked profile from every EXR in `photos/` with
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:weights-all-photos[profile]' \
+  --out libraries/perceptual-grade-lut-fit/photo_weights.npz
+```
+
+This target sends the source photographs to the configured remote executor. A checkout with the tracked profile can run a fit without the source photographs.
+
+Each photograph contributes equal total weight regardless of resolution. Every pixel contributes at −2, −1, 0, +1 and +2 stops with respective weights of 10%, 20%, 40%, 20% and 10%. The generator converts linear Rec.2020 to linear Rec.709, applies exposure, and clamps each channel to the linear values at Cineon codes 0 and 1 before encoding. Within a lattice cell, tetrahedral interpolation distributes the sample's mass among four vertices. Unvisited vertices retain zero weight.
+
+The compressed NPZ stores 35,937 float32 weights in `.cube` row order (`r + 33*g + 1089*b`), plus the lattice size, order, format version, recipe version and photo count. The fitter normalizes the vector in float64. The fit and timing CLIs accept `--profile uniform` to reproduce the historical objective or `--profile PATH` to use another profile.
 
 ## Controls
 
@@ -83,11 +111,11 @@ Both guarded fits then project into the native AP1 cube. Legal colors pass throu
 
 Each benchmark applies ACES 2.0 SDR 100-nit Rec.709 rendering and the BT.1886 display. The differentiable view uses the repository's OCIO-derived parameters and tables. Independent replay uses NumPy reference Grade math, the pinned OCIO 2.5 ACEScg display processor and Colour's Hellwig model. Re-reading the exported LUT verifies its lattice loss.
 
-Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting luminance 20.3 cd/m², background Y=10, Dark surround and full adaptation. Normalized display white has J=100. Use the revised relative coordinates `J′ = 1.7 J/(1 + 0.007 J)` and `C′ = 2.4 log1p(0.098 C)/0.098`, with a′ and b′ given by the cosine and sine of hue times C′. Loss is the mean per-vertex squared Euclidean distance. Mean, p95 and maximum ΔE use unsquared distances. [Hellwig and Fairchild, Revising CAM16-UCS](https://doi.org/10.2352/CIC.2022.30.1.48)
+Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting luminance 20.3 cd/m², background Y=10, Dark surround and full adaptation. Normalized display white has J=100. Use the revised relative coordinates `J′ = 1.7 J/(1 + 0.007 J)` and `C′ = 2.4 log1p(0.098 C)/0.098`, with a′ and b′ given by the cosine and sine of hue times C′. For Euclidean distance ΔE at each vertex, the loss is `Σ(w × ΔE²) / Σw`. The photo-weighted mean uses unsquared ΔE. Its p95 is the first sorted ΔE whose cumulative weight reaches 95%. The maximum and worst row index cover vertices of positive weight. The optimizer, independent replay ranking and exported-cube verification use the same profile. [Hellwig and Fairchild, Revising CAM16-UCS](https://doi.org/10.2352/CIC.2022.30.1.48)
 
 ## Optimization and derivatives
 
-`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs)` returns the loss and its native slider derivatives. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (15), and `full.NAMES` (66).
+`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (15), and `full.NAMES` (66).
 
 JAX compiles one float64 full-lattice loss and reverse-mode gradient per worker. The full search uses **128 deterministic starts** on CPU-pinned processes with a shared JAX compilation cache. Starts include reset, the recorded Linear + Tone winner, 62 Sobol perturbations of these two settings and 64 broader Sobol points. Wide starts include coherent rotations outside the analytically certified box. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
 

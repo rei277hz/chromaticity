@@ -39,28 +39,29 @@ def _cpu_partitions(starts, requested_workers):
 
 
 def _pin(cpus):
+    # XLA sizes its CPU pools from affinity at startup.
     os.sched_setaffinity(0, cpus)
-    # XLA sizes its CPU pools from affinity at startup. Nested BLAS threads
-    # would otherwise compete with those pools during the SciPy solve.
-    os.environ.update(
-        JAX_PLATFORMS="cpu",
-        JAX_ENABLE_X64="1",
-        OPENBLAS_NUM_THREADS="1",
-        OMP_NUM_THREADS="1",
-        MKL_NUM_THREADS="1",
-    )
+    os.environ.update(JAX_PLATFORMS="cpu", JAX_ENABLE_X64="1")
 
 
-def _run(cube, indices, cpus, variant):
+def load_worker_profile(selection):
+    # Load NumPy with single-threaded BLAS before forking the solver workers.
+    os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    from .weights import load_profile
+
+    return load_profile(selection)
+
+
+def _run(cube, indices, cpus, variant, weights):
     _pin(cpus)
     from .optimizer import run_starts
 
-    result = run_starts(cube, indices, variant)
+    result = run_starts(cube, indices, variant, weights)
     result["cpus"] = list(cpus)
     return result
 
 
-def _init_full_worker(cube, variant, partitions, counter, warm_cache):
+def _init_full_worker(cube, variant, weights, partitions, counter, warm_cache):
     global _fit_one, _worker_id, _compile_seconds, _launched_cpu
     with counter.get_lock():
         _worker_id = counter.value
@@ -73,7 +74,7 @@ def _init_full_worker(cube, variant, partitions, counter, warm_cache):
         warm_cache.wait()
     try:
         from .optimizer import prepare_worker
-        _fit_one, _compile_seconds = prepare_worker(cube, variant)
+        _fit_one, _compile_seconds = prepare_worker(cube, variant, weights)
     finally:
         if _worker_id == 0:
             warm_cache.set()
@@ -84,13 +85,14 @@ def _full_start(index):
     return _worker_id, _compile_seconds, process_time() - _launched_cpu, record
 
 
-def _run_full(cube, variant, starts, partitions):
+def _run_full(cube, variant, starts, partitions, weights):
     context = get_context("fork")
     workers = [{"cpus": group, "records": [], "cpu_seconds": 0.} for group in partitions]
     before = perf_counter()
     with ProcessPoolExecutor(max_workers=len(partitions), mp_context=context,
                              initializer=_init_full_worker,
-                             initargs=(cube, variant, partitions, context.Value("i", 0), context.Event())) as pool:
+                             initargs=(cube, variant, weights, partitions,
+                                       context.Value("i", 0), context.Event())) as pool:
         futures = [pool.submit(_full_start, i) for i in range(starts)]
         for job in as_completed(futures):
             worker_id, compile_seconds, cpu_seconds, record = job.result()
@@ -108,6 +110,11 @@ def _run_full(cube, variant, starts, partitions):
                          r["evaluations"] for w in workers for r in w["records"]) / wall}
 
 
+def add_profile_option(parser):
+    parser.add_argument("--profile", metavar="NPZ|uniform",
+                        help="Use a weight profile file or 'uniform' (default: packaged photo profile)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cube", type=Path, required=True)
@@ -115,6 +122,7 @@ def main():
     parser.add_argument("--workers", type=int, help="Override the parallel process count")
     parser.add_argument("--starts", type=int, help="Use a prefix of the variant's deterministic starts")
     parser.add_argument("--variant", choices=["linear", "linear-tone", "full"], default="linear")
+    add_profile_option(parser)
     args = parser.parse_args()
     limit = 128 if args.variant == "full" else 32
     if args.starts is None:
@@ -130,28 +138,29 @@ def main():
     else:
         partitions = _cpu_partitions(args.starts, args.workers)
     count = len(partitions)
+    weights, weight_metadata = load_worker_profile(args.profile)
     # The cache is private to a remote action. Each process keeps its compiled
     # functions warm across starts, and final replay may reuse cached binaries.
     with TemporaryDirectory(prefix="grade-lut-fit-jax-") as cache:
         os.environ["JAX_COMPILATION_CACHE_DIR"] = cache
         utilization = None
         if full_search:
-            results, utilization = _run_full(args.cube, args.variant, args.starts, partitions)
+            results, utilization = _run_full(args.cube, args.variant, args.starts, partitions, weights)
         elif count == 1:
-            results = [_run(args.cube, list(range(args.starts)), partitions[0], args.variant)]
+            results = [_run(args.cube, list(range(args.starts)), partitions[0], args.variant, weights)]
         else:
-            # The parent has only imported the standard library. Fork keeps the
-            # Buck Python import paths intact and starts before any XLA pools.
+            # Fork keeps the Buck Python import paths intact and starts before any XLA pools.
             with ProcessPoolExecutor(max_workers=count, mp_context=get_context("fork")) as pool:
                 jobs = [
-                    pool.submit(_run, args.cube, list(range(i, args.starts, count)), cpus, args.variant)
+                    pool.submit(_run, args.cube, list(range(i, args.starts, count)), cpus, args.variant, weights)
                     for i, cpus in enumerate(partitions)
                 ]
                 results = [job.result() for job in jobs]
         _pin(partitions[0])
         from .optimizer import finish
 
-        finish(args.cube, args.output_dir, results, args.variant, utilization=utilization)
+        finish(args.cube, args.output_dir, results, args.variant, weights, weight_metadata,
+               utilization=utilization)
 
 
 if __name__ == "__main__":
