@@ -190,7 +190,7 @@ class ScopePointer:
     def plot_rect(self):
         return tuple(map(round, self.box()["scope"][:3]))
 
-    def control_point(self, control, node):
+    def control_point(self, control, node, *, side=1):
         box = self.box()
         geometry = self.ui.editor.geometry
         if control in ("R", "C", "B", "Y"):
@@ -242,17 +242,15 @@ class ScopePointer:
                 tone_index,
             )
             index = (preferences.warp_anchor if preferences.warp_anchor is not None else 0)
-            points = {
-                "warp_radial": view.corners,
-                "warp_perpendicular": view.tangents,
-                "warp_center": view.centers,
-            }[control]
             if control == "warp_center":
-                index = preferences.warp_tone
-                assert index != 4, "All view must not expose an editable Adaptance center"
+                assert tone_index is not None, "All view must not expose an editable Adaptance center"
+                point = view.centers[tone_index]
+            elif control == "warp_perpendicular":
+                point = view.perpendicular_segments[index, (side + 1) // 2]
+            else:
+                point = view.corners[index]
             x, y, width, height = box["scope"]
-            return (x + (points[index][0] + 1.) * width / 2.,
-                    y + (points[index][1] + 1.) * height / 2.)
+            return (x + (point[0] + 1.) * width / 2., y + (point[1] + 1.) * height / 2.)
         if control in geometry.APPEARANCE_GAIN_FIELDS:
             return self.appearance_gain_point(control, node, box)
         x, y, width, height = box[control]
@@ -274,8 +272,8 @@ class ScopePointer:
         inset = 2.5 * scale
         guide_clearance = 6. * scale
 
-        if control in {"chroma_gain", "chroma_contrast"}:
-            if control == "chroma_gain":
+        if control in {"saturation_gain", "saturation_contrast"}:
+            if control == "saturation_gain":
                 x0, x1 = x + inset, saturation_x - guide_clearance
             else:
                 x0, x1 = saturation_x + guide_clearance, x + width - inset

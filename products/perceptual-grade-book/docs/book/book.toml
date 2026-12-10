@@ -3,7 +3,7 @@ title = "Perceptual Grade"
 authors = ["Rei277Hz"]
 language = "en"
 src = "src"
-description = "Using and developing Perceptual Grade: linear, tone and perceptual color grading."
+description = "Using and developing the six-stage Perceptual Grade transform in Blender and DaVinci Resolve."
 
 [build]
 build-dir = "book"

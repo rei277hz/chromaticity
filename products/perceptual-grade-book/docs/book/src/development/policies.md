@@ -92,22 +92,43 @@ policies share a sequence when they participate in the same interaction.
 
 <a id="grade-policy.warp-projection"></a>
 
-The six-anchor Warp controls retain their authored ranges while projection
-validates the complete grade. An edit that remains invertible is preserved. If
-an edit would fold a sector, the projection keeps the active value where
-possible and rebalances neighboring handles in the same control family. A
-compensation is accepted only when every interpolated sector passes its
-determinant and angular-derivative certificate and the radial hue ring retains
-degree-one winding. When no compensation certifies the requested value, the
-active move is reduced to the greatest certified value.
+Warp checks the geometry of all six anchors together. Perpendicular edits can
+change only the selected anchor's perpendicular spread and hue offset. A
+diamond drag follows a continuous certified path from its press-time position.
+When the pointer crosses a limit, the diamond slides along the reachable
+boundary while it can move closer to the pointer. Each perpendicular slider
+changes a single coordinate up to its first limit.
+
+Radial edits can push the immediate neighboring radial hue to preserve its
+certified gap. The push is capped at the selected hue movement times
+`clamp(1 + radial spread / 100, 0, 1)`, measured from the gesture's starting
+settings. The cap is zero at −100% radial spread and reaches one-to-one at 0%
+and above. Only the selected anchor and its immediate neighbor can change shape
+settings. If this cap is insufficient, the selected radial edit clamps. Every
+accepted result passes the determinant and angular-derivative checks in every
+sector and preserves degree-one winding of the radial hue ring. Retracing the
+drag unwinds the adjustments. Release keeps the final positions, and cancel
+restores the positions from the start of the drag when the frame still matches.
+
+Blender can interpolate animated shape channels independently. When an evaluated
+frame fails the certificate, the host moves its shape values together toward
+identity until they pass. It uses that result for the frame and preserves both
+the authored keyframes and the evaluated exposure settings.
+
+![Blender Warp Gizmo authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
+
+<p class="figure-caption">Each Warp Gizmo movement uses the gesture origin and the new pointer position. Blender writes the certified shape to the Grade. Cancelling on the same frame restores the original shape values, including fields that were unset at press.</p>
 
 The Warp numerical tests cover boundary projection, neighboring-handle
 compensation, control-family isolation, and forward/inverse round trips. The
 reference model also records a conservative analytic box and its
 invertibility witness. All six anchors in this box can simultaneously use
 independent radial and perpendicular spreads in [-10%, 10%], hue offsets in
-[-12°, 12°], and exposure in [-1, 1] stops. The local matrix's squared
-Frobenius distance from identity is at most
+[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp half-influence
+saturation range [0.05, 1] preserves this guarantee. Exposure scales each
+source ray by a positive factor and leaves the hue compensation decision
+independent of the six stops and the saturation setting. The local matrix's
+squared Frobenius distance from identity is at most
 2(0.01 + 1.1(1309/6250)^2), below (171/500)^2. Convex interpolation preserves
 the resulting operator-norm bound e = 171/500. It gives positive determinant
 at least (1-e)^2, and the angular Jacobian numerator stays above
@@ -132,11 +153,10 @@ when a newer request exists, authorizes the newest successor.
 
 <p class="figure-caption">A superseded success can still be delivered as a preview. A superseded failure is suppressed, and the latest demand is started after the old worker's final receipt.</p>
 
-The distinction between preview and final matters. The host preparation lane
-may produce a preview and then continue working. Treating the preview as
-retirement would allow a second job to overlap the physical slot. Conversely,
-withdrawing demand does not claim that the worker has stopped; its final receipt
-still provides the retirement fence.
+Progressive Stack preparation can publish an intermediate LUT while its worker
+continues toward the final resolution. Direct Grade preparation produces one
+full result. In both lanes, only the running job's final receipt frees the
+physical slot, even after the caller withdraws demand.
 
 The owning runtime also fences source lifetimes. `runtime/preparation.py`
 coordinates the asynchronous Grade preparer and the main-thread-polled Stack
@@ -157,26 +177,19 @@ Equal signatures share prepared values across sessions. The receipt's session
 determines whether playback can display that value after the playhead has
 moved on.
 
-### Concurrent Grade preparation
+### Preparing one Grade snapshot
 
 <a id="grade-policy.preparation-join"></a>
 
-`src/features/grade/preparation.py` submits three jobs for each immutable Grade
-input before awaiting any of them. Linear, Tone with Color, and boundary
-geometry run concurrently. The Tone job prepares Color against the frozen
-Tone result. Each invocation owns its three futures and awaits one result
-from each in a shielded `asyncio.gather` group.
+A worker prepares the complete six-stage Grade from one frozen settings
+snapshot, including the full Tone table. After that worker returns, a second
+executor call packs the prepared parameters into an immutable RGBA32F image.
+Only then can the runtime deliver the Grade for publication.
 
-The group waits for every worker to retire before assembly or error delivery.
-Cancellation waits for the same group before releasing the preparation slot.
-Receiver failures are reported in component order. If the receivers complete
-normally, the first observed worker exception takes priority over timing
-callback failures.
-
-Once all three results are available, the preparer checks that Tone and the
-boundary geometry share the same appearance context and assembles a
-`PreparedGrade`. The parameter atlas is assembled in a final shielded worker
-call before the runtime returns the complete parameter bundle.
+Both executor calls are shielded. If the caller cancels, the preparation
+slot stays occupied until the running operation returns. A failure in
+numerical preparation skips image assembly. A packing failure also reaches
+the caller before any installation can start.
 
 ## Central scheduling and recovery
 
@@ -280,29 +293,13 @@ LUT. Its runtime index identifies the Shader/Compositor tree type, resource
 slots, and expected structure. There is one Stack topology per tree type;
 preview/final resolution, cube strides, and atlas-height scaling come from a
 dedicated 1×1 RGBA32F runtime configuration image bound alongside the LUT and
-working-space basis images. The final frozen
-pinned Blender 5.2.4 Stage 3 generator produced
-a **3,688,385-byte** library containing 12 groups, a **9,464-byte** runtime
-manifest, and a **67,226-byte** Stack shader. These are uncompressed artifact
-sizes, not the extension ZIP's compressed size. Its **7,896,941-byte** detailed
-structure report is a build diagnostic and is excluded from the extension ZIP.
-The stored kernel inventory is:
+working-space basis images.
 
-| Kernel | Nodes | Links |
-|---|---:|---:|
-| Grade Shader | 1,795 | 3,099 |
-| Grade Compositor | 3,042 | 5,402 |
-| Stack Shader | 214 | 320 |
-| Stack Compositor | 238 | 356 |
-
-These counts describe the stored kernel trees, not an expanded-occurrence cost
-or an evaluation-speed measurement. The remaining eight groups are private bake
-wrappers and interface-specific pending/error fallbacks. The same Buck target
-supplies the installed product and installed tests. Canonical graph
-emitters remain in the repository's build-only `tools/template_build` package;
-they are absent from the extension ZIP. The Stack helper likewise reads the
-generated `grade_stack.glsl` resource instead of emitting the shared equations
-at runtime.
+The library contains a Grade kernel, a Stack kernel, and a private bake wrapper
+for each of the two tree types, plus six pending/error fallbacks for their
+supported interfaces. The build records each tree's node count, link count, and structure digest
+in the shipped `kernel/node_templates.json` manifest. The installed extension
+and its tests consume the same generated library and Stack shader.
 
 Template loading introduces no independent policy machine. Append, binding,
 validation, and cleanup execute only as consumers of existing installation,
@@ -312,81 +309,28 @@ path. The asset contains topology and static data; Grade settings and prepared
 payloads remain authoritative. File load and render preflight keep their
 existing reconciliation obligations.
 
-Exact structure receipts must survive both library append and runtime resource
-binding. The receipt audit exercises the generated 12-group library through
-both the bpy 5.3 wheel and the native Blender 5.3 executable; it also checks
-Grade bindings in all three working spaces and both editor tree types. The
-build-only Color emitter expresses its overflow threshold with two normal
-float32 factors rather than a subnormal socket literal, which native Blender
-can flush to zero. Receipt validation remains exact. Detailed expected structure
-payloads are recorded only in the generator's diagnostic report, outside the
-shipped manifest and ZIP.
+After appending a template and binding its runtime resources, the consumer
+checks its structure against the manifest. Adoption, playback, and full
+validation check that the two banks own distinct parameter images with valid
+receipts. Playback requires both images to be clean and packed. Full validation
+also checks the sampler wiring and reads the active bank's pixels. A fresh
+socket-to-link index supports wiring checks without repeated scans of the
+tree for each socket.
 
-Adoption, playback, and full validation share a metadata check for the two
-parameter banks. Each bank must have valid role receipts, and the two banks
-must own distinct images. Playback checks that the images are packed and clean.
-Full validation also checks sampler wiring and reads the active bank's pixels.
+Both standalone Grade templates apply the six stages in order. After Output
+they test the decoded color against the AP1 cube, project out-of-range colors,
+and convert the result to the scene working space. A Grade with every stage
+set to identity, including Density at zero, returns the original sample
+exactly when it is already legal in AP1.
+See [Output and the H–K guard](../theory/hk-guard.md).
 
-Runtime parameter-sampler validation builds a fresh socket-to-link index from
-the kernel's links for each validation call. Blender's RNA `socket.links`
-lookup scans the tree's edges; repeating it throughout a large Grade caused
-long save/recovery validation. The index preserves the same exact edge and
-cardinality checks without retaining a cache across graph mutations. The native
-`image_save_gui` regression passed in 33.338 s after this change; the preceding
-same-fixture run timed out at 300 s with stacks in repeated `socket.links`
-scans. That passing fixture retains real image packing failures, complete role
-bundles, reload, dirty user-image preservation, and transaction rollback checks.
-This is a fixture result, not a general kernel-evaluation latency measurement.
-
-Compositor Grade output has a separate graph-level finite-value router. Stage 3
-carries signed energy as `Ecarrier = E / 4096` and carries `J_A` explicitly.
-Changed energy can recover `J_A = sign(Ecarrier) * sqrt(abs(Ecarrier)) * 64`;
-disabled stages and inactive H–K repair retain the current `J_A` instead.
-Positive Scale multiplies that coordinate directly and multiplies energy by
-its square. Output projection uses `J_A` and a compensated distance to white,
-avoiding an unscaled squared-energy
-image. The router observes original source RGB and the final Stage 3 `H`, `a`,
-`b`, chroma, carried energy, and reference energy. Each observed value must
-satisfy `abs(x) < FLOAT_MAX`; projected RGB must satisfy `abs(x) < 65504`.
-These strict bounds conservatively reject the representational endpoints as
-well as NaN and infinity. Invalidity selects magenta `(1, 0, 1)`, and the
-existing alpha-restoration path preserves source alpha.
-
-This explicit coordinate avoids inferring semantic identity from equality of
-stored energy, which can hide a Scale change after half-float underflow.
-Active H–K repair still uses its original predicate and frozen post-Tone energy;
-carrying `J_A` does not bypass repair for a negative achromatic coordinate when
-reflected `H` is nonnegative. It adds no texture role, schema, or policy machine.
-The production Compositor path can also retain Tone's raw response basis when
-every authored Color family is inactive and H–K is provably inactive: `J_A >= 0`
-or reflected `H < 0`. A negative achromatic coordinate with nonnegative
-reflected H remains eligible for repair. The retained decode still passes the
-actual AP1 cube-legality and endpoint checks. Uniform runtime output-matrix
-rows compose with the cone-to-AP1 matrix before touching spatial cone values,
-avoiding a separately rounded half-precision AP1 image on that legal identity
-path. Active Color, including non-unit Web Scale, uses its transformed state.
-
-After an illegal primary projected decode, this Compositor path evaluates one
-retry at `0.99609375` times the radius and accepts it only if the actual decoded
-RGB passes the same legality check. Already-legal primary output stays
-unchanged; an illegal retry retains the interior-neutral fallback. Generic
-full-Grade and Stack default projection paths retain their previous behavior.
-These precision adaptations add no texture role, schema, or policy machine.
-The shipped live-Viewer and source-carrier gates pass, with unchanged 0.01 Auto
-and `1e-4` Full limits; [testing](testing.md) records the workload and evidence.
-
-Validity always uses the original values. Ordered minimum/maximum operations
-sanitize only the unused interpolation operand, so a NaN cannot contaminate
-the selected magenta branch; accepted RGB values remain unchanged. This is a
-check of observed source, state, and output, not a proof that every intermediate
-is finite or numerically accurate. Finite saturation remains a separate
-representational diagnostic. The router adds no policy machine: graph-value
-invalidity and installation/publication failure retain their distinct paths.
-
-The isolated router tests cover CPU and GPU final rendering with exact alpha
-preservation. Blender promotes requested Auto precision to effective Full for
-those final renders; live-Viewer acceptance separately checks actual Auto
-half-precision image materialization.
+The graph checks the original source RGB and final `J_A`, `a`, and `b` against
+the strict bound `abs(x) < FLOAT_MAX`. It also requires each output component
+to satisfy `abs(x) < 65504`. NaN, infinity, and values at or beyond these
+bounds select magenta. Shader passes the separate alpha socket through.
+Compositor restores source alpha after selecting the output color. These
+per-pixel checks run inside the installed graph. A publication or installation
+failure instead selects the node's error fallback.
 
 The preparation signature identifies shared prepared Grade data; the desired
 kernel signature can additionally identify the node's graph context. A current
@@ -417,7 +361,7 @@ release a frame with this error or with merely pending/preview output.
 
 ![Preparation and node output workflow](../assets/illustrations/grade-policy/01-preparation-node-sequence.svg)
 
-<p class="figure-caption">Preparation owns the worker slot, while the node owns presentation. A, B, and C name settings versions; preparation and kernel signatures still have their separate correlations. This trace runs outside a gesture and timeline playback, so an obsolete A cannot replace the retained Z preview. A preview receipt does not retire A. Current C is instantiated from the bundled native template and installed through existing publication effects. Preparation, template, binding, or installation failure selects visible magenta output with alpha preserved.</p>
+<p class="figure-caption">A, B, and C are successive requests. Outside a gesture or playback, the node keeps its previous installation Z until C is ready. The optional intermediate receipt applies to progressive Stack preparation. Direct Grade skips that branch. Only A's final receipt releases its worker slot. A successful installation makes C current. A current failure selects magenta and preserves alpha.</p>
 
 `stack_replace` and `grade_changed` are scalar observations. They may authorize
 reconciliation, but they do not themselves change the node's kernel state. The
@@ -488,75 +432,43 @@ only `closed` has the absorbing-state border.
 
 <a id="grade-policy.bank-publication"></a>
 
-`src/features/grade/policy/bank_publication.py` is the active production publication path. The
-parameter-image code in `src/features/grade/host.py` constructs two packed banks, each with five
-fixed RGBA32F image roles: scalar/Tone parameters, Color coefficients, Web
-parameters, Web toes, and Adaptance parameters. `src/features/grade/bank_publication.py`
-consumes the reducer's effects. One shared selector chooses the entire bundle;
-there are no independent Stage 2 and Stage 3 publication policies. Every role of
-the inactive candidate is staged and its schema, role identity, dimensions, and
-content receipt checked before selection changes. An unchanged candidate role
-may retain its clean matching payload. Selection is read back, then delivery
-publishes the resource and dispatches installation results to all affected node
-records.
+One selector switches each native Grade kernel between two parameter banks.
+Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
+The first 257 texels hold the Tone residual's value, slope, and curvature at
+the endpoints of its 256 lookup cells.
+The remaining used texels hold conversion matrices, Tone anchors and scalars,
+stage flags, the six Warp anchors and their exposure midpoint, the four
+Adaptance targets and their range, and the Appearance and Output controls.
+The fixed AP1 boundary seed belongs to the template and is validated separately.
 
-Delivery invalidates all five active role Images before recording the bound
-generation and dispatching successful installation results. Only after those
-node receipts are current does it request a live compositor reevaluation. On
-Blender 5.3, plain `ID.update_tag()` does not request `ID_RECALC_COMPOSITOR`;
-the consumer reasserts each consuming scene's unchanged
-`compositing_node_group` through its RNA setter, including nested Grade users.
-This preserves root identity and topology while requesting the host's compositor
-recalculation. The operation remains inside the policy-authorized delivery
-effect and adds no policy state or machine. The final installed live-Viewer
-fixture passes all 12 automatic updates; [testing](testing.md) records its
-precision, reload-repair, and native-exit coverage.
+Publication stages the inactive image while readers use the active one.
+Before selection, the consumer checks the parameter schema (16), the
+`parameter` role, the dimensions, the packed state, and the content receipt.
+If an inactive image has the expected receipt and its packed pixels match the
+new payload, staging can reuse it. Otherwise the consumer rewrites, packs,
+and verifies it. A fresh or repaired Grade initializes both banks. When a tree
+needs replacement, the consumer appends its native template and binds both
+images before reporting a clean staging result.
 
-The fixed role layouts occupy 2,916,976 bytes per bank (5,833,952 bytes, about
-5.56 MiB, for both),
-excluding the shared boundary image. The scalar/Tone image is 512×1; the Color,
-Web, Web-toe, and Adaptance images are 8193×2, 4097×32, 1537×1, and 8193×4.
-Role image contents remain derived from the authoritative settings. Schema 4
-receipts and the v4 template marker reject mixed roles or obsolete saved
-layouts instead of accepting partial data.
-
-Field layout schema 6 fixes Adaptance at 32,768 cells, segmented into four
-8193-pixel rows of RGBA32F (524,352 bytes per bank). This is one invariant
-layout for every Grade, rather than a resolution chosen from authored values.
-It replaces the 3,072-cell, 49,168-byte field: interpolation near a zero-support
-boundary otherwise fails the unchanged extreme-grade RGB gate. The increase
-is 475,184 bytes per bank. Earlier HDR-budget studies of the smaller field
-remain historical diagnostics, not certification of the current layout.
-
-Two scalar-image texels carry the four tonal anchors and four authored
-Adaptance-row activity flags. They preserve exact-zero cardinal support when
-the prepared Adaptance atlas is interpolated: sampling across a boundary must
-not invent a correction in an inactive interval or at an inactive anchor.
-The graph derives this support from authoritative controls, rather than
-discarding small values with a tolerance. The scalar image remains 512×1, so
-these fields do not change the bundle's byte size or publication mechanism.
-
-When a required Grade tree is missing or structurally damaged, the admitted
-stage/repair consumer appends the matching bundled template and binds both
-complete role bundles before returning a clean staging receipt. Ordinary edits
-retain the existing graph and all ten role image identities. Template append is an operation
-inside the existing effect, not a new state or permission that bypasses the
-publication gate.
+The consumer reads the selector back before delivery. Delivery invalidates
+the selected image, records the bound generation, and dispatches installation
+results to the affected nodes. It then requests compositor recalculation for
+each consuming scene, including nested Grade users, by assigning the scene's
+current `compositing_node_group` through its RNA setter.
 
 ![Production two-bank publication](../assets/illustrations/grade-policy/04-bank-publication.svg)
 
-<p class="figure-caption">One selector publishes a complete five-role bank for Tone and Stage 3. An invalid active bank first closes output, then repairs both banks. A selection or delivery failure restores the old selector before failing closed.</p>
+<p class="figure-caption">One selector publishes the parameter image for all six stages. An invalid active bank first closes output, then repairs both banks. A selection or delivery failure restores the old selector before failing closed.</p>
 
 ![Bank publication workflow](../assets/illustrations/grade-policy/04-bank-publication-sequence.svg)
 
-<p class="figure-caption">The consumer stages all five roles, reusing only matching clean candidate payloads, before one selector changes. It appends and binds a native template only when the graph needs replacement. Failed selection or delivery restores the old selector before bounded failure-output closure retries.</p>
+<p class="figure-caption">The consumer verifies the staged parameter image before changing the selector. It appends and binds a native template only when the graph needs replacement. Failed selection or delivery restores the old selector before bounded failure-output closure retries.</p>
 
 The reducer derives the candidate as `1 - active_bank` from a valid active
-index. An invalid active bundle enters `repair_gate` and requests failure-output
+index. An invalid active image enters `repair_gate` and requests failure-output
 closure. A confirmed closure enters `stage` with the repair effect, which
 rebuilds both banks. Ordinary staging enters the same phase and updates the
-inactive bank. A clean packed role is reusable when its contents match the
-prepared receipt. A mismatch triggers a rewrite and repack before selection.
+inactive bank.
 
 A failed stage or unclean pack requests failure output. A selector readback or
 delivery failure first attempts to restore the old selector and graph bindings.
@@ -702,12 +614,11 @@ ignore unused defaults, and unavailable sockets do not enter the digest. The
 fingerprint version makes older receipts stale while keeping their valid baked
 Images selectable.
 
-The settings digest includes every Linear, Tone, and Stage 3 numeric field,
-including J/C response, fit, Global C Gain, Adaptance, and all Warp handles.
-The same Stage 3 field inventory supplies node settings and bake observation.
-It covers the bake target, every enabled Stack Grade, and live upstream Grade
-or Stack nodes. This keeps completion fencing and persisted load/undo receipts
-sensitive to Stage 3 changes as well as the immediate edit callbacks.
+The bake settings digest uses the same Linear, Tone, and Grade field lists as
+the host. It records Warp anchors and exposure midpoint, Tone controls,
+Adaptance targets and range, Appearance controls, and Output settings. The
+target, its enabled Stack entries, and live upstream Grades or Stacks
+therefore contribute their numerical settings to the receipt.
 
 Freshness warnings are derived from the receipt, cheap Image metadata, per-ID
 generations, graph/settings digest, and live route observation; no duplicate
@@ -805,8 +716,8 @@ managed Image and closes affected readers with visible failure output.
 <a id="grade-policy.resources"></a>
 
 `src/policy/resources.py` contains two related decisions. `may_adopt()` is a
-predicate, not a state machine: owner, node, space, completeness, image
-validity, and image agreement must all be true. `runtime/grade_resources.py`
+predicate over owner, node, space, completeness, image validity, and image
+agreement. `features/grade/resources.py`
 uses it at the boundary where a persisted host resource is considered the
 installed resource.
 
@@ -877,21 +788,11 @@ a user file. A failed candidate that has never been published still follows
 the ordinary candidate-cleanup path. No settings texture, template variant,
 graph emitter, or runtime color equation is added by this lifetime repair.
 
-The source-level reason for this boundary is documented in the testing chapter:
-Blender's undo writer records raw ID addresses, its restore path remaps old
-addresses before later library linking, and the node-tree preview updater walks
-group references recursively. The report links the pinned source ranges and
-labels the address-reuse/self-remap path as an inference; only the recursive
-stack overflow itself is confirmed by the native crash report.
-
-The native regression repeats reconciliation, sharing and reader removal,
-pending→live→pending publication, undo identity checks, save/load, and
-acyclic traversal. Policy, runtime, template, GUI undo/drag, packaging, and LTS
-animation checks pass, including three concurrent remote LTS undo executions,
-the current/LTS six-variant native pool matrices with false-valued legacy-marker
-cases, an explicit resource-proof report build, and documentation artifact audits. The
-[Blender validation record](testing.md#blender-extension)
-keeps these repair receipts separate from earlier pre-repair passing retries.
+The native fallback-pool regression exercises sharing, reader removal,
+pending→live→pending publication, save/load, and traversal of retained groups.
+The installed gesture/undo regression also checks the pooled groups across
+undo. See `tests/native/test_fallback_pool.py` and
+`tests/installed/gesture_undo_runner.py` in the Blender extension.
 
 **Simplification candidate R1.** The `disposal` and `retirement` entry paths
 already share the suffix beginning at `observe`. Their two initial phases exist
@@ -1004,12 +905,13 @@ its own render lease when other activity permits it.
 
 <a id="grade-policy.vectorscope"></a>
 
-`src/features/vectorscope/` owns the Linear plot, Tone histogram, and Appearance
-Distribution. The runtime reads a small, loaded Compositor Image directly when
-its buffer preserves the evaluated values. Native captures use an isolated
-Compositor tree or Shader AOVs with the active viewport projection. Bake and the
-scopes share a native capture helper and submit independent jobs. Each feature
-keeps its snapshot files until its job retires.
+`src/features/vectorscope/` owns the Linear vectorscope, Warp density, Tone
+histogram, and Appearance Distribution. The runtime reads a small, loaded
+Compositor Image directly when its buffer preserves the evaluated values.
+Native captures use an isolated Compositor tree or Shader AOVs with the active
+viewport projection. Bake and the scopes share a native capture helper and
+submit independent jobs. Each feature keeps its snapshot files until its job
+retires.
 
 The scope tracks source identity separately from the analysis requested for
 those pixels. A Linear or Tone edit reuses matching Grade input samples. A
@@ -1017,14 +919,19 @@ frame change, viewport change, or upstream edit can require a fresh capture.
 The host scheduler selects eligible plot work by foreground editor and then
 request priority. Repeated edits replace the queued analysis for that editor.
 
-After capture releases its GPU resources, one CPU worker evaluates Stages 1
-and 2 on the samples and computes the Tone Curve histogram and Appearance
-Distribution from the same appearance, before Adaptance and Warp. Blender's
-main thread polls the worker and publishes complete results. During continuous
-edits, a completed distribution for the same source generation may advance
-the displayed trace while a newer analysis is queued. Only a result matching
-current demand becomes current. A completion from an obsolete source or
-older than the displayed generation cannot overwrite the plot. White drag
+After capture, one CPU worker applies the complete prepared Grade to the input
+pixels and re-encodes the resulting working RGB in the appearance chart. For
+already-final output or a muted node, the captured RGB goes directly to
+analysis. The Linear vectorscope uses the final RGB. The Tone histogram and
+Appearance Distribution use the appearance of that same result. The Warp
+panel also requests a density plot from both representations. Fully transparent
+and nonfinite input samples contribute no density.
+
+Blender's main thread polls the worker and publishes complete results. During
+continuous edits, a completed distribution for the same source generation may
+advance the displayed trace while a newer analysis is queued. Only a result
+matching current demand becomes current. A completion from an obsolete source
+or older than the displayed generation cannot overwrite the plot. White drag
 retains its starting input receipt and samples while its edits change the
 analysis.
 
@@ -1046,11 +953,12 @@ behavior. For example:
   exercise selection among queued tasks, resource ownership, and completion
   polling. Installed Blender tests exercise publication and recovery with
   real Grade and Stack nodes.
-* `src/features/grade/requirements/color_authoring.inv` proves scalar ownership and capture/clear
-  admission. Exact floating-point baselines, cyclic geometry, closest-angle
-  projection, and radial Adaptance limiting belong to the runtime tests.
-* Runtime Grade preparation tests cover concurrent child startup, delayed
-  failure delivery, and cancellation that waits for physical worker retirement.
+* The Warp Lean proof bounds matrix error, angular derivative and adjacent
+  anchor gaps inside the conservative control box. Numerical tests exercise
+  projection for individual Grades. Native Blender tests cover slider
+  admission and projection of evaluated frames with their keyframes preserved.
+* Runtime Grade preparation tests cover numerical preparation followed by image
+  assembly, failure delivery, and cancellation that waits for worker retirement.
 * `src/features/grade/requirements/node.inv` proves current/full/error presentation decisions;
   runtime checks and host tests must establish kernel structure, image contents,
   and graph ownership.
@@ -1077,26 +985,12 @@ behavior. For example:
   current-input checks, stale-result discard, cancellation, publication and
   activation rollback, and the derived live/baked/error output policy.
   `src/features/bake/manager.py` consumes those decisions. `src/features/bake/routes.py` and
-  `bake_worker.py` specialize route discovery and Blender evaluation. The shared
+  `src/features/bake/worker.py` specialize route discovery and Blender evaluation. The shared
   `runtime/capture_snapshot.py` freezes the native scene and its image buffers.
 
-Some named requirements make the review points especially concrete. The
-authoring invariant is `owner_is_a_handle_or_absent`; its properties are
-`same_owner_retains_baseline`,
-`takeover_captures_current_position`, `manual_detaches_only_this_claim`,
-`restore_requires_current_owner_and_baseline`,
-`baseline_completion_releases_claim`, `clear_removes_claim`,
-`absent_claim_has_no_clear_effect`, and `invalid_push_has_no_effect`.
-The reachable witness covers push, ownership takeover, rejected old-owner
-restoration, and final release. Mutations check that same-owner pushes cannot
-recapture the baseline and that an old owner or blocked return cannot release
-the claim. These scalar proofs do not establish the numerical optimizer or
-the runtime's floating-point `at_baseline` calculation. The
-preparation queue properties are `running_request_only_replaces_latest_demand`,
+The preparation queue properties are `running_request_only_replaces_latest_demand`,
 `final_receipt_starts_latest_successor`, and
-`obsolete_failure_does_not_publish_error`. The join uses
-`any_completion_order_joins_after_all_three` and
-`child_error_is_retained_until_last_retirement`. The node uses
+`obsolete_failure_does_not_publish_error`. The node uses
 `full_quality_is_required_for_current_output`,
 `current_failure_clears_applied_output`,
 `stale_full_result_updates_drag_preview`, and
@@ -1167,8 +1061,8 @@ The links below open the policy implementations, formal requirements, and
 runtime consumers.
 
 * Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/requirements/preparation.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/runtime/preparation.py).
-* Color authoring derives its per-handle decision from the stored claim. [Policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/policy/color_authoring.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/requirements/color_authoring.inv) · [composer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/color_authoring.py) · [Blender consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/host.py).
-* The Grade preparation runtime joins the three worker results. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/tests/runtime/test_grade_preparation.py).
+* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/kernel/warp6.py) · [conservative box derivation](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/src/README.md#warp-invertibility) · [Lean bounds](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/tests/native/test_warp_rna.py).
+* The Grade preparation runtime prepares the snapshot and packs its parameter image. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/tests/runtime/test_grade_preparation.py).
 * Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/requirements/node.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/host.py).
 * Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/requirements/helper.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/runtime/execution.py).
 * Production bank publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/policy/bank_publication.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/requirements/bank_publication.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/bank_publication.py), called from `features/grade/host.py`.

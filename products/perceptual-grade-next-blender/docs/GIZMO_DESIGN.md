@@ -112,12 +112,43 @@ exactly halfway between two anchors goes to the higher one. Changing the
 tone selection reuses the captured pixels.
 
 Drag a circular handle to change its anchor's radial spread and hue offset.
-Diamond handles edit perpendicular spread and hue offset. The Warp
-certificate allows neighboring anchors to rebalance during a drag.
-Selecting either handle also exposes the five numeric controls for that
-hue anchor, including exposure in stops. The Adaptance center sets the
-selected tone's raw a/b target. Its saturation scale controls how far the
-displacement reaches into saturated colors.
+A pair of diamonds straddles the midpoint of each radial guide in all five
+tone views. Drag either diamond away from the midpoint to increase
+perpendicular spread, or around it to change perpendicular hue offset.
+The opposite diamond mirrors the drag. The line connecting them highlights
+with the selected pair.
+
+At neutral, the line crosses the guide at a right angle and each diamond
+sits 20% of the default guide length from the midpoint. At +50 spread
+that distance grows to 30%. When the radial guide turns, the midpoint
+follows it. The line's direction follows the anchor's perpendicular hue
+offset, so the angle between the line and the guide can change.
+
+Selecting a circle or diamond exposes the five numeric controls for that
+hue anchor, including exposure in stops. Perpendicular diamonds and numeric
+controls change only the selected anchor's perpendicular spread and hue
+offset. A diamond follows the pointer from its press-time position. At a
+control or certification limit, it slides along the reachable boundary while
+that brings it closer to the pointer. At minimum spread (−95%), dragging
+across the midpoint guides the diamond around the minimum-length arc. At the
+midpoint itself, the press-time hue resolves the direction. A perpendicular
+slider adjusts a single value until it reaches its first limit.
+
+A radial circle drag keeps its perpendicular settings fixed. When radial hue
+movement would fold the sector ahead, the immediate neighboring radial hue
+can move in the drag direction. Its movement is capped at the selected hue
+movement times `clamp(1 + radial spread / 100, 0, 1)`, measured from the
+press-time settings. The cap is zero at −100% radial spread and reaches
+one-to-one at 0% and above. Only the selected anchor and its immediate neighbor
+can change shape settings. If the cap cannot preserve invertibility, the
+selected radial edit clamps to a certified position. The gizmo and sidebar
+share these rules. Retracing unwinds the adjustments, including across the
+330°–30° seam. Release keeps the result and Escape restores the press-time
+settings.
+
+The Adaptance center sets the selected tone's raw a/b target.
+Half-Influence Saturation controls how far a small tint reaches into saturated
+colors. Larger tints broaden the falloff to preserve invertibility.
 
 ## Tone Appearance Distribution
 
@@ -139,24 +170,24 @@ saturation is at the right edge, labeled `1`.
 Drag the dashed cyan guide or the diamond on the x-axis to adjust Saturation
 Pivot. The diamond marks the stored picker coordinate, which defaults to
 `0.5` and ranges from `0.01` to `0.99`. The dashed guide marks that pivot
-after Chroma Gain scales its raw saturation. At 1× gain the guide meets the
+after Saturation Gain scales its raw saturation. At 1× gain the guide meets the
 diamond. Increasing gain moves the guide right, and reducing it moves the
-guide left. Chroma Contrast fixes the pivot before gain is applied.
+guide left. Saturation Contrast fixes the pivot before gain is applied.
 
-Drag the dashed orange guide or the circle at its left end to adjust C Tone
+Drag the dashed orange guide or the circle at its left end to adjust Tone
 Crossover. It specifies normalized output-neutral lightness where Shadow
 Chroma and Highlight Chroma reach zero, with a default of `0.45` and range of
 `0.1–1.4`. A value of `1` corresponds to neutral output J of 100. Gain
 transitions use the lightness entering Appearance. The width slider spans
 0.25× to 2× and defaults to 1×.
 
-Hover the plot body to highlight Chroma Gain left of the dashed cyan guide
-or Chroma Contrast to its right. The top and bottom 12% of the plot select
-Highlight Chroma above C Tone Crossover and Shadow Chroma below it, with
+Hover the plot body to highlight Saturation Gain left of the dashed cyan guide
+or Saturation Contrast to its right. The top and bottom 12% of the plot select
+Highlight Chroma above Tone Crossover and Shadow Chroma below it, with
 shorter entry zones when the guide is close to an edge. Crossover guides
 take priority. The selected region has a slightly brighter background
 beneath the grid and trace. Drag right to increase the selected control.
-Chroma Gain and Chroma Contrast use multipliers from 0.1× to 4×. Shadow
+Saturation Gain and Saturation Contrast use multipliers from 0.1× to 4×. Shadow
 and Highlight Chroma range from −4 to +4 stops. The sidebar provides
 Highlight Chroma even when the tone guide is too close to the top for its strip.
 

@@ -1,70 +1,96 @@
-# Color
+# Warp, Adaptance, Appearance, and Output
 
-Color is Stage 3. It adjusts appearance after Linear and Tone, with smooth
-controls across tone, chroma, and hue. The sidebar separates the numeric controls
-into **J**, **C**, **Adaptance**, and **Warp**.
+Use **Warp** to change a family of hues before [Tone](tone.md). After Tone,
+**Adaptance** places neutrals, **Appearance** shapes chroma, and **Output**
+controls how saturated colors leave the Grade.
 
-## J and C response
+## Warp a hue before Tone
 
-J changes perceptual lightness response and C changes chroma response. Each
-family has four tone anchors: Shadows, Midtones, White, and Highlights. At each
-anchor, low/high chroma weights adjust the radial contribution, while a/b values
-adjust opponent directions. The fit controls shape the blending across tone;
-Global C Gain applies an overall chroma multiplier.
+Warp has six input hue anchors, shared across all tones, at 30°, 90°, 150°,
+210°, 270°, and 330°. An input hue blends the transforms of the two anchors
+on either side. A hue of 0°, for example, receives equal contributions from
+330° and 30°.
 
-Use small values first. J changes can alter contrast or emphasize a subject;
-changes to C can strengthen or quiet color. Inspect neutrals and saturated
-colors while adjusting, because a large adjustment can affect colors beyond the
-intended subject.
+- **Radial Spread** (−100% to +200%) and **Radial Hue Offset** (±180°)
+  change the length and direction of the anchor's own color axis.
+- **Perpendicular Spread** (±95%) and **Perpendicular Hue Offset** (±90°)
+  act on the axis 90° counterclockwise from the anchor. Use these to shape
+  neighboring colors while keeping a color on the anchor axis in place.
+- **Exposure** (±0.5 stop) scales signed achromatic lightness and both
+  opponent coordinates together. Exact neutrals receive zero stops.
+  **Half-Influence Saturation** sets the input saturation at which
+  half the interpolated stops apply. Warp measures saturation as chroma
+  divided by absolute achromatic lightness, `C / |J_A|`, before either axis
+  is edited. At the default of 0.25, a color on a +0.5-stop anchor with
+  chroma 10 and absolute lightness 40 receives +0.25 stop.
 
-## Selective Adaptance
+In Blender's **Warp** Gizmo, drag a circle for radial edits or one of its
+paired diamonds for perpendicular edits. Selecting a handle also exposes
+that anchor's numeric controls. A perpendicular edit affects only the selected
+anchor. A diamond slides along the reachable boundary when a drag meets a
+limit. A radial hue edit can push the next anchor in the drag direction.
+At −100% radial spread it cannot push the neighbor. At 0% spread or above,
+the neighbor can turn by up to the selected anchor’s own hue change. Blender
+limits the edit to keep Warp invertible. Release to keep the edit or press
+Escape to restore the starting settings.
 
-Adaptance assigns a/b target coordinates at Shadows, Midtones, White, and
-Highlights. Its saturation parameter sets where the correction reaches half
-influence. Use it for a targeted appearance shift across selected tonal ranges;
-it is not the Linear white-balance control.
+In Resolve, Cone Warp checks the six anchors together in both directions.
+If a hue sector folds, collapses, or fails that check, XYZ Output shows a
+magenta diagnostic across the frame. Reduce the last Spread or Hue Offset
+edit, or reset Cone Warp to recover the image.
 
-The two coordinates form one radial destination. The extension shortens an out-of-range
-request along its direction so the calibrated cone responses remain valid;
-it does not clip a and b independently. **Limited** marks a sampled request
-whose effective destination must be shortened, such as an animated value.
-The normal slider spans are ±4, ±10, ±20, and ±25 for Shadows, Midtones, White,
-and Highlights, with a 0.01 drag increment. Typed values are not rounded to
-that increment. These are editing spans; the valid radial
-boundary depends on the tone anchor. A nonfinite request fails visibly.
+## Tint neutrals with Adaptance
 
-## Warp color web
+Set an a/b destination for **Shadows**, **Midtones**, **White**, or
+**Highlights**. Adaptance blends these destinations according to the
+pixel's current absolute achromatic lightness, fading the displacement to
+zero at black. To tint neutral shadows, for example, move the Shadows
+target and leave the other three at zero. Adaptance has its own
+**Half-Influence Saturation** slider. Both stages accept 0.05 to 1.00 and
+default to 0.25. For a small tint, a pixel at this
+saturation receives about half the neutral displacement. A stronger tint
+broadens the transition so the neutral still reaches the selected target.
 
-Warp supplies six cyclic color handles—red, yellow, green, cyan, blue, and
-magenta—at each of the four tone anchors. Chroma values are log2 changes in
-stops. Hue values are the stored degree offsets. Scale values are also in stops
-and determine the common positive scale used after the H–K repair. The controls
-interpolate around the cyclic web and between tone anchors. The current UI has
-numeric fields and does not provide a draggable diagram.
+In the Warp Gizmo, choose S, M, W, or H to see that tone's pixels and drag
+its Adaptance center. The trace shows the selected Grade's final output.
 
-Neighboring destination hues keep at least 4° of cyclic separation, including
-the magenta-to-red seam. An edit pins the selected hue and pushes neighbors
-when needed, in either direction around the web. Later edits of the initiating
-hue solve its automatic return positions together, approaching each saved
-position as far as neighboring gaps allow. A blocked return stays pending.
-Editing one of those hues yourself starts from its current position
-and detaches only that hue from the earlier automatic adjustment.
+## Shape chroma with Appearance
 
-Changing Peak clears the automatic return relationships and resolves the new
-hue geometry and Adaptance limits together. Shared Grades keep their automatic
-relationships across frame changes. A node-owned Grade clears them when the
-actual frame or subframe changes. If interpolated animation violates the hue
-gaps, evaluation projects the angles into the valid range and shows **Limited**; it does
-not rewrite stored values or keyframes.
+**Saturation Contrast** pivots around the **Saturation Pivot**. Above 1×, it
+reduces chroma below the pivot and increases it above. The pivot uses the
+HDR Color Picker's compressed saturation coordinate and defaults to 0.5.
+**Saturation Gain** then multiplies chroma uniformly, including at the pivot.
+Both multipliers default to 1×.
 
-Review the entire image after changing Warp. Its evaluation uses frozen
-post-Tone selectors, then performs J/C response, Warp hue/chroma and Scale
-selection, selective Adaptance, H–K repair, and finally applies Scale to the
-repaired opponent coordinates and Scale squared to signed energy. This order preserves the
-reference model's guard-before-Scale contract. RGB cube containment is a
-separate output-boundary operation.
+Use **Shadow Chroma** or **Highlight Chroma** to add or remove up to four
+stops of chroma in its tonal range. Both adjustments fade to zero at the
+**Tone Crossover**, set in normalized achromatic lightness (`|J_A| / 100`).
+The default crossover is 0.45. **Tone Crossover Width** sets the
+distance of that fade, from 0.25× to 2× the default distance. In the Tone
+Gizmo, **Appearance Distribution** shows the final output and provides
+draggable guides for the saturation pivot and tonal crossover. The pivot
+handle marks the input saturation. The dashed line tracks its output after
+gain. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
+gives +1 stop (2× chroma).
 
-Node-owned Grades expose their Stage 3 values to Blender keyframing. Shared
-Grades and Stack entries remain static. A Stack samples all enabled forward
-Grades into a single 33³ preview and then a 65³ final transform; see [Grade
-Stacks](inverse-stack.md).
+## Control saturated colors at Output
+
+Output applies the Helmholtz–Kohlrausch (H–K) lightness repair,
+**Subtractive Density**, and optional **Saturation Compression**, in that order.
+Density darkens chromatic colors by reducing the magnitude of signed achromatic
+lightness while preserving hue and chroma. It leaves exact neutrals alone.
+Density defaults to 0.05. Set it to zero to disable it. At the **Density Pivot**
+(default 0.70), half the selected density applies.
+
+Enable **Saturation Compression** to roll off the most saturated colors.
+It scales chroma at fixed achromatic lightness. Saturation up to the
+**Saturation Knee** (default 0.70) passes through, and higher saturation
+smoothly approaches the **Saturation Ceiling** (default 0.90). Both density
+and compression use the raw ratio `C / |J_A|`. Compression defaults off.
+Keep the knee below the ceiling, with both values between 0 and 2. Resolve
+checks these limits even when compression is off.
+An ordinary Blender Grade fits the result inside the linear ACEScg (AP1)
+cube, from 0 to 1024 per channel, before converting to the scene working
+space. That conversion can produce negative channels, for example in Linear
+Rec.709. Grade Stack entries pass the open-range RGB result to the next entry.
+In Resolve, XYZ Output returns open-range scene-linear XYZ D65.

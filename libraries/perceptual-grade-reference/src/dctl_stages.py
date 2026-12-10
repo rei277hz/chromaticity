@@ -7,7 +7,7 @@ import numpy as np
 
 from .appearance import Appearance
 from .responses import HK, State, signed_hk
-from .unified_chroma import _UnifiedTone, radial_gain, _scaled_radial_gain
+from .unified_chroma import _UnifiedTone
 from ..color_core.scaled import Scalar as S, norm
 
 
@@ -41,7 +41,7 @@ class ToneStageSettings:
 @dataclass(frozen=True)
 class AdaptanceSettings:
     targets: tuple = ((0.0, 0.0),) * 4
-    half_saturation: float = 0.25
+    half_influence_saturation: float = 0.25
 
     def __post_init__(self):
         targets = np.asarray(self.targets, dtype=np.float64)
@@ -49,15 +49,15 @@ class AdaptanceSettings:
             raise ValueError("Adaptance targets must be four finite a/b pairs")
         if np.any(np.abs(targets) > 100.0):
             raise ValueError("Adaptance targets must be between -100 and 100")
-        if not math.isfinite(self.half_saturation) or not 0.05 <= self.half_saturation <= 1.0:
-            raise ValueError("Adaptance half saturation must be between 0.05 and 1")
+        if not math.isfinite(self.half_influence_saturation) or not 0.05 <= self.half_influence_saturation <= 1.0:
+            raise ValueError("Adaptance half-influence saturation must be between 0.05 and 1")
         object.__setattr__(self, "targets", tuple(tuple(float(v) for v in row) for row in targets))
 
 
 @dataclass(frozen=True)
 class AppearanceSettings:
-    chroma_gain: float = 1.0
-    chroma_contrast: float = 1.0
+    saturation_gain: float = 1.0
+    saturation_contrast: float = 1.0
     saturation_pivot: float = 0.5
     shadow_chroma: float = 0.0
     highlight_chroma: float = 0.0
@@ -66,8 +66,8 @@ class AppearanceSettings:
 
     def __post_init__(self):
         ranges = (
-            ("chroma_gain", 0.1, 4.0),
-            ("chroma_contrast", 0.1, 4.0),
+            ("saturation_gain", 0.1, 4.0),
+            ("saturation_contrast", 0.1, 4.0),
             ("saturation_pivot", 0.01, 0.99),
             ("shadow_chroma", -4.0, 4.0),
             ("highlight_chroma", -4.0, 4.0),
@@ -131,41 +131,51 @@ def _adaptance_targets_at(anchors, targets, height):
     return result.reshape(shape + (2,))
 
 
+def _bisect_multiplier(low, high, below_root):
+    """Bisect a dimensionless inverse scale, independently for each sample."""
+    for _ in range(60):
+        middle = low + 0.5 * (high - low)
+        below = below_root(middle)
+        low, high = np.where(below, middle, low), np.where(below, high, middle)
+    return low + 0.5 * (high - low)
+
+
+def _adaptance_step(a, b, target_a, target_b, reach, inverse):
+    """Signed multiple of the tint using normalized opponent coordinates."""
+    target_squared = target_a * target_a + target_b * target_b
+    reach_squared = reach * reach
+    base = reach_squared + target_squared
+    strength = reach_squared + 1.25 * target_squared
+
+    def weight(multiplier):
+        # For inverse, the source is the destination minus multiplier * target.
+        middle_a = a + target_a * (0.5 - multiplier)
+        middle_b = b + target_b * (0.5 - multiplier)
+        return strength / (base + middle_a * middle_a + middle_b * middle_b)
+
+    if inverse:
+        multiplier = _bisect_multiplier(0.0, 1.25, lambda m: weight(m) > m)
+        # Evaluate at the recovered source. This also resolves very small
+        # displacements accurately when a radius dwarfs the tint and reach.
+        return -weight(multiplier)
+    return weight(0.0)
+
+
 def _displace_chroma(ab, targets, reach, inverse=False):
-    """Float64 form of the DCTL constant-speed displacement solver."""
-    length = np.linalg.norm(targets, axis=-1)
-    direction = np.divide(targets, length[..., None], out=np.zeros_like(targets),
-                          where=length[..., None] > 0.0)
-    exact = np.all(ab == targets, axis=-1) if inverse else np.all(ab == 0.0, axis=-1)
-    normalizer = np.maximum.reduce((np.max(np.abs(ab), axis=-1), length, reach))
-    normalizer = np.where(normalizer == 0.0, 1.0, normalizer)
-    normalized = ab / normalizer[..., None]
-    along = np.sum(normalized * direction, axis=-1)
-    across = normalized[..., 1] * direction[..., 0] - normalized[..., 0] * direction[..., 1]
-    sign = -1.0 if inverse else 1.0
-    step = sign * length / normalizer
-    reach_fourth = (reach / normalizer) ** 4
-    center_travel = reach_fourth + 0.2 * step ** 4
-    low = np.zeros_like(length)
-    high = np.full_like(length, 2.0)
-    for _ in range(64):
-        multiplier = 0.5 * (low + high)
-        half_step = 0.5 * step * multiplier
-        half_squared = half_step * half_step
-        middle = along + half_step
-        middle_squared = middle * middle
-        joint = middle_squared + across * across
-        mean = (reach_fourth + joint * joint
-                + 2.0 * half_squared * (middle_squared + across * across / 3.0)
-                + 0.2 * half_squared * half_squared)
-        below = multiplier * mean < center_travel
-        low = np.where(below, multiplier, low)
-        high = np.where(below, high, multiplier)
-    shift = sign * length * (0.5 * (low + high))
-    result = ab + shift[..., None] * direction
-    result = np.where(exact[..., None], 0.0 if inverse else targets, result)
-    result = np.where((length == 0.0)[..., None], ab, result)
-    return result
+    """Direct rational Adaptance, with scalar bisection only in the inverse."""
+    scale = np.maximum.reduce((np.max(np.abs(ab), axis=-1),
+                               np.max(np.abs(targets), axis=-1), reach))
+    scale = np.where(scale > 0.0, scale, 1.0)
+    a, b = np.moveaxis(ab / scale[..., None], -1, 0)
+    target_a, target_b = np.moveaxis(targets / scale[..., None], -1, 0)
+    active = np.any(targets != 0.0, axis=-1)
+    # Supply a nonzero denominator at black. A zero target is identity.
+    normalized_reach = np.where(active, reach / scale, 1.0)
+    step = _adaptance_step(a, b, target_a, target_b, normalized_reach, inverse)
+    result = ab + targets * step[..., None]
+    destination = -targets if inverse else targets
+    result = np.where(np.all(ab == 0.0, axis=-1)[..., None], destination, result)
+    return np.where(np.all(ab == -destination, axis=-1)[..., None], 0.0, result)
 
 
 class AdaptanceStage:
@@ -187,7 +197,7 @@ class AdaptanceStage:
             return state
         height = np.abs(state.ja)
         targets = _adaptance_targets_at(self.anchors, np.asarray(self.settings.targets), height)
-        reach = self.settings.half_saturation * height
+        reach = self.settings.half_influence_saturation * height
         ab = _displace_chroma(state.q[..., 1:], targets, reach, inverse)
         chroma = np.hypot(ab[..., 0], ab[..., 1])
         q = np.concatenate((signed_hk(state.ja, chroma)[..., None], ab), axis=-1)
@@ -211,47 +221,20 @@ class AdaptanceStage:
         if not self.active:
             return q, ja, energy
         target = self._scaled_target(abs(ja))
-        length = norm(target)
         a, b = q[1], q[2]
-        if not length:
+        if not any(target):
             return q, ja, energy
-        if inverse and a == target[0] and b == target[1]:
+        destination = [-value for value in target] if inverse else target
+        if a == 0 and b == 0:
+            return [signed_hk(ja, norm(destination)), *destination], ja, energy
+        if a == -destination[0] and b == -destination[1]:
             return [signed_hk(ja, S()), S(), S()], ja, energy
-        if not inverse and a == 0 and b == 0:
-            return [signed_hk(ja, length), *target], ja, energy
 
-        reach = S(self.settings.half_saturation) * abs(ja)
-        normalizer = max(abs(a), abs(b), length, reach)
-        if not normalizer:
-            return q, ja, energy
-        direction = [value / length for value in target]
-        normalized_a, normalized_b = a / normalizer, b / normalizer
-        along = normalized_a * direction[0] + normalized_b * direction[1]
-        across = normalized_b * direction[0] - normalized_a * direction[1]
-        sign = -1 if inverse else 1
-        step = sign * length / normalizer
-        reach_fourth = (reach / normalizer) ** 4
-        center_travel = reach_fourth + S(.2) * step ** 4
-        low, high = S(), S(2.)
-        for _ in range(60):
-            multiplier = low + (high - low) / 2
-            half_step = step * multiplier / 2
-            half_squared = half_step * half_step
-            middle = along + half_step
-            middle_squared = middle * middle
-            joint = middle_squared + across * across
-            mean = (reach_fourth + joint * joint
-                    + 2 * half_squared * (middle_squared + across * across / 3)
-                    + S(.2) * half_squared * half_squared)
-            integral = multiplier * mean
-            if integral == center_travel or multiplier == low or multiplier == high:
-                break
-            if integral < center_travel:
-                low = multiplier
-            else:
-                high = multiplier
-        shift = sign * length * (low + high) / 2
-        out_a, out_b = a + shift * direction[0], b + shift * direction[1]
+        reach = S(self.settings.half_influence_saturation) * abs(ja)
+        scale = max(abs(a), abs(b), abs(target[0]), abs(target[1]), reach)
+        step = _adaptance_step(a / scale, b / scale, target[0] / scale,
+                               target[1] / scale, reach / scale, inverse)
+        out_a, out_b = a + target[0] * step, b + target[1] * step
         return [signed_hk(ja, norm((out_a, out_b))), out_a, out_b], ja, energy
 
 
@@ -271,6 +254,26 @@ def _contrast_gain(chroma, pivot, contrast):
     return np.where(chroma < pivot, 1.0 / blend, blend)
 
 
+def _tonal_gain(chroma, knee, amount, inverse):
+    """Weight tonal stops by saturation, solving for the source radius on inverse."""
+    if not np.any(amount):
+        return 1.0
+    scale = np.maximum(chroma, knee)
+    scale = np.where(scale > 0.0, scale, 1.0)
+    radius, knee = chroma / scale, knee / scale
+
+    def forward_gain(multiplier):
+        source = radius * multiplier
+        weight = np.divide(source, source + knee, out=np.ones_like(source), where=knee > 0.0)
+        return np.exp2(amount * weight)
+
+    if inverse:
+        full = np.exp2(-amount)
+        return _bisect_multiplier(np.minimum(1.0, full), np.maximum(1.0, full),
+                                  lambda m: m * forward_gain(m) < 1.0)
+    return forward_gain(1.0)
+
+
 def _appearance_radius_array(chroma, height, settings, inverse=False):
     pivot = height * _picker_saturation(settings.saturation_pivot)
     crossover = 100.0 * settings.tone_crossover
@@ -278,30 +281,26 @@ def _appearance_radius_array(chroma, height, settings, inverse=False):
     weight = np.clip(np.abs(offset), 0.0, 1.0)
     weight = weight * weight * (3.0 - 2.0 * weight)
     amount = np.where(offset < 0.0, settings.shadow_chroma, settings.highlight_chroma) * weight
-    if inverse:
-        knee = (35.0 / (75.0 * 9.0)) * height
-        tonal = radial_gain(chroma, knee, 1.0, np.exp2(amount), invert=True)
-        after_tone = chroma * tonal
-        after_gain = after_tone / settings.chroma_gain
-        return after_gain * _contrast_gain(after_gain, pivot, 1.0 / settings.chroma_contrast)
-
-    total_gain = _contrast_gain(chroma, pivot, settings.chroma_contrast) * settings.chroma_gain
     knee = (35.0 / (75.0 * 9.0)) * height
+    if inverse:
+        after_tone = chroma * _tonal_gain(chroma, knee, amount, True)
+        after_gain = after_tone / settings.saturation_gain
+        return after_gain * _contrast_gain(after_gain, pivot, 1.0 / settings.saturation_contrast)
+
+    total_gain = _contrast_gain(chroma, pivot, settings.saturation_contrast) * settings.saturation_gain
     after_gain = chroma * total_gain
-    weight = np.divide(after_gain, after_gain + knee, out=np.ones_like(chroma),
-                       where=knee > 0.0)
-    return after_gain * (1.0 + (np.exp2(amount) - 1.0) * weight)
+    return after_gain * _tonal_gain(after_gain, knee, amount, False)
 
 
 class AppearanceStage:
-    """DCTL Chroma Gain, Chroma Contrast and tonal Chroma controls."""
+    """DCTL Saturation Gain, Saturation Contrast and tonal chroma controls."""
 
     def __init__(self, settings=AppearanceSettings()):
         if not isinstance(settings, AppearanceSettings):
             raise TypeError("settings must be AppearanceSettings")
         self.settings = settings
-        self.active = any((settings.chroma_gain != 1.0,
-                           settings.chroma_contrast != 1.0,
+        self.active = any((settings.saturation_gain != 1.0,
+                           settings.saturation_contrast != 1.0,
                            settings.shadow_chroma != 0.0,
                            settings.highlight_chroma != 0.0))
 
@@ -358,25 +357,23 @@ def _scaled_appearance_radius(chroma, height, settings, inverse=False):
     weight = min(S(1.), abs(offset))
     weight = weight * weight * (3 - 2 * weight)
     amount = S(settings.shadow_chroma if offset < 0 else settings.highlight_chroma) * weight
-    gain = amount.exp2()
     knee = (35.0 / (75.0 * 9.0)) * height
 
-    if inverse:
-        gain = _scaled_radial_gain(chroma, knee, 1., gain, True) if amount else S(1.)
-        after_tone = chroma * gain
-        after_gain = after_tone / settings.chroma_gain
-        contrast_gain = 1.0 / settings.chroma_contrast
-        mapped = after_gain * _contrast_multiplier(after_gain, pivot, contrast_gain)
-        return mapped
+    def tonal_gain(radius):
+        # The gain is bounded and depends only on the ratio of radius to knee.
+        # Normalize the extended exponents before evaluating it in float64.
+        scale = max(radius, knee)
+        if not scale:
+            return 1.0
+        return _tonal_gain(float(radius / scale), float(knee / scale), float(amount), inverse)
 
-    contrast = S(settings.chroma_contrast)
-    total_gain = settings.chroma_gain * _contrast_multiplier(chroma, pivot, contrast)
-    after_gain = chroma * total_gain
-    if knee:
-        total_gain *= 1.0 + (gain - 1.0) * after_gain / (after_gain + knee)
-    else:
-        total_gain *= gain
-    return chroma * total_gain
+    if inverse:
+        after_gain = chroma * tonal_gain(chroma) / settings.saturation_gain
+        return after_gain * _contrast_multiplier(after_gain, pivot, 1.0 / settings.saturation_contrast)
+
+    contrast = _contrast_multiplier(chroma, pivot, S(settings.saturation_contrast))
+    after_gain = chroma * contrast * settings.saturation_gain
+    return after_gain * tonal_gain(after_gain)
 
 
 def _contrast_multiplier(chroma, pivot, gain):

@@ -1,0 +1,41 @@
+shape: sequence_diagram
+
+gizmo: "Warp Gizmo"
+host: "Blender adapter"
+gesture: "Gesture coordinator"
+warp: "Six-anchor Warp solver"
+
+gizmo -> host: "read Warp origin at press"
+host -> gizmo: "projected Warp and authored shape fields"
+gizmo -> host: "first movement with matching origin"
+host -> gizmo: "gesture token bound to the owner"
+
+movement: "loop [handle moves]" {
+  gizmo -> host: "chart point and token"
+  host -> gesture: "edit_color_pair"
+  gesture -> host: "write_color_pair for active token"
+  host -> warp: "project handle from gesture origin"
+  radial: "opt [radial hue crowds next spoke]" {
+    warp -> warp: "try bounded push of adjacent hue"
+  }
+  warp -> host: "shape certified across all six sectors"
+  host -> host: "write changed shape fields together"
+}
+
+completion: "alt [gesture ends]" {
+  release: "release" {
+    gizmo -> host: "finish with accepted shape"
+  }
+  cancel: "cancel on same frame" {
+    host -> gesture: "cancel_color_pair"
+    gesture -> host: "restore_color_pair"
+    host -> host: "restore press-time fields and unset defaults"
+  }
+}
+
+**.style.font-size: 44
+(** -> **)[*].style.font-size: 44
+**.style.font-color: "#111827"
+**.style.italic: false
+(** -> **)[*].style.font-color: "#111827"
+(** -> **)[*].style.italic: false

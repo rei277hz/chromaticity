@@ -21,10 +21,15 @@ from ..kernel.node_templates import (
     STACK_IMAGE,
     TemplateAssetError,
     TemplateVariant,
+    _image_content_sha256,
     _slots,
+    grade_boundary_image,
     structure_digest,
 )
-from ..kernel.stage2_bindings import TEMPLATE_SCHEMA as TEMPLATE_MARKER_SCHEMA
+from ..kernel.stage2_bindings import (
+    TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_BOUNDARY,
+    TEMPLATE_SCHEMA as TEMPLATE_MARKER_SCHEMA,
+)
 from ..kernel.stage2_parameters import parameter_bank_images
 
 
@@ -38,6 +43,8 @@ def _discover_slots(tree, kind):
         image = getattr(node, "image", None)
         role = node.get(TEMPLATE_SLOT)
         if role is None and image is not None:
+            if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_BOUNDARY:
+                role = TEMPLATE_IMAGE_ROLE_BOUNDARY
             for bank, key in enumerate(PARAMETER_BANK_BINDINGS):
                 primary = tree.get(key)
                 if primary is None:
@@ -102,7 +109,7 @@ def describe_template(tree, key, kind, space=None, size=None, *, mode=None,
     if variant.key != key:
         raise TemplateAssetError(f"Template key does not match identity: {key}")
     slots = _slots(slots) if slots is not None else _discover_slots(tree, kind)
-    return {
+    record = {
         "name": tree.name,
         "kind": kind,
         "tree_type": tree.bl_idname,
@@ -115,6 +122,9 @@ def describe_template(tree, key, kind, space=None, size=None, *, mode=None,
         "structure_sha256": structure_digest(tree),
         "slots": {role: list(names) for role, names in slots.items()},
     }
+    if kind == "grade":
+        record["boundary_sha256"] = _image_content_sha256(grade_boundary_image(tree, slots))
+    return record
 
 
 __all__ = ("describe_template", "tag_template")

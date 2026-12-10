@@ -28,10 +28,10 @@ reference illustrations, fonts, or other credited materials. Their existing
 terms and attributions remain applicable. See
 [Credits and references](credits.md).
 
-## Archived extension download
+## Published downloads
 
-The User Manual retains the archived extension ZIP as its sole extension
-download. Its bytes and SHA256 digest are verified during book
-assembly. The archive is distributed unchanged with the license and notices
-embedded in that file. This page describes current source and package licensing
-and does not replace or reinterpret the archived file's embedded terms.
+The [Blender extension ZIP](../downloads/perceptual_grade-v0.1.0-alpha.zip)
+and [Resolve DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip)
+are the latest published snapshots. Book assembly verifies their SHA-256
+digests. Consult the licenses and notices distributed with the respective
+release for the terms applicable to that snapshot.

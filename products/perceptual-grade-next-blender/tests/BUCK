@@ -304,6 +304,7 @@ python_test(
     base_module = "tests.perceptual_grade_blender",
     labels = ["native"],
     deps = [
+        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:template_build",
         "//products/perceptual-grade-next-blender/tools/reports:native_fixture_sources",
         "//third_party:bpy",
@@ -313,9 +314,14 @@ python_test(
 
 python_library(
     name = "compositor_validity_cases",
-    srcs = ["native/test_compositor_validity.py"],
+    srcs = [
+        "native/template_support.py",
+        "native/test_compositor_validity.py",
+    ],
     base_module = "tests.perceptual_grade_blender",
     deps = [
+        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
+        "//products/perceptual-grade-next-blender:kernel_runtime",
         "//products/perceptual-grade-next-blender:template_build",
         "//products/perceptual-grade-next-blender/tools/reports:native_fixture_sources",
         "//third_party:numpy",
@@ -484,6 +490,7 @@ python_test(
     srcs = ["numerical/test_stack_cpu.py"],
     base_module = "tests.perceptual_grade_blender",
     deps = [
+        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:grade_stack_runtime",
         "//third_party:numpy",
     ],

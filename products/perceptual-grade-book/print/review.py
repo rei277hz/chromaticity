@@ -13,8 +13,8 @@ from lxml import html
 
 REGRESSION_PHRASE = "场景工作空间"
 CHARTS = {
-    "linear-basis", "tone-curves", "tone-saturation", "color-tone-weights",
-    "color-drivers", "guard-boundary", "guard-energy", "lut-input-grid", "lut-interpolation",
+    "linear-basis", "tone-curves", "tone-saturation", "adaptance-targets",
+    "appearance-chroma", "output-density", "output-compression", "lut-input-grid", "lut-interpolation",
 }
 
 

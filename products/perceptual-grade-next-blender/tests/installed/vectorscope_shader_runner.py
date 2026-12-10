@@ -1031,8 +1031,8 @@ def scenario():
     tone_appearance = state().appearance.rgba
     tone_histogram = complete_tone_histogram(state())
     appearance_captures = capture_jobs.count("appearance")
-    shared.pg_grade.pg_settings.warp_exposure_stops_0 = -.8
-    shared.pg_grade.pg_settings.warp_exposure_stops_4 = -.8
+    shared.pg_grade.pg_settings.warp_exposure_stops_0 = -.5
+    shared.pg_grade.pg_settings.warp_exposure_stops_4 = -.5
     yield from wait_for(lambda: appearance_current(tone_appearance),
                         "Warp did not change the final Shader Appearance Distribution")
     assert complete_tone_histogram(state()) is not tone_histogram
@@ -1055,8 +1055,8 @@ def scenario():
 
     appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
-    appearance.chroma_gain = .4
-    appearance.chroma_contrast = 1.8
+    appearance.saturation_gain = .4
+    appearance.saturation_contrast = 1.8
     appearance.shadow_chroma = -2.0
     appearance.tone_crossover = .50
     yield from wait_for(lambda: appearance_current(before_chroma),
@@ -1088,7 +1088,7 @@ def scenario():
     )
     pointer.appearance_gain_point("highlight_chroma", shared)
 
-    gain_fields = ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma")
+    gain_fields = ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma")
     for field in gain_fields:
         before_gain = pointer.settings(shared).appearance
         before_appearance = state().appearance.rgba

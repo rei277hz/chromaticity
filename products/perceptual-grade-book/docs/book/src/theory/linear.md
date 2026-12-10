@@ -1,6 +1,6 @@
 # Linear correction
 
-The analytic reference builds Stage 1 as an XYZ matrix, equivalent to a working-RGB matrix by change of basis. Its nine control degrees of freedom have three distinct roles: one for exposure, two for source-white adaptation and six for color relationships around a fixed destination white.
+The analytic reference builds the Linear stage as an XYZ matrix. A change of basis gives the equivalent matrix in working RGB. Exposure contributes one control degree of freedom, source-white adaptation contributes two, and the six directional controls shape color relationships around a fixed destination white.
 
 ## Separate the nine degrees of freedom
 
@@ -64,7 +64,7 @@ With both Balance controls zero, all three output basis columns retain their inp
 
 <p class="figure-caption">Left: Balance changes colored-pixel luminance around an unchanged white. The two directional responses coincide at each setting. Right: CAT16 independently adapts the source white to the working white.</p>
 
-The current reference requires finite control values but does not impose product UI ranges. \(\mathrm{Spread}=-100\) can collapse a direction and some settings can make the directional matrix singular; the parameter count does not imply every possible \(3\times3\) matrix is reachable. Stage 2 begins only after this linear correction is complete.
+The current reference requires finite control values but does not impose product UI ranges. \(\mathrm{Spread}=-100\) can collapse a direction and some settings can make the directional matrix singular; the parameter count does not imply every possible \(3\times3\) matrix is reachable. Cone input encoding follows this correction before the appearance-space stages begin.
 
 ## Implementation domain
 

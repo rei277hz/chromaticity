@@ -19,11 +19,15 @@ code handles authoring, host graph construction, storage, and execution. Tests
 compare those adapters with the reference at the boundaries each product
 supports.
 
-Stage ordering is explicit in both products. Blender evaluates Linear, Tone,
-and Color through a native Grade graph or a complete Stack LUT. The Resolve
-chain applies Linear, converts scene-linear XYZ D65 into signed cone responses,
-applies integrated Tone/J-C and Warp, then repairs H–K and decodes back to
-scene-linear XYZ D65. Resolve keeps signed and HDR values in its XYZ domain.
+Both products evaluate Linear, cone encoding, Warp, Tone, Adaptance,
+Appearance and Output in that order. Blender uses a native Grade graph or a
+complete Stack LUT. Resolve converts scene-linear XYZ D65 to signed cone
+responses and returns XYZ D65 after Output repair and effects.
+
+Standalone Blender Grades project out-of-range results into the linear ACEScg
+(AP1) cube from 0 to 1024 per channel before converting to the scene working
+space. Blender Stack entries and the default reference model use an open-range
+decode. Resolve likewise preserves signed and HDR values in its XYZ output.
 
 ## Blender runtime
 
@@ -68,9 +72,9 @@ Foreground plots win ties, followed by the newest request. The scheduler
 dispatches work on Blender's main thread. Feature owners manage the workers
 and consume their completion receipts.
 
-Appearance Distribution and the Tone Curve histogram share a single evaluation
-of Stages 1 and 2 on cached Grade input pixels. Linear or Tone edits reuse
-those samples. GPU capture resources are released before a CPU worker computes
+Appearance Distribution and the Tone Curve histogram share an evaluation
+of the final Grade on cached input pixels. Changes to the Grade trigger
+a fresh evaluation using those cached input pixels. GPU capture resources are released before a CPU worker computes
 the plots. A scheduler poll on Blender's main thread delivers the completed
 result to the scope policy for publication.
 
@@ -92,8 +96,8 @@ seven Simplified Chinese DCTL files.
 | 1B | XYZ Input | XYZ D65 to signed cone responses |
 | 2 | Cone Warp | Six fixed hue anchors with linearly interpolated Exposure and two-axis opponent transforms |
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
-| 4 | Cone Adaptation | Four tonal a/b targets, interpolated in post-Tone absolute (J_A) |
-| 5 | Cone Appearance | Muted Gain, saturation contrast and pivot, shadow/highlight chroma |
+| 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
+| 5 | Cone Appearance | Saturation Gain, Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
 | 6 | XYZ Output | H–K repair, Subtractive Density, optional saturation compression, and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
@@ -104,12 +108,9 @@ sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
 Resolve users place the seven DCTL files on serial nodes in the listed order.
-Its input and output boundaries accept scene-linear XYZ D65. The chain does not
-apply Blender's RGB repair or AP1-D65 boundary mapping. XYZ Output performs
+Its input and output boundaries accept scene-linear XYZ D65. XYZ Output performs
 H–K repair, applies Subtractive Density to achromatic lightness, then optionally
-compresses saturation before decoding. Standalone Tone and Color J/C and
-prototype variants have explicit opt-in build targets. The original five-file
-workflow is available from `:dctl_legacy`.
+compresses saturation before decoding.
 
 ## Change ownership
 

@@ -13,11 +13,12 @@ existing `2026-10-14-9a1876786f32806f6b65fc51f4c1c3077efc38a5` binary.
 
 ## Lint and local formatting
 
-Lint checks the product's maintained Buck/Starlark files and TOML with pinned
-Buildifier and Taplo versions, formats `.inv` requirements as JSON, validates its
-Buck target graph, and enforces the
-CI target selection. It does not run repository-wide formatting or npm/Rust
-dependency freshness checks.
+The shared `//tools/ci:format` runner is the single formatting and Starlark lint
+entry point for CI and local work. It checks the product's maintained
+Buck/Starlark files and TOML with pinned Buildifier and Taplo versions, formats
+`.inv` requirements as JSON, and runs Buck's Starlark linter. Separate CI gates
+validate the target graph and CI target selection. It does not run
+repository-wide formatting or npm/Rust dependency freshness checks.
 
 **Formatting does not cover Rust, Python, or other program source files.** The
 maintained `BUCK`, `PACKAGE`, `.bzl`, and `.bxl` files, TOML configuration, and
@@ -28,25 +29,13 @@ Requirements use two-space JSON indentation and a trailing newline; invalid JSON
 and duplicate keys are rejected. The formatter has the same fixed product scope
 when invoked locally. Files ending in `.json` are outside its scope.
 
-On Linux x86_64, run the formatting commands locally from a Git or Sapling
-working copy root.
-The Buck2 fix target installs pinned Buildifier and Taplo in the user cache the first
-time it runs; Python 3.11+ and network access are required for that first run. The
-manual setup below also installs Buck2 and needs `zstd` if Buck2 is not already available.
-The fix target finds Sapling on `PATH` or at `~/.local/share/sapling/sl`; set
-`CHROMATICITY_SAPLING_BIN` when it is installed elsewhere.
+Run the same Buck2 command locally from a Git or Sapling working copy root. Buck2
+resolves checksum-pinned Buildifier and Taplo inputs for the shared runner.
 
 ```sh
-python3 tools/ci/install_tools.py --bin-dir /tmp/chromaticity-ci-tools buck2 buildifier taplo
-export PATH="/tmp/chromaticity-ci-tools:$PATH"
-python3 tools/ci/format.py
-python3 tools/ci/format.py --starlark-lint
+buck2 run //tools/ci:format --
 # Apply Buck/Starlark, TOML, and .inv formatting within next-blender:
-python3 tools/ci/format.py --fix
-# The same formatter through Buck2:
-buck2 run //tools/ci:format_fix
-# Validate the CI selection separately:
-python3 tools/ci/check_targets.py
+buck2 run //tools/ci:format -- --fix
 ```
 
 ## Product builds, proofs, and tests

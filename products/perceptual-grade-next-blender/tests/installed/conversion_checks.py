@@ -167,14 +167,18 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_tone.fit = 1
         original_grade.pg_tone.peak_nits = "4000"
     with nodes._suspend(original_grade.pg_settings):
-        original_grade.pg_settings.chroma_gain = 0.5
+        original_grade.pg_settings.saturation_gain = 0.5
         original_grade.pg_settings.highlight_chroma = -0.125
         original_grade.pg_settings.tone_crossover_width = 1.75
         original_grade.pg_settings.density = 0.125
         original_grade.pg_settings.adaptance_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
-    original_grade.pg_settings.warp_radial_hue_offset_0 = 75.0
-    assert original_grade.pg_settings.warp_radial_hue_offset_0 == 75.0
+    controls = original_grade.pg_settings
+    projected = nodes.project_warp(nodes._warp_settings(controls), active_field="radial_hue_offset",
+                                   active_index=0, requested=75.0)
+    controls.warp_radial_hue_offset_0 = 75.0
+    assert projected.radial_hue_offset[0] > 0.0
+    assert nodes._warp_settings(controls) == projected, (nodes._warp_settings(controls), projected)
     copied_grade = nodes._make_grade(original_grade)
     _assert_values(_settings(nodes, copied_grade), _settings(nodes, original_grade))
     bpy.data.node_groups.remove(copied_grade)
@@ -303,7 +307,7 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
     for curve in _curves(original_action, original_slot):
         for point in curve.keyframe_points:
             point.interpolation = "LINEAR"
-    grade_driver = local.driver_add("chroma_contrast")
+    grade_driver = local.driver_add("saturation_contrast")
     grade_driver.driver.expression = "frame / 10.0"
     local["preserved_driver"] = 0.0
     generic_driver = local.driver_add('["preserved_driver"]')
@@ -334,8 +338,8 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         [(curve.data_path, tuple(tuple(point.co) for point in curve.keyframe_points))
          for curve in _curves(animation.action, animation.action_slot)],
     )
-    assert abs(local.chroma_contrast - 0.225) < 1e-6, (
-        tree.bl_idname, scene.frame_current, scene.frame_subframe, local.chroma_contrast,
+    assert abs(local.saturation_contrast - 0.225) < 1e-6, (
+        tree.bl_idname, scene.frame_current, scene.frame_subframe, local.saturation_contrast,
     )
     expected = _settings(nodes, local)
     location = tuple(local.location)
@@ -453,7 +457,7 @@ def prepare_persistence(nodes, trees):
         shared.pg_grade = nodes._make_grade()
         shared.pg_grade.pg_linear.exposure = 0.4375
         shared.pg_grade.pg_tone.fit = -1
-        shared.pg_grade.pg_settings.chroma_contrast = 0.625
+        shared.pg_grade.pg_settings.saturation_contrast = 0.625
         local = nodes.convert_grade_node(shared, "NODE")
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)

@@ -1,4 +1,4 @@
-"""Drive the Grade sidebar gesture router and edit Exposure in Blender."""
+"""Drive native Grade sidebar gestures for Exposure and Warp in Blender."""
 
 import addon_utils
 from array import array
@@ -277,6 +277,83 @@ def run():
     report["undo_exposure"] = current_node().pg_grade.pg_linear.exposure
     assert report["undo_exposure"] == 0.0
     yield from wait_for(ready, "Undo did not reconcile the Grade")
+
+    # The widget writes the edited scalar. Retracing must also unwind the
+    # other Warp properties the authoring callback moved.
+    settings = current_node().pg_grade.pg_settings
+    fields = tuple(nodes._WARP_SHAPE_FIELDS)
+
+    def shape():
+        return tuple((getattr(settings, name), settings.is_property_set(name)) for name in fields)
+
+    initial = shape()
+    initial_by_name = dict(zip(fields, initial, strict=True))
+
+    def assert_perpendicular_only(current):
+        current_by_name = dict(zip(fields, current, strict=True))
+        changed_anchors = {
+            anchor for name, (_field, anchor) in nodes._WARP_SHAPE_FIELDS.items()
+            if current_by_name[name] != initial_by_name[name]
+        }
+        assert changed_anchors <= {0}, changed_anchors
+        for name, (field, anchor) in nodes._WARP_SHAPE_FIELDS.items():
+            if field.startswith("radial_") or anchor != 0:
+                assert current_by_name[name] == initial_by_name[name], (name, current)
+
+    yield from press()
+    settings.warp_perpendicular_hue_offset_0 = 20.
+    ordinary = shape()
+    assert_perpendicular_only(ordinary)
+    settings.warp_perpendicular_hue_offset_0 = 90.
+    endpoint = shape()
+    assert_perpendicular_only(endpoint)
+    for anchor in range(1, 6):
+        for field in ("radial_spread", "radial_hue_offset",
+                      "perpendicular_spread", "perpendicular_hue_offset"):
+            name = f"warp_{field}_{anchor}"
+            assert (getattr(settings, name), settings.is_property_set(name)) == initial_by_name[name], (
+                name, endpoint,
+            )
+    settings.warp_perpendicular_hue_offset_0 = 20.
+    assert shape() == ordinary, "Retracing left compensation from the larger skew"
+    settings.warp_perpendicular_hue_offset_0 = 0.
+    assert shape() == initial, "Returning to the press point changed stored Warp fields"
+    settings.warp_perpendicular_hue_offset_0 = 90.
+    assert shape() == endpoint
+    send("ESC", "PRESS")
+    yield from wait_for(lambda: nodes._gesture_phase(window_key) is None,
+                        "Cancel did not finish the Warp slider gesture")
+    assert shape() == initial, "Cancel retained a Warp adjustment"
+    send("ESC", "RELEASE")
+    send("LEFTMOUSE", "RELEASE")
+    yield from wait_for(ready, "Canceled Warp did not reconcile")
+
+    # A crowded radial hue request clamps while preserving the opposite
+    # anchors' shape settings and their original RNA set/unset states.
+    initial = shape()
+    initial_by_name = dict(zip(fields, initial, strict=True))
+    yield from press()
+    settings.warp_radial_hue_offset_0 = 160.
+    limited = shape()
+    limited_by_name = dict(zip(fields, limited, strict=True))
+    assert settings.warp_radial_hue_offset_0 < 160.
+    changed_anchors = {
+        anchor for name, (_field, anchor) in nodes._WARP_SHAPE_FIELDS.items()
+        if limited_by_name[name] != initial_by_name[name]
+    }
+    assert changed_anchors <= {0, 1, 5} and len(changed_anchors) <= 3, changed_anchors
+    for anchor in (2, 3, 4):
+        for field in ("radial_spread", "radial_hue_offset",
+                      "perpendicular_spread", "perpendicular_hue_offset"):
+            name = f"warp_{field}_{anchor}"
+            assert limited_by_name[name] == initial_by_name[name], (name, limited)
+    send("ESC", "PRESS")
+    yield from wait_for(lambda: nodes._gesture_phase(window_key) is None,
+                        "Cancel did not finish the clamped Warp slider gesture")
+    assert shape() == initial, "Cancel retained a locally clamped Warp edit"
+    send("ESC", "RELEASE")
+    send("LEFTMOUSE", "RELEASE")
+    yield from wait_for(ready, "Canceled local Warp edit did not reconcile")
 
     # Release can arrive before the post-press observer is installed.
     yield from wait_for(lambda: events.ready(current_window()),

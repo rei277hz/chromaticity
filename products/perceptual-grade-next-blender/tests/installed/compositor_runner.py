@@ -163,9 +163,9 @@ def configure(name):
         grade.pg_tone.fit = 2
     elif name == "color":
         grade.pg_tone.fit = 1
-        grade.pg_settings.chroma_gain = 1.125
+        grade.pg_settings.saturation_gain = 1.125
         grade.pg_settings.highlight_chroma = -.0625
-        grade.pg_settings.chroma_contrast = .875
+        grade.pg_settings.saturation_contrast = .875
         grade.pg_settings.adaptance_a_1 = .0625
         grade.pg_settings.adaptance_b_2 = -.03125
         grade.pg_settings.warp_radial_hue_offset_0 = 12.

@@ -1,0 +1,47 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from color_tools.perceptual_grade_lut_fit import cube, linear, metric, objective, optimizer, oracle
+
+
+class FitTests(unittest.TestCase):
+    def test_asymmetric_lattice(self):
+        grid = cube.coordinates(3)
+        np.testing.assert_equal(grid[[0, 1, 3, 9, -1]], [
+            [0, 0, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5], [1, 1, 1]])
+        codes = grid[:, [2, 0, 1]] * [0.3, 0.6, 0.7]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "synthetic.cube"
+            cube.write_cube(path, codes)
+            read_grid, read_codes = cube.load_cube(path, expected_size=3)
+            np.testing.assert_array_equal(read_grid, grid)
+            np.testing.assert_allclose(read_codes, codes)
+            with self.assertRaises(ValueError):
+                cube.load_cube(path)
+
+    def test_setting_recovery(self):
+        ap1 = np.asarray(linear.cineon_to_ap1(cube.coordinates(7)))
+        settings = np.asarray(linear.DEFAULTS) + np.array([.35, .012, -.009, .08, -.06, 5, -3, 4, -2])
+        _, target = oracle.replay(settings, ap1)
+        z0 = np.array(linear.to_unit(linear.DEFAULTS))
+        compiled = objective.unit_value_gradient.lower(z0, ap1, target).compile()
+        fit = optimizer.solve(compiled, z0, ap1, target)
+        _, restored = oracle.replay(fit["settings"], ap1)
+        self.assertLess(optimizer.statistics(restored - target)["loss"], 1e-5)
+
+    def test_nine_gradient_directions(self):
+        ap1 = jnp.array([[0.32, 0.25, 0.21], [0.65, 0.51, 0.55], [.23, .29, .4]])
+        theta = np.asarray(linear.DEFAULTS) + [.22, .003, -.005, .02, -.03, 6., -3., 2., -1.]
+        target = metric.ucs(objective.shape(linear.DEFAULTS, ap1))
+        _, gradient = objective.value_and_gradient(theta, ap1, target)
+        forward = jax.jit(objective.loss)
+        steps = (np.asarray(linear.UPPER) - linear.LOWER) * 1e-6
+        offsets = np.diag(steps)
+        central = np.array([float(forward(theta + d, ap1, target) - forward(theta - d, ap1, target))
+                            for d in offsets]) / (2 * steps)
+        np.testing.assert_allclose(gradient, central, atol=1e-5, rtol=2e-4)

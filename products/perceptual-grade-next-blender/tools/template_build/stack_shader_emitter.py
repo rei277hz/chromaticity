@@ -219,8 +219,14 @@ def grade_source():
     graph = _ComputeGraph()
     remapped = graph.remap(_Expression("height"))
     emit("float tone_height(float height)", graph, _code(remapped))
+    sections.append("#ifdef STACK_INVERSE")
+    graph = _ComputeGraph()
+    weight = graph.warp_exposure_weight(*graph.split(_Expression("chart", "vec3")))
+    emit("float warp_exposure_weight(vec3 chart)", graph, _code(weight))
+    graph = _ComputeGraph()
+    target = graph._adaptance_target(_Expression("height"))
+    emit("vec3 adaptance_target(float height)", graph, _code(target))
     sections.extend((
-        "#ifdef STACK_INVERSE",
         f"const int warp_base = {WARP_ANCHOR_SLOTS[0]};",
         f"const int appearance_tone = {APPEARANCE_TONE_SLOT};",
         f"const int adaptance_scalars = {ADAPTANCE_SCALARS_SLOT};",

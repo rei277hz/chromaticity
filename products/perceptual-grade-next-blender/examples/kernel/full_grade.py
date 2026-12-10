@@ -17,7 +17,7 @@ def build_example(tree_type='ShaderNodeTree'):
         adaptance=AdaptanceSettings(
             targets=((2., -1.), (-1., 2.), (3., 1.), (-2., -1.)),
         ),
-        appearance=AppearanceSettings(chroma_contrast=1.1),
+        appearance=AppearanceSettings(saturation_contrast=1.1),
         output=OutputSettings(density=.05),
     )
     prepared = prepare(settings, full_fields=True)

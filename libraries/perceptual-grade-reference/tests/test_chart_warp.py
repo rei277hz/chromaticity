@@ -1,13 +1,11 @@
-"""Reference/DCTL conformance and order tests for chart-space Stage 3B."""
+"""Reference round-trip and order tests for chart-space Stage 3B."""
 import unittest
 
 import numpy as np
 
 from color_tools.perceptual_grade_reference.chart_warp import ChartWarp, Stage3BSettings
 from color_tools.perceptual_grade_reference.grading import Color, ColorSettings, Tone, ToneSettings
-from color_tools.perceptual_grade_reference.responses import State
-from tests.support import cone_reference as cone
-from tests.support import oracle
+from color_tools.perceptual_grade_reference.responses import State, signed_hk
 
 
 def settings_from_controls(values):
@@ -44,22 +42,15 @@ class ChartWarpTests(unittest.TestCase):
     def setUp(self):
         self.tone = Tone(ToneSettings())
         self.warp = ChartWarp(settings_from_controls(CONTROLS), self.tone)
-        self.wire = cone.pack(
-            [-38., -4., 16., 31., 54., 81., 128.],
-            [11., -6., 24., -18., 34., 4., -51.],
-            [-7., 13., -9., 21., 8., -27., 19.],
-        )
+        heights = np.array([-38., -4., 16., 31., 54., 81., 128.])
+        a = np.array([11., -6., 24., -18., 34., 4., -51.])
+        b = np.array([-7., 13., -9., 21., 8., -27., 19.])
+        chart = np.column_stack((signed_hk(heights, np.hypot(a, b)), a, b))
+        self.state = State(chart, heights * np.abs(heights))
 
-    def test_forward_and_inverse_match_dctl(self):
-        settings = dict(CONTROLS, peakNits=1)
-        source = cone.enter(self.wire)
-        state = State(source.q, source.ja * abs(source.ja))
+    def test_forward_inverse_round_trip(self):
+        state = self.state
         actual = self.warp.forward_state(state)
-        expected_wire = oracle.run('warp', self.wire, settings)
-        expected = cone.enter(expected_wire)
-        np.testing.assert_allclose(actual.q, expected.q, rtol=1e-5, atol=1e-4)
-        np.testing.assert_allclose(actual.energy, expected.ja * abs(expected.ja), rtol=1e-5, atol=1e-4)
-
         restored = self.warp.inverse_state(actual)
         np.testing.assert_allclose(restored.q, state.q, rtol=1e-5, atol=1e-4)
         np.testing.assert_allclose(restored.energy, state.energy, rtol=1e-5, atol=1e-4)
@@ -67,8 +58,7 @@ class ChartWarpTests(unittest.TestCase):
     def test_optional_color_path_runs_chart_warp_after_3a(self):
         settings = ColorSettings(stage3b=settings_from_controls(CONTROLS))
         color = Color(settings, self.tone, hk_guard=True)
-        source = cone.enter(self.wire)
-        state = State(source.q, source.ja * abs(source.ja))
+        state = self.state
         expected = self.warp.forward_state(state)
         actual = color.apply_state(state)
         np.testing.assert_allclose(actual.q, expected.q, rtol=1e-13, atol=1e-13)

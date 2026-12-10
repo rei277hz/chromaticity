@@ -8,6 +8,7 @@ typedef struct {
     float radialHueOffset[6];
     float perpendicularSpread[6];
     float perpendicularHueOffset[6];
+    float halfInfluenceSaturation;
 } PGWarp6Settings;
 
 // Columns in the common a,b frame. The unused z components are zero.
@@ -130,25 +131,23 @@ __DEVICE__ float pg_warp6_inverse_fraction(PGWarp6Matrix left, PGWarp6Matrix rig
 }
 
 __DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int invert) {
-    if (!pg_cone_valid(wire) || (invert != 0 && invert != 1))
+    if (!pg_cone_valid(wire) || (invert != 0 && invert != 1) ||
+        !(settings.halfInfluenceSaturation >= 0.05f && settings.halfInfluenceSaturation <= 1.0f))
         return pg_value(color_zero3(), 0);
 
     int shape = 0, exposure = 0;
-    float meanStops = 0.0f;
     for (int i = 0; i < 6; ++i) {
         float stops = settings.exposureStops[i];
         float radial = settings.radialSpread[i], tangent = settings.perpendicularSpread[i];
         float radialOffset = settings.radialHueOffset[i], tangentOffset = settings.perpendicularHueOffset[i];
-        if (!(_fabs(stops) <= 1.0f && radial >= -100.0f && radial <= 150.0f &&
-              tangent >= -90.0f && tangent <= 90.0f &&
+        if (!(_fabs(stops) <= 0.5f && radial >= -100.0f && radial <= 200.0f &&
+              tangent >= -95.0f && tangent <= 95.0f &&
               _fabs(radialOffset) <= 180.0f && _fabs(tangentOffset) <= 90.0f))
             return pg_value(color_zero3(), 0);
-        meanStops += stops;
         exposure = exposure || stops != 0.0f;
         shape = shape || radial != 0.0f || tangent != 0.0f || radialOffset != 0.0f || tangentOffset != 0.0f;
     }
     if (!shape && !exposure) return pg_value(wire, 1);
-    meanStops /= 6.0f;
 
     PGWarp6Matrix matrices[6];
     float gaps[6];
@@ -175,10 +174,7 @@ __DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int inve
 
     float3 point = pg_cone_chart(wire);
     if (!color_finite3(point)) return pg_value(color_zero3(), 0);
-    if (point.y == 0.0f && point.z == 0.0f) {
-        if (meanStops == 0.0f || point.x == 0.0f) return pg_value(wire, 1);
-        return pg_cone_wire(point * _exp2f(invert ? -meanStops : meanStops));
-    }
+    if (point.y == 0.0f && point.z == 0.0f) return pg_value(wire, 1);
 
     float hue = _atan2f(point.z, point.y) / PG_WARP6_DEG;
     int sector;
@@ -215,11 +211,14 @@ __DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int inve
         // inverse still carries a common exposure gain on J_A, a and b.
         float3 source = invert ? adjusted : opponent;
         float chroma = pg_hypot(source.x, source.y);
-        float weight = _fminf(1.0f, 10.0f * pg_div(chroma, pg_hypot(point.x, chroma)));
-        weight = weight * weight * (3.0f - 2.0f * weight);
+        float halfChroma = settings.halfInfluenceSaturation * _fabs(point.x);
+        // Use the smaller ratio so its square stays in [0, 1].
+        float ratio = pg_div(_fminf(chroma, halfChroma), _fmaxf(chroma, halfChroma));
+        float square = ratio * ratio;
+        float weight = (chroma > halfChroma ? 1.0f : square) / (1.0f + square);
         float hueStops = settings.exposureStops[sector]
                        + t * (settings.exposureStops[next] - settings.exposureStops[sector]);
-        float stops = meanStops + weight * (hueStops - meanStops);
+        float stops = weight * hueStops;
         gain = _exp2f(invert ? -stops : stops);
     }
     if (gain == 1.0f && adjusted.x == opponent.x && adjusted.y == opponent.y) return pg_value(wire, 1);

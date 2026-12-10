@@ -1,6 +1,6 @@
 typedef struct {
     float3 adaptanceTargets[4];
-    float halfSaturation;
+    float halfInfluenceSaturation;
 } PGAdaptationSettings;
 
 __DEVICE__ float3 pg_adaptation_target(float height, int peakIndex, PGAdaptationSettings settings) {
@@ -27,7 +27,7 @@ __DEVICE__ float3 pg_adaptation_target(float height, int peakIndex, PGAdaptation
 
 __DEVICE__ PGValue pg_cone_adaptation(float3 wire, PGAdaptationSettings settings, int peakIndex, int invert) {
     if (!pg_cone_valid(wire) || peakIndex < 0 || peakIndex >= 4 || (invert != 0 && invert != 1) ||
-        !(settings.halfSaturation >= 0.05f && settings.halfSaturation <= 1.0f)) {
+        !(settings.halfInfluenceSaturation >= 0.05f && settings.halfInfluenceSaturation <= 1.0f)) {
         return pg_value(color_zero3(), 0);
     }
 
@@ -45,7 +45,7 @@ __DEVICE__ PGValue pg_cone_adaptation(float3 wire, PGAdaptationSettings settings
     if (!color_finite3(point)) return pg_value(color_zero3(), 0);
     float height = _fabs(point.x);
     float3 target = pg_adaptation_target(height, peakIndex, settings);
-    float3 result = pg_adaptation_displace(point, target, settings.halfSaturation * height, invert);
+    float3 result = pg_adaptation_displace(point, target, settings.halfInfluenceSaturation * height, invert);
     if (result.y == point.y && result.z == point.z) return pg_value(wire, 1);
     return pg_cone_wire(result);
 }

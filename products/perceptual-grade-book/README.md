@@ -2,7 +2,7 @@
 
 The two-book collection is published at
 [rei277hz.github.io/perceptual-grade/](https://rei277hz.github.io/perceptual-grade/).
-The bilingual User Manual covers Blender workflows. The English Technical
+The bilingual User Manual covers Blender workflows and the Resolve DCTL chain. The English Technical
 Report covers the shared analytic model, Blender runtime, and Resolve DCTL
 product. Both follow Perceptual Grade's current controls and implementation
 contracts.
@@ -13,9 +13,10 @@ host behavior. The Technical Report records source and test evidence for
 observable implementation claims. Its chapter audit checks coverage and
 comment references; reviewers check that the prose matches the implementation.
 
-The manual retains one archived extension download. Its exact bytes, checksum,
-and embedded license are preserved. No other superseded product material is
-part of the book.
+The books describe the design in the source tree. The Blender extension and
+Resolve DCTL downloads are the latest published installable snapshots and may
+lag that design. Buck fetches both packages by their release filenames and
+verifies their SHA-256 digests before book assembly.
 
 ## Build and preview
 
@@ -38,12 +39,17 @@ ordering and timestamps. The preview serves the site at
 `http://127.0.0.1:8080/`. The PDF and EPUB outputs use the same authored
 chapters and do not modify the deployable site.
 
-The Technical Report audit is available through
-`//products/perceptual-grade-next-blender/tests:technical_report_audit` and
-checks chapter coverage, source evidence, and report references in product
-comments. The manual audit is available through
-`//products/perceptual-grade-next-blender/tests:handbook_audit` and checks the
-published user-facing scope and static media. Both are Buck targets.
+Run the two book audits from the monorepo root.
+
+```sh
+buck2 test --remote-only //products/perceptual-grade-next-blender/tests:handbook_audit //products/perceptual-grade-next-blender/tests:technical_report_audit
+```
+
+The handbook audit checks both manual languages, exercises the rendered site
+in a browser, compares the site with the deployment archive, and checks static
+media in the prepared documents, PDFs, and EPUBs. The Technical Report audit
+checks chapter coverage, source evidence paths, and report references in
+product comments.
 
 ## Figures and diagrams
 
@@ -70,15 +76,15 @@ same identifiers.
 | `docs/data/`, `docs/media/` | Current figure inputs, host captures, and recordings. |
 | `generators/` | Buck producers for current figures, screenshots, icons, and static media. |
 | `diagrams/` | Current policy-diagram rendering, accessibility checks, and provenance. |
-| `historical/` | The one checksum-verified archived ZIP. |
+| `BUCK` | Pinned download URLs and SHA-256 digests for the published packages. |
 | `print/` | Derived PDF and EPUB pipeline, themes, and edition front matter. |
 | `tools/` | Assembly, reference resolution, rendering, archive, preview, and publication adapters. |
 
 `:book_inputs` projects the authored manual and report into separate mdBook
 roots. Generated resources have explicit producers and provenance. The
-publication archive contains HTML, local static assets, and the single archived
-ZIP. Fonts and KaTeX load from pinned CDN URLs; the print editions package the
-fonts they require.
+publication archive contains HTML, local static assets and both product
+packages. Fonts and KaTeX load from pinned CDN URLs. The print editions
+package the fonts they require.
 
 ## Publish to the local website checkout
 

@@ -10,7 +10,6 @@ import unittest
 
 import bpy
 from bpy.props import PointerProperty
-import numpy as np
 
 
 class WarpRnaTests(unittest.TestCase):
@@ -52,19 +51,66 @@ class WarpRnaTests(unittest.TestCase):
         del self.settings
         self.scene = None
 
-    def test_setter_stores_certified_compensation_and_unset_clears_active_value(self):
+    def test_half_influence_saturation_round_trips_through_rna(self):
+        name = "warp_half_influence_saturation"
         settings = self.settings
-        settings.warp_radial_hue_offset_0 = 70.
+        self.assertFalse(settings.is_property_set(name))
+        self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
+        for value in (.05, .5, 1.):
+            setattr(settings, name, value)
+            warp, adaptance, _, _ = self.host._stage2_settings(settings)
+            self.assertEqual(warp.half_influence_saturation, value)
+            self.assertFalse(warp.active)
+            self.assertEqual(adaptance.half_influence_saturation, .25)
+        settings.property_unset(name)
+        self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
+
+    def test_legacy_exposure_stops_are_bounded_in_snapshot(self):
+        for index, value in enumerate((-.8, .8, -.125)):
+            name = f"warp_exposure_stops_{index}"
+            prop = self.settings.bl_rna.properties[name]
+            self.assertEqual((prop.hard_min, prop.hard_max), (-.5, .5))
+            self.settings[name] = value
+        actual = self.host._warp_settings(self.settings)
+        self.assertEqual(actual.exposure_stops, (-.5, .5, -.125, 0., 0., 0.))
+        self.assertAlmostEqual(self.settings["warp_exposure_stops_0"], -.8)
+
+    def test_authored_spread_ranges_include_the_certified_endpoints(self):
+        expected = {
+            "radial_spread": (-100., 200.),
+            "perpendicular_spread": (-95., 95.),
+            "perpendicular_hue_offset": (-90., 90.),
+        }
+        for field, bounds in expected.items():
+            prop = self.settings.bl_rna.properties[f"warp_{field}_0"]
+            self.assertEqual((prop.hard_min, prop.hard_max), bounds)
+
+    def test_perpendicular_setter_changes_only_selected_perpendicular_controls(self):
+        settings = self.settings
+        initial = self.host._warp_settings(settings)
+        settings.warp_perpendicular_hue_offset_0 = 90.
         actual = self.host._warp_settings(settings)
         self.assertTrue(self.kernel.certificate(actual))
-        self.assertEqual(actual.radial_hue_offset[0], float(np.float32(70.)))
-        self.assertNotEqual(actual.perpendicular_hue_offset, (0.,) * 6)
+        self.assertEqual(actual.radial_hue_offset, initial.radial_hue_offset)
+        self.assertEqual(actual.radial_spread, initial.radial_spread)
+        self.assertEqual(actual.perpendicular_hue_offset[1:], initial.perpendicular_hue_offset[1:])
+        self.assertEqual(actual.perpendicular_spread[1:], initial.perpendicular_spread[1:])
+        self.assertGreater(actual.perpendicular_hue_offset[0], 0.)
+        self.assertLessEqual(actual.perpendicular_hue_offset[0], 90.)
 
-        settings.property_unset("warp_radial_hue_offset_0")
+        settings.property_unset("warp_perpendicular_hue_offset_0")
         reset = self.host._warp_settings(settings)
-        self.assertFalse(settings.is_property_set("warp_radial_hue_offset_0"))
-        self.assertEqual(reset.radial_hue_offset[0], 0.)
-        self.assertTrue(self.kernel.certificate(reset))
+        self.assertFalse(settings.is_property_set("warp_perpendicular_hue_offset_0"))
+        self.assertEqual(reset.perpendicular_hue_offset[0], 0.)
+
+    def test_direct_radial_assignment_limits_singular_request_with_fixed_tangents(self):
+        self.settings.warp_radial_hue_offset_4 = 180.
+        warp = self.host._warp_settings(self.settings)
+        self.assertTrue(self.kernel.certificate(warp))
+        self.assertGreater(warp.radial_hue_offset[4], 0.)
+        self.assertLess(warp.radial_hue_offset[4], 90.)
+        self.assertEqual(warp.perpendicular_hue_offset, (0.,) * 6)
+        self.assertEqual(warp.radial_spread, (0.,) * 6)
 
     def test_animated_invalid_frame_is_projected_without_changing_keys(self):
         settings = self.settings
@@ -92,8 +138,13 @@ class WarpRnaTests(unittest.TestCase):
         self.assertEqual(curve.evaluate(2.), 90.)
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
+        settings.warp_exposure_stops_0 = -.5
+        settings.warp_half_influence_saturation = .75
         projected = self.host._stage2_settings(settings)[0]
         self.assertTrue(self.kernel.certificate(projected))
+        self.assertEqual(projected.exposure_stops, (-.5, 0., 0., 0., 0., 0.))
+        self.assertEqual(projected.half_influence_saturation, .75)
+        self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertEqual(tuple(tuple(point.co) for point in curve.keyframe_points), keys)
 

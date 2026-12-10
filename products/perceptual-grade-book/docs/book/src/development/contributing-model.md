@@ -7,10 +7,13 @@ and Resolve DCTL layers. Keep host-independent equations in
 corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.
-Preserve explicit invariants such as identity at reset, finite signed and HDR
-inputs where supported, hue or saturation preservation, ordering, and inverse
-round trips. Update the reference's numerical tests and proof requirements
-when a model equation or guarantee changes.
+With neutral grading controls, zero density, and saturation compression off,
+check identity on inputs that pass through H–K repair unchanged. For a
+standalone Blender Grade, also choose inputs inside its AP1 output cube.
+Preserve other invariants where applicable, including finite results for signed and HDR
+inputs, hue or saturation preservation, stage order, and inverse round trips.
+Update the reference's numerical tests and proof requirements when a model
+equation or guarantee changes.
 
 Blender changes belong to their feature owner under
 `products/perceptual-grade-next-blender/src/features/`. Keep derived settings

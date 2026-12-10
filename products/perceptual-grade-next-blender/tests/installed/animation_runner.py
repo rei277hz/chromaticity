@@ -239,6 +239,35 @@ for next_index in (1, 2):
     assert not nodes._edit_color_gesture(window_key, gesture_token, stack, (1.5, 1.0))
     assert (first_grade.pg_settings.adaptance_a_0, first_grade.pg_settings.adaptance_b_0) == (-1.0, 0.0)
     assert (second_grade.pg_settings.adaptance_a_0, second_grade.pg_settings.adaptance_b_0) == (0.0, 0.0)
+
+# Reset starts a new mouse trajectory. Switching Stack entries still cancels
+# to the original press, including changes made before the reset.
+stack.pg_active_index = 2
+settings = second_grade.pg_settings
+shape_fields = tuple(nodes._WARP_SHAPE_FIELDS)
+settings.warp_perpendicular_hue_offset_0 = 10.
+initial = nodes._property_values(settings, shape_fields)
+initial_by_name = dict(initial)
+initial_warp = nodes._warp_settings(settings)
+other = nodes._warp_settings(first_grade.pg_settings)
+gesture_token = nodes._begin_gizmo_gesture(window_key, stack, ("warp_perpendicular_hue_offset_0",))
+assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (90.,))
+after_skew = nodes._property_values(settings, shape_fields)
+after_skew_by_name = dict(after_skew)
+assert nodes._warp_settings(settings).radial_hue_offset == initial_warp.radial_hue_offset
+assert nodes._warp_settings(settings).radial_spread == initial_warp.radial_spread
+for name, (field, anchor) in nodes._WARP_SHAPE_FIELDS.items():
+    if field.startswith("radial_") or anchor != 0:
+        assert after_skew_by_name[name] == initial_by_name[name], name
+assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (0.,), rebase=True)
+reset = nodes._warp_settings(settings)
+assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (-90.,))
+assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (0.,))
+assert nodes._warp_settings(settings) == reset
+stack.pg_active_index = 1
+assert nodes._gesture_token(window_key) is None
+assert nodes._property_values(settings, shape_fields) == initial
+assert nodes._warp_settings(first_grade.pg_settings) == other
 material.node_tree.nodes.remove(stack)
 for grade in (first_grade, second_grade):
     bpy.data.node_groups.remove(grade)

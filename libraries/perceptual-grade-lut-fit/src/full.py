@@ -1,0 +1,51 @@
+"""All 66 native controls, with mandatory output compression and AP1 projection."""
+import jax.numpy as jnp
+import numpy as np
+
+from . import ap1_guard, chart, joint, stages, tone, warp
+
+
+WARP = slice(15, 46)
+EFFECTS = slice(46, 66)
+NAMES = (*joint.NAMES, *warp.NAMES, *stages.NAMES)
+DEFAULTS = np.concatenate((joint.DEFAULTS, warp.DEFAULTS, stages.DEFAULTS))
+
+
+def _native_warp(z):
+    return warp.LOWER + z[WARP] * (warp.UPPER - warp.LOWER)
+
+
+def warp_certified_unit(z):
+    """Cheap host admission check before a full-lattice solver evaluation."""
+    return warp.certified(_native_warp(np.asarray(z, dtype=np.float64)))
+
+
+def from_unit(z):
+    z = jnp.asarray(z, dtype=jnp.float64)
+    return jnp.concatenate((joint.from_unit(z[:15]), _native_warp(z), stages.from_unit(z[EFFECTS])))
+
+
+def to_unit(theta):
+    theta = np.asarray(theta, dtype=np.float64)
+    if theta.shape != (len(NAMES),) or not np.isfinite(theta).all():
+        raise ValueError("Expected 66 finite native Grade controls")
+    if not warp.certified(theta[WARP]):
+        raise ValueError("Warp settings failed the six-sector invertibility certificate")
+    warp_z = (theta[WARP] - warp.LOWER) / (warp.UPPER - warp.LOWER)
+    return np.concatenate((joint.to_unit(theta[:15]), warp_z, stages.to_unit(theta[EFFECTS])))
+
+
+def guarded_ap1(graded_ap1, theta, black_j=None):
+    opened = warp.apply(chart.enter(graded_ap1), theta[WARP])
+    toned = tone.apply(opened, theta[9:15], black_j=black_j)
+    shaped = stages.apply(toned, theta[EFFECTS])
+    repaired = chart.hk_guard(chart.close(shaped))
+    return ap1_guard.apply(stages.output(repaired, theta[EFFECTS]))
+
+
+def reference_guarded_ap1(graded_ap1, theta):
+    opened = warp.reference_apply(chart.reference_enter(graded_ap1), theta[WARP])
+    toned = tone.reference_apply(opened, theta[9:15])
+    shaped = stages.reference_apply(toned, theta[EFFECTS])
+    repaired = chart.reference_hk_guard(chart.reference_close(shaped))
+    return ap1_guard.reference_apply(stages.reference_output(repaired, theta[EFFECTS]))

@@ -461,7 +461,7 @@ def build_document(site_root, book_root, language, front_matter, output_dir, nod
     for part in parts_by_index.values():
         part_entries.append({"index": part["index"], "title": part["title"], "id": part["id"]})
 
-    # Copy only referenced local images; local historical downloads become site links.
+    # Copy only referenced local images; downloads become site links.
     content_root = etree.Element("div")
     for item in content_items:
         if isinstance(item, dict):

@@ -26,7 +26,7 @@ def _reference_values():
         "tone.fit": (0, 1),
         "grade.warp_exposure_stops_0": (0., .5),
         "grade.adaptance_a_0": (0., 5.),
-        "grade.chroma_gain": (1., 1.25),
+        "grade.saturation_gain": (1., 1.25),
         "grade.tone_crossover_width": (1., 1.5),
         "grade.density": (.05, .15),
     }

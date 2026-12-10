@@ -35,7 +35,8 @@ class PublishTests(unittest.TestCase):
             "manual/en/index.html": b"<h1>User Manual</h1>",
             "manual/zh-Hans/index.html": "<h1>用户手册</h1>".encode(),
             "technical/en/index.html": b"<h1>Technical Report</h1>",
-            "downloads/archived-blender-extension.zip": bytes(range(256)),
+            "downloads/perceptual_grade-v0.1.0-alpha.zip": bytes(range(256)),
+            "downloads/perceptual_grade_dctl-v0.1.0-alpha.zip": b"DCTL package",
         }
 
     def write_archive(self, extra=(), manifest=None):
@@ -134,7 +135,7 @@ class PublishTests(unittest.TestCase):
 
     def test_crc_failure_leaves_existing_site_intact(self):
         self.write_archive()
-        content = self.site["downloads/archived-blender-extension.zip"]
+        content = self.site["downloads/perceptual_grade-v0.1.0-alpha.zip"]
         data = self.archive.read_bytes()
         self.assertIn(content, data)
         self.archive.write_bytes(data.replace(content, content.replace(b"\x80", b"\x81"), 1))
@@ -153,10 +154,12 @@ class PublishTests(unittest.TestCase):
         self.write_archive([("unlisted.txt", b"not in inventory")])
         self.assert_rejected_without_changes()
 
-    def test_requires_one_frozen_product_archive(self):
-        self.site["downloads/archived-blender-extension-copy.zip"] = b"extra package"
+    def test_accepts_additional_downloads(self):
+        self.site["downloads/chart-sources.zip"] = b"chart source bundle"
         self.write_archive()
-        self.assert_rejected_without_changes()
+        publish_archive(self.archive, self.destination)
+        self.assertEqual((self.destination / "downloads/chart-sources.zip").read_bytes(),
+                         b"chart source bundle")
 
     def test_rejects_missing_required_files_and_wrong_manifest(self):
         original = self.site.copy()

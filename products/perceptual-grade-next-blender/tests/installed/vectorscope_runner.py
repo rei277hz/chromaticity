@@ -401,7 +401,7 @@ def exercise_warp_controls():
     assert adjusted.warp.radial_spread[0] != before.warp.radial_spread[0]
     assert adjusted.warp.radial_hue_offset[0] != before.warp.radial_hue_offset[0]
     assert adjusted == replace(before, warp=adjusted.warp)
-    corner = vectorscope_ui.display.warp_geometry.warp_point(adjusted.warp, 0, "radial")
+    corner = vectorscope_ui.display.warp_geometry.radial_point(adjusted.warp, 0)
     x, y = pointer.box()["scope"][:2]
     np.testing.assert_allclose(
         (x + (1. + corner[0]) * width / 2., y + (1. + corner[1]) * height / 2.),
@@ -409,6 +409,35 @@ def exercise_warp_controls():
     )
     assert pointer.settings(grade) == before
     report["warp_radial_drag_offset_cancel"] = True
+
+    control = "warp_perpendicular"
+    delta = np.array((4, -3))
+    mirrored_edits = []
+    for side in (-1, 1):
+        diamond = np.array(pointer.control_point(control, grade, side=side))
+        # Start slightly off-center to verify that the handle keeps the grab offset.
+        start = tuple(diamond + (1, 1))
+        yield from pointer.press_at(start, control, grade)
+        end = tuple(start + side * delta)
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        moved = pointer.settings(grade).warp
+        assert moved.perpendicular_spread[0] != before.warp.perpendicular_spread[0]
+        assert moved.perpendicular_hue_offset[0] != before.warp.perpendicular_hue_offset[0]
+        mirrored_edits.append(moved)
+        np.testing.assert_allclose(pointer.control_point(control, grade, side=side),
+                                   diamond + side * delta, atol=1e-4)
+        pointer.reset_drag_at(end)
+        assert pointer.settings(grade) == before
+        continued = tuple(end - side * delta)
+        pointer.event_at("MOUSEMOVE", "NOTHING", continued)
+        np.testing.assert_allclose(pointer.control_point(control, grade, side=side),
+                                   diamond - side * delta, atol=1e-4)
+        pointer.event_at("ESC", "PRESS", continued)
+        pointer.event_at("ESC", "RELEASE", continued)
+        pointer.event_at("LEFTMOUSE", "RELEASE", continued)
+        assert pointer.settings(grade) == before
+    assert mirrored_edits[0] == mirrored_edits[1]
+    report["warp_perpendicular_mirrored_drag_reset_cancel"] = True
     preferences.position = original_position
 
 
@@ -462,7 +491,7 @@ def exercise_gizmo_controls():
     yield from exercise_fit_reset()
     yield from exercise_saturation_pivot()
     yield from exercise_tone_crossover()
-    yield from exercise_appearance_chroma_gains()
+    yield from exercise_appearance_saturation_gains()
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.perceptual_grade.gizmo_set_peak(
             peak_nits="2000", node_pointer=str(grade.as_pointer()),
@@ -527,7 +556,7 @@ def exercise_gizmo_controls():
     tone_appearance = peak_state.appearance.rgba
     tone_histogram = complete_tone_histogram(peak_state)
     appearance_jobs = report.get("appearance_jobs", 0)
-    grade.warp_exposure_stops_0 = -.8
+    grade.warp_exposure_stops_0 = -.5
     settings = pointer.settings(grade)
     processed, chart = expected_grade.prepare(settings).analyze_rgb(pixels)
     expected_histogram = tone_scope.histogram(chart, settings.tone)
@@ -630,8 +659,8 @@ def exercise_saturation_pivot():
     original = pointer.settings(grade).appearance
     grade.saturation_pivot = .7
     handle = pointer.control_point("saturation_pivot", grade)
-    grade.chroma_gain = .4
-    grade.chroma_contrast = .5
+    grade.saturation_gain = .4
+    grade.saturation_contrast = .5
     before = pointer.settings(grade)
     rect = pointer.box()["appearance"]
     _, y, width, height = rect
@@ -679,8 +708,8 @@ def exercise_saturation_pivot():
                         "Saturation crossover drag did not cancel", 5.)
     assert pointer.settings(grade) == before
     grade.saturation_pivot = original.saturation_pivot
-    grade.chroma_gain = original.chroma_gain
-    grade.chroma_contrast = original.chroma_contrast
+    grade.saturation_gain = original.saturation_gain
+    grade.saturation_contrast = original.saturation_contrast
     report["saturation_pivot_reset_and_cancel"] = True
 
 
@@ -765,8 +794,8 @@ def exercise_upper_tone_crossover():
     report["tone_crossover_upper_range_drag"] = True
 
 
-def exercise_appearance_chroma_gains():
-    fields = ("chroma_gain", "chroma_contrast", "shadow_chroma", "highlight_chroma")
+def exercise_appearance_saturation_gains():
+    fields = ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma")
     for field in fields:
         point = yield from pointer.hover_appearance_control(field, grade)
         before = pointer.settings(grade)
@@ -787,27 +816,27 @@ def exercise_appearance_chroma_gains():
         assert all(getattr(edited.appearance, other) == getattr(before.appearance, other)
                    for other in fields if other != field)
         assert pointer.settings(grade) == before
-    report["appearance_chroma_gain_drag_and_vertical_lock"] = True
+    report["appearance_saturation_gain_drag_and_vertical_lock"] = True
 
-    field = "chroma_contrast"
-    grade.chroma_contrast = 1.5
+    field = "saturation_contrast"
+    grade.saturation_contrast = 1.5
     before = pointer.settings(grade)
     start = pointer.control_point(field, grade)
     yield from pointer.press_at(start, field, grade)
     end = start[0] + 8, start[1]
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    yield from wait_for(lambda: grade.chroma_contrast > before.appearance.chroma_contrast,
-                        "Chroma Contrast drag did not start", 5.)
+    yield from wait_for(lambda: grade.saturation_contrast > before.appearance.saturation_contrast,
+                        "Saturation Contrast drag did not start", 5.)
     pointer.reset_drag_at(end)
-    assert grade.chroma_contrast == 1.
+    assert grade.saturation_contrast == 1.
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     yield from wait_for(lambda: nodes._gesture_token(window.as_pointer()) is None,
-                        "Chroma Contrast reset gesture did not cancel", 5.)
+                        "Saturation Contrast reset gesture did not cancel", 5.)
     assert pointer.settings(grade) == before
-    grade.chroma_contrast = 1.
-    report["appearance_chroma_gain_reset_and_cancel"] = True
+    grade.saturation_contrast = 1.
+    report["appearance_saturation_gain_reset_and_cancel"] = True
 
 
 def exercise_drags():
@@ -932,7 +961,7 @@ def exercise_drags():
     checkpoint("native crossover Auto Key and undo")
     yield from pointer.click_control("tone_tab", restored_tree.nodes[NODE_NAME])
     for field, delta in (("saturation_pivot", (20, 0)), ("tone_crossover", (0, 18)),
-                         ("chroma_gain", (12, 0)), ("chroma_contrast", (12, 0)),
+                         ("saturation_gain", (12, 0)), ("saturation_contrast", (12, 0)),
                          ("tone_crossover_width", (12, 0)),
                          ("shadow_chroma", (12, 0)), ("highlight_chroma", (12, 0))):
         cross_node = restored_tree.nodes[NODE_NAME]
@@ -954,6 +983,88 @@ def exercise_drags():
         assert not keyframes(restored_tree), "Undo left crossover Auto Key data behind"
         assert vectorscope_ui._editors[gizmo_key].stage == "TONE"
         report[field + "_autokey_undo"] = True
+
+    warp_node = restored_tree.nodes[NODE_NAME]
+    yield from pointer.click_control("warp_tab", warp_node)
+    before = pointer.settings(warp_node)
+    negative = np.array(pointer.control_point("warp_perpendicular", warp_node, side=-1))
+    positive = np.array(pointer.control_point("warp_perpendicular", warp_node, side=1))
+    # A different anchor may change after selection but before the first
+    # movement. Even an explicit zero differs from its previously unset RNA.
+    neighbor = "warp_radial_hue_offset_3"
+    assert not warp_node.is_property_set(neighbor)
+    for value, control in ((0., "warp_perpendicular"), (7., "warp_field")):
+        if control == "warp_perpendicular":
+            start = positive
+        else:
+            x, y, width, height = pointer.box()["warp_sliders"]["radial_spread"]
+            start = np.array((x + .5 * width, y + .5 * height))
+        yield from pointer.press_at(tuple(start), control, warp_node)
+        assert vectorscope_ui._interaction.drags[window.as_pointer()].token is None
+        setattr(warp_node, neighbor, value)
+        external = pointer.settings(warp_node)
+        end = tuple(start + (12., 0.))
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        assert window.as_pointer() not in vectorscope_ui._interaction.drags
+        pointer.event_at("LEFTMOUSE", "RELEASE", end)
+        assert pointer.settings(warp_node) == external
+        assert warp_node.is_property_set(neighbor) and getattr(warp_node, neighbor) == value
+        assert not keyframes(restored_tree)
+        warp_node.property_unset(neighbor)
+    assert pointer.settings(warp_node) == before
+    offset = .5 * (positive - negative)
+    # Request a diamond position beyond the selected perpendicular axis's
+    # range. The anchor's radial spoke remains fixed and the diamond clamps.
+    delta = 1.5 * np.array((-offset[1], offset[0])) - 1.3 * offset
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.ed.undo_push(message="Before Warp perpendicular drag") == {"FINISHED"}
+    yield from pointer.press_at(tuple(positive), "warp_perpendicular", warp_node)
+    fields = [f"warp_{field}_{index}"
+              for field in ("radial_spread", "radial_hue_offset",
+                            "perpendicular_spread", "perpendicular_hue_offset")
+              for index in range(6)]
+    before_values = {field: getattr(warp_node, field) for field in fields}
+    before_properties = {field: warp_node.is_property_set(field) for field in fields}
+    end = tuple(positive + delta)
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    projected = pointer.settings(warp_node).warp
+    assert projected.perpendicular_hue_offset[0] > before.warp.perpendicular_hue_offset[0]
+    assert projected.radial_hue_offset == before.warp.radial_hue_offset
+    assert projected.radial_spread == before.warp.radial_spread
+    changed_anchors = {
+        index for index in range(6)
+        if any(getattr(warp_node, f"warp_{field}_{index}") != before_values[
+                f"warp_{field}_{index}"]
+               for field in ("radial_spread", "radial_hue_offset",
+                             "perpendicular_spread", "perpendicular_hue_offset"))
+    }
+    assert changed_anchors <= {0}, changed_anchors
+    for index in range(1, 6):
+        for field in ("radial_spread", "radial_hue_offset",
+                      "perpendicular_spread", "perpendicular_hue_offset"):
+            name = f"warp_{field}_{index}"
+            assert getattr(warp_node, name) == before_values[name], (name, projected)
+            assert warp_node.is_property_set(name) == before_properties[name], name
+    # The same pointer position must restore the same settings regardless of
+    # the number of intermediate events. Returning to the grab point also
+    # restores originally unset RNA properties before the mouse is released.
+    pointer.event_at("MOUSEMOVE", "NOTHING", tuple(positive))
+    assert pointer.settings(warp_node) == before
+    assert {field: warp_node.is_property_set(field) for field in fields} == before_properties
+    for fraction in (.25, .5, .75):
+        pointer.event_at("MOUSEMOVE", "NOTHING", tuple(positive + fraction * delta))
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    assert pointer.settings(warp_node).warp == projected
+    pointer.event_at("LEFTMOUSE", "RELEASE", end)
+    assert pointer.settings(warp_node).warp == projected
+    changed_fields = {name for name in fields if getattr(warp_node, name) != before_values[name]}
+    assert set(keyframes(restored_tree)) == {warp_node.path_from_id(name) for name in changed_fields}
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+    restored_tree = bpy.data.node_groups[TREE_NAME]
+    assert pointer.settings(restored_tree.nodes[NODE_NAME]) == before
+    assert not keyframes(restored_tree)
+    report["warp_perpendicular_rebalance_undo"] = True
 
 
 def exercise_animated_frame_cancel():

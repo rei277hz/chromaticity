@@ -24,40 +24,17 @@ __DEVICE__ float pg_jc_tone_height(float height, PGJCToneCurve curve) {
     return 100.0f * pg_jc_tone_forward(height * .01f, curve);
 }
 
-__DEVICE__ float pg_jc_tone_kernel_slope_at_zero(float left, float right, float width) {
-    float a = _expf(-left / width);
-    float b = _expf(-right / width);
-    return a * -pg_expm1((left - right) / width) / ((1.0f + a) * (1.0f + b));
-}
-
-__DEVICE__ float pg_jc_tone_neutral_slope_at_zero(PGJCToneCurve curve) {
-    PGKernel shape = curve.fit.shape;
-    PGFour derivative = pg_four(
-        pg_jc_tone_kernel_slope_at_zero(0.0f, shape.knots.s, shape.width) / shape.norm.s,
-        pg_jc_tone_kernel_slope_at_zero(shape.knots.s, shape.knots.m, shape.width) / shape.norm.m,
-        pg_jc_tone_kernel_slope_at_zero(shape.knots.m, shape.knots.w, shape.width) / shape.norm.w,
-        pg_jc_tone_kernel_slope_at_zero(shape.knots.w, 1.0f, shape.width) / shape.norm.h);
-    float compressionSlope = curve.black == 0.0f ? 1.0f : 0.5f;
-    return (curve.fit.slope + pg_four_dot(curve.fit.residual, derivative)) * compressionSlope / curve.span;
-}
-
-__DEVICE__ float pg_jc_tone_ray(float scale, float ja, float hkChroma, float influence,
-                                 float zeroSlope, PGJCToneCurve curve) {
+__DEVICE__ float pg_jc_tone_ray(float scale, float ja, float hkChroma, PGJCToneCurve curve) {
     float scaledJ = ja * scale;
-    float neutral = 0.0f;
-    if (influence < 1.0f || hkChroma == 0.0f)
-        neutral = ja > 0.0f ? pg_jc_tone_height(scaledJ, curve) / ja : scale * zeroSlope;
-    if (influence == 0.0f || hkChroma == 0.0f) return neutral;
+    if (hkChroma == 0.0f) return pg_jc_tone_height(scaledJ, curve) / ja;
 
     float scaledChroma = hkChroma * scale;
     float height = pg_hypot(scaledJ, _sqrtf(scaledChroma));
     float mapped = pg_jc_tone_height(height, curve);
-    float hk = scale * pg_tone_hk_gain(mapped, scaledJ, scaledChroma);
-    return (1.0f - influence) * neutral + influence * hk;
+    return scale * pg_tone_hk_gain(mapped, scaledJ, scaledChroma);
 }
 
-__DEVICE__ float pg_jc_tone_inverse(float ja, float hkChroma, float influence,
-                                     float zeroSlope, PGJCToneCurve curve) {
+__DEVICE__ float pg_jc_tone_inverse(float ja, float hkChroma, PGJCToneCurve curve) {
     // The compression ratio is in [0.5, 1] when active. The derivative
     // of each unnormalized transition is in [0, 1].
     PGFour norm = curve.fit.shape.norm;
@@ -72,7 +49,7 @@ __DEVICE__ float pg_jc_tone_inverse(float ja, float hkChroma, float influence,
     float upper = 1.0f / _fminf(minGain, minGain * minGain);
     for (int step = 0; step < 32; ++step) {
         float middle = _sqrtf(lower * upper);
-        float mapped = pg_jc_tone_ray(middle, ja, hkChroma, influence, zeroSlope, curve);
+        float mapped = pg_jc_tone_ray(middle, ja, hkChroma, curve);
         if (mapped == 1.0f || middle == lower || middle == upper) return middle;
         if (mapped < 1.0f) lower = middle;
         else upper = middle;
@@ -80,12 +57,11 @@ __DEVICE__ float pg_jc_tone_inverse(float ja, float hkChroma, float influence,
     return _sqrtf(lower * upper);
 }
 
-__DEVICE__ float3 pg_jc_tone_map(float3 point, PGJCToneCurve curve, float influence, int invert) {
+__DEVICE__ float3 pg_jc_tone_map(float3 point, PGJCToneCurve curve, int invert) {
     float ja = _fabs(point.x);
     float hkChroma = 66.0f * pg_hypot(point.y, point.z);
     if (ja == 0.0f && hkChroma == 0.0f) return point;
-    float zeroSlope = ja == 0.0f && influence < 1.0f ? pg_jc_tone_neutral_slope_at_zero(curve) : 0.0f;
-    float scale = invert ? pg_jc_tone_inverse(ja, hkChroma, influence, zeroSlope, curve)
-                         : pg_jc_tone_ray(1.0f, ja, hkChroma, influence, zeroSlope, curve);
+    float scale = invert ? pg_jc_tone_inverse(ja, hkChroma, curve)
+                         : pg_jc_tone_ray(1.0f, ja, hkChroma, curve);
     return point * scale;
 }

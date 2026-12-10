@@ -1,0 +1,11 @@
+{
+  "description": "The latest published installable Perceptual Grade snapshots.",
+  "files": {
+    "src/downloads/perceptual_grade-v0.1.0-alpha.zip": "5583a24ce539d989138e19e58245e8f52a121e2d92e80fc27ae7bafbace7a031",
+    "src/downloads/perceptual_grade_dctl-v0.1.0-alpha.zip": "1840bebe3eff864c63468f382c537bdd6fe8af0fdf5e76f35abb75e75ad82f12"
+  },
+  "provenance": {
+    "release": "Buck downloads the published ZIPs by URL and verifies their checksums."
+  },
+  "schema": 1
+}

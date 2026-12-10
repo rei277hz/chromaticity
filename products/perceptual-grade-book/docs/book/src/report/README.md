@@ -12,10 +12,11 @@ constraints. Their implementation details can differ at export boundaries,
 so the report identifies the reference equations separately from product
 execution paths.
 
-The companion [User Manual](https://rei277hz.github.io/perceptual-grade/manual/en/index.html)
-describes Blender workflows in English and Simplified Chinese. It retains one
-archived extension ZIP as its sole extension download. The current model and
-product chapters describe the active implementation.
+The companion User Manual describes the Blender controls and Resolve node
+setup. Both editions link the latest published packages, which may lag the
+source design documented here.
+[English manual](https://rei277hz.github.io/perceptual-grade/manual/en/index.html) ·
+[简体中文用户手册](https://rei277hz.github.io/perceptual-grade/manual/zh-Hans/index.html)
 
 `products/perceptual-grade-book/technical-report-audit.json` records chapter
 scope, source and test evidence, and stable policy anchors. The report audit

@@ -164,21 +164,6 @@
   },
   {
     "stages": [
-      "tone"
-    ],
-    "name": "inputBlack",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": 0,
-    "max": 2,
-    "step": 0.001,
-    "options": null,
-    "label_id": "control.input_black.label",
-    "tooltip_id": "tooltip.tone.black"
-  },
-  {
-    "stages": [
-      "jc_tone_fit",
       "tone_stage"
     ],
     "name": "blackCompression",
@@ -193,8 +178,6 @@
   },
   {
     "stages": [
-      "tone",
-      "jc_tone_fit",
       "tone_stage"
     ],
     "name": "inputShadows",
@@ -209,8 +192,6 @@
   },
   {
     "stages": [
-      "tone",
-      "jc_tone_fit",
       "tone_stage"
     ],
     "name": "inputMidtones",
@@ -225,8 +206,6 @@
   },
   {
     "stages": [
-      "tone",
-      "jc_tone_fit",
       "tone_stage"
     ],
     "name": "inputWhite",
@@ -241,8 +220,6 @@
   },
   {
     "stages": [
-      "tone",
-      "jc_tone_fit",
       "tone_stage"
     ],
     "name": "inputHighlights",
@@ -257,21 +234,6 @@
   },
   {
     "stages": [
-      "jc"
-    ],
-    "name": "globalChromaGain",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": -3,
-    "max": 3,
-    "step": 0.01,
-    "options": null,
-    "label_id": "control.global_gain.label",
-    "tooltip_id": "tooltip.color.global_gain"
-  },
-  {
-    "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneSAdaptanceA",
@@ -286,7 +248,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneSAdaptanceB",
@@ -301,7 +262,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneMAdaptanceA",
@@ -316,7 +276,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneMAdaptanceB",
@@ -331,7 +290,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneWAdaptanceA",
@@ -346,7 +304,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneWAdaptanceB",
@@ -361,7 +318,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneHAdaptanceA",
@@ -376,7 +332,6 @@
   },
   {
     "stages": [
-      "warp",
       "adaptation"
     ],
     "name": "toneHAdaptanceB",
@@ -391,10 +346,6 @@
   },
   {
     "stages": [
-      "tone",
-      "jc",
-      "warp",
-      "jc_tone_fit",
       "tone_stage",
       "adaptation"
     ],
@@ -423,15 +374,13 @@
   },
   {
     "stages": [
-      "tone",
-      "jc_tone_fit",
       "tone_stage"
     ],
     "name": "remapFit",
     "type": "DCTLUI_SLIDER_INT",
     "default": 0,
     "min": -2,
-    "max": 6,
+    "max": 2,
     "step": 1,
     "options": null,
     "label_id": "control.remap_fit.label",
@@ -439,70 +388,125 @@
   },
   {
     "stages": [
-      "jc_tone_fit"
-    ],
-    "name": "hkInfluence",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 1,
-    "min": 0,
-    "max": 1,
-    "step": 0.01,
-    "options": null,
-    "label_id": "tone_fit.hkInfluence",
-    "tooltip_id": "tone_fit.tooltip.hkInfluence"
-  },
-  {
-    "stages": [
-      "lgg",
-      "lgg_nonlog",
-      "lgg_pivot"
-    ],
-    "name": "lightnessFit",
-    "type": "DCTLUI_SLIDER_INT",
-    "default": 0,
-    "min": -2,
-    "max": 6,
-    "step": 1,
-    "options": null,
-    "label_id": "control.j_fit.label",
-    "tooltip_id": "tooltip.color.j_fit"
-  },
-  {
-    "stages": [
-      "lgg",
-      "lgg_nonlog",
-      "lgg_pivot"
-    ],
-    "name": "chromaFit",
-    "type": "DCTLUI_SLIDER_INT",
-    "default": 0,
-    "min": -2,
-    "max": 6,
-    "step": 1,
-    "options": null,
-    "label_id": "control.c_fit.label",
-    "tooltip_id": "tooltip.color.c_fit"
-  },
-  {
-    "stages": [
-      "warp",
       "adaptation"
     ],
-    "name": "adaptanceHalfSaturation",
+    "name": "halfInfluenceSaturation",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0.25,
     "min": 0.05,
     "max": 1,
     "step": 0.01,
     "options": null,
-    "label_id": "control.adaptance_half_saturation.label",
-    "tooltip_id": "tooltip.color.adaptance_half_saturation"
+    "label_id": "control.halfInfluenceSaturation",
+    "tooltip_id": "adaptation.tooltip.halfInfluenceSaturation"
   },
   {
     "stages": [
-      "jc",
-      "warp",
-      "jc_tone_fit",
+      "warp6"
+    ],
+    "name": "halfInfluenceSaturation",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.25,
+    "min": 0.05,
+    "max": 1,
+    "step": 0.01,
+    "options": null,
+    "label_id": "control.halfInfluenceSaturation",
+    "tooltip_id": "warp6.tooltip.halfInfluenceSaturation"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "saturationGain",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0.1,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "appearance.saturationGain",
+    "tooltip_id": "appearance.tooltip.saturationGain"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "saturationContrast",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0.1,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "appearance.saturationContrast",
+    "tooltip_id": "appearance.tooltip.saturationContrast"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "saturationPivot",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.5,
+    "min": 0.01,
+    "max": 0.99,
+    "step": 0.01,
+    "label_id": "appearance.saturationPivot",
+    "tooltip_id": "appearance.tooltip.saturationPivot"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "shadowChroma",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -4,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "appearance.shadowChroma",
+    "tooltip_id": "appearance.tooltip.shadowChroma"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "highlightChroma",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -4,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "appearance.highlightChroma",
+    "tooltip_id": "appearance.tooltip.highlightChroma"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "toneCrossover",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.45,
+    "min": 0.1,
+    "max": 1.4,
+    "step": 0.001,
+    "label_id": "appearance.toneCrossover",
+    "tooltip_id": "appearance.tooltip.toneCrossover"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "toneCrossoverWidth",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0.25,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "appearance.toneCrossoverWidth",
+    "tooltip_id": "appearance.tooltip.toneCrossoverWidth"
+  },
+  {
+    "stages": [
       "warp6",
       "tone_stage",
       "adaptation",
@@ -526,5 +530,77 @@
     ],
     "label_id": "cone.direction",
     "tooltip_id": "cone.tooltip.direction"
+  },
+  {
+    "stages": [
+      "tone_stage"
+    ],
+    "name": "showToneCurve",
+    "type": "DCTLUI_CHECK_BOX",
+    "default": 0,
+    "label_id": "tone_fit.showToneCurve",
+    "tooltip_id": "tone_fit.tooltip.showToneCurve"
+  },
+  {
+    "stages": [
+      "output"
+    ],
+    "name": "subtractiveDensity",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.05,
+    "min": 0,
+    "max": 0.6,
+    "step": 0.01,
+    "label_id": "output.subtractiveDensity",
+    "tooltip_id": "output.tooltip.subtractiveDensity"
+  },
+  {
+    "stages": [
+      "output"
+    ],
+    "name": "densityPivot",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.7,
+    "min": 0.05,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "output.densityPivot",
+    "tooltip_id": "output.tooltip.densityPivot"
+  },
+  {
+    "stages": [
+      "output"
+    ],
+    "name": "saturationCompression",
+    "type": "DCTLUI_CHECK_BOX",
+    "default": 0,
+    "label_id": "output.compression",
+    "tooltip_id": "output.tooltip.compression"
+  },
+  {
+    "stages": [
+      "output"
+    ],
+    "name": "saturationKnee",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.7,
+    "min": 0,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "output.saturationKnee",
+    "tooltip_id": "output.tooltip.saturationKnee"
+  },
+  {
+    "stages": [
+      "output"
+    ],
+    "name": "saturationCeiling",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.9,
+    "min": 0,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "output.saturationCeiling",
+    "tooltip_id": "output.tooltip.saturationCeiling"
   }
 ]

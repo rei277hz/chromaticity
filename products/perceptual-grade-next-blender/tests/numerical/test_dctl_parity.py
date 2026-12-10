@@ -26,7 +26,7 @@ def warp_controls(warp):
             ("perpendicularHueOffset", warp.perpendicular_hue_offset),
         )
         for angle, value in zip(range(30, 360, 60), values)
-    }
+    } | {"halfInfluenceSaturation": warp.half_influence_saturation}
 
 
 def active_grade(width):
@@ -34,6 +34,7 @@ def active_grade(width):
                             balance=(.08, -.12), spread=(5., -4.), heading=(3., -2.))
     warp = Warp6Settings(
         exposure_stops=(-.3, .2, -.1, .35, -.2, .1),
+        half_influence_saturation=.4,
         radial_spread=(-15., 10., 5., -8., 12., -4.),
         radial_hue_offset=(4., -3., 2., -4., 3., -2.),
         perpendicular_spread=(8., -12., 6., 10., -5., 4.),
@@ -42,8 +43,8 @@ def active_grade(width):
     tone = ToneSettings(input_nits=(2., 32., 215., 1400.), peak_nits=2000,
                         black_compression_nits=10., fit=1)
     adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)),
-                                  half_saturation=.37)
-    appearance = AppearanceSettings(chroma_gain=1.15, chroma_contrast=1.4, saturation_pivot=.35,
+                                  half_influence_saturation=.37)
+    appearance = AppearanceSettings(saturation_gain=1.15, saturation_contrast=1.4, saturation_pivot=.35,
                                     shadow_chroma=.85, highlight_chroma=-.6,
                                     tone_crossover=.55, tone_crossover_width=width)
     output = OutputSettings(density=.14, density_pivot=1.1, saturation_compression=True,
@@ -58,11 +59,11 @@ def active_grade(width):
         "adaptation": {
             **{f"tone{row}Adaptance{axis}": value for row, target in zip("SMWH", adaptance.targets)
                for axis, value in zip("AB", target)},
-            "peakNits": 2, "adaptanceHalfSaturation": .37,
+            "peakNits": 2, "halfInfluenceSaturation": .37,
         },
-        "appearance": dict(mutedGain=1.15, saturationContrast=1.4, saturationPivot=.35,
-                           shadowChroma=.85, highlightChroma=-.6, cToneCrossover=.55,
-                           cToneWidth=width),
+        "appearance": dict(saturationGain=1.15, saturationContrast=1.4, saturationPivot=.35,
+                           shadowChroma=.85, highlightChroma=-.6, toneCrossover=.55,
+                           toneCrossoverWidth=width),
         "output_new": dict(subtractiveDensity=.14, densityPivot=1.1, saturationCompression=1,
                            saturationKnee=.3, saturationCeiling=2.),
     }
@@ -101,7 +102,7 @@ class DctlParityTests(unittest.TestCase):
             working = reference.Model(ref, space)
             rgb = self.xyz @ working.xyz_to_rgb.T
             alpha = np.linspace(0., 1., len(rgb))
-            result = prepare(replace(blender, space=space)).forward_rgb(np.column_stack((rgb, alpha)))
+            result = prepare(replace(blender, space=space)).forward_rgb_open(np.column_stack((rgb, alpha)))
             np.testing.assert_array_equal(result[:, 3], alpha)
             outputs[space] = result[:, :3] @ working.rgb_to_xyz.T
 
@@ -128,6 +129,40 @@ class DctlParityTests(unittest.TestCase):
                     self.assertGreater(np.max(abs(result - previous)), .01)
                 previous = result
 
+    def test_adaptance_finite_tint_and_inverse_on_both_lightness_signs(self):
+        target = np.array((30., -40.))
+        p = np.array(((0., 0.), -target, -.5 * target, target, (30., 70.)))
+        height = np.array((100., -100., 100., -100., 100.))
+        reach = .05 * abs(height)
+        tint_squared = target @ target
+        weight = ((reach**2 + 1.25 * tint_squared)
+                  / (reach**2 + tint_squared + np.sum((p + .5 * target)**2, axis=1)))
+        mapped = p + weight[:, None] * target
+        source_wire = cone_reference.pack(height, *p.T)
+        mapped_wire = cone_reference.pack(height, *mapped.T)
+        controls = {f"tone{row}Adaptance{axis}": value
+                    for row in "SMWH" for axis, value in zip("AB", target)}
+        controls["halfInfluenceSaturation"] = .05
+        np.testing.assert_allclose(oracle.run("adaptation", source_wire, controls),
+                                   mapped_wire, atol=2.e-5, rtol=2.e-5)
+        np.testing.assert_allclose(oracle.run("adaptation", mapped_wire, dict(controls, direction=1)),
+                                   source_wire, atol=2.e-5, rtol=2.e-5)
+
+    def test_tonal_stop_limits_at_half_influence_after_uniform_gain(self):
+        height = np.array((100., -100.))
+        knee = abs(height) * 35. / (75. * 9.)
+        gain = 2.
+        zeros = np.zeros_like(knee)
+        source_wire = cone_reference.pack(height, knee / gain, zeros)
+        for stops in (-4., 4.):
+            with self.subTest(stops=stops):
+                controls = dict(saturationGain=gain, highlightChroma=stops, toneCrossover=.5)
+                mapped_wire = cone_reference.pack(height, knee * np.exp2(stops / 2.), zeros)
+                np.testing.assert_allclose(oracle.run("appearance", source_wire, controls),
+                                           mapped_wire, atol=2.e-5, rtol=2.e-5)
+                np.testing.assert_allclose(oracle.run("appearance", mapped_wire, dict(controls, direction=1)),
+                                           source_wire, atol=2.e-5, rtol=2.e-5)
+
     def test_appearance_gain_and_inverse_at_saturation_pivot(self):
         picker_pivot = .5
         height = np.array([45., -45., 45., -45., 0., 0.])
@@ -140,7 +175,7 @@ class DctlParityTests(unittest.TestCase):
         gain = 2.
         for contrast in (.1, .5, 2., 4.):
             with self.subTest(contrast=contrast), np.errstate(divide="raise", invalid="raise", over="raise"):
-                settings = AppearanceSettings(chroma_gain=gain, chroma_contrast=contrast,
+                settings = AppearanceSettings(saturation_gain=gain, saturation_contrast=contrast,
                                               saturation_pivot=picker_pivot)
                 expected = gain * np.array([pivot / (1. + contrast), pivot, pivot * (1. + contrast),
                                             pivot * (1. + 2. * contrast), 0., 10. * contrast])
@@ -154,7 +189,7 @@ class DctlParityTests(unittest.TestCase):
                 np.testing.assert_allclose(prepared._appearance_gain(input_chart, settings),
                                            expected_chart, rtol=2.e-14)
 
-                controls = dict(mutedGain=gain, saturationContrast=contrast, saturationPivot=picker_pivot)
+                controls = dict(saturationGain=gain, saturationContrast=contrast, saturationPivot=picker_pivot)
                 expected_wire = cone_reference.pack(height, expected, zeros)
                 np.testing.assert_allclose(oracle.run("appearance", input_wire, controls),
                                            expected_wire, atol=2.e-5, rtol=2.e-5)
@@ -167,7 +202,17 @@ class DctlParityTests(unittest.TestCase):
             with self.subTest(field=field):
                 settings = project(Warp6Settings(), active_field=field, active_index=0,
                                    requested=degrees)
-                self.assertEqual(getattr(settings, field)[0], degrees)
+                if field == "radial_hue_offset":
+                    self.assertGreater(settings.radial_hue_offset[0], 0.)
+                    self.assertLess(settings.radial_hue_offset[0], degrees)
+                    self.assertEqual(settings.perpendicular_hue_offset, (0.,) * 6)
+                else:
+                    self.assertLess(settings.perpendicular_hue_offset[0], 0.)
+                    self.assertGreater(settings.perpendicular_hue_offset[0], degrees)
+                    self.assertEqual(settings.radial_hue_offset, (0.,) * 6)
+                    self.assertEqual(settings.radial_spread, (0.,) * 6)
+                    self.assertEqual(settings.perpendicular_hue_offset[1:], (0.,) * 5)
+                    self.assertEqual(settings.perpendicular_spread[1:], (0.,) * 5)
                 controls = warp_controls(settings)
                 self.assert_chain_matches({"warp6": controls}, reference.Settings(warp=asdict(settings)),
                                           Settings(warp=settings))

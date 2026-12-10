@@ -1,0 +1,172 @@
+"""Independent equations and inverse checks for the current DCTL stages."""
+
+import unittest
+
+import numpy as np
+
+from color_tools.color_core.scaled import Scalar
+from color_tools.perceptual_grade_reference.dctl_stages import (
+    AdaptanceSettings,
+    AdaptanceStage,
+    AppearanceSettings,
+    AppearanceStage,
+    ToneStage,
+)
+from color_tools.perceptual_grade_reference.responses import State, signed_hk
+
+
+def _state(ja, ab):
+    ja = np.asarray(ja, dtype=np.float64)
+    ab = np.asarray(ab, dtype=np.float64)
+    chroma = np.hypot(ab[..., 0], ab[..., 1])
+    q = np.concatenate((signed_hk(ja, chroma)[..., None], ab), axis=-1)
+    return State(q, ja * np.abs(ja))
+
+
+class DctlAdaptanceStageTests(unittest.TestCase):
+    def setUp(self):
+        target = (18.0, -12.0)
+        settings = AdaptanceSettings(targets=(target,) * 4,
+                                     half_influence_saturation=0.35)
+        self.stage = AdaptanceStage(settings, ToneStage())
+        self.target = np.asarray(target)
+
+    def test_forward_uses_direct_rational_weight_for_signed_tones(self):
+        points = np.array([
+            [0.0, 0.0],
+            [-18.0, 12.0],
+            [4.0, -7.0],
+            [-5.0, -9.0],
+            [0.1, 0.2],
+        ])
+        for height in (-100.0, 100.0):
+            state = _state(np.full(len(points), height), points)
+            result = self.stage.apply_state(state)
+            reach = self.stage.settings.half_influence_saturation * abs(height)
+            target_squared = np.dot(self.target, self.target)
+            expected = []
+            for point in points:
+                middle = point + self.target / 2.0
+                weight = ((reach**2 + 1.25 * target_squared)
+                          / (reach**2 + target_squared + np.dot(middle, middle)))
+                expected.append(point + weight * self.target)
+            np.testing.assert_allclose(result.q[:, 1:], expected, rtol=2e-14, atol=2e-14)
+            np.testing.assert_array_equal(result.energy, state.energy)
+            np.testing.assert_array_equal(result.q[0, 1:], self.target)
+            np.testing.assert_array_equal(result.q[1, 1:], 0.0)
+
+            restored = self.stage.apply_state(result, inverse=True)
+            np.testing.assert_allclose(restored.q[:, 1:], points, rtol=2e-13, atol=3e-13)
+
+    def test_weak_tint_recovers_half_influence_and_strong_tint_stays_invertible(self):
+        for half in (0.05, 0.25, 1.0):
+            height = 100.0
+            reach = half * height
+            for tint in (1.0e-5, 100.0):
+                with self.subTest(half=half, tint=tint):
+                    settings = AdaptanceSettings(targets=((tint, 0.0),) * 4,
+                                                 half_influence_saturation=half)
+                    stage = AdaptanceStage(settings, ToneStage())
+                    points = np.array([[0.0, reach], [-0.5 * tint, 0.0], [300.0, -10.0]])
+                    source = _state(np.full(len(points), height), points)
+                    result = stage.apply_state(source)
+                    if tint < 1.0:
+                        self.assertAlmostEqual(result.q[0, 1] / tint, 0.5, places=10)
+                    restored = stage.apply_state(result, inverse=True)
+                    np.testing.assert_allclose(restored.q[:, 1:], points, atol=2e-12, rtol=2e-13)
+
+    def test_scaled_forward_and_inverse_match_at_extended_exponents(self):
+        for exponent in (-1800, 0, 1800):
+            ja = Scalar(100.0, exponent)
+            a, b = Scalar(4.0, exponent), Scalar(-7.0, exponent)
+            q = [signed_hk(ja, (a * a + b * b) ** 0.5), a, b]
+            forward, mapped_ja, _ = self.stage.scaled_apply(q, ja, ja * abs(ja))
+            inverse, restored_ja, _ = self.stage.scaled_apply(
+                forward, mapped_ja, mapped_ja * abs(mapped_ja), inverse=True)
+            self.assertEqual(mapped_ja, ja)
+            self.assertEqual(restored_ja, ja)
+            for actual, expected in zip(inverse, q):
+                self.assertLess(abs(float(actual / expected - 1.0)), 2e-12)
+
+    def test_target_is_interpolated_between_tone_anchors(self):
+        targets = ((2.0, 1.0), (10.0, -5.0), (20.0, 7.0), (-4.0, 3.0))
+        stage = AdaptanceStage(AdaptanceSettings(targets=targets), ToneStage())
+        left, right = stage.anchors[1:3]
+        height = 0.5 * (left + right)
+        expected_target = 0.5 * (np.asarray(targets[1]) + np.asarray(targets[2]))
+        for signed_height in (-height, height):
+            state = _state(signed_height, [0.0, 0.0])
+            result = stage.apply_state(state)
+            np.testing.assert_allclose(result.q[1:], expected_target, rtol=2e-14, atol=2e-14)
+            restored = stage.apply_state(result, inverse=True)
+            np.testing.assert_allclose(restored.q[1:], 0.0, atol=2e-13)
+
+
+class DctlAppearanceStageTests(unittest.TestCase):
+    def test_tonal_stops_use_saturation_knee_and_invert_for_both_signs(self):
+        knee_ratio = 35.0 / (75.0 * 9.0)
+        for amount, magnitude, settings_name in ((-4.0, 10.0, "shadow_chroma"),
+                                                 (4.0, 100.0, "highlight_chroma")):
+            settings = AppearanceSettings(tone_crossover_width=0.25, **{settings_name: amount})
+            stage = AppearanceStage(settings)
+            chroma = magnitude * knee_ratio
+            for height in (-magnitude, magnitude):
+                source = _state(height, [chroma, 0.0])
+                result = stage.apply_state(source)
+                np.testing.assert_allclose(result.q[1], chroma * np.exp2(amount / 2.0),
+                                           rtol=2e-14, atol=2e-14)
+                restored = stage.inverse_state(result)
+                np.testing.assert_allclose(restored.q, source.q, rtol=2e-13, atol=2e-13)
+
+    def test_crossover_and_width_control_the_tonal_stop_weight(self):
+        height = 100.0
+        crossover = 45.0
+        settings = AppearanceSettings(highlight_chroma=2.0,
+                                      tone_crossover=crossover / 100.0,
+                                      tone_crossover_width=2.0)
+        stage = AppearanceStage(settings)
+        source = _state(height, [20.0, 0.0])
+        result = stage.apply_state(source)
+        offset = (height / crossover - 1.0) / settings.tone_crossover_width
+        weight = offset * offset * (3.0 - 2.0 * offset)
+        saturation_weight = 20.0 / (20.0 + 35.0 * height / 675.0)
+        expected = 20.0 * np.exp2(settings.highlight_chroma * weight * saturation_weight)
+        self.assertAlmostEqual(result.q[1], expected, places=13)
+        restored = stage.inverse_state(result)
+        np.testing.assert_allclose(restored.q, source.q, rtol=2e-13, atol=2e-13)
+
+        at_crossover = _state(crossover, [20.0, 0.0])
+        np.testing.assert_array_equal(stage.apply_state(at_crossover).q, at_crossover.q)
+
+    def test_gain_contrast_and_tonal_controls_invert_in_float_and_scaled_paths(self):
+        settings = AppearanceSettings(
+            saturation_gain=1.7,
+            saturation_contrast=0.65,
+            saturation_pivot=0.37,
+            shadow_chroma=1.25,
+            highlight_chroma=-1.5,
+            tone_crossover=0.62,
+            tone_crossover_width=0.7,
+        )
+        stage = AppearanceStage(settings)
+        source = _state(np.array([-135.0, 135.0, -28.0, 28.0]),
+                        np.array([[2.0, -1.0], [2.0, -1.0],
+                                  [14.0, 7.0], [14.0, 7.0]]))
+        result = stage.apply_state(source)
+        restored = stage.inverse_state(result)
+        np.testing.assert_allclose(restored.q, source.q, rtol=2e-12, atol=2e-12)
+
+        for exponent in (-1800, 0, 1800):
+            ja = Scalar(135.0, exponent)
+            a, b = Scalar(14.0, exponent), Scalar(7.0, exponent)
+            q = [signed_hk(ja, (a * a + b * b) ** 0.5), a, b]
+            forward, mapped_ja = stage.scaled_apply(q, ja)
+            inverse, restored_ja = stage.scaled_inverse(forward, mapped_ja)
+            self.assertEqual(mapped_ja, ja)
+            self.assertEqual(restored_ja, ja)
+            for actual, expected in zip(inverse, q):
+                self.assertLess(abs(float(actual / expected - 1.0)), 3e-12)
+
+
+if __name__ == "__main__":
+    unittest.main()

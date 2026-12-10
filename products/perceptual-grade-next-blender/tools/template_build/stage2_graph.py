@@ -5,12 +5,14 @@ import math
 
 from .graph import Graph, AppearanceSockets, DecodeSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
+from .guard_graph import output_guard, retain_legal_reset
 from ..kernel.stage2_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
+    AP1_OUTPUT_RED_SLOT, AP1_OUTPUT_BLUE_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_GAIN_SLOT, APPEARANCE_TONE_SLOT,
-    OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS,
+    OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS, WARP_HALF_INFLUENCE_SATURATION_SLOT,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -79,11 +81,22 @@ class ParameterGraph(Graph):
                 self.sub(self.mul(ry, axis_x), self.mul(tx, axis_y)),
                 self.add(self.mul(ry, axis_y), self.mul(tx, axis_x)))
 
+    def warp_exposure_weight(self, ja, a, b):
+        """Evaluate the quadratic source-saturation weight in normalized chart units."""
+        half_influence_saturation = self._parameter_lanes(WARP_HALF_INFLUENCE_SATURATION_SLOT)[1]
+        scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
+        x, y = self.div(a, scale), self.div(b, scale)
+        half = self.mul(half_influence_saturation, self.div(ja, scale))
+        chroma2 = self.madd(x, x, self.mul(y, y))
+        half2 = self.mul(half, half)
+        # Both native Math nodes and the compute emitter define 0/0 as zero.
+        return self.div(chroma2, self.add(half2, chroma2))
+
     def warp6(self, state):
         """Apply the six-anchor cone Warp to an AppearanceSockets state."""
         ja, a, b = state.J_A, state.a, state.b
-        radius = self._safe_hypot(a, b)
-        angle = self.op('ARCTAN2', b, a)
+        chromatic = self.lt(0., self.maximum(self.abs(a), self.abs(b)))
+        angle = self.op('ARCTAN2', b, self.select(chromatic, a, 1.))
         angle_degrees = self.div(angle, math.radians(1.))
         position = self.div(self.op('FLOORED_MODULO',
                                     self.sub(angle_degrees, 30.), 360.), 60.)
@@ -125,18 +138,8 @@ class ParameterGraph(Graph):
             next_stop = self.select(self.op('COMPARE', sector, float(index), .25),
                                     next_exposure[index], next_stop)
         hue_stops = self.madd(fraction, self.sub(next_stop, stop), stop)
-        mean = exposure[0]
-        for value in exposure[1:]:
-            mean = self.add(mean, value)
-        mean = self.div(mean, 6.)
-        source_radius = radius
-        exposure_denominator = self._safe_hypot(self.abs(ja), source_radius)
-        exposure_denominator = self.select(self.lt(0., exposure_denominator),
-                                           exposure_denominator, 1.)
-        weight = self.minimum(1., self.mul(10., self.div(source_radius, exposure_denominator)))
-        weight = self.mul(self.mul(weight, weight), self.madd(-2., weight, 3.))
-        stops = self.add(mean, self.mul(weight, self.sub(hue_stops, mean)))
-        gain = self.power(2., stops)
+        weight = self.warp_exposure_weight(ja, a, b)
+        gain = self.power(2., self.mul(weight, hue_stops))
         ja = self.mul(ja, gain)
         a = self.mul(out_a, gain)
         b = self.mul(out_b, gain)
@@ -161,60 +164,29 @@ class ParameterGraph(Graph):
         return self.vselect(self.lt(height, self.mul(100., anchors[0])), low_target, target)
 
     def adaptance6(self, state):
-        adaptance_color, _adaptance_alpha = self.parameters.sample(ADAPTANCE_SCALARS_SLOT)
-        active = self.split(adaptance_color)[1]
+        half_influence, active, _, _ = self._parameter_lanes(ADAPTANCE_SCALARS_SLOT)
         height = self.abs(state.J_A)
         target = self._adaptance_target(height)
         target_a, target_b, _ = self.split(target)
-        length = self._safe_hypot(target_a, target_b)
-        adaptance_parameters, _adaptance_alpha = self.parameters.sample(ADAPTANCE_SCALARS_SLOT)
-        half_saturation = self.split(adaptance_parameters)[0]
-        reach = self.mul(half_saturation, height)
-        direction = self.vdiv(target, self.vector((length,) * 3))
-        a, b = state.a, state.b
-        normalizer = self.maximum(self.maximum(self.abs(a), self.abs(b)),
-                                  self.maximum(length, reach))
-        safe_normalizer = self.select(self.lt(0., normalizer), normalizer, 1.)
-        na, nb = self.div(a, safe_normalizer), self.div(b, safe_normalizer)
-        dx, dy = self.split(direction)[:2]
-        along = self.add(self.mul(na, dx), self.mul(nb, dy))
-        across = self.sub(self.mul(nb, dx), self.mul(na, dy))
-        step = self.div(length, safe_normalizer)
-        reach4 = self.power(self.div(reach, safe_normalizer), 4.)
-        center = self.add(reach4, self.mul(.2, self.power(step, 4.)))
-        low, high = 0., 2.
-        for _ in range(30):
-            multiplier = self.mul(.5, self.add(low, high))
-            half = self.mul(self.mul(.5, step), multiplier)
-            middle = self.add(along, half)
-            joint = self.add(self.mul(middle, middle), self.mul(across, across))
-            half_squared = self.mul(half, half)
-            middle_squared = self.mul(middle, middle)
-            across_squared = self.mul(across, across)
-            mean = self.add(
-                reach4,
-                self.add(
-                    self.mul(joint, joint),
-                    self.add(
-                        self.mul(self.mul(2., half_squared),
-                                 self.add(middle_squared, self.div(across_squared, 3.))),
-                        self.mul(.2, self.power(half, 4.)),
-                    ),
-                ),
-            )
-            below = self.lt(self.mul(multiplier, mean), center)
-            low = self.select(below, multiplier, low)
-            high = self.select(below, high, multiplier)
-        shift = self.mul(length, self.mul(.5, self.add(low, high)))
-        out_a = self.add(a, self.mul(shift, dx))
-        out_b = self.add(b, self.mul(shift, dy))
-        source_radius = self.maximum(self.abs(a), self.abs(b))
-        source_is_neutral = self.sub(1., self.lt(0., source_radius))
-        target_is_active = self.lt(0., length)
-        out_a = self.select(self.mul(source_is_neutral, target_is_active), target_a, out_a)
-        out_b = self.select(self.mul(source_is_neutral, target_is_active), target_b, out_b)
-        return self._state(self, state.J_A, self.select(active, out_a, a),
-                           self.select(active, out_b, b), achromatic=state.achromatic)
+        reach = self.mul(half_influence, height)
+        normalizer = self.maximum(reach, self.maximum(
+            self.maximum(self.abs(state.a), self.abs(state.b)),
+            self.maximum(self.abs(target_a), self.abs(target_b)),
+        ))
+        normalizer = self.select(self.lt(0., normalizer), normalizer, 1.)
+        opponent = self.vector((state.a, state.b, 0.))
+        scale = self.vector((normalizer,) * 3)
+        tint = self.vdiv(target, scale)
+        midpoint = self.vadd(self.vdiv(opponent, scale), self.vscale(tint, .5))
+        tint_squared = self.dot(tint, tint)
+        reach_scaled = self.div(reach, normalizer)
+        base = self.madd(reach_scaled, reach_scaled, tint_squared)
+        denominator = self.add(base, self.dot(midpoint, midpoint))
+        denominator = self.select(self.lt(0., denominator), denominator, 1.)
+        weight = self.div(self.madd(.25, tint_squared, base), denominator)
+        displaced = self.vadd(opponent, self.vscale(target, weight))
+        a, b, _ = self.split(self.vselect(active, displaced, opponent))
+        return self._state(self, state.J_A, a, b, achromatic=state.achromatic)
 
     def appearance6(self, state):
         gain, contrast, pivot, crossover = self._parameter_lanes(APPEARANCE_GAIN_SLOT)
@@ -237,11 +209,9 @@ class ParameterGraph(Graph):
         fade = self.clamp(self.abs(offset))
         fade = self.mul(self.mul(fade, fade), self.madd(-2., fade, 3.))
         amount = self.mul(self.select(self.lt(offset, 0.), shadow, highlight), fade)
-        tone_gain = self.power(2., amount)
         knee = self.mul(35. / (75. * 9.), height)
-        tone_denominator = self.add(after, knee)
-        tone_gain = self.add(1., self.mul(self.sub(tone_gain, 1.),
-                                          self.div(after, tone_denominator)))
+        saturation_weight = self.div(after, self.add(after, knee))
+        tone_gain = self.power(2., self.mul(amount, saturation_weight))
         total = self.mul(total, tone_gain)
         a, b = self.mul(state.a, total), self.mul(state.b, total)
         a = self.select(enabled, a, state.a)
@@ -511,6 +481,15 @@ class ParameterBindings:
         neutral = graph.vscale(neutral_gain, green)
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
+    def ap1_to_scene(self, rgb):
+        graph = self.graph
+        red, green, blue = graph.split(rgb)
+        red_delta = graph.vscale(self.sample(AP1_OUTPUT_RED_SLOT)[0], graph.sub(red, green))
+        blue_delta = graph.vscale(self.sample(AP1_OUTPUT_BLUE_SLOT)[0], graph.sub(blue, green))
+        converted = graph.vadd(graph.vadd(red_delta, blue_delta), graph.vector((green,) * 3))
+        # Keep the tested AP1 value, including exact zeros at limiting faces.
+        return graph.vselect(self.sample(GRADE_FLAGS_SLOT)[1], rgb, converted)
+
 
 def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                        name="Perceptual Grade", diagnostics=False,
@@ -595,7 +574,8 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("stage_5_appearance")
         state = graph.export6(state)
         record_nodes("stage_6_export")
-        decoded = graph.decode_coordinates(state.J_A, state.a, state.b)
+        guarded = output_guard(graph, state)
+        decoded = retain_legal_reset(graph, guarded, source_color, cones)
         record_nodes("decode_aux")
         color, output_valid = finite_color(
             graph,

@@ -7,7 +7,7 @@ import numpy as np
 from color_tools.perceptual_grade_reference.model import rgb_matrix
 
 from tests.support import cone_reference as cone, dctl_reference as reference, oracle
-from tests.support.dctl import PROTOTYPES, STAGES, SURFACE_PROTOTYPES
+from tests.support.dctl import STAGES
 
 XYZ = "Linear XYZ D65, 203-nit reference white"
 CONE = "Raw modCAM16 cone responses"
@@ -27,7 +27,7 @@ def samples(size):
 
 
 def cases():
-    result = {
+    return {
         "linear_new": dict(srcWhite=3, globalExposure=.2, ls=5., ba=7.),
         "input_new": {},
         "warp6": dict(exposureStops30=.25, radialSpread90=30., radialHueOffset150=8.,
@@ -35,24 +35,11 @@ def cases():
                       exposureStops330=-.35),
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
-                           toneHAdaptanceA=-.75, adaptanceHalfSaturation=.33),
-        "appearance": dict(mutedGain=1.15, saturationContrast=1.4, saturationPivot=.4,
+                           toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
+        "appearance": dict(saturationGain=1.15, saturationContrast=1.4, saturationPivot=.4,
                            shadowChroma=.3, highlightChroma=-.2),
         "output_new": {},
-        "tone_jc": dict(inputShadows=4., inputMidtones=43., remapFit=2,
-                        cMutedGain=-.25, cVividGain=.5, cSaturationCrossover=.4,
-                        shadowChroma=.3, highlightChroma=-.2),
-        "warp": dict(toneMAdaptanceA=2., webhueRotation1=-6, webhueGap10=12,
-                     webchroma14=.2, webscale25=-.15),
-        "surface": dict(toneSJContrast=1.2, toneMJContrast=-.8, toneHCContrast=.12,
-                        toneWCContrast=-.2, jSaturationCenter=.42, jSaturationWidth=.35,
-                        cSaturationCenter=.65, cSaturationWidth=.75, globalChromaGain=.08),
     }
-    prototype = dict(lightnessFit=2, chromaFit=-1, toneMCGain=.1, toneWCGamma=-.2,
-                     toneSJLift=1.2, toneHJGain=-.15)
-    result.update({stage: prototype | ({"saturationPivot": .2} if stage == "lgg_pivot" else {})
-                   for stage in PROTOTYPES})
-    return result
 
 
 def metrics(actual, expected, inputs, *, comparison, space):
@@ -74,14 +61,13 @@ def run(output, size):
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
     reversible = ("warp6", "tone_stage", "adaptation", "appearance")
-    legacy = ("tone_jc", "warp")
-    for stage in (*STAGES, *legacy, *PROTOTYPES, *SURFACE_PROTOTYPES):
-        inputs = wire if stage in (*reversible, *legacy, "output_new") else pixels
-        space = CONE if stage in ("input_new", *reversible, *legacy) else XYZ
+    for stage in STAGES:
+        inputs = wire if stage in (*reversible, "output_new") else pixels
+        space = CONE if stage in ("input_new", *reversible) else XYZ
         result = oracle.run(stage, inputs, settings[stage])
         expected = reference.apply(stage, inputs, settings[stage])
         results[stage] = metrics(result, expected, inputs, comparison="Float64 reference", space=space)
-        if stage in (*reversible, *legacy):
+        if stage in reversible:
             inverse = dict(settings[stage], direction=1)
             restored = oracle.run(stage, result, inverse)
             results[stage + "_round_trip"] = metrics(restored, inputs, inputs,
@@ -89,7 +75,7 @@ def run(output, size):
             restored = oracle.run(stage, oracle.run(stage, inputs, inverse), settings[stage])
             results[stage + "_inverse_first"] = metrics(restored, inputs, inputs,
                                                         comparison="Inverse then forward", space=space)
-        if stage in STAGES and stage != "output_new":
+        if stage != "output_new":
             actual_chain = oracle.run(stage, actual_chain, settings[stage])
             expected_chain = reference.apply(stage, expected_chain, settings[stage])
             if stage not in reversible:

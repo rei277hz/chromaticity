@@ -79,7 +79,7 @@ with probe["collect_probes"](nodes, node, detailed=True) as timing:
         node.warp_radial_hue_offset_0 = 5.
         node.black_compression_nits = .25
         node.adaptance_a_0 = 1.
-        node.chroma_contrast = .85
+        node.saturation_contrast = .85
     node.density = .1
     assert not nodes._drain_preparations((node,))
     settings = nodes._settings_for_node(node)

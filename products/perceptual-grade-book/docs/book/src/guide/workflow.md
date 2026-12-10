@@ -1,35 +1,26 @@
-# Grade in three stages
+# Grade in six stages
 
-A Grade applies three connected stages: **Linear** establishes exposure, white
-balance, and broad color relationships; **Tone** maps scene luminance to
-perceptual lightness; **Color** shapes lightness and chroma by tone and hue.
-Adjust them in that order, checking the complete image after each stage.
+A Grade processes colors in six ordered stages. **Linear** sets exposure and
+white balance. **Warp** changes selected hue families. **Tone** adjusts the
+lightness curve. **Adaptance** tints colors around neutral. **Appearance**
+shapes chroma. **Output** repairs lightness and applies density and optional
+saturation compression.
 
-Start with a neutral reference and a correctly decoded input. In Linear, correct
-the cast and set an overall level without forcing highlights to white. In Tone,
-place the black, shadow, midtone, white, and highlight anchors for the image's
-dynamic range. In Color, make selective changes while watching skin, neutrals,
-and saturated colors together. A single grade is a global transform, so it
-cannot compensate for local lighting or an incorrect input color profile.
+Start with correctly decoded input and set exposure and white balance in
+Linear. Use Warp for hue-specific changes before setting Tone landmarks.
+Then adjust Adaptance, Appearance, and Output while watching neutrals, skin,
+and saturated colors together. A Grade is a global transform, so local
+lighting and an incorrect input color profile need separate correction.
 
-The extension exposes the full numeric Stage 3 controls in the sidebar. **J** adjusts
-lightness response by low/high chroma and opponent direction. **C** adjusts
-chroma response using the same drivers, plus global chroma gain. **Adaptance**
-sets opponent-space targets at Shadows, Midtones, White, and Highlights with a
-shared half-influence saturation. **Warp** uses a six-handle cyclic color web at
-the four non-black tone anchors: chroma is expressed in stops, hue as the stored
-degree offset, and Scale in stops. Each family is interpolated smoothly across
-tone. The draggable Warp diagram is not part of this control set; use its numeric
-fields.
-
-The numerical grading model uses frozen post-Tone selectors and signed energy.
-The order is J/C response, Warp hue/chroma and positive Scale selection,
-selective Adaptance, H–K repair, then Scale on the repaired opponent coordinates
-and Scale squared to energy. The H–K guard runs before Scale. The output boundary separately
-projects values into the supported RGB cube when required.
+In Resolve, **Direction** on Cone Warp, Cone Tone, Cone Adaptation, and Cone
+Appearance defaults to **Forward**. To undo those four adjustments while
+still in cone coordinates, insert copies before XYZ Output in reverse order
+(Appearance, Adaptation, Tone, Warp). Keep their original settings and select
+**Inverse** on each copy. Linear and XYZ Output still apply their own settings.
 
 Keep exposure, view transform, and input decoding consistent while comparing
-versions of a grade. Scene-linear values can exceed display white; judge them
-through the intended display transform rather than clamping source highlights.
+versions. Scene-linear values can exceed display white, so judge them through
+the intended display transform.
 
-Continue with [Linear](linear.md), [Tone](tone.md), and [Color](color.md).
+Continue with [Linear](linear.md), [Tone](tone.md), and
+[Warp, Adaptance, Appearance, and Output](color.md).

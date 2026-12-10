@@ -9,6 +9,8 @@ import shutil
 import stat
 import zipfile
 
+from pg_book_build.assemble import PUBLISHED_PACKAGES
+
 
 def _destination(archive, destination):
     destination = Path(destination).expanduser().absolute()
@@ -72,12 +74,9 @@ def _archive_contents(bundle):
     )}
     if not required <= contents.keys():
         raise ValueError("Site ZIP is missing required publication files")
-    frozen_packages = {path for path in contents
-                       if len(path.parts) == 2 and path.parts[0] == "downloads"
-                       and path.name.startswith("archived-blender-extension")
-                       and path.suffix == ".zip"}
-    if frozen_packages != {PurePosixPath("downloads/archived-blender-extension.zip")}:
-        raise ValueError("Site ZIP must contain exactly one frozen product ZIP")
+    required_packages = {PurePosixPath("downloads") / name for name in PUBLISHED_PACKAGES}
+    if not required_packages <= contents.keys():
+        raise ValueError("Site ZIP must contain both published product ZIPs")
     manifest_path = PurePosixPath("site-manifest.json")
     manifest = json.loads(bundle.read(contents[manifest_path]))
     if (not isinstance(manifest, dict) or manifest.get("schema") != 1

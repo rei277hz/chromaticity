@@ -5,12 +5,13 @@ icons, and policy diagrams. Source producers declare their inputs explicitly, so
 media changes rebuild their outputs while chapter-only edits do not. Provenance
 records stable logical paths instead of checkout or sandbox paths.
 
-The numerical producer samples the current reference for Linear, Tone, Color,
-and H–K behavior. Its two LUT figures read the live Blender kernel's 65-point
-ACEScg axis and interpolation address. All figures declare current-reference
-scope in `figures.json`. Python produces the numerical tables and PGFPlots source,
-then pinned XeLaTeX, PGFPlots, and dvisvgm render the SVGs. The same vectors are
-used by the English Technical Report site, PDF, and EPUB. The
+The numerical producer samples the current reference for Linear, Tone,
+Adaptance, Appearance, output H–K coordinates and effects, and Blender LUT
+behavior. Its two LUT figures read the live Blender kernel's 65-point ACEScg axis
+and interpolation address. All figures declare current-reference scope in
+`figures.json`. Python produces the numerical tables and PGFPlots source, then
+pinned XeLaTeX, PGFPlots, and dvisvgm render the SVGs. The same vectors are used
+by the English Technical Report site, PDF, and EPUB. The
 `downloads/chart-sources.zip` package contains the source tables, plot files, and
 provenance for these figures.
 

@@ -339,7 +339,7 @@ def reopen_with_failed_gesture_restore(path):
     assert nodes._edit_color_gesture(window_key, token, node, (4.0, -2.0))
     del node
 
-    def fail_restore(_gesture, values, *, token=None):
+    def fail_restore(_gesture, values, **_options):
         if values is None:
             report["failed_gesture_restore"] = True
         raise RuntimeError("Injected Color gesture restore failure")

@@ -9,6 +9,8 @@ from ..kernel.stage2_bindings import (
     PARAMETER_ACTIVE_BANK,
     PARAMETER_BANK_BINDINGS,
     PARAMETER_GENERATION,
+    TEMPLATE_IMAGE_ROLE,
+    TEMPLATE_IMAGE_ROLE_BOUNDARY,
 )
 from ..kernel.stage2_parameters import (
     PARAMETER_CONTENT_SIGNATURE,
@@ -54,10 +56,9 @@ class PersistentGrade:
         bundles = parameter_bank_pair_images(primaries)
         if bundles is None:
             raise ValueError("Persistent Grade parameter banks are invalid")
-        if len(self.images) != 2 or any(image is None for image in primaries):
-            raise ValueError("Persistent Grade requires two parameter images")
-        if tuple(image.as_pointer() for image in self.images) != tuple(
-                image.as_pointer() for image in primaries):
+        mutable_images = tuple(image for image in self.images
+                               if image.get(TEMPLATE_IMAGE_ROLE) != TEMPLATE_IMAGE_ROLE_BOUNDARY)
+        if len(self.images) != len(primaries) + 1 or mutable_images != primaries:
             raise ValueError("Persistent Grade image inventory changed")
         return tuple(_ParameterBank(image, self._pixels) for image in primaries)
 

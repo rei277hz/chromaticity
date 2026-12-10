@@ -1,86 +1,86 @@
-# Bounded H–K guard
+# H–K repair and Output
 
-The reference's legacy Color path carries signed achromatic energy through Tone and Color. Its requests can cross into negative energy even when signed lightness is nonnegative. With `hk_guard=True`, H–K repair shares the adjustment between a bounded increase in lightness and a reduction in chroma while preserving hue. In that path it follows Adaptance and precedes the final positive Scale. Negative requested \(H\) takes a signed bypass; `hk_guard=False` is an unrepaired diagnostic mode. Optional reference Stage 3B ChartWarp does not invoke this internal guard. Resolve applies its H–K repair in XYZ Output after Warp.
+After Appearance, the grading chart closes to physical cone responses. Output
+encodes those responses as signed achromatic energy \(E=J_A|J_A|\), H–K
+lightness \(H\), and an opponent pair of radius \(C\). It uses this final
+energy for H–K repair, then applies Subtractive Density and optional
+Saturation Compression before decoding. The complete reference `Model`
+returns signed scene-linear values without a default AP1 cube projection.
 
-## Set the energy knee
+## Repair in physical coordinates
 
-Keep the Stage 2 energy \(E_2\) as the per-pixel reference. For a finite request with \(H\ge0\), define squared lightness \(X\), the requested H–K deficit \(D\), and clamped reference energy \(E_0\):
+For a nonnegative requested \(H\), let \(X=H^2\), \(D=X-66C\), and
+\(E_0=\max(E,0)\). The knee is \(\delta=E_0X/(E_0+X)\), with value zero
+when both arguments are zero. The implementation avoids subtracting two nearly
+equal squared values by using the carried energy. With \(B=\sqrt{66C}\) and
+\(u=E/(\sqrt{|E|+66C}+B)\), the deficit is \(E\) on the nonnegative-energy
+branch and \(E+2u^2\) on the negative branch. At black use \(u=0\).
 
-$$
-X=H^2,\qquad D=H^2-66C,\qquad E_0=\max(E_2,0),\qquad
-\delta=\frac{E_0X}{E_0+X}.
-$$
-
-The carried signed energy \(E_{\mathrm{req}}=J_A\lvert J_A\rvert\) is authoritative. On the negative-energy branch, rounded \(H^2-66C\) may not equal it. The implementation evaluates the deficit by rationalization:
-
-$$
-B=\sqrt{66C},\qquad
-u=\frac{E_{\mathrm{req}}}{\sqrt{\lvert E_{\mathrm{req}}\rvert+66C}+B},\qquad
-D=\begin{cases}E_{\mathrm{req}},&E_{\mathrm{req}}\ge0,\\
-E_{\mathrm{req}}+2u^2,&E_{\mathrm{req}}<0.
-\end{cases}
-$$
-
-Use \(u=0\) when its denominator is zero. The harmonic form of \(\delta\) avoids a large product and is zero when either argument is zero. Its coefficient is fixed at 1.0.
-
-For \(D\ge\delta\), retain the request and set \(E_g=E_{\mathrm{req}}\). Below a positive knee, set
+Negative requested \(H\) bypasses repair. When \(D\ge\delta\), the
+appearance and its energy pass through. When \(D<\delta\) and \(\delta>0\),
+the general guard computes
 
 $$
-t=\frac{\delta-D}{\delta},\qquad
-E_g=\frac{\delta}{(1+4t+10t^2)^{1/4}}.
+t=(\delta-D)/\delta,\qquad E_g=\delta(1+4t+10t^2)^{-1/4}.
 $$
 
-The branches match in value, slope, and second derivative at \(D=\delta\). The implementation uses \(v=1/(1+t)\) for bounded intermediate values. At \(\delta=0\), the limit is \(E_g=\max(D,0)\). Thus \(H\ge0\) and \(E_0\ge0\) guarantee \(E_g\ge0\). Strict positivity follows when \(H>0\) and \(E_0>0\).
+The zero-knee limit is \(E_g=\max(D,0)\). In the current chain, the final
+energy itself supplies the knee reference. Positive energy already meets the
+knee. An active repair therefore occurs on the negative-energy branch with
+nonnegative \(H\), negative deficit and a zero knee. This yields \(E_g=0\).
 
-## Share the repair
-
-Let \(Z\) be the energy increase required by the knee and \(L\) the maximum squared-lightness lift:
-
-$$
-Z=\max(E_g-D,0),\qquad L=(1.2^2-1)X=0.44X,\qquad
-G=\frac{LZ}{\sqrt{4L^2+Z^2}}.
-$$
-
-Recover the repaired appearance coordinates as
+The guard allocates part of the missing energy to a lightness lift. Write
+\(Z=\max(E_g-D,0)\), \(L=0.44X\) and
+\(G=LZ/\sqrt{4L^2+Z^2}\), with \(G=0\) at a zero denominator. Then
 
 $$
-H_g=\sqrt{X+G},\qquad
-C_g=\frac{X+G-E_g}{66},\qquad
-(a_g,b_g)=\frac{C_g}{C}(a,b).
+H_g=\sqrt{X+G},\qquad C_g=(X+G-E_g)/66.
 $$
 
-Explicit zero branches handle black and \(C=0\). Rounding protection bounds \(C_g\) to \([0,C]\). On an active repair, \(H\le H_g\le1.2H\) and \(0\le C_g\le C\). The bound applies to repair alone; the subsequent Scale can increase both coordinates. For example, \(H=50,C=80\) with reference \(H=50,C=20\) gives approximately \(H_g=58.188,C_g=48.142\).
+Opponent coordinates scale by \(C_g/C\) when chroma is nonzero. On an
+active repair, \(H\le H_g\le1.2H\) and \(0\le C_g\le C\). The bounds
+apply to the repair itself. The remaining Output effects use this repaired
+state.
 
-![Guard energy and nonnegative-energy boundary](../assets/figures/guard-energy.svg)
+## Subtractive Density
 
-<p class="figure-caption">The knee keeps repaired energy nonnegative. Strict positivity requires positive lightness and positive reference energy.</p>
-
-![Sharing repair between H and C](../assets/figures/guard-boundary.svg)
-
-<p class="figure-caption">As requested chroma increases, repair shares the adjustment between bounded lightness lift and chroma reduction.</p>
-
-## Carry energy through Scale and decoding
-
-The legacy reference Color path applies its common positive Scale after repair:
+For repaired chroma \(C\) and nonzero \(J_A\), let \(s=C/|J_A|\), \(p\) be
+Density Pivot and \(d\) the selected Density. Output darkens signed achromatic
+lightness according to
 
 $$
-(a_g,b_g,E_g)\mapsto(\lambda a_g,\lambda b_g,\lambda^2E_g),\qquad \lambda>0.
+w=\frac{s^2}{s^2+p^2},\qquad J'_A=10^{-dw}J_A.
 $$
 
-The decoder receives the scaled energy directly. Reconstructing it from rounded appearance coordinates can erase a small positive achromatic component. The transformation preserves the signed energy relation because Scale multiplies \((a,b)\) by \(\lambda\) and energy by \(\lambda^2\).
+The opponent pair is preserved. Exact neutrals receive unit gain, and zero
+achromatic lightness stays zero. Density defaults to 0.05 with a pivot of
+0.70. At the pivot, half the selected logarithmic density applies. Setting
+Density to zero disables it.
 
-Requests above the knee retain their coordinates and energy. Negative requested \(H\) bypasses repair and retains the signed state; the nonnegative-energy guarantee does not cover this branch. Nonfinite inputs are rejected. The signed decoder accepts finite signed energy when its cone responses satisfy \(\lvert r\rvert<400\). Positivity is a repair/export policy rather than a prerequisite for signed inverse evaluation.
+![Density attenuation by saturation](../assets/figures/output-density.svg)
 
-The repair equations are implemented by `libraries/perceptual-grade-core/src/perceptual_grade_core/model/hk_guard.py` and applied by the legacy reference Color path. [HKCubeLuminance.lean](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/HKCubeLuminance.lean) proves nonnegative repaired energy and achromatic lightness, including strict positivity under positive lightness and reference energy. [WarpRepairedScale.lean](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/WarpRepairedScale.lean) proves that positive Scale preserves these signs under its stated assumptions. The zero-reference counterexample shows why strict positivity cannot be claimed for every input.
+<p class="figure-caption">Density acts on the magnitude of signed achromatic lightness. Increasing saturation increases its influence.</p>
 
-## Project into the export cube
+## Saturation Compression
 
-H–K repair does not guarantee RGB cube containment. Export applies a separate guard in the reference's native AP1 cube \([0,1024]^3\):
+This optional shoulder follows Density. Let \(j=|J'_A|\), \(k\) be the
+Saturation Knee, and \(c\) the Saturation Ceiling. For \(C\le jk\) the
+opponent pair passes through. Above the knee, with \(x=C-jk\) and
+\(w=j(c-k)\), the output radius is
 
-1. For carried energy \(E\le0\), export returns black. For \(E\ge W^2\), where \(W\) is cube-white achromatic lightness, it returns neutral cube white \((1024,1024,1024)\).
-2. For \(0<E<W^2\), export accepts a direct decode only when it is finite and inside the cube. Otherwise it searches along fixed \(J_A\) and hue for the greatest accepted chroma, checking every candidate with the actual decoder.
-3. Candidates whose cone responses reach the pole at \(\lvert r\rvert=400\) are rejected. Accepted RGB must be finite and lie inside \([0,1024]^3\).
+$$
+C'=jk+\frac{wx}{w+x}.
+$$
 
-Only the interior radial branch holds \(J_A\) and hue fixed while reducing chroma. Black and white endpoint handling differ. Cube projection is lossy and can map distinct appearance requests to the same RGB. The reference inverse evaluates this complete export policy as part of its forward residual.
+The shoulder preserves achromatic lightness and hue wherever the output
+radius is positive. For \(j>0\), saturation approaches the ceiling from
+below. At \(j=0\), the shoulder sends chromatic inputs to zero radius. The
+control defaults off, with knee 0.70 and ceiling 0.90. Resolve decodes to XYZ
+D65. The reference and Blender Stack entries use an open-range decode. An
+ordinary Blender Grade checks the decoded value in ACEScg (AP1). It projects
+out-of-range colors into the cube from 0 to 1024 per channel before converting
+to scene RGB.
 
-The theorem `hk_cube_guard_positive_luminance` in `HKCubeLuminance.lean` proves positive output luminance when \(H>0\), \(E_0>0\), and cube-white \(W>0\), under its explicit assumptions about legal RGB, decoder consistency, black energy, and luminance weights. This exact-real result does not certify floating-point containment. The executable reference validates accepted RGB through its decoder; the implementation is in `libraries/perceptual-grade-reference/src/cube_guard.py`.
+![Saturation compression above the knee](../assets/figures/output-compression.svg)
+
+<p class="figure-caption">Saturation Compression retains low saturation and rolls off the upper range toward the chosen ceiling.</p>

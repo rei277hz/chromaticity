@@ -1,119 +1,114 @@
-# Stage 3B Warp
+# Warp, Adaptance and Appearance
 
-The current reference model uses Original Unified Chroma for integrated
-Tone/J/C work in Stage 2. This chapter describes optional reference Stage 3B
-ChartWarp and the product adapters. The older reference Tone/J/C coefficient
-path remains available for compatibility with nondefault legacy settings; it
-is not the current 2–3A control model. See
-[Forward and inverse math](../development/forward-inverse-math.md) for its
-inverse boundary.
+The current grading chain applies Warp before Tone, then Adaptance and
+Appearance. The reference, Resolve DCTL and Blender implement these stages in
+the same order. They operate on the opened appearance chart with signed
+achromatic lightness \(J_A\) and opponent coordinates \((a,b)\).
 
-ChartWarp operates on signed appearance triples
-\((J_A,a,b)\), with \(C=\sqrt{a^2+b^2}\) and hue
-\(h=\operatorname{atan2}(b,a)\). The reference exposes it as optional
-`ColorSettings.stage3b`, and Resolve's Cone Warp DCTL follows this Stage 3B
-model. Blender's Stage 3 Warp is a separate TonalWeb implementation with its
-own prepared fields and H--K boundary; it does not use the reference
-`ChartWarp` implementation.
+## Six-anchor Warp
 
-## Control layout
-
-Four tonal rows are derived from the Tone model's Shadows, Midtones, White and
-Highlights anchors. Each row uses six ordered Rec.709 hue handles: red,
-yellow, green, cyan, blue and magenta. Stage 3B settings are:
-
-| Control | Shape | Effect |
-| --- | --- | --- |
-| `hue_rotation` | Four values, one per row | Rotates the complete target hue ring for that tonal row. |
-| `hue_gap_ratios` | Four rows of five positive ratios | Redistributes the cyclic gaps between the six ordered hue handles. The closing gap uses ratio 1. |
-| `chroma_stops` | Four rows of six values | Sets the radial chroma gain at each target hue handle. |
-| `adaptance` | Four rows of a/b destinations | Moves the opponent pair toward a tonal neutral destination. |
-| `scale_stops` | Four rows of six values | Sets the tonal and hue-dependent radial scale field. |
-| `half_saturation` | One value | Controls how far Adaptance reaches into chromatic colors. |
-
-Effect controls default to identity. `half_saturation` defaults to 0.25 and
-has no effect until an Adaptance destination is authored. Tonal fields
-interpolate with the quintic smootherstep
+Warp uses six fixed input hue anchors at 30°, 90°, 150°, 210°, 270° and
+330°. At each anchor, radial and perpendicular Spread and Hue Offset form a
+2×2 matrix. Neighboring matrices and Exposure stops interpolate linearly by
+input hue, including across the 330°–30° boundary. The matrix acts on the
+opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together, using
+pre-matrix chroma \(C\):
 
 $$
-S_5(t)=6t^5-15t^4+10t^3,\qquad 0\le t\le1.
+w=\frac{C^2}{C^2+(h|J_A|)^2},\qquad g=2^{ew}.
 $$
 
-The four rows are selected by \(|J_A|\). Hue angles interpolate directly,
-while the six reference radii interpolate in log space. Values remain constant
-outside the endpoint rows.
+Here \(e\) is the interpolated Exposure in stops and \(h\) is the
+Half-Influence Saturation, default 0.25. Exact neutrals receive unit gain.
+The common scale preserves the post-matrix chroma-to-lightness ratio.
 
-## Hue and chroma web
+Every accepted Warp must have positive sector determinants, positive angular
+derivative and one turn around the hue circle. Blender projects edits onto
+its certified reachable region. The DCTL checks admissibility and propagates
+an invalid result for settings that fail. A conservative exact-real witness
+covers all anchors simultaneously with spreads within ±10%, hue offsets
+within ±12°, and the full allowed Exposure and half-influence ranges. The
+wider runtime checks use sector-specific bounds. See the
+[Warp projection policy](../development/policies.md#warp-projection-certify-each-complete-grade)
+and [forward and inverse mathematics](../development/forward-inverse-math.md).
 
-At each row, the six positive hue gaps of the Rec.709 source ring are multiplied
-by their authored ratios and normalized to one full turn. `hue_rotation` sets
-the ring's overall rotation. The map between source and target handles is a
-periodic quintic curve with positive slope. It preserves cyclic hue ordering.
-Hue influence fades smoothly to identity as chroma approaches the neutral toe,
-where hue has no defined direction.
+## Adaptance
 
-Chroma uses a hue-dependent positive gain \(g\) and toe \(\tau\):
-
-$$
-A(C)=\left(1+(C/\tau)^4\right)^{-1/4},\qquad
-F(C)=C\left[g+(1-g)A(C)\right].
-$$
-
-The gain is interpolated over the target hue ring from the per-handle stop
-values. The toe keeps near-neutral behavior bounded, with
-\(F(C)=C+O(C^5)\). Its derivative is positive for every supported positive
-gain, so the radial map is strictly increasing. A separate toe is prepared
-from the relevant source and target radii for hue, chroma and Scale.
-
-## Adaptance and Scale
-
-Adaptance moves \((a,b)\) along the direction of its interpolated tonal
-destination. Its travel is limited by the color's distance from that neutral
-and by `half_saturation * |J_A|`. The reference solves the positive quartic
-travel equation with bounded bisection. The inverse uses the same scalar solve
-with reversed travel. Adaptance leaves \(J_A\) unchanged.
-
-Scale interpolates positive slopes from `scale_stops` over both tone and hue.
-The field fades to identity near the neutral axis. Rather than multiply each
-coordinate by a locally selected gain, ChartWarp integrates the positive
-slopes along the appearance ray. This makes the radial result strictly
-increasing and gives it a unique scalar inverse. The Scale field acts on
-\((J_A,a,b)\) together, so it can change lightness as well as chroma.
-
-The forward order is:
+After Tone, Adaptance interpolates four a/b destinations at the output
+Shadows, Midtones, White and Highlights anchors using \(|J_A|\). Below the
+first anchor the destination fades linearly to zero at black. Above the last
+anchor it remains constant. A bounded scalar displacement moves neutral
+colors to the selected destination and limits its reach into chromatic colors.
+Write \(p=(a,b)\), let \(T\) be the interpolated target, and set
+\(R=h|J_A|\) using Adaptance's own Half-Influence Saturation. The forward
+step for a nonzero target is
 
 $$
-\text{hue/chroma web}\;\to\;\text{Adaptance}\;\to\;\text{Scale}.
+W(p)=\frac{R^2+\tfrac54\|T\|^2}
+{R^2+\|T\|^2+\|p+T/2\|^2},\qquad p'=p+T\,W(p).
 $$
 
-Inverse Direction reverses the order: Scale, Adaptance, then the web. The
-reference implements bounded 64-step scalar bisections for its radial, hue,
-Adaptance and integrated Scale inverses. They are numerical inverses, not
-closed-form analytic formulas.
+A zero target gives the identity. A nonzero target maps \(0\) to \(T\)
+and \(-T\) to \(0\), keeping the perpendicular coordinate and signed energy.
+In the small-tint limit the weight approaches \(R^2/(R^2+C^2)\), the
+complement of Warp's exposure weight for the same slider value. A finite
+target broadens and recenters this profile. Forward evaluation uses only
+arithmetic. The inverse solves for one scalar in \([0,5/4]\).
 
-## H–K and proof boundaries
+![Adaptance destinations across tone](../assets/figures/adaptance-targets.svg)
 
-The optional reference `ChartWarp` maps the signed appearance triple directly
-and does not invoke the legacy internal H–K guard, even when `Model` is created
-with `hk_guard=True`. H–K repair is a separate operation. Resolve performs it
-in XYZ Output after Warp. Blender's Stage 3 Warp uses prepared TonalWeb and
-Adaptance fields with its own H–K guard and export boundary. This differs from
-reference `ChartWarp`. The RGB cube guard is also separate.
+<p class="figure-caption">Four destinations interpolate by post-Tone absolute achromatic lightness and fade toward zero below Shadows.</p>
 
-[`TonalWebHue.lean`](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/TonalWebHue.lean)
-proves positive slope for the quintic hue sectors. `Stage3B.lean` proves
-positive weighted hue gaps, strict monotonicity of the radial map for positive
-gain, and strict monotonicity of the scalar primitive used by Adaptance's
-travel equation when its toe parameter is positive. It also proves ordered
-Scale anchor radii and strict monotonicity of the integrated Scale function on
-each anchor interval. Its generic composition theorem assumes inverse
-functions for the web, Adaptance and Scale; it does not prove those component
-inverses or prove the complete `ChartWarp` bijective. These proofs do not
-formalize the executable float32 DCTL implementation or establish global
-uniqueness of the full RGB or Stack inverse. Reference and DCTL tests check
-correspondence and round trips for selected settings.
+## Appearance
 
-The older `ColorSettings.web` and Adaptance path remains in the reference
-compatibility implementation. Its guard ordering and stored controls differ
-from optional Stage 3B ChartWarp, so its equations are not used here as the
-current Warp specification.
+Appearance changes chroma at fixed \(J_A\) and hue. It applies
+**Saturation Contrast** around the **Saturation Pivot**, then **Saturation Gain**.
+Contrast holds the pivot fixed and Gain scales the resulting radius. Both
+multipliers default to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
+chroma is
+
+$$
+C_p=j\,\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
+$$
+
+For nonzero input chroma \(C\) and contrast multiplier \(g\), contrast
+maps the radius to
+
+$$
+C_c=
+\begin{cases}
+\displaystyle\frac{C}{g(1-C/C_p)+C/C_p}, & C<C_p,\\[4pt]
+g(C-C_p)+C_p, & C\ge C_p.
+\end{cases}
+$$
+
+Shadow and Highlight Chroma act on \(C_1=\text{Saturation Gain}\cdot C_c\).
+Let \(m\) be the Tone Crossover in normalized lightness (default 0.45)
+and \(w\) its width multiplier (default 1). The offset \(z\) selects the
+Shadow setting below the crossover and the Highlight setting above it.
+For the selected stop setting \(T\), the effective amount \(t\) is
+
+$$
+z=\frac{j/(100m)-1}{w},\qquad v=\min(1,|z|),\qquad
+t=T\,v^2(3-2v).
+$$
+
+The resulting chroma is
+
+$$
+k=\frac{35}{75\cdot9}j,\qquad
+C_{\rm out}=C_1\,2^{t\,C_1/(C_1+k)}.
+$$
+
+At nonzero lightness this adjustment fades near gray and approaches the
+selected stop gain at high chroma. At \(C_1=k>0\), a +2-stop setting
+at full tonal influence gives +1 stop. Exact neutrals stay neutral. Both tonal
+adjustments default to zero.
+
+![Appearance chroma mapping](../assets/figures/appearance-chroma.svg)
+
+<p class="figure-caption">Saturation Contrast and Gain shape the radius before the tonal chroma adjustment.</p>
+
+Output closes the chart, performs H–K repair, and applies Density and optional
+saturation compression before decoding. Its equations are in
+[H–K repair and Output](hk-guard.md).

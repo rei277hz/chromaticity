@@ -1,9 +1,16 @@
 # Native export guards
 
-The full forward graph applies the reference H–K repair once, using the frozen
-post-Tone signed energy, then projects onto the native AP1 `[0, 1024]` cube.
-Input RGB repair is absent. Both guards remain separate from raw appearance
-handoffs and can be exercised independently.
+Standalone Grade closes the appearance chart after the Appearance stage and
+applies H–K repair using the signed energy of that state. Output density and
+optional saturation compression run before projection at the resulting J_A
+and hue. The appearance ray is centered at D65. The boundary decoder includes
+Bradford adaptation to ACES white and tests the native ACEScg/AP1
+`[0, 1024]³` cube.
+Shader and Compositor Grades return the tested AP1 value directly in ACEScg
+and convert it to other scene spaces without clipping signed RGB channels.
+Grade Stack keeps its open-range forward and inverse behavior. Input RGB repair
+is absent. Both guards remain separate from raw appearance handoffs and can be
+exercised independently.
 
 H–K repair retains carried energy rather than recovering it by subtracting
 rounded lightness and chroma. Its requested square is rationalized on the
@@ -19,11 +26,10 @@ representational saturation remain active.
 The boundary is parameterized by normalized neutral response `t`, hue `h`,
 and normalized radius `u`, with `C = r_white * t * (1-t) * u`. A fixed
 D65/203-nit, Bradford-adapted AP1 context owns the matrices and white limit.
-`prepare_boundary(fl, aw, gamma)` loads immutable caller-owned geometry from the
-packaged `output_boundary.npz`; `prepare(..., boundary=geometry)` can share it
-across grades and tree types. The context is invariant across all currently
-supported grading controls and scene spaces. Each native group still owns its
-packed image. There is no global cache or reference-model runtime dependency.
+The CPU evaluator loads immutable geometry from the packaged
+`output_boundary.npz` through `PreparedGrade.boundary`. The native templates
+carry the corresponding seed in a packed float image. All supported Grade
+controls and scene working spaces use the same boundary geometry.
 
 `//products/perceptual-grade-next-blender:boundary_resource` generates the asset and
 its validation report through the portable `:boundary_generator`. Code and
@@ -52,22 +58,25 @@ Shader sampling interpolates four nearest texels explicitly at level zero.
 Implicit screen-space mip filtering would mix unrelated geometric coordinates;
 the Compositor uses its native bilinear Map UV operation.
 
-The guard takes the smallest of the three sampled face radii, limits it to
-the requested chroma, and decodes the resulting ray to AP1. It sets each
-limiting channel to its cube face and bounds the remaining channels to
-`[0, 1024]`. Face selection follows the radius comparison. The guard tests
-the resulting color for legality. Black and white tips have explicit policies.
+The guard returns a legal direct AP1 decode at its requested chroma. For an
+illegal decode it searches the ray from neutral at the same achromatic
+energy and hue. The requested chroma and the extrema of the cube's three
+cone responses bound the search. The guard tests the smallest sampled
+face-radius estimate and the upper bound, then bisects the bracket. The
+native graphs use 24 iterations for float32, and the float64 CPU evaluator
+uses up to 53, stopping when no intermediate radius is representable.
+Each candidate passes through the inverse response function and the AP1
+matrix. The guard saves the decoded RGB of the largest tested radius whose
+three channels are finite and inside `[0, 1024]`.
 
 A compensated white-energy difference and fifth-order expansion preserve the
 distance to white through a normalized energy deficit of `0.1`. The same stable
 deficit supplies the neutral response and the physical chroma radius.
-An already legal direct decode is preserved. An unresolved numerical trial
-uses the legal neutral at the same energy. The forced-fallback fixture checks
-the returned neutral, radius, validity and pole margin.
-Radius and pole-margin diagnostics describe the returned value, including
-neutral fallback, preserved direct decodes and black/white endpoint policies.
-Scene RGB is produced from the tested native value. It is not clipped to the
-scene RGB cube: valid AP1 colours can have negative Rec.709 channels.
+The initial legal radius is zero, yielding the neutral at the requested
+energy. At or below black the guard returns black, and at or above the white
+energy limit it returns AP1 white. Radius and pole-margin diagnostics describe
+the returned value. Scene-space conversion uses that native AP1 value and can
+produce negative Rec.709 channels.
 
 ## Independent acceptance
 
@@ -93,16 +102,16 @@ time. The packager checks the canonical resource layout and finite, nonnegative
 error measurements. The loader validates the packed arrays, recorded errors
 and probe count. Radius magnitudes are diagnostic.
 
-The library-local `tests:guards` target separately renders native Shader and
-Compositor probes with matching float32 carried-energy inputs. It covers the
+The historical `tests:guards` fixture rendered native Shader and Compositor
+probes with matching float32 carried-energy inputs. It covered the
 worst measured cell centers, previously difficult face changes, near-white
 values and subnormal energy, as well as random interior/exterior samples.
 The reference adapter bypasses only the optional capacity seed and retains the
 reference decoder and 56-step boundary solve.
 
-The full GPU report additionally runs the permanent `gpu_guards` fixture on
-Eevee and Compositor GPU. It shares the independently defined float32 probe
-corpus with the CPU tests and writes `guard-internal.json` with the worst face
+The historical GPU report also ran the `gpu_guards` fixture on Eevee and
+Compositor GPU. It shared the independently defined float32 probe corpus
+with the CPU tests and wrote `guard-internal.json` with the worst face
 sample, channel, actual and reference AP1 values, and radius diagnostics.
 
 The table below contains historical measurements. Its corrected-radius limit

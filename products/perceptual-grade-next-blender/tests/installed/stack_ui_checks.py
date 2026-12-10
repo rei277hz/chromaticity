@@ -70,9 +70,10 @@ class Layout:
 
 def check_stage_panels(nodes, tree):
     panels = (
-        (nodes.PG_PT_warp, tuple(f"warp_{field}_{index}" for field in nodes.FIELD_RANGES
-                                 for index in range(6))),
-        (nodes.PG_PT_adaptance, ("adaptance_half_saturation",
+        (nodes.PG_PT_warp, ("warp_half_influence_saturation",
+                            *(f"warp_{field}_{index}" for field in nodes.FIELD_RANGES
+                              for index in range(6)))),
+        (nodes.PG_PT_adaptance, ("adaptance_half_influence_saturation",
                                  *(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab"))),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
         (nodes.PG_PT_output, nodes._OUTPUT_FIELDS),

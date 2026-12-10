@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check targeted product Buck/Starlark, TOML and .inv formatting."""
+"""Check or fix next-blender formatting, then lint the product's Starlark."""
 
 import argparse
 import json
@@ -8,9 +8,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-
-from install_tools import check_version
-
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = Path("products/perceptual-grade-next-blender")
@@ -93,8 +90,7 @@ def repository_files():
 def tool(name):
     executable = shutil.which(name)
     if executable is None:
-        raise ValueError(f"Missing {name}; install the pinned CI tools and add their bin directory to PATH")
-    check_version(executable, name)
+        raise ValueError(f"Missing {name}; run this command through Buck2 with the CI tools on PATH")
     return executable
 
 
@@ -132,7 +128,7 @@ def format_json(paths, *, fix=False):
                 if fix:
                     path.write_bytes(formatted)
                 else:
-                    print(f"{name}: JSON formatting differs; run tools/ci/format.py --fix", file=sys.stderr)
+                    print(f"{name}: JSON formatting differs. Run buck2 run //tools/ci:format -- --fix", file=sys.stderr)
                     failed = True
         except (OSError, ValueError, UnicodeError) as error:
             print(f"{name}: cannot format JSON: {error}", file=sys.stderr)
@@ -142,33 +138,30 @@ def format_json(paths, *, fix=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--fix", action="store_true", help="format targeted product Buck/Starlark, TOML and .inv files")
-    mode.add_argument("--starlark-lint", action="store_true", help="run Buck's linter on next-blender .bzl/.bxl files")
+    parser.add_argument("--fix", action="store_true", help="apply formatting before linting")
+    parser.add_argument("--buildifier", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("--taplo", required=True, help=argparse.SUPPRESS)
     args = parser.parse_args()
     groups = inventory()
-    if args.starlark_lint:
-        paths = [name for name in groups["starlark"] if Path(name).suffix in {".bzl", ".bxl"}]
-        if not paths:
-            print(f"No .bzl/.bxl files to lint in {PRODUCT}.")
-            return 0
-        return run([tool("buck2"), "starlark", "lint", *paths])
-
     mode = "fix" if args.fix else "check"
     results = []
     for kind, file_type in [("build", "build"), ("starlark", "bzl")]:
         if groups[kind]:
             results.append(run([
-                tool("buildifier"), f"-mode={mode}", "-lint=off", f"-type={file_type}", *groups[kind],
+                args.buildifier, f"-mode={mode}", "-lint=off", f"-type={file_type}", *groups[kind],
             ]))
     if groups["toml"]:
-        results.append(run([tool("taplo"), "fmt", "--config", str(TAPLO_CONFIG),
+        results.append(run([args.taplo, "fmt", "--config", str(TAPLO_CONFIG),
                             *([] if args.fix else ["--check"]), *groups["toml"]]))
     results.append(format_json(groups["json"], fix=args.fix))
+    lint_paths = [name for name in groups["starlark"] if Path(name).suffix in {".bzl", ".bxl"}]
+    if lint_paths:
+        results.append(run([tool("buck2"), "starlark", "lint", *lint_paths]))
     print(
         f"Formatting {'fix' if args.fix else 'check'} for {PRODUCT} and product metadata: "
         f"{len(groups['build'])} Buck files, {len(groups['starlark'])} Starlark/package files, "
-        f"{len(groups['toml'])} TOML files, {len(groups['json'])} .inv files as JSON."
+        f"{len(groups['toml'])} TOML files, {len(groups['json'])} .inv files as JSON. "
+        f"Starlark lint: {len(lint_paths)} files."
     )
     return 1 if any(results) else 0
 

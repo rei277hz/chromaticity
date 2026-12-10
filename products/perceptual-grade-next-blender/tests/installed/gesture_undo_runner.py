@@ -211,11 +211,17 @@ def commit_handle(name, value):
 # Undo each edit together with all of its projected companion handles.
 commit_handle("warp_radial_hue_offset_0", 130.)
 first_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
-assert first_warp.radial_hue_offset[0] == 130.
-assert any(first_warp.radial_hue_offset[1:])
-commit_handle("warp_radial_hue_offset_1", 75.)
+assert 0. < first_warp.radial_hue_offset[0] < 90.
+assert first_warp.radial_hue_offset[1] > 0.
+assert first_warp.perpendicular_hue_offset == (0.,) * 6
+commit_handle("warp_perpendicular_hue_offset_4", -90.)
 second_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
-assert second_warp.radial_hue_offset[1] == 75. and second_warp != first_warp
+assert second_warp.perpendicular_hue_offset[4] < 0.
+assert second_warp.radial_hue_offset == first_warp.radial_hue_offset
+assert second_warp.radial_spread == first_warp.radial_spread
+for field in ("perpendicular_spread", "perpendicular_hue_offset"):
+    for index in set(range(6)) - {4}:
+        assert second_warp.field(field)[index] == first_warp.field(field)[index]
 undo()
 assert nodes._warp_settings(current_node().pg_grade.pg_settings) == first_warp
 undo()
