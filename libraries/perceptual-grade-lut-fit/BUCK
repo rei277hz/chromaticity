@@ -1,0 +1,51 @@
+load("//build_defs:artifacts.bzl", "generate")
+
+python_library(
+    name = "model",
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"])},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    resources = {"sdr_profile.bin": "//libraries/perceptual-grade-lut-fit/profile:sdr_profile"},
+    deps = [
+        "//libraries/color-core:runtime",
+        "//libraries/perceptual-grade-core:model_code",
+        "//libraries/perceptual-grade-reference:model_code",
+        "//third_party:colour-science",
+        "//third_party:numpy",
+        "//third_party/lut-fit:jax",
+        "//third_party/lut-fit:scipy",
+        "//third_party/web:opencolorio",
+    ],
+)
+
+python_binary(
+    name = "runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.cli",
+    deps = [":model"],
+)
+
+python_test(
+    name = "tests",
+    srcs = glob(["tests/test_*.py"]),
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":model"],
+)
+
+_PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
+
+[export_file(name = "target_lut", src = target, mode = "reference") for target in _PRIVATE_INPUT]
+
+[generate(
+    name = "fit",
+    args = ["--cube", "$(location :target_lut)"],
+    outputs = {
+        "cube": "linear.cube",
+        "report": "report.json",
+        "residuals": "residuals.npy",
+    },
+    tool = ":runner",
+) for _ in _PRIVATE_INPUT]

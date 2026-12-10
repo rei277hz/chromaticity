@@ -1,0 +1,14 @@
+rust_binary(
+    name = "profile_exporter",
+    srcs = ["export.rs"],
+    crate_root = "export.rs",
+    edition = "2021",
+    deps = ["//libraries/modcam16-color-core:lib"],
+)
+
+genrule(
+    name = "sdr_profile",
+    out = "sdr_profile.bin",
+    cmd = "$(exe :profile_exporter) > $OUT",
+    visibility = ["PUBLIC"],
+)
