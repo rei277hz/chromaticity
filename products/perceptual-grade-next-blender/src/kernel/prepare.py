@@ -15,7 +15,8 @@ from ..color_core.modcam16 import (encode_cones, eccentricity, INVERSE,
 from .warp6 import apply_state as apply_warp
 from .tables import TEXTURE_WIDTH, kernel, readonly, build_runtime_table
 from .layouts import TONE_CELLS
-from .boundary import P as BOUNDARY_POWER, PreparedBoundary, prepare_boundary
+from .boundary import (MAXIMUM as BOUNDARY_MAXIMUM, P as BOUNDARY_POWER,
+                       PreparedBoundary, prepare_boundary)
 
 if TYPE_CHECKING:
     from .stage2_parameters import PreparedParameters
@@ -568,7 +569,7 @@ class PreparedGrade:
                 cones = self._decode_cones(active_chart[directly_decodable])
                 ap1_direct[directly_decodable] = _boundary_rgb(cones, data.matrix)
             legal = (directly_decodable
-                     & np.all((ap1_direct >= 0.) & (ap1_direct <= 1024.), axis=-1))
+                     & np.all((ap1_direct >= 0.) & (ap1_direct <= BOUNDARY_MAXIMUM), axis=-1))
             mapped = np.empty_like(ap1_direct)
             mapped[legal] = ap1_direct[legal]
 
@@ -589,35 +590,63 @@ class PreparedGrade:
                 hue = np.arctan2(b, a)
                 direction = data.direction(hue)
                 neutral = data.response_white * t
-                seed = data.seed(t, hue)
-                radius = np.minimum(chroma, seed * data.response_white * t * physical_delta)
-                projected_response = neutral[:, None] + radius[:, None] * direction
-                projected_cones = ((27.13 * np.abs(projected_response)
-                                    / (400. - np.abs(projected_response))) ** BOUNDARY_POWER
-                                   * np.sign(projected_response) / self.tone.fl)
-                projected = _boundary_rgb(projected_cones, data.matrix)
+                response_low = np.asarray(data.response_low)
+                response_high = np.asarray(data.response_high)
+                response_bounds = np.full_like(direction, np.inf)
+                positive = direction > 0.
+                negative = direction < 0.
+                np.divide(response_high - neutral[:, None], direction,
+                          out=response_bounds, where=positive)
+                np.divide(response_low - neutral[:, None], direction,
+                          out=response_bounds, where=negative)
+                upper = np.minimum(chroma, np.maximum(0., np.min(response_bounds, axis=-1)))
 
-                denominator = projected_response * (1. - np.abs(projected_response) / 400.)
-                slope_cones = np.divide(direction * projected_cones, denominator,
-                                        out=np.zeros_like(projected_cones),
-                                        where=denominator != 0.)
-                slope = _boundary_rgb(slope_cones, data.matrix)
-                faces = np.where(slope > 0., 1024., 0.)
-                steps = np.divide(faces - projected, slope,
-                                  out=np.full_like(projected, np.inf), where=slope != 0.)
-                step = np.min(steps, axis=-1)
-                finite_step = np.isfinite(step)
-                projected += slope * np.where(finite_step, step, 0.)[:, None]
-                tie = (steps == step[:, None]) & (slope != 0.)
-                projected = np.where(tie, faces, projected)
-                projected = np.clip(projected, 0., 1024.)
-                projected_legal = (finite_step
-                                   & np.all((projected >= 0.) & (projected <= 1024.), axis=-1))
+                def decode_candidate(radius):
+                    candidate_response = neutral[:, None] + radius[:, None] * direction
+                    finite = np.all(np.isfinite(candidate_response), axis=-1)
+                    sub_pole = np.all(np.abs(candidate_response) < 400., axis=-1)
+                    decodable = finite & sub_pole
+                    safe_response = np.where(decodable[:, None], candidate_response, 0.)
+                    response_power = (27.13 * np.abs(safe_response)
+                                      / (400. - np.abs(safe_response)))
+                    candidate_cones = (np.sign(safe_response) * response_power ** BOUNDARY_POWER
+                                       / self.tone.fl)
+                    candidate_native = _boundary_rgb(candidate_cones, data.matrix)
+                    candidate_legal = (decodable
+                                       & np.all(np.isfinite(candidate_native), axis=-1)
+                                       & np.all((candidate_native >= 0.)
+                                                & (candidate_native <= BOUNDARY_MAXIMUM), axis=-1))
+                    return candidate_native, candidate_legal
 
-                neutral_fraction = t * (400. - data.response_white) / (400. - neutral)
-                neutral_value = np.minimum(1024., 1024. * neutral_fraction ** BOUNDARY_POWER)
-                mapped[project] = np.where(projected_legal[:, None], projected,
-                                           neutral_value[:, None])
+                # Decode relative to white so rounding near the tip keeps the
+                # neutral fallback inside the cube.
+                fraction = t * (400. - data.response_white) / (400. - neutral)
+                neutral_native = np.minimum(BOUNDARY_MAXIMUM,
+                                            BOUNDARY_MAXIMUM * fraction ** BOUNDARY_POWER)
+                saved_native = np.broadcast_to(neutral_native[:, None], direction.shape)
+
+                seed_radius = np.minimum(
+                    upper, data.seed(t, hue) * data.response_white * t * physical_delta)
+                seed_native, seed_legal = decode_candidate(seed_radius)
+                lower = np.where(seed_legal, seed_radius, 0.)
+                upper = np.where(seed_legal, upper, seed_radius)
+                saved_native = np.where(seed_legal[:, None], seed_native, saved_native)
+
+                upper_native, upper_legal = decode_candidate(upper)
+                lower = np.where(upper_legal, upper, lower)
+                saved_native = np.where(upper_legal[:, None], upper_native, saved_native)
+
+                for _ in range(np.finfo(lower.dtype).nmant + 1):
+                    middle = lower + (upper - lower) * .5
+                    if not np.any((middle > lower) & (middle < upper)):
+                        break
+                    middle_native, middle_legal = decode_candidate(middle)
+                    lower = np.where(middle_legal, middle, lower)
+                    upper = np.where(middle_legal, upper, middle)
+                    saved_native = np.where(middle_legal[:, None], middle_native,
+                                            saved_native)
+
+                mapped[project] = saved_native
 
             if self.space == 'ACEScg':
                 output[active] = mapped
@@ -630,7 +659,7 @@ class PreparedGrade:
             if self.space != 'ACEScg':
                 source_cones = source @ self.linear.linear_to_cones.T
                 source_ap1 = _boundary_rgb(source_cones, data.matrix)
-            preserve = np.all((source_ap1 >= 0.) & (source_ap1 <= 1024.), axis=-1)
+            preserve = np.all((source_ap1 >= 0.) & (source_ap1 <= BOUNDARY_MAXIMUM), axis=-1)
             output[preserve] = source[preserve]
 
         return output.reshape((*np.asarray(energy).shape, 3))

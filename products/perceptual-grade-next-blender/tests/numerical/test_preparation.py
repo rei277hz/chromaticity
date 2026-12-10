@@ -353,8 +353,19 @@ class PreparationTests(unittest.TestCase):
                 np.testing.assert_array_equal(actual, grade.forward_rgb(rgba))
                 np.testing.assert_array_equal(chart, grade.appearance_from_rgb(actual))
                 if output.density == 0.:
-                    np.testing.assert_array_equal(actual[np.arange(6), np.arange(6) % 3],
-                                                  [0.] * 3 + [1024.] * 3)
+                    # Projected pixels must retain lightness and hue even if the
+                    # capacity estimate falls far from the decoded boundary.
+                    with patch.object(type(grade.boundary), "seed", return_value=0.):
+                        unseeded = grade.forward_rgb(rgba[:6])[:, :3]
+                    restored = oracle.encode_cones(unseeded @ np.linalg.inv(oracle.native_matrix).T)
+                    wanted_ab = physical.q[:6, 1:]
+                    actual_ab = restored.q[:, 1:]
+                    np.testing.assert_allclose(restored.ja, physical.ja[:6], rtol=1e-12)
+                    np.testing.assert_allclose(actual_ab / np.linalg.norm(actual_ab, axis=1)[:, None],
+                                               wanted_ab / np.linalg.norm(wanted_ab, axis=1)[:, None],
+                                               rtol=0., atol=1e-11)
+                    self.assertTrue(np.all((unseeded >= 0.) & (unseeded <= 1024.)))
+                    np.testing.assert_allclose(unseeded, expected[:6], rtol=2e-6, atol=1e-4)
                     np.testing.assert_allclose(grade.forward_rgb_open(rgba)[:, :3], rgb,
                                                rtol=2e-10, atol=1e-11)
 

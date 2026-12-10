@@ -58,23 +58,25 @@ Shader sampling interpolates four nearest texels explicitly at level zero.
 Implicit screen-space mip filtering would mix unrelated geometric coordinates;
 the Compositor uses its native bilinear Map UV operation.
 
-The guard takes the smallest of the three sampled face radii, limits it to
-the requested chroma, and decodes the resulting ray to AP1. It intersects
-the decoder's tangent there with the cube and sets each limiting channel
-exactly to its face. The remaining channels are bounded to `[0, 1024]`.
-The guard tests the resulting color for legality. Black and white tips have
-explicit policies.
+The guard returns a legal direct AP1 decode at its requested chroma. For an
+illegal decode it searches the ray from neutral at the same achromatic
+energy and hue. The requested chroma and the extrema of the cube's three
+cone responses bound the search. The guard tests the smallest sampled
+face-radius estimate and the upper bound, then bisects the bracket. The
+native graphs use 24 iterations for float32, and the float64 CPU evaluator
+uses up to 53, stopping when no intermediate radius is representable.
+Each candidate passes through the inverse response function and the AP1
+matrix. The guard saves the decoded RGB of the largest tested radius whose
+three channels are finite and inside `[0, 1024]`.
 
 A compensated white-energy difference and fifth-order expansion preserve the
 distance to white through a normalized energy deficit of `0.1`. The same stable
 deficit supplies the neutral response and the physical chroma radius.
-An already legal direct decode is preserved. An unresolved numerical trial
-uses the legal neutral at the same energy. The forced-fallback fixture checks
-the returned neutral, radius, validity and pole margin.
-Radius and pole-margin diagnostics describe the returned value, including
-neutral fallback, preserved direct decodes and black/white endpoint policies.
-Scene RGB is produced from the tested native value. It is not clipped to the
-scene RGB cube: valid AP1 colours can have negative Rec.709 channels.
+The initial legal radius is zero, yielding the neutral at the requested
+energy. At or below black the guard returns black, and at or above the white
+energy limit it returns AP1 white. Radius and pole-margin diagnostics describe
+the returned value. Scene-space conversion uses that native AP1 value and can
+produce negative Rec.709 channels.
 
 ## Independent acceptance
 

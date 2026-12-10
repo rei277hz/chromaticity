@@ -40,9 +40,8 @@ map. Positive Scale multiplies J_A and chroma by one common ray gain.
 The production Compositor can retain Tone's response basis only when Color is
 inactive and H–K is provably inactive, retaining actual cube legality and
 endpoint policy. Uniform output conversion composes before spatial decode.
-An illegal projected decode gets one radius retry at `0.99609375`, accepted
-only after actual decoded legality; an already-legal result stays unchanged.
-These adaptations add no texture role, schema, or policy machine.
+That historical implementation retried an illegal projected decode once at
+`0.99609375` of its radius. The current guard uses a bracketed radius search.
 
 Final default-path acceptance passed in build
 `d1006e84-e3fb-4683-aa36-d9ededfe5d21`: five source-emitted Shader methods in
@@ -385,14 +384,12 @@ tail. The graph integrates motion parallel to that target, with less movement
 at higher chroma.
 
 H–K export repair runs once after Scale and uses frozen post-Tone reference
-energy. A subsequent output boundary guard preserves
-legal decoded values and otherwise projects at fixed achromatic energy and hue
-using packed geometry seeds, native decoder corrections and a decoded legality
-check. The [boundary specification](BOUNDARY.md) records the seed, safeguarded
-Halley correction and independent native face-accuracy and cube-containment checks. Containment is in the reference's Bradford-native AP1 `[0,1024]` cube.
-Scene-space RGB can legitimately be negative after its endpoint adapter. Black
-and white energy endpoints have explicit behavior. No ordinary RGB clipping
-substitutes for the projection.
+energy. The output guard preserves legal AP1 decodes. Otherwise it varies
+chroma at fixed achromatic energy and hue, checks each decoded radius
+against the Bradford-adapted AP1 `[0,1024]` cube, and returns the largest
+legal sample. The scene-space conversion can produce negative channels.
+The seed geometry, bisection, endpoint policies, and independent accuracy
+checks are detailed in the [boundary specification](BOUNDARY.md).
 
 Stable norms, ratios and response differences precede float32 overflow handling.
 Unavoidable overflowing native results saturate to signed `FLT_MAX` and set the
