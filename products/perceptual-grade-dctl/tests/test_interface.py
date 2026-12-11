@@ -112,7 +112,7 @@ class InterfaceTests(unittest.TestCase):
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
             "output_new": {"subtractiveDensity", "densityPivot", "saturationCompression", "saturationKnee",
-                           "saturationCeiling"},
+                           "saturationCeiling", "limitToGamut", "outputGamut"},
         }
         for stage in STAGES:
             with self.subTest(stage=stage):
@@ -132,6 +132,17 @@ class InterfaceTests(unittest.TestCase):
                     translated = {item["name"]: item["label"] for item in controls(oracle.source(stage, "zh_HANS"))}
                     self.assertEqual(translated["subtractiveDensity"], "减色法密度")
                     self.assertEqual(translated["densityPivot"], "密度饱和度中点")
+                    for locale, limit_label, selector_label in (
+                        ("en", "Limit to Gamut", "Output Gamut"), ("zh_HANS", "限制到色域", "输出色域")
+                    ):
+                        ui = {item["name"]: item for item in controls(oracle.source(stage, locale))}
+                        limit, selector = ui["limitToGamut"], ui["outputGamut"]
+                        self.assertEqual((limit["label"], limit["type"], limit["default"]),
+                                         (limit_label, "DCTLUI_CHECK_BOX", 1))
+                        self.assertEqual((selector["label"], selector["type"], selector["default"]),
+                                         (selector_label, "DCTLUI_COMBO_BOX", 0))
+                        self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
+                        self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
                 self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
                 if "peakNits" in records:
                     self.assertEqual(records["peakNits"]["default"], 1)

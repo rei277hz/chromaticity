@@ -575,5 +575,25 @@
     "step": 0.01,
     "label_id": "output.saturationCeiling",
     "tooltip_id": "output.tooltip.saturationCeiling"
+  },
+  {
+    "stages": ["output"],
+    "name": "limitToGamut",
+    "type": "DCTLUI_CHECK_BOX",
+    "default": 1,
+    "label_id": "output.limitToGamut",
+    "tooltip_id": "output.tooltip.limitToGamut"
+  },
+  {
+    "stages": ["output"],
+    "name": "outputGamut",
+    "type": "DCTLUI_COMBO_BOX",
+    "default": 0,
+    "options": [
+      ["G_AP1", "G_REC2020", "G_REC709"],
+      ["output.ap1", "output.rec2020", "output.rec709"]
+    ],
+    "label_id": "output.gamut",
+    "tooltip_id": "output.tooltip.gamut"
   }
 ]

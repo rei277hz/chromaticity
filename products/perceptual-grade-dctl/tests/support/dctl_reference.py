@@ -121,7 +121,9 @@ def apply(stage, values, controls):
         )
         return cone_reference.output(values, compression,
                                      density=controls.get("subtractiveDensity", .05),
-                                     pivot=controls.get("densityPivot", .7))
+                                     pivot=controls.get("densityPivot", .7),
+                                     limit=bool(controls.get("limitToGamut", True)),
+                                     gamut=controls.get("outputGamut", 0))
     if stage == "warp6":
         return warp6(values, controls)
 

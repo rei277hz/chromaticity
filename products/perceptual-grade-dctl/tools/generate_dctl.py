@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 import tomllib
 
+import numpy as np
 from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
+from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
 from .stages import DCTL_STAGES
 
@@ -119,6 +121,39 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
+def output_gamut_source(fl, aw):
+    def vector(values):
+        return "make_float3(" + ", ".join(map(number, values)) + ")"
+
+    def matrix_literal(matrix):
+        return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
+
+    lines = ["typedef struct { ColorMat high; ColorMat low; } PGOutputGamut;",
+             "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
+    matrices = []
+    # Match the order of the Output Gamut combo box.
+    for index, space in enumerate(("ACEScg", "Linear Rec.2020", "Linear Rec.709")):
+        to_white = linear.bradford(linear.D65, linear.white(space))
+        matrix = np.array(linear.mm(linear.xyz_to_rgb(space), to_white))
+        matrices.append(matrix)
+        high = matrix.astype("f4").astype(float)
+        branch = ("if (gamut == 0)", "else if (gamut == 1)", "else")[index]
+        lines.extend((f"    {branch} {{", f"        result.high = {matrix_literal(high)};",
+                      f"        result.low = {matrix_literal(matrix - high)};", "    }"))
+    lines.extend(("    return result;", "}"))
+    # Choose the brightest float32 D65 neutral inside all three native cubes.
+    white = np.array(linear.xyz(linear.D65))
+    level = np.float32(1024.)
+    tip = (white * float(level)).astype("f4")
+    while np.max(np.asarray(matrices) @ tip) > 1024.:
+        level = np.nextafter(level, np.float32(0.))
+        tip = (white * float(level)).astype("f4")
+    lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(tip)}")
+    white_j = 100. * (3.05 * white_response(fl) / aw) ** GAMMA
+    lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
+    return "\n".join(lines) + "\n"
+
+
 def stage_call(stage):
     if stage == "warp6":
         arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
@@ -142,7 +177,7 @@ def stage_call(stage):
         return "", "pg_cone_input(pixel)"
     if stage == "output":
         return "", ("pg_cone_output(pixel, subtractiveDensity, densityPivot, "
-                    "saturationCompression, saturationKnee, saturationCeiling)")
+                    "saturationCompression, saturationKnee, saturationCeiling, limitToGamut, outputGamut)")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -198,6 +233,8 @@ def main():
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
+        if stage == "output":
+            helpers += output_gamut_source(fl, aw)
         headers = STAGE_HEADERS[stage]
         body = ("/* PG_NUMERICAL_BEGIN */\n" + common + helpers + "".join(header(name) for name in headers)
                 + "/* PG_NUMERICAL_END */\n" + entry_point(stage))

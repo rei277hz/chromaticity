@@ -4,7 +4,9 @@ import numpy as np
 from color_tools.perceptual_grade_core.model.hk_guard import guard
 from color_tools.perceptual_grade_reference.appearance import Appearance, CAT16, response_constants
 from color_tools.perceptual_grade_reference.export import OutputCompressionSettings, compress_saturation
-from color_tools.perceptual_grade_reference.model import WHITES, xyz_from_xy
+from color_tools.perceptual_grade_reference.model import (
+    WHITES, adaptation, rgb_matrix, xyz_from_xy,
+)
 from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, OPPONENT, State, eccentricity, signed_hk
 
 WHITE = xyz_from_xy(WHITES["D65"])
@@ -58,7 +60,95 @@ def pack(ja, a, b):
     return np.sign(chart) * np.where(magnitude <= 200., magnitude, tail)
 
 
-def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.5):
+CUBE_WHITE_J = appearance(from_xyz(np.asarray([WHITE * 1024.]))).ja[0]
+
+
+def output_gamut_matrix(gamut):
+    spaces = ("ACEScg", "Linear Rec.2020", "Linear Rec.709")
+    if not 0 <= gamut < len(spaces):
+        raise ValueError("Unknown output gamut")
+    space = spaces[gamut]
+    if space == "ACEScg":
+        d65_to_space_white = adaptation(xyz_from_xy(WHITES["D65"]),
+                                        xyz_from_xy(WHITES["ACES"]), "Bradford")
+    else:
+        d65_to_space_white = np.eye(3)
+    return np.linalg.inv(rgb_matrix(space)) @ d65_to_space_white
+
+
+def output_cube_boundary(ja, a, b, upper, to_rgb):
+    chroma = np.hypot(a, b)
+    if chroma == 0.:
+        raise ValueError("An output cube ray requires a chromatic direction")
+    direction = np.array([a, b]) / chroma
+    neutral = response(ja, 0., 0.)
+    axis = response(0., *direction)
+
+    def candidate(radius):
+        trial = neutral + axis * radius
+        if np.any(abs(trial) >= 400.):
+            return None, False
+        xyz = to_xyz(trial)
+        rgb = to_rgb @ xyz
+        legal = np.isfinite(rgb).all() and np.all((rgb >= 0.) & (rgb <= 1024.))
+        return xyz, legal
+
+    low, high = 0., upper
+    saved, legal = candidate(high)
+    if legal:
+        return high, saved
+    saved, legal = candidate(low)
+    if not legal:
+        raise ArithmeticError("The neutral output cube ray is outside the gamut")
+    for _ in range(56):
+        middle = low + (high - low) * .5
+        if middle == low or middle == high:
+            break
+        xyz, legal = candidate(middle)
+        if legal:
+            low, saved = middle, xyz
+        else:
+            high = middle
+    return low, saved
+
+
+def limited_output(state, compression, gamut):
+    to_rgb = output_gamut_matrix(gamut)
+    result = np.empty_like(state.q)
+    for index, (point, ja) in enumerate(zip(state.q, state.ja)):
+        if ja <= 0.:
+            result[index] = 0.
+            continue
+        if ja >= CUBE_WHITE_J:
+            result[index] = 1024. * WHITE
+            continue
+
+        a, b = point[1:]
+        chroma = np.hypot(a, b)
+        if chroma == 0.:
+            result[index] = to_xyz(response(ja, 0., 0.))
+            continue
+
+        # Solve as far as both the input and the configured shoulder require.
+        # Compute the transfer in saturation units, independently of the DCTL.
+        saturation = chroma / ja
+        probe = max(chroma, ja * compression.ceiling) if compression.enabled else chroma
+        radius, boundary_xyz = output_cube_boundary(ja, a, b, probe, to_rgb)
+        boundary = radius / ja
+        mapped = min(saturation, boundary)
+        if compression.enabled and saturation > compression.knee and boundary > compression.knee:
+            width = min(compression.ceiling, boundary) - compression.knee
+            excess = saturation - compression.knee
+            mapped = compression.knee + width / (1. + width / excess)
+        result[index] = (boundary_xyz if mapped == boundary else
+                         to_xyz(response(ja, a * (mapped / saturation), b * (mapped / saturation))))
+    return result
+
+
+def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.5,
+           limit=True, gamut=0):
+    if type(limit) is not bool or not 0 <= gamut <= 2:
+        raise ValueError("Invalid output gamut controls")
     physical = appearance(wire)
     energy = physical.ja * abs(physical.ja)
     q, repaired = guard(physical.q, energy, energy)
@@ -72,7 +162,10 @@ def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.
         q = q.copy()
         q[:, 0] = np.where(mapped_energy != repaired, signed_hk(ja * gain, chroma), q[:, 0])
         repaired = mapped_energy
-    graded = compress_saturation(State(q, repaired), compression)
+    state = State(q, repaired)
+    if limit:
+        return limited_output(state, compression, gamut)
+    graded = compress_saturation(state, compression)
     changed = np.any(graded.q != physical.q, axis=-1) | (graded.energy != energy)
     result = np.asarray(wire, dtype=np.float64).copy()
     result[changed] = response(graded.ja[changed], graded.q[changed, 1], graded.q[changed, 2])

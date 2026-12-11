@@ -12,7 +12,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and Pivot, Shadow/Highlight Chroma, Tone Crossover and Width, and direction |
-| `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression, and decode to linear XYZ D65 |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression and gamut limiting, with linear XYZ D65 output |
 
 ## Install and use
 
@@ -35,8 +35,9 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    cone-response nodes.
 4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   XYZ Output applies Subtractive Density at reset. Set it to zero for a
-   float32 XYZ round trip with export repair where the final appearance requires it.
+   XYZ Output applies Subtractive Density and limits to ACEScg AP1 at reset.
+   For an open-range float32 XYZ round trip with export repair, set density to
+   zero and turn off **Limit to Gamut**.
 
 ## Color and export
 
@@ -87,9 +88,12 @@ distance on both sides from 0.25× to 2×. At the default 1× and a crossover of
 and 0.675. Shadow and Highlight Chroma blend their stop amounts toward zero
 near neutral before converting stops to a multiplier.
 
-XYZ Output preserves signed and HDR values, including values above 1024. The
-Resolve chain omits the input RGB repair and AP1-D65 boundary mapping used
-for Blender and ACES 2.0 compatibility. Invalid cone data propagates through
+XYZ Output returns linear XYZ D65 in every mode. **Limit to Gamut** defaults
+on. **Output Gamut** selects a linear RGB cube with channel bounds from 0 to
+1024. The default is native ACEScg AP1, using Bradford adaptation from D65
+to ACES white for the boundary test. Rec.2020 and Rec.709 use D65 directly.
+Turning off the limit allows signed and HDR values beyond that cube.
+Invalid cone data propagates through
 the cone nodes to the magenta diagnostic at XYZ Output. Both Warp directions
 trigger this diagnostic across the image if any sector collapses, folds, or
 cannot be certified invertible.
@@ -106,12 +110,24 @@ and within their ranges. The calculation uses modCAM16 coordinates alone.
 **Saturation Compression** is an optional XYZ Output control, off by default.
 It uses the modCAM16 saturation ratio `C / |J_A|` after Subtractive Density,
 preserving signed achromatic lightness and scaling the opponent axes together.
-Colors up to the **Saturation Knee** pass through the shoulder unchanged. Above
-the knee, the output saturation approaches the **Saturation Ceiling** smoothly. The
-defaults are 0.7 for the knee and 0.9 for the ceiling. Both controls must be
-finite and satisfy `0 ≤ knee < ceiling ≤ 2` regardless of the switch position.
-Invalid controls trigger the magenta diagnostic. At zero achromatic lightness,
-enabled compression sends chromatic input to black.
+The **Saturation Knee** defaults to 0.7 and **Saturation Ceiling** to 0.9.
+Both controls must be finite and satisfy `0 ≤ knee < ceiling ≤ 2` in every
+mode. Invalid controls trigger the magenta diagnostic.
+
+| Limit to Gamut | Saturation Compression | Result after density |
+| --- | --- | --- |
+| Off | Off | Decode the repaired appearance directly. |
+| Off | On | Preserve saturation through the knee, then roll off smoothly toward the slider ceiling. At zero achromatic lightness, chromatic input maps to black. |
+| On | Off | Preserve colors inside the cube. Project an outside color to the boundary at the same achromatic lightness and hue. |
+| On | On | Use the lower of the slider ceiling and the boundary saturation at that lightness and hue as the shoulder ceiling. |
+
+When limiting is on, nonpositive achromatic lightness maps to black and
+lightness at or above the cube white maps to neutral white. At intermediate
+lightness, if the boundary is at or below the knee, saturation passes through
+up to the boundary and higher saturations map directly to it. Otherwise the
+shoulder starts at the knee and its width is the distance to the effective
+ceiling. For example, with a knee of 0.70, a slider ceiling of 0.90 and a
+boundary at 0.80, an input saturation of 1.00 maps to 0.775.
 
 ## Tone curve overlay
 
