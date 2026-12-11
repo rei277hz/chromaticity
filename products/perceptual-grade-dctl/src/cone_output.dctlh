@@ -33,7 +33,7 @@ __DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int e
                                  float knee, float ceiling) {
     if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
         !color_finite(density) || !color_finite(pivot) ||
-        density < 0.0f || density > 0.60f || pivot < 0.05f || pivot > 2.0f ||
+        density < 0.0f || density > 1.0f || pivot < 0.05f || pivot > 2.0f ||
         !color_finite(knee) || !color_finite(ceiling) ||
         knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
     // Export repair uses physical appearance coordinates and final energy.

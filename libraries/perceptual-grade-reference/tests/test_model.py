@@ -162,13 +162,13 @@ class OutputDensityTests(unittest.TestCase):
                 q = np.column_stack((signed_hk(ja, chroma), ab)).astype(dtype)
                 state = State(q, ja * abs(ja))
                 self.assertIs(apply_density(state, OutputDensitySettings(pivot=8.)), state)
-                result = apply_density(state, OutputDensitySettings(amount=.6))
+                result = apply_density(state, OutputDensitySettings(amount=1.))
                 self.assertEqual(result.q.dtype, dtype)
                 self.assertEqual(result.energy.dtype, dtype)
                 np.testing.assert_array_equal(result.q[:, 1:], ab)
                 np.testing.assert_array_equal(result.q[[0, 4]], q[[0, 4]])
                 np.testing.assert_array_equal(result.energy[[0, 4]], state.energy[[0, 4]])
-                expected_ja = ja * 10.**(-.6 * np.array([0., .2, .5, .8, 0.]))
+                expected_ja = ja * 10.**(-np.array([0., .2, .5, .8, 0.]))
                 np.testing.assert_allclose(result.energy, expected_ja * abs(expected_ja), rtol=5e-7)
                 np.testing.assert_allclose(result.q[:, 0], signed_hk(expected_ja, chroma), rtol=5e-7)
 
@@ -237,7 +237,7 @@ class OutputDensityTests(unittest.TestCase):
         self.assertTrue(np.all(abs(model.boundary.responses(shoulder.q, shoulder.energy)) < 400.))
 
     def test_invalid_controls_are_rejected(self):
-        for amount, pivot in [(-.01, .5), (.61, .5), (.6, .04), (.6, 8.01),
+        for amount, pivot in [(-.01, .5), (1.01, .5), (.6, .04), (.6, 8.01),
                               (np.nan, .5), (.6, np.inf)]:
             with self.subTest(amount=amount, pivot=pivot), self.assertRaises(ValueError):
                 OutputDensitySettings(amount=amount, pivot=pivot)

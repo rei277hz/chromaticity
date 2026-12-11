@@ -138,7 +138,7 @@ _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
     name = "fit-full-32",
     args = ["--cube", "$(location :target_lut)", "--variant", "full", "--starts", "32"],
     outputs = {
-        "cube": "full-32.cube",
+        "cube": "full.cube",
         "report": "report.json",
         "residuals": "residuals.npy",
     },

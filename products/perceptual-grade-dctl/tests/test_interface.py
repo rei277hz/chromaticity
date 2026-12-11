@@ -20,9 +20,9 @@ class InterfaceTests(unittest.TestCase):
         ranges = {
             "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
                       for field, limits in (("exposureStops", (0, -.5, .5, .01)),
-                                            ("radialSpread", (0, -100, 200, .1)),
+                                            ("radialSpread", (0, -100, 150, .1)),
                                             ("radialHueOffset", (0, -180, 180, .1)),
-                                            ("perpendicularSpread", (0, -95, 95, .1)),
+                                            ("perpendicularSpread", (0, -95, 150, .1)),
                                             ("perpendicularHueOffset", (0, -90, 90, .1)))}
                      | {"halfInfluenceSaturation": (.25, .05, 1., .01)},
             "appearance": {"saturationGain": (1, .1, 4, .01), "saturationContrast": (1, .1, 4, .01),
@@ -38,6 +38,10 @@ class InterfaceTests(unittest.TestCase):
                     self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
                     self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max", "step")), limits)
         tone = {item["name"]: item for item in oracle.ui("tone_stage")}
+        for name, minimum, maximum in (("inputShadows", .01, 50), ("inputMidtones", .1, 250),
+                                      ("inputWhite", 1, 1000), ("inputHighlights", 10, 10000)):
+            with self.subTest(slider=name):
+                self.assertEqual((tone[name]["min"], tone[name]["max"]), (minimum, maximum))
         self.assertEqual(tuple(tone["blackCompression"][key] for key in ("default", "min", "max")),
                          (0, 0, 10))
         for locale, half_label, appearance_labels in (
@@ -117,7 +121,7 @@ class InterfaceTests(unittest.TestCase):
                 if stage == "output_new":
                     toggle = records["saturationCompression"]
                     self.assertEqual((toggle["type"], toggle["default"]), ("DCTLUI_CHECK_BOX", 0))
-                    values = (("subtractiveDensity", .05, 0., .6), ("densityPivot", .7, .05, 2.),
+                    values = (("subtractiveDensity", .05, 0., 1.), ("densityPivot", .7, .05, 2.),
                               ("saturationKnee", .7, 0., 2.), ("saturationCeiling", .9, 0., 2.))
                     for name, default, minimum, maximum in values:
                         fields = ("type", "default", "min", "max", "step")

@@ -44,8 +44,8 @@ class OutputDensitySettings:
             amount, pivot = float(self.amount), float(self.pivot)
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError('Output density controls must be finite numbers') from error
-        if not math.isfinite(amount) or not 0. <= amount <= .6:
-            raise ValueError('Output density amount must be finite and between 0 and 0.6')
+        if not math.isfinite(amount) or not 0. <= amount <= 1.:
+            raise ValueError('Output density amount must be finite and between 0 and 1')
         if not math.isfinite(pivot) or not .05 <= pivot <= 2.:
             raise ValueError('Output density pivot must be finite and between 0.05 and 2')
         object.__setattr__(self, 'amount', amount)

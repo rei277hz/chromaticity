@@ -21,7 +21,7 @@ applies. The Warp panel exposes this setting for Grades and selected
 Stack entries. It defaults to 0.25 and ranges from 0.05 to 1. Older files
 with exposure stops beyond ±0.5 evaluate at the nearest limit, including
 animated frames.
-Radial spread ranges from −100% to +200%, and perpendicular spread from −95% to +95%.
+Radial spread ranges from −100% to +150%, and perpendicular spread from −95% to +150%.
 Radial hue offset ranges from −180° to +180°, and perpendicular hue offset from
 −90° to +90°. Grade edits use certified per-grade limits. Dragging a
 perpendicular diamond changes only the selected
@@ -42,8 +42,9 @@ The reference model proves that all six anchors can independently use ±10% spre
 ±12° hue offsets and the full ±0.5-stop range simultaneously. Larger shape settings
 are accepted when all six sectors pass the grade-specific certificate.
 
-Tone includes the four input anchors, Fit, Peak, and Black Compression, whose
-range extends to 10 nits. Adaptance’s **Half-Influence Saturation** measures
+Tone requires strictly increasing input anchors. Shadows range from 0.01 to 50 nits,
+Midtones from 0.1 to 250, White from 1 to 1000, and Highlights from 10 to 10000.
+Fit ranges from −2 to +2, and Black Compression from 0 to 10 nits. Adaptance’s **Half-Influence Saturation** measures
 where the displacement from a small tint falls to half its neutral value.
 For larger tints, its direct rational falloff broadens to preserve invertibility.
 Appearance applies Saturation Contrast around Saturation Pivot, followed by
@@ -52,7 +53,7 @@ adjustments in stops, weighted by lightness and saturation. Tone Crossover
 Width ranges from 0.25× to 2× and defaults to 1×. The Output section includes
 density controls and optional saturation compression. Density saturation
 midpoint and saturation knee default to 0.7, saturation ceiling defaults to 0.9,
-and their upper limits are 2.0. Subtractive density defaults to 0.05.
+and their upper limits are 2.0. Subtractive Density ranges from 0 to 1 and defaults to 0.05.
 
 Standalone Grade maps out-of-bounds colors to the ACEScg/AP1 cube after
 density and saturation compression. It measures hue around D65 and tests

@@ -240,11 +240,14 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
                  "gradient_per_native_unit": gradients, "jax_loss": jax_loss,
                  "exported_cube_loss": encoded_loss, "max_jax_ocio_linear_rgb_difference": linear_disagreement},
     }
+    if model is not linear:
+        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000,
+                          "remap_fit_domain": "continuous [-2, 2]",
+                          "tone_hk_influence": "fitter-only [0, 100] percent, default 100"}
     if model is linear:
         report["gradient_check_and_timing"] = warm_timing(ap1, targets, weights)
     elif model is joint:
-        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000, "remap_fit_domain": "continuous [-2, 2]",
-                          "subtractive_density": 0, "saturation_compression": False}
+        report["tone"].update(subtractive_density=0, saturation_compression=False)
         if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
             report["linear_baseline"] = {
                 "recorded_loss": BASELINE_LOSS, "source_commit": "41515a6d405c",
@@ -255,7 +258,6 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
                                 max_iterations=full_search.MAX_ITERATIONS,
                                 correction_pairs=full_search.MEMORY,
                                 start_count=len(records))
-        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000, "remap_fit_domain": "continuous [-2, 2]"}
         report["output"] = {"saturation_compression": True, "hk_repair": True, "native_ap1_projection": True}
         report["search"]["cpu_usage"] = utilization
         if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:

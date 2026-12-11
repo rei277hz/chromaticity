@@ -1,4 +1,4 @@
-"""Fifteen-control benchmark: Grade Linear, Tone, H–K repair and native AP1 guard."""
+"""Grade Linear and Tone with H–K repair and the native AP1 guard."""
 import jax.numpy as jnp
 import numpy as np
 

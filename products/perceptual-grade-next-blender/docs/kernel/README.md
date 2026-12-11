@@ -465,8 +465,9 @@ not pass through unchanged.
 
 `LinearSettings.balance` uses reference gain `2**(-balance)`. A future adapter
 for the old UI must negate its convention. `matrix` replaces the derived XYZ
-transform and may be singular. `ToneSettings` has four `input_nits` for
-Shadows, Midtones, White and Highlights, plus `fit`, `reference_nits` and
+transform and may be singular. `ToneSettings` has four strictly increasing `input_nits` for
+Shadows (0.01–50), Midtones (0.1–250), White (1–1000) and Highlights
+(10–10000). It also specifies `fit`, `reference_nits` and
 `peak_nits`. Black Compression is a separate reversible control. After
 reconstructing the pre-Warp state, Grade Stack inversion undoes the two
 Unified Chroma maps analytically at the Tone output's `|J_A|`. It then solves

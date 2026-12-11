@@ -58,11 +58,11 @@ search profile does not prove global reachability or enumerate every root.
 | Stage | Settings fields | Defaults and ranges |
 | --- | --- | --- |
 | Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform, directional balance, spread, and heading precede cone encoding. |
-| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `half_influence_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100%, 200%]`, radial hue `[-180°, 180°]`, perpendicular spread `[-95%, 95%]`, and perpendicular hue `[-90°, 90°]`. The half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
-| Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Four positive increasing input anchors `(3.148082606120999, 36.54, 203, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
+| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `half_influence_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100%, 150%]`, radial hue `[-180°, 180°]`, perpendicular spread `[-95%, 150%]`, and perpendicular hue `[-90°, 90°]`. The half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
+| Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Shadows, Midtones, White and Highlights must increase strictly within `[0.01, 50]`, `[0.1, 250]`, `[1, 1000]` and `[10, 10000]` nits, respectively. Defaults are `(3.148082606120999, 36.54, 203, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
 | Adaptance | Four `targets` a/b pairs and `half_influence_saturation` | Targets default to zero in `[-100, 100]`; Half-Influence Saturation defaults to 0.25 in `[0.05, 1]`. |
 | Appearance | `saturation_gain`, `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Gain and contrast default to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
-| Export | `output_density`, `output_compression` | Density amount defaults to 0.05 in `[0, 0.6]`, with pivot 0.7 in `[0.05, 2]`. Saturation compression is disabled by default with knee 0.7 and ceiling 0.9. When enabled, `0 ≤ knee < ceiling ≤ 2`. |
+| Export | `output_density`, `output_compression` | Density amount defaults to 0.05 in `[0, 1]`, with pivot 0.7 in `[0.05, 2]`. Saturation compression is disabled by default with knee 0.7 and ceiling 0.9. When enabled, `0 ≤ knee < ceiling ≤ 2`. |
 
 Dictionary values are accepted for the nested Warp, Tone, Adaptance,
 Appearance, and Export settings. Their field names are the same as the Python

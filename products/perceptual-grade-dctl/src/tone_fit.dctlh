@@ -6,7 +6,12 @@ typedef struct {
 } PGToneFit;
 
 __DEVICE__ int pg_tone_input_valid(PGFour levelNits, int fit, int peakIndex) {
-    return pg_four_finite(levelNits) && fit >= -2 && fit <= 6 && peakIndex >= 0 && peakIndex <= 3;
+    return levelNits.s >= 0.01f && levelNits.s <= 50.0f &&
+           levelNits.m >= 0.1f && levelNits.m <= 250.0f &&
+           levelNits.w >= 1.0f && levelNits.w <= 1000.0f &&
+           levelNits.h >= 10.0f && levelNits.h <= 10000.0f &&
+           levelNits.s < levelNits.m && levelNits.m < levelNits.w && levelNits.w < levelNits.h &&
+           fit >= -2 && fit <= 2 && peakIndex >= 0 && peakIndex <= 3;
 }
 
 __DEVICE__ int pg_tone_default_levels(PGFour levelNits, int peakIndex) {

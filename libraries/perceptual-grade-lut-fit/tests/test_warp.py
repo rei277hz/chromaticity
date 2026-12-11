@@ -38,9 +38,12 @@ class WarpTests(unittest.TestCase):
 
     def test_product_certificate(self):
         sliders = warp.DEFAULTS.copy()
-        sliders[:-1].reshape(6, 5)[:] = [.5, 95., 90., 95., 90.]
+        sliders[:-1].reshape(6, 5)[:] = [.5, 150., 90., 150., 90.]
         self.assertTrue(warp.certified(sliders))
-        for index, value in [(1, -100.), (0, .501), (30, np.nan)]:
+        np.testing.assert_allclose(warp.apply(self.samples, sliders),
+                                   warp.reference_apply(self.samples, sliders), atol=1e-12)
+        for index, value in [(1, -100.), (1, 150.1), (3, -95.1), (3, 150.1),
+                             (0, .501), (30, np.nan)]:
             invalid = warp.DEFAULTS.copy()
             invalid[index] = value
             self.assertFalse(warp.certified(invalid))

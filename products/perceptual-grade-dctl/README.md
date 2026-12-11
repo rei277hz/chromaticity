@@ -46,9 +46,9 @@ copies in reverse order: Appearance, Adaptation, Tone, then Warp. Use matching
 settings and Peak Nits.
 
 Warp has six fixed input hues at 60° intervals in the modCAM16 opponent plane:
-30°, 90°, 150°, 210°, 270°, and 330°. **Radial Spread** (−100% to +200%) and **Radial Hue Offset**
+30°, 90°, 150°, 210°, 270°, and 330°. **Radial Spread** (−100% to +150%) and **Radial Hue Offset**
 (−180° to +180°) change the length and direction of the anchor's own color
-axis. **Perpendicular Spread** (−95% to +95%) and **Perpendicular Hue Offset**
+axis. **Perpendicular Spread** (−95% to +150%) and **Perpendicular Hue Offset**
 (−90° to +90°) adjust the axis 90° counterclockwise from it. Adjust the radial
 controls to move a color on the anchor. Adjust the perpendicular controls to shape nearby hues while keeping
 the anchor color in place. Between anchors, Warp blends the two axis
@@ -63,6 +63,10 @@ ranges from 0.05 to 1.00 and defaults to 0.25. With that default, an input
 with `C = 10` and `J_A = 40` receives +0.25 stop from a +0.5-stop edit.
 The fraction of the interpolated stops is `C² / (C² + (h |J_A|)²)`. Warp measures saturation before Spread and Hue Offset, and its slider
 operates independently of Adaptation.
+
+Cone Tone requires strictly increasing input levels. The ranges in nits are
+0.01–50 for Shadows, 0.1–250 for Midtones, 1–1000 for White and 10–10000 for
+Highlights. Remap Fit ranges from −2 to +2.
 
 Adaptation uses its own **Half-Influence Saturation** setting. At signed
 achromatic lightness `J_A`, let `R = h |J_A|` and let `T` be the interpolated
@@ -95,7 +99,7 @@ modCAM16 achromatic lightness magnitude after H–K repair. It preserves the
 lightness sign, chroma, and hue. For saturation `s = C / |J_A|` and **Density
 Pivot** `p`, it multiplies `|J_A|` by `10^(-D * s² / (s² + p²))`, where `D`
 is the density amount. Exact neutrals pass through. At the pivot, half the
-density applies. Density ranges from 0 to 0.60 and defaults to 0.05. The
+density applies. Density ranges from 0 to 1.00 and defaults to 0.05. The
 pivot ranges from 0.05 to 2.0 and defaults to 0.70. Both controls must be finite
 and within their ranges. The calculation uses modCAM16 coordinates alone.
 

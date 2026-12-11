@@ -797,22 +797,16 @@ def _signature(kind, values, working_space):
     return hashlib.sha256(payload).hexdigest()
 
 
+def _tone_input_nits(settings):
+    # RNA stores binary32 controls; recover exact declared defaults and endpoints.
+    return tuple(_rna_bounded_float(getattr(settings, name), (TONE_DEFAULTS[name], *limits))
+                 for name, limits in zip(TONE_LEVEL_FIELDS, TONE_LIMITS))
+
+
 def _tone_settings(settings):
-    # RNA stores binary32 defaults; retain their exact declared portable values.
-    defaults = ToneSettings()
-    values = []
-    import struct
-    for name, default in zip(TONE_LEVEL_FIELDS, defaults.input_nits):
-        value = float(getattr(settings, name))
-        # Use the same binary32 round-trip as Blender's RNA storage.
-        native_default = struct.unpack("f", struct.pack("f", default))[0]
-        values.append(default if value == native_default else value)
-    black = float(settings.black_compression_nits)
-    if black == struct.unpack("f", struct.pack("f", defaults.black_compression_nits))[0]:
-        black = defaults.black_compression_nits
     return ToneSettings(
-        input_nits=tuple(values), fit=settings.fit, peak_nits=int(settings.peak_nits),
-        black_compression_nits=black,
+        input_nits=_tone_input_nits(settings), fit=settings.fit, peak_nits=int(settings.peak_nits),
+        black_compression_nits=settings.black_compression_nits,
     )
 
 
@@ -3595,7 +3589,7 @@ def _edit_gizmo_gesture(window_key, token, node, values, *, warp_point=None,
             values = project_source_white(values)
         elif fields[0] in TONE_LEVEL_FIELDS:
             values = (clamp_tone_anchor(
-                _tone_settings(controls), TONE_LEVEL_FIELDS.index(fields[0]), values[0],
+                _tone_input_nits(controls), TONE_LEVEL_FIELDS.index(fields[0]), values[0],
             ),)
         else:
             limits = tuple(controls.bl_rna.properties[name] for name in fields)
@@ -4896,8 +4890,7 @@ def _select_peak(settings, peak_nits, context, *, peak_changed=False):
     if settings.as_pointer() in _syncing or _frame_change_active:
         return False
     needs_assignment = settings.peak_nits != peak_nits
-    controls = _tone_settings(settings)
-    highlight = clamp_tone_anchor(controls, 3, float(peak_nits))
+    highlight = clamp_tone_anchor(_tone_input_nits(settings), 3, float(peak_nits))
     highlight = float(np.float32(highlight))
     highlight_changed = settings.input_highlights != highlight
     if not (peak_changed or needs_assignment or highlight_changed):
@@ -4930,9 +4923,9 @@ def _tone_anchor_changed(index):
         if holder is None:
             return
         name = TONE_LEVEL_FIELDS[index]
-        controls = _tone_settings(settings)
-        value = clamp_tone_anchor(controls, index, float(getattr(settings, name)))
-        if abs(value - getattr(settings, name)) > 1e-6:
+        input_nits = _tone_input_nits(settings)
+        value = float(np.float32(clamp_tone_anchor(input_nits, index, input_nits[index])))
+        if value != getattr(settings, name):
             with _suspend(settings):
                 setattr(settings, name, value)
         _tone_changed(settings, context)

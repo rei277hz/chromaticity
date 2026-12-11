@@ -385,6 +385,11 @@ class PreparationTests(unittest.TestCase):
     def test_default_output_density_is_not_an_identity_grade(self):
         self.assertFalse(prepare(Settings()).identity_grade)
 
+    def test_output_subtractive_density_accepts_one_and_rejects_larger_amounts(self):
+        self.assertEqual(OutputSettings(density=1.).density, 1.)
+        with self.assertRaises(ValueError):
+            OutputSettings(density=1.01)
+
     def test_saturation_compression_preserves_chroma_below_its_knee(self):
         appearance = np.array(((30., 2., 1.), (30., 30., 40.)))
         settings = OutputSettings(

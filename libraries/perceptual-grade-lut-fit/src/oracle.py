@@ -26,11 +26,11 @@ def display_encoded(graded_ap1):
 
 def replay(theta, input_ap1):
     theta = np.asarray(theta, dtype=np.float64)
-    if theta.shape not in ((9,), (15,), (len(full.NAMES),)):
-        raise ValueError("Expected 9, 15 or 66 Grade controls")
+    if theta.shape not in ((len(linear.NAMES),), (len(joint.NAMES),), (len(full.NAMES),)):
+        raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(full.NAMES)} Grade controls")
     to_ap1 = linear.XYZ_D65_TO_AP1 @ linear.reference_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
     graded = input_ap1 @ to_ap1.T
-    if theta.size == 15:
+    if theta.size == len(joint.NAMES):
         graded = joint.reference_guarded_ap1(graded, theta[9:])
     elif theta.size == len(full.NAMES):
         graded = full.reference_guarded_ap1(graded, theta)

@@ -47,9 +47,9 @@ class Warp6Tests(unittest.TestCase):
     def test_animation_projection_preserves_independent_exposure(self):
         settings = Warp6Settings(
             exposure_stops=(.5, -.375, .25, -.125, .0625, -.25),
-            radial_spread=(200., -100., 200., -100., 200., -100.),
+            radial_spread=(150., -100., 150., -100., 150., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
-            perpendicular_spread=(95., -95., 95., -95., 95., -95.),
+            perpendicular_spread=(150., -95., 150., -95., 150., -95.),
             perpendicular_hue_offset=(90., -90., 90., -90., 90., -90.),
         )
         projected = project(settings)
@@ -132,15 +132,15 @@ class Warp6Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Warp6Settings(half_influence_saturation=half)
 
-    def test_spread_endpoints_certify_without_extending_hue_limits(self):
-        for field, values in (("radial_spread", (-100., 200.)),
-                              ("perpendicular_spread", (-95., 95.)),
+    def test_spread_endpoints_and_certificate(self):
+        for field, values in (("radial_spread", (-100., 150.)),
+                              ("perpendicular_spread", (-95., 150.)),
                               ("perpendicular_hue_offset", (-90., 90.))):
             self.assertEqual(FIELD_RANGES[field], values)
             for value in (values[0] - .01, values[1] + .01):
                 with self.assertRaises(ValueError):
                     Warp6Settings(**{field: (value,) * 6})
-        for radial, tangent in ((200., 95.), (-95., -95.)):
+        for radial, tangent in ((150., 150.), (-95., -95.)):
             settings = Warp6Settings(radial_spread=(radial,) * 6,
                                      perpendicular_spread=(tangent,) * 6)
             self.assertTrue(certificate(settings))
@@ -281,9 +281,9 @@ class Warp6Tests(unittest.TestCase):
     def test_all_projected_values_stay_inside_the_authored_control_bounds(self):
         candidate = Warp6Settings(
             exposure_stops=(.5, -.5, .5, -.5, .5, -.5),
-            radial_spread=(200., -100., 200., -100., 200., -100.),
+            radial_spread=(150., -100., 150., -100., 150., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
-            perpendicular_spread=(95., -95., 95., -95., 95., -95.),
+            perpendicular_spread=(150., -95., 150., -95., 150., -95.),
             perpendicular_hue_offset=(90., -90., 90., -90., 90., -90.),
         )
         projected = project(candidate)

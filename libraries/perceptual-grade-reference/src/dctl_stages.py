@@ -25,8 +25,10 @@ class ToneStageSettings:
     def __post_init__(self):
         levels = np.asarray(self.input_nits, dtype=np.float64)
         if (levels.shape != (4,) or not np.isfinite(levels).all()
-                or np.any(levels <= 0.0) or np.any(np.diff(levels) <= 0.0)):
-            raise ValueError("Tone input levels must be four increasing positive values")
+                or np.any(levels < (0.01, 0.1, 1.0, 10.0))
+                or np.any(levels > (50.0, 250.0, 1000.0, 10000.0))
+                or np.any(np.diff(levels) <= 0.0)):
+            raise ValueError("Tone input levels must be strictly increasing and within their slider ranges")
         if self.reference_nits != 203.0:
             raise ValueError("Tone reference must be 203 nits")
         if self.peak_nits not in (500, 1000, 2000, 4000):

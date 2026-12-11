@@ -10,13 +10,13 @@ jax.config.update("jax_enable_x64", True)
 
 
 def controls(theta):
-    if np.shape(theta) == (9,):
+    if np.shape(theta) == (len(linear.NAMES),):
         return linear
-    if np.shape(theta) == (15,):
+    if np.shape(theta) == (len(joint.NAMES),):
         return joint
     if np.shape(theta) == (len(full.NAMES),):
         return full
-    raise ValueError("Expected 9, 15 or 66 Grade controls")
+    raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(full.NAMES)} Grade controls")
 
 
 def shape(theta, input_ap1, *, black_j=None):

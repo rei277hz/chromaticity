@@ -113,7 +113,7 @@ class StageChainTests(unittest.TestCase):
         # The first sector spans 182 degrees, so endpoint cross products alone
         # cannot bracket the inverse. The other presets cross the +/-180 cut.
         for offsets, stops, spread in (((-61, 61, 37, 13, -11, -36), 0., 0.),
-                                       ((90,) * 6, .5, 95.), ((-90,) * 6, -.5, -95.)):
+                                       ((90,) * 6, .5, 150.), ((-90,) * 6, -.5, -95.)):
             settings = {f"{axis}HueOffset{angle}": value for axis in ("radial", "perpendicular")
                         for angle, value in zip(range(30, 360, 60), offsets)}
             settings.update({f"{axis}Spread{angle}": spread for axis in ("radial", "perpendicular")
@@ -160,7 +160,6 @@ class StageChainTests(unittest.TestCase):
         marker = np.tile([400., 0., 400.], (len(wire), 1))
         # Uniform gain and rotation are invertible, isolating the slider bounds.
         for fields, bound in ((("exposureStops",), .501),
-                              (("perpendicularSpread", "radialSpread"), 95.1),
                               (("perpendicularHueOffset", "radialHueOffset"), 90.1)):
             for value in (bound, -bound):
                 settings = {f"{field}{angle}": value for field in fields for angle in range(30, 360, 60)}
@@ -168,8 +167,11 @@ class StageChainTests(unittest.TestCase):
                     with self.subTest(fields=fields, value=value, direction=direction):
                         result = oracle.run("warp6", wire, dict(settings, direction=direction))
                         np.testing.assert_array_equal(result, marker)
-        for radial in (-100.1, 200.1):
-            np.testing.assert_array_equal(oracle.run("warp6", wire, {"radialSpread30": radial}), marker)
+        for field, values in (("radialSpread", (-100.1, 150.1)),
+                              ("perpendicularSpread", (-95.1, 150.1))):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    np.testing.assert_array_equal(oracle.run("warp6", wire, {field + "30": value}), marker)
         for half in (.049, 1.001, float("nan")):
             for direction in (0, 1):
                 with self.subTest(half=half, direction=direction):

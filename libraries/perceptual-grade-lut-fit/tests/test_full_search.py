@@ -9,13 +9,13 @@ from color_tools.perceptual_grade_lut_fit import full, full_search
 class FullSearchTests(unittest.TestCase):
     def test_deterministic_certified_starts_and_warm_settings(self):
         starts = full_search.initial_points()
-        self.assertEqual(starts.shape, (128, 66))
+        self.assertEqual(starts.shape, (128, 67))
         np.testing.assert_array_equal(starts, full_search.initial_points())
         self.assertEqual(len(np.unique(starts, axis=0)), len(starts))
         self.assertTrue(np.all((0. <= starts) & (starts <= 1.)))
         self.assertTrue(all(full.warp_certified_unit(point) for point in starts))
         warm = full_search.warm_settings()
-        np.testing.assert_array_equal(warm[:15], full_search.TONE_BASELINE_SETTINGS)
+        np.testing.assert_array_equal(warm[:full.WARP.start], full_search.TONE_BASELINE_SETTINGS)
         self.assertEqual(warm[full.NAMES.index("subtractive_density")], 0.)
         np.testing.assert_allclose(full.from_unit(starts[0]), full.DEFAULTS, atol=1e-10)
         np.testing.assert_allclose(full.from_unit(starts[1]), warm, atol=1e-10)

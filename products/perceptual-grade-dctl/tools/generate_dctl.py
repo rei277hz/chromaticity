@@ -40,9 +40,9 @@ def number(value):
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
     "exposureStops": (-0.5, 0.5, 0.01),
-    "radialSpread": (-100, 200, 0.1),
+    "radialSpread": (-100, 150, 0.1),
     "radialHueOffset": (-180, 180, 0.1),
-    "perpendicularSpread": (-95, 95, 0.1),
+    "perpendicularSpread": (-95, 150, 0.1),
     "perpendicularHueOffset": (-90, 90, 0.1),
 }
 

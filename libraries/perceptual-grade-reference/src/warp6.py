@@ -105,9 +105,9 @@ class Warp6Settings:
     def __post_init__(self):
         bounds = (
             ("exposure_stops", -0.5, 0.5),
-            ("radial_spread", -100.0, 200.0),
+            ("radial_spread", -100.0, 150.0),
             ("radial_hue_offset", -180.0, 180.0),
-            ("perpendicular_spread", -95.0, 95.0),
+            ("perpendicular_spread", -95.0, 150.0),
             ("perpendicular_hue_offset", -90.0, 90.0),
         )
         for name, low, high in bounds:

@@ -68,6 +68,25 @@ class NumericalTests(unittest.TestCase):
                                                  inputMidtones=42, remapFit=2))
         self.compare("tone_stage", wire, dict(blackCompression=1., inputShadows=4.))
 
+    def test_tone_landmark_minima(self):
+        settings = dict(inputShadows=.01, inputMidtones=.1, inputWhite=1., inputHighlights=10.)
+        wire = cone.from_xyz(SAMPLES[:3])
+        forward = self.compare("tone_stage", wire, settings)
+        self.assert_stage_close(self.compare("tone_stage", forward, dict(settings, direction=1)), wire)
+        for name, minimum in settings.items():
+            below = np.nextafter(np.float32(minimum), np.float32(0.))
+            with self.subTest(slider=name):
+                actual = oracle.run("tone_stage", wire[:1], settings | {name: float(below)})
+                np.testing.assert_array_equal(actual, [[400., 0., 400.]])
+
+    def test_tone_rejects_unordered_and_out_of_range_landmarks(self):
+        wire = cone.from_xyz(SAMPLES[:1])
+        settings = dict(inputShadows=2., inputMidtones=20., inputWhite=200., inputHighlights=1000.)
+        for edit in ({"inputMidtones": 2.}, {"inputWhite": 19.}, {"inputHighlights": 10001.}):
+            with self.subTest(edit=edit):
+                np.testing.assert_array_equal(oracle.run("tone_stage", wire, settings | edit),
+                                              [[400., 0., 400.]])
+
     def test_black_compression_orders_dark_ramp_and_keeps_highlight_target(self):
         settings = dict(inputShadows=2., inputMidtones=28., inputWhite=195.,
                         inputHighlights=1500., peakNits=2, blackCompression=1.8)
@@ -173,7 +192,7 @@ class NumericalTests(unittest.TestCase):
         chroma = np.array([0., 1.2, 12., 48., 20.])
         wire = cone.response(ja, chroma * .8, chroma * .6).astype("f4")
         baseline = self.compare("output_new", wire, {"subtractiveDensity": 0.})
-        settings = dict(subtractiveDensity=.4, densityPivot=.5)
+        settings = dict(subtractiveDensity=1., densityPivot=.5)
         dense = self.compare("output_new", wire, settings)
         np.testing.assert_array_equal(baseline, self.compare("output_new", wire, {"densityPivot": 2., "subtractiveDensity": 0.}))
 
@@ -221,7 +240,7 @@ class NumericalTests(unittest.TestCase):
         wire = cone.from_xyz(SAMPLES[:1])
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
         for settings in ({"subtractiveDensity": float("nan")}, {"subtractiveDensity": float("inf")},
-                         {"subtractiveDensity": -.01}, {"subtractiveDensity": .61},
+                         {"subtractiveDensity": -.01}, {"subtractiveDensity": 1.01},
                          {"densityPivot": float("nan")}, {"densityPivot": float("inf")},
                          {"densityPivot": .049}, {"densityPivot": 2.01}):
             with self.subTest(settings=settings):

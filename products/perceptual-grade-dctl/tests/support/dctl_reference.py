@@ -49,7 +49,7 @@ def warp6(wire, controls):
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
     half_saturation = controls.get("halfInfluenceSaturation", .25)
-    for values, low, high in ((exposure, -.5, .5), (radial_spread, -100., 200.), (tangent_spread, -95., 95.),
+    for values, low, high in ((exposure, -.5, .5), (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
                               (radial_offset, -180., 180.), (tangent_offset, -90., 90.),
                               (half_saturation, .05, 1.)):
         if not np.all((low <= values) & (values <= high)):

@@ -11,12 +11,14 @@ from color_tools.perceptual_grade_lut_fit import (
 class FullFitTests(unittest.TestCase):
     def test_complete_forward_replay_and_native_derivatives(self):
         theta = full.DEFAULTS.copy()
-        theta[:15] += [-.4, .005, -.003, .02, -.04, 10., -1., 2., -1., 2., 5., -13., 180., .1, .45]
-        theta[15:45] = np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(np.linspace(-1., 1., 6), 5)
-        theta[46:] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75, .3,
-                      1.07, 1.15, .4, -.2, .35, .6, .8, .09, .55, .12, .9]
-        self.assertEqual(len(set(full.NAMES)), 66)
-        self.assertEqual(full.NAMES[:15], joint.NAMES)
+        theta[:full.WARP.start] += [-.4, .005, -.003, .02, -.04, 10., -1., 2., -1.,
+                                    2., 5., -13., 180., .1, .45, -50.]
+        theta[full.WARP.start:full.WARP.stop-1] = np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(
+            np.linspace(-1., 1., 6), 5)
+        theta[full.EFFECTS] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75, .3,
+                               1.07, 1.15, .4, -.2, .35, .6, .8, .09, .55, .12, .9]
+        self.assertEqual(len(set(full.NAMES)), 67)
+        self.assertEqual(full.NAMES[:full.WARP.start], joint.NAMES)
         np.testing.assert_allclose(full.from_unit(full.to_unit(theta)), theta, atol=1e-10)
         scene = linear.cineon_to_ap1(cube.coordinates(5))
         codes, _ = oracle.replay(theta, scene)
@@ -34,7 +36,7 @@ class FullFitTests(unittest.TestCase):
                        warp.UPPER - warp.LOWER, stages.UPPER - stages.LOWER]
         for i, (name, step) in enumerate(zip(full.NAMES, widths * 1e-7, strict=True)):
             with self.subTest(slider=name):
-                delta = np.zeros(66)
+                delta = np.zeros_like(theta)
                 delta[i] = step
                 central = float(loss(theta + delta, scene, target) - loss(theta - delta, scene, target)) / (2 * step)
                 np.testing.assert_allclose(gradient[name], central, rtol=1e-3, atol=3e-5)
@@ -44,7 +46,7 @@ class FullFitTests(unittest.TestCase):
         for invalid in ("warp", "knee"):
             theta = full.DEFAULTS.copy()
             if invalid == "warp":
-                theta[16] = -100.  # Collapse the red anchor's radial column.
+                theta[full.NAMES.index("warp_radial_spread_30")] = -100.
             else:
                 theta[-2] = theta[-1]
             for forward in (objective.shape, oracle.replay):

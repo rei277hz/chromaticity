@@ -14,7 +14,7 @@ TONE_BASELINE_SETTINGS = (
     1.3249917256901131, .3111536466119901, .31965874029185065,
     -.028799834354865217, .010587672252583946, -4.715633573918666,
     -13.768695179664519, 2.9707532771398633, .18154444236841982,
-    .01, 15.275842688510771, 1000., 10000., 10., -.07867398408241333,
+    .01, 15.275842688510771, 1000., 10000., 10., -.07867398408241333, 100.,
 )
 # Only the four geometric sliders at each anchor enter the sector certificate.
 # Exposure and both saturation gates can still move at a sector boundary.
@@ -23,9 +23,9 @@ _GEOMETRY = _ANCHOR_GEOMETRY.ravel()
 
 
 def warm_settings():
-    """Embed the previous 15-slider winner, with zero density and compression on."""
+    """Embed the previous winner at full H–K influence, with zero density and compression on."""
     theta = full.DEFAULTS.copy()
-    theta[:15] = TONE_BASELINE_SETTINGS
+    theta[:full.WARP.start] = TONE_BASELINE_SETTINGS
     theta[full.NAMES.index("subtractive_density")] = 0.
     return theta
 

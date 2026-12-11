@@ -38,11 +38,12 @@ class StageTests(unittest.TestCase):
         self.assertLess(result[5, 1], 4.5)
         self.assertGreater(result[5, 1], 4.49999)
 
-        sliders[-4] = .4
+        sliders[-4] = 1.
+        self.assertEqual(stages.to_unit(sliders)[-4], 1.)
         joint = np.asarray(stages.output(samples, sliders))
         np.testing.assert_allclose(joint, stages.reference_output(samples, sliders), atol=5e-14)
         self.assertLess(joint[-1, 1], result[-1, 1])
-        self.assertLess(joint[-1, 0], samples[-1, 0])
+        self.assertAlmostEqual(joint[-1, 0], .1 * samples[-1, 0])
 
     def test_ordered_native_parameter_mapping(self):
         for unit in (np.zeros(20), np.ones(20), stages.to_unit(self.sliders),

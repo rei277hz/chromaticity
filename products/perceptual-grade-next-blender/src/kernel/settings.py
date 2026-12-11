@@ -11,6 +11,7 @@ SATURATION_AXIS_SCALE = 34.09902169100728 / 75.0
 D65 = (.3127, .329)
 SPACES = ('Linear Rec.709', 'Linear Rec.2020', 'ACEScg')
 TONE_PEAKS = (500, 1000, 2000, 4000)
+TONE_INPUT_LIMITS = ((.01, 50.), (.1, 250.), (1., 1000.), (10., 10000.))
 TONE_LIMITS = {
     'black_compression_nits': (0., 10.),
 }
@@ -21,7 +22,7 @@ APPEARANCE_LIMITS = {
     'tone_crossover_width': (.25, 2.),
 }
 OUTPUT_LIMITS = {
-    'density': (0., .6), 'density_pivot': (.05, 2.),
+    'density': (0., 1.), 'density_pivot': (.05, 2.),
     'saturation_knee': (0., 2.), 'saturation_ceiling': (0., 2.),
 }
 ZERO42 = ((0., 0.),) * 4
@@ -57,8 +58,10 @@ class ToneSettings:
         object.__setattr__(self, 'input_nits', tuple(self.input_nits))
         values = np.asarray(self.input_nits, dtype=np.float64)
         if (values.shape != (4,) or not np.isfinite(values).all()
-                or np.any(values <= 0.) or np.any(np.diff(values) <= 0.)):
-            raise ValueError('Tone input levels must be four increasing positive values')
+                or any(not low <= value <= high
+                       for value, (low, high) in zip(values, TONE_INPUT_LIMITS))
+                or np.any(np.diff(values) <= 0.)):
+            raise ValueError('Tone input levels must be strictly increasing and within their slider ranges')
         if self.reference_nits != 203.:
             raise ValueError('Tone reference must be 203 nits')
         if self.peak_nits not in TONE_PEAKS:

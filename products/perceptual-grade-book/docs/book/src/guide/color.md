@@ -11,9 +11,9 @@ Warp has six input hue anchors, shared across all tones, at 30°, 90°, 150°,
 on either side. A hue of 0°, for example, receives equal contributions from
 330° and 30°.
 
-- **Radial Spread** (−100% to +200%) and **Radial Hue Offset** (±180°)
+- **Radial Spread** (−100% to +150%) and **Radial Hue Offset** (±180°)
   change the length and direction of the anchor's own color axis.
-- **Perpendicular Spread** (±95%) and **Perpendicular Hue Offset** (±90°)
+- **Perpendicular Spread** (−95% to +150%) and **Perpendicular Hue Offset** (±90°)
   act on the axis 90° counterclockwise from the anchor. Use these to shape
   neighboring colors while keeping a color on the anchor axis in place.
 - **Exposure** (±0.5 stop) scales signed achromatic lightness and both
@@ -79,7 +79,7 @@ Output applies the Helmholtz–Kohlrausch (H–K) lightness repair,
 **Subtractive Density**, and optional **Saturation Compression**, in that order.
 Density darkens chromatic colors by reducing the magnitude of signed achromatic
 lightness while preserving hue and chroma. It leaves exact neutrals alone.
-Density defaults to 0.05. Set it to zero to disable it. At the **Density Pivot**
+Density ranges from 0 to 1 and defaults to 0.05. Set it to zero to disable it. At the **Density Pivot**
 (default 0.70), half the selected density applies.
 
 Enable **Saturation Compression** to roll off the most saturated colors.

@@ -2045,7 +2045,7 @@ class VectorscopeTests(unittest.TestCase):
             with self.subTest(side=side):
                 start = geometry.perpendicular_point(warp, index, side)
                 tangent = start - midpoint
-                target = midpoint + 2. * tangent + .2 * np.array((-tangent[1], tangent[0]))
+                target = midpoint + 3. * tangent + .2 * np.array((-tangent[1], tangent[0]))
                 projected = geometry.project_handle(warp, index, target, side)
                 self.assertGreater(projected.perpendicular_spread[index],
                                    warp.perpendicular_spread[index])

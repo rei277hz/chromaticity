@@ -7,8 +7,9 @@ target stays fixed at the 203-nit reference.
 
 ## Set the landmarks
 
-Tone exposes **Shadows**, **Midtones**, **White**, and **Highlights** input
-levels in nits, in ascending order. Black maps to zero and Highlights maps
+Set the four input levels in strictly increasing order. The ranges in nits are
+0.01–50 for **Shadows**, 0.1–250 for **Midtones**, 1–1000 for **White**, and
+10–10000 for **Highlights**. Black maps to zero and Highlights maps
 to the selected peak. Shadows, Midtones, and White pull the curve toward
 their neutral targets. Moving the White input changes which part of the image
 approaches diffuse white. The four inputs default to approximately 3.15,
