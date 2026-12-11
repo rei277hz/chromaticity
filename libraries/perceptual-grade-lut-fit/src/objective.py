@@ -48,8 +48,8 @@ def slider_gradients(theta, input_ap1, target_ucs, weights=None):
         full.to_unit(theta)
     value, gradient = value_and_gradient(theta, input_ap1, target_ucs, weights)
     named = dict(zip(variant.NAMES, map(float, np.asarray(gradient)), strict=True))
-    if variant is not linear and theta[13] == 0:
-        named[tone.NAMES[4]] = None
+    if variant is not linear and theta[variant.BLACK_INDEX] == 0:
+        named[variant.NAMES[variant.BLACK_INDEX]] = None
     return float(value), named
 
 
@@ -57,7 +57,7 @@ def unit_loss(z, input_ap1, target_ucs, weights=None):
     variant = controls(z)
     theta = variant.from_unit(z)
     # Optimize the smooth black compression threshold even at zero nits.
-    black_j = tone.black_from_unit(z[13]) if variant is not linear else None
+    black_j = tone.black_from_unit(z[variant.BLACK_INDEX]) if variant is not linear else None
     return loss(theta, input_ap1, target_ucs, weights, black_j=black_j)
 
 

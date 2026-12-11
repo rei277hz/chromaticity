@@ -1,4 +1,4 @@
-"""Differentiable Tone with adjustable H–K influence at a fixed reference and peak."""
+"""Differentiable Tone with fixed input white, full H–K, and continuous Remap Fit."""
 from types import SimpleNamespace
 
 import jax
@@ -11,12 +11,16 @@ from color_tools.perceptual_grade_reference.responses import GAMMA, HK
 from color_tools.perceptual_grade_reference.unified_chroma import _UnifiedTone
 
 
-NAMES = ("input_shadows_nits", "input_midtones_nits", "input_white_nits",
-         "input_highlights_nits", "black_compression_nits", "remap_fit", "tone_hk_influence")
 _CANONICAL = ToneStageSettings(peak_nits=1000)
-DEFAULTS = np.array([*_CANONICAL.input_nits, _CANONICAL.black_compression_nits, _CANONICAL.fit, 100.])
-LOWER = np.array([.01, .1, 1., 10., 0., -2., 0.])
-UPPER = np.array([50., 250., 1000., 10000., 10., 2., 100.])
+INPUT_WHITE_NITS = 203.
+FIXED_SETTINGS = {"input_white_nits": INPUT_WHITE_NITS, "tone_hk_influence": 1.}
+LANDMARK_NAMES = ("input_shadows_nits", "input_midtones_nits", "input_highlights_nits")
+NAMES = (*LANDMARK_NAMES, "black_compression_nits", "remap_fit")
+BLACK_INDEX = len(LANDMARK_NAMES)
+DEFAULTS = np.array([*_CANONICAL.input_nits[:2], _CANONICAL.input_nits[3],
+                     _CANONICAL.black_compression_nits, _CANONICAL.fit])
+LOWER = np.array([.01, .1, np.nextafter(INPUT_WHITE_NITS, np.inf), 0., -2.])
+UPPER = np.array([50., np.nextafter(INPUT_WHITE_NITS, 0.), 10000., 10., 2.])
 _REFERENCE = _CANONICAL.reference_nits
 _FL, _ = response_constants(_REFERENCE)
 _WHITE_RESPONSE = _FL**.42 / (27.13 + _FL**.42)
@@ -30,8 +34,8 @@ def _neutral_j(nits):
     return jnp.where(positive, ((p / (27.13 + p)) / _WHITE_RESPONSE)**GAMMA, 0.)
 
 
-_BLACK_MAX = ((_FL * UPPER[4] / _REFERENCE)**.42 /
-              (27.13 + (_FL * UPPER[4] / _REFERENCE)**.42) / _WHITE_RESPONSE)**GAMMA
+_BLACK_MAX = ((_FL * UPPER[BLACK_INDEX] / _REFERENCE)**.42 /
+              (27.13 + (_FL * UPPER[BLACK_INDEX] / _REFERENCE)**.42) / _WHITE_RESPONSE)**GAMMA
 
 
 def black_from_unit(z_black):
@@ -47,13 +51,13 @@ def _nits_from_j(lightness):
 
 
 def from_unit(z):
-    """Log-spaced ordered landmarks, then a J threshold, Fit, and H–K influence."""
+    """Log-spaced free landmarks on either side of input white, then black and Fit."""
     z = jnp.asarray(z, dtype=jnp.float64)
     anchors = []
-    for i in range(4):
+    for i in range(len(LANDMARK_NAMES)):
         low = LOWER[i]
-        if anchors:
-            previous = anchors[-1]
+        if i == 1:
+            previous = anchors[0]
             fixed = jax.lax.stop_gradient(previous)
             # Advance one representable nit while keeping the predecessor's
             # derivative only when it sets the new lower bound.
@@ -63,22 +67,29 @@ def from_unit(z):
         # At a box endpoint keep the exact bound and its feasible-side slope.
         endpoint = jnp.where(z[i] == 0., low, jnp.where(z[i] == 1., high, value))
         anchors.append(value + jax.lax.stop_gradient(endpoint - value))
-    black_nits = _nits_from_j(black_from_unit(z[4]))
-    return jnp.stack([*anchors, jnp.where(z[4] == 1., UPPER[4], black_nits), 4. * z[5] - 2., 100. * z[6]])
+    black_unit = z[BLACK_INDEX]
+    black_nits = _nits_from_j(black_from_unit(black_unit))
+    return jnp.stack([*anchors, jnp.where(black_unit == 1., UPPER[BLACK_INDEX], black_nits),
+                      4. * z[-1] - 2.])
 
 
 def to_unit(theta):
     """Encode legal native slider values in the solver's unit box."""
     theta = np.asarray(theta, dtype=np.float64)
     if (theta.shape != (len(NAMES),) or not np.isfinite(theta).all() or np.any(theta < LOWER)
-            or np.any(theta > UPPER) or np.any(np.diff(theta[:4]) <= 0)):
-        raise ValueError("Tone requires seven in-range sliders with strictly increasing input nits")
-    low = LOWER[:4].copy()
-    low[1:] = np.maximum(low[1:], np.nextafter(theta[:3], np.inf))
-    anchors = np.log(theta[:4] / low) / np.log(UPPER[:4] / low)
-    p = (_FL * theta[4] / _REFERENCE)**.42
+            or np.any(theta > UPPER) or theta[0] >= theta[1]):
+        raise ValueError("Tone requires five in-range sliders and Shadows < Midtones < 203 < Highlights")
+    low = LOWER[:BLACK_INDEX].copy()
+    low[1] = max(low[1], np.nextafter(theta[0], np.inf))
+    anchors = np.log(theta[:BLACK_INDEX] / low) / np.log(UPPER[:BLACK_INDEX] / low)
+    p = (_FL * theta[BLACK_INDEX] / _REFERENCE)**.42
     black = ((p / (27.13 + p)) / _WHITE_RESPONSE)**GAMMA / _BLACK_MAX
-    return np.clip([*anchors, black, (theta[5] + 2.) / 4., theta[6] / 100.], 0., 1.)
+    return np.clip([*anchors, black, (theta[-1] + 2.) / 4.], 0., 1.)
+
+
+def input_nits(theta):
+    """Physical Tone curve landmarks in shadow, midtone, white, highlight order."""
+    return theta[0], theta[1], INPUT_WHITE_NITS, theta[2]
 
 
 def _compress(value, black):
@@ -123,39 +134,38 @@ def apply(chart, theta, *, black_j=None):
     ja, a, b = jnp.moveaxis(chart, -1, 0)
     chroma2 = a*a + b*b
     chroma = jnp.where(chroma2 > 0., jnp.sqrt(jnp.where(chroma2 > 0., chroma2, 1.)), 0.)
-    hk_chroma = (theta[6] / 100.) * HK * chroma
+    hk_chroma = HK * chroma
     zero_height = (hk_chroma == 0.) & (ja == 0.)
     height = jnp.sqrt(jnp.where(zero_height, 1., ja*ja + hk_chroma))
-    threshold = _neutral_j(theta[4]) if black_j is None else black_j
-    mapped = _curve(height, theta[:4], threshold, theta[5])
-    # At zero influence, a chromatic point can also have zero Tone height.
-    # Use a nonzero dormant denominator so that its unity gain differentiates safely.
+    threshold = _neutral_j(theta[BLACK_INDEX]) if black_j is None else black_j
+    mapped = _curve(height, jnp.stack(input_nits(theta)), threshold, theta[-1])
+    # Give a black row a nonzero dormant denominator for its unity gain.
     j_for_gain = jnp.where(zero_height, 1., ja)
     denominator = jnp.hypot(hk_chroma, 2. * j_for_gain * mapped) + hk_chroma
     gain = jnp.where(zero_height, 1., 2. * mapped**2 / denominator)
     output = chart * gain[..., None]
     # The reference identity shortcut must preserve parameter sensitivities.
-    identity = jnp.all(theta[:4] == jnp.asarray(DEFAULTS[:4])) & (threshold == 0.)
+    identity = jnp.all(theta[:BLACK_INDEX] == jnp.asarray(DEFAULTS[:BLACK_INDEX])) & (threshold == 0.)
     return output + jax.lax.stop_gradient(jnp.where(identity, chart - output, 0.))
 
 
 def reference_apply(chart, theta):
-    """Independent float64 reference curve with fractional Fit and adjustable H–K."""
+    """Independent float64 Tone replay with the shipped H–K term and fractional Fit."""
     theta = np.asarray(theta, dtype=np.float64)
     if (theta.shape != (len(NAMES),) or not np.isfinite(theta).all() or np.any(theta < LOWER)
             or np.any(theta > UPPER)):
         raise ValueError("Invalid Tone slider vector")
     # The shipped stage validates integer Fit. Its underlying Tone evaluator
     # already accepts a real fit and calculates the same width continuously.
-    settings = ToneStageSettings(input_nits=tuple(theta[:4]), black_compression_nits=theta[4])
+    settings = ToneStageSettings(input_nits=input_nits(theta), black_compression_nits=theta[BLACK_INDEX])
     curve = _UnifiedTone(SimpleNamespace(input_nits=settings.input_nits,
                                          black_compression_nits=settings.black_compression_nits,
-                                         peak_nits=settings.peak_nits, fit=theta[5]))
+                                         peak_nits=settings.peak_nits, fit=theta[-1]))
     chart = np.asarray(chart, dtype=np.float64)
     ja, a, b = np.moveaxis(chart, -1, 0)
     if not curve.active:
         return chart.copy()
-    hk_chroma = HK * (theta[6] / 100.) * np.hypot(a, b)
+    hk_chroma = HK * np.hypot(a, b)
     height = np.hypot(ja, np.sqrt(hk_chroma))
     mapped = curve.remap(height)
     denominator = np.hypot(hk_chroma, 2. * ja * mapped) + hk_chroma

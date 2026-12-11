@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.stats import qmc
 
-from . import full
+from . import full, warp
 
 
 SEED = 2383
@@ -10,11 +10,12 @@ START_COUNT = 128
 MAX_ITERATIONS = 1500
 MEMORY = 25
 TONE_BASELINE_LOSS = 242.83251602811552
-TONE_BASELINE_SETTINGS = (
+# The historical Linear + Tone warm recipe with the free White coordinate removed.
+TONE_WARM_SETTINGS = (
     1.3249917256901131, .3111536466119901, .31965874029185065,
     -.028799834354865217, .010587672252583946, -4.715633573918666,
     -13.768695179664519, 2.9707532771398633, .18154444236841982,
-    .01, 15.275842688510771, 1000., 10000., 10., -.07867398408241333, 100.,
+    .01, 15.275842688510771, 10000., 10., -.07867398408241333,
 )
 # Only the four geometric sliders at each anchor enter the sector certificate.
 # Exposure and both saturation gates can still move at a sector boundary.
@@ -23,21 +24,21 @@ _GEOMETRY = _ANCHOR_GEOMETRY.ravel()
 
 
 def warm_settings():
-    """Embed the previous winner at full H–K influence, with zero density and compression on."""
+    """Start from the historical seed with fixed input white and zero density."""
     theta = full.DEFAULTS.copy()
-    theta[:full.WARP.start] = TONE_BASELINE_SETTINGS
+    theta[:full.WARP.start] = TONE_WARM_SETTINGS
     theta[full.NAMES.index("subtractive_density")] = 0.
     return theta
 
 
-def _admit_start(point, origin):
+def admit_start(point, origin, decode_warp=full.warp_from_unit):
     # Contract only the Warp geometry covered by the sector certificate.
     for _ in range(64):
-        if full.warp_certified_unit(point):
+        if warp.certified(decode_warp(point)):
             return point
         point[_GEOMETRY] = (origin[_GEOMETRY] + point[_GEOMETRY]) * .5
     point[_GEOMETRY] = origin[_GEOMETRY]
-    if full.warp_certified_unit(point):
+    if warp.certified(decode_warp(point)):
         return point
     raise ValueError("The Warp start and its contraction origin are uncertified")
 
@@ -52,7 +53,7 @@ def initial_points():
 
     for i, sample in enumerate(near[:62]):
         center = reset if i % 2 == 0 else warm
-        points.append(_admit_start(np.clip(center + .24 * (sample - .5), 0., 1.), center))
+        points.append(admit_start(np.clip(center + .24 * (sample - .5), 0., 1.), center))
     for i, (sample, base_shape) in enumerate(zip(wide, base_shapes, strict=True)):
         origin = reset
         if i % 2:
@@ -62,7 +63,7 @@ def initial_points():
             theta = full.DEFAULTS.copy()
             theta[_ANCHOR_GEOMETRY] = [spread, rotation, spread, rotation]
             origin = full.to_unit(theta)
-        points.append(_admit_start(sample.copy(), origin))
+        points.append(admit_start(sample.copy(), origin))
     return np.stack(points)
 
 
@@ -85,10 +86,11 @@ def _lbfgs_direction(gradient, history):
     return -vector
 
 
-def solve(compiled, initial, ap1, targets, *, max_iterations=None):
+def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.from_unit,
+          decode_warp=full.warp_from_unit):
     """Projected limited-memory BFGS with feasible, Armijo-backtracked steps."""
     x = np.asarray(initial, dtype=np.float64).copy()
-    if np.any((x < 0.) | (x > 1.)) or not full.warp_certified_unit(x):
+    if np.any((x < 0.) | (x > 1.)) or not warp.certified(decode_warp(x)):
         raise ValueError("Expected a certified full-fit start inside the unit box")
     evaluations = certificate_rejections = nonfinite_trials = 0
     best_x, best_loss = x.copy(), np.inf
@@ -107,7 +109,7 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None):
 
     def certified(point):
         nonlocal certificate_rejections
-        if full.warp_certified_unit(point):
+        if warp.certified(decode_warp(point)):
             return True
         certificate_rejections += 1
         return False
@@ -188,8 +190,12 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None):
             converged, termination = True, "three successive relative loss reductions <= 1e-12"
             break
 
+    settings = np.array(decode(best_x), copy=True)
+    # The fused JAX decode can round differently at a sector boundary.
+    # Replay the same host-computed Warp values used by the certificate.
+    settings[full.WARP] = decode_warp(best_x)
     return {
-        "settings": np.asarray(full.from_unit(best_x)).tolist(), "jax_loss": best_loss,
+        "settings": settings.tolist(), "jax_loss": best_loss,
         "converged": converged, "termination": termination,
         "iterations": iterations, "evaluations": evaluations,
         "certificate_rejections": certificate_rejections, "nonfinite_trials": nonfinite_trials,

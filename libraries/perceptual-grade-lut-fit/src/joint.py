@@ -6,6 +6,8 @@ from . import ap1_guard, chart, linear, tone
 
 NAMES = (*linear.NAMES, *tone.NAMES)
 DEFAULTS = np.concatenate((linear.DEFAULTS, tone.DEFAULTS))
+BLACK_INDEX = len(linear.NAMES) + tone.BLACK_INDEX
+FIXED_SETTINGS = tone.FIXED_SETTINGS
 
 
 def from_unit(z):

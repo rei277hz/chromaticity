@@ -12,12 +12,15 @@ class FullFitTests(unittest.TestCase):
     def test_complete_forward_replay_and_native_derivatives(self):
         theta = full.DEFAULTS.copy()
         theta[:full.WARP.start] += [-.4, .005, -.003, .02, -.04, 10., -1., 2., -1.,
-                                    2., 5., -13., 180., .1, .45, -50.]
+                                    2., 5., 180., .1, .45]
         theta[full.WARP.start:full.WARP.stop-1] = np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(
             np.linspace(-1., 1., 6), 5)
         theta[full.EFFECTS] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75, .3,
-                               1.07, 1.15, .4, -.2, .35, .6, .8, .09, .55, .12, .9]
-        self.assertEqual(len(set(full.NAMES)), 67)
+                               1.15, .4, -.2, .35, .6, .8, .09, .55, .12, .9]
+        self.assertEqual(len(set(full.NAMES)), 64)
+        self.assertEqual(full.FIXED_SETTINGS, {
+            "saturation_gain": 1., "tone_hk_influence": 1., "input_white_nits": 203.})
+        self.assertTrue(set(full.FIXED_SETTINGS).isdisjoint(full.NAMES))
         self.assertEqual(full.NAMES[:full.WARP.start], joint.NAMES)
         np.testing.assert_allclose(full.from_unit(full.to_unit(theta)), theta, atol=1e-10)
         scene = linear.cineon_to_ap1(cube.coordinates(5))

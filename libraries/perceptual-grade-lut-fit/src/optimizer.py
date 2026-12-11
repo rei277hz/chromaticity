@@ -242,8 +242,8 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
     }
     if model is not linear:
         report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000,
-                          "remap_fit_domain": "continuous [-2, 2]",
-                          "tone_hk_influence": "fitter-only [0, 100] percent, default 100"}
+                          "remap_fit_domain": "continuous [-2, 2]"}
+        report["fixed_settings"] = model.FIXED_SETTINGS
     if model is linear:
         report["gradient_check_and_timing"] = warm_timing(ap1, targets, weights)
     elif model is joint:
@@ -265,8 +265,8 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
             _, coords = oracle.replay(warm, ap1)
             report["comparison"] = {
                 "recorded_linear_loss": BASELINE_LOSS,
-                "recorded_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
-                "linear_tone_with_compression": statistics(coords - targets, weights),
+                "historical_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
+                "constrained_warm_start_with_compression": statistics(coords - targets, weights),
                 "warm_settings": dict(zip(full.NAMES, warm.tolist(), strict=True)),
             }
     (directory / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

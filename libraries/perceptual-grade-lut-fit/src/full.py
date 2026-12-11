@@ -9,20 +9,22 @@ WARP = slice(len(joint.NAMES), len(joint.NAMES) + len(warp.NAMES))
 EFFECTS = slice(WARP.stop, WARP.stop + len(stages.NAMES))
 NAMES = (*joint.NAMES, *warp.NAMES, *stages.NAMES)
 DEFAULTS = np.concatenate((joint.DEFAULTS, warp.DEFAULTS, stages.DEFAULTS))
+BLACK_INDEX = joint.BLACK_INDEX
+FIXED_SETTINGS = {**joint.FIXED_SETTINGS, **stages.FIXED_SETTINGS}
 
 
-def _native_warp(z):
+def warp_from_unit(z):
     return warp.LOWER + z[WARP] * (warp.UPPER - warp.LOWER)
 
 
 def warp_certified_unit(z):
     """Cheap host admission check before a full-lattice solver evaluation."""
-    return warp.certified(_native_warp(np.asarray(z, dtype=np.float64)))
+    return warp.certified(warp_from_unit(np.asarray(z, dtype=np.float64)))
 
 
 def from_unit(z):
     z = jnp.asarray(z, dtype=jnp.float64)
-    return jnp.concatenate((joint.from_unit(z[:WARP.start]), _native_warp(z), stages.from_unit(z[EFFECTS])))
+    return jnp.concatenate((joint.from_unit(z[:WARP.start]), warp_from_unit(z), stages.from_unit(z[EFFECTS])))
 
 
 def to_unit(theta):

@@ -12,7 +12,7 @@ class StageTests(unittest.TestCase):
                         [10., 0., 0.], [25., -8., 9.], [45., 20., -28.],
                         [85., 3., 75.], [130., 22., 38.], [340., 80., -150.]])
     sliders = np.array([2., -1.5, -4., 7., 9., -3., 12., 7.5, .43,
-                        1.6, .72, .36, .7, -.55, .55, 1.35, .23, .91, .2, 1.18])
+                        .72, .36, .7, -.55, .55, 1.35, .23, .91, .2, 1.18])
 
     def test_reference_on_signed_chart_and_tone_landmarks(self):
         landmarks = np.column_stack((stages._ANCHORS, np.zeros((5, 2))))
@@ -46,8 +46,9 @@ class StageTests(unittest.TestCase):
         self.assertAlmostEqual(joint[-1, 0], .1 * samples[-1, 0])
 
     def test_ordered_native_parameter_mapping(self):
-        for unit in (np.zeros(20), np.ones(20), stages.to_unit(self.sliders),
-                     np.random.default_rng(306).random(20)):
+        dimension = len(stages.NAMES)
+        for unit in (np.zeros(dimension), np.ones(dimension), stages.to_unit(self.sliders),
+                     np.random.default_rng(306).random(dimension)):
             native = np.asarray(stages.from_unit(unit))
             self.assertTrue(np.all(stages.LOWER <= native) and np.all(native <= stages.UPPER))
             self.assertLess(native[-2], native[-1])
@@ -74,7 +75,7 @@ class StageTests(unittest.TestCase):
             gradient = np.asarray(jax.grad(loss)(theta))
             step = 1.e-5
             expected = [(score(theta + delta) - score(theta - delta)) / (2. * step)
-                        for delta in np.eye(20) * step]
+                        for delta in np.eye(len(theta)) * step]
             np.testing.assert_allclose(gradient, expected, atol=6.e-7, rtol=4.e-6)
             if theta is self.sliders:
                 self.assertTrue(np.all(np.abs(gradient) > 1.e-5), gradient)

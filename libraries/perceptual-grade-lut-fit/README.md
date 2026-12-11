@@ -12,15 +12,31 @@ buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full --show-o
 buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-32[report]' --show-output
 ```
 
-`:fit-full` fits 67 controls with saturation compression enabled using 128 deterministic starts. `:fit-full-32` uses the first 32 starts from that same sequence. The two smaller benchmarks are `:fit` for Linear and `:fit-linear-tone` for Linear and Tone with H–K and AP1 guards. The compression-on warm start uses the historical 15-slider Linear + Tone winner, full Tone H–K Influence and zero subtractive density.
+`:fit-full` fits 64 controls with saturation compression enabled using 128 deterministic starts. `:fit-full-32` uses the first 32 starts from that same sequence. The two smaller benchmarks are `:fit` for the nine Linear controls and `:fit-linear-tone` for the 14 Linear and Tone controls with H–K and AP1 guards. The full fit warm start takes the free coordinates from the historical Linear + Tone winner and uses zero subtractive density.
 
 Each target writes three private files.
 
-- `report.json` contains reset and fitted loss, native slider settings and gradients, solver termination for every start, independent replay scores, ΔE statistics and transform provenance.
+- `report.json` contains reset and fitted loss, native slider settings and gradients, fixed settings, solver termination for every start, independent replay scores, ΔE statistics and transform provenance.
 - `full.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
 - `residuals.npy` contains 35,937 float64 triples, candidate minus target in J′, a′, b′ in cube row order. The weighted average of their squared norms gives the replay loss.
 
-## All-photo fit, 32 starts
+## Contribution of stages and control families
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:contribution-study --show-output
+```
+
+The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero density, and the enabled 0.7/0.9 saturation shoulder. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
+
+Stage Shapley credit is the average loss reduction from making a stage adjustable across all stage orderings. Unique cost is the loss increase from locking it in the full model. The paired comparisons cover Linear Spread and Warp Radial Spread, Warp Exposure and Subtractive Density, Global Exposure and the Tone input landmarks, and Source White and Adaptance. The Tone scale comparison fixes the geometric mean of the three free landmarks at its reference while retaining two degrees of freedom for curve shape. The tied Warp comparison shares a single exposure across the six anchors. The Source White comparison also runs with Adaptance Half-Influence Saturation fixed at 0.25 or 1.
+
+The search runs four matched starts per adjustable configuration. It interleaves reset, warm, local Sobol and broad Sobol starts across configurations in a single resource-bounded process pool. Duplicate masks share results. The all-locked configuration is scored directly. The fit sums over the 25,759 vertices with positive photo weight. The best independently replayed photo-weighted mean squared ΔE determines the winner. Rank ranges and paired marginal costs show sensitivity to omitting one start. Signed differences remain visible when a restricted fit beats an enclosing fit.
+
+Off-grid diagnostics compare analytic Grade replay to tetrahedral interpolation of the Kodak cube in encoded RGB at 32,768 cell-interior points and on a separate 128-point input gray ramp. The report includes mean and P95 ΔE and signed candidate-minus-target J′ and C′ errors. Regional tables use target lightness boundaries of 25, 50 and 75, target chroma boundaries of 5 and 25, and six 60° hue sectors for C′ ≥ 5. Each region carries its sample count.
+
+The report compares the full 64-control winner with the prior 67-control study and its 66-control Gain-locked fit when the LUT, photo profile, metric, OCIO, and off-grid sampling provenance match. The historical study let Tone H–K Influence and Input White vary in both fits. The comparison retains each search's observed winner and reports changes in regional off-grid P95.
+
+## Historical all-photo fit, 32 starts
 
 The 67-control fit reduced photo-weighted mean squared ΔE by **7.22%** against the previous 66-control fit on the same 26 photos. The photos gave positive weight to 25,759 of the 35,937 vertices. Both fits used Forward, Custom source white, 203-nit reference white, a 1000-nit peak anchor and saturation compression enabled.
 
@@ -48,7 +64,7 @@ All twelve Warp spread values are interior to their revised ranges.
 
 ### Winning settings
 
-Values below are rounded for display. The report stores all 67 values at full precision in `best.settings`. Tone H–K Influence is fitter-only and the DCTL offers integer Remap Fit. The exported cube captures both fitted values.
+Values below are rounded for display. The historical report stores all 67 values at full precision in `best.settings`. That fitter varied Tone H–K Influence and continuous Remap Fit. The exported cube captures both fitted values.
 
 | Linear | Value | Tone | Value |
 |---|---:|---|---:|
@@ -124,7 +140,7 @@ The compressed NPZ stores 35,937 float32 weights in `.cube` row order (`r + 33*g
 
 ## Controls
 
-The first 16 scalars control Linear and Tone in both guarded fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values. Tone H–K Influence is a fitter-only control.
+The first 14 scalars control Linear and Tone in both guarded fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. Tone Input White is fixed at 203 nits and Tone H–K Influence at 1. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values.
 
 | Fitted control | Count | Range | Reset | DCTL step |
 |---|---:|---|---|---|
@@ -134,14 +150,12 @@ The first 16 scalars control Linear and Tone in both guarded fits. Peak Anchor N
 | Cyan-Red and Yellow-Blue Spread | 2 | −100% to +150% | 0% | 0.1% |
 | Cyan-Red and Yellow-Blue Heading | 2 | −180° to +180° | 0° | 0.1° |
 | Input Shadows Nits | 1 | 0.01–50 | 3.148082606120999 | 0.01 |
-| Input Midtones Nits | 1 | 0.1–250 | 36.54 | 0.1 |
-| Input White Nits | 1 | 1–1000 | 203 | 0.1 |
-| Input Highlights Nits | 1 | 10–10000 | 1000 | 0.1 |
+| Input Midtones Nits | 1 | 0.1 to below 203, above Input Shadows | 36.54 | 0.1 |
+| Input Highlights Nits | 1 | Above 203 to 10000 | 1000 | 0.1 |
 | Black Compression Nits | 1 | 0–10 | 0 | 0.001 |
 | Remap Fit | 1 | −2 to +2 | 0 | 1 |
-| Tone H–K Influence | 1 | 0–100% | 100% | — |
 
-The full fit adds the following 51 continuous DCTL sliders. Each of the five Warp families has an independent slider at each of 30°, 90°, 150°, 210°, 270° and 330°. Adaptance offers two axes for each of Shadows, Midtones, White and Highlights. [DCTL specification](../../products/perceptual-grade-dctl/src/ui-spec.json) · [Generated Warp controls](../../products/perceptual-grade-dctl/tools/generate_dctl.py)
+The full fit adds the following 50 continuous controls. Each of the five Warp families has an independent slider at each of 30°, 90°, 150°, 210°, 270° and 330°. Adaptance offers two axes for each of Shadows, Midtones, White and Highlights. The full fitter omits Saturation Gain and passes unity when replaying the shared reference. [DCTL specification](../../products/perceptual-grade-dctl/src/ui-spec.json) · [Generated Warp controls](../../products/perceptual-grade-dctl/tools/generate_dctl.py)
 
 | Stage and slider | Count | Range | Reset | DCTL step |
 |---|---:|---|---|---|
@@ -153,7 +167,7 @@ The full fit adds the following 51 continuous DCTL sliders. Each of the five War
 | Warp Half-Influence Saturation | 1 | 0.05–1 | 0.25 | 0.01 |
 | Adaptance a, b | 8 | −100 to +100 | 0 | 0.1 |
 | Adaptance Half-Influence Saturation | 1 | 0.05–1 | 0.25 | 0.01 |
-| Appearance Saturation Gain, Contrast | 2 | 0.1–4 | 1 | 0.01 |
+| Appearance Saturation Contrast | 1 | 0.1–4 | 1 | 0.01 |
 | Appearance Saturation Pivot | 1 | 0.01–0.99 | 0.5 | 0.01 |
 | Appearance Shadow Chroma, Highlight Chroma | 2 | −4 to +4 stops | 0 | 0.01 |
 | Appearance Tone Crossover | 1 | 0.1–1.4 | 0.45 | 0.001 |
@@ -166,9 +180,9 @@ The full fit adds the following 51 continuous DCTL sliders. Each of the five War
 
 For each input triple `(r,g,b)/32`, decode standard Kodak Cineon (95 black, 685 reference white, 300 ten-bit codes per decade) to scene-linear Rec.709, including signed sub-black and above-white samples. Convert through XYZ D65 with Bradford adaptation to ACEScg at the ACES white. The stored LUT row supplies the target display code.
 
-Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast, gain and tonal chroma.
+Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma.
 
-Tone H–K Influence multiplies the chroma coefficient (66) by the selected percentage when measuring Tone height and solving for that common gain. At 0%, achromatic lightness determines the remap. At 100%, Tone uses the shipped model's full chroma contribution. A zero-height ray receives unity gain. The physical chart closure and output H–K repair use the full coefficient at every influence setting.
+Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. The physical chart closure and output H–K repair use the same coefficient.
 
 Close the chart, apply H–K repair at the final physical energy, then apply subtractive density. The saturation shoulder uses the resulting lightness and preserves hue, with `0 ≤ knee < ceiling ≤ 2`. Both Knee and Ceiling are fitted. The Linear + Tone benchmark used zero density and disabled saturation compression.
 
@@ -180,7 +194,7 @@ Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting lu
 
 ## Optimization and derivatives
 
-`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (16), and `full.NAMES` (67).
+`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (64).
 
 JAX compiles one float64 full-lattice loss and reverse-mode gradient per worker. The full search uses **128 deterministic starts** on CPU-pinned processes with a shared JAX compilation cache. Starts include reset, the recorded Linear + Tone winner, 62 Sobol perturbations of these two settings and 64 broader Sobol points. Wide starts include coherent rotations outside the analytically certified box. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
 

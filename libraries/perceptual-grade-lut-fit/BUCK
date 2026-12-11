@@ -9,7 +9,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py", "src/contribution_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -32,6 +32,34 @@ python_binary(
     name = "runner",
     main_module = "color_tools.perceptual_grade_lut_fit.cli",
     deps = [":model"],
+)
+
+python_library(
+    name = "contribution_search",
+    srcs = {name + ".py": "src/" + name + ".py" for name in [
+        "contribution_design", "contribution_model", "contribution_search",
+    ]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":model"],
+)
+
+python_binary(
+    name = "contribution_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.contribution_search",
+    deps = [":contribution_search"],
+)
+
+python_library(
+    name = "contribution_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["contribution_report", "contribution_scores"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":contribution_search"],
+)
+
+python_binary(
+    name = "contribution_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.contribution_report",
+    deps = [":contribution_report"],
 )
 
 python_binary(
@@ -68,7 +96,7 @@ python_test(
         "JAX_PLATFORMS": "cpu",
         "OPENBLAS_NUM_THREADS": "1",
     },
-    deps = [":model", ":weight_generator_model"],
+    deps = [":contribution_report", ":model", ":weight_generator_model"],
 )
 
 _INITIAL_PHOTOS = [
@@ -104,6 +132,26 @@ _PHOTO_SETS = {
 _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
 
 [export_file(name = "target_lut", src = target, mode = "reference") for target in _PRIVATE_INPUT]
+
+[generate(
+    name = "contribution-fits",
+    args = ["--cube", "$(location :target_lut)"],
+    outputs = {"fits": "fits.json"},
+    tool = ":contribution_search_runner",
+) for _ in _PRIVATE_INPUT]
+
+export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode = "reference")
+
+[generate(
+    name = "contribution-study",
+    args = [
+        "--cube", "$(location :target_lut)",
+        "--fits", "$(location :contribution-fits[fits])",
+        "--historical", "$(location :kodak-2383-study-67)",
+    ],
+    outputs = {"report": "report.json", "results": "results.md"},
+    tool = ":contribution_report_runner",
+) for _ in _PRIVATE_INPUT]
 
 [generate(
     name = "cpu-timing",
