@@ -57,7 +57,7 @@ WARP_ANCHOR_FIELDS = {
 }
 ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_influence_saturation"}
 APPEARANCE_SETTINGS_FIELDS = {
-    "saturation_gain", "saturation_contrast", "saturation_pivot", "shadow_chroma",
+    "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
 }
 OUTPUT_SETTINGS_FIELDS = {
@@ -280,7 +280,7 @@ def _complete_grade_snapshot(settings):
                 and not _finite_rows(linear["matrix"], 3, 3))):
         return False
     if (not isinstance(tone, dict) or set(tone) != TONE_SETTINGS_FIELDS
-            or not _finite_vector(tone.get("input_nits"), 4)
+            or not _finite_vector(tone.get("input_nits"), 3)
             or not all(_finite_number(tone.get(field)) for field in TONE_SETTINGS_FIELDS
                        if field != "input_nits")
             or isinstance(tone.get("fit"), bool)

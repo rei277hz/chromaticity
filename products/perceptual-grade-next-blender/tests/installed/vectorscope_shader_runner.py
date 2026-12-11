@@ -895,7 +895,7 @@ def scenario():
     report["mixed_trace_rgb"] = True
 
     # Fit changes the mapping only when the source and target anchors differ.
-    shared.pg_grade.pg_tone.input_white = 450.
+    shared.pg_grade.pg_tone.input_midtones = 85.
     input_captures = capture_jobs.count("input")
     yield from pointer.click_control("tone_tab", shared)
     yield from wait_for(
@@ -1055,7 +1055,6 @@ def scenario():
 
     appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
-    appearance.saturation_gain = .4
     appearance.saturation_contrast = 1.8
     appearance.shadow_chroma = -2.0
     appearance.tone_crossover = .50
@@ -1088,9 +1087,9 @@ def scenario():
     )
     pointer.appearance_gain_point("highlight_chroma", shared)
 
-    gain_fields = ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma")
+    gain_fields = ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma")
     for field in gain_fields:
-        before_gain = pointer.settings(shared).appearance
+        before_gain = pointer.settings(shared)
         before_appearance = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
         start = pointer.control_point(field, shared)
@@ -1098,12 +1097,16 @@ def scenario():
         end = start[0] + 12, start[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
         yield from wait_for(
-            lambda: getattr(pointer.settings(shared).appearance, field) > getattr(before_gain, field),
+            lambda: pointer.settings(shared) != before_gain,
             f"{field} drag did not change its control",
         )
-        assert getattr(pointer.settings(shared).appearance, field) > getattr(before_gain, field)
-        assert all(getattr(pointer.settings(shared).appearance, other) == getattr(before_gain, other)
-                   for other in gain_fields if other != field)
+        edited = pointer.settings(shared)
+        if field == "linear_spreads":
+            assert all(a > b for a, b in zip(edited.linear.spread, before_gain.linear.spread))
+            assert edited.appearance == before_gain.appearance
+        else:
+            assert getattr(edited.appearance, field) > getattr(before_gain.appearance, field)
+            assert edited.linear == before_gain.linear
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         # A gain can leave the sampled colors in the same density bins.
         yield from wait_for(

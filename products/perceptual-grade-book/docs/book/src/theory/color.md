@@ -62,9 +62,8 @@ arithmetic. The inverse solves for one scalar in \([0,5/4]\).
 ## Appearance
 
 Appearance changes chroma at fixed \(J_A\) and hue. It applies
-**Saturation Contrast** around the **Saturation Pivot**, then **Saturation Gain**.
-Contrast holds the pivot fixed and Gain scales the resulting radius. Both
-multipliers default to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
+**Saturation Contrast** around the **Saturation Pivot**. Contrast holds the
+pivot fixed and defaults to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
 chroma is
 
 $$
@@ -82,7 +81,7 @@ g(C-C_p)+C_p, & C\ge C_p.
 \end{cases}
 $$
 
-Shadow and Highlight Chroma act on \(C_1=\text{Saturation Gain}\cdot C_c\).
+Shadow and Highlight Chroma act on \(C_c\).
 Let \(m\) be the Tone Crossover in normalized lightness (default 0.45)
 and \(w\) its width multiplier (default 1). The offset \(z\) selects the
 Shadow setting below the crossover and the Highlight setting above it.
@@ -97,17 +96,17 @@ The resulting chroma is
 
 $$
 k=\frac{35}{75\cdot9}j,\qquad
-C_{\rm out}=C_1\,2^{t\,C_1/(C_1+k)}.
+C_{\rm out}=C_c\,2^{t\,C_c/(C_c+k)}.
 $$
 
 At nonzero lightness this adjustment fades near gray and approaches the
-selected stop gain at high chroma. At \(C_1=k>0\), a +2-stop setting
+selected stop gain at high chroma. At \(C_c=k>0\), a +2-stop setting
 at full tonal influence gives +1 stop. Exact neutrals stay neutral. Both tonal
 adjustments default to zero.
 
 ![Appearance chroma mapping](../assets/figures/appearance-chroma.svg)
 
-<p class="figure-caption">Saturation Contrast and Gain shape the radius before the tonal chroma adjustment.</p>
+<p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
 
 Output closes the chart, performs H–K repair, and applies Density and optional
 saturation compression before decoding. Its equations are in

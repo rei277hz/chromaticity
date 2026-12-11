@@ -98,6 +98,7 @@ class VectorscopeNativeTests(unittest.TestCase):
                       "warp_perpendicular_rebalance_undo"):
             self.assertTrue(data.get(check), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
+        self.assertTrue(data.get("fixed_white_marker_is_read_only"), details)
         self.assertTrue(data.get("saturation_pivot_sidebar_sync"), details)
         self.assertTrue(data.get("saturation_pivot_reset_and_cancel"), details)
         self.assertTrue(data.get("saturation_pivot_autokey_undo"), details)
@@ -105,9 +106,9 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("tone_crossover_upper_range_drag"), details)
         self.assertTrue(data.get("tone_crossover_autokey_undo"), details)
         self.assertTrue(data.get("tone_crossover_width_autokey_undo"), details)
-        self.assertTrue(data.get("appearance_saturation_gain_drag_and_vertical_lock"), details)
-        self.assertTrue(data.get("appearance_saturation_gain_reset_and_cancel"), details)
-        for field in ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
+        self.assertTrue(data.get("appearance_distribution_drag_and_vertical_lock"), details)
+        self.assertTrue(data.get("appearance_distribution_reset_and_cancel"), details)
+        for field in ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
             self.assertTrue(data.get(field + "_autokey_undo"), details)
         self.assertTrue(data.get("tone_gizmo_drawn"), details)
         self.assertTrue(data.get("fit_reset_before_motion"), details)
@@ -168,7 +169,7 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("saturation_pivot_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_derived_update"), details)
         self.assertTrue(data.get("tone_crossover_width_derived_update"), details)
-        for field in ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
+        for field in ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
             self.assertTrue(data.get(field + "_derived_update"), details)
         timing = data.get("appearance_timing_seconds", {})
         self.assertEqual(set(timing), {"panel_to_current", "drag_to_current"}, details)

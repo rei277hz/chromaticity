@@ -43,12 +43,11 @@ The reference model proves that all six anchors can independently use ±10% spre
 are accepted when all six sectors pass the grade-specific certificate.
 
 Tone requires strictly increasing input anchors. Shadows range from 0.01 to 50 nits,
-Midtones from 0.1 to 250, White from 1 to 1000, and Highlights from 10 to 10000.
+Midtones from 0.1 to 202.4, and Highlights from 203.6 to 10000. White is fixed at 203 nits.
 Fit ranges from −2 to +2, and Black Compression from 0 to 10 nits. Adaptance’s **Half-Influence Saturation** measures
 where the displacement from a small tint falls to half its neutral value.
 For larger tints, its direct rational falloff broadens to preserve invertibility.
-Appearance applies Saturation Contrast around Saturation Pivot, followed by
-Saturation Gain. Shadow Chroma and Highlight Chroma then apply their
+Appearance applies Saturation Contrast around Saturation Pivot. Shadow Chroma and Highlight Chroma then apply their
 adjustments in stops, weighted by lightness and saturation. Tone Crossover
 Width ranges from 0.25× to 2× and defaults to 1×. The Output section includes
 density controls and optional saturation compression. Density saturation
@@ -62,8 +61,9 @@ the RGB boundary at ACES white. In ACEScg, each output channel is in
 same mapped color converted to the scene working space, where channels can
 be negative. Grade Stack uses signed, open-range forward and inverse transforms.
 
-Appearance Distribution uses its left region for Saturation Gain and its right
-region for Saturation Contrast. Vectorscope, Tone, and Appearance scopes analyze the
+In Appearance Distribution, dragging across the left region scales the Cyan–Red and
+Yellow–Blue Linear axis lengths together. One region width doubles or halves both
+lengths. The right region adjusts Saturation Contrast. Vectorscope, Tone, and Appearance scopes analyze the
 final Grade result, including the Linear vectorscope.
 
 Preparation uses one frozen settings snapshot to produce the complete Grade.

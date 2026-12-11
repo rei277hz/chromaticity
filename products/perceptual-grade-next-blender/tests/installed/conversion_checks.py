@@ -167,7 +167,7 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_tone.fit = 1
         original_grade.pg_tone.peak_nits = "4000"
     with nodes._suspend(original_grade.pg_settings):
-        original_grade.pg_settings.saturation_gain = 0.5
+        original_grade.pg_settings.saturation_contrast = 0.5
         original_grade.pg_settings.highlight_chroma = -0.125
         original_grade.pg_settings.tone_crossover_width = 1.75
         original_grade.pg_settings.density = 0.125

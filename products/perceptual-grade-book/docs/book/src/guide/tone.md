@@ -7,13 +7,11 @@ target stays fixed at the 203-nit reference.
 
 ## Set the landmarks
 
-Set the four input levels in strictly increasing order. The ranges in nits are
-0.01–50 for **Shadows**, 0.1–250 for **Midtones**, 1–1000 for **White**, and
-10–10000 for **Highlights**. Black maps to zero and Highlights maps
-to the selected peak. Shadows, Midtones, and White pull the curve toward
-their neutral targets. Moving the White input changes which part of the image
-approaches diffuse white. The four inputs default to approximately 3.15,
-36.54, 203, and 1000 nits, respectively.
+Set **Shadows** (0.01–50 nits), **Midtones** (0.1–202.4 nits), and
+**Highlights** (203.6–10000 nits). Their defaults are approximately 3.15, 36.54,
+and 1000 nits. The graph marks **White** at a fixed 203 nits. Black maps to zero
+and Highlights maps to the selected peak. The interior landmarks shape the curve
+toward their neutral targets.
 
 Place the levels according to the image. An SDR image may keep most tones near
 or below diffuse white. In HDR, distinguish a diffuse surface from emissive or

@@ -6,8 +6,8 @@ The Appearance sidebar and the distribution share the same Grade
 settings. The Warp panel has six hue anchors and rebalances neighboring
 controls when a move would fold a sector.
 
-The Tone Curve plots the prepared Tone mapping and its four editable
-anchors. Its maximum is the neutral lightness of the selected peak. Input
+The Tone Curve plots the prepared Tone mapping with three editable anchors.
+The square marks the fixed 203-nit White knot. Midtones is selected initially. Its maximum is the neutral lightness of the selected peak. Input
 Lightness and Output Lightness have a one-unit grid, and the SDR/HDR bars split
 at Input Lightness = 1. Exposure runs along the bottom edge, Fit along the
 right edge, and Peak sits on the title row. The histogram bins alpha-weighted
@@ -168,11 +168,8 @@ Ticks display the compressed coordinate. Black is at zero and infinite
 saturation is at the right edge, labeled `1`.
 
 Drag the dashed cyan guide or the diamond on the x-axis to adjust Saturation
-Pivot. The diamond marks the stored picker coordinate, which defaults to
-`0.5` and ranges from `0.01` to `0.99`. The dashed guide marks that pivot
-after Saturation Gain scales its raw saturation. At 1× gain the guide meets the
-diamond. Increasing gain moves the guide right, and reducing it moves the
-guide left. Saturation Contrast fixes the pivot before gain is applied.
+Pivot. Both mark the stored picker coordinate, which defaults to 0.5 and ranges
+from 0.01 to 0.99.
 
 Drag the dashed orange guide or the circle at its left end to adjust Tone
 Crossover. It specifies normalized output-neutral lightness where Shadow
@@ -181,13 +178,18 @@ Chroma and Highlight Chroma reach zero, with a default of `0.45` and range of
 transitions use the lightness entering Appearance. The width slider spans
 0.25× to 2× and defaults to 1×.
 
-Hover the plot body to highlight Saturation Gain left of the dashed cyan guide
-or Saturation Contrast to its right. The top and bottom 12% of the plot select
+Drag left of the cyan guide to scale the Cyan–Red and Yellow–Blue Linear axes.
+Their lengths are `1 + spread/100`. Each left-region width to the right doubles
+both lengths, and one width to the left halves them. The longer axis reaching
++150% stops the pair. A collapsed axis stays collapsed, and its partner can
+still move. **R** restores the two press-time spreads and re-centers the drag.
+The readout shows both slider percentages. Drag right of the cyan guide to
+adjust Saturation Contrast. The top and bottom 12% of the plot select
 Highlight Chroma above Tone Crossover and Shadow Chroma below it, with
 shorter entry zones when the guide is close to an edge. Crossover guides
 take priority. The selected region has a slightly brighter background
 beneath the grid and trace. Drag right to increase the selected control.
-Saturation Gain and Saturation Contrast use multipliers from 0.1× to 4×. Shadow
+Saturation Contrast uses a multiplier from 0.1× to 4×. Shadow
 and Highlight Chroma range from −4 to +4 stops. The sidebar provides
 Highlight Chroma even when the tone guide is too close to the top for its strip.
 

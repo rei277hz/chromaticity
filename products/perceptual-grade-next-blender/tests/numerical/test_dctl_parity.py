@@ -40,11 +40,11 @@ def active_grade(width):
         perpendicular_spread=(8., -12., 6., 10., -5., 4.),
         perpendicular_hue_offset=(-2., 3., -4., 2., -3., 4.),
     )
-    tone = ToneSettings(input_nits=(2., 32., 215., 1400.), peak_nits=2000,
+    tone = ToneSettings(input_nits=(2., 32., 1400.), peak_nits=2000,
                         black_compression_nits=10., fit=1)
     adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)),
                                   half_influence_saturation=.37)
-    appearance = AppearanceSettings(saturation_gain=1.15, saturation_contrast=1.4, saturation_pivot=.35,
+    appearance = AppearanceSettings(saturation_contrast=1.4, saturation_pivot=.35,
                                     shadow_chroma=.85, highlight_chroma=-.6,
                                     tone_crossover=.55, tone_crossover_width=width)
     output = OutputSettings(density=.14, density_pivot=1.1, saturation_compression=True,
@@ -54,14 +54,14 @@ def active_grade(width):
         "linear_new": dict(srcWhite=3, globalExposure=.3, le=.08, be=-.12,
                            ls=5., bs=-4., la=3., ba=-2.),
         "warp6": warp_controls(warp),
-        "tone_stage": dict(inputShadows=2., inputMidtones=32., inputWhite=215., inputHighlights=1400.,
+        "tone_stage": dict(inputShadows=2., inputMidtones=32., inputHighlights=1400.,
                            remapFit=1, blackCompression=10., peakNits=2),
         "adaptation": {
             **{f"tone{row}Adaptance{axis}": value for row, target in zip("SMWH", adaptance.targets)
                for axis, value in zip("AB", target)},
             "peakNits": 2, "halfInfluenceSaturation": .37,
         },
-        "appearance": dict(saturationGain=1.15, saturationContrast=1.4, saturationPivot=.35,
+        "appearance": dict(saturationContrast=1.4, saturationPivot=.35,
                            shadowChroma=.85, highlightChroma=-.6, toneCrossover=.55,
                            toneCrossoverWidth=width),
         "output_new": dict(subtractiveDensity=.14, densityPivot=1.1, saturationCompression=1,
@@ -129,6 +129,27 @@ class DctlParityTests(unittest.TestCase):
                     self.assertGreater(np.max(abs(result - previous)), .01)
                 previous = result
 
+    def test_full_hk_tone_on_signed_rays_at_fixed_white_limits(self):
+        settings = ToneSettings(input_nits=(12., 202.4, 203.6), fit=1)
+        tone = prepare(Settings(tone=settings)).tone
+        self.assertEqual(tone.source[3], 1.)
+        self.assertTrue(np.all(np.diff(tone.source) >= .001))
+        # These rays have the same H–K magnitude, including a purely chromatic ray.
+        ja = np.array([0., 100., -80., 0.])
+        chroma = np.array([0., 0., (100.**2 - 80.**2) / 66., 100.**2 / 66.])
+        chart = np.column_stack((ja, chroma, np.zeros_like(ja)))
+        mapped = tone.forward(chart)
+        height = np.sqrt(mapped[:, 0]**2 + 66. * np.hypot(mapped[:, 1], mapped[:, 2]))
+        np.testing.assert_allclose(height, tone.remap([0., 100., 100., 100.]), rtol=1.e-13)
+        np.testing.assert_allclose(tone.inverse_appearance(mapped), chart, atol=1.e-9)
+
+        controls = dict(inputShadows=12., inputMidtones=202.4, inputHighlights=203.6, remapFit=1)
+        wire = cone_reference.pack(*chart.T)
+        graded = oracle.run("tone_stage", wire, controls)
+        np.testing.assert_allclose(graded, cone_reference.pack(*mapped.T), atol=3.e-4, rtol=3.e-5)
+        restored = oracle.run("tone_stage", graded, dict(controls, direction=1))
+        np.testing.assert_allclose(restored, wire, atol=3.e-4, rtol=3.e-5)
+
     def test_adaptance_finite_tint_and_inverse_on_both_lightness_signs(self):
         target = np.array((30., -40.))
         p = np.array(((0., 0.), -target, -.5 * target, target, (30., 70.)))
@@ -148,22 +169,21 @@ class DctlParityTests(unittest.TestCase):
         np.testing.assert_allclose(oracle.run("adaptation", mapped_wire, dict(controls, direction=1)),
                                    source_wire, atol=2.e-5, rtol=2.e-5)
 
-    def test_tonal_stop_limits_at_half_influence_after_uniform_gain(self):
+    def test_tonal_stop_limits_at_half_influence(self):
         height = np.array((100., -100.))
         knee = abs(height) * 35. / (75. * 9.)
-        gain = 2.
         zeros = np.zeros_like(knee)
-        source_wire = cone_reference.pack(height, knee / gain, zeros)
+        source_wire = cone_reference.pack(height, knee, zeros)
         for stops in (-4., 4.):
             with self.subTest(stops=stops):
-                controls = dict(saturationGain=gain, highlightChroma=stops, toneCrossover=.5)
+                controls = dict(highlightChroma=stops, toneCrossover=.5)
                 mapped_wire = cone_reference.pack(height, knee * np.exp2(stops / 2.), zeros)
                 np.testing.assert_allclose(oracle.run("appearance", source_wire, controls),
                                            mapped_wire, atol=2.e-5, rtol=2.e-5)
                 np.testing.assert_allclose(oracle.run("appearance", mapped_wire, dict(controls, direction=1)),
                                            source_wire, atol=2.e-5, rtol=2.e-5)
 
-    def test_appearance_gain_and_inverse_at_saturation_pivot(self):
+    def test_appearance_contrast_and_inverse_at_saturation_pivot(self):
         picker_pivot = .5
         height = np.array([45., -45., 45., -45., 0., 0.])
         pivot = 45. * ((34.09902169100728 / 75.) * picker_pivot / np.sqrt(1. - picker_pivot**2))
@@ -172,12 +192,11 @@ class DctlParityTests(unittest.TestCase):
         input_chart = np.column_stack((height, radius, zeros))
         input_state = State(np.column_stack((signed_hk(height, radius), radius, zeros)), height * abs(height))
         input_wire = cone_reference.pack(height, radius, zeros)
-        gain = 2.
         for contrast in (.1, .5, 2., 4.):
             with self.subTest(contrast=contrast), np.errstate(divide="raise", invalid="raise", over="raise"):
-                settings = AppearanceSettings(saturation_gain=gain, saturation_contrast=contrast,
+                settings = AppearanceSettings(saturation_contrast=contrast,
                                               saturation_pivot=picker_pivot)
-                expected = gain * np.array([pivot / (1. + contrast), pivot, pivot * (1. + contrast),
+                expected = np.array([pivot / (1. + contrast), pivot, pivot * (1. + contrast),
                                             pivot * (1. + 2. * contrast), 0., 10. * contrast])
                 expected_chart = np.column_stack((height, expected, zeros))
                 expected_state = State(np.column_stack((signed_hk(height, expected), expected, zeros)),
@@ -189,7 +208,7 @@ class DctlParityTests(unittest.TestCase):
                 np.testing.assert_allclose(prepared._appearance_gain(input_chart, settings),
                                            expected_chart, rtol=2.e-14)
 
-                controls = dict(saturationGain=gain, saturationContrast=contrast, saturationPivot=picker_pivot)
+                controls = dict(saturationContrast=contrast, saturationPivot=picker_pivot)
                 expected_wire = cone_reference.pack(height, expected, zeros)
                 np.testing.assert_allclose(oracle.run("appearance", input_wire, controls),
                                            expected_wire, atol=2.e-5, rtol=2.e-5)

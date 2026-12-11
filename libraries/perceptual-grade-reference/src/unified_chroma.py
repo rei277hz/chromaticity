@@ -99,8 +99,8 @@ def _ray_gain(ja, chroma, height):
 
 
 class _UnifiedTone(Tone):
-    def __init__(self, settings):
-        super().__init__(ToneSettings(input_nits=(0., *settings.input_nits),
+    def __init__(self, settings, landmarks):
+        super().__init__(ToneSettings(input_nits=(0., *landmarks),
                                       fit=settings.fit, peak_nits=settings.peak_nits))
         self.black = float(self.nits_to_j(settings.black_compression_nits))
         compressed = self._compress(self.source)
@@ -204,7 +204,7 @@ class UnifiedChroma:
 
     def __init__(self, settings=UnifiedChromaSettings()):
         self.settings = settings
-        self.tone = _UnifiedTone(settings)
+        self.tone = _UnifiedTone(settings, settings.input_nits)
         self._muted = float(np.exp2(settings.muted_gain))
         self._vivid = float(np.exp2(settings.vivid_gain))
         self._saturation_knee = (_raw_saturation_crossover(settings.saturation_crossover)

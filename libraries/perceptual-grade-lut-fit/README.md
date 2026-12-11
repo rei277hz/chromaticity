@@ -142,6 +142,8 @@ The compressed NPZ stores 35,937 float32 weights in `.cube` row order (`r + 33*g
 
 The first 14 scalars control Linear and Tone in both guarded fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. Tone Input White is fixed at 203 nits and Tone H–K Influence at 1. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values.
 
+New fits use the product limits of 202.4 nits for maximum Midtones and 203.6 nits for minimum Highlights. This preserves at least 0.001 in normalized neutral lightness on each side of the fixed 203-nit White input.
+
 | Fitted control | Count | Range | Reset | DCTL step |
 |---|---:|---|---|---|
 | Global Exposure | 1 | −6 to +6 stops | 0 | 0.01 |

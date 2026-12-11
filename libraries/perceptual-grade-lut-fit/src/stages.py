@@ -140,7 +140,7 @@ def reference_apply(open_chart, theta):
     theta = np.asarray(theta, dtype=np.float64)
     adapted = AdaptanceStage(AdaptanceSettings(theta[:8].reshape(4, 2), theta[8]), _TONE)
     appearance_fields = dict(zip(NAMES[_APPEARANCE], theta[_APPEARANCE], strict=True))
-    appearance = AppearanceStage(AppearanceSettings(**FIXED_SETTINGS, **appearance_fields))
+    appearance = AppearanceStage(AppearanceSettings(**appearance_fields))
     state = chart.reference_state(np.asarray(open_chart, dtype=np.float64))
     result = appearance.apply_state(adapted.apply_state(state))
     return np.concatenate((result.ja[..., None], result.q[..., 1:]), axis=-1)

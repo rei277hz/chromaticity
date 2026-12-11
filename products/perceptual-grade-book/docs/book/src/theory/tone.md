@@ -1,12 +1,12 @@
 # Saturation-preserving tone curve
 
-The analytic model remaps the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), then scales \(J_A\) and the opponent pair together. This preserves hue and signed modCAM16 saturation. Four positive editable neutral-nits landmarks and a fixed black origin define the mapping. Fixed tone targets come from the reference and peak calibration.
+The analytic model remaps the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), then scales \(J_A\) and the opponent pair together. This preserves hue and signed modCAM16 saturation. Three editable neutral-nits landmarks, a fixed 203-nit White knot, and a fixed black origin define the mapping. Fixed tone targets come from the reference and peak calibration.
 
 ## Build a monotone curve
 
 Convert the fixed black origin and four neutral-nits inputs to \(J_A/100\),
-which equals \(M/100\) on positive neutrals. In ascending landmark order, set
-each converted input to at least the preceding value plus 0.001. Apply Black
+which equals \(M/100\) on positive neutrals. Neighboring knots have a minimum spacing of 0.001. The Midtones and
+Highlights limits preserve this gap on either side of White. Apply Black
 Compression and divide each result by compressed Highlights to get the knots
 \(u_i\). With corresponding targets \(y_i\), the minimum interval slope
 \(m\) and residual rises \(r_i\) are
@@ -29,7 +29,7 @@ Since every window derivative and \(r_i\) is nonnegative, the curve remains mono
 
 ![Tone curves at several Fit settings](../assets/figures/tone-curves.svg)
 
-<p class="figure-caption">The four curves use inputs of approximately 3.15, 55, 280 and 1400 nits. Crosses mark their targets. Higher Fit concentrates the transitions around each landmark. The dotted guides mark reference-white lightness on each axis.</p>
+<p class="figure-caption">The four curves use inputs of approximately 3.15, 55, 203 and 1400 nits. Crosses mark their targets. Higher Fit concentrates the transitions around each landmark. The dotted guides mark reference-white lightness on each axis.</p>
 
 Black Compression is an optional rational mapping applied before the curve.
 For normalized input \(z\ge0\) and compression parameter \(b\), it is
@@ -84,8 +84,8 @@ The gain is positive for a nonblack output, preserving the sign of \(J_A\), hue 
 
 The complete analytic `Model` fixes Grade white at D65 and Reference Nits at
 203. The shared Tone stage offers peak choices of 500, 1000, 2000 and 4000
-nits. Shadows, Midtones, White and Highlights inputs default to approximately
-3.148, 36.54, 203 and 1000 nits. Fit is an integer from −2 to +2.
+nits. Shadows, Midtones and Highlights default to approximately 3.148, 36.54 and
+1000 nits. Input White is fixed at 203 nits. Fit is an integer from −2 to +2.
 
 ## Targets
 

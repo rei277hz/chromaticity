@@ -26,7 +26,7 @@ def _state(ja, ab):
 
 class DctlToneStageTests(unittest.TestCase):
     def test_tone_landmark_minima(self):
-        minima = (.01, .1, 1., 10.)
+        minima = (.01, .1, 203.6)
         settings = ToneStageSettings(input_nits=minima)
         stage = ToneStage(settings)
         heights = np.array([0., .1, 1., 10., 100.])
@@ -41,7 +41,7 @@ class DctlToneStageTests(unittest.TestCase):
                 ToneStageSettings(input_nits=nits)
 
     def test_tone_rejects_unordered_and_out_of_range_landmarks(self):
-        for nits in ((2., 2., 200., 1000.), (2., 20., 19., 1000.), (2., 20., 200., 10001.)):
+        for nits in ((2., 2., 1000.), (2., 203., 1000.), (2., 20., 203.), (2., 20., 10001.)):
             with self.subTest(nits=nits), self.assertRaises(ValueError):
                 ToneStageSettings(input_nits=nits)
 
@@ -161,9 +161,8 @@ class DctlAppearanceStageTests(unittest.TestCase):
         at_crossover = _state(crossover, [20.0, 0.0])
         np.testing.assert_array_equal(stage.apply_state(at_crossover).q, at_crossover.q)
 
-    def test_gain_contrast_and_tonal_controls_invert_in_float_and_scaled_paths(self):
+    def test_contrast_and_tonal_controls_invert_in_float_and_scaled_paths(self):
         settings = AppearanceSettings(
-            saturation_gain=1.7,
             saturation_contrast=0.65,
             saturation_pivot=0.37,
             shadow_chroma=1.25,

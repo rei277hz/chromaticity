@@ -170,7 +170,7 @@ _frame_change_active = False
 _frame_reconcile_scenes = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 19
+_KERNEL_SCHEMA = 20
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -3475,7 +3475,7 @@ def _begin_gizmo_gesture(window_key, node, fields):
     """Bind one supported Gizmo control to the current Grade owner."""
     fields = tuple(fields)
     if fields in {("source_x", "source_y"), ("exposure",),
-                  ("cr_balance",), ("yb_balance",),
+                  ("cr_balance",), ("yb_balance",), ("cr_spread", "yb_spread"),
                   ("cr_spread", "cr_heading"), ("yb_spread", "yb_heading")}:
         get_controls = _linear_controls
     elif len(fields) == 1 and fields[0] in _GIZMO_TONE_FIELDS:
@@ -4890,7 +4890,9 @@ def _select_peak(settings, peak_nits, context, *, peak_changed=False):
     if settings.as_pointer() in _syncing or _frame_change_active:
         return False
     needs_assignment = settings.peak_nits != peak_nits
-    highlight = clamp_tone_anchor(_tone_input_nits(settings), 3, float(peak_nits))
+    highlight = clamp_tone_anchor(
+        _tone_input_nits(settings), TONE_LEVEL_FIELDS.index("input_highlights"), float(peak_nits),
+    )
     highlight = float(np.float32(highlight))
     highlight_changed = settings.input_highlights != highlight
     if not (peak_changed or needs_assignment or highlight_changed):

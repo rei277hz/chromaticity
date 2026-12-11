@@ -25,7 +25,7 @@ class InterfaceTests(unittest.TestCase):
                                             ("perpendicularSpread", (0, -95, 150, .1)),
                                             ("perpendicularHueOffset", (0, -90, 90, .1)))}
                      | {"halfInfluenceSaturation": (.25, .05, 1., .01)},
-            "appearance": {"saturationGain": (1, .1, 4, .01), "saturationContrast": (1, .1, 4, .01),
+            "appearance": {"saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
                            "toneCrossoverWidth": (1, .25, 2, .01)},
@@ -38,16 +38,16 @@ class InterfaceTests(unittest.TestCase):
                     self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
                     self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max", "step")), limits)
         tone = {item["name"]: item for item in oracle.ui("tone_stage")}
-        for name, minimum, maximum in (("inputShadows", .01, 50), ("inputMidtones", .1, 250),
-                                      ("inputWhite", 1, 1000), ("inputHighlights", 10, 10000)):
+        for name, minimum, maximum in (("inputShadows", .01, 50), ("inputMidtones", .1, 202.4),
+                                      ("inputHighlights", 203.6, 10000)):
             with self.subTest(slider=name):
                 self.assertEqual((tone[name]["min"], tone[name]["max"]), (minimum, maximum))
         self.assertEqual(tuple(tone["blackCompression"][key] for key in ("default", "min", "max")),
                          (0, 0, 10))
         for locale, half_label, appearance_labels in (
             ("en", "Half-Influence Saturation",
-             ("Saturation Gain", "Saturation Contrast", "Saturation Pivot", "Tone Crossover", "Tone Crossover Width")),
-            ("zh_HANS", "半影响饱和度", ("饱和度增益", "饱和度对比度", "饱和度枢轴", "影调交叉点", "影调交叉宽度")),
+             ("Saturation Contrast", "Saturation Pivot", "Tone Crossover", "Tone Crossover Width")),
+            ("zh_HANS", "半影响饱和度", ("饱和度对比度", "饱和度枢轴", "影调交叉点", "影调交叉宽度")),
         ):
             for stage in ("warp6", "adaptation"):
                 row = next(item for item in controls(oracle.source(stage, locale))
@@ -55,7 +55,7 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(row["label"], half_label)
                 self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")), (.25, .05, 1., .01))
             labels = {row["name"]: row["label"] for row in controls(oracle.source("appearance", locale))}
-            self.assertEqual(tuple(labels[key] for key in ("saturationGain", "saturationContrast", "saturationPivot",
+            self.assertEqual(tuple(labels[key] for key in ("saturationContrast", "saturationPivot",
                                                           "toneCrossover", "toneCrossoverWidth")), appearance_labels)
 
     def test_locales_match_numerically_and_declare_unique_translated_controls(self):
@@ -106,10 +106,10 @@ class InterfaceTests(unittest.TestCase):
                       for control in ("exposureStops", "radialSpread", "radialHueOffset",
                                       "perpendicularSpread", "perpendicularHueOffset")}
                      | {"halfInfluenceSaturation", "direction"},
-            "tone_stage": {"blackCompression", "inputShadows", "inputMidtones", "inputWhite",
+            "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
-            "appearance": {"saturationGain", "saturationContrast", "saturationPivot", "shadowChroma",
+            "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
             "output_new": {"subtractiveDensity", "densityPivot", "saturationCompression", "saturationKnee",
                            "saturationCeiling"},

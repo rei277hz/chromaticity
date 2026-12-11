@@ -6,21 +6,21 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.perceptual_grade_reference.appearance import response_constants
-from color_tools.perceptual_grade_reference.dctl_stages import ToneStage, ToneStageSettings
+from color_tools.perceptual_grade_reference.dctl_stages import (
+    INPUT_WHITE_NITS, TONE_MIN_NITS, TONE_MAX_NITS, ToneStage, ToneStageSettings,
+)
 from color_tools.perceptual_grade_reference.responses import GAMMA, HK
 from color_tools.perceptual_grade_reference.unified_chroma import _UnifiedTone
 
 
 _CANONICAL = ToneStageSettings(peak_nits=1000)
-INPUT_WHITE_NITS = 203.
 FIXED_SETTINGS = {"input_white_nits": INPUT_WHITE_NITS, "tone_hk_influence": 1.}
 LANDMARK_NAMES = ("input_shadows_nits", "input_midtones_nits", "input_highlights_nits")
 NAMES = (*LANDMARK_NAMES, "black_compression_nits", "remap_fit")
 BLACK_INDEX = len(LANDMARK_NAMES)
-DEFAULTS = np.array([*_CANONICAL.input_nits[:2], _CANONICAL.input_nits[3],
-                     _CANONICAL.black_compression_nits, _CANONICAL.fit])
-LOWER = np.array([.01, .1, np.nextafter(INPUT_WHITE_NITS, np.inf), 0., -2.])
-UPPER = np.array([50., np.nextafter(INPUT_WHITE_NITS, 0.), 10000., 10., 2.])
+DEFAULTS = np.array([*_CANONICAL.input_nits, _CANONICAL.black_compression_nits, _CANONICAL.fit])
+LOWER = np.array([*TONE_MIN_NITS, 0., -2.])
+UPPER = np.array([*TONE_MAX_NITS, 10., 2.])
 _REFERENCE = _CANONICAL.reference_nits
 _FL, _ = response_constants(_REFERENCE)
 _WHITE_RESPONSE = _FL**.42 / (27.13 + _FL**.42)
@@ -157,10 +157,9 @@ def reference_apply(chart, theta):
         raise ValueError("Invalid Tone slider vector")
     # The shipped stage validates integer Fit. Its underlying Tone evaluator
     # already accepts a real fit and calculates the same width continuously.
-    settings = ToneStageSettings(input_nits=input_nits(theta), black_compression_nits=theta[BLACK_INDEX])
-    curve = _UnifiedTone(SimpleNamespace(input_nits=settings.input_nits,
-                                         black_compression_nits=settings.black_compression_nits,
-                                         peak_nits=settings.peak_nits, fit=theta[-1]))
+    settings = ToneStageSettings(input_nits=theta[:BLACK_INDEX], black_compression_nits=theta[BLACK_INDEX])
+    curve = _UnifiedTone(SimpleNamespace(black_compression_nits=settings.black_compression_nits,
+                                         peak_nits=settings.peak_nits, fit=theta[-1]), input_nits(theta))
     chart = np.asarray(chart, dtype=np.float64)
     ja, a, b = np.moveaxis(chart, -1, 0)
     if not curve.active:

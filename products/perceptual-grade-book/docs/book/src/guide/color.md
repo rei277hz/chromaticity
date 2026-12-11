@@ -59,8 +59,7 @@ its Adaptance center. The trace shows the selected Grade's final output.
 **Saturation Contrast** pivots around the **Saturation Pivot**. Above 1×, it
 reduces chroma below the pivot and increases it above. The pivot uses the
 HDR Color Picker's compressed saturation coordinate and defaults to 0.5.
-**Saturation Gain** then multiplies chroma uniformly, including at the pivot.
-Both multipliers default to 1×.
+Saturation Contrast defaults to 1×.
 
 Use **Shadow Chroma** or **Highlight Chroma** to add or remove up to four
 stops of chroma in its tonal range. Both adjustments fade to zero at the
@@ -68,9 +67,9 @@ stops of chroma in its tonal range. Both adjustments fade to zero at the
 The default crossover is 0.45. **Tone Crossover Width** sets the
 distance of that fade, from 0.25× to 2× the default distance. In the Tone
 Gizmo, **Appearance Distribution** shows the final output and provides
-draggable guides for the saturation pivot and tonal crossover. The pivot
-handle marks the input saturation. The dashed line tracks its output after
-gain. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
+draggable guides for the saturation pivot and tonal crossover. The pivot handle and dashed guide mark the same saturation. Drag to the left
+of the guide to scale both Linear axis lengths together, or to its right to adjust
+Saturation Contrast. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
 gives +1 stop (2× chroma).
 
 ## Control saturated colors at Output

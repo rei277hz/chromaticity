@@ -17,14 +17,14 @@ class ToneTests(unittest.TestCase):
 
     def test_reference_and_jax_curve(self):
         for fit in (-2, -1, 0, 1, 2, -.375, 1.57):
-            for levels in ([1.2, 16, 1300, 1.6], [49.98, 49.99, 203.001, 10.], [.01, .1, 204., 0.]):
+            for levels in ([1.2, 16, 1300, 1.6], [49.98, 49.99, 203.6, 10.], [.01, .1, 204., 0.]):
                 with self.subTest(fit=fit, levels=levels):
                     sliders = np.asarray([*levels, fit])
                     actual = tone.apply(self.samples, sliders)
                     expected = tone.reference_apply(self.samples, sliders)
                     np.testing.assert_allclose(actual, expected, atol=7e-11, rtol=5e-12)
                     if isinstance(fit, int):
-                        stage = ToneStage(ToneStageSettings(input_nits=(*levels[:2], 203., levels[2]),
+                        stage = ToneStage(ToneStageSettings(input_nits=levels[:3],
                                                            black_compression_nits=levels[3], fit=fit))
                         ja, a, b = self.samples.T
                         q = np.stack((signed_hk(ja, np.hypot(a,b)), a, b), axis=-1)

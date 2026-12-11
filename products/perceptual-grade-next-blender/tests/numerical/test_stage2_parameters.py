@@ -21,7 +21,7 @@ from color_tools.kernel.stage2_parameters import (
     AP1_OUTPUT_RED_SLOT,
     ADAPTANCE_SCALARS_SLOT,
     ADAPTANCE_TARGET_SLOTS,
-    APPEARANCE_GAIN_SLOT,
+    APPEARANCE_SCALARS_SLOT,
     APPEARANCE_TONE_SLOT,
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
@@ -66,7 +66,7 @@ def _settings():
             half_influence_saturation=.4,
         ),
         appearance=AppearanceSettings(
-            saturation_gain=1.2, saturation_contrast=.8, saturation_pivot=.7,
+            saturation_contrast=.8, saturation_pivot=.7,
             shadow_chroma=-.3, highlight_chroma=.4,
             tone_crossover=.55, tone_crossover_width=1.6,
         ),
@@ -121,9 +121,8 @@ class Stage2ParameterTests(unittest.TestCase):
         pixels = self.parameters.pixels[0]
         appearance = self.settings.appearance
         np.testing.assert_allclose(
-            pixels[APPEARANCE_GAIN_SLOT],
-            (appearance.saturation_gain, appearance.saturation_contrast,
-             appearance.saturation_pivot, appearance.tone_crossover),
+            pixels[APPEARANCE_SCALARS_SLOT],
+            (appearance.saturation_contrast, appearance.saturation_pivot, appearance.tone_crossover, 0.),
         )
         np.testing.assert_allclose(
             pixels[APPEARANCE_TONE_SLOT],

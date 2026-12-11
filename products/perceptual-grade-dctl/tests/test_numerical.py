@@ -2,7 +2,7 @@
 import unittest
 
 import numpy as np
-from color_tools.perceptual_grade_reference.grading import Tone, ToneSettings
+from color_tools.perceptual_grade_reference.dctl_stages import ToneStage
 from color_tools.perceptual_grade_reference.model import rgb_matrix
 from tests.support import cone_reference as cone, dctl_reference as reference, oracle
 
@@ -69,7 +69,7 @@ class NumericalTests(unittest.TestCase):
         self.compare("tone_stage", wire, dict(blackCompression=1., inputShadows=4.))
 
     def test_tone_landmark_minima(self):
-        settings = dict(inputShadows=.01, inputMidtones=.1, inputWhite=1., inputHighlights=10.)
+        settings = dict(inputShadows=.01, inputMidtones=.1, inputHighlights=203.6)
         wire = cone.from_xyz(SAMPLES[:3])
         forward = self.compare("tone_stage", wire, settings)
         self.assert_stage_close(self.compare("tone_stage", forward, dict(settings, direction=1)), wire)
@@ -81,16 +81,16 @@ class NumericalTests(unittest.TestCase):
 
     def test_tone_rejects_unordered_and_out_of_range_landmarks(self):
         wire = cone.from_xyz(SAMPLES[:1])
-        settings = dict(inputShadows=2., inputMidtones=20., inputWhite=200., inputHighlights=1000.)
-        for edit in ({"inputMidtones": 2.}, {"inputWhite": 19.}, {"inputHighlights": 10001.}):
+        settings = dict(inputShadows=2., inputMidtones=20., inputHighlights=1000.)
+        for edit in ({"inputMidtones": 2.}, {"inputMidtones": 202.5}, {"inputHighlights": 203.5}, {"inputHighlights": 10001.}):
             with self.subTest(edit=edit):
                 np.testing.assert_array_equal(oracle.run("tone_stage", wire, settings | edit),
                                               [[400., 0., 400.]])
 
     def test_black_compression_orders_dark_ramp_and_keeps_highlight_target(self):
-        settings = dict(inputShadows=2., inputMidtones=28., inputWhite=195.,
+        settings = dict(inputShadows=2., inputMidtones=28.,
                         inputHighlights=1500., peakNits=2, blackCompression=1.8)
-        calibration = Tone(reference.tone_settings(settings))
+        calibration = ToneStage(reference.tone_settings(settings))
         dark = np.geomspace(1.e-5, 12., 80)
         heights = np.r_[-100. * calibration.source[-1], -dark[::-1], 0., dark, 100. * calibration.source[-1]]
         wire = cone.pack(heights, 0., 0.).astype("f4")
@@ -105,9 +105,9 @@ class NumericalTests(unittest.TestCase):
 
     def test_tone_hits_highlight_target_and_orders_signed_rays(self):
         stage = "tone_stage"
-        calibration = dict(inputShadows=2.4, inputMidtones=42., inputWhite=225., inputHighlights=1600.)
+        calibration = dict(inputShadows=2.4, inputMidtones=42., inputHighlights=1600.)
         for peak in range(4):
-            tone = Tone(reference.tone_settings(dict(calibration, peakNits=peak)))
+            tone = ToneStage(reference.tone_settings(dict(calibration, peakNits=peak)))
             heights = 100. * tone.source[1:]
             neighbor_heights = (heights[:, None] * np.array([.9999, 1., 1.0001])).ravel()
             neutral = cone.pack(neighbor_heights, 0., 0.).astype("f4")
@@ -296,7 +296,7 @@ class NumericalTests(unittest.TestCase):
         marker = np.array([[400., 0., 400.]], dtype="f4")
         # Strong positive gain can round a finite chart component onto a pole.
         probe = [[inner, -inner, 0.]]
-        np.testing.assert_array_equal(oracle.run("appearance", probe, {"saturationGain": 4.}), marker)
+        np.testing.assert_array_equal(oracle.run("appearance", probe, {"saturationContrast": 4.}), marker)
 
 
 class ToneOverlayTests(unittest.TestCase):
@@ -306,7 +306,7 @@ class ToneOverlayTests(unittest.TestCase):
         size = min(width, height) // 3
         padding = max(3, size // 32)
         start = max(1, size // 24) + padding
-        maximum = Tone(ToneSettings()).nits_to_j(4000.)
+        maximum = ToneStage().nits_to_j(4000.)
         span = (size - 1 - 2 * padding) / maximum
         return np.rint(start + x * span).astype(int), np.rint(height - 1 - start - y * span).astype(int)
 
@@ -321,9 +321,9 @@ class ToneOverlayTests(unittest.TestCase):
 
     def test_curve_tracks_graded_neutrals_in_both_directions(self):
         frame = (2160, 3840)
-        calibration = dict(inputShadows=1., inputMidtones=18., inputWhite=330., inputHighlights=2400.,
+        calibration = dict(inputShadows=1., inputMidtones=18., inputHighlights=2400.,
                            peakNits=2, blackCompression=1.7)
-        tone = Tone(reference.tone_settings(calibration))
+        tone = ToneStage(reference.tone_settings(calibration))
         measured = tone.nits_to_j([6., 70., 130., 540., 1300.])
         neutrals = cone.pack(100. * measured, 0., 0.)
         for fit in (-2, 1):
@@ -365,9 +365,9 @@ class ToneOverlayTests(unittest.TestCase):
     def test_declared_anchor_rings_and_fitted_dots(self):
         frame = (2160, 2160)
         scale = (min(frame) // 3) / 300.
-        settings = dict(inputShadows=.2, inputMidtones=4., inputWhite=850., inputHighlights=3500.,
+        settings = dict(inputShadows=.2, inputMidtones=4., inputHighlights=3500.,
                         blackCompression=1., peakNits=2, remapFit=-2)
-        tone = Tone(reference.tone_settings(settings))
+        tone = ToneStage(reference.tone_settings(settings))
         source, target = tone.source[1:], tone.target[1:]
         neutrals = cone.pack(100. * source, 0., 0.)
         angles = np.linspace(0., 2. * np.pi, 24, endpoint=False)
@@ -396,7 +396,7 @@ class ToneOverlayTests(unittest.TestCase):
         for direction in (0, 1):
             with self.subTest(direction=direction):
                 settings = dict(showToneCurve=1, direction=direction, inputHighlights=10000., peakNits=2)
-                tone = Tone(reference.tone_settings(settings))
+                tone = ToneStage(reference.tone_settings(settings))
                 limit, peak = tone.nits_to_j([4000., 2000.])
                 tip = (peak, limit) if direction else (limit, peak)
                 cx, cy = self.screen(*tip, frame)

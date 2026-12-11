@@ -1,11 +1,11 @@
-__DEVICE__ PGValue pg_cone_tone_stage(float3 wire, float blackNits, PGFour levels, int fit,
+__DEVICE__ PGValue pg_cone_tone_stage(float3 wire, float blackNits, float3 levels, int fit,
                                      int peakIndex, int invert) {
     if (!pg_cone_valid(wire) || !(blackNits >= 0.0f && blackNits <= 10.0f) ||
         !pg_tone_input_valid(levels, fit, peakIndex) ||
         (invert != 0 && invert != 1))
         return pg_value(color_zero3(), 0);
 
-    PGFour source = pg_tone_input_anchors(levels, 0.0f);
+    PGFour source = pg_tone_input_anchors(levels);
     PGFour target = pg_tone_anchors(peakIndex);
     if (!pg_jc_tone_active(blackNits, levels, peakIndex, source, target))
         return pg_value(wire, 1);

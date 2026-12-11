@@ -11,7 +11,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Gain, Saturation Contrast and Pivot, Shadow/Highlight Chroma, Tone Crossover and Width, and direction |
+| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and Pivot, Shadow/Highlight Chroma, Tone Crossover and Width, and direction |
 | `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression, and decode to linear XYZ D65 |
 
 ## Install and use
@@ -65,8 +65,8 @@ The fraction of the interpolated stops is `C² / (C² + (h |J_A|)²)`. Warp meas
 operates independently of Adaptation.
 
 Cone Tone requires strictly increasing input levels. The ranges in nits are
-0.01–50 for Shadows, 0.1–250 for Midtones, 1–1000 for White and 10–10000 for
-Highlights. Remap Fit ranges from −2 to +2.
+0.01–50 for Shadows, 0.1–202.4 for Midtones, and 203.6–10000 for Highlights.
+The White landmark is fixed at 203 nits. Remap Fit ranges from −2 to +2.
 
 Adaptation uses its own **Half-Influence Saturation** setting. At signed
 achromatic lightness `J_A`, let `R = h |J_A|` and let `T` be the interpolated

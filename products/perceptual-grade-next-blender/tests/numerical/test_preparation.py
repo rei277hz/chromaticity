@@ -100,7 +100,7 @@ class PreparationTests(unittest.TestCase):
                 exposure_stops=(.25, 0., -.125, 0., .125, 0.),
             ),
             tone=dict(
-                input_nits=(2., 30., 210., 1300.), peak_nits=2000,
+                input_nits=(2., 30., 1300.), peak_nits=2000,
                 black_compression_nits=3.,
             ),
             adaptance=dict(
@@ -109,7 +109,7 @@ class PreparationTests(unittest.TestCase):
             output_density=dict(amount=.3, pivot=.45),
             output_compression=dict(enabled=True, knee=.4, ceiling=1.5),
             appearance=dict(
-                saturation_gain=1.15, saturation_contrast=1.1,
+                saturation_contrast=1.1,
                 shadow_chroma=.4, highlight_chroma=-.25,
                 tone_crossover=.55, tone_crossover_width=1.75,
             ),
@@ -206,10 +206,10 @@ class PreparationTests(unittest.TestCase):
         warp = Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.),
                              perpendicular_hue_offset=(2., 1., -2., -1., 2., 0.),
                              exposure_stops=(.25, 0., -.125, 0., .125, 0.))
-        tone = ToneSettings(input_nits=(2., 30., 210., 1300.), peak_nits=2000.,
+        tone = ToneSettings(input_nits=(2., 30., 1300.), peak_nits=2000.,
                             black_compression_nits=3.)
         adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (0., -2.)))
-        appearance = AppearanceSettings(saturation_gain=1.15, saturation_contrast=1.1,
+        appearance = AppearanceSettings(saturation_contrast=1.1,
                                         shadow_chroma=.4, highlight_chroma=-.25,
                                         tone_crossover_width=1.75)
         output = OutputSettings(density=.14, saturation_compression=True,
@@ -300,7 +300,7 @@ class PreparationTests(unittest.TestCase):
     def test_full_pipeline_analysis_matches_forward_entrypoint(self):
         settings = Settings(
             warp=Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.)),
-            appearance=AppearanceSettings(saturation_gain=1.2, tone_crossover_width=.7),
+            appearance=AppearanceSettings(saturation_contrast=1.2, tone_crossover_width=.7),
         )
         prepared = prepare(settings, full_fields=True)
         rgba = np.array(((.1, .2, .4, .4), (.5, .4, .3, .8)), dtype=np.float64)

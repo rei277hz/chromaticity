@@ -71,17 +71,16 @@ class WarpRnaTests(unittest.TestCase):
     def test_tone_landmark_rna_minima_match_the_supported_ordered_ranges(self):
         expected = {
             "input_shadows": (.01, 50.),
-            "input_midtones": (.1, 250.),
-            "input_white": (1., 1000.),
-            "input_highlights": (10., 10000.),
+            "input_midtones": (.1, 202.4),
+            "input_highlights": (203.6, 10000.),
         }
         for field, bounds in expected.items():
             prop = self.settings.bl_rna.properties[field]
             with self.subTest(field=field):
-                self.assertAlmostEqual(prop.hard_min, bounds[0])
-                self.assertEqual(prop.hard_max, bounds[1])
+                self.assertAlmostEqual(prop.hard_min, bounds[0], places=4)
+                self.assertAlmostEqual(prop.hard_max, bounds[1], places=4)
                 setattr(self.settings, field, bounds[0])
-        self.assertEqual(self.host._tone_settings(self.settings).input_nits, (.01, .1, 1., 10.))
+        self.assertEqual(self.host._tone_settings(self.settings).input_nits, (.01, .1, 203.6))
 
     def test_legacy_exposure_stops_are_bounded_in_snapshot(self):
         for index, value in enumerate((-.8, .8, -.125)):

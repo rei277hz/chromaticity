@@ -16,7 +16,7 @@ SPACES = ("Linear Rec.709", "Linear Rec.2020", "ACEScg")
 
 def complete_prepared(space="Linear Rec.709", *, adjusted=False):
     linear = LinearSettings(exposure=0.5 if adjusted else 0.0)
-    tone = (ToneSettings(input_nits=(5., 45., 230., 1300.), fit=1)
+    tone = (ToneSettings(input_nits=(5., 45., 1300.), fit=1)
             if adjusted else ToneSettings())
     return prepare(Settings(linear=linear, tone=tone, space=space), full_fields=True)
 

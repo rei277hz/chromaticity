@@ -120,44 +120,25 @@ class GizmoGeometryTests(unittest.TestCase):
                                   (marker[0], y + plot_height + scale)):
                         self.assertIsNone(hit(rect, appearance, point, scale))
 
-    def test_saturation_pivot_guide_splits_saturation_gain_and_contrast_regions(self):
+    def test_saturation_pivot_guide_splits_spreads_and_contrast_at_the_marker(self):
         rect = (10., 20., 180., 90.)
-        x, _y, width, _height = rect
-        handle = self.geometry.saturation_pivot_point(rect, .7)
-        self.assertEqual(handle[0], x + width * .7)
-        raw_pivot = self.settings.SATURATION_AXIS_SCALE * .7 / np.sqrt(1. - .7 ** 2)
-        guide_positions = {}
-        for gain in (.1, 1., 3.5, 4.):
-            appearance = self.settings.AppearanceSettings(
-                saturation_pivot=.7, saturation_gain=gain, saturation_contrast=.4,
-            )
-            guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
-            output_position = self.appearance_scope.saturation_position(raw_pivot * gain)
-            self.assertAlmostEqual(guide_x, x + width * output_position)
-            self.assertEqual(self.geometry.saturation_pivot_point(
-                rect, appearance.saturation_pivot,
-            ), handle)
-            guide_positions[gain] = guide_x
+        for pivot in (.01, .5, .99):
+            appearance = self.settings.AppearanceSettings(saturation_pivot=pivot)
+            guide = self.geometry.saturation_pivot_guide_x(rect, appearance)
+            handle = self.geometry.saturation_pivot_point(rect, pivot)
+            self.assertEqual(guide, handle[0])
+            regions = self.geometry.appearance_gain_regions(rect, guide, 55.)
+            self.assertEqual(regions["linear_spreads"][2], guide - rect[0])
+            self.assertEqual(regions["saturation_contrast"][0], guide)
 
-        self.assertLess(guide_positions[.1], handle[0])
-        self.assertEqual(guide_positions[1.], handle[0])
-        self.assertGreater(guide_positions[3.5], handle[0])
-        self.assertLess(guide_positions[3.5], guide_positions[4.])
-        appearance = self.settings.AppearanceSettings(
-            saturation_pivot=.7, saturation_gain=3.5, saturation_contrast=.4,
-        )
-        guide_x = guide_positions[3.5]
-        other_contrast = replace(appearance, saturation_contrast=4.)
-        self.assertEqual(self.geometry.saturation_pivot_guide_x(rect, other_contrast), guide_x)
-        moved = self.geometry.drag_saturation_pivot_guide(rect, appearance, .7, -20.)
-        moved_x = self.geometry.saturation_pivot_guide_x(
-            rect, replace(appearance, saturation_pivot=moved),
-        )
-        self.assertAlmostEqual(moved_x, guide_x - 20.)
-        regions = self.geometry.appearance_gain_regions(rect, guide_x, 55.)
-        self.assertEqual(regions["saturation_gain"][2], guide_x - x)
-        self.assertEqual(regions["saturation_contrast"][0], guide_x)
-        self.assertEqual(regions["saturation_contrast"][2], x + width - guide_x)
+    def test_shared_scale_uses_axis_lengths_and_stops_at_first_limit(self):
+        drag = self.geometry.drag_linear_spreads
+        np.testing.assert_allclose(drag((50., -50.), np.log2(1.5) * 80., 80.), (125., -25.))
+        np.testing.assert_allclose(drag((50., -50.), 8000., 80.), (150., -100./6.))
+        np.testing.assert_allclose(drag((50., -50.), -80., 80.), (-25., -75.))
+        self.assertEqual(drag((-100., 0.), 80., 80.), (-100., 100.))
+        self.assertEqual(drag((-100., -100.), 80., 80.), (-100., -100.))
+        self.assertEqual(drag((150., 0.), 80., 80.), (150., 0.))
 
     def test_saturation_pivot_drag_clamps_to_finite_range(self):
         rect = (10., 20., 180., 90.)
@@ -262,7 +243,7 @@ class GizmoGeometryTests(unittest.TestCase):
             with self.subTest(width=width, height=height, scale=scale):
                 tone = self.settings.ToneSettings()
                 peak_j = self.geometry.tone_peak_j(tone)
-                appearance = self.settings.AppearanceSettings(saturation_gain=2., saturation_pivot=.5)
+                appearance = self.settings.AppearanceSettings(saturation_pivot=.5)
                 rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
                 x, y, plot_width, plot_height = rect
                 saturation_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
@@ -281,7 +262,7 @@ class GizmoGeometryTests(unittest.TestCase):
                 right_area = (saturation_x + guide_clearance, body_y)
                 self.assertEqual(self.geometry.appearance_control_at(
                     rect, appearance, peak_j, left_area, scale,
-                ), "saturation_gain")
+                ), "linear_spreads")
                 self.assertEqual(self.geometry.appearance_control_at(
                     rect, appearance, peak_j, right_area, scale,
                 ), "saturation_contrast")
@@ -292,7 +273,7 @@ class GizmoGeometryTests(unittest.TestCase):
                     self.geometry.appearance_control_at(
                         rect, appearance, peak_j, (handle_x, body_y), scale,
                     ),
-                    "saturation_gain",
+                    "saturation_pivot",
                 )
 
                 # Moving vertically through the plot body preserves the horizontal selection.
@@ -337,7 +318,7 @@ class GizmoGeometryTests(unittest.TestCase):
 
     def test_appearance_draws_background_grid_trace_and_crossover_guides(self):
         tone = self.settings.ToneSettings()
-        appearance = self.settings.AppearanceSettings(saturation_gain=2.)
+        appearance = self.settings.AppearanceSettings()
         box = self.geometry.layout("TONE", 1200, 900)
         rect = box["appearance"]
         x, y, width, height = rect
@@ -351,8 +332,10 @@ class GizmoGeometryTests(unittest.TestCase):
         with (patch.multiple(display, _fill=draw.fill, _lines=draw.lines, _circle=draw.circle,
                              _text=draw.text, _draw_trace=draw.trace),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_appearance(box, state, "grade", peak_j, appearance, "saturation_gain")
+            display._draw_appearance(box, state, "grade", peak_j, self.settings.LinearSettings(spread=(50., -50.)),
+                                     appearance, "linear_spreads")
 
+        self.assertIn("CR Spread +50.0%   YB Spread -50.0%", [call.args[0] for call in draw.text.call_args_list])
         self.assertEqual(draw.fill.call_args_list[0].args, (rect, colors["plot"]))
         guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
         self.assertEqual(draw.fill.call_args_list[1].args,
@@ -483,18 +466,18 @@ class GizmoGeometryTests(unittest.TestCase):
 
     def test_appearance_gain_drag_and_prepared_stage_stays_finite(self):
         rect = (0., 0., 200., 100.)
-        for field in self.geometry.APPEARANCE_GAIN_FIELDS:
+        for field in ("saturation_contrast", "shadow_chroma", "highlight_chroma"):
             with self.subTest(field=field):
                 low, high = self.settings.APPEARANCE_LIMITS[field]
-                value = 1. if field in self.geometry.SATURATION_GAIN_FIELDS else 0.
-                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, 1000.), high)
-                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, -1000.), low)
+                value = 1. if field == "saturation_contrast" else 0.
+                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, 1000., self.settings.AppearanceSettings()), high)
+                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, -1000., self.settings.AppearanceSettings()), low)
 
         points = np.asarray(((-85., 28., -14.), (72., 24., 31.), (130., -52., 17.)))
-        for gain, contrast, shadow, highlight in ((.1, 4., -4., 4.), (4., .1, 4., -4.)):
-            with self.subTest(gain=gain, contrast=contrast):
+        for contrast, shadow, highlight in ((4., -4., 4.), (.1, 4., -4.)):
+            with self.subTest(contrast=contrast):
                 settings = self.settings.AppearanceSettings(
-                    saturation_gain=gain, saturation_contrast=contrast,
+                    saturation_contrast=contrast,
                     shadow_chroma=shadow, highlight_chroma=highlight,
                 )
                 prepared = self.kernel.prepare(self.kernel.Settings(appearance=settings))

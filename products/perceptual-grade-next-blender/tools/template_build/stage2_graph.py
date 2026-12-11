@@ -11,7 +11,7 @@ from ..kernel.stage2_parameters import (
     AP1_OUTPUT_RED_SLOT, AP1_OUTPUT_BLUE_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
-    APPEARANCE_GAIN_SLOT, APPEARANCE_TONE_SLOT,
+    APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
     OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS, WARP_HALF_INFLUENCE_SATURATION_SLOT,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
@@ -189,7 +189,7 @@ class ParameterGraph(Graph):
         return self._state(self, state.J_A, a, b, achromatic=state.achromatic)
 
     def appearance6(self, state):
-        gain, contrast, pivot, crossover = self._parameter_lanes(APPEARANCE_GAIN_SLOT)
+        contrast, pivot, crossover = self.split(self.parameters.sample(APPEARANCE_SCALARS_SLOT)[0])
         tone_color, tone_alpha = self.parameters.sample(APPEARANCE_TONE_SLOT)
         shadow, highlight, width = self.split(tone_color)
         enabled = tone_alpha
@@ -202,7 +202,7 @@ class ParameterGraph(Graph):
         ratio_high = self.div(self.minimum(pivot_chroma, chroma), chroma)
         low_gain = self.div(1., self.add(self.mul(contrast, self.sub(1., ratio_low)), ratio_low))
         high_gain = self.add(self.mul(contrast, self.sub(1., ratio_high)), ratio_high)
-        total = self.mul(gain, self.select(below, low_gain, high_gain))
+        total = self.select(below, low_gain, high_gain)
         after = self.mul(chroma, total)
         safe_width = self.maximum(width, .25)
         offset = self.div(self.sub(self.div(height, self.mul(100., crossover)), 1.), safe_width)

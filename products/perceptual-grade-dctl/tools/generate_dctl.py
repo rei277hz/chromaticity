@@ -127,14 +127,14 @@ def stage_call(stage):
         setup = "    PGWarp6Settings settings = {\n        " + fields + "\n    };\n"
         return setup, "pg_cone_warp6(pixel, settings, direction)"
     if stage == "tone_stage":
-        return "", ("pg_cone_tone_stage(pixel, blackCompression, pg_four(inputShadows, inputMidtones, "
-                    "inputWhite, inputHighlights), remapFit, peakNits, direction)")
+        return "", ("pg_cone_tone_stage(pixel, blackCompression, make_float3(inputShadows, inputMidtones, "
+                    "inputHighlights), remapFit, peakNits, direction)")
     if stage == "adaptation":
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
-        return "", ("pg_cone_appearance(pixel, saturationGain, saturationContrast, saturationPivot, "
+        return "", ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
                     "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
@@ -152,7 +152,7 @@ def entry_point(stage):
     if stage == "tone_stage":
         overlay = """    if (showToneCurve && result.valid) {
         output = pg_jc_tone_overlay_pixel(output, p_Width, p_Height, p_X, p_Y,
-                    pg_four(inputShadows, inputMidtones, inputWhite, inputHighlights),
+                    make_float3(inputShadows, inputMidtones, inputHighlights),
                     blackCompression, remapFit, peakNits, direction);
     }
 """

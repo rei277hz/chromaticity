@@ -6,7 +6,6 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
 )
 from color_tools.perceptual_grade_reference.responses import State
 from color_tools.perceptual_grade_reference.export import OutputCompressionSettings
-from color_tools.perceptual_grade_reference.grading import ToneSettings
 from color_tools.perceptual_grade_reference.model import LinearSettings, WHITES, linear_matrix
 
 from . import cone_reference
@@ -27,11 +26,11 @@ def linear_settings(controls):
 
 
 def tone_settings(controls):
-    defaults = ToneSettings()
-    nits = tuple(controls.get("input" + name, default) for name, default in
-                 zip(("Black", "Shadows", "Midtones", "White", "Highlights"), defaults.input_nits))
-    return ToneSettings(input_nits=nits, peak_nits=PEAKS[controls.get("peakNits", 1)],
-                        fit=controls.get("remapFit", 0))
+    levels = tuple(controls.get("input" + name, default) for name, default in
+                   zip(("Shadows", "Midtones", "Highlights"), ToneStageSettings().input_nits))
+    return ToneStageSettings(input_nits=levels, peak_nits=PEAKS[controls.get("peakNits", 1)],
+                             fit=controls.get("remapFit", 0),
+                             black_compression_nits=controls.get("blackCompression", 0.))
 
 
 def warp6(wire, controls):
@@ -131,7 +130,6 @@ def apply(stage, values, controls):
     inverse = bool(controls.get("direction", 0))
     if stage == "appearance":
         settings = AppearanceSettings(
-            saturation_gain=controls.get("saturationGain", 1.),
             saturation_contrast=controls.get("saturationContrast", 1.),
             saturation_pivot=controls.get("saturationPivot", .5),
             shadow_chroma=controls.get("shadowChroma", 0.),
@@ -142,10 +140,7 @@ def apply(stage, values, controls):
         grade = AppearanceStage(settings)
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)
     elif stage in ("tone_stage", "adaptation"):
-        levels = tone_settings(controls)
-        tone = ToneStage(ToneStageSettings(input_nits=levels.input_nits[1:], fit=levels.fit,
-                                          peak_nits=levels.peak_nits,
-                                          black_compression_nits=controls.get("blackCompression", 0.)))
+        tone = ToneStage(tone_settings(controls))
         if stage == "tone_stage":
             result = tone.inverse_state(state) if inverse else tone.apply_state(state)
         else:

@@ -20,7 +20,7 @@ settings = Settings(
     linear=LinearSettings(exposure=0.5),
     warp=Warp6Settings(),
     tone=ToneStageSettings(peak_nits=2000),
-    appearance=AppearanceSettings(saturation_gain=1.2),
+    appearance=AppearanceSettings(saturation_contrast=1.2),
 )
 model = Model(settings)
 rgb = model.forward([[0.18, 0.18, 0.18]])
@@ -39,7 +39,7 @@ The complete order is Linear → Warp → Tone → Adaptance → Appearance → 
 Linear maps the input into the grading white. The six-anchor cone Warp changes
 opponent hue, perpendicular and radial scale, and exposure by hue. Tone maps
 lightness and applies black compression. Adaptance applies the four neutral
-opponent targets. Appearance applies Saturation Contrast, Saturation Gain, and tonal
+opponent targets. Appearance applies Saturation Contrast and tonal
 chroma controls. Export performs H-K repair, subtractive density, optional
 saturation compression, and decoding to the caller's RGB space or XYZ.
 
@@ -59,9 +59,9 @@ search profile does not prove global reachability or enumerate every root.
 | --- | --- | --- |
 | Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform, directional balance, spread, and heading precede cone encoding. |
 | Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `half_influence_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100%, 150%]`, radial hue `[-180°, 180°]`, perpendicular spread `[-95%, 150%]`, and perpendicular hue `[-90°, 90°]`. The half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
-| Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Shadows, Midtones, White and Highlights must increase strictly within `[0.01, 50]`, `[0.1, 250]`, `[1, 1000]` and `[10, 10000]` nits, respectively. Defaults are `(3.148082606120999, 36.54, 203, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
+| Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Shadows, Midtones, and Highlights increase strictly within `[0.01, 50]`, `[0.1, 202.4]`, and `[203.6, 10000]` nits. White is fixed at 203 nits. Defaults are `(3.148082606120999, 36.54, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
 | Adaptance | Four `targets` a/b pairs and `half_influence_saturation` | Targets default to zero in `[-100, 100]`; Half-Influence Saturation defaults to 0.25 in `[0.05, 1]`. |
-| Appearance | `saturation_gain`, `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Gain and contrast default to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
+| Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
 | Export | `output_density`, `output_compression` | Density amount defaults to 0.05 in `[0, 1]`, with pivot 0.7 in `[0.05, 2]`. Saturation compression is disabled by default with knee 0.7 and ceiling 0.9. When enabled, `0 ≤ knee < ceiling ≤ 2`. |
 
 Dictionary values are accepted for the nested Warp, Tone, Adaptance,
@@ -90,10 +90,9 @@ recovers its unique source multiplier on `[0, 1.25]` by scalar bisection.
 Appearance's shadow and highlight controls are measured in stops. Each control
 uses a smooth Tone Crossover weight and a saturation fade `C/(C + K)`, where
 `K = (35/(75·9)) · |J_A|`. Its applied gain is
-`2^(selected_stops · crossover_weight · C/(C + K))`. Saturation Gain and
-Saturation Contrast are applied before these tonal gains. The inverse recovers
+`2^(selected_stops · crossover_weight · C/(C + K))`. Saturation Contrast applies before these tonal gains. The inverse recovers
 the source radius for the saturation-dependent tonal gain, then reverses
-Saturation Gain and Saturation Contrast. At the strongest reduction of four
+Saturation Contrast. At the strongest reduction of four
 stops, the radial derivative divided by the applied gain is at least
 `1 − ln(2) > 0`.
 

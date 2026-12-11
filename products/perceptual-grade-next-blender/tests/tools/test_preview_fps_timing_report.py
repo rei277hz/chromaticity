@@ -24,7 +24,7 @@ GRADE_SETTINGS = {
         "matrix": None,
     },
     "tone": {
-        "input_nits": [0.02, 1., 50., 200.], "fit": 0,
+        "input_nits": [0.02, 1., 250.], "fit": 0,
         "peak_nits": 1000, "reference_nits": 203.,
         "black_compression_nits": 0.,
     },
@@ -37,7 +37,7 @@ GRADE_SETTINGS = {
         "targets": [[0., 0.]] * 4, "half_influence_saturation": .25,
     },
     "appearance": {
-        "saturation_gain": 1., "saturation_contrast": 1., "saturation_pivot": .5,
+        "saturation_contrast": 1., "saturation_pivot": .5,
         "shadow_chroma": 0., "highlight_chroma": 0.,
         "tone_crossover": .45, "tone_crossover_width": 1.,
     },
@@ -72,8 +72,7 @@ def _bank_settings_sample(index):
             "matrix": None,
         },
         "tone": {
-            "input_nits": [0.02 + index * 0.01, 1. + index, 50. + index * 10.,
-                           200. + index * 100.],
+            "input_nits": [0.02 + index * 0.01, 1. + index, 250. + index * 100.],
             "fit": (-1, 0, 0, 1, 1)[index],
             "peak_nits": (500, 1000, 2000, 4000, 1000)[index],
             "reference_nits": 203.,
@@ -92,7 +91,7 @@ def _bank_settings_sample(index):
             "half_influence_saturation": 0.1 + index * 0.1,
         },
         "appearance": {
-            "saturation_gain": 0.8 + index * .1, "saturation_contrast": .8 + index * .1,
+            "saturation_contrast": .8 + index * .1,
             "saturation_pivot": .5, "shadow_chroma": 0., "highlight_chroma": 0.,
             "tone_crossover": .45, "tone_crossover_width": 1.,
         },

@@ -139,11 +139,11 @@ __DEVICE__ float3 pg_jc_tone_overlay(float3 graded, int size, int height, int px
     return pg_jc_tone_overlay_blend(pixel, orange, dotAlpha);
 }
 __DEVICE__ float3 pg_jc_tone_overlay_pixel(float3 graded, int width, int height, int px, int py,
-                                          PGFour levels, float blackNits, int fit, int peakIndex, int invert) {
+                                          float3 levels, float blackNits, int fit, int peakIndex, int invert) {
     int size = pg_jc_tone_overlay_size(width, height);
     if (!pg_jc_tone_overlay_contains(height, px, py, size)) return graded;
 
-    PGFour source = pg_tone_input_anchors(levels, 0.0f);
+    PGFour source = pg_tone_input_anchors(levels);
     PGFour target = pg_tone_anchors(peakIndex);
     PGToneOverlayCurve curve;
     curve.fitted = pg_jc_tone_curve(source, target, pg_tone_nits_to_j(blackNits), fit);
