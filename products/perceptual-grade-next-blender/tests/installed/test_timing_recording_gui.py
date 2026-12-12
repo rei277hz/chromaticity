@@ -92,17 +92,53 @@ class TimingRecordingGuiTests(unittest.TestCase):
                                 and event["gesture_token"] == edits[0]["gesture_token"]
                                 for event in canceled), details)
             self._recording(root / "retry.json", "user", details)
-            self._recording(root / "load.json", "file_load", details)
-            self._recording(root / "disabled.json", "extension_disabled", details)
+            self._recording(root / "load.json", "file_load", details,
+                            recording_type="compositor_playback")
+            self._recording(root / "disabled.json", "extension_disabled", details,
+                            recording_type="compositor_playback")
+            self._assert_compositor_recording(
+                root / "compositor-live.json", use_bake=False, details=details,
+            )
+            self._assert_compositor_recording(
+                root / "compositor-baked.json", use_bake=True, details=details,
+            )
 
-    def _recording(self, path, reason, details):
+    def _recording(self, path, reason, details, *, recording_type="shader_grade_drag"):
         self.assertTrue(path.is_file(), details)
         data = json.loads(path.read_text(encoding="utf8"))
-        self.assertEqual(data["schema"], 1, details)
+        self.assertNotIn("schema", data, details)
+        self.assertEqual(data["recording_type"], recording_type, details)
         self.assertEqual(data["stop_reason"], reason, details)
         self.assertEqual(data["dropped_events"], 0, details)
         self.assertTrue(data["environment"], details)
         return data
+
+    def _assert_compositor_recording(self, path, *, use_bake, details):
+        self.assertTrue(path.is_file(), details)
+        data = json.loads(path.read_text(encoding="utf8"))
+        self.assertNotIn("schema", data, details)
+        self.assertEqual(data["recording_type"], "compositor_playback", details)
+        self.assertEqual(data["dropped_events"], 0, details)
+        events = data["events"]
+        frames = [event for event in events if event["stage"] == "playback_frame"]
+        self.assertGreaterEqual(len(frames), 2, details)
+        self.assertTrue(any(event["playback"] for event in frames), details)
+        self.assertTrue(any(event["stage"] == "playback_started" for event in events), details)
+        self.assertTrue(any(event["stage"] == "frame_reconciliation" for event in events), details)
+        self.assertTrue(any(event["stage"] == "grade_refresh" for event in events), details)
+        self.assertTrue(any(event["stage"] == "bake_reconciliation" for event in events), details)
+        self.assertTrue(any(event["stage"] == "bake_routes_observe"
+                            and event.get("call_site") for event in events), details)
+        interval_frames = [event for event in frames if event["frame_interval_ns"] is not None]
+        self.assertTrue(interval_frames, details)
+        self.assertTrue(all(event["residual_ns"] >= 0
+                            and event["addon_busy_ns"] <= event["frame_interval_ns"]
+                            for event in interval_frames), details)
+        self.assertTrue(all(event["use_bake"] is use_bake for event in frames), details)
+        if use_bake:
+            self.assertTrue(all(event["wrapper_present"] and event["wrapper_switch_on"]
+                                and event["wrapper_reader_matches_bake_image"]
+                                for event in frames), details)
 
 
 if __name__ == "__main__":

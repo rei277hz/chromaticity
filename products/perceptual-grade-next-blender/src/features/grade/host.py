@@ -394,7 +394,7 @@ def _draw_bake_controls(node, context, layout):
     image_row = box.row(align=True)
     image_row.prop(node, "pg_bake_image", text="")
     image_row.operator(PG_OT_unlink_bake_image.bl_idname, text="", icon="X")
-    status = bake_routes.observe(node, context)
+    status = bake_routes.observe(node, context, call_site="node_ui_status")
     if status["state"] == "ready":
         route = status["route"]
         box.label(text=localization.tr("status.bake_route") + ": " + str(route["domain"]))
@@ -422,7 +422,9 @@ def _draw_bake_controls(node, context, layout):
         stored_context = _bake.stored_context(node)
         freshness = status
         if stored_context is not None and stored_context != context:
-            freshness = bake_routes.observe(node, stored_context)
+            freshness = bake_routes.observe(
+                node, stored_context, call_site="node_ui_freshness",
+            )
         warning = _bake.warning(node, freshness)
         if warning is not None:
             box.label(text=localization.tr(warning), icon="INFO")
@@ -4083,24 +4085,33 @@ def _reconcile_pending_frames_in_scope():
         if not live:
             continue
         nodes = None
-        try:
-            nodes = _scene_grade_nodes(scene)
-            failures = _refresh_nodes(nodes, frame_scene=pointer)
-            _bake.reconcile_in_scope(nodes)
-        except PublicationDeferred:
-            _frame_reconcile_scenes.setdefault(pointer, scene)
-            raise
-        except Exception as error:
-            print("Perceptual Grade frame update failed:", error)
-            if nodes is None:
+        with timing_recording.measure(
+                "frame_reconciliation", scene_pointer=pointer,
+                frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
+            try:
+                nodes = _scene_grade_nodes(scene)
+                with timing_recording.measure(
+                        "grade_refresh", scene_pointer=pointer,
+                        frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
+                    failures = _refresh_nodes(nodes, frame_scene=pointer)
+                with timing_recording.measure(
+                        "bake_reconciliation", scene_pointer=pointer,
+                        frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
+                    _bake.reconcile_in_scope(nodes)
+            except PublicationDeferred:
                 _frame_reconcile_scenes.setdefault(pointer, scene)
-                continue
-            failures = _block_nodes(nodes, error)
-            if failures:
-                _frame_reconcile_scenes.setdefault(pointer, scene)
-        for failed_nodes, error in failures:
-            names = ", ".join(getattr(node, "name", "Grade") for node in failed_nodes)
-            print(f"Perceptual Grade frame update failed for {names}: {error}")
+                raise
+            except Exception as error:
+                print("Perceptual Grade frame update failed:", error)
+                if nodes is None:
+                    _frame_reconcile_scenes.setdefault(pointer, scene)
+                    continue
+                failures = _block_nodes(nodes, error)
+                if failures:
+                    _frame_reconcile_scenes.setdefault(pointer, scene)
+            for failed_nodes, error in failures:
+                names = ", ".join(getattr(node, "name", "Grade") for node in failed_nodes)
+                print(f"Perceptual Grade frame update failed for {names}: {error}")
 
 
 def _reconcile_pending_frames():
@@ -5709,7 +5720,9 @@ class PG_OT_bake(bpy.types.Operator):
         busy = _bake.busy(node)
         if busy:
             return True
-        return bake_routes.observe(node, context)["state"] == "ready"
+        return bake_routes.observe(
+            node, context, call_site="bake_operator_poll",
+        )["state"] == "ready"
 
     def execute(self, context):
         node = _bake_node_from_context(

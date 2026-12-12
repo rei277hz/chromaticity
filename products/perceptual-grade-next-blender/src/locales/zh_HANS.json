@@ -204,6 +204,7 @@
   "timing.stop_save": "停止并保存录制",
   "timing.save": "保存录制",
   "timing.recording": "正在录制调色计时",
+  "timing.recording_compositor": "正在录制合成器播放计时",
   "timing.preview_required": "请将小部件所用的视口切换为材质预览或渲染模式。",
   "timing.save_failed": "无法写入计时文件。请选择其他位置保存录制。",
   "timing.saved": "已保存调色计时录制。",

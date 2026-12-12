@@ -1,4 +1,4 @@
-"""In-memory timing events for an explicitly recorded Shader Grade drag."""
+"""In-memory event traces for explicitly recorded Grade work."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -15,10 +15,13 @@ _preparation = ContextVar("grade_timing_preparation", default=(None, None))
 
 
 class Recording:
-    def __init__(self, node_pointer, source, editor_key, environment, *, max_events=MAX_EVENTS):
+    def __init__(self, node_pointer, source, editor_key, environment, *,
+                 recording_type="shader_grade_drag", scene_pointer=None, max_events=MAX_EVENTS):
         self.node_pointer = node_pointer
         self.source_id = id(source)
         self.editor_key = editor_key
+        self.recording_type = recording_type
+        self.scene_pointer = scene_pointer
         self._source = source
         self._environment = environment
         self._start = perf_counter_ns()
@@ -29,6 +32,8 @@ class Recording:
         self._preparations = set()
         self._accepted_white = None
         self._waiting_for_draw = None
+        self._last_frame_ns = None
+        self._compositor_starts = {}
         self._stop = None
 
     def matches_node(self, pointer):
@@ -36,6 +41,9 @@ class Recording:
 
     def matches_source(self, source):
         return source is self._source
+
+    def matches_scene(self, pointer):
+        return self.scene_pointer is None or pointer == self.scene_pointer
 
     def accept_white(self, token, source_xy):
         now = perf_counter_ns()
@@ -67,8 +75,74 @@ class Recording:
     def emit(self, stage, *, start_ns=None, end_ns=None, **fields):
         end = perf_counter_ns() if end_ns is None else end_ns
         start = end if start_ns is None else start_ns
+        if (self.recording_type == "compositor_playback"
+                and start_ns is not None and end_ns is not None):
+            fields.setdefault("timed_span", True)
         with self._lock:
             self._append(stage, start, end, fields)
+
+    @contextmanager
+    def measure(self, stage, **fields):
+        if self.recording_type != "compositor_playback":
+            yield
+            return
+        started = perf_counter_ns()
+        try:
+            yield
+        finally:
+            self.emit(stage, start_ns=started, end_ns=perf_counter_ns(),
+                      timed_span=True, **fields)
+
+    def frame_tick(self, frame, subframe, *, playback, bake_state):
+        now = perf_counter_ns()
+        with self._lock:
+            interval = None if self._last_frame_ns is None else now - self._last_frame_ns
+            interval_start = (None if self._last_frame_ns is None
+                              else self._last_frame_ns - self._start)
+            self._append("playback_frame", now, now, {
+                "frame": frame, "subframe": subframe, "playback": playback,
+                "frame_interval_ns": interval, "interval_start_ns": interval_start,
+                **bake_state,
+            })
+            self._last_frame_ns = now
+
+    def playback_boundary(self, stage, frame, subframe):
+        now = perf_counter_ns()
+        with self._lock:
+            self._append(stage, now, now, {"frame": frame, "subframe": subframe})
+
+    def compositor_started(self, scene_pointer):
+        now = perf_counter_ns()
+        with self._lock:
+            starts = self._compositor_starts.setdefault(scene_pointer, [])
+            ambiguous = bool(starts)
+            if ambiguous:
+                for sequence, _started in starts:
+                    self._events[sequence - 1]["ambiguous"] = True
+            sequence = self._append("compositor_evaluation_started", now, now, {
+                "ambiguous": ambiguous,
+            })
+            if sequence is not None:
+                starts.append((sequence, now))
+
+    def compositor_finished(self, scene_pointer, outcome):
+        now = perf_counter_ns()
+        with self._lock:
+            starts = self._compositor_starts.get(scene_pointer, [])
+            if not starts:
+                self._append("compositor_evaluation", now, now, {
+                    "outcome": outcome, "ambiguous": True,
+                    "pair_status": "unmatched_finish",
+                })
+                return
+            sequence, started = starts.pop(0)
+            ambiguous = len(starts) > 0 or self._events[sequence - 1]["ambiguous"]
+            self._append("compositor_evaluation", started, now, {
+                "outcome": outcome, "ambiguous": ambiguous,
+                "pair_status": "overlap" if ambiguous else "paired",
+            })
+            if not starts:
+                self._compositor_starts.pop(scene_pointer, None)
 
     def _append(self, stage, start, end, fields):
         if self._stop is not None or start < self._start:
@@ -81,6 +155,37 @@ class Recording:
                              "start_ns": start - self._start, "end_ns": end - self._start,
                              "observer_thread": current_thread().name, **fields})
         return sequence
+
+    def _finish_frame_residuals(self):
+        spans = sorted(
+            (event["start_ns"], event["end_ns"])
+            for event in self._events if event.get("timed_span")
+        )
+        intervals = []
+        for start, end in spans:
+            if intervals and start <= intervals[-1][1]:
+                intervals[-1] = intervals[-1][0], max(intervals[-1][1], end)
+            else:
+                intervals.append((start, end))
+
+        interval_index = 0
+        for frame in self._events:
+            if frame["stage"] != "playback_frame" or frame["interval_start_ns"] is None:
+                continue
+            left, right = frame["interval_start_ns"], frame["start_ns"]
+            busy = 0
+            while interval_index < len(intervals) and intervals[interval_index][1] <= left:
+                interval_index += 1
+            cursor = interval_index
+            while cursor < len(intervals) and intervals[cursor][0] < right:
+                span_start, span_end = intervals[cursor]
+                overlap_start = max(left, span_start)
+                overlap_end = min(right, span_end)
+                if overlap_end > overlap_start:
+                    busy += overlap_end - overlap_start
+                cursor += 1
+            frame["addon_busy_ns"] = busy
+            frame["residual_ns"] = max(0, right - left - busy)
 
     def publication(self, signature, generation, *, desired_signature, preparation_signature, **fields):
         now = perf_counter_ns()
@@ -108,12 +213,29 @@ class Recording:
 
     def stop(self, reason):
         with self._lock:
-            self._stop = {
-                "schema": 1, "environment": self._environment, "stop_reason": reason,
+            stopped = perf_counter_ns()
+            for starts in self._compositor_starts.values():
+                for sequence, started in starts:
+                    self._append("compositor_evaluation", started, stopped, {
+                        "outcome": "unfinished", "ambiguous": True,
+                        "pair_status": "unmatched_start",
+                        "start_event_sequence": sequence,
+                    })
+            self._compositor_starts.clear()
+            self._finish_frame_residuals()
+            report = {
+                "recording_type": self.recording_type, "environment": self._environment,
+                "stop_reason": reason,
                 "clock": "monotonic_ns_since_recording_start",
-                "duration_ns": perf_counter_ns() - self._start,
+                "duration_ns": stopped - self._start,
                 "dropped_events": self._dropped, "events": self._events,
             }
+            if self.recording_type == "compositor_playback":
+                report["cadence_measure"] = "frame_change_post callback intervals"
+                report["residual_measure"] = (
+                    "frame interval minus the union of measured add-on spans"
+                )
+            self._stop = report
             return self._stop
 
 
@@ -133,6 +255,28 @@ def stop(reason):
     recording = _active
     _active = None
     return None if recording is None else recording.stop(reason)
+
+
+@contextmanager
+def measure(stage, *, scene_pointer=None, **fields):
+    recording = active()
+    if (recording is None or recording.recording_type != "compositor_playback"
+            or scene_pointer is not None and not recording.matches_scene(scene_pointer)):
+        yield
+        return
+    with recording.measure(stage, **fields):
+        yield
+
+
+@contextmanager
+def observe_bake_route(node_pointer, call_site):
+    recording = active()
+    if recording is None or recording.recording_type != "compositor_playback":
+        yield
+        return
+    with recording.measure("bake_routes_observe", call_site=call_site,
+                           selected_node=recording.matches_node(node_pointer)):
+        yield
 
 
 @contextmanager

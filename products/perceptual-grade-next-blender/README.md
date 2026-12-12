@@ -334,11 +334,16 @@ for shorter runs of the same cases.
 To record a white-point drag in your project, select the live Grade in the
 Shading workspace and open the Shader Editor sidebar with **N**. In
 **Perceptual Grade → Timing Recording**, click **Start Recording**, drag the
-white point in the Linear Gizmo, then click **Stop & Save Recording**. Send the
-exported JSON for analysis. The recording includes Grade and Gizmo timings and
-the first Blender viewport draw after publication. It does not contain project
-paths, names, or pixels. If you cancel the save dialog, use **Save Recording**
-to export the same capture later.
+white point in the Linear Gizmo, then click **Stop & Save Recording**. The
+recording includes Grade and Gizmo timings and the first Blender viewport draw
+after publication. For compositor playback, select a compositor Grade in the
+Compositor Node Editor and use the same controls while playing the timeline.
+That recording includes frame callback cadence, add-on timing spans, compositor
+evaluation callbacks, and the selected Grade's Bake and wrapper state. The frame
+residual indicates work outside the measured add-on spans. It does not measure
+displayed-frame rate. Recordings omit project paths, datablock names, and pixels.
+If you cancel the save dialog, use **Save Recording** to export the same capture
+later.
 
 Measure Grade preparation, texture upload, and node-tree construction with:
 

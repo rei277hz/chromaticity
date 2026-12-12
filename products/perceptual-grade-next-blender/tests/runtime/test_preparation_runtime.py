@@ -94,6 +94,48 @@ class PreparationRuntimeTests(unittest.TestCase):
         self.assertEqual(report["dropped_events"], 1)
         self.assertEqual([event["stage"] for event in report["events"]], ["recorded"])
 
+    def test_compositor_frame_residual_subtracts_overlapping_addon_spans_once(self):
+        recording = self.timing_module.Recording(
+            1, None, (2, 3), {}, recording_type="compositor_playback", scene_pointer=4,
+        )
+        start = recording._start
+        sequence = recording._append("playback_frame", start + 200, start + 200, {
+            "frame": 2, "frame_interval_ns": 100, "interval_start_ns": 100,
+        })
+        recording._append("frame_reconciliation", start + 110, start + 170, {
+            "timed_span": True,
+        })
+        recording._append("grade_refresh", start + 120, start + 140, {
+            "timed_span": True,
+        })
+        recording._append("bake_routes_observe", start + 130, start + 160, {
+            "timed_span": True,
+        })
+
+        frame = recording.stop("user")["events"][sequence - 1]
+
+        self.assertEqual(frame["addon_busy_ns"], 60)
+        self.assertEqual(frame["residual_ns"], 40)
+
+    def test_compositor_callback_pairs_mark_overlap_and_unmatched_events(self):
+        recording = self.timing_module.Recording(
+            1, None, (2, 3), {}, recording_type="compositor_playback", scene_pointer=4,
+        )
+        recording.compositor_started(4)
+        recording.compositor_started(4)
+        recording.compositor_finished(4, "completed")
+        recording.compositor_finished(4, "cancelled")
+        recording.compositor_finished(4, "completed")
+        recording.compositor_started(4)
+
+        events = recording.stop("user")["events"]
+        evaluations = [event for event in events if event["stage"] == "compositor_evaluation"]
+
+        self.assertEqual([event["pair_status"] for event in evaluations], [
+            "overlap", "overlap", "unmatched_finish", "unmatched_start",
+        ])
+        self.assertTrue(all(event["ambiguous"] for event in evaluations))
+
     def register_lut_lane(self, runtime, create_job):
         owner = SimpleNamespace(create_job=create_job, close=lambda: None)
         runtime.register_polled_lane("lut", owner, progressive=True)

@@ -1,4 +1,4 @@
-"""Blender controls and host callbacks for a Shader Grade timing recording."""
+"""Blender controls and host callbacks for Grade timing recordings."""
 
 from datetime import datetime, timezone
 import os
@@ -19,6 +19,7 @@ _grade = None
 _pending = None
 _draw_handle = None
 _restore_observers = ()
+_timing_handlers = ()
 
 
 def _shader_editor(context):
@@ -26,12 +27,22 @@ def _shader_editor(context):
             and context.space_data.tree_type == "ShaderNodeTree")
 
 
+def _compositor_editor(context):
+    return (context.area is not None and context.area.type == "NODE_EDITOR"
+            and context.space_data.tree_type == "CompositorNodeTree")
+
+
 def _selected_grade(context):
-    if _grade is None or not _shader_editor(context) or _grade._lifecycle.reset_pending:
+    shader = _shader_editor(context)
+    compositor = _compositor_editor(context)
+    if (_grade is None or not (shader or compositor)
+            or _grade._lifecycle.reset_pending):
         return None
     node = editor.selected(context.space_data)
-    if (not _grade._is_grade_node(node) or node.mute or getattr(node, "pg_use_bake", False)
-            or _grade._is_shared_grade_node(node) and node.pg_grade is None):
+    if (not _grade._is_grade_node(node) or node.mute
+            or shader and getattr(node, "pg_use_bake", False)
+            or _grade._is_shared_grade_node(node) and node.pg_grade is None
+            or compositor and node.id_data.bl_idname != "CompositorNodeTree"):
         return None
     return node
 
@@ -64,6 +75,55 @@ def _environment(context, area, region):
         "ui_scale": context.preferences.system.ui_scale,
         "render_engine": context.scene.render.engine,
         "working_space": _grade._working_space(),
+    }
+
+
+def _compositor_environment(context):
+    cpu_count = os.cpu_count()
+    if hasattr(os, "sched_getaffinity"):
+        cpu_count = len(os.sched_getaffinity(0))
+    scene = context.scene
+    render = scene.render
+    return {
+        "blender_version": bpy.app.version_string,
+        "blender_build": bpy.app.build_hash.decode("ascii", errors="replace"),
+        "os": platform.system(), "architecture": platform.machine(), "logical_cpus": cpu_count,
+        "gpu_backend": gpu.platform.backend_type_get(), "gpu_vendor": gpu.platform.vendor_get(),
+        "gpu_renderer": gpu.platform.renderer_get(), "gpu_version": gpu.platform.version_get(),
+        "node_editor": {"width": context.area.width, "height": context.area.height,
+                        "show_backdrop": bool(context.space_data.show_backdrop)},
+        "ui_scale": context.preferences.system.ui_scale,
+        "render_engine": render.engine,
+        "compositor_device": getattr(render, "compositor_device", None),
+        "compositor_precision": getattr(render, "compositor_precision", None),
+        "resolution": {"width": render.resolution_x, "height": render.resolution_y,
+                       "percentage": render.resolution_percentage},
+        "frame_rate": {"fps": render.fps, "fps_base": render.fps_base},
+        "working_space": _grade._working_space(),
+    }
+
+
+def _compositor_bake_state(node):
+    tree = getattr(node, "node_tree", None)
+    wrapper = _grade._bake_wrapper(node)
+    image = getattr(node, "pg_bake_image", None)
+    selector = (_grade.bake_graph.marked(wrapper, _grade.bake_graph.SELECTOR)
+                if wrapper is not None else None)
+    reader = (_grade.bake_graph.marked(wrapper, _grade.bake_graph.READER)
+              if wrapper is not None else None)
+    switch = selector.inputs.get("Switch") if selector is not None else None
+    return {
+        "bake_supported": _grade._is_shared_grade_node(node),
+        "use_bake": bool(getattr(node, "pg_use_bake", False)),
+        "bake_image_valid": _grade._bake.image_valid(node),
+        "bake_image_size": (tuple(int(value) for value in image.size)
+                            if image is not None else None),
+        "wrapper_present": wrapper is not None,
+        "node_tree_present": tree is not None,
+        "wrapper_switch_on": (bool(switch.default_value)
+                               if switch is not None else None),
+        "wrapper_reader_matches_bake_image": (reader.image == image
+                                                if reader is not None else None),
     }
 
 
@@ -118,8 +178,93 @@ def _start_recording(context, node, area, region):
     scope.timing = observe_scope
 
 
+def _start_compositor_recording(context, node):
+    global _timing_handlers, _restore_observers
+    key = editor.key(context.window, context.area)
+    source = _grade._source_for(node, _grade._working_space())
+    environment = _compositor_environment(context)
+    environment["target_node_type"] = node.bl_idname
+    environment["bake_state"] = _compositor_bake_state(node)
+    recording = timing_recording.Recording(
+        node.as_pointer(), source, key, environment,
+        recording_type="compositor_playback", scene_pointer=context.scene.as_pointer(),
+    )
+    preparation = _grade._preparation_runtime
+    old_preparation = preparation.on_event
+
+    def observe_preparation(stage, **fields):
+        selected_source = fields.get("source_id")
+        signature = fields.get("signature")
+        if (selected_source == recording.source_id or selected_source is None
+                and fields.get("lane") == "grade" and recording.tracks_preparation(signature)):
+            details = {name: value for name, value in fields.items()
+                       if name not in {"source_id", "subscription_id", "error"}}
+            if "error" in fields:
+                details["failed"] = fields["error"] is not None
+            recording.emit(stage, **details)
+        if old_preparation is not None:
+            old_preparation(stage, **fields)
+
+    def observe_frame(scene, *_args):
+        if timing_recording.active() is not recording:
+            return
+        try:
+            if not recording.matches_scene(scene.as_pointer()):
+                return
+            with recording.measure("bake_state_snapshot"):
+                bake_state = _compositor_bake_state(node)
+            recording.frame_tick(
+                int(scene.frame_current), float(scene.frame_subframe),
+                playback=scene.as_pointer() in _grade._playback_sessions,
+                bake_state=bake_state,
+            )
+        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+            return
+
+    def playback_begin(scene, *_args):
+        scene = scene or getattr(bpy.context, "scene", None)
+        if scene is not None and recording.matches_scene(scene.as_pointer()):
+            recording.playback_boundary("playback_started", int(scene.frame_current),
+                                        float(scene.frame_subframe))
+
+    def playback_end(scene, *_args):
+        scene = scene or getattr(bpy.context, "scene", None)
+        if scene is not None and recording.matches_scene(scene.as_pointer()):
+            recording.playback_boundary("playback_stopped", int(scene.frame_current),
+                                        float(scene.frame_subframe))
+
+    def compositor_pre(scene, *_args):
+        if scene is not None and recording.matches_scene(scene.as_pointer()):
+            recording.compositor_started(scene.as_pointer())
+
+    def compositor_post(scene, *_args):
+        if scene is not None and recording.matches_scene(scene.as_pointer()):
+            recording.compositor_finished(scene.as_pointer(), "completed")
+
+    def compositor_cancel(scene, *_args):
+        if scene is not None and recording.matches_scene(scene.as_pointer()):
+            recording.compositor_finished(scene.as_pointer(), "cancelled")
+
+    handlers = (
+        (bpy.app.handlers.frame_change_post, observe_frame),
+        (bpy.app.handlers.animation_playback_pre, playback_begin),
+        (bpy.app.handlers.animation_playback_post, playback_end),
+        (bpy.app.handlers.composite_pre, compositor_pre),
+        (bpy.app.handlers.composite_post, compositor_post),
+        (bpy.app.handlers.composite_cancel, compositor_cancel),
+    )
+    recording.playback_boundary("recording_started", int(context.scene.frame_current),
+                                float(context.scene.frame_subframe))
+    timing_recording.start(recording)
+    preparation.on_event = observe_preparation
+    _restore_observers = ((preparation, "on_event", observe_preparation, old_preparation),)
+    for handler, callback in handlers:
+        handler.append(callback)
+    _timing_handlers = handlers
+
+
 def _stop_recording(reason):
-    global _draw_handle, _restore_observers, _pending
+    global _draw_handle, _restore_observers, _timing_handlers, _pending
     report = timing_recording.stop(reason)
     if report is not None:
         _pending = report
@@ -127,6 +272,12 @@ def _stop_recording(reason):
         if getattr(owner, attr) is observer:
             setattr(owner, attr, previous)
     _restore_observers = ()
+    for handler, callback in _timing_handlers:
+        try:
+            handler.remove(callback)
+        except ValueError:
+            pass
+    _timing_handlers = ()
     if _draw_handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
         _draw_handle = None
@@ -168,11 +319,15 @@ class PG_OT_start_timing_recording(bpy.types.Operator):
                 and _selected_grade(context) is not None)
 
     def execute(self, context):
-        target = scope_ui.recording_viewport(context.window)
-        if target is None or target[0].spaces.active.shading.type not in {"MATERIAL", "RENDERED"}:
-            self.report({"ERROR"}, localization.tr("timing.preview_required"))
-            return {"CANCELLED"}
-        _start_recording(context, _selected_grade(context), *target)
+        node = _selected_grade(context)
+        if _compositor_editor(context):
+            _start_compositor_recording(context, node)
+        else:
+            target = scope_ui.recording_viewport(context.window)
+            if target is None or target[0].spaces.active.shading.type not in {"MATERIAL", "RENDERED"}:
+                self.report({"ERROR"}, localization.tr("timing.preview_required"))
+                return {"CANCELLED"}
+            _start_recording(context, node, *target)
         context.area.tag_redraw()
         return {"FINISHED"}
 
@@ -230,14 +385,17 @@ class PG_PT_timing_recording(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return _shader_editor(context) and (_selected_grade(context) is not None
-                                            or timing_recording.active() is not None
-                                            or _pending is not None)
+        return ((_shader_editor(context) or _compositor_editor(context))
+                and (_selected_grade(context) is not None
+                     or timing_recording.active() is not None or _pending is not None))
 
     def draw(self, _context):
         self.layout.operator_context = "INVOKE_DEFAULT"
         if timing_recording.active() is not None:
-            self.layout.label(text=localization.tr("timing.recording"), icon="REC")
+            label = ("timing.recording_compositor"
+                     if timing_recording.active().recording_type == "compositor_playback"
+                     else "timing.recording")
+            self.layout.label(text=localization.tr(label), icon="REC")
             self.layout.operator(PG_OT_stop_save_timing_recording.bl_idname)
         elif _pending is not None:
             self.layout.operator(PG_OT_save_timing_recording.bl_idname)

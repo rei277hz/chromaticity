@@ -111,6 +111,90 @@ def retry_save():
     assert not can_save()
 
 
+def compositor_playback(nodes, window, editor, image_path, output, status):
+    scene = bpy.context.scene
+    source_image = bpy.data.images.load(image_path, check_existing=True)
+    source_image.colorspace_settings.name = "Non-Color"
+    source_image.pack()
+
+    root = bpy.data.node_groups.new("Timing Recording Compositor", nodes.COMPOSITOR_TREE)
+    root.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    source = root.nodes.new("CompositorNodeImage")
+    source.image = source_image
+    grade_node = nodes.create_node(root)
+    grade_node.pg_grade = nodes._make_grade()
+    yield from wait(lambda: nodes._node_kernel_current(grade_node),
+                    "the compositor Grade kernel")
+    viewer = root.nodes.new("CompositorNodeViewer")
+    output_node = root.nodes.new("NodeGroupOutput")
+    root.links.new(source.outputs["Image"], grade_node.inputs["Color"])
+    root.links.new(grade_node.outputs["Color"], viewer.inputs["Image"])
+    root.links.new(grade_node.outputs["Color"], output_node.inputs["Image"])
+    root.nodes.active = grade_node
+    grade_node.select = True
+    scene.compositing_node_group = root
+    scene.render.use_compositing = True
+    scene.render.resolution_x = 320
+    scene.render.resolution_y = 180
+    scene.render.resolution_percentage = 100
+    scene.frame_end = max(scene.frame_end, scene.frame_current + 120)
+
+    editor.ui_type = "CompositorNodeTree"
+    editor.spaces.active.node_tree = root
+    editor.spaces.active.show_backdrop = True
+    editor.spaces.active.show_region_ui = True
+
+    def capture(name):
+        assert operator("start_timing_recording") == {"FINISHED"}
+        with bpy.context.temp_override(window=window, area=editor,
+                                       region=window_region(editor)):
+            bpy.ops.screen.animation_play()
+        yield .5
+        with bpy.context.temp_override(window=window, area=editor,
+                                       region=window_region(editor)):
+            if bpy.context.screen.is_animation_playing:
+                bpy.ops.screen.animation_play()
+        editor.spaces.active.show_backdrop = False
+        yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                        "the native compositor evaluation to finish")
+        for _ in range(3):
+            scene.frame_set(scene.frame_current + 1)
+            yield .05
+        with bpy.context.temp_override(window=window):
+            assert bpy.ops.render.render(write_still=False) == {"FINISHED"}
+        yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                        "the compositor render to finish")
+        path = str(output / name)
+        assert operator("stop_save_timing_recording", filepath=path) == {"FINISHED"}
+        return json.loads(Path(path).read_text(encoding="utf8"))
+
+    yield from capture("compositor-live.json")
+    yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                    "the compositor publication gate")
+    editor.spaces.active.show_backdrop = False
+    yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                    "the compositor backdrop to stop evaluating")
+
+    bake_image = source_image.copy()
+    bake_image.name = "Timing Recording Bake"
+    bake_image.pack()
+    bake_image.colorspace_settings.name = "Non-Color"
+    bake_image.alpha_mode = "CHANNEL_PACKED"
+    bake_image["_pg_next_bake_schema"] = 2
+    bake_image["_pg_next_bake_domain"] = "COMPOSITOR"
+    bake_image["_pg_next_bake_operation"] = "timing-fixture"
+    bake_image["_pg_next_bake_width"] = int(bake_image.size[0])
+    bake_image["_pg_next_bake_height"] = int(bake_image.size[1])
+    grade_node.pg_bake_image = bake_image
+    assert nodes._bake.image_valid(grade_node)
+    grade_node.pg_use_bake = True
+    assert grade_node.pg_use_bake
+    editor.spaces.active.show_backdrop = True
+
+    yield from capture("compositor-baked.json")
+    status["compositor_recordings"] = True
+
+
 def run(status):
     bpy.context.preferences.view.show_splash = False
     bpy.context.preferences.edit.use_global_undo = True
@@ -139,6 +223,8 @@ def run(status):
     status["canceled_white"] = yield from drag_white(nodes, grade, window, viewport, editor,
                                                     cancel=True)
     retry_save()
+
+    yield from compositor_playback(nodes, window, editor, image, output, status)
 
     blend = str(output / "scene.blend")
     assert bpy.ops.wm.save_as_mainfile(filepath=blend, check_existing=False) == {"FINISHED"}
