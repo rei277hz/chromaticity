@@ -44,6 +44,7 @@ behavior and installed acceptance remain with the products.
 | [Perceptual Grade core](libraries/perceptual-grade-core/README.md) | Preserved grading mathematics, scopes, catalogs, and policies |
 | [Perceptual Grade kernel](products/perceptual-grade-next-blender/docs/kernel/README.md) | Native Linear/Tone/Color graphs and guarded export, owned by the rebuilt Blender product |
 | [Perceptual Grade reference](libraries/perceptual-grade-reference/README.md) | Reference algorithms and numerical investigation |
+| [Grading image study](libraries/grading-image-study/README.md) | Study image changes across a series of grading control values |
 | [HDR Color Picker core](libraries/hdr-color-picker-core/README.md) | Picker coordinates, controls, and authoring rules |
 | [modCAM16 color core](libraries/modcam16-color-core/README.md) | Rust picker appearance model, ACES kernels, and reference fixtures |
 | [modCAM16 decomposition](libraries/modcam16-decomposition/README.md) | Rust image decoding, camera/ICC interpretation, and decomposition |
