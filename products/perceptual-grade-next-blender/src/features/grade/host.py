@@ -168,6 +168,7 @@ _sidebar_warp_gestures = {}
 _compositor_receipts = CompositorReceipts()
 _frame_change_active = False
 _frame_reconcile_scenes = {}
+_compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
 _KERNEL_SCHEMA = 20
@@ -270,9 +271,73 @@ def _bake_wrapper(node):
     return tree if tree is not None and tree.get(bake_graph.WRAPPER) else None
 
 
+def _compositor_probe_wrapper_lease_valid(node, wrapper):
+    try:
+        lease = _compositor_probe_wrapper_leases.get(node.as_pointer())
+        if (lease is None or wrapper is None
+                or wrapper.as_pointer() != lease["wrapper_pointer"]
+                or node.node_tree.as_pointer() != lease["wrapper_pointer"]):
+            return False
+        selector = bake_graph.marked(wrapper, bake_graph.SELECTOR)
+        if selector is None or selector.as_pointer() != lease["selector_pointer"]:
+            return False
+        node_pointers = tuple(sorted(item.as_pointer() for item in wrapper.nodes))
+        if node_pointers != lease["node_pointers"]:
+            return False
+        links = frozenset((link.from_socket.as_pointer(), link.to_socket.as_pointer())
+                          for link in wrapper.links if link.is_valid and not link.is_muted)
+        return links == lease["links_without_isolated_input"]
+    except (AttributeError, ReferenceError, RuntimeError):
+        return False
+
+
+def _acquire_compositor_probe_wrapper_lease(node, wrapper, input_name):
+    if (wrapper is None or node.node_tree != wrapper
+            or wrapper.bl_idname != COMPOSITOR_TREE
+            or not bake_graph.structure_valid(wrapper)):
+        raise RuntimeError("Cannot lease an invalid compositor bake wrapper")
+    selector = bake_graph.marked(wrapper, bake_graph.SELECTOR)
+    source = bake_graph.marked(wrapper, bake_graph.LIVE if input_name == "Off"
+                               else bake_graph.READER)
+    output_name = "Color" if input_name == "Off" else "Image"
+    source_socket = source.outputs.get(output_name)
+    target_socket = selector.inputs.get(input_name)
+    if (source_socket is None or target_socket is None
+            or len(tuple(link for link in wrapper.links if link.to_socket == target_socket)) != 1
+            or next(link for link in wrapper.links if link.to_socket == target_socket).from_socket
+            != source_socket):
+        raise RuntimeError("Cannot lease an unexpected compositor wrapper input")
+    node_pointer = node.as_pointer()
+    wrapper_pointer = wrapper.as_pointer()
+    lease = {
+        "wrapper_pointer": wrapper_pointer,
+        "selector_pointer": selector.as_pointer(),
+        "node_pointers": tuple(sorted(item.as_pointer() for item in wrapper.nodes)),
+        "links_without_isolated_input": frozenset(
+            (link.from_socket.as_pointer(), link.to_socket.as_pointer())
+            for link in wrapper.links
+            if link.is_valid and not link.is_muted and link.to_socket != target_socket
+        ),
+    }
+    if node_pointer in _compositor_probe_wrapper_leases:
+        raise RuntimeError("Compositor bake wrapper is already leased by a probe")
+    _compositor_probe_wrapper_leases[node_pointer] = lease
+    return node_pointer, wrapper_pointer
+
+
+def _release_compositor_probe_wrapper_lease(token):
+    if token is None:
+        return
+    node_pointer, wrapper_pointer = token
+    lease = _compositor_probe_wrapper_leases.get(node_pointer)
+    if lease is not None and lease["wrapper_pointer"] == wrapper_pointer:
+        _compositor_probe_wrapper_leases.pop(node_pointer, None)
+
+
 def _ensure_bake_wrapper(node):
     wrapper = _bake_wrapper(node)
-    if wrapper is not None and bake_graph.structure_valid(wrapper):
+    if (wrapper is not None and (bake_graph.structure_valid(wrapper)
+                                 or _compositor_probe_wrapper_lease_valid(node, wrapper))):
         return wrapper
     kernel = _live_kernel(node)
     if kernel is None:

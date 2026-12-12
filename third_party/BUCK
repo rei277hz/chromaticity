@@ -20,7 +20,7 @@ alias(
 # Use RWTH for the Blender archives because the official host returned HTTP 403
 # in GitHub CI. Buck's native downloader still verifies the pinned release hashes.
 http_file(
-    name = "blender_linux_archive",
+    name = "blender_530_linux_archive",
     out = "blender-5.3.0-linux-x64.tar.xz",
     sha256 = "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05",
     # Original: https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
@@ -36,6 +36,66 @@ python_tool(
 )
 
 generate(
+    name = "blender_530_linux",
+    args = [
+        "--archive",
+        "$(location :blender_530_linux_archive)",
+    ],
+    outputs = {"binary": "blender"},
+    tool = ":unpack_blender",
+    visibility = ["PUBLIC"],
+)
+
+# Hash from the official Blender5.3/blender-5.3.0.sha256 release file.
+http_file(
+    name = "blender_530_macos_archive",
+    out = "blender-5.3.0-macos-arm64.dmg",
+    sha256 = "2d802b54766741e612cead50b03ebbc8eb64dadc71eda932573d256b8a784720",
+    target_compatible_with = [
+        "prelude//os:macos",
+        "prelude//cpu:arm64",
+    ],
+    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.0-macos-arm64.dmg
+    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.0-macos-arm64.dmg
+    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.0-macos-arm64.dmg"],
+    visibility = ["PUBLIC"],
+)
+
+generate(
+    name = "blender_530_macos",
+    args = [
+        "--archive",
+        "$(location :blender_530_macos_archive)",
+    ],
+    outputs = {"binary": "Blender.app/Contents/MacOS/Blender"},
+    target_compatible_with = [
+        "prelude//os:macos",
+        "prelude//cpu:arm64",
+    ],
+    tool = ":unpack_blender",
+    visibility = ["PUBLIC"],
+)
+
+alias(
+    name = "blender_native_530",
+    actual = select({
+        "prelude//os:linux": ":blender_530_linux",
+        "prelude//os:macos": ":blender_530_macos",
+    }),
+    visibility = ["PUBLIC"],
+)
+
+http_file(
+    name = "blender_linux_archive",
+    out = "blender-5.3.1-linux-x64.tar.xz",
+    sha256 = "32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe",
+    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz
+    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz
+    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz"],
+    visibility = ["PUBLIC"],
+)
+
+generate(
     name = "blender_linux",
     args = [
         "--archive",
@@ -46,18 +106,17 @@ generate(
     visibility = ["PUBLIC"],
 )
 
-# Hash from the official Blender5.3/blender-5.3.0.sha256 release file.
 http_file(
     name = "blender_macos_archive",
-    out = "blender-5.3.0-macos-arm64.dmg",
-    sha256 = "2d802b54766741e612cead50b03ebbc8eb64dadc71eda932573d256b8a784720",
+    out = "blender-5.3.1-macos-arm64.dmg",
+    sha256 = "06033f8b57a87dc29cd93ad0046cb9b8aabfdcc7f03414bf31d652670da7288f",
     target_compatible_with = [
         "prelude//os:macos",
         "prelude//cpu:arm64",
     ],
-    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.0-macos-arm64.dmg
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.0-macos-arm64.dmg
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.0-macos-arm64.dmg"],
+    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.1-macos-arm64.dmg
+    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.1-macos-arm64.dmg
+    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.1-macos-arm64.dmg"],
     visibility = ["PUBLIC"],
 )
 
@@ -85,62 +144,9 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# Blender 5.2.4 remains available for the legacy products. The Next Blender
-# product uses the newer 5.2.5 LTS target below. Hashes come from the official
-# Blender5.2/blender-5.2.4.sha256 release file.
-http_file(
-    name = "blender_524_linux_archive",
-    out = "blender-5.2.4-linux-x64.tar.xz",
-    sha256 = "2fd14c50987426897ba60237ee996edf2b4151f4b1a72a460ca20be58c1d2d86",
-    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.2/blender-5.2.4-linux-x64.tar.xz"],
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "blender_524_linux",
-    args = [
-        "--archive",
-        "$(location :blender_524_linux_archive)",
-    ],
-    outputs = {"binary": "blender"},
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
-
-http_file(
-    name = "blender_524_macos_archive",
-    out = "blender-5.2.4-macos-arm64.dmg",
-    sha256 = "e73d564f97061b2496ccc5a0bd738937d2d3d0acae23621a00bbc7534dfd135f",
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.4-macos-arm64.dmg
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.2/blender-5.2.4-macos-arm64.dmg
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.2/blender-5.2.4-macos-arm64.dmg"],
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "blender_524_macos",
-    args = [
-        "--archive",
-        "$(location :blender_524_macos_archive)",
-    ],
-    outputs = {"binary": "Blender.app/Contents/MacOS/Blender"},
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
-
-# Blender 5.2.5 is an installed-test compatibility host for the Next Blender
-# product while regular tests use the current 5.3.0 target above. Hashes come
-# from the official Blender5.2/blender-5.2.5.sha256 release file.
+# Blender 5.2.5 is the installed-test compatibility host while regular tests
+# use the current 5.3.1 target above. Hashes come from the official
+# Blender5.2/blender-5.2.5.sha256 release file.
 http_file(
     name = "blender_525_linux_archive",
     out = "blender-5.2.5-linux-x64.tar.xz",
@@ -192,8 +198,8 @@ generate(
 alias(
     name = "blender_native_lts",
     actual = select({
-        "prelude//os:linux": ":blender_524_linux",
-        "prelude//os:macos": ":blender_524_macos",
+        "prelude//os:linux": ":blender_525_linux",
+        "prelude//os:macos": ":blender_525_macos",
     }),
     visibility = ["PUBLIC"],
 )
@@ -551,16 +557,16 @@ WHEELS = {
     },
     "bpy": {
         "url": select({
-            "prelude//os:linux": "https://files.pythonhosted.org/packages/a1/15/b54ab677660ca4bf957de2787f6ea394d3e1f275bb3587accffefadb7fe8/bpy-5.3.0-cp313-cp313-manylinux_2_28_x86_64.whl",
-            "prelude//os:macos": "https://files.pythonhosted.org/packages/fe/6d/4ebf0e7c2630232ffe8a6cb5eca6377858b6e65c3861a1169bf44a8a61b4/bpy-5.3.0-cp313-cp313-macosx_13_0_arm64.whl",
+            "prelude//os:linux": "https://files.pythonhosted.org/packages/7a/ab/b8de75a117ccd13cb5affb61276cbd9bb80bc7009bec7d30ea810f2bc34e/bpy-5.3.1-cp313-cp313-manylinux_2_28_x86_64.whl",
+            "prelude//os:macos": "https://files.pythonhosted.org/packages/8f/ab/a0a2c3da682ef057bf88ea27b4000b61bf0005492a4a1238b164b7843be7/bpy-5.3.1-cp313-cp313-macosx_13_0_arm64.whl",
         }),
         "sha256": select({
-            "prelude//os:linux": "5850cd39369e4cd8c67ed067d39ec1e57426103ddc709436e13209b56665c6a0",
-            "prelude//os:macos": "75f306ce22e7f020021bee53810343bd21d8fbd8e48c060bcbf3b7dfb61caac5",
+            "prelude//os:linux": "840909a6f9295f38a9316372300cf2c98aa27831e1a75bf9e94d41c786c01177",
+            "prelude//os:macos": "d25e7d51d617d671bd759c62e28df5457beef92b0d250ed2d18aa900906983dd",
         }),
         "filename": select({
-            "prelude//os:linux": "bpy-5.3.0-cp313-cp313-manylinux_2_28_x86_64.whl",
-            "prelude//os:macos": "bpy-5.3.0-cp313-cp313-macosx_13_0_arm64.whl",
+            "prelude//os:linux": "bpy-5.3.1-cp313-cp313-manylinux_2_28_x86_64.whl",
+            "prelude//os:macos": "bpy-5.3.1-cp313-cp313-macosx_13_0_arm64.whl",
         }),
         "dependencies": [
             "cattrs",

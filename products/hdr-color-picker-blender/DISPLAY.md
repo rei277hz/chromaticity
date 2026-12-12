@@ -1,6 +1,6 @@
 # Active scene display transform
 
-The Blender 5.3.0 picker follows the bundled configuration's sRGB, Display P3,
+The Blender 5.3.1 picker follows the bundled configuration's sRGB, Display P3,
 Rec.1886, Rec.2020, Rec.2100-PQ and Rec.2100-HLG devices and the views
 available under each. Both Automatic and Off display emulation use the active
 scene view, look, exposure and gamma. ACEScg and Linear Rec.709 are supported
@@ -16,7 +16,7 @@ for Blender's gamma-2.2 overlay merge. Its 8-bit sRGBA attachment bounds the
 visible range, including on HDR windows. Brush confirmation uses the scene
 value at the selected coordinate. The Rec.2020/P3 authoring gamut control
 determines which coordinates are selectable.
-[Blender 5.3.0 viewport attachments](https://github.com/blender/blender/blob/v5.3.0/source/blender/gpu/intern/gpu_viewport.cc#L141-L150)
+[Blender 5.3.1 viewport attachments](https://github.com/blender/blender/blob/v5.3.1/source/blender/gpu/intern/gpu_viewport.cc#L141-L150)
 
 ## Native preview
 
@@ -27,7 +27,7 @@ applies the display transform and window emulation itself. The preview status
 uses the capability of that window. An SDR window can show Blender's SDR
 presentation of an HDR view. The temporary image and file are released on
 close, save, file load, undo or extension disable.
-[Blender Image Editor view selection](https://github.com/blender/blender/blob/v5.3.0/source/blender/draw/intern/draw_color_management.cc#L65-L81)
+[Blender Image Editor view selection](https://github.com/blender/blender/blob/v5.3.1/source/blender/draw/intern/draw_color_management.cc#L65-L81)
 
 ## Acceptance
 

@@ -222,7 +222,7 @@ stops.
 The installed motion-blur test compares animated Grade with a static copy made
 from the same fractional output time. It checks both Shader and Compositor Grade
 while confirming that scene motion still produces visible blur. It runs on each
-available EEVEE or Cycles engine. Stable Blender 5.3.0 and LTS Blender 5.2.5
+available EEVEE or Cycles engine. Stable Blender 5.3.1 and LTS Blender 5.2.5
 installed targets currently expose EEVEE only; Cycles coverage remains
 outstanding:
 
@@ -338,12 +338,26 @@ white point in the Linear Gizmo, then click **Stop & Save Recording**. The
 recording includes Grade and Gizmo timings and the first Blender viewport draw
 after publication. For compositor playback, select a compositor Grade in the
 Compositor Node Editor and use the same controls while playing the timeline.
-That recording includes frame callback cadence, add-on timing spans, compositor
-evaluation callbacks, and the selected Grade's Bake and wrapper state. The frame
-residual indicates work outside the measured add-on spans. It does not measure
-displayed-frame rate. Recordings omit project paths, datablock names, and pixels.
+That recording includes frame callback cadence, add-on timing spans, any
+compositor evaluation callbacks Blender emits, dependency-graph observations,
+and the selected Grade's Bake and wrapper state. The frame residual indicates
+work outside the measured add-on spans. It does not measure displayed-frame
+rate. Compositor recordings include graph topology, node and image
+datablock names, labels, image file paths, dimensions, and relevant node settings.
+Review these project-specific details before sharing a recording.
 If you cancel the save dialog, use **Save Recording** to export the same capture
 later.
+
+With a current compositor Grade and valid Bake Image, **Run Compositor Branch
+Probe** compares live and baked output with both wrapper branches connected and
+with the inactive input disconnected. It replays the same 35-frame range from
+the current frame, skips five warm-up frames, records 30 measured frames per
+condition, and rotates condition order across three passes. Playback and the
+scene frame range are restored when the probe completes or is canceled. The
+probe reports whole-compositor evaluation times when Blender emits evaluation
+callbacks. Blender does not expose per-node compositor timings through the Python
+API, and playback may provide no whole-compositor callbacks. Frame residuals and
+dependency-graph observations remain recorded in that case.
 
 Measure Grade preparation, texture upload, and node-tree construction with:
 

@@ -40,6 +40,7 @@ class PreparationRuntimeTests(unittest.TestCase):
         cls.runtime_module = importlib.import_module("grade_runtime_test.runtime.preparation")
         cls.scheduler_module = importlib.import_module("grade_runtime_test.runtime.scheduler")
         cls.timing_module = importlib.import_module("grade_runtime_test.runtime.timing_recording")
+        cls.probe_module = importlib.import_module("grade_runtime_test.runtime.compositor_probe")
         cls.polling_module = importlib.import_module(
             "grade_runtime_test.features.grade.preparation_polling"
         )
@@ -135,6 +136,98 @@ class PreparationRuntimeTests(unittest.TestCase):
             "overlap", "overlap", "unmatched_finish", "unmatched_start",
         ])
         self.assertTrue(all(event["ambiguous"] for event in evaluations))
+
+    def test_compositor_evaluations_capture_correlated_probe_context(self):
+        recording = self.timing_module.Recording(
+            1, None, (2, 3), {}, recording_type="compositor_branch_probe", scene_pointer=4,
+        )
+        recording.compositor_started(
+            4, frame=12, playback=True, probe_condition="baked_isolated",
+            probe_pass=2, probe_sample_index=9,
+        )
+        recording.compositor_finished(
+            4, "completed", frame=12, playback=True,
+            probe_condition="baked_isolated", probe_pass=2, probe_sample_index=9,
+        )
+
+        report = recording.stop("probe_complete")
+        started = next(event for event in report["events"]
+                       if event["stage"] == "compositor_evaluation_started")
+        evaluation = next(event for event in report["events"]
+                          if event["stage"] == "compositor_evaluation")
+
+        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(started["evaluation_id"], evaluation["evaluation_id"])
+        self.assertEqual(evaluation["start_context"]["frame"], 12)
+        self.assertEqual(evaluation["start_context"]["probe_condition"], "baked_isolated")
+        self.assertEqual(evaluation["finish_context"]["probe_pass"], 2)
+
+    def test_compositor_probe_summary_excludes_warmup_evaluations(self):
+        recording = self.timing_module.Recording(
+            1, None, (2, 3), {}, recording_type="compositor_branch_probe", scene_pointer=4,
+        )
+        recording.start_probe_phase(
+            phase_id=1, pass_index=1, condition="live_connected", use_bake=False,
+            disconnect_branch=None, start_frame=20, frame_count=35,
+            warmup_frames=5, measured_frames=30,
+        )
+        recording.graph_snapshot(
+            {"graph_hash": "probe-graph", "nodes": []}, "probe_phase",
+            frame=20, playback=False,
+        )
+        for sample_index in (4, 6):
+            recording.update_compositor_context(
+                frame=19 + sample_index, probe_phase_id=1,
+                probe_pass=1, probe_condition="live_connected",
+                probe_sample_index=sample_index, probe_warmup_frames=5,
+            )
+            recording.compositor_started(4)
+            recording.compositor_finished(4, "completed")
+        recording.finish_probe_phase("completed")
+
+        report = recording.stop("probe_complete")
+        summary = report["probe_summary"]
+
+        self.assertEqual(summary["phases"][1]["compositor_evaluation"]["count"], 1)
+        self.assertEqual(summary["conditions"]["live_connected"]
+                         ["compositor_evaluation"]["count"], 1)
+        graph = next(event for event in report["events"]
+                     if event["stage"] == "compositor_graph_snapshot")
+        self.assertEqual(graph["probe_phase_id"], 1)
+        self.assertEqual(graph["probe_condition"], "live_connected")
+        self.assertEqual(graph["frame"], 20)
+
+    def test_compositor_probe_rotates_conditions_and_drains_before_restore(self):
+        phases = self.probe_module.PHASES
+        self.assertEqual(len(phases), 12)
+        self.assertEqual([phases[index]["condition"] for index in range(4)], [
+            "live_connected", "live_isolated", "baked_connected", "baked_isolated",
+        ])
+        self.assertEqual([phases[index]["condition"] for index in range(4, 8)], [
+            "live_isolated", "baked_connected", "baked_isolated", "live_connected",
+        ])
+
+        step = self.probe_module.step
+        state = step(self.probe_module.ProbeState(),
+                     self.probe_module.ProbeEvent("start")).state
+        state = step(state, self.probe_module.ProbeEvent("configured")).state
+        self.assertEqual(state.frames_seen, 1)
+        state = step(state, self.probe_module.ProbeEvent("playback_started")).state
+        self.assertEqual(state.frames_seen, 1)
+        for _ in range(self.probe_module.FRAMES_PER_PHASE - 1):
+            transition = step(state, self.probe_module.ProbeEvent("frame"))
+            state = transition.state
+        self.assertEqual(state.status, "stopping")
+        state = step(state, self.probe_module.ProbeEvent("playback_stopped")).state
+        waiting = step(state, self.probe_module.ProbeEvent("drain", pending_evaluations=1))
+        self.assertEqual(waiting.state.status, "draining")
+        advanced = step(waiting.state, self.probe_module.ProbeEvent("drain"))
+        self.assertEqual(advanced.state.status, "configuring")
+        self.assertEqual(advanced.state.phase_index, 1)
+
+        canceled = step(state, self.probe_module.ProbeEvent("cancel", reason="user"))
+        self.assertEqual(canceled.state.status, "draining")
+        self.assertEqual(canceled.state.reason, "user")
 
     def register_lut_lane(self, runtime, create_job):
         owner = SimpleNamespace(create_job=create_job, close=lambda: None)
