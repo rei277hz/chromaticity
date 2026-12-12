@@ -577,6 +577,19 @@
     "tooltip_id": "output.tooltip.saturationCeiling"
   },
   {
+    "stages": [
+      "output_variant"
+    ],
+    "name": "saturatedColorLiftStrength",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "output.saturatedColorLiftStrength",
+    "tooltip_id": "output.tooltip.saturatedColorLiftStrength"
+  },
+  {
     "stages": ["output"],
     "name": "limitToGamut",
     "type": "DCTLUI_CHECK_BOX",

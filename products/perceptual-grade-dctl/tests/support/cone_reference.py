@@ -170,7 +170,7 @@ def hk_mapped_radius(ja, a, b, compression, limit, gamut):
     return start + width * excess / (width + excess)
 
 
-def hk_lift_output(output, source, mode, compression, limit, gamut):
+def hk_lift_output(output, source, mode, compression, limit, gamut, strength):
     source_chroma = np.linalg.norm(source.q[:, 1:], axis=-1)
     h = source.q[:, 0]
     ja = source.ja
@@ -186,9 +186,8 @@ def hk_lift_output(output, source, mode, compression, limit, gamut):
         else:
             allocation = .44 * height**2
         missing = 66. * reduction
-        lift = allocation * missing / np.hypot(2. * allocation, missing) if allocation > 0. else 0.
-        if energy < 0.:
-            lift = min(lift, -energy)
+        lift = strength * allocation * missing / np.hypot(2. * allocation, missing) \
+            if allocation > 0. else 0.
         if lift <= 0.:
             continue
 
@@ -207,9 +206,11 @@ def hk_lift_output(output, source, mode, compression, limit, gamut):
 
 
 def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.5,
-           limit=True, gamut=0, hk_lift_mode=0):
+           limit=True, gamut=0, hk_lift_mode=0, lift_strength=1.):
     if type(limit) is not bool or not 0 <= gamut <= 2 or hk_lift_mode not in (0, 1, 2):
         raise ValueError("Invalid output gamut controls")
+    if not np.isfinite(lift_strength) or not 0. <= lift_strength <= 2.:
+        raise ValueError("Invalid saturated color lift strength")
     physical = appearance(wire)
     energy = physical.ja * abs(physical.ja)
     if hk_lift_mode == 0:
@@ -230,11 +231,11 @@ def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.
     if limit:
         result = limited_output(state, compression, gamut)
         return result if hk_lift_mode == 0 else hk_lift_output(
-            result, state, hk_lift_mode, compression, limit, gamut)
+            result, state, hk_lift_mode, compression, limit, gamut, lift_strength)
     graded = compress_saturation(state, compression)
     changed = np.any(graded.q != physical.q, axis=-1) | (graded.energy != energy)
     result = np.asarray(wire, dtype=np.float64).copy()
     result[changed] = response(graded.ja[changed], graded.q[changed, 1], graded.q[changed, 2])
     result = to_xyz(result)
     return result if hk_lift_mode == 0 else hk_lift_output(
-        result, state, hk_lift_mode, compression, limit, gamut)
+        result, state, hk_lift_mode, compression, limit, gamut, lift_strength)

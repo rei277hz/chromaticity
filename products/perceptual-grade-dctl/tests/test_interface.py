@@ -106,10 +106,16 @@ class InterfaceTests(unittest.TestCase):
                 with self.subTest(variant=variant, locale=locale):
                     standard = oracle.source("output_new", locale)
                     source = oracle.source(variant, locale)
-                    self.assertEqual(controls(standard), controls(source))
+                    standard_controls = controls(standard)
+                    variant_controls = controls(source)
+                    self.assertEqual(variant_controls[:-1], standard_controls)
+                    self.assertEqual(variant_controls[-1]["name"], "saturatedColorLiftStrength")
+                    self.assertEqual(tuple(variant_controls[-1][key]
+                                           for key in ("type", "default", "min", "max", "step")),
+                                     ("DCTLUI_SLIDER_FLOAT", 1, 0, 2, .01))
                     self.assertEqual(body(standard), body(source))
                     self.assertIn(f"pg_cone_output_hk_lift(pixel,", entry(source))
-                    self.assertIn(f", {details['mode']})", entry(source))
+                    self.assertIn(f", saturatedColorLiftStrength, {details['mode']})", entry(source))
                     self.assertNotIn("pg_cone_output(pixel,", entry(source))
                     compression_label = next(
                         item["label"] for item in controls(source)
@@ -126,6 +132,18 @@ class InterfaceTests(unittest.TestCase):
                         self.assertIn("energy" if locale == "en" else "能量", tooltip.lower())
                     else:
                         self.assertIn("H²", tooltip)
+                    lift_label = variant_controls[-1]["label"]
+                    lift_tooltip = re.search(
+                        rf"DEFINE_UI_TOOLTIP\({re.escape(lift_label)}, (.+)\)", source
+                    )
+                    self.assertIsNotNone(lift_tooltip)
+                    lift_text = json.loads(lift_tooltip.group(1))
+                    if locale == "en":
+                        self.assertEqual(lift_label, "Saturated Color Lift Strength")
+                        self.assertIn("unscaled bounded", lift_text)
+                    else:
+                        self.assertEqual(lift_label, "饱和色彩提升强度")
+                        self.assertIn("零值停用", lift_text)
 
     def test_controls_belong_to_their_stage(self):
         expected = {
@@ -181,3 +199,14 @@ class InterfaceTests(unittest.TestCase):
                     self.assertEqual(records["direction"]["type"], "DCTLUI_COMBO_BOX")
                     self.assertEqual(records["direction"]["default"], 0)
                     self.assertEqual(records["direction"]["options"][1], ["Forward", "Inverse"])
+
+        standard_names = {item["name"] for item in oracle.ui("output_new")}
+        for locale, label in (("en", "Saturated Color Lift Strength"),
+                              ("zh_HANS", "饱和色彩提升强度")):
+            with self.subTest(stage="output_variant", locale=locale):
+                row = next(item for item in controls(oracle.source("output_source_energy", locale))
+                           if item["name"] == "saturatedColorLiftStrength")
+                self.assertEqual(row["label"], label)
+                self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")),
+                                 (1, 0, 2, .01))
+                self.assertNotIn("saturatedColorLiftStrength", standard_names)

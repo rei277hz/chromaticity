@@ -221,10 +221,12 @@ __DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, 
 }
 
 __DEVICE__ PGValue pg_cone_output_hk_lift(float3 wire, float density, float pivot, int enabled,
-                                         float knee, float ceiling, int limit, int gamut, int mode) {
+                                         float knee, float ceiling, int limit, int gamut,
+                                         float liftStrength, int mode) {
     if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
         (limit != 0 && limit != 1) || gamut < 0 || gamut > 2 ||
-        mode < 1 || mode > 2 ||
+        mode < 1 || mode > 2 || !color_finite(liftStrength) ||
+        liftStrength < 0.0f || liftStrength > 2.0f ||
         !color_finite(density) || !color_finite(pivot) ||
         density < 0.0f || density > 1.0f || pivot < 0.05f || pivot > 2.0f ||
         !color_finite(knee) || !color_finite(ceiling) ||
@@ -245,8 +247,7 @@ __DEVICE__ PGValue pg_cone_output_hk_lift(float3 wire, float density, float pivo
     if (source.q.x > 0.0f && reduction > 0.0f && (!limit || sourceJa > 0.0f)) {
         float bound = pg_hk_lift_bound(source.q.x, mode == 1 ? source.e : source.q.x * source.q.x,
                                        mode == 1);
-        lift = pg_hk_lift(bound, 66.0f * reduction);
-        if (source.e < 0.0f) lift = _fminf(lift, -source.e);
+        lift = pg_hk_lift(bound, 66.0f * reduction, liftStrength);
         if (!color_finite(lift)) lift = 0.0f;
     }
 

@@ -226,6 +226,32 @@ class NumericalTests(unittest.TestCase):
             self.assertGreater(np.max(abs(outputs["output_open"] - outputs["output_source_energy"])),
                                1.e-4)
 
+    def test_saturated_color_lift_strength_scales_extra_lightness(self):
+        wire = cone.response(40., 50., 25.).astype("f4")[None, :]
+        settings = dict(subtractiveDensity=0., limitToGamut=0, saturationCompression=1,
+                        saturationKnee=.2, saturationCeiling=.65)
+        for variant in ("output_source_energy", "output_open"):
+            heights = []
+            for strength in (0., 1., 2.):
+                with self.subTest(variant=variant, strength=strength):
+                    result = self.compare(variant, wire,
+                                          dict(settings, saturatedColorLiftStrength=strength))
+                    heights.append(cone.appearance(cone.from_xyz(result)).ja[0])
+            self.assertLess(heights[0], heights[1])
+            self.assertLess(heights[1], heights[2])
+
+        dark_wire = cone.response(-5., 35., 21.).astype("f4")[None, :]
+        dark_settings = dict(subtractiveDensity=0., limitToGamut=0, saturationCompression=1,
+                             saturationKnee=.2, saturationCeiling=.65)
+        without_lift = self.compare("output_open", dark_wire,
+                                    dict(dark_settings, saturatedColorLiftStrength=0.))
+        with_strong_lift = self.compare("output_open", dark_wire,
+                                        dict(dark_settings, saturatedColorLiftStrength=2.))
+        without_lift_ja = cone.appearance(cone.from_xyz(without_lift)).ja[0]
+        with_strong_lift_ja = cone.appearance(cone.from_xyz(with_strong_lift)).ja[0]
+        self.assertLess(without_lift_ja, 0.)
+        self.assertGreater(with_strong_lift_ja, 0.)
+
     def test_hk_lift_variants_keep_signed_identity_and_zero_energy_bound(self):
         signed_wire = cone.response([-30., -5.], [35., 27.], [0., 21.]).astype("f4")
         open_controls = dict(subtractiveDensity=0., saturationCompression=0, limitToGamut=0)
@@ -410,6 +436,14 @@ class NumericalTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 np.testing.assert_allclose(oracle.run("output_new", wire, settings, x=60),
                                            magenta[None, :], rtol=1.e-6)
+        for variant in ("output_source_energy", "output_open"):
+            for settings in ({"saturatedColorLiftStrength": float("nan")},
+                             {"saturatedColorLiftStrength": float("inf")},
+                             {"saturatedColorLiftStrength": -.01},
+                             {"saturatedColorLiftStrength": 2.01}):
+                with self.subTest(variant=variant, settings=settings):
+                    np.testing.assert_allclose(oracle.run(variant, wire, settings, x=60),
+                                               magenta[None, :], rtol=1.e-6)
 
     def test_output_subtractive_density_checks_cone_interval_after_the_shoulder(self):
         wire = [[350., 300., -300.]]

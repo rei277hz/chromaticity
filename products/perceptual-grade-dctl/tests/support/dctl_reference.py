@@ -125,7 +125,8 @@ def apply(stage, values, controls):
                                      pivot=controls.get("densityPivot", .7),
                                      limit=bool(controls.get("limitToGamut", True)),
                                      gamut=controls.get("outputGamut", 0),
-                                     hk_lift_mode=DCTL_OUTPUT_VARIANTS.get(stage, {}).get("mode", 0))
+                                     hk_lift_mode=DCTL_OUTPUT_VARIANTS.get(stage, {}).get("mode", 0),
+                                     lift_strength=controls.get("saturatedColorLiftStrength", 1.))
     if stage == "warp6":
         return warp6(values, controls)
 

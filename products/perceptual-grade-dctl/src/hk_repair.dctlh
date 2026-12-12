@@ -30,6 +30,6 @@ __DEVICE__ float pg_hk_lift_bound(float h, float energy, int sourceEnergy) {
     return 0.44f * available;
 }
 
-__DEVICE__ float pg_hk_lift(float bound, float missing) {
-    return bound * pg_div(missing, pg_hypot(2.0f * bound, missing));
+__DEVICE__ float pg_hk_lift(float bound, float missing, float strength) {
+    return strength * bound * pg_div(missing, pg_hypot(2.0f * bound, missing));
 }

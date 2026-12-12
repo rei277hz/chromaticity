@@ -180,7 +180,8 @@ def stage_call(stage, hk_lift_mode=None):
                      "saturationKnee, saturationCeiling, limitToGamut, outputGamut")
         if hk_lift_mode is None:
             return "", "pg_cone_output(" + arguments + ")"
-        return "", "pg_cone_output_hk_lift(" + arguments + f", {hk_lift_mode})"
+        return "", ("pg_cone_output_hk_lift(" + arguments +
+                    f", saturatedColorLiftStrength, {hk_lift_mode})")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -233,6 +234,7 @@ def main():
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
         controls = [control for control in spec if stage in control["stages"]]
+        variant_controls = [control for control in spec if "output_variant" in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
@@ -260,7 +262,8 @@ def main():
                     variant_body = ("/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n"
                                     + entry_point(stage, variant["mode"]))
                     variant_output.write_text(
-                        ui_header(stage, variant_slug, version, controls, variant_messages) + variant_body,
+                        ui_header(stage, variant_slug, version, controls + variant_controls,
+                                  variant_messages) + variant_body,
                         encoding="utf-8",
                     )
 
