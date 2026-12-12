@@ -158,7 +158,7 @@ class InterfaceTests(unittest.TestCase):
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
-            "output_new": {"subtractiveDensity", "densityPivot", "saturationCompression", "saturationKnee",
+            "output_new": {"subtractiveDensity", "saturationCompression", "saturationKnee",
                            "saturationCeiling", "limitToGamut", "outputGamut"},
         }
         for stage in STAGES:
@@ -168,17 +168,15 @@ class InterfaceTests(unittest.TestCase):
                 if stage == "output_new":
                     toggle = records["saturationCompression"]
                     self.assertEqual((toggle["type"], toggle["default"]), ("DCTLUI_CHECK_BOX", 0))
-                    values = (("subtractiveDensity", .05, 0., 1.), ("densityPivot", .7, .05, 2.),
+                    values = (("subtractiveDensity", .05, -.4, 1.),
                               ("saturationKnee", .7, 0., 2.), ("saturationCeiling", .9, 0., 2.))
                     for name, default, minimum, maximum in values:
                         fields = ("type", "default", "min", "max", "step")
                         self.assertEqual(tuple(records[name][key] for key in fields),
                                          ("DCTLUI_SLIDER_FLOAT", default, minimum, maximum, .01))
                     self.assertEqual(records["subtractiveDensity"]["label"], "Subtractive Density")
-                    self.assertEqual(records["densityPivot"]["label"], "Density Pivot")
                     translated = {item["name"]: item["label"] for item in controls(oracle.source(stage, "zh_HANS"))}
                     self.assertEqual(translated["subtractiveDensity"], "减色法密度")
-                    self.assertEqual(translated["densityPivot"], "密度饱和度中点")
                     for locale, limit_label, selector_label in (
                         ("en", "Limit to Gamut", "Output Gamut"), ("zh_HANS", "限制到色域", "输出色域")
                     ):

@@ -304,4 +304,4 @@ class StageChainTests(unittest.TestCase):
         for stage, settings in reversed(stages):
             current = oracle.run(stage, current, dict(settings, direction=1))
         self.assert_wire_close(current, wire)
-        self.assert_wire_close(oracle.run("output_new", current), cone.output(wire, density=.05, pivot=.7))
+        self.assert_wire_close(oracle.run("output_new", current), cone.output(wire, density=.05))

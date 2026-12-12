@@ -176,7 +176,7 @@ def stage_call(stage, hk_lift_mode=None):
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage == "output":
-        arguments = ("pixel, subtractiveDensity, densityPivot, saturationCompression, "
+        arguments = ("pixel, subtractiveDensity, saturationCompression, "
                      "saturationKnee, saturationCeiling, limitToGamut, outputGamut")
         if hk_lift_mode is None:
             return "", "pg_cone_output(" + arguments + ")"

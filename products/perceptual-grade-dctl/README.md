@@ -12,7 +12,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and Pivot, Shadow/Highlight Chroma, Tone Crossover and Width, and direction |
-| `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression and gamut limiting, with linear XYZ D65 output |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, saturation compression with signed density, and gamut limiting, with linear XYZ D65 output |
 | `Perceptual-Grade-6-XYZ-Output-SourceEnergy.dctl` | Comparison output with a bounded lift scaled by post-density source energy |
 | `Perceptual-Grade-6-XYZ-Output-Open.dctl` | Comparison output with the full lightness bound |
 
@@ -41,9 +41,9 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    cone-response nodes.
 4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   XYZ Output applies Subtractive Density and limits to ACEScg AP1 at reset.
-   For an open-range float32 XYZ round trip with export repair, set density to
-   zero and turn off **Limit to Gamut**.
+   At reset, XYZ Output limits to ACEScg AP1 with **Saturation Compression**
+   and its density adjustment off. For an open-range float32 XYZ round trip
+   with export repair, turn off **Limit to Gamut**.
 
 ## Color and export
 
@@ -104,21 +104,25 @@ the cone nodes to the magenta diagnostic at XYZ Output. Both Warp directions
 trigger this diagnostic across the image if any sector collapses, folds, or
 cannot be certified invertible.
 
-**Subtractive Density** applies APD/ADX-inspired base-10 attenuation to the
-modCAM16 achromatic lightness magnitude after H–K repair. It preserves the
-lightness sign, chroma, and hue. For saturation `s = C / |J_A|` and **Density
-Pivot** `p`, it multiplies `|J_A|` by `10^(-D * s² / (s² + p²))`, where `D`
-is the density amount. Exact neutrals pass through. At the pivot, half the
-density applies. Density ranges from 0 to 1.00 and defaults to 0.05. The
-pivot ranges from 0.05 to 2.0 and defaults to 0.70. Both controls must be finite
-and within their ranges. The calculation uses modCAM16 coordinates alone.
+**Saturation Compression** enables both the saturation shoulder and
+**Subtractive Density**. The switch defaults to off. Above the **Saturation
+Knee** (default 0.70), the shoulder rolls modCAM16 saturation `s = C / |J_A|`
+smoothly toward the **Saturation Ceiling** (default 0.90). Positive density
+reduces `|J_A|`, and negative density increases it. Set density to zero for
+compression alone. Density `D` ranges from −0.40 to +1.00 and defaults to
+0.05. All three sliders must be finite and within range, with
+`0 ≤ knee < ceiling ≤ 2` in every mode. Invalid controls trigger the magenta
+diagnostic.
 
-**Saturation Compression** is an optional XYZ Output control, off by default.
-It uses the modCAM16 saturation ratio `C / |J_A|` after Subtractive Density,
-preserving signed achromatic lightness and scaling the opponent axes together.
-The **Saturation Knee** defaults to 0.7 and **Saturation Ceiling** to 0.9.
-Both controls must be finite and satisfy `0 ≤ knee < ceiling ≤ 2` in every
-mode. Invalid controls trigger the magenta diagnostic.
+Density strength follows the fraction of input saturation removed by the
+shoulder. Let `s_m` be the saturation mapped using the slider knee and ceiling.
+The weight is zero through the knee and `1 − s_m / s` above it. At zero
+lightness, the weight is one for chromatic input and zero for black.
+XYZ Output multiplies signed `J_A` and both opponent coordinates by
+`10^(−D × weight)` before compressing saturation. This scales lightness and
+chroma together, preserving hue and the saturation ratio. Gamut limiting can
+narrow the final shoulder at the adjusted lightness. The density weight always
+uses the slider ceiling.
 
 The two additional XYZ Output files omit the standard H–K repair. They measure
 the chroma reduction from the configured saturation and gamut mapping, then use
@@ -135,7 +139,7 @@ bound tends to zero as positive source energy approaches zero. Open can lift a
 zero-energy chromatic input when its mapping removes chroma. In Open, a strong
 lift may carry negative source energy through zero.
 
-| Limit to Gamut | Saturation Compression | Result after density |
+| Limit to Gamut | Saturation Compression | Mapped result |
 | --- | --- | --- |
 | Off | Off | Decode the repaired appearance directly. |
 | Off | On | Preserve saturation through the knee, then roll off smoothly toward the slider ceiling. At zero achromatic lightness, chromatic input maps to black. |

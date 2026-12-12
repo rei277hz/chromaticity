@@ -122,7 +122,6 @@ def apply(stage, values, controls):
         )
         return cone_reference.output(values, compression,
                                      density=controls.get("subtractiveDensity", .05),
-                                     pivot=controls.get("densityPivot", .7),
                                      limit=bool(controls.get("limitToGamut", True)),
                                      gamut=controls.get("outputGamut", 0),
                                      hk_lift_mode=DCTL_OUTPUT_VARIANTS.get(stage, {}).get("mode", 0),

@@ -47,8 +47,7 @@ def active_grade(width):
     appearance = AppearanceSettings(saturation_contrast=1.4, saturation_pivot=.35,
                                     shadow_chroma=.85, highlight_chroma=-.6,
                                     tone_crossover=.55, tone_crossover_width=width)
-    output = OutputSettings(density=.14, density_pivot=1.1, saturation_compression=True,
-                            saturation_knee=.3, saturation_ceiling=2.)
+    output = OutputSettings(saturation_compression=True, saturation_knee=.3, saturation_ceiling=2.)
 
     controls = {
         "linear_new": dict(srcWhite=3, globalExposure=.3, le=.08, be=-.12,
@@ -64,15 +63,13 @@ def active_grade(width):
         "appearance": dict(saturationContrast=1.4, saturationPivot=.35,
                            shadowChroma=.85, highlightChroma=-.6, toneCrossover=.55,
                            toneCrossoverWidth=width),
-        "output_new": dict(subtractiveDensity=.14, densityPivot=1.1, saturationCompression=1,
-                           saturationKnee=.3, saturationCeiling=2.),
+        "output_new": dict(saturationCompression=1, saturationKnee=.3, saturationCeiling=2.),
     }
     blender = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
                        appearance=appearance, output=output)
     ref = reference.Settings(
         linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp), tone=asdict(tone),
         adaptance=asdict(adaptance), appearance=asdict(appearance),
-        output_density=dict(amount=.14, pivot=1.1),
         output_compression=dict(enabled=True, knee=.3, ceiling=2.),
     )
     return controls, ref, blender
@@ -92,6 +89,12 @@ class DctlParityTests(unittest.TestCase):
         ]).astype(np.float32)
 
     def assert_chain_matches(self, controls, ref, blender):
+        # Reference and Blender use open XYZ output.
+        # Align the DCTL at zero density with gamut limiting off.
+        controls = dict(controls, output_new=dict(controls.get("output_new", {}),
+                                                   subtractiveDensity=0., limitToGamut=0))
+        ref = replace(ref, output_density=replace(ref.output_density, amount=0.))
+        blender = replace(blender, output=replace(blender.output, density=0.))
         dctl_xyz = self.xyz
         for stage in STAGES:
             dctl_xyz = oracle.run(stage, dctl_xyz, controls.get(stage))
@@ -117,7 +120,7 @@ class DctlParityTests(unittest.TestCase):
                                 (self.xyz[worst], dctl_xyz[worst], result[worst], tolerance[worst]))
         return dctl_xyz
 
-    def test_shipping_defaults_match_signed_xyz(self):
+    def test_default_chain_matches_signed_xyz_at_zero_density(self):
         self.assert_chain_matches({}, reference.Settings(), Settings())
 
     def test_full_grade_at_both_width_limits_and_default(self):

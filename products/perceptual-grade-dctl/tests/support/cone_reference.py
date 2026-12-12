@@ -205,28 +205,34 @@ def hk_lift_output(output, source, mode, compression, limit, gamut, strength):
     return result
 
 
-def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.5,
+def output(wire, compression=OutputCompressionSettings(), *, density=0.,
            limit=True, gamut=0, hk_lift_mode=0, lift_strength=1.):
     if type(limit) is not bool or not 0 <= gamut <= 2 or hk_lift_mode not in (0, 1, 2):
         raise ValueError("Invalid output gamut controls")
     if not np.isfinite(lift_strength) or not 0. <= lift_strength <= 2.:
         raise ValueError("Invalid saturated color lift strength")
+    if not -.4 <= density <= 1.:
+        raise ValueError("Invalid subtractive density")
     physical = appearance(wire)
     energy = physical.ja * abs(physical.ja)
     if hk_lift_mode == 0:
         q, repaired = guard(physical.q, energy, energy)
     else:
         q, repaired = physical.q.copy(), energy.copy()
-    if density > 0.:
+    if compression.enabled and density != 0.:
         ja = np.sign(repaired) * np.sqrt(abs(repaired))
         chroma = np.hypot(q[:, 1], q[:, 2])
-        denominator = np.hypot(chroma, pivot * abs(ja))
-        ratio = np.divide(chroma, denominator, out=np.zeros_like(chroma), where=denominator > 0.)
-        gain = 10. ** (-density * ratio ** 2)
-        mapped_energy = repaired * gain ** 2
+        start = abs(ja) * compression.knee
+        active = chroma > start
+        width = abs(ja[active]) * (compression.ceiling - compression.knee)
+        excess = chroma[active] - start[active]
+        weight = (excess / chroma[active]) * (excess / (width + excess))
+        gain = 10. ** (-density * weight)
         q = q.copy()
-        q[:, 0] = np.where(mapped_energy != repaired, signed_hk(ja * gain, chroma), q[:, 0])
-        repaired = mapped_energy
+        q[active, 0] = signed_hk(ja[active] * gain, chroma[active] * gain)
+        q[active, 1:] *= gain[:, None]
+        repaired = repaired.copy()
+        repaired[active] *= gain ** 2
     state = State(q, repaired)
     if limit:
         result = limited_output(state, compression, gamut)
