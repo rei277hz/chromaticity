@@ -2,7 +2,9 @@
 import argparse
 from pathlib import Path
 
-from tests.support.dctl import STAGES, body, controls, entry, filename
+from tests.support.dctl import STAGES, DCTL_OUTPUT_VARIANTS, body, controls, entry, filename
+
+HOST_STAGES = {**STAGES, **{name: variant["slug"] for name, variant in DCTL_OUTPUT_VARIANTS.items()}}
 
 
 def stage_source(stage, source):
@@ -45,7 +47,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     sections = ['#include "float3.h"', '#include <stdio.h>', '#include <string.h>']
-    for stage in STAGES:
+    for stage in HOST_STAGES:
         source = (args.dctl_dir / filename(stage)).read_text(encoding="utf-8")
         sections.append(stage_source(stage, source))
         # Each standalone DCTL may define its own constants with the same name.
@@ -53,7 +55,7 @@ def main():
             if line.startswith("#define "):
                 sections.append("#undef " + line.split()[1].split("(")[0])
     sections += ["int main(int argc, char** argv) {", "    if (argc != 2) return 2;"]
-    for stage in STAGES:
+    for stage in HOST_STAGES:
         sections.append(f'    if (!strcmp(argv[1], "{stage}")) return {stage}::run();')
     sections += ["    return 2;", "}"]
     args.output_dir.mkdir(parents=True, exist_ok=True)

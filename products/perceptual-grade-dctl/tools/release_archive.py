@@ -1,4 +1,4 @@
-"""Archive the standard DCTLs and their licenses for distribution."""
+"""Archive the DCTLs and their licenses for distribution."""
 
 import argparse
 from pathlib import Path

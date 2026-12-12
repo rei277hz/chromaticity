@@ -1,9 +1,10 @@
 """Product files, localized controls and Resolve entry-point conventions."""
+import json
 import re
 import unittest
 
 from tests.support import oracle
-from tests.support.dctl import LOCALES, STAGES, body, controls, entry, filename
+from tests.support.dctl import LOCALES, STAGES, DCTL_OUTPUT_VARIANTS, body, controls, entry, filename
 
 CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 
@@ -13,7 +14,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
                                          "adaptation", "appearance", "output_new"))
         self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
-        expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
+        expected = {filename(stage, locale) for stage in (*STAGES, *DCTL_OUTPUT_VARIANTS)
+                    for locale in LOCALES}
         self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
 
     def test_warp_and_appearance_control_ranges(self):
@@ -59,7 +61,7 @@ class InterfaceTests(unittest.TestCase):
                                                           "toneCrossover", "toneCrossoverWidth")), appearance_labels)
 
     def test_locales_match_numerically_and_declare_unique_translated_controls(self):
-        for stage in STAGES:
+        for stage in (*STAGES, *DCTL_OUTPUT_VARIANTS):
             english = oracle.source(stage)
             chinese = oracle.source(stage, "zh_HANS")
             with self.subTest(stage=stage):
@@ -85,7 +87,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_public_transform_signature_and_return(self):
         expected = "intp_Width,intp_Height,intp_X,intp_Y,floatp_R,floatp_G,floatp_B"
-        for stage in STAGES:
+        for stage in (*STAGES, *DCTL_OUTPUT_VARIANTS):
             for locale in LOCALES:
                 with self.subTest(stage=stage, locale=locale):
                     source = oracle.source(stage, locale)
@@ -97,6 +99,33 @@ class InterfaceTests(unittest.TestCase):
         for stage in STAGES:
             with self.subTest(stage=stage):
                 self.assertEqual("pg_guard(" in body(oracle.source(stage)), stage == "output_new")
+
+    def test_hk_lift_comparison_variants_keep_the_output_interface(self):
+        for variant, details in DCTL_OUTPUT_VARIANTS.items():
+            for locale in LOCALES:
+                with self.subTest(variant=variant, locale=locale):
+                    standard = oracle.source("output_new", locale)
+                    source = oracle.source(variant, locale)
+                    self.assertEqual(controls(standard), controls(source))
+                    self.assertEqual(body(standard), body(source))
+                    self.assertIn(f"pg_cone_output_hk_lift(pixel,", entry(source))
+                    self.assertIn(f", {details['mode']})", entry(source))
+                    self.assertNotIn("pg_cone_output(pixel,", entry(source))
+                    compression_label = next(
+                        item["label"] for item in controls(source)
+                        if item["name"] == "saturationCompression"
+                    )
+                    compression_tooltip = re.search(
+                        rf"DEFINE_UI_TOOLTIP\({re.escape(compression_label)}, (.+)\)", source
+                    )
+                    self.assertIsNotNone(compression_tooltip)
+                    tooltip = json.loads(compression_tooltip.group(1))
+                    self.assertIn("0.44 ×", tooltip)
+                    if details["lift_bound"] == "sourceEnergy":
+                        self.assertIn("min(H²", tooltip)
+                        self.assertIn("energy" if locale == "en" else "能量", tooltip.lower())
+                    else:
+                        self.assertIn("H²", tooltip)
 
     def test_controls_belong_to_their_stage(self):
         expected = {

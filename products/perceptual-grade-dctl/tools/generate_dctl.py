@@ -9,7 +9,7 @@ from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
-from .stages import DCTL_STAGES
+from .stages import DCTL_OUTPUT_VARIANTS, DCTL_STAGES
 
 
 CONE_DOMAINS = {
@@ -154,7 +154,7 @@ def output_gamut_source(fl, aw):
     return "\n".join(lines) + "\n"
 
 
-def stage_call(stage):
+def stage_call(stage, hk_lift_mode=None):
     if stage == "warp6":
         arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
                   for field in WARP_FIELDS]
@@ -176,13 +176,16 @@ def stage_call(stage):
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage == "output":
-        return "", ("pg_cone_output(pixel, subtractiveDensity, densityPivot, "
-                    "saturationCompression, saturationKnee, saturationCeiling, limitToGamut, outputGamut)")
+        arguments = ("pixel, subtractiveDensity, densityPivot, saturationCompression, "
+                     "saturationKnee, saturationCeiling, limitToGamut, outputGamut")
+        if hk_lift_mode is None:
+            return "", "pg_cone_output(" + arguments + ")"
+        return "", "pg_cone_output_hk_lift(" + arguments + f", {hk_lift_mode})"
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
-def entry_point(stage):
-    setup, call = stage_call(stage)
+def entry_point(stage, hk_lift_mode=None):
+    setup, call = stage_call(stage, hk_lift_mode)
     overlay = ""
     if stage == "tone_stage":
         overlay = """    if (showToneCurve && result.valid) {
@@ -236,12 +239,30 @@ def main():
         if stage == "output":
             helpers += output_gamut_source(fl, aw)
         headers = STAGE_HEADERS[stage]
-        body = ("/* PG_NUMERICAL_BEGIN */\n" + common + helpers + "".join(header(name) for name in headers)
-                + "/* PG_NUMERICAL_END */\n" + entry_point(stage))
+        numerical = common + helpers + "".join(header(name) for name in headers)
+        body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)
         for locale, messages in catalogs.items():
             suffix = "" if locale == "en" else "-" + locale.replace("_", "-")
             output = args.output_dir / f"Perceptual-Grade-{slug}{suffix}.dctl"
             output.write_text(ui_header(stage, slug, version, controls, messages) + body, encoding="utf-8")
+            if stage == "output":
+                for variant in DCTL_OUTPUT_VARIANTS.values():
+                    variant_slug = variant["slug"]
+                    variant_output = args.output_dir / f"Perceptual-Grade-{variant_slug}{suffix}.dctl"
+                    variant_messages = messages.copy()
+                    bound = variant["lift_bound"]
+                    variant_messages["output.tooltip.compression"] = messages[
+                        f"output.tooltip.hkLift.{bound}.compression"
+                    ]
+                    variant_messages["output.tooltip.limitToGamut"] = messages[
+                        f"output.tooltip.hkLift.{bound}.limit"
+                    ]
+                    variant_body = ("/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n"
+                                    + entry_point(stage, variant["mode"]))
+                    variant_output.write_text(
+                        ui_header(stage, variant_slug, version, controls, variant_messages) + variant_body,
+                        encoding="utf-8",
+                    )
 
 
 if __name__ == "__main__":

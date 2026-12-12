@@ -7,6 +7,7 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
 from color_tools.perceptual_grade_reference.responses import State
 from color_tools.perceptual_grade_reference.export import OutputCompressionSettings
 from color_tools.perceptual_grade_reference.model import LinearSettings, WHITES, linear_matrix
+from tests.support.stages import DCTL_OUTPUT_VARIANTS
 
 from . import cone_reference
 
@@ -113,7 +114,7 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage == "output_new":
+    if stage in ("output_new", *DCTL_OUTPUT_VARIANTS):
         compression = OutputCompressionSettings(
             enabled=bool(controls.get("saturationCompression", False)),
             knee=controls.get("saturationKnee", .7),
@@ -123,7 +124,8 @@ def apply(stage, values, controls):
                                      density=controls.get("subtractiveDensity", .05),
                                      pivot=controls.get("densityPivot", .7),
                                      limit=bool(controls.get("limitToGamut", True)),
-                                     gamut=controls.get("outputGamut", 0))
+                                     gamut=controls.get("outputGamut", 0),
+                                     hk_lift_mode=DCTL_OUTPUT_VARIANTS.get(stage, {}).get("mode", 0))
     if stage == "warp6":
         return warp6(values, controls)
 

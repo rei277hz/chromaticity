@@ -56,6 +56,119 @@ __DEVICE__ PGValue pg_output_ray(float3 neutral, float3 axis, float radius, PGOu
     return pg_output_in_cube(pg_xyz_from_response(neutral + axis * radius), target);
 }
 
+typedef struct { float radius; int valid; } PGOutputRadius;
+
+__DEVICE__ PGOutputRadius pg_output_hk_radius(float ja, float a, float b, int compress,
+                                               float knee, float ceiling, int limit, int gamut) {
+    float chroma = pg_hypot(a, b);
+    float start = _fabs(ja) * knee;
+    int shoulder = compress && chroma > start;
+    if (!limit) {
+        float radius = shoulder
+            ? pg_output_shoulder(chroma, start, _fabs(ja) * (ceiling - knee))
+            : chroma;
+        PGOutputRadius result;
+        result.radius = radius;
+        result.valid = 1;
+        return result;
+    }
+    if (ja <= 0.0f || ja >= PG_CUBE_WHITE_J) {
+        PGOutputRadius result;
+        result.radius = 0.0f;
+        result.valid = 1;
+        return result;
+    }
+
+    PGOutputGamut target = pg_output_gamut(gamut);
+    float3 source = pg_response_from_ja_ab(ja, a, b);
+    if (!shoulder) {
+        PGValue direct = pg_output_in_cube(pg_xyz_from_response(source), target);
+        if (direct.valid) {
+            PGOutputRadius result;
+            result.radius = chroma;
+            result.valid = 1;
+            return result;
+        }
+    }
+    float3 neutral = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+    PGValue saved = pg_output_in_cube(pg_xyz_from_response(neutral), target);
+    if (!saved.valid && neutral.x > 0.0f && pg_expand_response(neutral.x) >= PG_CUBE_WHITE_XYZ.y)
+        saved = pg_value(PG_CUBE_WHITE_XYZ, 1);
+    if (!saved.valid) {
+        PGOutputRadius result;
+        result.radius = 0.0f;
+        result.valid = 0;
+        return result;
+    }
+    if (chroma == 0.0f) {
+        PGOutputRadius result;
+        result.radius = 0.0f;
+        result.valid = 1;
+        return result;
+    }
+
+    float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
+    float upper = shoulder ? _fabs(ja) * ceiling : chroma;
+    float capacity = upper;
+    PGValue probe = pg_output_ray(neutral, axis, upper, target);
+    if (!probe.valid) {
+        capacity = 0.0f;
+        for (int i = 0; i < 128; ++i) {
+            float middle = capacity + (upper - capacity) * 0.5f;
+            if (middle == capacity || middle == upper) break;
+            PGValue trial = pg_output_ray(neutral, axis, middle, target);
+            if (trial.valid) {
+                capacity = middle;
+                saved = trial;
+            } else {
+                upper = middle;
+            }
+        }
+    }
+
+    float radius = capacity;
+    if (shoulder && capacity > start)
+        radius = pg_output_shoulder(chroma, start, capacity - start);
+    else if (!shoulder)
+        radius = _fminf(chroma, capacity);
+    PGOutputRadius result;
+    result.radius = radius;
+    result.valid = 1;
+    return result;
+}
+
+__DEVICE__ PGValue pg_output_hk_mapped(float ja, float a, float b, float radius,
+                                       int limit, int gamut) {
+    if (limit && ja <= 0.0f) return pg_value(color_zero3(), 1);
+    if (limit && ja >= PG_CUBE_WHITE_J) return pg_value(PG_CUBE_WHITE_XYZ, 1);
+    float chroma = pg_hypot(a, b);
+    if (limit && chroma == 0.0f) {
+        PGOutputGamut target = pg_output_gamut(gamut);
+        float3 response = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+        PGValue neutral = pg_output_in_cube(pg_xyz_from_response(response), target);
+        if (!neutral.valid && ja > 0.0f &&
+            pg_expand_response(response.x) >= PG_CUBE_WHITE_XYZ.y)
+            return pg_value(PG_CUBE_WHITE_XYZ, 1);
+        return neutral;
+    }
+    float gain = chroma > 0.0f ? radius / chroma : 1.0f;
+    if (limit && chroma > 0.0f) {
+        PGOutputGamut target = pg_output_gamut(gamut);
+        float3 neutral = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+        float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
+        return pg_output_ray(neutral, axis, radius, target);
+    }
+    return pg_xyz_from_response(pg_response_from_ja_ab(ja, a * gain, b * gain));
+}
+
+__DEVICE__ PGValue pg_output_hk_lift_candidate(float energy, float a, float b, int compress,
+                                               float knee, float ceiling, int limit, int gamut) {
+    float ja = pg_ja(energy);
+    PGOutputRadius mapped = pg_output_hk_radius(ja, a, b, compress, knee, ceiling, limit, gamut);
+    if (!mapped.valid) return pg_value(color_zero3(), 0);
+    return pg_output_hk_mapped(ja, a, b, mapped.radius, limit, gamut);
+}
+
 __DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, int compress,
                                      float knee, float ceiling, int gamut) {
     if (ja <= 0.0f) return pg_value(color_zero3(), 1);
@@ -107,6 +220,65 @@ __DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, 
     return pg_output_ray(neutral, axis, mapped, target);
 }
 
+__DEVICE__ PGValue pg_cone_output_hk_lift(float3 wire, float density, float pivot, int enabled,
+                                         float knee, float ceiling, int limit, int gamut, int mode) {
+    if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
+        (limit != 0 && limit != 1) || gamut < 0 || gamut > 2 ||
+        mode < 1 || mode > 2 ||
+        !color_finite(density) || !color_finite(pivot) ||
+        density < 0.0f || density > 1.0f || pivot < 0.05f || pivot > 2.0f ||
+        !color_finite(knee) || !color_finite(ceiling) ||
+        knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
+    PGState state = pg_state_from_response(wire);
+    PGState source = state;
+    if (density > 0.0f) source = pg_output_density(source, density, pivot);
+    if (!color_finite3(source.q) || !color_finite(source.e)) return pg_value(color_zero3(), 0);
+    int original = source.e == state.e && source.q.y == state.q.y && source.q.z == state.q.z;
+    float sourceChroma = pg_hypot(source.q.y, source.q.z);
+    float sourceJa = pg_ja(source.e);
+    PGOutputRadius initial = pg_output_hk_radius(sourceJa, source.q.y, source.q.z,
+                                                  enabled, knee, ceiling, limit, gamut);
+    if (!initial.valid) return pg_value(color_zero3(), 0);
+
+    float reduction = _fmaxf(0.0f, sourceChroma - initial.radius);
+    float lift = 0.0f;
+    if (source.q.x > 0.0f && reduction > 0.0f && (!limit || sourceJa > 0.0f)) {
+        float bound = pg_hk_lift_bound(source.q.x, mode == 1 ? source.e : source.q.x * source.q.x,
+                                       mode == 1);
+        lift = pg_hk_lift(bound, 66.0f * reduction);
+        if (source.e < 0.0f) lift = _fminf(lift, -source.e);
+        if (!color_finite(lift)) lift = 0.0f;
+    }
+
+    int mapped_identity = initial.radius == sourceChroma &&
+        (!limit || (sourceJa > 0.0f && sourceJa < PG_CUBE_WHITE_J));
+    if (lift == 0.0f && original && mapped_identity)
+        return pg_xyz_from_response(wire);
+
+    PGValue output = pg_output_hk_lift_candidate(source.e + lift, source.q.y, source.q.z,
+                                                 enabled, knee, ceiling, limit, gamut);
+    if (!output.valid) {
+        float lower = 0.0f;
+        float upper = lift;
+        output = pg_output_hk_lift_candidate(source.e, source.q.y, source.q.z,
+                                             enabled, knee, ceiling, limit, gamut);
+        for (int i = 0; i < 128 && upper > lower; ++i) {
+            float middle = lower + (upper - lower) * 0.5f;
+            if (middle == lower || middle == upper) break;
+            PGValue trial = pg_output_hk_lift_candidate(source.e + middle, source.q.y,
+                                                        source.q.z, enabled, knee, ceiling,
+                                                        limit, gamut);
+            if (trial.valid) {
+                lower = middle;
+                output = trial;
+            } else {
+                upper = middle;
+            }
+        }
+    }
+    return output;
+}
+
 __DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int enabled,
                                  float knee, float ceiling, int limit, int gamut) {
     if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
@@ -115,7 +287,6 @@ __DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int e
         density < 0.0f || density > 1.0f || pivot < 0.05f || pivot > 2.0f ||
         !color_finite(knee) || !color_finite(ceiling) ||
         knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
-    // Export repair uses physical appearance coordinates and final energy.
     PGState state = pg_state_from_response(wire);
     PGState repaired = pg_guard(state, state.e);
     if (density > 0.0f) repaired = pg_output_density(repaired, density, pivot);
@@ -132,7 +303,8 @@ __DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int e
         float mapped = pg_output_shoulder(chroma, height * knee, height * (ceiling - knee));
         if (mapped < chroma) {
             float gain = mapped / chroma;
-            return pg_xyz_from_response(pg_response_from_ja_ab(ja, repaired.q.y * gain, repaired.q.z * gain));
+            return pg_xyz_from_response(pg_response_from_ja_ab(ja, repaired.q.y * gain,
+                                                               repaired.q.z * gain));
         }
     }
     return original ? pg_xyz_from_response(wire) : pg_decode_xyz(repaired);

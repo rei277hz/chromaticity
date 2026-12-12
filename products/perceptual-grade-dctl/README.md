@@ -13,11 +13,15 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and Pivot, Shadow/Highlight Chroma, Tone Crossover and Width, and direction |
 | `Perceptual-Grade-6-XYZ-Output.dctl` | Final H–K repair, subtractive density, saturation compression and gamut limiting, with linear XYZ D65 output |
+| `Perceptual-Grade-6-XYZ-Output-SourceEnergy.dctl` | Comparison output with a bounded H–K lift scaled by post-density source energy |
+| `Perceptual-Grade-6-XYZ-Output-Open.dctl` | Comparison output with the full H–K lightness bound |
 
 ## Install and use
 
-1. Build both locales. Buck prints the directory containing all 14 standard
-   files.
+1. Build both locales. Buck prints the directory containing the 14 standard
+   files and four H–K lift comparison files. The variants are named
+   `Perceptual-Grade-6-XYZ-Output-SourceEnergy` and
+   `Perceptual-Grade-6-XYZ-Output-Open`, with matching Simplified Chinese files.
 
    ```sh
    buck2 build --remote-only //products/perceptual-grade-dctl:dctl --show-output
@@ -27,6 +31,8 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    the LUT folder and install the seven English files or the seven Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
+   To compare the H–K lift variants, use either additional XYZ Output file in
+   place of the unsuffixed final stage.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
@@ -114,6 +120,17 @@ The **Saturation Knee** defaults to 0.7 and **Saturation Ceiling** to 0.9.
 Both controls must be finite and satisfy `0 ≤ knee < ceiling ≤ 2` in every
 mode. Invalid controls trigger the magenta diagnostic.
 
+The two additional XYZ Output files omit the standard H–K repair. They measure
+the chroma reduction from the configured saturation and gamut mapping, then use
+it to request a bounded H–K lift. Let `Z = 66 × (C - C_mapped)`, where `C` is
+post-density chroma and `C_mapped` is the chroma selected by the output mapping.
+The lift is `G = L × Z / sqrt(4 × L² + Z²)`. SourceEnergy uses
+`L = 0.44 × min(H², max(E, 0))`; Open uses `L = 0.44 × H²`. `E` is the
+post-density, pre-compression energy. The output mapping then evaluates its
+shoulder and selected gamut boundary at the lifted lightness. The SourceEnergy
+bound tends to zero as positive source energy approaches zero. Open can lift a
+zero-energy chromatic input when its mapping removes chroma.
+
 | Limit to Gamut | Saturation Compression | Result after density |
 | --- | --- | --- |
 | Off | Off | Decode the repaired appearance directly. |
@@ -127,7 +144,9 @@ lightness, if the boundary is at or below the knee, saturation passes through
 up to the boundary and higher saturations map directly to it. Otherwise the
 shoulder starts at the knee and its width is the distance to the effective
 ceiling. For example, with a knee of 0.70, a slider ceiling of 0.90 and a
-boundary at 0.80, an input saturation of 1.00 maps to 0.775.
+boundary at 0.80, an input saturation of 1.00 maps to 0.775. The comparison
+files use that same shoulder and boundary rule to find chroma reduction before
+applying their H–K lift.
 
 ## Tone curve overlay
 

@@ -145,13 +145,77 @@ def limited_output(state, compression, gamut):
     return result
 
 
+def hk_mapped_radius(ja, a, b, compression, limit, gamut):
+    chroma = np.hypot(a, b)
+    start = abs(ja) * compression.knee
+    shoulder = compression.enabled and chroma > start
+    if not limit:
+        if shoulder:
+            excess = chroma - start
+            width = abs(ja) * (compression.ceiling - compression.knee)
+            return start + width * excess / (width + excess)
+        return chroma
+    if ja <= 0. or ja >= CUBE_WHITE_J:
+        return 0.
+    if chroma == 0.:
+        return 0.
+    upper = ja * compression.ceiling if shoulder else chroma
+    capacity, _ = output_cube_boundary(ja, a, b, upper, output_gamut_matrix(gamut))
+    if not shoulder:
+        return min(chroma, capacity)
+    if capacity <= start:
+        return capacity
+    excess = chroma - start
+    width = capacity - start
+    return start + width * excess / (width + excess)
+
+
+def hk_lift_output(output, source, mode, compression, limit, gamut):
+    source_chroma = np.linalg.norm(source.q[:, 1:], axis=-1)
+    h = source.q[:, 0]
+    ja = source.ja
+    result = output.copy()
+    for index, (energy, height, chroma, a, b, achromatic) in enumerate(
+            zip(source.energy, h, source_chroma, source.q[:, 1], source.q[:, 2], ja)):
+        mapped_chroma = hk_mapped_radius(achromatic, a, b, compression, limit, gamut)
+        reduction = max(0., chroma - mapped_chroma)
+        if height <= 0. or reduction <= 0. or (limit and achromatic <= 0.):
+            continue
+        if mode == 1:
+            allocation = .44 * min(height**2, max(energy, 0.))
+        else:
+            allocation = .44 * height**2
+        missing = 66. * reduction
+        lift = allocation * missing / np.hypot(2. * allocation, missing) if allocation > 0. else 0.
+        if energy < 0.:
+            lift = min(lift, -energy)
+        if lift <= 0.:
+            continue
+
+        lifted_energy = energy + lift
+        lifted_ja = np.sign(lifted_energy) * np.sqrt(abs(lifted_energy))
+        if limit and lifted_ja <= 0.:
+            result[index] = 0.
+            continue
+        if limit and lifted_ja >= CUBE_WHITE_J:
+            result[index] = 1024. * WHITE
+            continue
+        radius = hk_mapped_radius(lifted_ja, a, b, compression, limit, gamut)
+        gain = radius / chroma if chroma > 0. else 1.
+        result[index] = to_xyz(response(lifted_ja, a * gain, b * gain))
+    return result
+
+
 def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.5,
-           limit=True, gamut=0):
-    if type(limit) is not bool or not 0 <= gamut <= 2:
+           limit=True, gamut=0, hk_lift_mode=0):
+    if type(limit) is not bool or not 0 <= gamut <= 2 or hk_lift_mode not in (0, 1, 2):
         raise ValueError("Invalid output gamut controls")
     physical = appearance(wire)
     energy = physical.ja * abs(physical.ja)
-    q, repaired = guard(physical.q, energy, energy)
+    if hk_lift_mode == 0:
+        q, repaired = guard(physical.q, energy, energy)
+    else:
+        q, repaired = physical.q.copy(), energy.copy()
     if density > 0.:
         ja = np.sign(repaired) * np.sqrt(abs(repaired))
         chroma = np.hypot(q[:, 1], q[:, 2])
@@ -164,9 +228,13 @@ def output(wire, compression=OutputCompressionSettings(), *, density=0., pivot=.
         repaired = mapped_energy
     state = State(q, repaired)
     if limit:
-        return limited_output(state, compression, gamut)
+        result = limited_output(state, compression, gamut)
+        return result if hk_lift_mode == 0 else hk_lift_output(
+            result, state, hk_lift_mode, compression, limit, gamut)
     graded = compress_saturation(state, compression)
     changed = np.any(graded.q != physical.q, axis=-1) | (graded.energy != energy)
     result = np.asarray(wire, dtype=np.float64).copy()
     result[changed] = response(graded.ja[changed], graded.q[changed, 1], graded.q[changed, 2])
-    return to_xyz(result)
+    result = to_xyz(result)
+    return result if hk_lift_mode == 0 else hk_lift_output(
+        result, state, hk_lift_mode, compression, limit, gamut)

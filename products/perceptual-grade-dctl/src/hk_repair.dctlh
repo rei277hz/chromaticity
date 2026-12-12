@@ -23,3 +23,13 @@ __DEVICE__ PGState pg_guard(PGState state, float referenceEnergy) {
     float gain = chroma > 0.0f ? repairedChroma / chroma : 1.0f;
     return pg_state(make_float3(_sqrtf(square + lift), state.q.y * gain, state.q.z * gain), repaired);
 }
+
+__DEVICE__ float pg_hk_lift_bound(float h, float energy, int sourceEnergy) {
+    float square = h * h;
+    float available = sourceEnergy ? _fminf(square, _fmaxf(energy, 0.0f)) : square;
+    return 0.44f * available;
+}
+
+__DEVICE__ float pg_hk_lift(float bound, float missing) {
+    return bound * pg_div(missing, pg_hypot(2.0f * bound, missing));
+}
