@@ -302,10 +302,9 @@ def _acquire_compositor_probe_wrapper_lease(node, wrapper, input_name):
     output_name = "Color" if input_name == "Off" else "Image"
     source_socket = source.outputs.get(output_name)
     target_socket = selector.inputs.get(input_name)
-    if (source_socket is None or target_socket is None
-            or len(tuple(link for link in wrapper.links if link.to_socket == target_socket)) != 1
-            or next(link for link in wrapper.links if link.to_socket == target_socket).from_socket
-            != source_socket):
+    incoming = tuple(link for link in wrapper.links if link.to_socket == target_socket)
+    if (source_socket is None or target_socket is None or len(incoming) > 1
+            or incoming and incoming[0].from_socket != source_socket):
         raise RuntimeError("Cannot lease an unexpected compositor wrapper input")
     node_pointer = node.as_pointer()
     wrapper_pointer = wrapper.as_pointer()

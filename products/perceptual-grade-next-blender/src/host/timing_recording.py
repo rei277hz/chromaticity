@@ -338,9 +338,14 @@ class _CompositorBranchProbe:
         self.on_socket = self.selector.inputs["On"]
         self.live_socket = self.live.outputs["Color"]
         self.reader_socket = self.reader.outputs["Image"]
-        self.original_links = (
+        self.branch_links = (
             (self.live_socket, self.off_socket),
             (self.reader_socket, self.on_socket),
+        )
+        self.original_links = tuple(
+            (source, target) for source, target in self.branch_links
+            if any(link.from_socket == source and link.to_socket == target
+                   for link in self.tree.links)
         )
         self.current_phase = None
         self.current_phase_index = None
@@ -401,20 +406,38 @@ class _CompositorBranchProbe:
 
     def _restore_links(self):
         errors = []
-        for source, target in self.original_links:
+        allowed_sources = {source for source, _target in self.branch_links}
+        original = {(source.as_pointer(), target.as_pointer())
+                    for source, target in self.original_links}
+        for source, target in self.branch_links:
             incoming = tuple(link for link in self.tree.links if link.to_socket == target)
-            matching = any(link.from_socket == source for link in incoming)
-            if matching:
-                continue
-            if incoming:
-                errors.append(f"Input {target.name} was connected by another edit")
-                continue
-            try:
-                self.tree.links.new(source, target)
-            except (ReferenceError, RuntimeError, TypeError) as error:
-                errors.append(str(error))
+            expected = (source.as_pointer(), target.as_pointer()) in original
+            conflict = False
+            for link in incoming:
+                if link.from_socket not in allowed_sources:
+                    errors.append(f"Input {target.name} was connected by another edit")
+                    conflict = True
+                elif not expected or link.from_socket != source:
+                    try:
+                        self.tree.links.remove(link)
+                    except (ReferenceError, RuntimeError, TypeError) as error:
+                        errors.append(str(error))
+            if (expected and not conflict
+                    and not any(link.from_socket == source for link in incoming)):
+                try:
+                    self.tree.links.new(source, target)
+                except (ReferenceError, RuntimeError, TypeError) as error:
+                    errors.append(str(error))
         if errors:
             raise RuntimeError("; ".join(errors))
+
+    def _connect_input(self, branch):
+        source, target = self.branch_links[0 if branch == "live" else 1]
+        incoming = tuple(link for link in self.tree.links if link.to_socket == target)
+        if any(link.from_socket != source for link in incoming):
+            raise RuntimeError(f"Cannot connect the {branch} wrapper input safely")
+        if not incoming:
+            self.tree.links.new(source, target)
 
     def _release_wrapper_lease(self):
         if self.wrapper_lease is not None:
@@ -425,9 +448,10 @@ class _CompositorBranchProbe:
         target = self.off_socket if branch == "live" else self.on_socket
         expected_source = self.live_socket if branch == "live" else self.reader_socket
         incoming = tuple(link for link in self.tree.links if link.to_socket == target)
-        if len(incoming) != 1 or incoming[0].from_socket != expected_source:
+        if len(incoming) > 1 or (incoming and incoming[0].from_socket != expected_source):
             raise RuntimeError(f"Cannot isolate the {branch} wrapper input safely")
-        self.tree.links.remove(incoming[0])
+        if incoming:
+            self.tree.links.remove(incoming[0])
 
     def _configure_phase(self):
         if _grade._grade_resources.gate.blocked():
@@ -439,11 +463,10 @@ class _CompositorBranchProbe:
                 self.recording.finish_probe_phase("completed")
             self.current_phase_index = self.state.phase_index
             self.current_phase = compositor_probe.phase(self.current_phase_index)
-            self.setup_stage = "restore_links"
+            self.setup_stage = "release_phase_lease"
 
         branch = self.current_phase["disconnect_branch"]
-        if self.setup_stage == "restore_links":
-            self._restore_links()
+        if self.setup_stage == "release_phase_lease":
             self._release_wrapper_lease()
             self._grade_request_evaluation()
             self.setup_stage = "wait_for_links"
@@ -459,6 +482,8 @@ class _CompositorBranchProbe:
             if not self._compositor_is_quiet():
                 return False
             if branch is not None:
+                selected_branch = "baked" if branch == "live" else "live"
+                self._connect_input(selected_branch)
                 input_name = "Off" if branch == "live" else "On"
                 self.wrapper_lease = _grade._acquire_compositor_probe_wrapper_lease(
                     self.node, self.tree, input_name,
@@ -467,7 +492,11 @@ class _CompositorBranchProbe:
                 self._grade_request_evaluation()
                 self.setup_stage = "wait_for_branch"
                 return False
-            self.setup_stage = "ready"
+            self._connect_input("live")
+            self._connect_input("baked")
+            self._grade_request_evaluation()
+            self.setup_stage = "wait_for_branch"
+            return False
         if self.setup_stage == "wait_for_branch":
             if not self._compositor_is_quiet():
                 return False
@@ -591,6 +620,11 @@ class _CompositorBranchProbe:
     def _restore(self):
         errors = []
         try:
+            if self.node.as_pointer():
+                _grade._bake.set_mode(self.node, self.original_use_bake)
+        except Exception as error:
+            errors.append(f"bake mode: {error}")
+        try:
             self._restore_links()
         except Exception as error:
             errors.append(f"wrapper links: {error}")
@@ -599,11 +633,6 @@ class _CompositorBranchProbe:
                 self._release_wrapper_lease()
             except Exception as error:
                 errors.append(f"wrapper lease: {error}")
-        try:
-            if self.node.as_pointer():
-                _grade._bake.set_mode(self.node, self.original_use_bake)
-        except Exception as error:
-            errors.append(f"bake mode: {error}")
         try:
             (self.scene.frame_start, self.scene.frame_end, self.scene.use_preview_range,
              self.scene.frame_preview_start, self.scene.frame_preview_end) = self.original_range
@@ -1245,16 +1274,26 @@ def _probe_node_available(context, node):
     reader = _grade.bake_graph.marked(wrapper, _grade.bake_graph.READER)
     if selector is None or live is None or reader is None:
         return False
-    expected = (
-        (live.outputs.get("Color"), selector.inputs.get("Off")),
-        (reader.outputs.get("Image"), selector.inputs.get("On")),
-    )
-    return all(
-        source is not None and target is not None
-        and len(tuple(link for link in wrapper.links if link.to_socket == target)) == 1
-        and next(link for link in wrapper.links if link.to_socket == target).from_socket == source
-        for source, target in expected
-    )
+    selected_name = "On" if node.pg_use_bake else "Off"
+    inactive_name = "Off" if node.pg_use_bake else "On"
+    selected_source = (reader.outputs.get("Image") if node.pg_use_bake
+                       else live.outputs.get("Color"))
+    selected_target = selector.inputs.get(selected_name)
+    inactive_target = selector.inputs.get(inactive_name)
+    if selected_source is None or selected_target is None or inactive_target is None:
+        return False
+    selected_links = tuple(link for link in wrapper.links
+                           if link.to_socket == selected_target)
+    inactive_links = tuple(link for link in wrapper.links
+                           if link.to_socket == inactive_target)
+    if (len(selected_links) != 1 or selected_links[0].from_socket != selected_source
+            or len(inactive_links) > 1):
+        return False
+    if inactive_links:
+        inactive_source = (live.outputs.get("Color") if node.pg_use_bake
+                           else reader.outputs.get("Image"))
+        return inactive_links[0].from_socket == inactive_source
+    return True
 
 
 class PG_OT_start_compositor_probe(bpy.types.Operator):

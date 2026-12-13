@@ -100,6 +100,11 @@ node displays a warning with the reason when the bake may be outdated. A
 managed Image may be selected by multiple nodes, so a rebake updates every
 reader of that Image.
 
+The generated wrapper connects only the selected live or baked branch. This
+keeps the inactive Grade kernel or Image reader out of compositor and shader
+evaluation while preserving the same public node sockets. Existing wrappers
+with both branches connected are normalized during reconciliation.
+
 Bakes created before source Image identity was verified remain usable and show
 a warning until a successful rebake verifies their captured sources.
 
