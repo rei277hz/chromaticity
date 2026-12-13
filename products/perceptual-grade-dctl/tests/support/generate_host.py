@@ -2,9 +2,9 @@
 import argparse
 from pathlib import Path
 
-from tests.support.dctl import STAGES, DCTL_OUTPUT_VARIANTS, body, controls, entry, filename
+from tests.support.dctl import STAGES, body, controls, entry, filename
 
-HOST_STAGES = {**STAGES, **{name: variant["slug"] for name, variant in DCTL_OUTPUT_VARIANTS.items()}}
+HOST_STAGES = STAGES
 
 
 def stage_source(stage, source):

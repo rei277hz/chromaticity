@@ -27,8 +27,6 @@ DCTL_STAGES = (
     "4-Cone-Adaptation",
     "5-Cone-Appearance",
     "6-XYZ-Output",
-    "6-XYZ-Output-SourceEnergy",
-    "6-XYZ-Output-Open",
 )
 LICENSES = ("LICENSE-MIT", "LICENSE-APACHE")
 

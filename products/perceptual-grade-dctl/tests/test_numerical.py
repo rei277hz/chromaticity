@@ -152,12 +152,24 @@ class NumericalTests(unittest.TestCase):
         self.assert_stage_close(output[-2:], neutral)
         self.compare("output_new", [[210., 238., 263.], [-341., -293., -314.], [390., 389., 388.]], {"limitToGamut": 0})
 
-    def test_output_repairs_final_signed_energy(self):
+    def test_output_hk_repair_toggle_preserves_and_repairs_signed_energy(self):
         wire = cone.pack([-30., -30., -5., 30.], [35., 0., 35., 35.], 0.).astype("f4")
         unguarded = cone.to_xyz(wire)
-        output = self.compare("output_new", wire, {"subtractiveDensity": 0., "limitToGamut": 0})
-        self.assertTrue(np.all(np.max(abs(output[[0, 2]] - unguarded[[0, 2]]), axis=-1) > 1.e-4))
-        self.assert_stage_close(output[[1, 3]], unguarded[[1, 3]])
+        controls = {"subtractiveDensity": 0., "limitToGamut": 0}
+        output_off = self.compare("output_new", wire, controls)
+        self.assert_stage_close(output_off, unguarded)
+        output_on = self.compare("output_new", wire, dict(controls, hkRepair=1))
+        self.assertTrue(np.all(np.max(abs(output_on[[0, 2]] - unguarded[[0, 2]]), axis=-1) > 1.e-4))
+        self.assert_stage_close(output_on[[1, 3]], unguarded[[1, 3]])
+        expected = cone.output(wire, density=0., limit=False, hk_repair=True)
+        self.assert_stage_close(output_on, expected)
+
+        mapped_controls = dict(hkRepair=1, saturationCompression=1, saturationKnee=.2,
+                               saturationCeiling=.65, subtractiveDensity=.1, limitToGamut=0)
+        mapped = self.compare("output_new", wire, mapped_controls)
+        mapping = cone.OutputCompressionSettings(enabled=True, knee=.2, ceiling=.65)
+        expected_mapped = cone.output(wire, mapping, density=.1, limit=False, hk_repair=True)
+        self.assert_stage_close(mapped, expected_mapped)
 
         # Export repair would collapse negative energy here. Warp carries it through.
         spreads = {f"{axis}Spread{angle}": 25. for axis in ("radial", "perpendicular")
@@ -166,7 +178,7 @@ class NumericalTests(unittest.TestCase):
         self.assertTrue(np.all(warped != wire[[0, 2]]))
         np.testing.assert_allclose(cone.enter(warped).ja, [-30., -5.], atol=1.e-4)
 
-    def test_output_saturation_compression_uses_repaired_physical_appearance(self):
+    def test_output_saturation_compression_preserves_unguarded_appearance(self):
         chromatic = cone.response([30., 30., -65., -5.], [2., 24., 16., 27.], [1., -18., -12., 21.])
         neutral = cone.from_xyz(np.array([-2048., 2048.])[:, None] * cone.WHITE)
         # The weighted achromatic response 2R + G + .05B is exactly zero.
@@ -177,7 +189,8 @@ class NumericalTests(unittest.TestCase):
         compressed = self.compare("output_new", wire, dict(settings, saturationCompression=1))
         unchanged = [0, 4, 5, 7]
         np.testing.assert_array_equal(compressed[unchanged], baseline[unchanged])
-        np.testing.assert_array_equal(compressed[[3, 6]], np.zeros((2, 3)))
+        np.testing.assert_array_equal(compressed[[6]], np.zeros((1, 3)))
+        self.assertGreater(np.max(abs(compressed[3])), 1.e-4)
         self.assertTrue(np.all(np.max(abs(baseline[[3, 6]]), axis=-1) > 1.e-6))
 
         source = cone.appearance(wire[1:3])
@@ -189,119 +202,6 @@ class NumericalTests(unittest.TestCase):
                                    source.q[:, 1:] / before[:, None], atol=2.e-4)
         self.assertTrue(np.all(after < before))
         self.assertTrue(np.all(after / abs(result.ja) < settings["saturationCeiling"]))
-
-    def test_output_hk_lift_variants_follow_compression_and_gamut_reductions(self):
-        compression_wire = cone.response(40., 50., 25.).astype("f4")[None, :]
-        compression = dict(subtractiveDensity=0., limitToGamut=0, saturationCompression=1,
-                           saturationKnee=.2, saturationCeiling=.65)
-        compression_results = {}
-        for variant in ("output_source_energy", "output_open"):
-            with self.subTest(variant=variant, path="compression"):
-                result = self.compare(variant, compression_wire, compression)
-                chart = cone.appearance(cone.from_xyz(result))
-                baseline = cone.appearance(cone.from_xyz(
-                    self.compare("output_new", compression_wire, compression)))
-                self.assertGreater(chart.ja[0], baseline.ja[0])
-                compression_results[variant] = result
-        self.assertGreater(np.max(abs(compression_results["output_open"]
-                                      - compression_results["output_source_energy"])), 1.e-4)
-
-        ja = 40.
-        direction = np.array([.8, .6])
-        for gamut in range(3):
-            boundary, _ = cone.output_cube_boundary(ja, *direction, 4. * ja,
-                                                    cone.output_gamut_matrix(gamut))
-            wire = cone.response(ja, *(direction * boundary * 1.2)).astype("f4")[None, :]
-            settings = dict(subtractiveDensity=0., limitToGamut=1, outputGamut=gamut)
-            outputs = {}
-            for variant in ("output_source_energy", "output_open"):
-                with self.subTest(variant=variant, gamut=gamut, path="gamut"):
-                    result = self.compare(variant, wire, settings)
-                    mapped_rgb = result @ cone.output_gamut_matrix(gamut).T
-                    self.assertTrue(np.all((mapped_rgb >= -2.e-5) & (mapped_rgb <= 1024. + 2.e-4)))
-                    chart = cone.appearance(cone.from_xyz(result))
-                    source = cone.appearance(wire)
-                    self.assertGreater(chart.ja[0], source.ja[0])
-                    outputs[variant] = result
-            self.assertGreater(np.max(abs(outputs["output_open"] - outputs["output_source_energy"])),
-                               1.e-4)
-
-    def test_saturated_color_lift_strength_scales_extra_lightness(self):
-        wire = cone.response(40., 50., 25.).astype("f4")[None, :]
-        settings = dict(subtractiveDensity=0., limitToGamut=0, saturationCompression=1,
-                        saturationKnee=.2, saturationCeiling=.65)
-        for variant in ("output_source_energy", "output_open"):
-            heights = []
-            for strength in (0., 1., 2.):
-                with self.subTest(variant=variant, strength=strength):
-                    result = self.compare(variant, wire,
-                                          dict(settings, saturatedColorLiftStrength=strength))
-                    heights.append(cone.appearance(cone.from_xyz(result)).ja[0])
-            self.assertLess(heights[0], heights[1])
-            self.assertLess(heights[1], heights[2])
-
-        dark_wire = cone.response(-5., 35., 21.).astype("f4")[None, :]
-        dark_settings = dict(subtractiveDensity=0., limitToGamut=0, saturationCompression=1,
-                             saturationKnee=.2, saturationCeiling=.65)
-        without_lift = self.compare("output_open", dark_wire,
-                                    dict(dark_settings, saturatedColorLiftStrength=0.))
-        with_strong_lift = self.compare("output_open", dark_wire,
-                                        dict(dark_settings, saturatedColorLiftStrength=2.))
-        without_lift_ja = cone.appearance(cone.from_xyz(without_lift)).ja[0]
-        with_strong_lift_ja = cone.appearance(cone.from_xyz(with_strong_lift)).ja[0]
-        self.assertLess(without_lift_ja, 0.)
-        self.assertGreater(with_strong_lift_ja, 0.)
-
-    def test_hk_lift_variants_keep_signed_identity_and_zero_energy_bound(self):
-        signed_wire = cone.response([-30., -5.], [35., 27.], [0., 21.]).astype("f4")
-        open_controls = dict(subtractiveDensity=0., saturationCompression=0, limitToGamut=0)
-        expected_signed = cone.to_xyz(signed_wire.astype(np.float64))
-        for variant in ("output_source_energy", "output_open"):
-            with self.subTest(variant=variant, path="signed-identity"):
-                result = self.compare(variant, signed_wire, open_controls)
-                self.assert_stage_close(result, expected_signed)
-
-        zero_energy_wire = np.array([[1., -2., 0.]], dtype="f4")
-        compressed = dict(subtractiveDensity=0., saturationCompression=1, saturationKnee=.2,
-                          saturationCeiling=.65, limitToGamut=0)
-        source_energy = self.compare("output_source_energy", zero_energy_wire, compressed)
-        open_lift = self.compare("output_open", zero_energy_wire, compressed)
-        source_energy_ja = cone.appearance(cone.from_xyz(source_energy)).ja[0]
-        open_ja = cone.appearance(cone.from_xyz(open_lift)).ja[0]
-        self.assertAlmostEqual(source_energy_ja, 0., delta=2.e-5)
-        self.assertGreater(open_ja, 1.e-3)
-
-        density_lifts = []
-        for amount in (-.4, 1.):
-            result = self.compare("output_open", zero_energy_wire,
-                                  dict(compressed, subtractiveDensity=amount))
-            density_lifts.append(cone.appearance(cone.from_xyz(result)).ja[0])
-        self.assertGreater(density_lifts[0], open_ja)
-        self.assertGreater(open_ja, density_lifts[1])
-
-    def test_hk_lift_source_energy_is_measured_after_density(self):
-        density = dict(subtractiveDensity=.7, limitToGamut=0, saturationCompression=1,
-                       saturationKnee=.2, saturationCeiling=.65)
-        wire = cone.response(40., 52., 24.).astype("f4")[None, :]
-        lift_deltas = []
-        for amount in (0., density["subtractiveDensity"]):
-            settings = dict(density, subtractiveDensity=amount)
-            lifted = self.compare("output_source_energy", wire, settings)
-            baseline = self.compare("output_new", wire, settings)
-            lifted_ja = cone.appearance(cone.from_xyz(lifted)).ja[0]
-            baseline_ja = cone.appearance(cone.from_xyz(baseline)).ja[0]
-            lift_deltas.append(lifted_ja - baseline_ja)
-        self.assertGreater(lift_deltas[0], 0.)
-        self.assertGreater(lift_deltas[1], 0.)
-        self.assertLess(lift_deltas[1], lift_deltas[0])
-
-        near_zero = cone.response(np.array([0., .001, .01, .1]), 25., 15.).astype("f4")
-        near_zero_output = self.compare("output_source_energy", near_zero,
-                                        dict(density, subtractiveDensity=0.))
-        near_zero_ja = cone.appearance(cone.from_xyz(near_zero_output)).ja
-        self.assertEqual(near_zero_ja[0], 0.)
-        self.assertTrue(np.all(np.diff(near_zero_ja) > 0.))
-        self.assertLess(near_zero_ja[-1], .2)
 
     def test_output_density_is_gated_by_compression_and_scales_lightness_and_chroma(self):
         ja = np.array([24., 24., 24., 24., 24., -65.])
@@ -336,11 +236,11 @@ class NumericalTests(unittest.TestCase):
                 np.testing.assert_array_equal(np.sign(result.ja), np.sign(ja))
                 np.testing.assert_array_equal(result_xyz[:3], no_density[:3])
 
-        for stage in ("output_new", "output_source_energy", "output_open"):
-            reset = self.compare(stage, wire, dict(limitToGamut=0))
-            for amount in (-.4, 0., 1.):
-                disabled = self.compare(stage, wire, dict(limitToGamut=0, subtractiveDensity=amount))
-                np.testing.assert_array_equal(disabled, reset)
+        reset = self.compare("output_new", wire, dict(limitToGamut=0))
+        for amount in (-.4, 0., 1.):
+            disabled = self.compare("output_new", wire,
+                                    dict(limitToGamut=0, subtractiveDensity=amount))
+            np.testing.assert_array_equal(disabled, reset)
 
     def test_output_density_and_shoulder_are_continuous_at_knee_and_safe_at_zero(self):
         knee = .2
@@ -348,11 +248,10 @@ class NumericalTests(unittest.TestCase):
         wire = cone.response(40., saturation * 40., 0.).astype("f4")
         controls = dict(subtractiveDensity=.8, saturationCompression=1,
                         saturationKnee=knee, saturationCeiling=.65, limitToGamut=0)
-        for stage in ("output_new", "output_source_energy", "output_open"):
-            result = self.compare(stage, wire, controls)
-            chart = cone.appearance(cone.from_xyz(result))
-            self.assertLess(np.ptp(chart.ja), 2.e-3)
-            self.assertLess(np.max(abs(np.diff(result, axis=0))), 1.e-4)
+        result = self.compare("output_new", wire, controls)
+        chart = cone.appearance(cone.from_xyz(result))
+        self.assertLess(np.ptp(chart.ja), 2.e-3)
+        self.assertLess(np.max(abs(np.diff(result, axis=0))), 1.e-4)
 
         zero_lightness = cone.response(np.array([0., .001, .01, .1]), 25., 15.).astype("f4")
         black = self.compare("output_new", zero_lightness, controls)
@@ -411,22 +310,19 @@ class NumericalTests(unittest.TestCase):
                         rays.append(cone.response(ja, *(direction * (boundary * 1.1))))
                 wire = np.vstack((neutrals, rays)).astype("f4")
                 settings = dict(outputGamut=gamut, subtractiveDensity=0.)
-                for stage in ("output_new", "output_source_energy", "output_open"):
-                    with self.subTest(stage=stage):
-                        xyz = self.compare(stage, wire, settings)
-                        rgb = xyz @ to_rgb.T
-                        np.testing.assert_array_equal(xyz[:2], np.zeros((2, 3)))
-                        np.testing.assert_allclose(rgb[2:5], np.tile([[1.], [1024.], [1024.]], (1, 3)),
-                                                   rtol=2.e-6)
-                        self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)),
-                                        (stage, rgb.min(), rgb.max()))
-                        faces = np.min(np.minimum(abs(rgb[5:]), abs(1024. - rgb[5:])), axis=1)
-                        face_tolerance = .002 if stage == "output_new" else .003
-                        self.assertLess(np.max(faces), face_tolerance)
-                        if gamut == 0 and stage == "output_new":
-                            np.testing.assert_array_equal(
-                                xyz, oracle.run("output_new", wire, {"subtractiveDensity": 0.})
-                            )
+                xyz = self.compare("output_new", wire, settings)
+                rgb = xyz @ to_rgb.T
+                np.testing.assert_array_equal(xyz[:2], np.zeros((2, 3)))
+                np.testing.assert_allclose(rgb[2:5], np.tile([[1.], [1024.], [1024.]], (1, 3)),
+                                           rtol=2.e-6)
+                self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)),
+                                (rgb.min(), rgb.max()))
+                faces = np.min(np.minimum(abs(rgb[5:]), abs(1024. - rgb[5:])), axis=1)
+                self.assertLess(np.max(faces), .002)
+                if gamut == 0:
+                    np.testing.assert_array_equal(
+                        xyz, oracle.run("output_new", wire, {"subtractiveDensity": 0.})
+                    )
 
     def test_output_gamut_bypass_and_interior_identity(self):
         wire = cone.from_xyz(np.vstack((SAMPLES, cone.WHITE * 2048.))).astype("f4")
@@ -479,15 +375,10 @@ class NumericalTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 np.testing.assert_allclose(oracle.run("output_new", wire, settings, x=60),
                                            magenta[None, :], rtol=1.e-6)
-        for variant in ("output_source_energy", "output_open"):
-            for settings in ({"subtractiveDensity": -.401}, {"subtractiveDensity": 1.001},
-                             {"saturatedColorLiftStrength": float("nan")},
-                             {"saturatedColorLiftStrength": float("inf")},
-                             {"saturatedColorLiftStrength": -.01},
-                             {"saturatedColorLiftStrength": 2.01}):
-                with self.subTest(variant=variant, settings=settings):
-                    np.testing.assert_allclose(oracle.run(variant, wire, settings, x=60),
-                                               magenta[None, :], rtol=1.e-6)
+        for settings in ({"hkRepair": -1}, {"hkRepair": 2}):
+            with self.subTest(settings=settings):
+                np.testing.assert_allclose(oracle.run("output_new", wire, settings, x=60),
+                                           magenta[None, :], rtol=1.e-6)
 
     def test_negative_density_checks_cone_interval_after_the_shoulder(self):
         wire = [[350., 300., -300.]]
