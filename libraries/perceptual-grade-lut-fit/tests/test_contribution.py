@@ -25,7 +25,7 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual(omitted[design.NITS].degrees, 61)
         self.assertEqual(len(studies["Saturation"][1]), 4)
         configs = design.configurations()
-        self.assertEqual(len(configs), 97)
+        self.assertEqual(len(configs), 96)
         self.assertEqual(len(configs), len({c.key for c in configs}))
         tasks = list(search.jobs(configs))
         self.assertEqual(len(tasks), 4 * (len(configs) - 1) + 1)

@@ -38,9 +38,9 @@ STAGES = {
     "Appearance": {
         "Saturation Contrast": ("saturation_contrast", "saturation_pivot"),
         "Tonal Chroma": ("shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width"),
+        DENSITY: ("subtractive_density", "density_knee"),
     },
     "XYZ Output": {
-        DENSITY: ("subtractive_density", "density_pivot"),
         "Saturation Shoulder": ("saturation_knee", "saturation_ceiling"),
     },
 }

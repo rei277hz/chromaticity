@@ -121,7 +121,9 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--workers", type=int, help="Override the parallel process count")
     parser.add_argument("--starts", type=int, help="Use a prefix of the variant's deterministic starts")
-    parser.add_argument("--variant", choices=["linear", "linear-tone", "full"], default="linear")
+    parser.add_argument("--variant", choices=["linear", "linear-tone", "full",
+                                               "full-density-before", "full-density-after",
+                                               "full-density-before-gradual"], default="linear")
     add_profile_option(parser)
     args = parser.parse_args()
     limit = 128 if args.variant == "full" else 32
@@ -132,7 +134,9 @@ def main():
     if args.workers is not None and args.workers < 1:
         parser.error("--workers must be positive")
 
-    full_search = args.variant == "full"
+    full_search = args.variant in (
+        "full", "full-density-before", "full-density-after", "full-density-before-gradual",
+    )
     if full_search:
         partitions = full_partitions(args.starts, args.workers, cpus_per_worker=2)
     else:

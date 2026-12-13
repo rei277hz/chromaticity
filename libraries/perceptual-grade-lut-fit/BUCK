@@ -180,15 +180,15 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
         "residuals": "residuals.npy",
     },
     tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in ["linear-tone", "full"]]
+) for _ in _PRIVATE_INPUT for variant in ["linear-tone"]]
 
 [generate(
-    name = "fit-full-32",
-    args = ["--cube", "$(location :target_lut)", "--variant", "full", "--starts", "32"],
+    name = "fit-full-density-" + ordering + "-32",
+    args = ["--cube", "$(location :target_lut)", "--variant", "full-density-" + ordering, "--starts", "32"],
     outputs = {
-        "cube": "full.cube",
+        "cube": "full-density-" + ordering + ".cube",
         "report": "report.json",
         "residuals": "residuals.npy",
     },
     tool = ":runner",
-) for _ in _PRIVATE_INPUT]
+) for _ in _PRIVATE_INPUT for ordering in ["before", "after", "before-gradual"]]

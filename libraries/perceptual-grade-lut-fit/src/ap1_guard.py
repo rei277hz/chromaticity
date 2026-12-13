@@ -1,4 +1,4 @@
-"""Fixed-lightness, fixed-hue projection onto the physical ACEScg cube."""
+"""Decode physical Grade coordinates and project onto the ACEScg cube."""
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -41,6 +41,20 @@ def _decode(response):
     gap = jnp.where(magnitude < 400., 400. - magnitude, 1.)
     cones = jnp.sign(response) * (27.13 * magnitude / gap) ** _POWER / chart.FL
     return _native(cones), cones
+
+
+def decode(physical_chart):
+    """Decode physical Grade coordinates to signed native AP1 without projection."""
+    values = jnp.asarray(physical_chart, dtype=jnp.float64)
+    neutral = chart.neutral_response(values[..., 0])
+    offset = chart.opponent_response(values[..., 1:])
+    return _decode(neutral[..., None] + offset)[0]
+
+
+def reference_decode(physical_chart):
+    """Decode through the independent reference boundary without projection."""
+    state = chart.reference_state(np.asarray(physical_chart, dtype=np.float64))
+    return chart.reference_model().boundary.decode(state.q, state.energy)
 
 
 def _wire_slope(response, cones):

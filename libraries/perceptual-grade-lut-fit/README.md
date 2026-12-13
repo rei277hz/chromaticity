@@ -8,16 +8,17 @@ Place `Rec709_Kodak_2383_D65_repaired.cube` in this directory. The fit action se
 
 ```sh
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:tests
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-32[report]' --show-output
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-before-32[report]' --show-output
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-after-32[report]' --show-output
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-before-gradual-32[report]' --show-output
 ```
 
-`:fit-full` fits 64 controls with saturation compression enabled using 128 deterministic starts. `:fit-full-32` uses the first 32 starts from that same sequence. The two smaller benchmarks are `:fit` for the nine Linear controls and `:fit-linear-tone` for the 14 Linear and Tone controls with H–K and AP1 guards. The full fit warm start takes the free coordinates from the historical Linear + Tone winner and uses zero subtractive density.
+The three full targets fit 64 controls with saturation compression enabled. The Before variant applies Subtractive Density after Adaptance and before the Appearance controls. After applies it following those controls. Before-Gradual uses the Before ordering with a slower rational density curve. All three comparisons keep saturation compression enabled and disable H–K export repair and native AP1 cube projection, isolating the density ordering and curve. They use the same first 32 deterministic starts, Kodak target, and photo weights. Their reports and cubes can be compared directly. The two smaller benchmarks are `:fit` for the nine Linear controls and `:fit-linear-tone` for the 14 Linear and Tone controls with H–K and AP1 guards. The full fits start from the historical Linear + Tone winner with zero Subtractive Density.
 
 Each target writes three private files.
 
 - `report.json` contains reset and fitted loss, native slider settings and gradients, fixed settings, solver termination for every start, independent replay scores, ΔE statistics and transform provenance.
-- `full.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
+- `full-density-before.cube`, `full-density-after.cube`, `full-density-before-gradual.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
 - `residuals.npy` contains 35,937 float64 triples, candidate minus target in J′, a′, b′ in cube row order. The weighted average of their squared norms gives the replay loss.
 
 ## Contribution of stages and control families
@@ -26,7 +27,7 @@ Each target writes three private files.
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:contribution-study --show-output
 ```
 
-The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero density, and the enabled 0.7/0.9 saturation shoulder. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
+The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero density, a 0.4 density knee, and the enabled 0.4/0.9 saturation shoulder. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
 
 Stage Shapley credit is the average loss reduction from making a stage adjustable across all stage orderings. Unique cost is the loss increase from locking it in the full model. The paired comparisons cover Linear Spread and Warp Radial Spread, Warp Exposure and Subtractive Density, Global Exposure and the Tone input landmarks, and Source White and Adaptance. The Tone scale comparison fixes the geometric mean of the three free landmarks at its reference while retaining two degrees of freedom for curve shape. The tied Warp comparison shares a single exposure across the six anchors. The Source White comparison also runs with Adaptance Half-Influence Saturation fixed at 0.25 or 1.
 
@@ -174,21 +175,21 @@ The full fit adds the following 50 continuous controls. Each of the five Warp fa
 | Appearance Shadow Chroma, Highlight Chroma | 2 | −4 to +4 stops | 0 | 0.01 |
 | Appearance Tone Crossover | 1 | 0.1–1.4 | 0.45 | 0.001 |
 | Appearance Tone Crossover Width | 1 | 0.25–2 | 1 | 0.01 |
-| XYZ Output Subtractive Density | 1 | 0–1 | 0.05 | 0.01 |
-| XYZ Output Density Pivot | 1 | 0.05–2 | 0.7 | 0.01 |
-| XYZ Output Saturation Knee, Ceiling | 2 | 0–2 | 0.7, 0.9 | 0.01 |
+| Appearance Subtractive Density | 1 | −1 to +1 | 0 | 0.01 |
+| Appearance Density Knee | 1 | 0–2 | 0.4 | 0.01 |
+| XYZ Output Saturation Knee, Ceiling | 2 | 0–2 | 0.4, 0.9 | 0.01 |
 
 ## Signal path and loss
 
 For each input triple `(r,g,b)/32`, decode standard Kodak Cineon (95 black, 685 reference white, 300 ten-bit codes per decade) to scene-linear Rec.709, including signed sub-black and above-white samples. Convert through XYZ D65 with Bradford adaptation to ACEScg at the ACES white. The stored LUT row supplies the target display code.
 
-Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma.
+Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma. The matched full fits place Subtractive Density before or after those Appearance controls. With `s = C / |J_A|` and Density Knee `k`, the standard weight is zero for `s ≤ k` and `1 − exp(−((s − k) / 0.4)²)` above it. Before-Gradual uses `u = max(s − k, 0) / 0.4` and `u² / (1 + u²)`. Both C1 weights approach one asymptotically. Density scales signed `J_A` and both opponent coordinates by `10^(−amount × weight)`, preserving modCAM16 saturation so Reverse can apply the reciprocal scale directly.
 
-Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. The physical chart closure and output H–K repair use the same coefficient.
+Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. The physical chart closure and H–K export repair use the same coefficient.
 
-Close the chart, apply H–K repair at the final physical energy, then apply subtractive density. The saturation shoulder uses the resulting lightness and preserves hue, with `0 ≤ knee < ceiling ≤ 2`. Both Knee and Ceiling are fitted. The Linear + Tone benchmark used zero density and disabled saturation compression.
+The legacy `full` route closes the chart, applies H–K repair at the final physical energy, then applies saturation compression. The shoulder uses the resulting lightness and preserves hue, with `0 ≤ knee < ceiling ≤ 2`. Both Knee and Ceiling are fitted. The named density comparisons retain saturation compression while disabling H–K export repair and native AP1 cube projection. The Linear + Tone benchmark uses zero density and disabled saturation compression.
 
-Both guarded fits then project into the native AP1 cube. Legal colors pass through. For an out-of-range color at interior lightness the guard reduces chroma along its hue ray until decoded ACEScg reaches a face of `[0,1024]³`. The black and white energy endpoints return neutral 0 and 1024. The current Resolve DCTL omits this cube projection. [Tone](../../products/perceptual-grade-book/docs/book/src/theory/tone.md) · [Export repair](../../products/perceptual-grade-book/docs/book/src/theory/hk-guard.md) · [Reference cube guard](../perceptual-grade-reference/src/cube_guard.py)
+The legacy `full` and Linear + Tone routes project into the native AP1 cube. Legal colors pass through. For an out-of-range color at interior lightness the guard reduces chroma along its hue ray until decoded ACEScg reaches a face of `[0,1024]³`. The black and white energy endpoints return neutral 0 and 1024. The current Resolve DCTL omits this cube projection. [Tone](../../products/perceptual-grade-book/docs/book/src/theory/tone.md) · [Export repair](../../products/perceptual-grade-book/docs/book/src/theory/hk-guard.md) · [Reference cube guard](../perceptual-grade-reference/src/cube_guard.py)
 
 Each benchmark applies ACES 2.0 SDR 100-nit Rec.709 rendering and the BT.1886 display. The differentiable view uses the repository's OCIO-derived parameters and tables. Independent replay uses NumPy reference Grade math, the pinned OCIO 2.5 ACEScg display processor and Colour's Hellwig model. Re-reading the exported LUT verifies its lattice loss.
 
@@ -198,13 +199,13 @@ Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting lu
 
 `color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (64).
 
-JAX compiles one float64 full-lattice loss and reverse-mode gradient per worker. The full search uses **128 deterministic starts** on CPU-pinned processes with a shared JAX compilation cache. Starts include reset, the recorded Linear + Tone winner, 62 Sobol perturbations of these two settings and 64 broader Sobol points. Wide starts include coherent rotations outside the analytically certified box. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
+JAX compiles one float64 full-lattice loss and reverse-mode gradient per worker. Each named full comparison uses the first **32 deterministic starts** from the shared 128-point sequence. These include reset, the recorded Linear + Tone winner and 30 nearby Sobol perturbations. Both orderings receive identical starts. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
 
 The smaller benchmarks used 32 starts of bounded L-BFGS-B. All reported minima are observed on this particular lattice and target.
 
 ### CPU scheduling
 
-The full fit dispatches one start at a time to the next available process. The scheduler sizes the process pool for approximately two logical CPUs per process, limited by the number of starts, process affinity, cgroup quota and available memory. It divides the available CPUs among those processes and groups SMT siblings on their NUMA node. On this 254-vCPU machine the 128-start fit used 127 processes. Each process reuses its compiled gradient. The report records aggregate process CPU time, elapsed search time and the fraction of assigned CPU capacity consumed, including startup and the period when the last starts finish.
+The full fit dispatches one start at a time to the next available process. The scheduler sizes the process pool for approximately two logical CPUs per process, limited by the number of starts, process affinity, cgroup quota and available memory. It divides the available CPUs among those processes and groups SMT siblings on their NUMA node. Each process reuses its compiled gradient. The report records aggregate process CPU time, elapsed search time and the fraction of assigned CPU capacity consumed, including startup and the period when the last starts finish.
 
 The private target `:cpu-timing` measures the same eight starts for 20 optimizer iterations on 16 logical CPUs after JAX warmup. On this server the measured tradeoff was:
 
@@ -216,7 +217,7 @@ The private target `:cpu-timing` measures the same eight starts for 20 optimizer
 
 The batch figure divides process CPU time by all 16 CPUs times elapsed wall time. The active-worker figure uses each worker's own solve duration. Individual starts take different amounts of time. The default uses the two-CPU layout for high utilization; the CLI's `--workers` option can select a different concurrency.
 
-The 127-process fit used 73.3% of allocated CPU capacity over its 37.2-minute search, including startup and the tail of the last few starts. A five-second sample during the main search measured 92% CPU utilization from the fit processes. The 16-process build took 47.7 minutes and overlapped part of the high-utilization run.
+Historical 128-start full fits used up to 127 processes on this 254-vCPU machine. Their recorded timing is retained as historical context for the earlier single full model.
 
 The solver parameterizes the admissible source-white polygon, positive ordered Tone landmarks and the neutral-J black threshold. Its black-threshold derivative stays finite at reset. At exactly zero Black Compression Nits, a finite native-nit derivative is generally undefined and the report records `null`. On a smooth projected AP1 face, implicit differentiation follows the face equation. At a tie between limiting faces, use the selected face in low-RGB then high-RGB order. The metric uses a hue-zero limiting tangent at exact neutrals and the black plateau has zero sensitivity.
 

@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from color_tools.perceptual_grade_lut_fit import full, full_search
+from color_tools.perceptual_grade_lut_fit import full, full_search, optimizer
 
 
 class FullSearchTests(unittest.TestCase):
@@ -19,6 +19,14 @@ class FullSearchTests(unittest.TestCase):
         self.assertEqual(warm[full.NAMES.index("subtractive_density")], 0.)
         np.testing.assert_allclose(full.from_unit(starts[0]), full.DEFAULTS, atol=1e-10)
         np.testing.assert_allclose(full.from_unit(starts[1]), warm, atol=1e-10)
+
+    def test_density_order_fits_share_the_same_first_32_starts(self):
+        before = optimizer.initial_points("full-density-before")
+        after = optimizer.initial_points("full-density-after")
+        gradual = optimizer.initial_points("full-density-before-gradual")
+        self.assertEqual(before.shape, (128, len(full.NAMES)))
+        np.testing.assert_array_equal(before[:32], after[:32])
+        np.testing.assert_array_equal(before[:32], gradual[:32])
 
     def test_certificate_blocks_geometry_while_other_sliders_improve(self):
         initial = full.to_unit(full.DEFAULTS)
