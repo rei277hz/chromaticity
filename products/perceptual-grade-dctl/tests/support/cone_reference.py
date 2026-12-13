@@ -145,34 +145,17 @@ def limited_output(state, compression, gamut):
     return result
 
 
-def output(wire, compression=OutputCompressionSettings(), *, density=0.,
-           limit=True, gamut=0, hk_repair=False):
+def output(wire, compression=OutputCompressionSettings(), *, limit=True, gamut=0, hk_repair=False):
     if (type(limit) is not bool or type(hk_repair) not in (bool, int) or
             hk_repair not in (False, True, 0, 1) or not 0 <= gamut <= 2):
         raise ValueError("Invalid output gamut controls")
     hk_repair = bool(hk_repair)
-    if not -.4 <= density <= 1.:
-        raise ValueError("Invalid subtractive density")
     physical = appearance(wire)
     energy = physical.ja * abs(physical.ja)
     if hk_repair:
         q, repaired = guard(physical.q, energy, energy)
     else:
         q, repaired = physical.q.copy(), energy.copy()
-    if compression.enabled and density != 0.:
-        ja = np.sign(repaired) * np.sqrt(abs(repaired))
-        chroma = np.hypot(q[:, 1], q[:, 2])
-        start = abs(ja) * compression.knee
-        active = chroma > start
-        width = abs(ja[active]) * (compression.ceiling - compression.knee)
-        excess = chroma[active] - start[active]
-        weight = (excess / chroma[active]) * (excess / (width + excess))
-        gain = 10. ** (-density * weight)
-        q = q.copy()
-        q[active, 0] = signed_hk(ja[active] * gain, chroma[active] * gain)
-        q[active, 1:] *= gain[:, None]
-        repaired = repaired.copy()
-        repaired[active] *= gain ** 2
     state = State(q, repaired)
     if limit:
         return limited_output(state, compression, gamut)

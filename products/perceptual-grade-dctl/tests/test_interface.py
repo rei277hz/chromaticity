@@ -9,9 +9,11 @@ CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 
 
 class InterfaceTests(unittest.TestCase):
-    def test_seven_stage_distribution(self):
+    def test_stage_distribution_has_appearance_density_variants(self):
         self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
-                                         "adaptation", "appearance", "output_new"))
+                                         "adaptation", "appearance_density_before",
+                                         "appearance_density_after",
+                                         "appearance_density_before_gradual", "output_new"))
         self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
         expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
         self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
@@ -25,14 +27,29 @@ class InterfaceTests(unittest.TestCase):
                                             ("perpendicularSpread", (0, -95, 150, .1)),
                                             ("perpendicularHueOffset", (0, -90, 90, .1)))}
                      | {"halfInfluenceSaturation": (.25, .05, 1., .01)},
-            "appearance": {"saturationContrast": (1, .1, 4, .01),
+            "appearance_density_before": {"saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
-                           "toneCrossoverWidth": (1, .25, 2, .01)},
+                           "toneCrossoverWidth": (1, .25, 2, .01),
+                           "subtractiveDensity": (0, -1, 1, .01), "densityKnee": (.4, 0, 2, .01)},
+            "appearance_density_before_gradual": {"saturationContrast": (1, .1, 4, .01),
+                           "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
+                           "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
+                           "toneCrossoverWidth": (1, .25, 2, .01),
+                           "subtractiveDensity": (0, -1, 1, .01), "densityKnee": (.4, 0, 2, .01)},
+            "appearance_density_after": {"saturationContrast": (1, .1, 4, .01),
+                           "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
+                           "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
+                           "toneCrossoverWidth": (1, .25, 2, .01),
+                           "subtractiveDensity": (0, -1, 1, .01), "densityKnee": (.4, 0, 2, .01)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
-            self.assertEqual(list(records), [*sliders, "direction"])
+            expected_order = [*sliders, "direction"]
+            if stage.startswith("appearance_density_"):
+                expected_order = [name for name in sliders if name not in ("subtractiveDensity", "densityKnee")]
+                expected_order.extend(("direction", "subtractiveDensity", "densityKnee"))
+            self.assertEqual(list(records), expected_order)
             for name, limits in sliders.items():
                 with self.subTest(stage=stage, slider=name):
                     self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
@@ -54,7 +71,8 @@ class InterfaceTests(unittest.TestCase):
                            if item["name"] == "halfInfluenceSaturation")
                 self.assertEqual(row["label"], half_label)
                 self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")), (.25, .05, 1., .01))
-            labels = {row["name"]: row["label"] for row in controls(oracle.source("appearance", locale))}
+            labels = {row["name"]: row["label"]
+                      for row in controls(oracle.source("appearance_density_before", locale))}
             self.assertEqual(tuple(labels[key] for key in ("saturationContrast", "saturationPivot",
                                                           "toneCrossover", "toneCrossoverWidth")), appearance_labels)
 
@@ -112,9 +130,16 @@ class InterfaceTests(unittest.TestCase):
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
-            "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
-                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
-            "output_new": {"subtractiveDensity", "saturationCompression", "saturationKnee",
+            "appearance_density_before": {"saturationContrast", "saturationPivot", "shadowChroma",
+                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction",
+                           "subtractiveDensity", "densityKnee"},
+            "appearance_density_after": {"saturationContrast", "saturationPivot", "shadowChroma",
+                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction",
+                           "subtractiveDensity", "densityKnee"},
+            "appearance_density_before_gradual": {"saturationContrast", "saturationPivot", "shadowChroma",
+                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction",
+                           "subtractiveDensity", "densityKnee"},
+            "output_new": {"saturationCompression", "saturationKnee",
                            "saturationCeiling", "hkRepair", "limitToGamut", "outputGamut"},
         }
         for stage in STAGES:
@@ -127,15 +152,11 @@ class InterfaceTests(unittest.TestCase):
                     hk_repair = records["hkRepair"]
                     self.assertEqual((hk_repair["type"], hk_repair["default"]),
                                      ("DCTLUI_CHECK_BOX", 0))
-                    values = (("subtractiveDensity", .05, -.4, 1.),
-                              ("saturationKnee", .7, 0., 2.), ("saturationCeiling", .9, 0., 2.))
+                    values = (("saturationKnee", .4, 0., 2.), ("saturationCeiling", .9, 0., 2.))
                     for name, default, minimum, maximum in values:
                         fields = ("type", "default", "min", "max", "step")
                         self.assertEqual(tuple(records[name][key] for key in fields),
                                          ("DCTLUI_SLIDER_FLOAT", default, minimum, maximum, .01))
-                    self.assertEqual(records["subtractiveDensity"]["label"], "Subtractive Density")
-                    translated = {item["name"]: item["label"] for item in controls(oracle.source(stage, "zh_HANS"))}
-                    self.assertEqual(translated["subtractiveDensity"], "减色法密度")
                     for locale, limit_label, selector_label in (
                         ("en", "Limit to Gamut", "Output Gamut"), ("zh_HANS", "限制到色域", "输出色域")
                     ):
@@ -155,6 +176,17 @@ class InterfaceTests(unittest.TestCase):
                         localized = {item["name"]: item["label"]
                                       for item in controls(oracle.source(stage, locale))}
                         self.assertEqual(localized["hkRepair"], label)
+                if stage in ("appearance_density_before", "appearance_density_after",
+                             "appearance_density_before_gradual"):
+                    density = records["subtractiveDensity"]
+                    knee = records["densityKnee"]
+                    self.assertEqual(tuple(density[key] for key in ("type", "default", "min", "max", "step")),
+                                     ("DCTLUI_SLIDER_FLOAT", 0, -1, 1, .01))
+                    self.assertEqual(tuple(knee[key] for key in ("type", "default", "min", "max", "step")),
+                                     ("DCTLUI_SLIDER_FLOAT", .4, 0, 2, .01))
+                    translated = {item["name"]: item["label"]
+                                  for item in controls(oracle.source(stage, "zh_HANS"))}
+                    self.assertEqual(translated["subtractiveDensity"], "减色法密度")
                 self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
                 if "peakNits" in records:
                     self.assertEqual(records["peakNits"]["default"], 1)

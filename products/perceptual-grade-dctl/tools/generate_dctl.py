@@ -17,7 +17,9 @@ CONE_DOMAINS = {
     "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
-    "appearance": "modCAM16 cone responses",
+    "appearance_density_before": "modCAM16 cone responses",
+    "appearance_density_after": "modCAM16 cone responses",
+    "appearance_density_before_gradual": "modCAM16 cone responses",
     "output": "modCAM16 cone responses to linear XYZ D65",
 }
 STAGE_HEADERS = {
@@ -27,7 +29,9 @@ STAGE_HEADERS = {
     "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
-    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
+    "appearance_density_before": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
+    "appearance_density_after": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
+    "appearance_density_before_gradual": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
     "output": ("cone_chart", "hk_repair", "cone_output"),
 }
 
@@ -168,16 +172,20 @@ def stage_call(stage):
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
-    if stage == "appearance":
-        return "", ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
-                    "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, direction)")
+    if stage in ("appearance_density_before", "appearance_density_after",
+                 "appearance_density_before_gradual"):
+        order = 0 if stage == "appearance_density_after" else 1
+        gradual = 1 if stage == "appearance_density_before_gradual" else 0
+        return "", ("pg_cone_appearance(pixel, subtractiveDensity, densityKnee, "
+                    f"{order}, {gradual}, saturationContrast, saturationPivot, shadowChroma, highlightChroma, "
+                    "toneCrossover, toneCrossoverWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage == "output":
-        arguments = ("pixel, subtractiveDensity, saturationCompression, "
-                     "saturationKnee, saturationCeiling, hkRepair, limitToGamut, outputGamut")
+        arguments = ("pixel, saturationCompression, saturationKnee, saturationCeiling, "
+                     "hkRepair, limitToGamut, outputGamut")
         return "", "pg_cone_output(" + arguments + ")"
     raise ValueError(f"Unknown DCTL stage {stage}")
 

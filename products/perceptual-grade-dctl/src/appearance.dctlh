@@ -1,18 +1,41 @@
-__DEVICE__ PGValue pg_cone_appearance(float3 wire, float gainContrast, float pivotSaturation,
-                                     float shadow, float highlight, float crossover, float width, int invert) {
-    if (!pg_cone_valid(wire) ||
-        !(gainContrast >= 0.1f && gainContrast <= 4.0f) || !(pivotSaturation >= 0.01f && pivotSaturation <= 0.99f) ||
-        !(_fabs(shadow) <= 4.0f && _fabs(highlight) <= 4.0f) ||
-        !(crossover >= 0.1f && crossover <= 1.4f) || !(width >= 0.25f && width <= 2.0f) ||
-        (invert != 0 && invert != 1))
-        return pg_value(color_zero3(), 0);
-    if (gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f)
-        return pg_value(wire, 1);
-
-    float3 point = pg_cone_chart(wire);
-    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+__DEVICE__ PGValue pg_appearance_density(float3 point, float amount, float knee,
+                                         int gradual, int invert) {
     float chroma = pg_hypot(point.y, point.z);
-    if (chroma == 0.0f) return pg_value(wire, 1);
+    if (amount == 0.0f || chroma == 0.0f) return pg_value(point, 1);
+
+    float weight = 1.0f;
+    float ja = point.x;
+    if (ja != 0.0f) {
+        float saturation = chroma / _fabs(ja);
+        if (saturation <= knee) return pg_value(point, 1);
+        float ramp = (saturation - knee) * 2.5f;
+        if (gradual) {
+            if (ramp <= 1.0f) {
+                float square = ramp * ramp;
+                weight = square / (1.0f + square);
+            } else {
+                float inverseRamp = 1.0f / ramp;
+                weight = 1.0f / (1.0f + inverseRamp * inverseRamp);
+            }
+        } else {
+            weight = 1.0f - _exp2f(-1.4426950408889634f * ramp * ramp);
+        }
+    }
+
+    float signedAmount = invert ? amount : -amount;
+    float gain = _powf(10.0f, signedAmount * weight);
+    float3 mapped = point * gain;
+    return pg_value(mapped, color_finite3(mapped));
+}
+
+__DEVICE__ PGValue pg_appearance_controls(float3 point, float gainContrast, float pivotSaturation,
+                                          float shadow, float highlight, float crossover,
+                                          float width, int invert) {
+    float chroma = pg_hypot(point.y, point.z);
+    if (gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f)
+        return pg_value(point, 1);
+    if (chroma == 0.0f) return pg_value(point, 1);
+
     float height = _fabs(point.x);
     float offset = (height / (100.0f * crossover) - 1.0f) / width;
     float toneAmount = pg_chroma_tone_amount_at_offset(offset, shadow, highlight);
@@ -26,6 +49,41 @@ __DEVICE__ PGValue pg_cone_appearance(float3 wire, float gainContrast, float piv
     }
     if (!invert && toneAmount != 0.0f)
         gain *= pg_jc_log_gain_multiplier(chroma * gain, height, toneAmount, 0);
-    if (gain == 1.0f) return pg_value(wire, 1);
-    return pg_cone_wire(make_float3(point.x, point.y * gain, point.z * gain));
+    float3 mapped = make_float3(point.x, point.y * gain, point.z * gain);
+    return pg_value(mapped, color_finite3(mapped));
+}
+
+__DEVICE__ PGValue pg_cone_appearance(float3 wire, float density, float densityKnee,
+                                      int densityBeforeControls, int densityGradual,
+                                      float gainContrast,
+                                      float pivotSaturation, float shadow, float highlight,
+                                      float crossover, float width, int invert) {
+    if (!pg_cone_valid(wire) || !color_finite(density) || density < -1.0f || density > 1.0f ||
+        !color_finite(densityKnee) || densityKnee < 0.0f || densityKnee > 2.0f ||
+        (densityBeforeControls != 0 && densityBeforeControls != 1) ||
+        (densityGradual != 0 && densityGradual != 1) ||
+        !(gainContrast >= 0.1f && gainContrast <= 4.0f) ||
+        !(pivotSaturation >= 0.01f && pivotSaturation <= 0.99f) ||
+        !(_fabs(shadow) <= 4.0f && _fabs(highlight) <= 4.0f) ||
+        !(crossover >= 0.1f && crossover <= 1.4f) || !(width >= 0.25f && width <= 2.0f) ||
+        (invert != 0 && invert != 1))
+        return pg_value(color_zero3(), 0);
+
+    if (density == 0.0f && gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f)
+        return pg_value(wire, 1);
+
+    float3 point = pg_cone_chart(wire);
+    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+
+    int densityFirst = densityBeforeControls != invert;
+    PGValue current = pg_value(point, 1);
+    if (densityFirst)
+        current = pg_appearance_density(current.v, density, densityKnee, densityGradual, invert);
+    if (current.valid)
+        current = pg_appearance_controls(current.v, gainContrast, pivotSaturation,
+                                         shadow, highlight, crossover, width, invert);
+    if (!densityFirst && current.valid)
+        current = pg_appearance_density(current.v, density, densityKnee, densityGradual, invert);
+    if (!current.valid) return current;
+    return pg_cone_wire(current.v);
 }

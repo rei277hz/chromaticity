@@ -1,24 +1,3 @@
-__DEVICE__ PGState pg_output_density(PGState state, float amount, int enabled,
-                                     float knee, float ceiling) {
-    if (!enabled || amount == 0.0f) return state;
-    float chroma = pg_hypot(state.q.y, state.q.z);
-    if (chroma == 0.0f) return state;
-    float ja = pg_ja(state.e);
-    float height = _fabs(ja);
-    float start = height * knee;
-    if (chroma <= start) return state;
-    float excess = chroma - start;
-    float width = height * (ceiling - knee);
-    float weight = (excess / chroma) * (excess / (width + excess));
-    float gain = _powf(10.0f, -amount * weight);
-    if (gain == 1.0f) return state;
-    float mappedJa = ja * gain;
-    float mappedEnergy = mappedJa * _fabs(mappedJa);
-    float mappedChroma = chroma * gain;
-    return pg_state(make_float3(pg_hk(mappedJa, mappedChroma),
-                                state.q.y * gain, state.q.z * gain), mappedEnergy);
-}
-
 // Work in chroma units so the open-range shoulder is also defined at J_A = 0.
 __DEVICE__ float pg_output_shoulder(float chroma, float start, float width) {
     if (chroma <= start) return chroma;
@@ -111,18 +90,16 @@ __DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, 
     return pg_output_ray(neutral, axis, mapped, target);
 }
 
-__DEVICE__ PGValue pg_cone_output(float3 wire, float density, int enabled,
-                                 float knee, float ceiling, int hk_repair_enabled,
+__DEVICE__ PGValue pg_cone_output(float3 wire, int enabled, float knee, float ceiling,
+                                 int hk_repair_enabled,
                                  int limit, int gamut) {
     if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
         (hk_repair_enabled != 0 && hk_repair_enabled != 1) ||
         (limit != 0 && limit != 1) || gamut < 0 || gamut > 2 ||
-        !color_finite(density) || density < -0.40f || density > 1.0f ||
         !color_finite(knee) || !color_finite(ceiling) ||
         knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
     PGState state = pg_state_from_response(wire);
     PGState repaired = hk_repair_enabled ? pg_guard(state, state.e) : state;
-    repaired = pg_output_density(repaired, density, enabled, knee, ceiling);
     if (!color_finite3(repaired.q) || !color_finite(repaired.e)) return pg_value(color_zero3(), 0);
     int original = repaired.e == state.e && repaired.q.y == state.q.y && repaired.q.z == state.q.z;
     float ja = pg_ja(repaired.e);

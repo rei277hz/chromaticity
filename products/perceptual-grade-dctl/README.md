@@ -1,6 +1,6 @@
 # Perceptual Grade for DaVinci Resolve
 
-Seven DCTLs grade scene-linear **XYZ D65**, with reference white at Y = 1
+Seven stages grade scene-linear **XYZ D65**, with reference white at Y = 1
 (203 nits). They convert to signed modCAM16 cone responses, apply Warp, Tone,
 Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 
@@ -11,22 +11,25 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and Pivot, Shadow/Highlight Chroma, Tone Crossover and Width, and direction |
-| `Perceptual-Grade-6-XYZ-Output.dctl` | Optional H–K repair, saturation compression with signed density, and gamut limiting, with linear XYZ D65 output |
+| `Perceptual-Grade-5-Cone-Appearance-Density-Before.dctl` | Subtractive Density before Saturation Contrast, Shadow/Highlight Chroma, and Tone Crossover controls |
+| `Perceptual-Grade-5-Cone-Appearance-Density-After.dctl` | The same Appearance controls with Subtractive Density applied after them |
+| `Perceptual-Grade-5-Cone-Appearance-Density-Before-Gradual.dctl` | Before ordering with a slower rational Subtractive Density curve |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Optional H–K repair, saturation compression, and gamut limiting, with linear XYZ D65 output |
 
 ## Install and use
 
-1. Build both locales. Buck prints the directory containing 14 DCTL files,
-   seven English files and seven Simplified Chinese files.
+1. Build both locales. Buck prints the directory containing 18 DCTL files,
+   nine English files and nine Simplified Chinese files.
 
    ```sh
    buck2 build --remote-only //products/perceptual-grade-dctl:dctl --show-output
    ```
 
 2. In Resolve's **Project Settings → Color Management → Lookup Tables**, open
-   the LUT folder and install the seven English files or the seven Simplified
+   the LUT folder and install the nine English files or the nine Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
+   Use one Appearance variant in a node chain.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
@@ -99,28 +102,28 @@ trigger this diagnostic across the image if any sector collapses, folds, or
 cannot be certified invertible.
 
 **H–K Repair** defaults to off. When enabled, the standard H–K guard runs
-before Subtractive Density, Saturation Compression, and Limit to Gamut. When
-disabled, the output mapping receives the incoming appearance directly.
+before Saturation Compression and Limit to Gamut. When disabled, the output
+mapping receives the incoming appearance directly.
 
-**Saturation Compression** enables both the saturation shoulder and
-**Subtractive Density**. The switch defaults to off. Above the **Saturation
-Knee** (default 0.70), the shoulder rolls modCAM16 saturation `s = C / |J_A|`
-smoothly toward the **Saturation Ceiling** (default 0.90). Positive density
-reduces `|J_A|`, and negative density increases it. Set density to zero for
-compression alone. Density `D` ranges from −0.40 to +1.00 and defaults to
-0.05. All three sliders must be finite and within range, with
-`0 ≤ knee < ceiling ≤ 2` in every mode. Invalid controls trigger the magenta
-diagnostic.
+**Subtractive Density** is in all Appearance variants and works independently
+of the Saturation Compression switch. Density `D` ranges from −1 to +1 and
+defaults to zero. **Density Knee** defaults to 0.4. For modCAM16 saturation
+`s = C / |J_A|`, its weight is zero through the knee and rises as
+`1 − exp(−((s − knee) / 0.4)²)` above it. The curve has zero slope at the knee
+and approaches a weight of 1 asymptotically. Appearance scales signed `J_A`
+and both opponent coordinates by `10^(−D × weight)`, preserving hue and
+saturation. Negative density lifts lightness. Reverse applies the reciprocal
+gain directly. With the Before variant, density uses the saturation entering
+Appearance. With the After variant, it uses saturation after the other
+Appearance controls.
+The Before-Gradual variant uses `u = max(s − knee, 0) / 0.4` and
+`weight = u² / (1 + u²)`. This keeps the same knee and transition scale while
+the weight rises more gradually toward 1.
 
-Density strength follows the fraction of input saturation removed by the
-shoulder. Let `s_m` be the saturation mapped using the slider knee and ceiling.
-The weight is zero through the knee and `1 − s_m / s` above it. At zero
-lightness, the weight is one for chromatic input and zero for black.
-XYZ Output multiplies signed `J_A` and both opponent coordinates by
-`10^(−D × weight)` before compressing saturation. This scales lightness and
-chroma together, preserving hue and the saturation ratio. Gamut limiting can
-narrow the final shoulder at the adjusted lightness. The density weight always
-uses the slider ceiling.
+**Saturation Compression** defaults to off. Above **Saturation Knee** (default
+0.4), its shoulder rolls modCAM16 saturation smoothly toward **Saturation
+Ceiling** (default 0.90). The knee and ceiling must be finite and satisfy
+`0 ≤ knee < ceiling ≤ 2`. Invalid controls trigger the magenta diagnostic.
 
 | Limit to Gamut | Saturation Compression | Mapped result |
 | --- | --- | --- |

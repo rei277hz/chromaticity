@@ -36,8 +36,15 @@ def cases():
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
-        "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
-                           shadowChroma=.3, highlightChroma=-.2),
+        "appearance_density_before": dict(subtractiveDensity=.2, densityKnee=.4,
+                                           saturationContrast=1.4, saturationPivot=.4,
+                                           shadowChroma=.3, highlightChroma=-.2),
+        "appearance_density_after": dict(subtractiveDensity=.2, densityKnee=.4,
+                                          saturationContrast=1.4, saturationPivot=.4,
+                                          shadowChroma=.3, highlightChroma=-.2),
+        "appearance_density_before_gradual": dict(subtractiveDensity=.2, densityKnee=.4,
+                                                  saturationContrast=1.4, saturationPivot=.4,
+                                                  shadowChroma=.3, highlightChroma=-.2),
         "output_new": {},
     }
 
@@ -60,7 +67,10 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
-    reversible = ("warp6", "tone_stage", "adaptation", "appearance")
+    reversible = ("warp6", "tone_stage", "adaptation", "appearance_density_before",
+                  "appearance_density_after", "appearance_density_before_gradual")
+    chain = ("linear_new", "input_new", "warp6", "tone_stage", "adaptation",
+             "appearance_density_after", "output_new")
     for stage in STAGES:
         inputs = wire if stage in (*reversible, "output_new") else pixels
         space = CONE if stage in ("input_new", *reversible) else XYZ
@@ -75,7 +85,7 @@ def run(output, size):
             restored = oracle.run(stage, oracle.run(stage, inputs, inverse), settings[stage])
             results[stage + "_inverse_first"] = metrics(restored, inputs, inputs,
                                                         comparison="Inverse then forward", space=space)
-        if stage != "output_new":
+        if stage in chain and stage != "output_new":
             actual_chain = oracle.run(stage, actual_chain, settings[stage])
             expected_chain = reference.apply(stage, expected_chain, settings[stage])
             if stage not in reversible:
@@ -85,7 +95,7 @@ def run(output, size):
     forward_output = oracle.run("output_new", actual_chain, output_settings)
     results["chain"] = metrics(forward_output, reference.apply("output_new", expected_chain, output_settings), pixels,
                                comparison="Float64 forward chain", space=XYZ)
-    for stage in reversed(reversible):
+    for stage in reversed(("warp6", "tone_stage", "adaptation", "appearance_density_after")):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",

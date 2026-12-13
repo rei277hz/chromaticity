@@ -116,11 +116,10 @@ def apply(stage, values, controls):
     if stage == "output_new":
         compression = OutputCompressionSettings(
             enabled=bool(controls.get("saturationCompression", False)),
-            knee=controls.get("saturationKnee", .7),
+            knee=controls.get("saturationKnee", .4),
             ceiling=controls.get("saturationCeiling", .9),
         )
         return cone_reference.output(values, compression,
-                                     density=controls.get("subtractiveDensity", .05),
                                      limit=bool(controls.get("limitToGamut", True)),
                                      gamut=controls.get("outputGamut", 0),
                                      hk_repair=controls.get("hkRepair", 0))
@@ -130,7 +129,8 @@ def apply(stage, values, controls):
     appearance = cone_reference.enter(values)
     state = State(appearance.q, appearance.ja * abs(appearance.ja))
     inverse = bool(controls.get("direction", 0))
-    if stage == "appearance":
+    if stage in ("appearance_density_before", "appearance_density_after",
+                 "appearance_density_before_gradual"):
         settings = AppearanceSettings(
             saturation_contrast=controls.get("saturationContrast", 1.),
             saturation_pivot=controls.get("saturationPivot", .5),
@@ -140,7 +140,46 @@ def apply(stage, values, controls):
             tone_crossover_width=controls.get("toneCrossoverWidth", 1.),
         )
         grade = AppearanceStage(settings)
+        before = stage != "appearance_density_after"
+        gradual = stage == "appearance_density_before_gradual"
+        density_first = before != inverse
+
+        def density_step(source):
+            if controls.get("subtractiveDensity", 0.) == 0.:
+                return source
+            chart = cone_reference.enter(source)
+            ja = chart.ja
+            chroma = np.hypot(chart.q[:, 1], chart.q[:, 2])
+            knee = controls.get("densityKnee", .4)
+            saturation = np.divide(chroma, np.abs(ja), out=np.full_like(chroma, np.inf),
+                                   where=np.abs(ja) > 0.)
+            weight = np.zeros_like(chroma)
+            active = (chroma > 0.) & (saturation > knee)
+            ramp = (saturation[active] - knee) / .4
+            if gradual:
+                values = np.empty_like(ramp)
+                near = ramp <= 1.
+                square = ramp[near] * ramp[near]
+                values[near] = square / (1. + square)
+                inverse_ramp = 1. / ramp[~near]
+                values[~near] = 1. / (1. + inverse_ramp * inverse_ramp)
+                weight[active] = values
+            else:
+                weight[active] = 1. - np.exp(-(ramp * ramp))
+            weight[(chroma > 0.) & (ja == 0.)] = 1.
+            amount = controls.get("subtractiveDensity", 0.)
+            gain = 10. ** ((amount if inverse else -amount) * weight)
+            return cone_reference.pack(ja * gain, chart.q[:, 1] * gain, chart.q[:, 2] * gain)
+
+        if density_first:
+            values = density_step(values)
+            appearance = cone_reference.enter(values)
+            state = State(appearance.q, appearance.ja * abs(appearance.ja))
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)
+        values = cone_reference.pack(result.ja, result.q[:, 1], result.q[:, 2])
+        if not density_first:
+            values = density_step(values)
+        return values
     elif stage in ("tone_stage", "adaptation"):
         tone = ToneStage(tone_settings(controls))
         if stage == "tone_stage":
