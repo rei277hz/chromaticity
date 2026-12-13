@@ -5,10 +5,7 @@ Tone 在 Warp 之后应用感知明度曲线，并同时缩放带符号的明度
 
 ## 设置影调锚点
 
-Tone 提供以尼特为单位、按升序排列的 Shadows、Midtones、White 和 Highlights 四个输入值。
-Black 映射到零，Highlights 映射到选定的峰值。Shadows、Midtones 和 White 使曲线趋近各自的中性明度目标。
-调整 White 输入可以改变图像中哪些亮度接近漫反射白。四个输入值依次默认为约 3.15、36.54、203 和
-1000 尼特。**黑位压缩**（Black Compression，0 至 10 尼特，默认为 0）可逆地压缩曲线前的
+可调整的三个输入锚点为 Shadows（0.01 至 50 尼特）、Midtones（0.1 至 202.4 尼特）和 Highlights（203.6 至 10000 尼特），默认值分别约为 3.15、36.54 和 1000 尼特。曲线上的 White 固定在 203 尼特。Black 映射到零，Highlights 映射到所选峰值。**黑位压缩**（Black Compression，0 至 10 尼特，默认为 0）可逆地压缩曲线前的
 近黑值，同时让黑位保持在原点。
 
 根据图像安排这些输入值。SDR 图像的大部分影调可能位于漫反射白附近或以下。

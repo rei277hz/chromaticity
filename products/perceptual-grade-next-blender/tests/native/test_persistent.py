@@ -46,14 +46,13 @@ def active_settings():
             perpendicular_hue_offset=(2., -1., 1., -2., 1., -1.),
         ),
         tone=ToneSettings(
-            input_nits=(8., 40., 235., 1150.),
+            input_nits=(8., 40., 1150.),
             black_compression_nits=.25,
         ),
         adaptance=AdaptanceSettings(
             targets=((1., -.5), (-.5, 1.), (1.5, .5), (-1., -.5)),
         ),
         appearance=AppearanceSettings(
-            saturation_gain=1.2,
             saturation_contrast=1.15,
             saturation_pivot=.45,
             shadow_chroma=.1,

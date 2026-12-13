@@ -1,0 +1,175 @@
+load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
+load(":dataset_rules.bzl", "selected_dataset_targets")
+
+selected_dataset = read_config(
+    "grading-image-study",
+    "dataset",
+    "",
+)
+
+selected_chart_dataset = read_config(
+    "grading-image-study",
+    "chart_dataset",
+    "high-chroma-color-lightness-lift",
+)
+
+selected_chart_size = read_config(
+    "grading-image-study",
+    "chart_size",
+    "1024",
+)
+
+python_tool(
+    name = "study_tool",
+    main_module = "study",
+    srcs = {"study.py": "src/study.py"},
+    deps = [
+        "//libraries/color-core:runtime",
+        "//third_party:matplotlib",
+        "//third_party/lut-fit:openexr",
+        "//third_party:numpy",
+    ],
+)
+
+python_tool(
+    name = "chart_study_tool",
+    main_module = "chart_study",
+    srcs = {
+        "chart_report.py": "src/chart_report.py",
+        "chart_statistics.py": "src/chart_statistics.py",
+        "chart_study.py": "src/chart_study.py",
+        "study.py": "src/study.py",
+    },
+    deps = [
+        "//libraries/color-core:runtime",
+        "//third_party:matplotlib",
+        "//third_party/lut-fit:openexr",
+        "//third_party:numpy",
+    ],
+)
+
+python_tool(
+    name = "saturation_by_hue_lightness_tool",
+    main_module = "saturation_by_hue_lightness",
+    srcs = {
+        "chart_report.py": "src/chart_report.py",
+        "chart_statistics.py": "src/chart_statistics.py",
+        "chart_study.py": "src/chart_study.py",
+        "saturation_by_hue_lightness.py": "src/saturation_by_hue_lightness.py",
+        "saturation_by_hue_lightness_report.py": "src/saturation_by_hue_lightness_report.py",
+        "study.py": "src/study.py",
+    },
+    deps = [
+        "//libraries/color-core:runtime",
+        "//third_party:matplotlib",
+        "//third_party/lut-fit:openexr",
+        "//third_party:numpy",
+    ],
+)
+
+python_tool(
+    name = "appearance_chart_tool",
+    main_module = "generate_appearance_chart",
+    srcs = {
+        "generate_appearance_chart.py": "src/generate_appearance_chart.py",
+    },
+    deps = [
+        "//libraries/color-core:runtime",
+        "//third_party/lut-fit:openexr",
+        "//third_party/lut-fit:scipy",
+        "//third_party:numpy",
+    ],
+)
+
+python_test(
+    name = "chart_analysis_tests",
+    srcs = ["tests/test_graded_chart.py"],
+    base_module = "",
+    deps = [":chart_study_tool_sources"],
+)
+
+python_test(
+    name = "cube_chart_tests",
+    srcs = ["tests/test_cube_chart.py"],
+    base_module = "",
+    deps = [":appearance_chart_tool_sources"],
+)
+
+generate(
+    name = "appearance_space_volume",
+    args = [],
+    outputs = {
+        "image": "appearance-space-volume.exr",
+        "metadata": "metadata.json",
+    },
+    tool = ":appearance_chart_tool",
+)
+
+generate(
+    name = "appearance_space_volume_1024",
+    args = ["--size", "1024", "--sampling-profile", "cube-regions"],
+    outputs = {
+        "image": "appearance-space-volume.exr",
+        "metadata": "metadata.json",
+    },
+    tool = ":appearance_chart_tool",
+)
+
+selected_dataset_targets(selected_dataset)
+
+source_tree(
+    name = "chart_dataset",
+    srcs = {
+        path[len("datasets/" + selected_chart_dataset + "/"):]: path
+        for path in glob(["datasets/" + selected_chart_dataset + "/*"])
+    },
+)
+
+source_tree(
+    name = "saturation_dataset",
+    srcs = {
+        path[len("datasets/saturation-by-hue-and-lightness/"):]: path
+        for path in glob(["datasets/saturation-by-hue-and-lightness/*"])
+    },
+)
+
+generate(
+    name = "chart_analysis",
+    args = [
+        "--input-dir",
+        "$(location :chart_dataset)",
+        "--expected-size",
+        selected_chart_size,
+    ],
+    outputs = {
+        "report": "study.md",
+        "summary": "summary.csv",
+        "saturation_coordinate_trends": "saturation-coordinate-trends.csv",
+        "chroma_coordinate_trends": "chroma-coordinate-trends.csv",
+        "hue_coordinate_trends": "hue-coordinate-trends.csv",
+        "joint_trends": "hue-saturation-lightness-trends.csv",
+        "lightness_plot": "lightness-change-heatmaps.png",
+        "saturation_plot": "saturation-change-heatmaps.png",
+        "saturation_binned_plot": "saturation-lightness-binned.png",
+        "chroma_binned_plot": "chroma-lightness-binned.png",
+        "hue_lightness_plot": "hue-lightness-change.png",
+        "hue_rotation_plot": "hue-rotation.png",
+        "data": "analysis.json",
+    },
+    tool = ":chart_study_tool",
+)
+
+generate(
+    name = "saturation_by_hue_lightness",
+    args = ["--input-dir", "$(location :saturation_dataset)"],
+    outputs = {
+        "report": "study.md",
+        "plot": "saturation-by-hue-lightness.png",
+        "saturation_plot": "saturation-change-by-saturation-lightness.png",
+        "trends": "saturation-change-by-hue-lightness.csv",
+        "saturation_trends": "saturation-change-by-saturation-lightness.csv",
+        "analysis": "analysis.json",
+    },
+    tool = ":saturation_by_hue_lightness_tool",
+)
+

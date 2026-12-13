@@ -1108,7 +1108,7 @@ class VectorscopeTests(unittest.TestCase):
         route = {"owner_kind": "compositor", "capture_signature": "frame one",
                  "source_signature": "source"}
         tone = self.kernel.ToneSettings()
-        edited = replace(tone, input_nits=(*tone.input_nits[:3], 400.))
+        edited = replace(tone, input_nits=(*tone.input_nits[:2], 400.))
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels) as capture):
             self.assertEqual(self.input_result(self.observe(runtime, node)),
@@ -1828,7 +1828,7 @@ class VectorscopeTests(unittest.TestCase):
         defaults = self.kernel.ToneSettings()
         for peak in self.peaks:
             with self.subTest(peak=peak):
-                tone = replace(defaults, peak_nits=peak, input_nits=(*defaults.input_nits[:3], peak))
+                tone = replace(defaults, peak_nits=peak, input_nits=(*defaults.input_nits[:2], peak))
                 # J_A uses a 100-point scale, while plot coordinates are J_A / 100.
                 ja = 100. * self.tone_scope.peak_j(tone) * .999
                 samples = np.array(
@@ -1844,7 +1844,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_tone_histogram_uses_final_grade_chroma_and_lightness(self):
         pixels = np.array([[[.07, .03, .015, 1.], [.015, .12, .025, .5]]])
-        tone = self.kernel.ToneSettings(input_nits=(3., 80., 216., 1200.))
+        tone = self.kernel.ToneSettings(input_nits=(3., 80., 1200.))
         settings = self.kernel.Settings(
             warp=self.kernel.Warp6Settings(
                 radial_spread=(35., -20., 25., -15., 30., -25.),
@@ -1855,7 +1855,7 @@ class VectorscopeTests(unittest.TestCase):
                 half_influence_saturation=.3,
             ),
             appearance=self.kernel.AppearanceSettings(
-                saturation_gain=3.5, saturation_contrast=2.8,
+                saturation_contrast=2.8,
                 shadow_chroma=1.2, highlight_chroma=-.8,
                 tone_crossover_width=.5,
             ),
@@ -1884,7 +1884,7 @@ class VectorscopeTests(unittest.TestCase):
                             [.4, .2, .1, 0.]]], dtype=np.float32)
         settings = self.kernel.Settings(
             tone=self.kernel.ToneSettings(fit=1),
-            appearance=self.kernel.AppearanceSettings(saturation_gain=1.7),
+            appearance=self.kernel.AppearanceSettings(saturation_contrast=1.7),
             output=self.kernel.OutputSettings(density=.2),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -2045,7 +2045,7 @@ class VectorscopeTests(unittest.TestCase):
             with self.subTest(side=side):
                 start = geometry.perpendicular_point(warp, index, side)
                 tangent = start - midpoint
-                target = midpoint + 2. * tangent + .2 * np.array((-tangent[1], tangent[0]))
+                target = midpoint + 3. * tangent + .2 * np.array((-tangent[1], tangent[0]))
                 projected = geometry.project_handle(warp, index, target, side)
                 self.assertGreater(projected.perpendicular_spread[index],
                                    warp.perpendicular_spread[index])
@@ -2263,7 +2263,7 @@ class VectorscopeTests(unittest.TestCase):
             linear=self.kernel.LinearSettings(exposure=2.),
             warp=self.kernel.Warp6Settings(radial_spread=(20., 0., 0., 0., 0., 0.)),
             tone=self.kernel.ToneSettings(fit=2, peak_nits=2000),
-            appearance=self.kernel.AppearanceSettings(saturation_gain=3.),
+            appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
             output=self.kernel.OutputSettings(density=.6),
         )
         result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value

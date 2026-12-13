@@ -12,11 +12,15 @@ from ..color_core.scaled import Scalar as S, norm
 
 
 LOW_Y = 0.015507796089266005
+INPUT_WHITE_NITS = 203.
+# Inward-rounded 0.1-nit endpoints preserve 0.001 in J/100 around White.
+TONE_MIN_NITS = (.01, .1, 203.6)
+TONE_MAX_NITS = (50., 202.4, 10000.)
 
 
 @dataclass(frozen=True)
 class ToneStageSettings:
-    input_nits: tuple = (3.148082606120999, 36.54, 203.0, 1000.0)
+    input_nits: tuple = (3.148082606120999, 36.54, 1000.0)
     fit: int = 0
     reference_nits: float = 203.0
     peak_nits: int = 1000
@@ -24,9 +28,11 @@ class ToneStageSettings:
 
     def __post_init__(self):
         levels = np.asarray(self.input_nits, dtype=np.float64)
-        if (levels.shape != (4,) or not np.isfinite(levels).all()
-                or np.any(levels <= 0.0) or np.any(np.diff(levels) <= 0.0)):
-            raise ValueError("Tone input levels must be four increasing positive values")
+        if (levels.shape != (3,) or not np.isfinite(levels).all()
+                or np.any(levels < TONE_MIN_NITS)
+                or np.any(levels > TONE_MAX_NITS)
+                or np.any(np.diff(levels) <= 0.0)):
+            raise ValueError("Tone input levels must be strictly increasing and within their slider ranges")
         if self.reference_nits != 203.0:
             raise ValueError("Tone reference must be 203 nits")
         if self.peak_nits not in (500, 1000, 2000, 4000):
@@ -56,7 +62,6 @@ class AdaptanceSettings:
 
 @dataclass(frozen=True)
 class AppearanceSettings:
-    saturation_gain: float = 1.0
     saturation_contrast: float = 1.0
     saturation_pivot: float = 0.5
     shadow_chroma: float = 0.0
@@ -66,7 +71,6 @@ class AppearanceSettings:
 
     def __post_init__(self):
         ranges = (
-            ("saturation_gain", 0.1, 4.0),
             ("saturation_contrast", 0.1, 4.0),
             ("saturation_pivot", 0.01, 0.99),
             ("shadow_chroma", -4.0, 4.0),
@@ -88,7 +92,8 @@ class ToneStage(_UnifiedTone):
         if not isinstance(settings, ToneStageSettings):
             raise TypeError("settings must be ToneStageSettings")
         self.dctl_settings = settings
-        super().__init__(settings)
+        shadows, midtones, highlights = settings.input_nits
+        super().__init__(settings, (shadows, midtones, INPUT_WHITE_NITS, highlights))
 
     def apply_state(self, state):
         result = self.apply(Appearance(state.q, state.ja))
@@ -284,23 +289,21 @@ def _appearance_radius_array(chroma, height, settings, inverse=False):
     knee = (35.0 / (75.0 * 9.0)) * height
     if inverse:
         after_tone = chroma * _tonal_gain(chroma, knee, amount, True)
-        after_gain = after_tone / settings.saturation_gain
-        return after_gain * _contrast_gain(after_gain, pivot, 1.0 / settings.saturation_contrast)
+        return after_tone * _contrast_gain(after_tone, pivot, 1.0 / settings.saturation_contrast)
 
-    total_gain = _contrast_gain(chroma, pivot, settings.saturation_contrast) * settings.saturation_gain
+    total_gain = _contrast_gain(chroma, pivot, settings.saturation_contrast)
     after_gain = chroma * total_gain
     return after_gain * _tonal_gain(after_gain, knee, amount, False)
 
 
 class AppearanceStage:
-    """DCTL Saturation Gain, Saturation Contrast and tonal chroma controls."""
+    """DCTL Saturation Contrast and tonal chroma controls."""
 
     def __init__(self, settings=AppearanceSettings()):
         if not isinstance(settings, AppearanceSettings):
             raise TypeError("settings must be AppearanceSettings")
         self.settings = settings
-        self.active = any((settings.saturation_gain != 1.0,
-                           settings.saturation_contrast != 1.0,
+        self.active = any((settings.saturation_contrast != 1.0,
                            settings.shadow_chroma != 0.0,
                            settings.highlight_chroma != 0.0))
 
@@ -368,11 +371,11 @@ def _scaled_appearance_radius(chroma, height, settings, inverse=False):
         return _tonal_gain(float(radius / scale), float(knee / scale), float(amount), inverse)
 
     if inverse:
-        after_gain = chroma * tonal_gain(chroma) / settings.saturation_gain
+        after_gain = chroma * tonal_gain(chroma)
         return after_gain * _contrast_multiplier(after_gain, pivot, 1.0 / settings.saturation_contrast)
 
     contrast = _contrast_multiplier(chroma, pivot, S(settings.saturation_contrast))
-    after_gain = chroma * contrast * settings.saturation_gain
+    after_gain = chroma * contrast
     return after_gain * tonal_gain(after_gain)
 
 

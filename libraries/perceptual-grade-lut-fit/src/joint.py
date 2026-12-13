@@ -1,4 +1,4 @@
-"""Fifteen-control benchmark: Grade Linear, Tone, H–K repair and native AP1 guard."""
+"""Grade Linear and Tone with H–K repair and the native AP1 guard."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -6,6 +6,8 @@ from . import ap1_guard, chart, linear, tone
 
 NAMES = (*linear.NAMES, *tone.NAMES)
 DEFAULTS = np.concatenate((linear.DEFAULTS, tone.DEFAULTS))
+BLACK_INDEX = len(linear.NAMES) + tone.BLACK_INDEX
+FIXED_SETTINGS = tone.FIXED_SETTINGS
 
 
 def from_unit(z):

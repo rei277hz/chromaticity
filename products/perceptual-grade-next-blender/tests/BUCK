@@ -276,7 +276,7 @@ python_test(
     ],
     base_module = "tests.perceptual_grade_blender",
     env = {
-        "PG_TEMPLATE_BLENDER_VERSION": "5.3.0",
+        "PG_TEMPLATE_BLENDER_VERSION": "5.3.1",
         "PG_TEMPLATE_TEST_MODULE": "tests.perceptual_grade_blender.native.test_template_receipts",
     },
     labels = [
@@ -337,7 +337,7 @@ python_test(
     base_module = "tests.perceptual_grade_blender",
     env = {
         "PG_COMPOSITOR_VALIDITY_GPU": "1",
-        "PG_TEMPLATE_BLENDER_VERSION": "5.3.0",
+        "PG_TEMPLATE_BLENDER_VERSION": "5.3.1",
         "PG_TEMPLATE_RENDER": "1",
         "PG_TEMPLATE_TEST_MODULE": "tests.perceptual_grade_blender.native.test_compositor_validity",
     },

@@ -481,17 +481,28 @@ def exercise_gizmo_controls():
     yield from wait_for(lambda: report.get("tone_gizmo_drawn"), "Tone Gizmo failed to draw", 5.)
     yield from wait_for(appearance_current,
                         "Tone Gizmo did not publish final appearance")
+    tone = pointer.settings(grade).tone
+    model = geometry.tone_model(tone)
+    white = geometry.curve_point(pointer.box()["curve"], model.source[3], model.target[3],
+                                 geometry.tone_peak_j(tone))
+    before_white = pointer.settings(grade)
+    yield from pointer.press_at(white, "body", grade)
+    end = white[0] + 20, white[1]
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    pointer.event_at("LEFTMOUSE", "RELEASE", end)
+    assert pointer.settings(grade) == before_white
+    report["fixed_white_marker_is_read_only"] = True
     adjusted = yield from pointer.drag_control("exposure", grade, (25, 0), cancel=True)
     assert adjusted.linear.exposure > baseline.linear.exposure
     adjusted = yield from pointer.drag_control("curve", grade, (-20, 0), cancel=True)
-    assert adjusted.tone.input_nits[3] < baseline.tone.input_nits[3]
-    assert adjusted.tone.input_nits[:3] == baseline.tone.input_nits[:3]
+    assert adjusted.tone.input_nits[2] < baseline.tone.input_nits[2]
+    assert adjusted.tone.input_nits[:2] == baseline.tone.input_nits[:2]
     adjusted = yield from pointer.drag_control("fit", grade, (0, 65), cancel=True)
     assert adjusted.tone.fit > baseline.tone.fit
     yield from exercise_fit_reset()
     yield from exercise_saturation_pivot()
     yield from exercise_tone_crossover()
-    yield from exercise_appearance_saturation_gains()
+    yield from exercise_distribution_controls()
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.perceptual_grade.gizmo_set_peak(
             peak_nits="2000", node_pointer=str(grade.as_pointer()),
@@ -508,12 +519,9 @@ def exercise_gizmo_controls():
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.perceptual_grade.gizmo_set_peak(peak_nits="2000") == {"FINISHED"}
     assert grade.input_highlights == 2000.
-    grade.input_white = 800.
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.perceptual_grade.gizmo_set_peak(peak_nits="500") == {"FINISHED"}
-    assert grade.peak_nits == "500" and grade.input_white == 800.
-    gap = tone_scope.nits_to_j(grade.input_highlights) - tone_scope.nits_to_j(grade.input_white)
-    np.testing.assert_allclose(gap, .001, atol=1e-6)
+    assert grade.peak_nits == "500" and grade.input_highlights == 500.
     clamped_highlights = grade.input_highlights
     grade.input_highlights = 1400.
     low_peak_before = pointer.settings(grade)
@@ -523,16 +531,15 @@ def exercise_gizmo_controls():
     pointer.reset_drag_at(low_peak_point)
     low_peak_reset = pointer.settings(grade)
     assert low_peak_reset.linear == low_peak_before.linear
-    assert low_peak_reset.tone.input_nits[:3] == low_peak_before.tone.input_nits[:3]
+    assert low_peak_reset.tone.input_nits[:2] == low_peak_before.tone.input_nits[:2]
     np.testing.assert_allclose(
-        low_peak_reset.tone.input_nits[3], clamped_highlights, rtol=0, atol=.01,
+        low_peak_reset.tone.input_nits[2], clamped_highlights, rtol=0, atol=.01,
     )
     pointer.event_at("LEFTMOUSE", "RELEASE", low_peak_point)
     yield from wait_for(lambda: nodes._gesture_token(window.as_pointer()) is None,
                         "Clamped Highlights reset gesture did not finish", 5.)
     assert pointer.settings(grade) == low_peak_reset
     report["highlight_reset_respects_low_peak_clamp"] = True
-    grade.input_white = baseline.tone.input_nits[2]
     grade.input_highlights = 500.
     yield from exercise_upper_tone_crossover()
     with bpy.context.temp_override(window=window, area=area, region=region):
@@ -582,8 +589,8 @@ def exercise_gizmo_controls():
     pointer.reset_drag_at(point)
     reset_settings = pointer.settings(grade)
     assert reset_settings.linear == before.linear
-    assert reset_settings.tone.input_nits[:3] == before.tone.input_nits[:3]
-    assert abs(reset_settings.tone.input_nits[3] - 2000.) < .05
+    assert reset_settings.tone.input_nits[:2] == before.tone.input_nits[:2]
+    assert abs(reset_settings.tone.input_nits[2] - 2000.) < .05
     pointer.event_at("LEFTMOUSE", "RELEASE", point)
     yield from wait_for(lambda: nodes._gesture_token(window.as_pointer()) is None,
                         "Highlights reset gesture did not finish", 5.)
@@ -659,13 +666,12 @@ def exercise_saturation_pivot():
     original = pointer.settings(grade).appearance
     grade.saturation_pivot = .7
     handle = pointer.control_point("saturation_pivot", grade)
-    grade.saturation_gain = .4
     grade.saturation_contrast = .5
     before = pointer.settings(grade)
     rect = pointer.box()["appearance"]
     _, y, width, height = rect
     guide_x = geometry.saturation_pivot_guide_x(rect, before.appearance)
-    assert guide_x < handle[0] - 6.
+    assert abs(guide_x - handle[0]) < 1e-6
     assert pointer.control_point("saturation_pivot", grade) == handle
 
     # The diamond tracks the input saturation coordinate directly.
@@ -708,7 +714,6 @@ def exercise_saturation_pivot():
                         "Saturation crossover drag did not cancel", 5.)
     assert pointer.settings(grade) == before
     grade.saturation_pivot = original.saturation_pivot
-    grade.saturation_gain = original.saturation_gain
     grade.saturation_contrast = original.saturation_contrast
     report["saturation_pivot_reset_and_cancel"] = True
 
@@ -794,8 +799,8 @@ def exercise_upper_tone_crossover():
     report["tone_crossover_upper_range_drag"] = True
 
 
-def exercise_appearance_saturation_gains():
-    fields = ("saturation_gain", "saturation_contrast", "shadow_chroma", "highlight_chroma")
+def exercise_distribution_controls():
+    fields = ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma")
     for field in fields:
         point = yield from pointer.hover_appearance_control(field, grade)
         before = pointer.settings(grade)
@@ -806,37 +811,46 @@ def exercise_appearance_saturation_gains():
         assert "RUNNING_MODAL" in result, (field, result)
         drag = vectorscope_ui._interaction.drags.get(window.as_pointer())
         assert drag is not None and drag.mode == field and drag.token is None
-        assert getattr(grade, field) == getattr(before.appearance, field)
+        assert pointer.settings(grade) == before
         assert nodes._gesture_token(window.as_pointer()) is None
         result = pointer.event_at("LEFTMOUSE", "RELEASE", vertical_only)
         assert "RUNNING_MODAL" in result, (field, result)
         assert window.as_pointer() not in vectorscope_ui._interaction.drags
         edited = yield from pointer.drag_control(field, grade, (12, 0), cancel=True)
-        assert getattr(edited.appearance, field) > getattr(before.appearance, field)
-        assert all(getattr(edited.appearance, other) == getattr(before.appearance, other)
-                   for other in fields if other != field)
+        if field == "linear_spreads":
+            assert all(a > b for a, b in zip(edited.linear.spread, before.linear.spread))
+            assert edited == replace(before, linear=replace(before.linear, spread=edited.linear.spread))
+        else:
+            value = getattr(edited.appearance, field)
+            assert value > getattr(before.appearance, field)
+            assert edited == replace(before, appearance=replace(before.appearance, **{field: value}))
         assert pointer.settings(grade) == before
-    report["appearance_saturation_gain_drag_and_vertical_lock"] = True
+    report["appearance_distribution_drag_and_vertical_lock"] = True
 
-    field = "saturation_contrast"
-    grade.saturation_contrast = 1.5
+    field = "linear_spreads"
+    original_spreads = pointer.settings(grade).linear.spread
+    grade.cr_spread, grade.yb_spread = 50., -50.
     before = pointer.settings(grade)
     start = pointer.control_point(field, grade)
     yield from pointer.press_at(start, field, grade)
     end = start[0] + 8, start[1]
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    yield from wait_for(lambda: grade.saturation_contrast > before.appearance.saturation_contrast,
-                        "Saturation Contrast drag did not start", 5.)
+    yield from wait_for(lambda: grade.cr_spread > 50. and grade.yb_spread > -50.,
+                        "Paired spread drag did not start", 5.)
     pointer.reset_drag_at(end)
-    assert grade.saturation_contrast == 1.
+    assert pointer.settings(grade) == before
+    end = end[0] - 8, end[1]
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    yield from wait_for(lambda: grade.cr_spread < 50. and grade.yb_spread < -50.,
+                        "Paired spread drag did not resume after reset", 5.)
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     yield from wait_for(lambda: nodes._gesture_token(window.as_pointer()) is None,
-                        "Saturation Contrast reset gesture did not cancel", 5.)
+                        "Paired spread gesture did not cancel", 5.)
     assert pointer.settings(grade) == before
-    grade.saturation_contrast = 1.
-    report["appearance_saturation_gain_reset_and_cancel"] = True
+    grade.cr_spread, grade.yb_spread = original_spreads
+    report["appearance_distribution_reset_and_cancel"] = True
 
 
 def exercise_drags():
@@ -961,7 +975,7 @@ def exercise_drags():
     checkpoint("native crossover Auto Key and undo")
     yield from pointer.click_control("tone_tab", restored_tree.nodes[NODE_NAME])
     for field, delta in (("saturation_pivot", (20, 0)), ("tone_crossover", (0, 18)),
-                         ("saturation_gain", (12, 0)), ("saturation_contrast", (12, 0)),
+                         ("linear_spreads", (12, 0)), ("saturation_contrast", (12, 0)),
                          ("tone_crossover_width", (12, 0)),
                          ("shadow_chroma", (12, 0)), ("highlight_chroma", (12, 0))):
         cross_node = restored_tree.nodes[NODE_NAME]
@@ -971,10 +985,15 @@ def exercise_drags():
         with bpy.context.temp_override(window=window, area=area, region=region):
             assert bpy.ops.ed.undo_push(message=f"Before {field} Auto Key") == {"FINISHED"}
         edited = yield from pointer.drag_control(field, cross_node, delta)
-        value = getattr(edited.appearance, field)
-        assert value != getattr(before.appearance, field)
+        if field == "linear_spreads":
+            assert all(a > b for a, b in zip(edited.linear.spread, before.linear.spread))
+            changes = dict(zip(("cr_spread", "yb_spread"), edited.linear.spread))
+        else:
+            value = getattr(edited.appearance, field)
+            assert value != getattr(before.appearance, field)
+            changes = {field: value}
         assert keyframes(restored_tree) == {
-            cross_node.path_from_id(field): ((press_frame, value),),
+            cross_node.path_from_id(name): ((press_frame, value),) for name, value in changes.items()
         }, keyframes(restored_tree)
         with bpy.context.temp_override(window=window, area=area, region=region):
             assert bpy.ops.ed.undo() == {"FINISHED"}

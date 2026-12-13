@@ -42,18 +42,19 @@ class Warp6Tests(unittest.TestCase):
                 with self.subTest(anchor=anchor, sign=sign), self.assertRaises(ValueError):
                     Settings(warp={"exposure_stops": row})
 
-    def test_new_spread_limits_and_certification(self):
-        for radial, tangent in ((200., 95.), (-95., -95.)):
+    def test_spread_limits_and_certification(self):
+        for radial, tangent in ((150., 150.), (-95., -95.)):
             warp = Warp6(Warp6Settings(radial_spread=(radial,) * 6,
                                        perpendicular_spread=(tangent,) * 6))
             point = np.array([-20., 0., 5.])
             np.testing.assert_allclose(warp.forward(point), [-20., 0., 5. * (1. + radial / 100.)],
                                        atol=1.e-13)
             np.testing.assert_allclose(warp.inverse(warp.forward(point)), point, atol=1.e-12)
-        for field, value in (("radial_spread", 200.1), ("perpendicular_spread", -95.1),
-                             ("perpendicular_spread", 95.1)):
-            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                Warp6Settings(**{field: (value,) * 6})
+        for field, low in (("radial_spread", -100.), ("perpendicular_spread", -95.)):
+            for value in (low - .1, 150.1):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    Warp6Settings(**{field: (value,) * 6})
+        # A collapsed radial spoke is legal to author but fails the certificate.
         with self.assertRaises(ValueError):
             Warp6(Warp6Settings(radial_spread=(-100.,) * 6))
 

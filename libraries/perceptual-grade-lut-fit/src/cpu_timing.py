@@ -8,7 +8,7 @@ from pathlib import Path
 import resource
 from time import perf_counter, process_time, sleep
 
-from .cli import _pin
+from .cli import _pin, add_profile_option, load_worker_profile
 
 
 # Reset, prior winner, two nearby starts, and four broadly sampled starts.
@@ -69,9 +69,8 @@ def _set_barrier(barrier):
     _ready = barrier
 
 
-def _worker(cube, cpus, indices):
-    # The coordinator imports only the standard library and the CLI pin helper.
-    # Fork each fresh process before initializing BLAS, LLVM, or XLA CPU pools.
+def _worker(cube, cpus, indices, weights):
+    # Fork each fresh process before initializing LLVM or XLA CPU pools.
     try:
         _pin(cpus)
         os.environ["JAX_ENABLE_COMPILATION_CACHE"] = "false"
@@ -83,7 +82,7 @@ def _worker(cube, cpus, indices):
         scene, targets = map(jnp.asarray, optimizer.inputs(cube))
         starts = full_search.initial_points()
         started = perf_counter()
-        compiled = objective.unit_value_gradient.lower(starts[0], scene, targets).compile()
+        compiled = objective.compile_unit_gradient(starts[0], scene, targets, weights)
         jax.block_until_ready(compiled(starts[0], scene, targets))
         jax.block_until_ready(full.from_unit(starts[0]))
         compile_warm_seconds = perf_counter() - started
@@ -111,13 +110,13 @@ def _worker(cube, cpus, indices):
     }
 
 
-def _measure(cube, cpus, width):
+def _measure(cube, cpus, width, weights):
     workers = len(cpus) // width
     ctx = get_context("fork")
     with ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_set_barrier,
                              initargs=(ctx.Barrier(workers),)) as pool:
         futures = [
-            pool.submit(_worker, cube, cpus[i * width:(i + 1) * width], _STARTS[i::workers])
+            pool.submit(_worker, cube, cpus[i * width:(i + 1) * width], _STARTS[i::workers], weights)
             for i in range(workers)
         ]
         results = [future.result() for future in futures]
@@ -137,11 +136,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cube", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    add_profile_option(parser)
     args = parser.parse_args()
+    weights, weight_metadata = load_worker_profile(args.profile)
     node, cpus, fractions = _choose_cpus()
     report = {
         "numa_node": node, "cpus": cpus, "candidate_node_busy_fraction_before": fractions,
         "start_indices": _STARTS, "max_iterations_per_start": _ITERATIONS,
+        "lattice": {"size": 33, "order": "red fastest", **weight_metadata},
         "method": "Identical production starts and full 33^3 lattice, independent per-worker warmup, "
                   "then synchronized timed solves. CPU capacity is summed process CPU time divided by "
                   "makespan times 16. Sum of peak RSS includes compilation and shared pages. "
@@ -149,7 +151,7 @@ def main():
         "layouts": [],
     }
     for width in (16, 4, 2):
-        result = _measure(args.cube, cpus, width)
+        result = _measure(args.cube, cpus, width, weights)
         report["layouts"].append(result)
         print(f"{result['workers']} workers × {width} vCPUs: "
               f"{result['gradient_evaluations_per_second']:.2f} gradient evaluations/s; "

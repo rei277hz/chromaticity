@@ -1,47 +1,314 @@
-__DEVICE__ PGState pg_output_density(PGState state, float amount, float pivot) {
+__DEVICE__ PGState pg_output_density(PGState state, float amount, int enabled,
+                                     float knee, float ceiling) {
+    if (!enabled || amount == 0.0f) return state;
     float chroma = pg_hypot(state.q.y, state.q.z);
-    if (chroma == 0.0f || state.e == 0.0f) return state;
+    if (chroma == 0.0f) return state;
     float ja = pg_ja(state.e);
-    float threshold = pivot * _fabs(ja);
-    // Normalize both terms before squaring to retain the weight near black.
-    float scale = _fmaxf(chroma, threshold);
-    float c = chroma / scale;
-    float t = threshold / scale;
-    float weight = c * c / (c * c + t * t);
-    float gain = _powf(10.0f, -amount * weight);
-    float mappedEnergy = state.e * (gain * gain);
-    if (mappedEnergy == state.e) return state;
-    return pg_state(make_float3(pg_hk(ja * gain, chroma), state.q.y, state.q.z),
-                    mappedEnergy);
-}
-
-__DEVICE__ PGState pg_output_compress(PGState state, float knee, float ceiling) {
-    float ja = pg_ja(state.e);
-    float chroma = pg_hypot(state.q.y, state.q.z);
-    float start = _fabs(ja) * knee;
+    float height = _fabs(ja);
+    float start = height * knee;
     if (chroma <= start) return state;
-    // Evaluate the saturation shoulder in chroma units, including the J_A=0 limit.
-    float width = _fabs(ja) * (ceiling - knee);
     float excess = chroma - start;
-    float mapped = _fmaf(width, excess / (width + excess), start);
-    if (mapped >= chroma) return state;
-    float gain = mapped / chroma;
-    return pg_state(make_float3(pg_hk(ja, mapped), state.q.y * gain, state.q.z * gain), state.e);
+    float width = height * (ceiling - knee);
+    float weight = (excess / chroma) * (excess / (width + excess));
+    float gain = _powf(10.0f, -amount * weight);
+    if (gain == 1.0f) return state;
+    float mappedJa = ja * gain;
+    float mappedEnergy = mappedJa * _fabs(mappedJa);
+    float mappedChroma = chroma * gain;
+    return pg_state(make_float3(pg_hk(mappedJa, mappedChroma),
+                                state.q.y * gain, state.q.z * gain), mappedEnergy);
 }
 
-__DEVICE__ PGValue pg_cone_output(float3 wire, float density, float pivot, int enabled,
-                                 float knee, float ceiling) {
+// Work in chroma units so the open-range shoulder is also defined at J_A = 0.
+__DEVICE__ float pg_output_shoulder(float chroma, float start, float width) {
+    if (chroma <= start) return chroma;
+    float excess = chroma - start;
+    return _fmaf(width, excess / (width + excess), start);
+}
+
+// Residual of a rounded sum (TwoSum), used only for samples at a cube face.
+__DEVICE__ float pg_output_sum_error(float a, float b, float sum) {
+    float fromB = sum - a;
+    return (a - (sum - fromB)) + (b - fromB);
+}
+
+__DEVICE__ int pg_output_legal_channel(float3 high, float3 low, float3 xyz) {
+    float3 terms = high * xyz;
+    float partial = terms.x + terms.y;
+    float rgb = partial + terms.z;
+    float bound = (_fabs(terms.x) + _fabs(terms.y) + _fabs(terms.z)) * 4.7683716e-7f;
+    if (rgb > bound && 1024.0f - rgb > bound) return 1;
+    if (rgb < -bound || rgb - 1024.0f > bound) return 0;
+
+    // Compare the small part separately: adding it to RGB could round an
+    // exterior value to exactly 0 or 1024. Include the matrix rounding error.
+    float residual = pg_output_sum_error(terms.x, terms.y, partial) + pg_output_sum_error(partial, terms.z, rgb)
+                   + color_dot(low, xyz) + _fmaf(high.x, xyz.x, -terms.x)
+                   + _fmaf(high.y, xyz.y, -terms.y) + _fmaf(high.z, xyz.z, -terms.z);
+    return residual >= -rgb && residual <= 1024.0f - rgb;
+}
+
+__DEVICE__ PGValue pg_output_in_cube(PGValue xyz, PGOutputGamut target) {
+    if (!xyz.valid) return xyz;
+    xyz.valid = pg_output_legal_channel(target.high.a, target.low.a, xyz.v)
+             && pg_output_legal_channel(target.high.b, target.low.b, xyz.v)
+             && pg_output_legal_channel(target.high.c, target.low.c, xyz.v);
+    return xyz;
+}
+
+__DEVICE__ PGValue pg_output_ray(float3 neutral, float3 axis, float radius, PGOutputGamut target) {
+    return pg_output_in_cube(pg_xyz_from_response(neutral + axis * radius), target);
+}
+
+typedef struct { float radius; int valid; } PGOutputRadius;
+
+__DEVICE__ PGOutputRadius pg_output_hk_radius(float ja, float a, float b, int compress,
+                                               float knee, float ceiling, int limit, int gamut) {
+    float chroma = pg_hypot(a, b);
+    float start = _fabs(ja) * knee;
+    int shoulder = compress && chroma > start;
+    if (!limit) {
+        float radius = shoulder
+            ? pg_output_shoulder(chroma, start, _fabs(ja) * (ceiling - knee))
+            : chroma;
+        PGOutputRadius result;
+        result.radius = radius;
+        result.valid = 1;
+        return result;
+    }
+    if (ja <= 0.0f || ja >= PG_CUBE_WHITE_J) {
+        PGOutputRadius result;
+        result.radius = 0.0f;
+        result.valid = 1;
+        return result;
+    }
+
+    PGOutputGamut target = pg_output_gamut(gamut);
+    float3 source = pg_response_from_ja_ab(ja, a, b);
+    if (!shoulder) {
+        PGValue direct = pg_output_in_cube(pg_xyz_from_response(source), target);
+        if (direct.valid) {
+            PGOutputRadius result;
+            result.radius = chroma;
+            result.valid = 1;
+            return result;
+        }
+    }
+    float3 neutral = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+    PGValue saved = pg_output_in_cube(pg_xyz_from_response(neutral), target);
+    if (!saved.valid && neutral.x > 0.0f && pg_expand_response(neutral.x) >= PG_CUBE_WHITE_XYZ.y)
+        saved = pg_value(PG_CUBE_WHITE_XYZ, 1);
+    if (!saved.valid) {
+        PGOutputRadius result;
+        result.radius = 0.0f;
+        result.valid = 0;
+        return result;
+    }
+    if (chroma == 0.0f) {
+        PGOutputRadius result;
+        result.radius = 0.0f;
+        result.valid = 1;
+        return result;
+    }
+
+    float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
+    float upper = shoulder ? _fabs(ja) * ceiling : chroma;
+    float capacity = upper;
+    PGValue probe = pg_output_ray(neutral, axis, upper, target);
+    if (!probe.valid) {
+        capacity = 0.0f;
+        for (int i = 0; i < 128; ++i) {
+            float middle = capacity + (upper - capacity) * 0.5f;
+            if (middle == capacity || middle == upper) break;
+            PGValue trial = pg_output_ray(neutral, axis, middle, target);
+            if (trial.valid) {
+                capacity = middle;
+                saved = trial;
+            } else {
+                upper = middle;
+            }
+        }
+    }
+
+    float radius = capacity;
+    if (shoulder && capacity > start)
+        radius = pg_output_shoulder(chroma, start, capacity - start);
+    else if (!shoulder)
+        radius = _fminf(chroma, capacity);
+    PGOutputRadius result;
+    result.radius = radius;
+    result.valid = 1;
+    return result;
+}
+
+__DEVICE__ PGValue pg_output_hk_mapped(float ja, float a, float b, float radius,
+                                       int limit, int gamut) {
+    if (limit && ja <= 0.0f) return pg_value(color_zero3(), 1);
+    if (limit && ja >= PG_CUBE_WHITE_J) return pg_value(PG_CUBE_WHITE_XYZ, 1);
+    float chroma = pg_hypot(a, b);
+    if (limit && chroma == 0.0f) {
+        PGOutputGamut target = pg_output_gamut(gamut);
+        float3 response = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+        PGValue neutral = pg_output_in_cube(pg_xyz_from_response(response), target);
+        if (!neutral.valid && ja > 0.0f &&
+            pg_expand_response(response.x) >= PG_CUBE_WHITE_XYZ.y)
+            return pg_value(PG_CUBE_WHITE_XYZ, 1);
+        return neutral;
+    }
+    float gain = chroma > 0.0f ? radius / chroma : 1.0f;
+    if (limit && chroma > 0.0f) {
+        PGOutputGamut target = pg_output_gamut(gamut);
+        float3 neutral = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+        float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
+        return pg_output_ray(neutral, axis, radius, target);
+    }
+    return pg_xyz_from_response(pg_response_from_ja_ab(ja, a * gain, b * gain));
+}
+
+__DEVICE__ PGValue pg_output_hk_lift_candidate(float energy, float a, float b, int compress,
+                                               float knee, float ceiling, int limit, int gamut) {
+    float ja = pg_ja(energy);
+    PGOutputRadius mapped = pg_output_hk_radius(ja, a, b, compress, knee, ceiling, limit, gamut);
+    if (!mapped.valid) return pg_value(color_zero3(), 0);
+    return pg_output_hk_mapped(ja, a, b, mapped.radius, limit, gamut);
+}
+
+__DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, int compress,
+                                     float knee, float ceiling, int gamut) {
+    if (ja <= 0.0f) return pg_value(color_zero3(), 1);
+    if (ja >= PG_CUBE_WHITE_J) return pg_value(PG_CUBE_WHITE_XYZ, 1);
+
+    float chroma = pg_hypot(a, b);
+    float start = ja * knee;
+    int shoulder = compress && chroma > start;
+    PGOutputGamut target = pg_output_gamut(gamut);
+    if (!shoulder) {
+        PGValue direct = pg_output_in_cube(pg_xyz_from_response(source), target);
+        if (direct.valid) return direct;
+    }
+
+    // At fixed J_A and hue the physical cone responses are affine in chroma.
+    float3 neutral = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
+    PGValue saved = pg_output_in_cube(pg_xyz_from_response(neutral), target);
+    // An interior neutral within a few float32 steps of white can round past
+    // the tip during inverse response decoding. Use the representable tip.
+    if (!saved.valid && neutral.x > 0.0f && pg_expand_response(neutral.x) >= PG_CUBE_WHITE_XYZ.y)
+        saved = pg_value(PG_CUBE_WHITE_XYZ, 1);
+    if (!saved.valid || chroma == 0.0f) return saved;
+    float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
+
+    // Probe the slider ceiling even for an in-gamut input above the knee.
+    // A boundary between the input and the ceiling still narrows its shoulder.
+    float upper = shoulder ? ja * ceiling : chroma;
+    float capacity = upper;
+    PGValue probe = pg_output_ray(neutral, axis, upper, target);
+    if (probe.valid) {
+        saved = probe;
+    } else {
+        capacity = 0.0f;
+        for (int i = 0; i < 128; ++i) {
+            float middle = capacity + (upper - capacity) * 0.5f;
+            if (middle == capacity || middle == upper) break;
+            PGValue trial = pg_output_ray(neutral, axis, middle, target);
+            if (trial.valid) {
+                capacity = middle;
+                saved = trial;
+            } else {
+                upper = middle;
+            }
+        }
+    }
+    if (!shoulder || capacity <= start) return saved;
+    float mapped = pg_output_shoulder(chroma, start, capacity - start);
+    if (mapped >= capacity) return saved;
+    return pg_output_ray(neutral, axis, mapped, target);
+}
+
+__DEVICE__ PGValue pg_cone_output_hk_lift(float3 wire, float density, int enabled,
+                                         float knee, float ceiling, int limit, int gamut,
+                                         float liftStrength, int mode) {
     if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
-        !color_finite(density) || !color_finite(pivot) ||
-        density < 0.0f || density > 0.60f || pivot < 0.05f || pivot > 2.0f ||
+        (limit != 0 && limit != 1) || gamut < 0 || gamut > 2 ||
+        mode < 1 || mode > 2 || !color_finite(liftStrength) ||
+        liftStrength < 0.0f || liftStrength > 2.0f ||
+        !color_finite(density) || density < -0.40f || density > 1.0f ||
         !color_finite(knee) || !color_finite(ceiling) ||
         knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
-    // Export repair uses physical appearance coordinates and final energy.
+    PGState state = pg_state_from_response(wire);
+    PGState source = state;
+    source = pg_output_density(source, density, enabled, knee, ceiling);
+    if (!color_finite3(source.q) || !color_finite(source.e)) return pg_value(color_zero3(), 0);
+    int original = source.e == state.e && source.q.y == state.q.y && source.q.z == state.q.z;
+    float sourceChroma = pg_hypot(source.q.y, source.q.z);
+    float sourceJa = pg_ja(source.e);
+    PGOutputRadius initial = pg_output_hk_radius(sourceJa, source.q.y, source.q.z,
+                                                  enabled, knee, ceiling, limit, gamut);
+    if (!initial.valid) return pg_value(color_zero3(), 0);
+
+    float reduction = _fmaxf(0.0f, sourceChroma - initial.radius);
+    float lift = 0.0f;
+    if (source.q.x > 0.0f && reduction > 0.0f && (!limit || sourceJa > 0.0f)) {
+        float bound = pg_hk_lift_bound(source.q.x, mode == 1 ? source.e : source.q.x * source.q.x,
+                                       mode == 1);
+        lift = pg_hk_lift(bound, 66.0f * reduction, liftStrength);
+        if (!color_finite(lift)) lift = 0.0f;
+    }
+
+    int mapped_identity = initial.radius == sourceChroma &&
+        (!limit || (sourceJa > 0.0f && sourceJa < PG_CUBE_WHITE_J));
+    if (lift == 0.0f && original && mapped_identity)
+        return pg_xyz_from_response(wire);
+
+    PGValue output = pg_output_hk_lift_candidate(source.e + lift, source.q.y, source.q.z,
+                                                 enabled, knee, ceiling, limit, gamut);
+    if (!output.valid) {
+        float lower = 0.0f;
+        float upper = lift;
+        output = pg_output_hk_lift_candidate(source.e, source.q.y, source.q.z,
+                                             enabled, knee, ceiling, limit, gamut);
+        for (int i = 0; i < 128 && upper > lower; ++i) {
+            float middle = lower + (upper - lower) * 0.5f;
+            if (middle == lower || middle == upper) break;
+            PGValue trial = pg_output_hk_lift_candidate(source.e + middle, source.q.y,
+                                                        source.q.z, enabled, knee, ceiling,
+                                                        limit, gamut);
+            if (trial.valid) {
+                lower = middle;
+                output = trial;
+            } else {
+                upper = middle;
+            }
+        }
+    }
+    return output;
+}
+
+__DEVICE__ PGValue pg_cone_output(float3 wire, float density, int enabled,
+                                 float knee, float ceiling, int limit, int gamut) {
+    if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
+        (limit != 0 && limit != 1) || gamut < 0 || gamut > 2 ||
+        !color_finite(density) || density < -0.40f || density > 1.0f ||
+        !color_finite(knee) || !color_finite(ceiling) ||
+        knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
     PGState state = pg_state_from_response(wire);
     PGState repaired = pg_guard(state, state.e);
-    if (density > 0.0f) repaired = pg_output_density(repaired, density, pivot);
-    if (enabled) repaired = pg_output_compress(repaired, knee, ceiling);
-    if (repaired.e == state.e && repaired.q.y == state.q.y && repaired.q.z == state.q.z)
-        return pg_xyz_from_response(wire);
-    return pg_decode_xyz(repaired);
+    repaired = pg_output_density(repaired, density, enabled, knee, ceiling);
+    if (!color_finite3(repaired.q) || !color_finite(repaired.e)) return pg_value(color_zero3(), 0);
+    int original = repaired.e == state.e && repaired.q.y == state.q.y && repaired.q.z == state.q.z;
+    float ja = pg_ja(repaired.e);
+    if (limit) {
+        float3 source = original ? wire : pg_response_from_state(repaired);
+        return pg_output_limited(source, ja, repaired.q.y, repaired.q.z, enabled, knee, ceiling, gamut);
+    }
+    if (enabled) {
+        float chroma = pg_hypot(repaired.q.y, repaired.q.z);
+        float height = _fabs(ja);
+        float mapped = pg_output_shoulder(chroma, height * knee, height * (ceiling - knee));
+        if (mapped < chroma) {
+            float gain = mapped / chroma;
+            return pg_xyz_from_response(pg_response_from_ja_ab(ja, repaired.q.y * gain,
+                                                               repaired.q.z * gain));
+        }
+    }
+    return original ? pg_xyz_from_response(wire) : pg_decode_xyz(repaired);
 }

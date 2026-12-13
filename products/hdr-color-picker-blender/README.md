@@ -77,7 +77,7 @@ buck2 test //products/hdr-color-picker-blender/tests:native
 buck2 test //products/hdr-color-picker-blender/tests:viewport
 ```
 
-Installed acceptance runs on stable Blender 5.3.0 and LTS Blender 5.2.4. Both
+Installed acceptance runs on stable Blender 5.3.1 and LTS Blender 5.2.5. Both
 hosts install the ZIPs into a disposable repository and exercise the real
 Blender GPU, native display conversion, brush writes, CPU worker dispatch and
 independent extension lifecycles. Linux uses a private software GPU display.

@@ -123,7 +123,7 @@ class CPUStackLUTTests(unittest.TestCase):
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15)),
                 half_influence_saturation=.5,
             ),
-            appearance=AppearanceSettings(saturation_gain=1.1, saturation_contrast=0.9),
+            appearance=AppearanceSettings(saturation_contrast=0.9),
             output=OutputSettings(
                 density=0.06, saturation_compression=True,
                 saturation_knee=.45, saturation_ceiling=1.1,

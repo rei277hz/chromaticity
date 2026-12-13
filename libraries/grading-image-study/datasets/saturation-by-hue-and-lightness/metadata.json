@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "dataset_name": "Saturation by hue and lightness",
+  "control_name": "Grading control",
+  "baseline_value": 0,
+  "input_encoding": "Linear CIE XYZ D65",
+  "viewing_reference_nits": 203,
+  "images": [
+    {"file": "c-2_00000000.exr", "value": -2},
+    {"file": "c-1.5_00000000.exr", "value": -1.5},
+    {"file": "c-1_00000000.exr", "value": -1},
+    {"file": "c-0.5_00000000.exr", "value": -0.5},
+    {"file": "c+0_00000000.exr", "value": 0},
+    {"file": "c+0.5_00000000.exr", "value": 0.5},
+    {"file": "c+1_00000000.exr", "value": 1},
+    {"file": "c+1.5_00000000.exr", "value": 1.5},
+    {"file": "c+2_00000000.exr", "value": 2}
+  ]
+}

@@ -39,8 +39,8 @@ class ReferenceTests(unittest.TestCase):
     def test_scalar_tone_and_quantized_table_across_fit_range(self):
         cases = [
             ToneSettings(),
-            ToneSettings(input_nits=(.21, 42., 250., 1300.), black_compression_nits=.2, fit=2),
-            *(ToneSettings(input_nits=(8., 40., 235., 1150.), peak_nits=4000,
+            ToneSettings(input_nits=(.21, 42., 1300.), black_compression_nits=.2, fit=2),
+            *(ToneSettings(input_nits=(8., 40., 1150.), peak_nits=4000,
                            black_compression_nits=10., fit=fit) for fit in range(-2, 3)),
         ]
         for settings in cases:

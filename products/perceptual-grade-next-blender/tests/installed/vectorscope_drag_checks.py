@@ -251,7 +251,7 @@ class ScopePointer:
                 point = view.corners[index]
             x, y, width, height = box["scope"]
             return (x + (point[0] + 1.) * width / 2., y + (point[1] + 1.) * height / 2.)
-        if control in geometry.APPEARANCE_GAIN_FIELDS:
+        if control in geometry.DISTRIBUTION_DRAG_FIELDS:
             return self.appearance_gain_point(control, node, box)
         x, y, width, height = box[control]
         return x + width / 2, y + height / 2
@@ -272,8 +272,8 @@ class ScopePointer:
         inset = 2.5 * scale
         guide_clearance = 6. * scale
 
-        if control in {"saturation_gain", "saturation_contrast"}:
-            if control == "saturation_gain":
+        if control in {"linear_spreads", "saturation_contrast"}:
+            if control == "linear_spreads":
                 x0, x1 = x + inset, saturation_x - guide_clearance
             else:
                 x0, x1 = saturation_x + guide_clearance, x + width - inset

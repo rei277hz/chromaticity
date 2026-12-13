@@ -10,13 +10,13 @@ jax.config.update("jax_enable_x64", True)
 
 
 def controls(theta):
-    if np.shape(theta) == (9,):
+    if np.shape(theta) == (len(linear.NAMES),):
         return linear
-    if np.shape(theta) == (15,):
+    if np.shape(theta) == (len(joint.NAMES),):
         return joint
     if np.shape(theta) == (len(full.NAMES),):
         return full
-    raise ValueError("Expected 9, 15 or 66 Grade controls")
+    raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(full.NAMES)} Grade controls")
 
 
 def shape(theta, input_ap1, *, black_j=None):
@@ -33,32 +33,41 @@ def shape(theta, input_ap1, *, black_j=None):
     return aces.display_linear(graded)
 
 
-def loss(theta, input_ap1, target_ucs, *, black_j=None):
+def loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None):
     residual = metric.ucs(shape(theta, input_ap1, black_j=black_j)) - target_ucs
-    return jnp.mean(jnp.sum(residual * residual, axis=-1))
+    return jnp.average(jnp.sum(residual * residual, axis=-1), weights=weights)
 
 
 value_and_gradient = jax.jit(jax.value_and_grad(loss))
 
 
-def slider_gradients(theta, input_ap1, target_ucs):
+def slider_gradients(theta, input_ap1, target_ucs, weights=None):
     """Return derivatives in native slider units; black nits at zero is singular."""
     variant = controls(theta)
     if variant is full:
         full.to_unit(theta)
-    value, gradient = value_and_gradient(theta, input_ap1, target_ucs)
+    value, gradient = value_and_gradient(theta, input_ap1, target_ucs, weights)
     named = dict(zip(variant.NAMES, map(float, np.asarray(gradient)), strict=True))
-    if variant is not linear and theta[13] == 0:
-        named[tone.NAMES[4]] = None
+    if variant is not linear and theta[variant.BLACK_INDEX] == 0:
+        named[variant.NAMES[variant.BLACK_INDEX]] = None
     return float(value), named
 
 
-def unit_loss(z, input_ap1, target_ucs):
+def unit_loss(z, input_ap1, target_ucs, weights=None):
     variant = controls(z)
     theta = variant.from_unit(z)
     # Optimize the smooth black compression threshold even at zero nits.
-    black_j = tone.black_from_unit(z[13]) if variant is not linear else None
-    return loss(theta, input_ap1, target_ucs, black_j=black_j)
+    black_j = tone.black_from_unit(z[variant.BLACK_INDEX]) if variant is not linear else None
+    return loss(theta, input_ap1, target_ucs, weights, black_j=black_j)
 
 
 unit_value_gradient = jax.jit(jax.value_and_grad(unit_loss))
+
+
+def compile_unit_gradient(z, input_ap1, target_ucs, weights):
+    """Bind one worker's lattice weights to its compiled solver objective."""
+    if weights is None:
+        return unit_value_gradient.lower(z, input_ap1, target_ucs).compile()
+    weights = jnp.asarray(weights)
+    compiled = unit_value_gradient.lower(z, input_ap1, target_ucs, weights).compile()
+    return lambda point, ap1, targets: compiled(point, ap1, targets, weights)

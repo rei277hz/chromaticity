@@ -1,4 +1,6 @@
 buck-out/
+libraries/grading-image-study/datasets/**/*.exr
+libraries/grading-image-study/results/
 __pycache__/
 *.py[cod]
 third_party/rust/.cargo/**

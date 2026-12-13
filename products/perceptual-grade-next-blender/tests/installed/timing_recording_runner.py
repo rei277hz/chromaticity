@@ -111,6 +111,131 @@ def retry_save():
     assert not can_save()
 
 
+def compositor_playback(nodes, extension_name, window, editor, image_path, output, status):
+    scene = bpy.context.scene
+    source_image = bpy.data.images.load(image_path, check_existing=True)
+    source_image.colorspace_settings.name = "Non-Color"
+    source_image.pack()
+
+    root = bpy.data.node_groups.new("Timing Recording Compositor", nodes.COMPOSITOR_TREE)
+    root.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    source = root.nodes.new("CompositorNodeImage")
+    source.image = source_image
+    grade_node = nodes.create_node(root)
+    grade_node.pg_grade = nodes._make_grade()
+    yield from wait(lambda: nodes._node_kernel_current(grade_node),
+                    "the compositor Grade kernel")
+    viewer = root.nodes.new("CompositorNodeViewer")
+    output_node = root.nodes.new("NodeGroupOutput")
+    root.links.new(source.outputs["Image"], grade_node.inputs["Color"])
+    root.links.new(grade_node.outputs["Color"], viewer.inputs["Image"])
+    root.links.new(grade_node.outputs["Color"], output_node.inputs["Image"])
+    root.nodes.active = grade_node
+    grade_node.select = True
+    scene.compositing_node_group = root
+    scene.render.use_compositing = True
+    scene.render.resolution_x = 320
+    scene.render.resolution_y = 180
+    scene.render.resolution_percentage = 100
+    scene.frame_end = max(scene.frame_end, scene.frame_current + 120)
+
+    editor.ui_type = "CompositorNodeTree"
+    editor.spaces.active.node_tree = root
+    editor.spaces.active.show_backdrop = True
+    editor.spaces.active.show_region_ui = True
+
+    def capture(name):
+        assert operator("start_timing_recording") == {"FINISHED"}
+        with bpy.context.temp_override(window=window, area=editor,
+                                       region=window_region(editor)):
+            bpy.ops.screen.animation_play()
+        yield .5
+        with bpy.context.temp_override(window=window, area=editor,
+                                       region=window_region(editor)):
+            if bpy.context.screen.is_animation_playing:
+                bpy.ops.screen.animation_play()
+        editor.spaces.active.show_backdrop = False
+        yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                        "the native compositor evaluation to finish")
+        for _ in range(3):
+            scene.frame_set(scene.frame_current + 1)
+            yield .05
+        with bpy.context.temp_override(window=window):
+            assert bpy.ops.render.render(write_still=False) == {"FINISHED"}
+        yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                        "the compositor render to finish")
+        path = str(output / name)
+        assert operator("stop_save_timing_recording", filepath=path) == {"FINISHED"}
+        return json.loads(Path(path).read_text(encoding="utf8"))
+
+    yield from capture("compositor-live.json")
+    yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                    "the compositor publication gate")
+    editor.spaces.active.show_backdrop = False
+    yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                    "the compositor backdrop to stop evaluating")
+
+    bake_image = source_image.copy()
+    bake_image.name = "Timing Recording Bake"
+    bake_image.pack()
+    bake_image.colorspace_settings.name = "Non-Color"
+    bake_image.alpha_mode = "CHANNEL_PACKED"
+    bake_image["_pg_next_bake_schema"] = 2
+    bake_image["_pg_next_bake_domain"] = "COMPOSITOR"
+    bake_image["_pg_next_bake_operation"] = "timing-fixture"
+    bake_image["_pg_next_bake_width"] = int(bake_image.size[0])
+    bake_image["_pg_next_bake_height"] = int(bake_image.size[1])
+    grade_node.pg_bake_image = bake_image
+    assert nodes._bake.image_valid(grade_node)
+    grade_node.pg_use_bake = True
+    assert grade_node.pg_use_bake
+    editor.spaces.active.show_backdrop = True
+
+    yield from capture("compositor-baked.json")
+    timing_host = importlib.import_module(extension_name + ".host.timing_recording")
+    original_probe_state = {
+        "frame": (scene.frame_current, scene.frame_subframe),
+        "range": (scene.frame_start, scene.frame_end, scene.use_preview_range,
+                  scene.frame_preview_start, scene.frame_preview_end),
+        "use_bake": grade_node.pg_use_bake,
+        "links": tuple(sorted((link.from_node.name, link.from_socket.name,
+                                link.to_node.name, link.to_socket.name)
+                               for link in grade_node.node_tree.links)),
+    }
+    assert operator("start_compositor_probe") == {"FINISHED"}
+    yield from wait(lambda: nodes.timing_recording.active() is None and can_save(),
+                    "the compositor branch probe", timeout=180.)
+    probe_report = output / "compositor-probe.json"
+    assert operator("save_timing_recording", filepath=str(probe_report)) == {"FINISHED"}
+    assert scene.frame_current == original_probe_state["frame"][0]
+    assert abs(scene.frame_subframe - original_probe_state["frame"][1]) < 1e-6
+    assert (scene.frame_start, scene.frame_end, scene.use_preview_range,
+            scene.frame_preview_start, scene.frame_preview_end) == original_probe_state["range"]
+    assert grade_node.pg_use_bake == original_probe_state["use_bake"]
+    assert tuple(sorted((link.from_node.name, link.from_socket.name,
+                         link.to_node.name, link.to_socket.name)
+                        for link in grade_node.node_tree.links)) == original_probe_state["links"]
+
+    assert operator("start_compositor_probe") == {"FINISHED"}
+    yield from wait(lambda: timing_host._probe_controller is not None
+                    and timing_host._probe_controller.state.status == "running",
+                    "the canceled branch probe to begin playback", timeout=20.)
+    assert operator("cancel_compositor_probe") == {"FINISHED"}
+    yield from wait(lambda: nodes.timing_recording.active() is None and can_save(),
+                    "the canceled compositor branch probe")
+    canceled_probe_report = output / "compositor-probe-canceled.json"
+    assert operator("save_timing_recording", filepath=str(canceled_probe_report)) == {"FINISHED"}
+    assert scene.frame_current == original_probe_state["frame"][0]
+    assert abs(scene.frame_subframe - original_probe_state["frame"][1]) < 1e-6
+    assert (scene.frame_start, scene.frame_end, scene.use_preview_range,
+            scene.frame_preview_start, scene.frame_preview_end) == original_probe_state["range"]
+    assert grade_node.pg_use_bake == original_probe_state["use_bake"]
+    assert tuple(sorted((link.from_node.name, link.from_socket.name,
+                         link.to_node.name, link.to_socket.name)
+                        for link in grade_node.node_tree.links)) == original_probe_state["links"]
+    status["compositor_recordings"] = True
+
+
 def run(status):
     bpy.context.preferences.view.show_splash = False
     bpy.context.preferences.edit.use_global_undo = True
@@ -140,23 +265,51 @@ def run(status):
                                                     cancel=True)
     retry_save()
 
+    yield from compositor_playback(nodes, extension.__name__, window, editor,
+                                   image, output, status)
+
     blend = str(output / "scene.blend")
     assert bpy.ops.wm.save_as_mainfile(filepath=blend, check_existing=False) == {"FINISHED"}
-    assert operator("start_timing_recording") == {"FINISHED"}
+    timing_host = importlib.import_module(extension.__name__ + ".host.timing_recording")
+    assert operator("start_compositor_probe") == {"FINISHED"}
+    yield from wait(lambda: timing_host._probe_controller is not None
+                    and timing_host._probe_controller.state.status == "running",
+                    "the file-load cleanup probe to begin playback", timeout=20.)
     assert bpy.ops.wm.open_mainfile(filepath=blend, load_ui=True) == {"FINISHED"}
-    yield from wait(can_save, "the recording to stop when the file loads")
+    yield from wait(can_save, "the branch probe to restore when the file loads")
     assert operator("save_timing_recording", filepath=str(output / "load.json")) == {"FINISHED"}
     assert not can_save()
+    load_probe = json.loads((output / "load.json").read_text(encoding="utf8"))
+    load_restoration = next(event for event in load_probe["events"]
+                            if event["stage"] == "probe_restoration")
+    assert (load_probe["recording_type"] == "compositor_branch_probe"
+            and load_probe["stop_reason"] == "file_load"
+            and load_restoration["errors"] == []), load_probe
+    assert any(event["stage"] == "compositor_probe_finished"
+               and event.get("forced_cleanup") for event in load_probe["events"])
 
     yield from wait(lambda: not nodes._lifecycle.reset_pending, "Grade recovery after file load")
-    assert operator("start_timing_recording") == {"FINISHED"}
+    assert operator("start_compositor_probe") == {"FINISHED"}
+    yield from wait(lambda: timing_host._probe_controller is not None
+                    and timing_host._probe_controller.state.status == "running",
+                    "the extension-disable cleanup probe to begin playback", timeout=20.)
     addon_utils.disable(extension.__name__, default_set=True, handle_error=errors.append)
     assert not errors and not hasattr(bpy.types, "PG_OT_start_timing_recording"), errors
     assert addon_utils.enable(extension.__name__, default_set=True,
                              handle_error=errors.append) is extension and not errors, errors
+    yield from wait(lambda: not nodes._lifecycle.reset_pending,
+                    "Grade recovery after extension disable")
     assert can_save()
     assert operator("save_timing_recording", filepath=str(output / "disabled.json")) == {"FINISHED"}
     assert not can_save()
+    disabled_probe = json.loads((output / "disabled.json").read_text(encoding="utf8"))
+    disabled_restoration = next(event for event in disabled_probe["events"]
+                                if event["stage"] == "probe_restoration")
+    assert (disabled_probe["recording_type"] == "compositor_branch_probe"
+            and disabled_probe["stop_reason"] == "extension_disabled"
+            and disabled_restoration["errors"] == []), disabled_probe
+    assert any(event["stage"] == "compositor_probe_finished"
+               and event.get("forced_cleanup") for event in disabled_probe["events"])
 
 
 def main():

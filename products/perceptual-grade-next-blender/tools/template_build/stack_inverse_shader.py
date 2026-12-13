@@ -101,8 +101,8 @@ vec3 inverse_adaptance(vec3 chart) {
 vec3 inverse_appearance(vec3 chart) {
     float chroma = length(chart.yz);
     if (parameter_at(appearance_tone).w == 0.0 || chroma == 0.0) return chart;
-    // The total radial gain is bounded below by .1*.1*2^-4.
-    float lo = 0.0, hi = chroma * 1600.0;
+    // The total radial gain is bounded below by .1*2^-4.
+    float lo = 0.0, hi = chroma * 160.0;
     for (int j = 0; j < 32; ++j) {
         float mid = .5*(lo + hi);
         float mapped = stage_appearance6(vec3(chart.x, mid, 0.0)).y;

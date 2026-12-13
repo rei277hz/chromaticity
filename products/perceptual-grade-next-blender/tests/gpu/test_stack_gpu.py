@@ -62,7 +62,7 @@ class LUTGPUComputeTests(unittest.TestCase):
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15))),
-            appearance=AppearanceSettings(saturation_gain=1.1, saturation_contrast=.9,
+            appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=.2, tone_crossover_width=1.5),
             output=OutputSettings(density=.06, saturation_compression=True),
         )
@@ -88,7 +88,7 @@ class LUTGPUComputeTests(unittest.TestCase):
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.)),
                                         half_influence_saturation=.12),
-            appearance=AppearanceSettings(saturation_gain=1.1, saturation_contrast=.9,
+            appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=-1., highlight_chroma=1.),
             output=OutputSettings(density=.06),
         )

@@ -96,7 +96,7 @@ def settings():
                                   cr_balance=0., yb_balance=0., cr_spread=0.,
                                   yb_spread=0., cr_heading=0., yb_heading=0.),
         pg_tone=SimpleNamespace(input_shadows=1., input_midtones=36.54,
-                                input_white=203., input_highlights=1000.,
+                                input_highlights=1000.,
                                 black_compression_nits=0., fit=0.,
                                 peak_nits="1000"))
 

@@ -76,13 +76,13 @@ def solve(compiled, initial, ap1, targets):
     }
 
 
-def prepare_worker(cube_path, variant):
+def prepare_worker(cube_path, variant, weights=None):
     """Prepare one worker's persistent lattice, starts and XLA executable."""
     scene, reference_targets = inputs(cube_path)
     ap1, targets = map(jnp.asarray, (scene, reference_targets))
     starts = initial_points(variant)
     before_compile = perf_counter()
-    compiled = objective.unit_value_gradient.lower(starts[0], ap1, targets).compile()
+    compiled = objective.compile_unit_gradient(starts[0], ap1, targets, weights)
     compile_seconds = perf_counter() - before_compile
 
     def fit_start(index):
@@ -92,7 +92,7 @@ def prepare_worker(cube_path, variant):
             # Replay in the same pinned worker so all 128 independent
             # reference transforms can share the available CPUs.
             _, coords = oracle.replay(record["settings"], scene)
-            record["reference_loss"] = statistics(coords - reference_targets)["loss"]
+            record["reference_loss"] = replay_loss(coords - reference_targets, weights)
         else:
             record = solve(compiled, starts[index], ap1, targets)
         record.update(start=int(index), initial_unit=starts[index].tolist(),
@@ -103,40 +103,54 @@ def prepare_worker(cube_path, variant):
     return fit_start, compile_seconds
 
 
-def run_starts(cube_path, indices, variant="linear"):
-    fit_start, compile_seconds = prepare_worker(cube_path, variant)
+def run_starts(cube_path, indices, variant="linear", weights=None):
+    fit_start, compile_seconds = prepare_worker(cube_path, variant, weights)
     records = [fit_start(index) for index in indices]
     return {"compile_seconds": compile_seconds, "records": records}
 
 
-def statistics(residual):
+def replay_loss(residual, weights):
+    return float(np.average(np.sum(residual**2, axis=-1), weights=weights))
+
+
+def statistics(residual, weights=None):
     delta_e = np.linalg.norm(residual, axis=-1)
+    if weights is None:
+        p95 = np.percentile(delta_e, 95)
+        worst = np.argmax(delta_e)
+    else:
+        supported = np.flatnonzero(weights > 0)
+        order = supported[np.argsort(delta_e[supported])]
+        cumulative = np.cumsum(weights[order])
+        p95 = delta_e[order[np.searchsorted(cumulative, .95 * cumulative[-1])]]
+        worst = supported[np.argmax(delta_e[supported])]
     return {
-        "loss": float(np.mean(delta_e**2)),
-        "mean_delta_e": float(np.mean(delta_e)),
-        "p95_delta_e": float(np.percentile(delta_e, 95)),
-        "max_delta_e": float(np.max(delta_e)),
-        "worst_vertex": int(np.argmax(delta_e)),
+        "loss": replay_loss(residual, weights),
+        "mean_delta_e": float(np.average(delta_e, weights=weights)),
+        "p95_delta_e": float(p95),
+        "max_delta_e": float(delta_e[worst]),
+        "worst_vertex": int(worst),
     }
 
 
-def warm_timing(ap1, targets):
+def warm_timing(ap1, targets, weights):
     # An interior setting avoids interpreting a one-sided display kink at reset
     # as an error in the continuous extension. Use h in normalized slider units.
     widths = np.asarray(linear.UPPER) - np.asarray(linear.LOWER)
     theta = np.asarray(linear.DEFAULTS) + widths * np.array(
         [0.011, 0.002, -0.006, 0.009, -0.012, 0.02, -0.013, 0.007, -0.01])
     device_ap1, device_target = jnp.asarray(ap1), jnp.asarray(targets)
-    objective.slider_gradients(theta, device_ap1, device_target)
+    device_weights = None if weights is None else jnp.asarray(weights)
+    objective.slider_gradients(theta, device_ap1, device_target, device_weights)
     autodiff_times = []
     for _ in range(5):
         before = perf_counter()
-        _, analytic = objective.slider_gradients(theta, device_ap1, device_target)
+        _, analytic = objective.slider_gradients(theta, device_ap1, device_target, device_weights)
         autodiff_times.append(perf_counter() - before)
 
     def value(point):
         _, coordinates = oracle.replay(point, ap1)
-        return np.mean(np.sum((coordinates - targets)**2, axis=-1))
+        return replay_loss(coordinates - targets, weights)
 
     value(theta)
     finite_times = []
@@ -160,23 +174,30 @@ def warm_timing(ap1, targets):
     }
 
 
-def finish(cube_path, output_dir, worker_results, variant="linear", *, utilization=None):
+def finish(cube_path, output_dir, worker_results, variant="linear", weights=None,
+           weight_metadata=None, *, utilization=None):
     ap1, targets = inputs(cube_path)
+    if weight_metadata is None:
+        weight_metadata = {
+            "weights": "uniform" if weights is None else "custom",
+            "weights_sha256": None,
+            "supported_vertices": len(ap1) if weights is None else int(np.count_nonzero(weights)),
+        }
     model = VARIANTS[variant]
     names = model.NAMES
     _, reset = oracle.replay(model.DEFAULTS, ap1)
-    reset_stats = statistics(reset - targets)
+    reset_stats = statistics(reset - targets, weights)
     records = sorted((r for worker in worker_results for r in worker["records"]), key=lambda r: r["start"])
     if model is not full:
         for record in records:
             _, coords = oracle.replay(record["settings"], ap1)
-            record["reference_loss"] = statistics(coords - targets)["loss"]
+            record["reference_loss"] = replay_loss(coords - targets, weights)
     best = min(records, key=lambda r: r["reference_loss"])
     theta = np.array(best["settings"])
     output_codes, best_ucs = oracle.replay(theta, ap1)
     residual = best_ucs - targets
-    stats = statistics(residual)
-    jax_loss, gradients = objective.slider_gradients(theta, ap1, targets)
+    stats = statistics(residual, weights)
+    jax_loss, gradients = objective.slider_gradients(theta, ap1, targets, weights)
     direct_rgb = np.asarray(jax.jit(objective.shape)(theta, ap1))
     linear_disagreement = float(np.max(np.abs(direct_rgb - output_codes**2.4)))
     if not np.isfinite(linear_disagreement) or linear_disagreement > 5e-4:
@@ -191,11 +212,11 @@ def finish(cube_path, output_dir, worker_results, variant="linear", *, utilizati
     _, written = cube.load_cube(cube_path_out)
     written_residual = metric.reference_ucs(written**2.4) - targets
     np.testing.assert_allclose(written_residual, residual, rtol=0, atol=1e-8)
-    encoded_loss = statistics(written_residual)["loss"]
+    encoded_loss = replay_loss(written_residual, weights)
     report = {
         "target": Path(cube_path).name,
         "target_sha256": sha256(Path(cube_path).read_bytes()).hexdigest(),
-        "lattice": {"size": 33, "vertices": len(ap1), "order": "red fastest", "weights": "uniform"},
+        "lattice": {"size": 33, "vertices": len(ap1), "order": "red fastest", **weight_metadata},
         "source": "standard Kodak Cineon on Rec.709/D65; Bradford from/to ACEScg (ACES white)",
         "grade": {
             "linear": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
@@ -205,7 +226,7 @@ def finish(cube_path, output_dir, worker_results, variant="linear", *, utilizati
         }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},
-        "metric": {"name": "mean squared Euclidean Hellwig 2022 J'a'b'", "adopted_white": "D65 Y=100",
+        "metric": {"name": "weighted mean squared Euclidean Hellwig 2022 J'a'b'", "adopted_white": "D65 Y=100",
                    "display_white_Y": 100, "L_A": 20.3, "Y_b": 10, "surround": "Dark",
                    "discount_illuminant": True, "residuals": "candidate minus target in J', a', b'"},
         "search": {"solver": "L-BFGS-B", "seed": SEED,
@@ -219,12 +240,15 @@ def finish(cube_path, output_dir, worker_results, variant="linear", *, utilizati
                  "gradient_per_native_unit": gradients, "jax_loss": jax_loss,
                  "exported_cube_loss": encoded_loss, "max_jax_ocio_linear_rgb_difference": linear_disagreement},
     }
+    if model is not linear:
+        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000,
+                          "remap_fit_domain": "continuous [-2, 2]"}
+        report["fixed_settings"] = model.FIXED_SETTINGS
     if model is linear:
-        report["gradient_check_and_timing"] = warm_timing(ap1, targets)
+        report["gradient_check_and_timing"] = warm_timing(ap1, targets, weights)
     elif model is joint:
-        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000, "remap_fit_domain": "continuous [-2, 2]",
-                          "subtractive_density": 0, "saturation_compression": False}
-        if report["target_sha256"] == BASELINE_TARGET_SHA256:
+        report["tone"].update(subtractive_density=0, saturation_compression=False)
+        if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
             report["linear_baseline"] = {
                 "recorded_loss": BASELINE_LOSS, "source_commit": "41515a6d405c",
                 "combined_tone_and_guards_loss_reduction": BASELINE_LOSS - stats["loss"],
@@ -234,16 +258,15 @@ def finish(cube_path, output_dir, worker_results, variant="linear", *, utilizati
                                 max_iterations=full_search.MAX_ITERATIONS,
                                 correction_pairs=full_search.MEMORY,
                                 start_count=len(records))
-        report["tone"] = {"reference_nits": 203, "peak_anchor_nits": 1000, "remap_fit_domain": "continuous [-2, 2]"}
         report["output"] = {"saturation_compression": True, "hk_repair": True, "native_ap1_projection": True}
         report["search"]["cpu_usage"] = utilization
-        if report["target_sha256"] == BASELINE_TARGET_SHA256:
+        if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
             warm = full_search.warm_settings()
             _, coords = oracle.replay(warm, ap1)
             report["comparison"] = {
                 "recorded_linear_loss": BASELINE_LOSS,
-                "recorded_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
-                "linear_tone_with_compression": statistics(coords - targets),
+                "historical_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
+                "constrained_warm_start_with_compression": statistics(coords - targets, weights),
                 "warm_settings": dict(zip(full.NAMES, warm.tolist(), strict=True)),
             }
     (directory / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

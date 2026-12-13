@@ -11,9 +11,9 @@ Warp has six input hue anchors, shared across all tones, at 30°, 90°, 150°,
 on either side. A hue of 0°, for example, receives equal contributions from
 330° and 30°.
 
-- **Radial Spread** (−100% to +200%) and **Radial Hue Offset** (±180°)
+- **Radial Spread** (−100% to +150%) and **Radial Hue Offset** (±180°)
   change the length and direction of the anchor's own color axis.
-- **Perpendicular Spread** (±95%) and **Perpendicular Hue Offset** (±90°)
+- **Perpendicular Spread** (−95% to +150%) and **Perpendicular Hue Offset** (±90°)
   act on the axis 90° counterclockwise from the anchor. Use these to shape
   neighboring colors while keeping a color on the anchor axis in place.
 - **Exposure** (±0.5 stop) scales signed achromatic lightness and both
@@ -59,8 +59,7 @@ its Adaptance center. The trace shows the selected Grade's final output.
 **Saturation Contrast** pivots around the **Saturation Pivot**. Above 1×, it
 reduces chroma below the pivot and increases it above. The pivot uses the
 HDR Color Picker's compressed saturation coordinate and defaults to 0.5.
-**Saturation Gain** then multiplies chroma uniformly, including at the pivot.
-Both multipliers default to 1×.
+Saturation Contrast defaults to 1×.
 
 Use **Shadow Chroma** or **Highlight Chroma** to add or remove up to four
 stops of chroma in its tonal range. Both adjustments fade to zero at the
@@ -68,9 +67,9 @@ stops of chroma in its tonal range. Both adjustments fade to zero at the
 The default crossover is 0.45. **Tone Crossover Width** sets the
 distance of that fade, from 0.25× to 2× the default distance. In the Tone
 Gizmo, **Appearance Distribution** shows the final output and provides
-draggable guides for the saturation pivot and tonal crossover. The pivot
-handle marks the input saturation. The dashed line tracks its output after
-gain. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
+draggable guides for the saturation pivot and tonal crossover. The pivot handle and dashed guide mark the same saturation. Drag to the left
+of the guide to scale both Linear axis lengths together, or to its right to adjust
+Saturation Contrast. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
 gives +1 stop (2× chroma).
 
 ## Control saturated colors at Output
@@ -79,7 +78,7 @@ Output applies the Helmholtz–Kohlrausch (H–K) lightness repair,
 **Subtractive Density**, and optional **Saturation Compression**, in that order.
 Density darkens chromatic colors by reducing the magnitude of signed achromatic
 lightness while preserving hue and chroma. It leaves exact neutrals alone.
-Density defaults to 0.05. Set it to zero to disable it. At the **Density Pivot**
+Density ranges from 0 to 1 and defaults to 0.05. Set it to zero to disable it. At the **Density Pivot**
 (default 0.70), half the selected density applies.
 
 Enable **Saturation Compression** to roll off the most saturated colors.

@@ -100,7 +100,6 @@ def _bank_settings(settings, sample_index, anchor_limits):
     )
     appearance = replace(
         settings.appearance,
-        saturation_gain=(0.7, 0.85, 1.0, 1.2, 1.4)[sample_index],
         saturation_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
         tone_crossover_width=(0.5, 0.75, 1.0, 1.25, 1.5)[sample_index],
     )

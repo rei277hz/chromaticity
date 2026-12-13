@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import tomllib
 
+import numpy as np
 from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
+from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
-from .stages import DCTL_STAGES
+from .stages import DCTL_OUTPUT_VARIANTS, DCTL_STAGES
 
 
 CONE_DOMAINS = {
@@ -40,9 +42,9 @@ def number(value):
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
     "exposureStops": (-0.5, 0.5, 0.01),
-    "radialSpread": (-100, 200, 0.1),
+    "radialSpread": (-100, 150, 0.1),
     "radialHueOffset": (-180, 180, 0.1),
-    "perpendicularSpread": (-95, 95, 0.1),
+    "perpendicularSpread": (-95, 150, 0.1),
     "perpendicularHueOffset": (-90, 90, 0.1),
 }
 
@@ -119,7 +121,40 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def stage_call(stage):
+def output_gamut_source(fl, aw):
+    def vector(values):
+        return "make_float3(" + ", ".join(map(number, values)) + ")"
+
+    def matrix_literal(matrix):
+        return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
+
+    lines = ["typedef struct { ColorMat high; ColorMat low; } PGOutputGamut;",
+             "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
+    matrices = []
+    # Match the order of the Output Gamut combo box.
+    for index, space in enumerate(("ACEScg", "Linear Rec.2020", "Linear Rec.709")):
+        to_white = linear.bradford(linear.D65, linear.white(space))
+        matrix = np.array(linear.mm(linear.xyz_to_rgb(space), to_white))
+        matrices.append(matrix)
+        high = matrix.astype("f4").astype(float)
+        branch = ("if (gamut == 0)", "else if (gamut == 1)", "else")[index]
+        lines.extend((f"    {branch} {{", f"        result.high = {matrix_literal(high)};",
+                      f"        result.low = {matrix_literal(matrix - high)};", "    }"))
+    lines.extend(("    return result;", "}"))
+    # Choose the brightest float32 D65 neutral inside all three native cubes.
+    white = np.array(linear.xyz(linear.D65))
+    level = np.float32(1024.)
+    tip = (white * float(level)).astype("f4")
+    while np.max(np.asarray(matrices) @ tip) > 1024.:
+        level = np.nextafter(level, np.float32(0.))
+        tip = (white * float(level)).astype("f4")
+    lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(tip)}")
+    white_j = 100. * (3.05 * white_response(fl) / aw) ** GAMMA
+    lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
+    return "\n".join(lines) + "\n"
+
+
+def stage_call(stage, hk_lift_mode=None):
     if stage == "warp6":
         arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
                   for field in WARP_FIELDS]
@@ -127,32 +162,36 @@ def stage_call(stage):
         setup = "    PGWarp6Settings settings = {\n        " + fields + "\n    };\n"
         return setup, "pg_cone_warp6(pixel, settings, direction)"
     if stage == "tone_stage":
-        return "", ("pg_cone_tone_stage(pixel, blackCompression, pg_four(inputShadows, inputMidtones, "
-                    "inputWhite, inputHighlights), remapFit, peakNits, direction)")
+        return "", ("pg_cone_tone_stage(pixel, blackCompression, make_float3(inputShadows, inputMidtones, "
+                    "inputHighlights), remapFit, peakNits, direction)")
     if stage == "adaptation":
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
-        return "", ("pg_cone_appearance(pixel, saturationGain, saturationContrast, saturationPivot, "
+        return "", ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
                     "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage == "output":
-        return "", ("pg_cone_output(pixel, subtractiveDensity, densityPivot, "
-                    "saturationCompression, saturationKnee, saturationCeiling)")
+        arguments = ("pixel, subtractiveDensity, saturationCompression, "
+                     "saturationKnee, saturationCeiling, limitToGamut, outputGamut")
+        if hk_lift_mode is None:
+            return "", "pg_cone_output(" + arguments + ")"
+        return "", ("pg_cone_output_hk_lift(" + arguments +
+                    f", saturatedColorLiftStrength, {hk_lift_mode})")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
-def entry_point(stage):
-    setup, call = stage_call(stage)
+def entry_point(stage, hk_lift_mode=None):
+    setup, call = stage_call(stage, hk_lift_mode)
     overlay = ""
     if stage == "tone_stage":
         overlay = """    if (showToneCurve && result.valid) {
         output = pg_jc_tone_overlay_pixel(output, p_Width, p_Height, p_X, p_Y,
-                    pg_four(inputShadows, inputMidtones, inputWhite, inputHighlights),
+                    make_float3(inputShadows, inputMidtones, inputHighlights),
                     blackCompression, remapFit, peakNits, direction);
     }
 """
@@ -195,16 +234,38 @@ def main():
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
         controls = [control for control in spec if stage in control["stages"]]
+        variant_controls = [control for control in spec if "output_variant" in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
+        if stage == "output":
+            helpers += output_gamut_source(fl, aw)
         headers = STAGE_HEADERS[stage]
-        body = ("/* PG_NUMERICAL_BEGIN */\n" + common + helpers + "".join(header(name) for name in headers)
-                + "/* PG_NUMERICAL_END */\n" + entry_point(stage))
+        numerical = common + helpers + "".join(header(name) for name in headers)
+        body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)
         for locale, messages in catalogs.items():
             suffix = "" if locale == "en" else "-" + locale.replace("_", "-")
             output = args.output_dir / f"Perceptual-Grade-{slug}{suffix}.dctl"
             output.write_text(ui_header(stage, slug, version, controls, messages) + body, encoding="utf-8")
+            if stage == "output":
+                for variant in DCTL_OUTPUT_VARIANTS.values():
+                    variant_slug = variant["slug"]
+                    variant_output = args.output_dir / f"Perceptual-Grade-{variant_slug}{suffix}.dctl"
+                    variant_messages = messages.copy()
+                    bound = variant["lift_bound"]
+                    variant_messages["output.tooltip.compression"] = messages[
+                        f"output.tooltip.hkLift.{bound}.compression"
+                    ]
+                    variant_messages["output.tooltip.limitToGamut"] = messages[
+                        f"output.tooltip.hkLift.{bound}.limit"
+                    ]
+                    variant_body = ("/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n"
+                                    + entry_point(stage, variant["mode"]))
+                    variant_output.write_text(
+                        ui_header(stage, variant_slug, version, controls + variant_controls,
+                                  variant_messages) + variant_body,
+                        encoding="utf-8",
+                    )
 
 
 if __name__ == "__main__":

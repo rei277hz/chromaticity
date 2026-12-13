@@ -10,3 +10,16 @@ DCTL_STAGES = {
     "appearance": "5-Cone-Appearance",
     "output_new": "6-XYZ-Output",
 }
+
+DCTL_OUTPUT_VARIANTS = {
+    "output_source_energy": {
+        "slug": "6-XYZ-Output-SourceEnergy",
+        "mode": 1,
+        "lift_bound": "sourceEnergy",
+    },
+    "output_open": {
+        "slug": "6-XYZ-Output-Open",
+        "mode": 2,
+        "lift_bound": "open",
+    },
+}

@@ -163,12 +163,40 @@ def assert_bake_controls(node, context, warning=None, *, can_bake=None, legacy=F
     assert (legacy_label in observed["labels"]) == legacy, observed["labels"]
 
 
+def assert_shader_branch(node, *, use_bake):
+    reader = nodes.bake_graph.marked(node.node_tree, nodes.bake_graph.READER)
+    live = nodes.bake_graph.marked(node.node_tree, nodes.bake_graph.LIVE)
+    selectors = tuple(item for item in node.node_tree.nodes if item.get(nodes.bake_graph.SELECTOR))
+    assert selectors and all(float(item.inputs[0].default_value) == float(use_bake)
+                            for item in selectors)
+    for selector in selectors:
+        name = selector[nodes.bake_graph.SELECTOR]
+        selected_input = selector.inputs[2] if use_bake else selector.inputs[1]
+        inactive_input = selector.inputs[1] if use_bake else selector.inputs[2]
+        selected_source = reader.outputs[name] if use_bake else live.outputs[name]
+        assert not inactive_input.links
+        assert len(selected_input.links) == 1
+        assert selected_input.links[0].from_socket == selected_source
+
+
 def assert_shader_uses_image(node, image):
     reader = nodes.bake_graph.marked(node.node_tree, nodes.bake_graph.READER)
-    selectors = tuple(item for item in node.node_tree.nodes if item.get(nodes.bake_graph.SELECTOR))
     assert node.pg_use_bake and node.pg_bake_image == image
     assert reader.image == image
-    assert selectors and all(float(item.inputs[0].default_value) == 1.0 for item in selectors)
+    assert_shader_branch(node, use_bake=True)
+
+
+def assert_compositor_branch(node, *, use_bake):
+    tree = node.node_tree
+    selector = nodes.bake_graph.marked(tree, nodes.bake_graph.SELECTOR)
+    live = nodes.bake_graph.marked(tree, nodes.bake_graph.LIVE)
+    reader = nodes.bake_graph.marked(tree, nodes.bake_graph.READER)
+    selected_name = "On" if use_bake else "Off"
+    inactive_name = "Off" if use_bake else "On"
+    selected_source = reader.outputs["Image"] if use_bake else live.outputs["Color"]
+    assert selector.inputs[selected_name].links and len(selector.inputs[selected_name].links) == 1
+    assert selector.inputs[selected_name].links[0].from_socket == selected_source
+    assert not selector.inputs[inactive_name].links
 
 
 def foreground_cycles_settings(scene):
@@ -717,6 +745,7 @@ assert nodes._bake.toggle_available(shader)
 assert nodes._bake.receipt_signature(shader) == nodes._bake.observed_signature(
     shader, nodes._bake.stored_context(shader)), ("manual-off", shader.get(nodes.bake_controller.BAKE_ERROR))
 assert_bake_controls(shader, image_context)
+assert_shader_branch(shader, use_bake=False)
 shader_wrapper = shader.node_tree
 shader_selectors = tuple(item for item in shader_wrapper.nodes
                          if item.get(nodes.bake_graph.SELECTOR))
@@ -724,6 +753,14 @@ assert shader_selectors and all(float(item.inputs[0].default_value) == 0.0
                                 for item in shader_selectors)
 shader.pg_use_bake = True
 assert shader.pg_use_bake and shader.pg_bake_image is not None
+assert_shader_branch(shader, use_bake=True)
+for selector in shader_selectors:
+    name = selector[nodes.bake_graph.SELECTOR]
+    live = nodes.bake_graph.marked(shader.node_tree, nodes.bake_graph.LIVE)
+    shader.node_tree.links.new(live.outputs[name], selector.inputs[1])
+assert nodes.bake_graph.structure_valid(shader.node_tree)
+nodes._bake.reconcile((shader,))
+assert_shader_branch(shader, use_bake=True)
 live_restored = all(float(item.inputs[0].default_value) == 1.0
                     for item in shader_selectors)
 
@@ -1095,7 +1132,20 @@ comp_grade.pg_use_bake = False
 comp_grade.pg_bake_image = shader.pg_bake_image
 comp_grade.pg_use_bake = True
 assert comp_grade.pg_use_bake, comp_grade.get(nodes.bake_controller.BAKE_ERROR)
+assert_compositor_branch(comp_grade, use_bake=True)
+comp_selector = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.SELECTOR)
+comp_live = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.LIVE)
+comp_grade.node_tree.links.new(comp_live.outputs["Color"], comp_selector.inputs["Off"])
+assert nodes.bake_graph.structure_valid(comp_grade.node_tree)
+nodes._bake.reconcile((comp_grade,))
+assert_compositor_branch(comp_grade, use_bake=True)
+comp_reader = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.READER)
+comp_grade.node_tree.links.remove(comp_selector.inputs["On"].links[0])
+assert not nodes.bake_graph.structure_valid(comp_grade.node_tree)
+comp_grade.node_tree.links.new(comp_reader.outputs["Image"], comp_selector.inputs["On"])
+assert nodes.bake_graph.structure_valid(comp_grade.node_tree)
 comp_grade.pg_use_bake = False
+assert_compositor_branch(comp_grade, use_bake=False)
 
 # Render Layers still use the scene engine. This native Compositor Bake
 # should preserve that dependency and the render canvas.

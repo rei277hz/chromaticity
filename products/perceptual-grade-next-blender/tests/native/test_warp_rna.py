@@ -27,7 +27,10 @@ class WarpRnaTests(unittest.TestCase):
         cls.settings_class = type(
             "PGTestWarpSettings",
             (bpy.types.PropertyGroup,),
-            {"__annotations__": cls.host._grade_setting_properties(animatable=True)},
+            {"__annotations__": {
+                **cls.host._grade_setting_properties(animatable=True),
+                **cls.host._tone_setting_properties(animatable=True),
+            }},
         )
         bpy.utils.register_class(cls.settings_class)
         bpy.types.Scene.pg_test_warp = PointerProperty(type=cls.settings_class)
@@ -65,6 +68,20 @@ class WarpRnaTests(unittest.TestCase):
         settings.property_unset(name)
         self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
 
+    def test_tone_landmark_rna_minima_match_the_supported_ordered_ranges(self):
+        expected = {
+            "input_shadows": (.01, 50.),
+            "input_midtones": (.1, 202.4),
+            "input_highlights": (203.6, 10000.),
+        }
+        for field, bounds in expected.items():
+            prop = self.settings.bl_rna.properties[field]
+            with self.subTest(field=field):
+                self.assertAlmostEqual(prop.hard_min, bounds[0], places=4)
+                self.assertAlmostEqual(prop.hard_max, bounds[1], places=4)
+                setattr(self.settings, field, bounds[0])
+        self.assertEqual(self.host._tone_settings(self.settings).input_nits, (.01, .1, 203.6))
+
     def test_legacy_exposure_stops_are_bounded_in_snapshot(self):
         for index, value in enumerate((-.8, .8, -.125)):
             name = f"warp_exposure_stops_{index}"
@@ -75,15 +92,16 @@ class WarpRnaTests(unittest.TestCase):
         self.assertEqual(actual.exposure_stops, (-.5, .5, -.125, 0., 0., 0.))
         self.assertAlmostEqual(self.settings["warp_exposure_stops_0"], -.8)
 
-    def test_authored_spread_ranges_include_the_certified_endpoints(self):
+    def test_authored_spread_ranges_at_all_six_anchors(self):
         expected = {
-            "radial_spread": (-100., 200.),
-            "perpendicular_spread": (-95., 95.),
+            "radial_spread": (-100., 150.),
+            "perpendicular_spread": (-95., 150.),
             "perpendicular_hue_offset": (-90., 90.),
         }
         for field, bounds in expected.items():
-            prop = self.settings.bl_rna.properties[f"warp_{field}_0"]
-            self.assertEqual((prop.hard_min, prop.hard_max), bounds)
+            for anchor in range(6):
+                prop = self.settings.bl_rna.properties[f"warp_{field}_{anchor}"]
+                self.assertEqual((prop.hard_min, prop.hard_max), bounds)
 
     def test_perpendicular_setter_changes_only_selected_perpendicular_controls(self):
         settings = self.settings

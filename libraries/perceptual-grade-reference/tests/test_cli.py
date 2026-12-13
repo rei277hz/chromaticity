@@ -56,7 +56,7 @@ class CLITests(unittest.TestCase):
 
     def test_output_density_controls_round_trip_through_json(self):
         values = [[1., .03, .01], [.01, .2, 2.], [.18, .18, .18]]
-        controls = dict(amount=.45, pivot=.25)
+        controls = dict(amount=1., pivot=.25)
         model = Model(Settings(output_density=OutputDensitySettings(**controls)), 'ACEScg')
         result = self.invoke(dict(values=values, space='ACEScg', output_density=controls))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -65,7 +65,7 @@ class CLITests(unittest.TestCase):
         np.testing.assert_array_equal(actual[-1], values[-1])
         self.assertGreater(np.max(abs(actual - values)), .01)
 
-        invalid = self.invoke(dict(values=values, output_density=dict(controls, amount=.61)))
+        invalid = self.invoke(dict(values=values, output_density=dict(controls, amount=1.01)))
         self.assertNotEqual(invalid.returncode, 0)
 
     def test_unified_chroma_controls_round_trip_through_json(self):

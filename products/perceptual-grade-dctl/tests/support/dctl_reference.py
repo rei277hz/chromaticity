@@ -6,8 +6,8 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
 )
 from color_tools.perceptual_grade_reference.responses import State
 from color_tools.perceptual_grade_reference.export import OutputCompressionSettings
-from color_tools.perceptual_grade_reference.grading import ToneSettings
 from color_tools.perceptual_grade_reference.model import LinearSettings, WHITES, linear_matrix
+from tests.support.stages import DCTL_OUTPUT_VARIANTS
 
 from . import cone_reference
 
@@ -27,11 +27,11 @@ def linear_settings(controls):
 
 
 def tone_settings(controls):
-    defaults = ToneSettings()
-    nits = tuple(controls.get("input" + name, default) for name, default in
-                 zip(("Black", "Shadows", "Midtones", "White", "Highlights"), defaults.input_nits))
-    return ToneSettings(input_nits=nits, peak_nits=PEAKS[controls.get("peakNits", 1)],
-                        fit=controls.get("remapFit", 0))
+    levels = tuple(controls.get("input" + name, default) for name, default in
+                   zip(("Shadows", "Midtones", "Highlights"), ToneStageSettings().input_nits))
+    return ToneStageSettings(input_nits=levels, peak_nits=PEAKS[controls.get("peakNits", 1)],
+                             fit=controls.get("remapFit", 0),
+                             black_compression_nits=controls.get("blackCompression", 0.))
 
 
 def warp6(wire, controls):
@@ -49,7 +49,7 @@ def warp6(wire, controls):
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
     half_saturation = controls.get("halfInfluenceSaturation", .25)
-    for values, low, high in ((exposure, -.5, .5), (radial_spread, -100., 200.), (tangent_spread, -95., 95.),
+    for values, low, high in ((exposure, -.5, .5), (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
                               (radial_offset, -180., 180.), (tangent_offset, -90., 90.),
                               (half_saturation, .05, 1.)):
         if not np.all((low <= values) & (values <= high)):
@@ -114,7 +114,7 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage == "output_new":
+    if stage in ("output_new", *DCTL_OUTPUT_VARIANTS):
         compression = OutputCompressionSettings(
             enabled=bool(controls.get("saturationCompression", False)),
             knee=controls.get("saturationKnee", .7),
@@ -122,7 +122,10 @@ def apply(stage, values, controls):
         )
         return cone_reference.output(values, compression,
                                      density=controls.get("subtractiveDensity", .05),
-                                     pivot=controls.get("densityPivot", .7))
+                                     limit=bool(controls.get("limitToGamut", True)),
+                                     gamut=controls.get("outputGamut", 0),
+                                     hk_lift_mode=DCTL_OUTPUT_VARIANTS.get(stage, {}).get("mode", 0),
+                                     lift_strength=controls.get("saturatedColorLiftStrength", 1.))
     if stage == "warp6":
         return warp6(values, controls)
 
@@ -131,7 +134,6 @@ def apply(stage, values, controls):
     inverse = bool(controls.get("direction", 0))
     if stage == "appearance":
         settings = AppearanceSettings(
-            saturation_gain=controls.get("saturationGain", 1.),
             saturation_contrast=controls.get("saturationContrast", 1.),
             saturation_pivot=controls.get("saturationPivot", .5),
             shadow_chroma=controls.get("shadowChroma", 0.),
@@ -142,10 +144,7 @@ def apply(stage, values, controls):
         grade = AppearanceStage(settings)
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)
     elif stage in ("tone_stage", "adaptation"):
-        levels = tone_settings(controls)
-        tone = ToneStage(ToneStageSettings(input_nits=levels.input_nits[1:], fit=levels.fit,
-                                          peak_nits=levels.peak_nits,
-                                          black_compression_nits=controls.get("blackCompression", 0.)))
+        tone = ToneStage(tone_settings(controls))
         if stage == "tone_stage":
             result = tone.inverse_state(state) if inverse else tone.apply_state(state)
         else:

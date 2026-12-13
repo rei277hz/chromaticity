@@ -11,6 +11,7 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
     AppearanceSettings,
     AppearanceStage,
     ToneStage,
+    ToneStageSettings,
 )
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
 
@@ -21,6 +22,28 @@ def _state(ja, ab):
     chroma = np.hypot(ab[..., 0], ab[..., 1])
     q = np.concatenate((signed_hk(ja, chroma)[..., None], ab), axis=-1)
     return State(q, ja * np.abs(ja))
+
+
+class DctlToneStageTests(unittest.TestCase):
+    def test_tone_landmark_minima(self):
+        minima = (.01, .1, 203.6)
+        settings = ToneStageSettings(input_nits=minima)
+        stage = ToneStage(settings)
+        heights = np.array([0., .1, 1., 10., 100.])
+        mapped = stage.remap(heights)
+        self.assertEqual(mapped[0], 0.)
+        self.assertTrue(np.all(np.diff(mapped) > 0.))
+        np.testing.assert_allclose(stage.inverse(mapped), heights, atol=1.e-12)
+        for index, minimum in enumerate(minima):
+            nits = list(minima)
+            nits[index] = np.nextafter(minimum, 0.)
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                ToneStageSettings(input_nits=nits)
+
+    def test_tone_rejects_unordered_and_out_of_range_landmarks(self):
+        for nits in ((2., 2., 1000.), (2., 203., 1000.), (2., 20., 203.), (2., 20., 10001.)):
+            with self.subTest(nits=nits), self.assertRaises(ValueError):
+                ToneStageSettings(input_nits=nits)
 
 
 class DctlAdaptanceStageTests(unittest.TestCase):
@@ -138,9 +161,8 @@ class DctlAppearanceStageTests(unittest.TestCase):
         at_crossover = _state(crossover, [20.0, 0.0])
         np.testing.assert_array_equal(stage.apply_state(at_crossover).q, at_crossover.q)
 
-    def test_gain_contrast_and_tonal_controls_invert_in_float_and_scaled_paths(self):
+    def test_contrast_and_tonal_controls_invert_in_float_and_scaled_paths(self):
         settings = AppearanceSettings(
-            saturation_gain=1.7,
             saturation_contrast=0.65,
             saturation_pivot=0.37,
             shadow_chroma=1.25,

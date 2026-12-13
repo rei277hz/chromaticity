@@ -12,7 +12,7 @@ _FIELDS = ("exposure_stops", "radial_spread", "radial_hue_offset",
 NAMES = tuple(f"warp_{field}_{int(degrees)}" for degrees in ANCHOR_DEGREES for field in _FIELDS) + (
     "warp_half_influence_saturation",)
 LOWER = np.r_[np.tile([-.5, -100., -180., -95., -90.], 6), .05]
-UPPER = np.r_[np.tile([.5, 200., 180., 95., 90.], 6), 1.]
+UPPER = np.r_[np.tile([.5, 150., 180., 150., 90.], 6), 1.]
 DEFAULTS = np.r_[np.zeros(30), Warp6Settings().half_influence_saturation]
 
 _ANGLES = np.radians(ANCHOR_DEGREES)

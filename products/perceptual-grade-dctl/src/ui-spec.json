@@ -198,7 +198,7 @@
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 36.54,
     "min": 0.1,
-    "max": 250,
+    "max": 202.4,
     "step": 0.1,
     "options": null,
     "label_id": "control.input_midtones.label",
@@ -208,24 +208,10 @@
     "stages": [
       "tone_stage"
     ],
-    "name": "inputWhite",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 203,
-    "min": 10,
-    "max": 1000,
-    "step": 0.1,
-    "options": null,
-    "label_id": "control.input_white.label",
-    "tooltip_id": "tooltip.tone.white"
-  },
-  {
-    "stages": [
-      "tone_stage"
-    ],
     "name": "inputHighlights",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 1000,
-    "min": 100,
+    "min": 203.6,
     "max": 10000,
     "step": 0.1,
     "options": null,
@@ -418,19 +404,6 @@
     "stages": [
       "appearance"
     ],
-    "name": "saturationGain",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 1,
-    "min": 0.1,
-    "max": 4,
-    "step": 0.01,
-    "label_id": "appearance.saturationGain",
-    "tooltip_id": "appearance.tooltip.saturationGain"
-  },
-  {
-    "stages": [
-      "appearance"
-    ],
     "name": "saturationContrast",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 1,
@@ -548,24 +521,11 @@
     "name": "subtractiveDensity",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0.05,
-    "min": 0,
-    "max": 0.6,
+    "min": -0.4,
+    "max": 1,
     "step": 0.01,
     "label_id": "output.subtractiveDensity",
     "tooltip_id": "output.tooltip.subtractiveDensity"
-  },
-  {
-    "stages": [
-      "output"
-    ],
-    "name": "densityPivot",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0.7,
-    "min": 0.05,
-    "max": 2,
-    "step": 0.01,
-    "label_id": "output.densityPivot",
-    "tooltip_id": "output.tooltip.densityPivot"
   },
   {
     "stages": [
@@ -602,5 +562,38 @@
     "step": 0.01,
     "label_id": "output.saturationCeiling",
     "tooltip_id": "output.tooltip.saturationCeiling"
+  },
+  {
+    "stages": [
+      "output_variant"
+    ],
+    "name": "saturatedColorLiftStrength",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "output.saturatedColorLiftStrength",
+    "tooltip_id": "output.tooltip.saturatedColorLiftStrength"
+  },
+  {
+    "stages": ["output"],
+    "name": "limitToGamut",
+    "type": "DCTLUI_CHECK_BOX",
+    "default": 1,
+    "label_id": "output.limitToGamut",
+    "tooltip_id": "output.tooltip.limitToGamut"
+  },
+  {
+    "stages": ["output"],
+    "name": "outputGamut",
+    "type": "DCTLUI_COMBO_BOX",
+    "default": 0,
+    "options": [
+      ["G_AP1", "G_REC2020", "G_REC709"],
+      ["output.ap1", "output.rec2020", "output.rec709"]
+    ],
+    "label_id": "output.gamut",
+    "tooltip_id": "output.tooltip.gamut"
   }
 ]

@@ -2,7 +2,7 @@
 
 ## Current six-stage Grade parameter bank
 
-Parameter schema 17 stores the complete Grade in one 512 × 1 RGBA32F image
+Parameter schema 18 stores the complete Grade in one 512 × 1 RGBA32F image
 per bank. The two banks each contain the Tone table, Linear and Export
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
 six Warp anchor records with a shared exposure half-influence saturation.
@@ -465,8 +465,8 @@ not pass through unchanged.
 
 `LinearSettings.balance` uses reference gain `2**(-balance)`. A future adapter
 for the old UI must negate its convention. `matrix` replaces the derived XYZ
-transform and may be singular. `ToneSettings` has four `input_nits` for
-Shadows, Midtones, White and Highlights, plus `fit`, `reference_nits` and
+transform and may be singular. `ToneSettings` has three editable `input_nits` for Shadows (0.01–50),
+Midtones (0.1–202.4) and Highlights (203.6–10000). Input White is fixed at 203 nits. It also specifies `fit`, `reference_nits` and
 `peak_nits`. Black Compression is a separate reversible control. After
 reconstructing the pre-Warp state, Grade Stack inversion undoes the two
 Unified Chroma maps analytically at the Tone output's `|J_A|`. It then solves

@@ -58,7 +58,7 @@ nonzero \(T\), bisect \(m=W(q-mT)\) on \([0,5/4]\) and recover the input
 as \(q-mT\). The forward coordinate along \(T\) is strictly increasing, so
 the bracket contains exactly one root.
 Appearance first inverts the faded stop gain on chroma radius, then undoes
-Saturation Gain and Saturation Contrast. The radial derivative is positive
+Saturation Contrast. The radial derivative is positive
 throughout the full ±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
 establish both monotonicity results in exact arithmetic. Output's optional
 saturation shoulder and Density have inverse operations within their valid
