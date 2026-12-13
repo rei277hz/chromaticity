@@ -19,6 +19,12 @@ selected_chart_size = read_config(
     "1024",
 )
 
+selected_saturation_response_dataset = read_config(
+    "grading-image-study",
+    "saturation_response_dataset",
+    "saturation-by-hue-and-lightness",
+)
+
 python_tool(
     name = "study_tool",
     main_module = "study",
@@ -68,6 +74,25 @@ python_tool(
 )
 
 python_tool(
+    name = "saturation_response_tool",
+    main_module = "saturation_response",
+    srcs = {
+        "chart_report.py": "src/chart_report.py",
+        "chart_statistics.py": "src/chart_statistics.py",
+        "chart_study.py": "src/chart_study.py",
+        "saturation_response.py": "src/saturation_response.py",
+        "saturation_response_report.py": "src/saturation_response_report.py",
+        "study.py": "src/study.py",
+    },
+    deps = [
+        "//libraries/color-core:runtime",
+        "//third_party:matplotlib",
+        "//third_party/lut-fit:openexr",
+        "//third_party:numpy",
+    ],
+)
+
+python_tool(
     name = "appearance_chart_tool",
     main_module = "generate_appearance_chart",
     srcs = {
@@ -93,6 +118,13 @@ python_test(
     srcs = ["tests/test_cube_chart.py"],
     base_module = "",
     deps = [":appearance_chart_tool_sources"],
+)
+
+python_test(
+    name = "saturation_response_tests",
+    srcs = ["tests/test_saturation_response.py"],
+    base_module = "",
+    deps = [":saturation_response_tool_sources"],
 )
 
 generate(
@@ -130,6 +162,14 @@ source_tree(
     srcs = {
         path[len("datasets/saturation-by-hue-and-lightness/"):]: path
         for path in glob(["datasets/saturation-by-hue-and-lightness/*"])
+    },
+)
+
+source_tree(
+    name = "saturation_response_dataset",
+    srcs = {
+        path[len("datasets/" + selected_saturation_response_dataset + "/"):]: path
+        for path in glob(["datasets/" + selected_saturation_response_dataset + "/*"])
     },
 )
 
@@ -171,5 +211,21 @@ generate(
         "analysis": "analysis.json",
     },
     tool = ":saturation_by_hue_lightness_tool",
+)
+
+generate(
+    name = "saturation_response",
+    args = ["--input-dir", "$(location :saturation_response_dataset)"],
+    outputs = {
+        "report": "study.md",
+        "saturation_plot": "saturation-response-curves.png",
+        "lightness_plot": "lightness-response-curves.png",
+        "hue_shift_plot": "hue-shift-response-curves.png",
+        "saturation_curves": "saturation-response-curves.csv",
+        "lightness_curves": "lightness-response-curves.csv",
+        "hue_shift_curves": "hue-shift-by-lightness.csv",
+        "analysis": "analysis.json",
+    },
+    tool = ":saturation_response_tool",
 )
 

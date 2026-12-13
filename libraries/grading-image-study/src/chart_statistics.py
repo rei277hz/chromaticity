@@ -34,14 +34,14 @@ def _bin_median(sorted_values, start, stop):
     return lower / 2.0 + upper / 2.0
 
 
-def _rank_bins(values):
+def _rank_bins(values, requested_bin_count=RANK_BIN_COUNT):
     """Build tie-preserving quantile labels and metadata for one coordinate."""
     count = values.size
     labels = np.full(count, INVALID_BIN, dtype=np.uint8)
     if count == 0:
         return labels, {
             "bins": [],
-            "requested_bin_count": RANK_BIN_COUNT,
+            "requested_bin_count": requested_bin_count,
             "actual_bin_count": 0,
         }
 
@@ -53,13 +53,13 @@ def _rank_bins(values):
     if finite_count == 0:
         return labels, {
             "bins": [],
-            "requested_bin_count": RANK_BIN_COUNT,
+            "requested_bin_count": requested_bin_count,
             "actual_bin_count": 0,
         }
 
     finite_values = sorted_values[finite_start:finite_stop]
     finite_order = order[finite_start:finite_stop]
-    requested_bins = min(RANK_BIN_COUNT, finite_count)
+    requested_bins = min(requested_bin_count, finite_count)
     boundaries = [0]
     for bin_index in range(1, requested_bins):
         target_rank = bin_index * finite_count // requested_bins
@@ -91,7 +91,7 @@ def _rank_bins(values):
     del order, sorted_values, finite_values, finite_order, sorted_labels
     return labels, {
         "bins": bins,
-        "requested_bin_count": RANK_BIN_COUNT,
+        "requested_bin_count": requested_bin_count,
         "actual_bin_count": bin_count,
         "strategy": "equal-population rank bins with identical values kept together",
     }
