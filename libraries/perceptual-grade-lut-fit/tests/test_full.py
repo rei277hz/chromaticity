@@ -5,26 +5,29 @@ import jax
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import (
-    ap1_guard, cube, full, full_density_after, full_density_before, full_density_before_gradual, joint,
+    ap1_guard, cube, full, full_density_after, full_density_after_exponential,
+    full_density_after_gradual, full_density_after_gradual_exponential, joint,
     linear, metric, objective, oracle, stages, tone, warp,
 )
 
 
 class FullFitTests(unittest.TestCase):
-    def test_density_variants_keep_compression_and_skip_both_output_guards(self):
+    def test_density_and_saturation_variants_skip_both_output_guards(self):
         theta = full.DEFAULTS.copy()
         theta[full.NAMES.index("subtractive_density")] = .7
         scene = linear.cineon_to_ap1(cube.coordinates(5))
 
-        for model, variant, density_before, density_gradual in (
-                (full_density_after, "full-density-after", False, False),
-                (full_density_before, "full-density-before", True, False),
-                (full_density_before_gradual, "full-density-before-gradual", True, True)):
+        for model, variant, density_gradual, saturation_curve in (
+                (full_density_after, "full-density-after-rational", False, "rational"),
+                (full_density_after_exponential, "full-density-after-exponential", False, "exponential"),
+                (full_density_after_gradual, "full-density-after-gradual-rational", True, "rational"),
+                (full_density_after_gradual_exponential,
+                 "full-density-after-gradual-exponential", True, "exponential")):
             expected = full.guarded_ap1(
-                scene, theta, density_before=density_before, density_gradual=density_gradual,
+                scene, theta, density_gradual=density_gradual, saturation_curve=saturation_curve,
                 hk_repair=False, ap1_limit=False)
             reference_expected = full.reference_guarded_ap1(
-                scene, theta, density_before=density_before, density_gradual=density_gradual,
+                scene, theta, density_gradual=density_gradual, saturation_curve=saturation_curve,
                 hk_repair=False, ap1_limit=False)
             np.testing.assert_allclose(expected, reference_expected, atol=5e-7, rtol=2e-7)
             self.assertIs(objective.controls(theta, variant), model)
@@ -89,34 +92,34 @@ class FullFitTests(unittest.TestCase):
         scene = linear.cineon_to_ap1(cube.coordinates(5))
         codes, _ = oracle.replay(theta, scene)
         np.testing.assert_allclose(objective.shape(theta, scene), codes**2.4, atol=5e-4)
-        before_codes, _ = oracle.replay(theta, scene, variant="full-density-before")
-        before_shape = jax.jit(objective.shape_for("full-density-before"))(theta, scene)
-        np.testing.assert_allclose(before_shape, before_codes**2.4, atol=5e-4)
-        after_codes, _ = oracle.replay(theta, scene, variant="full-density-after")
-        after_shape = jax.jit(objective.shape_for("full-density-after"))(theta, scene)
-        np.testing.assert_allclose(after_shape, after_codes**2.4, atol=5e-4)
-        gradual_codes, _ = oracle.replay(theta, scene, variant="full-density-before-gradual")
-        gradual_shape = jax.jit(objective.shape_for("full-density-before-gradual"))(theta, scene)
-        np.testing.assert_allclose(gradual_shape, gradual_codes**2.4, atol=5e-4)
-        self.assertIsNot(full_density_before, full)
-        self.assertIsNot(full_density_after, full)
-        self.assertIsNot(full_density_before_gradual, full)
-        self.assertEqual(full_density_before.NAMES, full.NAMES)
+        variants = (
+            (full_density_after, "full-density-after-rational"),
+            (full_density_after_exponential, "full-density-after-exponential"),
+            (full_density_after_gradual, "full-density-after-gradual-rational"),
+            (full_density_after_gradual_exponential, "full-density-after-gradual-exponential"),
+        )
+        for model, variant in variants:
+            codes, _ = oracle.replay(theta, scene, variant=variant)
+            shape = jax.jit(objective.shape_for(variant))(theta, scene)
+            np.testing.assert_allclose(shape, codes**2.4, atol=5e-4)
+            self.assertIsNot(model, full)
+            self.assertEqual(model.NAMES, full.NAMES)
 
         # Sample smooth, chromatic points over several stops. The separate
         # stage tests exercise the neutral axis, branching surfaces and reset.
         rng = np.random.default_rng(2383)
         scene = np.exp2(rng.uniform(-3, 3, (48, 1))) * rng.uniform(.04, .9, (48, 3))
         target = metric.reference_ucs(np.full_like(scene, .18))
-        after_loss = jax.jit(objective.loss_for("full-density-after"))
-        before_loss = jax.jit(objective.loss_for("full-density-before"))
-        gradual_loss = jax.jit(objective.loss_for("full-density-before-gradual"))
+        scores = {
+            variant: jax.jit(objective.loss_for(variant))
+            for _, variant in variants
+        }
         widths = np.r_[linear.UPPER - linear.LOWER, tone.UPPER - tone.LOWER,
                        warp.UPPER - warp.LOWER, stages.UPPER - stages.LOWER]
-        for variant, score in (("after", after_loss), ("before", before_loss),
-                               ("before-gradual", gradual_loss)):
+        for _, variant in variants:
+            score = scores[variant]
             _, variant_gradient = objective.slider_gradients(
-                theta, scene, target, variant=f"full-density-{variant}")
+                theta, scene, target, variant=variant)
             self.assertEqual(tuple(variant_gradient), full.NAMES)
             for i, (name, step) in enumerate(zip(full.NAMES, widths * 1e-7, strict=True)):
                 with self.subTest(variant=variant, slider=name):
@@ -133,7 +136,7 @@ class FullFitTests(unittest.TestCase):
             if invalid == "warp":
                 theta[full.NAMES.index("warp_radial_spread_30")] = -100.
             else:
-                theta[-2] = theta[-1]
+                theta[-1] = 4.01
             for forward in (objective.shape, oracle.replay):
                 with self.subTest(settings=invalid, forward=forward.__name__), self.assertRaises(ValueError):
                     forward(theta, scene)

@@ -1,4 +1,4 @@
-"""Full Grade fit with density after the Appearance controls."""
+"""Full Grade fit with fast After density and a Rational shoulder."""
 from . import full
 
 WARP = full.WARP
@@ -16,9 +16,11 @@ warp_certified_unit = full.warp_certified_unit
 
 def guarded_ap1(graded_ap1, theta, black_j=None):
     return full.guarded_ap1(
-        graded_ap1, theta, black_j, density_before=False, hk_repair=False, ap1_limit=False)
+        graded_ap1, theta, black_j, density_gradual=False, saturation_curve="rational",
+        hk_repair=False, ap1_limit=False)
 
 
 def reference_guarded_ap1(graded_ap1, theta):
     return full.reference_guarded_ap1(
-        graded_ap1, theta, density_before=False, hk_repair=False, ap1_limit=False)
+        graded_ap1, theta, density_gradual=False, saturation_curve="rational",
+        hk_repair=False, ap1_limit=False)

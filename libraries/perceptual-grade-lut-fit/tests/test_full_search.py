@@ -20,13 +20,17 @@ class FullSearchTests(unittest.TestCase):
         np.testing.assert_allclose(full.from_unit(starts[0]), full.DEFAULTS, atol=1e-10)
         np.testing.assert_allclose(full.from_unit(starts[1]), warm, atol=1e-10)
 
-    def test_density_order_fits_share_the_same_first_32_starts(self):
-        before = optimizer.initial_points("full-density-before")
-        after = optimizer.initial_points("full-density-after")
-        gradual = optimizer.initial_points("full-density-before-gradual")
-        self.assertEqual(before.shape, (128, len(full.NAMES)))
-        np.testing.assert_array_equal(before[:32], after[:32])
-        np.testing.assert_array_equal(before[:32], gradual[:32])
+    def test_density_and_shoulder_fits_share_the_same_first_32_starts(self):
+        variants = (
+            "full-density-after-rational",
+            "full-density-after-exponential",
+            "full-density-after-gradual-rational",
+            "full-density-after-gradual-exponential",
+        )
+        starts = [optimizer.initial_points(variant) for variant in variants]
+        self.assertTrue(all(points.shape == (128, len(full.NAMES)) for points in starts))
+        for points in starts[1:]:
+            np.testing.assert_array_equal(starts[0][:32], points[:32])
 
     def test_certificate_blocks_geometry_while_other_sliders_improve(self):
         initial = full.to_unit(full.DEFAULTS)

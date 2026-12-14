@@ -5,7 +5,8 @@ import numpy as np
 import PyOpenColorIO as ocio
 
 from . import (
-    full, full_density_after, full_density_before, full_density_before_gradual, joint, linear,
+    full, full_density_after, full_density_after_exponential, full_density_after_gradual,
+    full_density_after_gradual_exponential, joint, linear,
 )
 from .metric import reference_ucs
 
@@ -35,16 +36,16 @@ def replay(theta, input_ap1, *, variant="full"):
     if theta.size == len(joint.NAMES):
         graded = joint.reference_guarded_ap1(graded, theta[9:])
     elif theta.size == len(full.NAMES):
-        if variant == "full-density-before":
-            graded = full_density_before.reference_guarded_ap1(graded, theta)
-        elif variant == "full-density-before-gradual":
-            graded = full_density_before_gradual.reference_guarded_ap1(graded, theta)
-        elif variant == "full-density-after":
-            graded = full_density_after.reference_guarded_ap1(graded, theta)
-        elif variant == "full":
-            graded = full.reference_guarded_ap1(graded, theta)
-        else:
-            raise ValueError(f"Unknown full-fit ordering {variant}")
+        model = {
+            "full": full,
+            "full-density-after-rational": full_density_after,
+            "full-density-after-exponential": full_density_after_exponential,
+            "full-density-after-gradual-rational": full_density_after_gradual,
+            "full-density-after-gradual-exponential": full_density_after_gradual_exponential,
+        }.get(variant)
+        if model is None:
+            raise ValueError(f"Unknown full-fit variant {variant}")
+        graded = model.reference_guarded_ap1(graded, theta)
     codes = display_encoded(graded)
     # OCIO's XYZ/display matrix round-trip can leave float noise at a
     # nominally zero Rec.709 channel. Apply the physical SDR display range.

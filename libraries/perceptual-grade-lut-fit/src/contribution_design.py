@@ -41,7 +41,7 @@ STAGES = {
         DENSITY: ("subtractive_density", "density_knee"),
     },
     "XYZ Output": {
-        "Saturation Shoulder": ("saturation_knee", "saturation_ceiling"),
+        "Saturation Shoulder": ("saturation_knee", "saturation_compression_amount"),
     },
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}

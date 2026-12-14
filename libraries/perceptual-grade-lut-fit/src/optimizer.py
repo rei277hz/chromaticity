@@ -12,8 +12,8 @@ from scipy.optimize import minimize
 from scipy.stats import qmc
 
 from . import (
-    cube, full, full_density_after, full_density_before, full_density_before_gradual, full_search,
-    joint, linear, metric, objective, oracle, tone,
+    cube, full, full_density_after, full_density_after_exponential, full_density_after_gradual,
+    full_density_after_gradual_exponential, full_search, joint, linear, metric, objective, oracle, tone,
 )
 
 SEED = 2383
@@ -23,12 +23,14 @@ VARIANTS = {
     "linear": linear,
     "linear-tone": joint,
     "full": full,
-    "full-density-after": full_density_after,
-    "full-density-before": full_density_before,
-    "full-density-before-gradual": full_density_before_gradual,
+    "full-density-after-rational": full_density_after,
+    "full-density-after-exponential": full_density_after_exponential,
+    "full-density-after-gradual-rational": full_density_after_gradual,
+    "full-density-after-gradual-exponential": full_density_after_gradual_exponential,
 }
 FULL_FIT_VARIANTS = frozenset((
-    "full", "full-density-after", "full-density-before", "full-density-before-gradual",
+    "full", "full-density-after-rational", "full-density-after-exponential",
+    "full-density-after-gradual-rational", "full-density-after-gradual-exponential",
 ))
 
 # Independent OCIO replay from the original Linear run (commit 41515a6d405c).
@@ -236,13 +238,18 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
             "linear-tone": "D65 XYZ Linear + continuous Tone, physical H–K export repair and native AP1 cube guard",
             "full": "Linear, Warp, continuous Tone, Adaptance, Appearance with density after its controls, "
                     "H–K export repair, saturation compression, native AP1 cube guard",
-            "full-density-after": "Linear, Warp, continuous Tone, Adaptance, Appearance with density after its controls, "
-                                  "saturation compression, no H–K export repair or native AP1 cube guard",
-            "full-density-before": "Linear, Warp, continuous Tone, Adaptance, Appearance with density before its controls, "
-                                   "saturation compression, no H–K export repair or native AP1 cube guard",
-            "full-density-before-gradual": "Linear, Warp, continuous Tone, Adaptance, Appearance with gradual density "
-                                           "before its controls, saturation compression, no H–K export repair or native "
-                                           "AP1 cube guard",
+            "full-density-after-rational": "Linear, Warp, continuous Tone, Adaptance, Appearance with fast density "
+                                           "after its controls, Rational saturation compression, no H–K export repair "
+                                           "or native AP1 cube guard",
+            "full-density-after-exponential": "Linear, Warp, continuous Tone, Adaptance, Appearance with fast density "
+                                              "after its controls, Exponential saturation compression, no H–K export "
+                                              "repair or native AP1 cube guard",
+            "full-density-after-gradual-rational": "Linear, Warp, continuous Tone, Adaptance, Appearance with gradual "
+                                                   "density after its controls, Rational saturation compression, no "
+                                                   "H–K export repair or native AP1 cube guard",
+            "full-density-after-gradual-exponential": "Linear, Warp, continuous Tone, Adaptance, Appearance with "
+                                                      "gradual density after its controls, Exponential saturation "
+                                                      "compression, no H–K export repair or native AP1 cube guard",
         }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},
@@ -280,13 +287,17 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
                                 start_count=len(records))
         report["appearance"] = {
             "subtractive_density": True,
-            "density_order": "before_controls" if variant in (
-                "full-density-before", "full-density-before-gradual") else "after_controls",
-            "density_curve": "rational" if variant == "full-density-before-gradual" else "exponential",
+            "density_order": "after_controls",
+            "density_curve": "rational" if "gradual" in variant else "exponential",
         }
+        saturation_curve = "exponential" if variant.endswith("exponential") else "rational"
         has_output_guards = variant == "full"
         report["output"] = {
             "saturation_compression": True,
+            "saturation_curve": saturation_curve,
+            "saturation_knee": float(theta[full.NAMES.index("saturation_knee")]),
+            "saturation_compression_amount": float(
+                theta[full.NAMES.index("saturation_compression_amount")]),
             "hk_repair": has_output_guards,
             "native_ap1_projection": has_output_guards,
         }

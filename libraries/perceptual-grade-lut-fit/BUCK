@@ -183,12 +183,17 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
 ) for _ in _PRIVATE_INPUT for variant in ["linear-tone"]]
 
 [generate(
-    name = "fit-full-density-" + ordering + "-32",
-    args = ["--cube", "$(location :target_lut)", "--variant", "full-density-" + ordering, "--starts", "32"],
+    name = "fit-" + variant + "-32",
+    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "32"],
     outputs = {
-        "cube": "full-density-" + ordering + ".cube",
+        "cube": variant + ".cube",
         "report": "report.json",
         "residuals": "residuals.npy",
     },
     tool = ":runner",
-) for _ in _PRIVATE_INPUT for ordering in ["before", "after", "before-gradual"]]
+) for _ in _PRIVATE_INPUT for variant in [
+    "full-density-after-rational",
+    "full-density-after-exponential",
+    "full-density-after-gradual-rational",
+    "full-density-after-gradual-exponential",
+]]

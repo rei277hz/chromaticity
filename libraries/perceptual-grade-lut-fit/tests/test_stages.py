@@ -21,31 +21,56 @@ class StageTests(unittest.TestCase):
             actual = stages.apply(samples, sliders)
             expected = stages.reference_apply(samples, sliders)
             np.testing.assert_allclose(actual, expected, atol=4e-13, rtol=3e-14)
-            np.testing.assert_allclose(stages.output(actual, sliders),
-                                       stages.reference_output(expected, sliders),
-                                       atol=8e-13, rtol=3e-14)
+            for curve in ("rational", "exponential"):
+                np.testing.assert_allclose(
+                    stages.output(actual, sliders, curve),
+                    stages.reference_output(expected, sliders, curve),
+                    atol=8e-13, rtol=3e-14)
         np.testing.assert_array_equal(stages.apply(samples, stages.DEFAULTS), samples)
 
-    def test_ordered_compression_and_physical_limits(self):
-        sliders = stages.DEFAULTS.copy()
-        sliders[-2:] = [.5, .9]
-        samples = np.array([[0., 5., -1.], [0., 0., 0.], [-5., 2.5, 0.],
-                            [5., 0., -2.4], [5., 2.000001, 1.5], [5., 1.e8, 0.]])
-        result = np.asarray(stages.output(samples, sliders))
-        np.testing.assert_allclose(result, stages.reference_output(samples, sliders), atol=5e-14)
-        np.testing.assert_array_equal(result[0], 0.)
-        np.testing.assert_array_equal(result[1:4], samples[1:4])
-        self.assertLess(result[5, 1], 4.5)
-        self.assertGreater(result[5, 1], 4.49999)
+    def test_saturation_amount_curves_are_continuous_and_monotone(self):
+        theta = stages.DEFAULTS.copy()
+        theta[-2:] = [.4, 0.]
+        saturation = np.array([0., .2, .4, .400001, .6, 1., 10., 1.e6])
+        ja = np.full_like(saturation, 100.)
+        a = saturation * ja / np.sqrt(1. + .25**2)
+        points = np.column_stack((ja, a, -.25 * a))
+        for curve in ("rational", "exponential"):
+            identity = np.asarray(stages.output(points, theta, curve))
+            np.testing.assert_array_equal(identity, points)
+            outputs = []
+            for amount in (0., .5, 2., 4.):
+                controls = theta.copy()
+                controls[-1] = amount
+                result = np.asarray(stages.output(points, controls, curve))
+                np.testing.assert_allclose(
+                    result, stages.reference_output(points, controls, curve),
+                    rtol=1.e-10, atol=3e-13)
+                np.testing.assert_array_equal(result[:, 0], ja)
+                np.testing.assert_allclose(result[1:, 2] / result[1:, 1], -.25, atol=2e-15)
+                outputs.append(np.hypot(result[:, 1], result[:, 2]) / ja)
+            outputs = np.asarray(outputs)
+            self.assertTrue(np.all(np.diff(outputs[:, 3:], axis=0) <= 1.e-14))
+            np.testing.assert_allclose(outputs[:, :3], np.tile(saturation[:3], (4, 1)),
+                                       atol=5e-13)
+            np.testing.assert_allclose(outputs[2, -1], .9, atol=2.e-6)
 
-        sliders[-2:] = [1., 1.5]
-        np.testing.assert_allclose(stages.to_unit(sliders)[-2], .5, atol=1e-15)
-        joint = np.asarray(stages.output(samples, sliders))
-        np.testing.assert_allclose(joint, stages.reference_output(samples, sliders), atol=5e-14)
-        self.assertGreater(joint[-1, 1], result[-1, 1])
-        np.testing.assert_array_equal(joint[:, 0], samples[:, 0])
+        zero_energy = np.array([[0., 5., -2.]])
+        np.testing.assert_array_equal(stages.output(zero_energy, theta, "rational"), zero_energy)
+        theta[-1] = 2.
+        for curve in ("rational", "exponential"):
+            np.testing.assert_array_equal(stages.output(zero_energy, theta, curve), np.zeros_like(zero_energy))
 
-    def test_density_knee_curve_and_order_variants(self):
+        def exponential_channel(amount):
+            controls = jnp.asarray(theta).at[-1].set(amount)
+            return stages.output(jnp.asarray(points[5:6]), controls, "exponential")[0, 1]
+
+        derivative = jax.grad(exponential_channel)(0.)
+        forward_difference = (exponential_channel(1.e-6) - exponential_channel(0.)) / 1.e-6
+        self.assertTrue(np.isfinite(derivative))
+        np.testing.assert_allclose(derivative, forward_difference, rtol=2.e-6, atol=1.e-7)
+
+    def test_density_knee_curve_and_after_variants(self):
         settings = stages.DEFAULTS.copy()
         settings[stages.NAMES.index("subtractive_density")] = .7
         settings[stages.NAMES.index("density_knee")] = .4
@@ -53,10 +78,7 @@ class StageTests(unittest.TestCase):
         samples = np.column_stack((np.full(len(saturation), 40.), 40. * saturation,
                                   np.zeros_like(saturation)))
         after = np.asarray(stages.apply(samples, settings))
-        before = np.asarray(stages.apply(samples, settings, density_before=True))
         np.testing.assert_allclose(after, stages.reference_apply(samples, settings), atol=2e-12)
-        np.testing.assert_allclose(before, stages.reference_apply(samples, settings, density_before=True),
-                                   atol=2e-12)
 
         weight = -np.expm1(-np.maximum(saturation - .4, 0.)**2 / .4**2)
         gain = 10. ** (-.7 * weight)
@@ -75,12 +97,8 @@ class StageTests(unittest.TestCase):
             .4**2 + np.maximum(saturation - .4, 0.)**2)
         gradual_gain = 10. ** (-.7 * gradual_weight)
         gradual_after = np.asarray(stages.apply(samples, settings, density_gradual=True))
-        gradual_before = np.asarray(stages.apply(
-            samples, settings, density_before=True, density_gradual=True))
         np.testing.assert_allclose(gradual_after, stages.reference_apply(
             samples, settings, density_gradual=True), atol=2e-12)
-        np.testing.assert_allclose(gradual_before, stages.reference_apply(
-            samples, settings, density_before=True, density_gradual=True), atol=2e-12)
         np.testing.assert_allclose(gradual_after[:, 0], 40. * gradual_gain, atol=2e-13)
         np.testing.assert_array_equal(gradual_after[:2, 0], 40.)
         self.assertLess(gradual_weight[3], weight[3])
@@ -103,17 +121,12 @@ class StageTests(unittest.TestCase):
         order_settings = settings.copy()
         order_settings[stages.NAMES.index("saturation_contrast")] = 2.
         order_settings[stages.NAMES.index("shadow_chroma")] = 1.
-        after_order = np.asarray(stages.apply(samples, order_settings))
-        before_order = np.asarray(stages.apply(samples, order_settings, density_before=True))
-        np.testing.assert_allclose(after_order, stages.reference_apply(samples, order_settings), atol=2e-12)
-        np.testing.assert_allclose(before_order,
-                                   stages.reference_apply(samples, order_settings, density_before=True),
-                                   atol=2e-12)
-        gradual_order = np.asarray(stages.apply(
-            samples, order_settings, density_before=True, density_gradual=True))
-        np.testing.assert_allclose(gradual_order, stages.reference_apply(
-            samples, order_settings, density_before=True, density_gradual=True), atol=2e-12)
-        self.assertGreater(np.max(abs(after_order - before_order)), .01)
+        fast_after = np.asarray(stages.apply(samples, order_settings))
+        gradual_after = np.asarray(stages.apply(samples, order_settings, density_gradual=True))
+        np.testing.assert_allclose(fast_after, stages.reference_apply(samples, order_settings), atol=2e-12)
+        np.testing.assert_allclose(gradual_after, stages.reference_apply(
+            samples, order_settings, density_gradual=True), atol=2e-12)
+        self.assertGreater(np.max(abs(fast_after - gradual_after)), .01)
 
         changed = settings.copy()
         changed[-2:] = [.7, 1.8]
@@ -124,17 +137,22 @@ class StageTests(unittest.TestCase):
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("subtractive_density")], 0.)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("density_knee")], .4)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("saturation_knee")], .4)
+        self.assertEqual(stages.DEFAULTS[stages.NAMES.index("saturation_compression_amount")], 2.)
+        self.assertEqual(stages.UPPER[stages.NAMES.index("saturation_knee")], 2.)
+        self.assertEqual(stages.UPPER[stages.NAMES.index("saturation_compression_amount")], 4.)
         for unit in (np.zeros(dimension), np.ones(dimension), stages.to_unit(self.sliders),
                      np.random.default_rng(306).random(dimension)):
             native = np.asarray(stages.from_unit(unit))
             self.assertTrue(np.all(stages.LOWER <= native) and np.all(native <= stages.UPPER))
-            self.assertLess(native[-2], native[-1])
             np.testing.assert_allclose(stages.from_unit(stages.to_unit(native)), native,
                                        rtol=4e-14, atol=4e-14)
-        invalid = self.sliders.copy()
-        invalid[-2:] = .8
-        with self.assertRaises(ValueError):
-            stages.to_unit(invalid)
+        for name, value in (("saturation_knee", -0.01), ("saturation_knee", 2.01),
+                            ("saturation_compression_amount", -0.01),
+                            ("saturation_compression_amount", 4.01)):
+            invalid = stages.DEFAULTS.copy()
+            invalid[stages.NAMES.index(name)] = value
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                stages.to_unit(invalid)
         amount_index = stages.NAMES.index("subtractive_density")
         for amount in (-1., 1.):
             native = stages.DEFAULTS.copy()
@@ -151,18 +169,19 @@ class StageTests(unittest.TestCase):
     def test_all_native_gradients_against_reference_perturbations(self):
         weights = np.random.default_rng(706).normal(size=self.samples.shape)
 
-        def loss(theta):
-            return jnp.sum(weights * stages.output(stages.apply(self.samples, theta), theta))
+        for curve in ("rational", "exponential"):
+            def loss(theta):
+                return jnp.sum(weights * stages.output(stages.apply(self.samples, theta), theta, curve))
 
-        def score(theta):
-            return np.sum(weights * stages.reference_output(
-                stages.reference_apply(self.samples, theta), theta))
+            def score(theta):
+                return np.sum(weights * stages.reference_output(
+                    stages.reference_apply(self.samples, theta), theta, curve))
 
-        for theta in (self.sliders, stages.DEFAULTS):
-            gradient = np.asarray(jax.grad(loss)(theta))
-            step = 1.e-5
-            expected = [(score(theta + delta) - score(theta - delta)) / (2. * step)
-                        for delta in np.eye(len(theta)) * step]
-            np.testing.assert_allclose(gradient, expected, atol=6.e-7, rtol=4.e-6)
-            if theta is self.sliders:
-                self.assertTrue(np.all(np.abs(gradient) > 1.e-5), gradient)
+            for theta in (self.sliders, stages.DEFAULTS):
+                gradient = np.asarray(jax.grad(loss)(theta))
+                step = 1.e-5
+                expected = [(score(theta + delta) - score(theta - delta)) / (2. * step)
+                            for delta in np.eye(len(theta)) * step]
+                np.testing.assert_allclose(gradient, expected, atol=6.e-7, rtol=4.e-6)
+                if theta is self.sliders:
+                    self.assertTrue(np.all(np.abs(gradient) > 1.e-5), gradient)
