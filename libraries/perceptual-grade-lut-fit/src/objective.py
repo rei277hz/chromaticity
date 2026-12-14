@@ -4,9 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import (
-    aces, full, full_density_after, full_density_after_exponential,
-    full_density_after_gradual, full_density_after_gradual_exponential,
-    joint, linear, metric, tone,
+    aces, full, full_appearance, full_appearance_exponential, joint, linear, metric, tone,
 )
 
 # A Python caller can import JAX before this package sets its environment.
@@ -14,10 +12,8 @@ jax.config.update("jax_enable_x64", True)
 
 FULL_VARIANTS = {
     "full": full,
-    "full-density-after-rational": full_density_after,
-    "full-density-after-exponential": full_density_after_exponential,
-    "full-density-after-gradual-rational": full_density_after_gradual,
-    "full-density-after-gradual-exponential": full_density_after_gradual_exponential,
+    "full-appearance-rational": full_appearance,
+    "full-appearance-exponential": full_appearance_exponential,
 }
 
 
@@ -37,8 +33,7 @@ def controls(theta, variant="full"):
 def _shape(theta, input_ap1, *, black_j=None, variant="full"):
     """Map ACEScg to display-linear Rec.709. Admit full settings before tracing."""
     model = controls(theta, variant)
-    full_models = (full, full_density_after, full_density_after_exponential,
-                   full_density_after_gradual, full_density_after_gradual_exponential)
+    full_models = (full, full_appearance, full_appearance_exponential)
     if model in full_models and not isinstance(theta, jax.core.Tracer):
         model.to_unit(theta)
     matrix = linear.XYZ_D65_TO_AP1 @ linear.linear_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
@@ -85,8 +80,7 @@ _VALUE_GRADIENTS = {
 def slider_gradients(theta, input_ap1, target_ucs, weights=None, *, variant="full"):
     """Return derivatives in native slider units; black nits at zero is singular."""
     model = controls(theta, variant)
-    if model in (full, full_density_after, full_density_after_exponential,
-                 full_density_after_gradual, full_density_after_gradual_exponential):
+    if model in (full, full_appearance, full_appearance_exponential):
         model.to_unit(theta)
     gradient_fn = _VALUE_GRADIENTS.get(variant, value_and_gradient)
     value, gradient = gradient_fn(theta, input_ap1, target_ucs, weights)

@@ -1,4 +1,4 @@
-"""Full Grade fit with fast After density and an exponential shoulder."""
+"""Full Grade fit with Exponential saturation compression."""
 from . import full
 
 WARP = full.WARP
@@ -16,11 +16,9 @@ warp_certified_unit = full.warp_certified_unit
 
 def guarded_ap1(graded_ap1, theta, black_j=None):
     return full.guarded_ap1(
-        graded_ap1, theta, black_j, density_gradual=False, saturation_curve="exponential",
-        hk_repair=False, ap1_limit=False)
+        graded_ap1, theta, black_j, saturation_curve="exponential", ap1_limit=False)
 
 
 def reference_guarded_ap1(graded_ap1, theta):
     return full.reference_guarded_ap1(
-        graded_ap1, theta, density_gradual=False, saturation_curve="exponential",
-        hk_repair=False, ap1_limit=False)
+        graded_ap1, theta, saturation_curve="exponential", ap1_limit=False)

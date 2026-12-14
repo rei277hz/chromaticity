@@ -70,67 +70,40 @@ class StageTests(unittest.TestCase):
         self.assertTrue(np.isfinite(derivative))
         np.testing.assert_allclose(derivative, forward_difference, rtol=2.e-6, atol=1.e-7)
 
-    def test_density_knee_curve_and_after_variants(self):
+    def test_density_knee_curve_and_inverse(self):
         settings = stages.DEFAULTS.copy()
-        settings[stages.NAMES.index("subtractive_density")] = .7
+        settings[stages.NAMES.index("subtractive_density")] = .25
         settings[stages.NAMES.index("density_knee")] = .4
         saturation = np.array([.2, .4, .400001, .8, 1.])
         samples = np.column_stack((np.full(len(saturation), 40.), 40. * saturation,
                                   np.zeros_like(saturation)))
-        after = np.asarray(stages.apply(samples, settings))
-        np.testing.assert_allclose(after, stages.reference_apply(samples, settings), atol=2e-12)
+        mapped = np.asarray(stages.apply(samples, settings))
+        np.testing.assert_allclose(mapped, stages.reference_apply(samples, settings), atol=2e-12)
 
         weight = -np.expm1(-np.maximum(saturation - .4, 0.)**2 / .4**2)
-        gain = 10. ** (-.7 * weight)
-        np.testing.assert_allclose(after[:, 0], 40. * gain, atol=2e-13)
-        np.testing.assert_array_equal(after[:2, 0], 40.)
+        gain = 10. ** (-.25 * weight)
+        np.testing.assert_allclose(mapped[:, 0], 40. * gain, atol=2e-13)
+        np.testing.assert_array_equal(mapped[:2, 0], 40.)
         self.assertEqual(weight[1], 0.)
         derivative = jax.grad(lambda s: stages._density(
-            jnp.array([[40., 40. * s, 0.]]), .7, .4)[0, 0])(.4)
+            jnp.array([[40., 40. * s, 0.]]), .25, .4)[0, 0])(.4)
         self.assertEqual(float(derivative), 0.)
         self.assertGreater(weight[3], weight[2])
         self.assertGreater(weight[4], weight[3])
-        inverse = np.asarray(stages._density(jnp.asarray(after), -.7, .4))
+        inverse = np.asarray(stages._density(jnp.asarray(mapped), -.25, .4))
         np.testing.assert_allclose(inverse, samples, rtol=2e-13, atol=2e-13)
 
-        gradual_weight = np.maximum(saturation - .4, 0.)**2 / (
-            .4**2 + np.maximum(saturation - .4, 0.)**2)
-        gradual_gain = 10. ** (-.7 * gradual_weight)
-        gradual_after = np.asarray(stages.apply(samples, settings, density_gradual=True))
-        np.testing.assert_allclose(gradual_after, stages.reference_apply(
-            samples, settings, density_gradual=True), atol=2e-12)
-        np.testing.assert_allclose(gradual_after[:, 0], 40. * gradual_gain, atol=2e-13)
-        np.testing.assert_array_equal(gradual_after[:2, 0], 40.)
-        self.assertLess(gradual_weight[3], weight[3])
-        self.assertLess(gradual_weight[4], weight[4])
-        gradual_derivative = jax.grad(lambda s: stages._density(
-            jnp.array([[40., 40. * s, 0.]]), .7, .4, gradual=True)[0, 0])(.4)
-        self.assertEqual(float(gradual_derivative), 0.)
         extreme = np.array([[np.finfo(np.float64).tiny, 1., 0.]])
-        gradual_extreme = np.asarray(stages._density(
-            jnp.asarray(extreme), .7, .4, gradual=True))
-        gradual_extreme_reference = stages._density_numpy(extreme, .7, .4, gradual=True)
-        self.assertTrue(np.isfinite(gradual_extreme).all())
-        np.testing.assert_allclose(gradual_extreme[:, 1:], gradual_extreme_reference[:, 1:],
+        extreme_mapped = np.asarray(stages._density(jnp.asarray(extreme), .25, .4))
+        extreme_reference = stages._density_numpy(extreme, .25, .4)
+        self.assertTrue(np.isfinite(extreme_mapped).all())
+        np.testing.assert_allclose(extreme_mapped[:, 1:], extreme_reference[:, 1:],
                                    rtol=2e-14, atol=0.)
-        np.testing.assert_allclose(gradual_extreme[0, 1], 10. ** -.7, rtol=2e-14)
-        inverse_gradual = np.asarray(stages._density(
-            jnp.asarray(gradual_after), -.7, .4, gradual=True))
-        np.testing.assert_allclose(inverse_gradual, samples, rtol=2e-13, atol=2e-13)
-
-        order_settings = settings.copy()
-        order_settings[stages.NAMES.index("saturation_contrast")] = 2.
-        order_settings[stages.NAMES.index("shadow_chroma")] = 1.
-        fast_after = np.asarray(stages.apply(samples, order_settings))
-        gradual_after = np.asarray(stages.apply(samples, order_settings, density_gradual=True))
-        np.testing.assert_allclose(fast_after, stages.reference_apply(samples, order_settings), atol=2e-12)
-        np.testing.assert_allclose(gradual_after, stages.reference_apply(
-            samples, order_settings, density_gradual=True), atol=2e-12)
-        self.assertGreater(np.max(abs(fast_after - gradual_after)), .01)
+        np.testing.assert_allclose(extreme_mapped[0, 1], 10. ** -.25, rtol=2e-14)
 
         changed = settings.copy()
         changed[-2:] = [.7, 1.8]
-        np.testing.assert_array_equal(stages.apply(samples, changed), after)
+        np.testing.assert_array_equal(stages.apply(samples, changed), mapped)
 
     def test_ordered_native_parameter_mapping(self):
         dimension = len(stages.NAMES)
@@ -138,6 +111,9 @@ class StageTests(unittest.TestCase):
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("density_knee")], .4)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("saturation_knee")], .4)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("saturation_compression_amount")], 2.)
+        density_index = stages.NAMES.index("subtractive_density")
+        self.assertEqual(stages.LOWER[density_index], -.3)
+        self.assertEqual(stages.UPPER[density_index], .3)
         self.assertEqual(stages.UPPER[stages.NAMES.index("saturation_knee")], 2.)
         self.assertEqual(stages.UPPER[stages.NAMES.index("saturation_compression_amount")], 4.)
         for unit in (np.zeros(dimension), np.ones(dimension), stages.to_unit(self.sliders),
@@ -153,11 +129,16 @@ class StageTests(unittest.TestCase):
             invalid[stages.NAMES.index(name)] = value
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 stages.to_unit(invalid)
-        amount_index = stages.NAMES.index("subtractive_density")
-        for amount in (-1., 1.):
+        amount_index = density_index
+        for amount in (-.3, .3):
             native = stages.DEFAULTS.copy()
             native[amount_index] = amount
             np.testing.assert_allclose(stages.from_unit(stages.to_unit(native)), native, atol=2e-14)
+        for amount in (-.3001, .3001):
+            invalid = stages.DEFAULTS.copy()
+            invalid[amount_index] = amount
+            with self.subTest(subtractive_density=amount), self.assertRaises(ValueError):
+                stages.to_unit(invalid)
         for amount in (-1.01, 1.01):
             invalid = stages.DEFAULTS.copy()
             invalid[amount_index] = amount

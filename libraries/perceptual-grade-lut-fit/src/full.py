@@ -1,4 +1,4 @@
-"""Legacy full Grade fit with H–K export repair and AP1 projection."""
+"""Full Grade fit with the native AP1 projection."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -11,7 +11,6 @@ NAMES = (*joint.NAMES, *warp.NAMES, *stages.NAMES)
 DEFAULTS = np.concatenate((joint.DEFAULTS, warp.DEFAULTS, stages.DEFAULTS))
 BLACK_INDEX = joint.BLACK_INDEX
 FIXED_SETTINGS = {**joint.FIXED_SETTINGS, **stages.FIXED_SETTINGS}
-HK_REPAIR = True
 AP1_LIMIT = True
 
 
@@ -39,26 +38,21 @@ def to_unit(theta):
     return np.concatenate((joint.to_unit(theta[:WARP.start]), warp_z, stages.to_unit(theta[EFFECTS])))
 
 
-def guarded_ap1(graded_ap1, theta, black_j=None, *, density_gradual=False,
-                saturation_curve="rational", hk_repair=HK_REPAIR, ap1_limit=AP1_LIMIT):
+def guarded_ap1(graded_ap1, theta, black_j=None, *, saturation_curve="rational",
+                ap1_limit=AP1_LIMIT):
     opened = warp.apply(chart.enter(graded_ap1), theta[WARP])
     toned = tone.apply(opened, theta[9:WARP.start], black_j=black_j)
-    shaped = stages.apply(toned, theta[EFFECTS], density_gradual=density_gradual)
+    shaped = stages.apply(toned, theta[EFFECTS])
     physical = chart.close(shaped)
-    if hk_repair:
-        physical = chart.hk_guard(physical)
     output = stages.output(physical, theta[EFFECTS], saturation_curve=saturation_curve)
     return ap1_guard.apply(output) if ap1_limit else ap1_guard.decode(output)
 
 
-def reference_guarded_ap1(graded_ap1, theta, *, density_gradual=False,
-                          saturation_curve="rational", hk_repair=HK_REPAIR,
+def reference_guarded_ap1(graded_ap1, theta, *, saturation_curve="rational",
                           ap1_limit=AP1_LIMIT):
     opened = warp.reference_apply(chart.reference_enter(graded_ap1), theta[WARP])
     toned = tone.reference_apply(opened, theta[9:WARP.start])
-    shaped = stages.reference_apply(toned, theta[EFFECTS], density_gradual=density_gradual)
+    shaped = stages.reference_apply(toned, theta[EFFECTS])
     physical = chart.reference_close(shaped)
-    if hk_repair:
-        physical = chart.reference_hk_guard(physical)
     output = stages.reference_output(physical, theta[EFFECTS], saturation_curve=saturation_curve)
     return ap1_guard.reference_apply(output) if ap1_limit else ap1_guard.reference_decode(output)

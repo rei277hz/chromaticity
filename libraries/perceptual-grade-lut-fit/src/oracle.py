@@ -5,8 +5,7 @@ import numpy as np
 import PyOpenColorIO as ocio
 
 from . import (
-    full, full_density_after, full_density_after_exponential, full_density_after_gradual,
-    full_density_after_gradual_exponential, joint, linear,
+    full, full_appearance, full_appearance_exponential, joint, linear,
 )
 from .metric import reference_ucs
 
@@ -38,10 +37,8 @@ def replay(theta, input_ap1, *, variant="full"):
     elif theta.size == len(full.NAMES):
         model = {
             "full": full,
-            "full-density-after-rational": full_density_after,
-            "full-density-after-exponential": full_density_after_exponential,
-            "full-density-after-gradual-rational": full_density_after_gradual,
-            "full-density-after-gradual-exponential": full_density_after_gradual_exponential,
+            "full-appearance-rational": full_appearance,
+            "full-appearance-exponential": full_appearance_exponential,
         }.get(variant)
         if model is None:
             raise ValueError(f"Unknown full-fit variant {variant}")

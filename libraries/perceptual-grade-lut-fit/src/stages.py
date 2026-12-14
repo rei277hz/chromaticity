@@ -20,8 +20,8 @@ NAMES = (
 )
 FIXED_SETTINGS = {"saturation_gain": 1.}
 DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1., 0., .4, .4, 2.])
-LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, -1., 0., 0., 0.])
-UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., 1., 2., 2., 4.])
+LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, -.3, 0., 0., 0.])
+UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., .3, 2., 2., 4.])
 _ADAPTANCE = slice(0, 9)
 _APPEARANCE = slice(_ADAPTANCE.stop, len(NAMES) - 2)
 _OUTPUT = slice(_APPEARANCE.stop, None)
@@ -87,7 +87,7 @@ def _appearance(height, ab, settings):
     return ab * multiplier[..., None]
 
 
-def _density(points, amount, knee, gradual=False):
+def _density(points, amount, knee):
     ja = points[..., 0]
     ab = points[..., 1:]
     chroma = _chroma(ab)
@@ -96,44 +96,28 @@ def _density(points, amount, knee, gradual=False):
     saturation = chroma / safe_height
     excess = jnp.maximum(saturation - knee, 0.)
     scaled = excess / .4
-    if gradual:
-        small = jnp.minimum(scaled, 1.)
-        inverse_large = 1. / jnp.maximum(scaled, 1.)
-        small_square = small * small
-        inverse_square = inverse_large * inverse_large
-        curve = jnp.where(scaled <= 1., small_square / (1. + small_square),
-                          1. / (1. + inverse_square))
-    else:
-        square = scaled * scaled
-        curve = -jnp.expm1(-square)
+    square = scaled * scaled
+    curve = -jnp.expm1(-square)
     weight = jnp.where(height > 0., curve, (chroma > 0.).astype(points.dtype))
     gain = 10. ** (-amount * weight)
     return jnp.concatenate(((ja * gain)[..., None], ab * gain[..., None]), axis=-1)
 
 
-def _density_numpy(points, amount, knee, gradual=False):
+def _density_numpy(points, amount, knee):
     ja = points[..., 0]
     ab = points[..., 1:]
     chroma = np.hypot(ab[..., 0], ab[..., 1])
     saturation = np.divide(chroma, np.abs(ja), out=np.zeros_like(chroma), where=ja != 0.)
     excess = np.maximum(saturation - knee, 0.)
-    scaled = excess / .4
-    if gradual:
-        small = np.minimum(scaled, 1.)
-        inverse_large = 1. / np.maximum(scaled, 1.)
-        small_square = small * small
-        inverse_square = inverse_large * inverse_large
-        curve = np.where(scaled <= 1., small_square / (1. + small_square),
-                         1. / (1. + inverse_square))
-    else:
-        square = scaled * scaled
-        curve = -np.expm1(-square)
+    scaled = np.minimum(excess / .4, 30.)
+    square = scaled * scaled
+    curve = -np.expm1(-square)
     weight = np.where(ja != 0., curve, (chroma > 0.).astype(points.dtype))
     gain = 10. ** (-amount * weight)
     return np.concatenate(((ja * gain)[..., None], ab * gain[..., None]), axis=-1)
 
 
-def apply(open_chart, theta, density_gradual=False):
+def apply(open_chart, theta):
     """Apply Adaptance, density, and Appearance to post-Tone chart rows."""
     points = jnp.asarray(open_chart, dtype=jnp.float64)
     theta = jnp.asarray(theta, dtype=jnp.float64)
@@ -142,8 +126,7 @@ def apply(open_chart, theta, density_gradual=False):
     controls = theta[_APPEARANCE.start:_APPEARANCE.start + 6]
     amount, knee = theta[_APPEARANCE.start + 6:_APPEARANCE.stop]
     shaped = _appearance(height, adapted, controls)
-    return _density(jnp.concatenate((points[..., :1], shaped), axis=-1), amount, knee,
-                    gradual=density_gradual)
+    return _density(jnp.concatenate((points[..., :1], shaped), axis=-1), amount, knee)
 
 
 def _exponential_rolloff(excess, amount):
@@ -158,7 +141,7 @@ def _exponential_rolloff(excess, amount):
 
 
 def output(physical, theta, saturation_curve="rational"):
-    """Apply the selected continuous saturation shoulder after H–K repair."""
+    """Apply the selected continuous saturation shoulder to the physical chart."""
     if saturation_curve not in ("rational", "exponential"):
         raise ValueError(f"Unknown saturation curve {saturation_curve}")
     points = jnp.asarray(physical, dtype=jnp.float64)
@@ -183,7 +166,7 @@ def output(physical, theta, saturation_curve="rational"):
     return jnp.concatenate((ja[..., None], ab * gain[..., None]), axis=-1)
 
 
-def reference_apply(open_chart, theta, density_gradual=False):
+def reference_apply(open_chart, theta):
     """Independent replay using the reference model's prepared stage classes."""
     theta = np.asarray(theta, dtype=np.float64)
     adapted = AdaptanceStage(AdaptanceSettings(theta[:8].reshape(4, 2), theta[8]), _TONE)
@@ -196,7 +179,7 @@ def reference_apply(open_chart, theta, density_gradual=False):
     amount, knee = theta[_APPEARANCE.start + 6:_APPEARANCE.stop]
     result = appearance.apply_state(result)
     points = np.concatenate((result.ja[..., None], result.q[..., 1:]), axis=-1)
-    return _density_numpy(points, amount, knee, gradual=density_gradual)
+    return _density_numpy(points, amount, knee)
 
 
 def reference_output(physical, theta, saturation_curve="rational"):

@@ -192,8 +192,6 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
     },
     tool = ":runner",
 ) for _ in _PRIVATE_INPUT for variant in [
-    "full-density-after-rational",
-    "full-density-after-exponential",
-    "full-density-after-gradual-rational",
-    "full-density-after-gradual-exponential",
+    "full-appearance-rational",
+    "full-appearance-exponential",
 ]]

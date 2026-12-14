@@ -5,46 +5,37 @@ import jax
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import (
-    ap1_guard, cube, full, full_density_after, full_density_after_exponential,
-    full_density_after_gradual, full_density_after_gradual_exponential, joint,
+    ap1_guard, cube, full, full_appearance, full_appearance_exponential, joint,
     linear, metric, objective, oracle, stages, tone, warp,
 )
 
 
 class FullFitTests(unittest.TestCase):
-    def test_density_and_saturation_variants_skip_both_output_guards(self):
+    def test_appearance_variants_skip_ap1_projection(self):
         theta = full.DEFAULTS.copy()
-        theta[full.NAMES.index("subtractive_density")] = .7
+        theta[full.NAMES.index("subtractive_density")] = .25
         scene = linear.cineon_to_ap1(cube.coordinates(5))
 
-        for model, variant, density_gradual, saturation_curve in (
-                (full_density_after, "full-density-after-rational", False, "rational"),
-                (full_density_after_exponential, "full-density-after-exponential", False, "exponential"),
-                (full_density_after_gradual, "full-density-after-gradual-rational", True, "rational"),
-                (full_density_after_gradual_exponential,
-                 "full-density-after-gradual-exponential", True, "exponential")):
+        for model, variant, saturation_curve in (
+                (full_appearance, "full-appearance-rational", "rational"),
+                (full_appearance_exponential, "full-appearance-exponential", "exponential")):
             expected = full.guarded_ap1(
-                scene, theta, density_gradual=density_gradual, saturation_curve=saturation_curve,
-                hk_repair=False, ap1_limit=False)
+                scene, theta, saturation_curve=saturation_curve, ap1_limit=False)
             reference_expected = full.reference_guarded_ap1(
-                scene, theta, density_gradual=density_gradual, saturation_curve=saturation_curve,
-                hk_repair=False, ap1_limit=False)
+                scene, theta, saturation_curve=saturation_curve, ap1_limit=False)
             np.testing.assert_allclose(expected, reference_expected, atol=5e-7, rtol=2e-7)
             self.assertIs(objective.controls(theta, variant), model)
             np.testing.assert_allclose(objective.shape_for(variant)(theta, scene),
                                        oracle.display_encoded(reference_expected)**2.4,
                                        atol=5e-4)
 
-            with (patch.object(full.chart, "hk_guard", side_effect=AssertionError("H–K repair ran")),
-                  patch.object(full.ap1_guard, "apply", side_effect=AssertionError("AP1 projection ran")),
+            with (patch.object(full.ap1_guard, "apply", side_effect=AssertionError("AP1 projection ran")),
                   patch.object(full.stages, "output", wraps=full.stages.output) as compression):
                 actual = model.guarded_ap1(scene, theta)
                 np.testing.assert_allclose(actual, expected, atol=2e-13, rtol=3e-14)
                 compression.assert_called_once()
 
-            with (patch.object(full.chart, "reference_hk_guard",
-                               side_effect=AssertionError("reference H–K repair ran")),
-                  patch.object(full.ap1_guard, "reference_apply",
+            with (patch.object(full.ap1_guard, "reference_apply",
                                side_effect=AssertionError("reference AP1 projection ran")),
                   patch.object(full.stages, "reference_output",
                                wraps=full.stages.reference_output) as reference_compression):
@@ -53,20 +44,14 @@ class FullFitTests(unittest.TestCase):
                                            atol=2e-13, rtol=3e-14)
                 reference_compression.assert_called_once()
 
-        self.assertTrue(full.HK_REPAIR)
         self.assertTrue(full.AP1_LIMIT)
-        with (patch.object(full.chart, "hk_guard", wraps=full.chart.hk_guard) as hk_repair,
-              patch.object(full.ap1_guard, "apply", wraps=full.ap1_guard.apply) as ap1_limit):
+        with patch.object(full.ap1_guard, "apply", wraps=full.ap1_guard.apply) as ap1_limit:
             full.guarded_ap1(scene, theta)
-            hk_repair.assert_called_once()
             ap1_limit.assert_called_once()
 
-        with (patch.object(full.chart, "reference_hk_guard",
-                           wraps=full.chart.reference_hk_guard) as reference_hk_repair,
-              patch.object(full.ap1_guard, "reference_apply",
-                           wraps=full.ap1_guard.reference_apply) as reference_ap1_limit):
+        with patch.object(full.ap1_guard, "reference_apply",
+                          wraps=full.ap1_guard.reference_apply) as reference_ap1_limit:
             full.reference_guarded_ap1(scene, theta)
-            reference_hk_repair.assert_called_once()
             reference_ap1_limit.assert_called_once()
 
         chart_samples = np.array([[0., 0., 0.], [20., 8., -3.], [75., -15., 22.],
@@ -74,6 +59,7 @@ class FullFitTests(unittest.TestCase):
         np.testing.assert_allclose(ap1_guard.decode(chart_samples),
                                    ap1_guard.reference_decode(chart_samples),
                                    atol=5e-8, rtol=2e-8)
+        self.assertFalse(hasattr(full, "HK_REPAIR"))
 
     def test_complete_forward_replay_and_native_derivatives(self):
         theta = full.DEFAULTS.copy()
@@ -93,10 +79,8 @@ class FullFitTests(unittest.TestCase):
         codes, _ = oracle.replay(theta, scene)
         np.testing.assert_allclose(objective.shape(theta, scene), codes**2.4, atol=5e-4)
         variants = (
-            (full_density_after, "full-density-after-rational"),
-            (full_density_after_exponential, "full-density-after-exponential"),
-            (full_density_after_gradual, "full-density-after-gradual-rational"),
-            (full_density_after_gradual_exponential, "full-density-after-gradual-exponential"),
+            (full_appearance, "full-appearance-rational"),
+            (full_appearance_exponential, "full-appearance-exponential"),
         )
         for model, variant in variants:
             codes, _ = oracle.replay(theta, scene, variant=variant)

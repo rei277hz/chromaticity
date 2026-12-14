@@ -8,18 +8,16 @@ Place `Rec709_Kodak_2383_D65_repaired.cube` in this directory. The fit action se
 
 ```sh
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:tests
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-after-rational-32[report]' --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-after-exponential-32[report]' --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-after-gradual-rational-32[report]' --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-density-after-gradual-exponential-32[report]' --show-output
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-appearance-rational-32[report]' --show-output
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-appearance-exponential-32[report]' --show-output
 ```
 
-The four full targets fit 64 controls across fast or gradual Subtractive Density after the Appearance controls and Rational or Exponential saturation shoulders. Saturation Compression Amount is fitted from 0 to 4, and Saturation Knee defaults to 0.4 with a fitted range of 0 to 2. Each comparison disables H–K export repair and native AP1 cube projection, keeps the output gamut open, and applies saturation compression. They use the same first 32 deterministic starts, Kodak target, and photo weights. Their reports and cubes can be compared directly. The two smaller benchmarks are `:fit` for the nine Linear controls and `:fit-linear-tone` for the 14 Linear and Tone controls with H–K and AP1 guards. The full fits start from the historical Linear + Tone winner with zero Subtractive Density and amount 2, whose Rational shoulder approaches saturation 0.9 at the default knee.
+The two full targets fit 64 controls with Subtractive Density and Rational or Exponential saturation compression. Subtractive Density ranges from −0.3 to +0.3. Saturation Compression Amount ranges from 0 to 4, and Saturation Knee defaults to 0.4 with a fitted range of 0 to 2. Both comparisons omit native AP1 cube projection, keep the output gamut open, and apply saturation compression. They use the same first 32 deterministic starts, Kodak target, and photo weights. Their reports and cubes can be compared directly. The smaller benchmarks are `:fit` for the nine Linear controls and `:fit-linear-tone` for the 14 Linear and Tone controls with native AP1 projection. The full fits start from the historical Linear + Tone winner with zero Subtractive Density and amount 2, whose Rational shoulder approaches saturation 0.9 at the default knee.
 
 Each target writes three private files.
 
 - `report.json` contains reset and fitted loss, native slider settings and gradients, fixed settings, solver termination for every start, independent replay scores, ΔE statistics and transform provenance.
-- Each `full-density-*.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
+- Each `full-appearance-*.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
 - `residuals.npy` contains 35,937 float64 triples, candidate minus target in J′, a′, b′ in cube row order. The weighted average of their squared norms gives the replay loss.
 
 ## Contribution of stages and control families
@@ -142,7 +140,7 @@ The compressed NPZ stores 35,937 float32 weights in `.cube` row order (`r + 33*g
 
 ## Controls
 
-The first 14 scalars control Linear and Tone in both guarded fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. Tone Input White is fixed at 203 nits and Tone H–K Influence at 1. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values.
+The first 14 scalars control Linear and Tone in both AP1-projected fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. Tone Input White is fixed at 203 nits and Tone H–K Influence at 1. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values.
 
 New fits use the product limits of 202.4 nits for maximum Midtones and 203.6 nits for minimum Highlights. This preserves at least 0.001 in normalized neutral lightness on each side of the fixed 203-nit White input.
 
@@ -176,7 +174,7 @@ The full fit adds the following 50 continuous controls. Each of the five Warp fa
 | Appearance Shadow Chroma, Highlight Chroma | 2 | −4 to +4 stops | 0 | 0.01 |
 | Appearance Tone Crossover | 1 | 0.1–1.4 | 0.45 | 0.001 |
 | Appearance Tone Crossover Width | 1 | 0.25–2 | 1 | 0.01 |
-| Appearance Subtractive Density | 1 | −1 to +1 | 0 | 0.01 |
+| Appearance Subtractive Density | 1 | −0.3 to +0.3 | 0 | 0.01 |
 | Appearance Density Knee | 1 | 0–2 | 0.4 | 0.01 |
 | XYZ Output Saturation Knee | 1 | 0–2 | 0.4 | 0.01 |
 | XYZ Output Saturation Compression Amount | 1 | 0–4 | 2 | 0.01 |
@@ -185,13 +183,13 @@ The full fit adds the following 50 continuous controls. Each of the five Warp fa
 
 For each input triple `(r,g,b)/32`, decode standard Kodak Cineon (95 black, 685 reference white, 300 ten-bit codes per decade) to scene-linear Rec.709, including signed sub-black and above-white samples. Convert through XYZ D65 with Bradford adaptation to ACEScg at the ACES white. The stored LUT row supplies the target display code.
 
-Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma. The matched full fits place Subtractive Density after those Appearance controls. With `s = C / |J_A|` and Density Knee `k`, the fast weight is zero for `s ≤ k` and `1 − exp(−((s − k) / 0.4)²)` above it. The gradual variant uses `u = max(s − k, 0) / 0.4` and `u² / (1 + u²)`. Both C1 weights approach one asymptotically. Density scales signed `J_A` and both opponent coordinates by `10^(−amount × weight)`, preserving modCAM16 saturation so Reverse can apply the reciprocal scale directly.
+Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma, then applies Subtractive Density. With `s = C / |J_A|` and Density Knee `k`, the weight is zero for `s ≤ k` and `1 − exp(−((s − k) / 0.4)²)` above it. The weight approaches one asymptotically and has zero slope at the knee. Density scales signed `J_A` and both opponent coordinates by `10^(−amount × weight)`, preserving modCAM16 saturation so Reverse can apply the reciprocal scale directly.
 
-Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. The physical chart closure and H–K export repair use the same coefficient.
+Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. Physical chart closure folds cone responses back inside their response pole.
 
-The `full` route closes the chart, applies H–K repair at the final physical energy, then applies the Rational saturation shoulder. The four density comparisons disable H–K export repair and native AP1 cube projection, and keep gamut limiting off. For saturation `s`, knee `k`, amount `a`, and excess `e = max(s − k, 0)`, the Rational curve returns `k + e / (1 + a × e)`. The Exponential curve returns `k + (1 − exp(−a × e)) / a`, using its identity limit at `a = 0`. Both curves approach `k + 1/a`; amount 2 and knee 0.4 therefore match the existing Rational shoulder's 0.9 asymptote. The Linear + Tone benchmark uses zero density and disabled saturation compression.
+Every full route closes the chart without output repair. The `full` route applies native AP1 cube projection, while both full comparison routes leave the output gamut open. For saturation `s`, knee `k`, amount `a`, and excess `e = max(s − k, 0)`, the Rational curve returns `k + e / (1 + a × e)`. The Exponential curve returns `k + (1 − exp(−a × e)) / a`, using its identity limit at `a = 0`. Both curves approach `k + 1/a`; amount 2 and knee 0.4 therefore match the Rational shoulder's 0.9 asymptote. The Linear + Tone benchmark uses zero density and disabled saturation compression.
 
-The legacy `full` and Linear + Tone routes project into the native AP1 cube. Legal colors pass through. For an out-of-range color at interior lightness the guard reduces chroma along its hue ray until decoded ACEScg reaches a face of `[0,1024]³`. The black and white energy endpoints return neutral 0 and 1024. The current Resolve DCTL omits this cube projection. [Tone](../../products/perceptual-grade-book/docs/book/src/theory/tone.md) · [Export repair](../../products/perceptual-grade-book/docs/book/src/theory/hk-guard.md) · [Reference cube guard](../perceptual-grade-reference/src/cube_guard.py)
+The `full` and Linear + Tone routes project into the native AP1 cube. Legal colors pass through. For an out-of-range color at interior lightness the projection reduces chroma along its hue ray until decoded ACEScg reaches a face of `[0,1024]³`. The black and white energy endpoints return neutral 0 and 1024. The current Resolve DCTL omits this cube projection. [Tone](../../products/perceptual-grade-book/docs/book/src/theory/tone.md) · [Reference cube projection](../perceptual-grade-reference/src/cube_guard.py)
 
 Each benchmark applies ACES 2.0 SDR 100-nit Rec.709 rendering and the BT.1886 display. The differentiable view uses the repository's OCIO-derived parameters and tables. Independent replay uses NumPy reference Grade math, the pinned OCIO 2.5 ACEScg display processor and Colour's Hellwig model. Re-reading the exported LUT verifies its lattice loss.
 
@@ -201,7 +199,7 @@ Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting lu
 
 `color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (64).
 
-JAX compiles one float64 full-lattice loss and reverse-mode gradient per worker. Each named full comparison uses the first **32 deterministic starts** from the shared 128-point sequence. These include reset, the recorded Linear + Tone winner and 30 nearby Sobol perturbations. All four density and shoulder combinations receive identical starts. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
+JAX compiles one float64 full-lattice loss and reverse-mode gradient per worker. Each named full comparison uses the first **32 deterministic starts** from the shared 128-point sequence. These include reset, the recorded Linear + Tone winner and 30 nearby Sobol perturbations. Both saturation-curve comparisons receive identical starts. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
 
 The smaller benchmarks used 32 starts of bounded L-BFGS-B. All reported minima are observed on this particular lattice and target.
 

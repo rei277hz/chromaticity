@@ -124,9 +124,8 @@ def main():
     parser.add_argument("--workers", type=int, help="Override the parallel process count")
     parser.add_argument("--starts", type=int, help="Use a prefix of the variant's deterministic starts")
     parser.add_argument("--variant", choices=[
-        "linear", "linear-tone", "full", "full-density-after-rational",
-        "full-density-after-exponential", "full-density-after-gradual-rational",
-        "full-density-after-gradual-exponential",
+        "linear", "linear-tone", "full", "full-appearance-rational",
+        "full-appearance-exponential",
     ], default="linear")
     add_profile_option(parser)
     args = parser.parse_args()

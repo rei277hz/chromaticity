@@ -20,12 +20,10 @@ class FullSearchTests(unittest.TestCase):
         np.testing.assert_allclose(full.from_unit(starts[0]), full.DEFAULTS, atol=1e-10)
         np.testing.assert_allclose(full.from_unit(starts[1]), warm, atol=1e-10)
 
-    def test_density_and_shoulder_fits_share_the_same_first_32_starts(self):
+    def test_appearance_and_shoulder_fits_share_the_same_first_32_starts(self):
         variants = (
-            "full-density-after-rational",
-            "full-density-after-exponential",
-            "full-density-after-gradual-rational",
-            "full-density-after-gradual-exponential",
+            "full-appearance-rational",
+            "full-appearance-exponential",
         )
         starts = [optimizer.initial_points(variant) for variant in variants]
         self.assertTrue(all(points.shape == (128, len(full.NAMES)) for points in starts))
