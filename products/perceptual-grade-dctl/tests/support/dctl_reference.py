@@ -5,7 +5,6 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
     AdaptanceSettings, AdaptanceStage, AppearanceSettings, AppearanceStage, ToneStage, ToneStageSettings,
 )
 from color_tools.perceptual_grade_reference.responses import State
-from color_tools.perceptual_grade_reference.export import OutputCompressionSettings
 from color_tools.perceptual_grade_reference.model import LinearSettings, WHITES, linear_matrix
 
 from . import cone_reference
@@ -113,13 +112,11 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage == "output_new":
-        compression = OutputCompressionSettings(
-            enabled=bool(controls.get("saturationCompression", False)),
-            knee=controls.get("saturationKnee", .4),
-            ceiling=controls.get("saturationCeiling", .9),
-        )
-        return cone_reference.output(values, compression,
+    if stage in ("output_rational", "output_exponential"):
+        curve = "rational" if stage == "output_rational" else "exponential"
+        return cone_reference.output(values,
+                                     amount=controls.get("saturationCompressionAmount", 0.),
+                                     knee=controls.get("saturationKnee", .4), curve=curve,
                                      limit=bool(controls.get("limitToGamut", True)),
                                      gamut=controls.get("outputGamut", 0),
                                      hk_repair=controls.get("hkRepair", 0))
@@ -129,8 +126,7 @@ def apply(stage, values, controls):
     appearance = cone_reference.enter(values)
     state = State(appearance.q, appearance.ja * abs(appearance.ja))
     inverse = bool(controls.get("direction", 0))
-    if stage in ("appearance_density_before", "appearance_density_after",
-                 "appearance_density_before_gradual"):
+    if stage in ("appearance_density_after", "appearance_density_after_gradual"):
         settings = AppearanceSettings(
             saturation_contrast=controls.get("saturationContrast", 1.),
             saturation_pivot=controls.get("saturationPivot", .5),
@@ -140,9 +136,8 @@ def apply(stage, values, controls):
             tone_crossover_width=controls.get("toneCrossoverWidth", 1.),
         )
         grade = AppearanceStage(settings)
-        before = stage != "appearance_density_after"
-        gradual = stage == "appearance_density_before_gradual"
-        density_first = before != inverse
+        gradual = stage == "appearance_density_after_gradual"
+        density_first = inverse
 
         def density_step(source):
             if controls.get("subtractiveDensity", 0.) == 0.:

@@ -36,16 +36,14 @@ def cases():
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
-        "appearance_density_before": dict(subtractiveDensity=.2, densityKnee=.4,
-                                           saturationContrast=1.4, saturationPivot=.4,
-                                           shadowChroma=.3, highlightChroma=-.2),
         "appearance_density_after": dict(subtractiveDensity=.2, densityKnee=.4,
                                           saturationContrast=1.4, saturationPivot=.4,
                                           shadowChroma=.3, highlightChroma=-.2),
-        "appearance_density_before_gradual": dict(subtractiveDensity=.2, densityKnee=.4,
+        "appearance_density_after_gradual": dict(subtractiveDensity=.2, densityKnee=.4,
                                                   saturationContrast=1.4, saturationPivot=.4,
                                                   shadowChroma=.3, highlightChroma=-.2),
-        "output_new": {},
+        "output_rational": dict(saturationCompressionAmount=2., saturationKnee=.4),
+        "output_exponential": dict(saturationCompressionAmount=2., saturationKnee=.4),
     }
 
 
@@ -67,12 +65,13 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
-    reversible = ("warp6", "tone_stage", "adaptation", "appearance_density_before",
-                  "appearance_density_after", "appearance_density_before_gradual")
+    output_stages = ("output_rational", "output_exponential")
+    reversible = ("warp6", "tone_stage", "adaptation", "appearance_density_after",
+                  "appearance_density_after_gradual")
     chain = ("linear_new", "input_new", "warp6", "tone_stage", "adaptation",
-             "appearance_density_after", "output_new")
+             "appearance_density_after", "output_rational")
     for stage in STAGES:
-        inputs = wire if stage in (*reversible, "output_new") else pixels
+        inputs = wire if stage in (*reversible, *output_stages) else pixels
         space = CONE if stage in ("input_new", *reversible) else XYZ
         result = oracle.run(stage, inputs, settings[stage])
         expected = reference.apply(stage, inputs, settings[stage])
@@ -85,24 +84,31 @@ def run(output, size):
             restored = oracle.run(stage, oracle.run(stage, inputs, inverse), settings[stage])
             results[stage + "_inverse_first"] = metrics(restored, inputs, inputs,
                                                         comparison="Inverse then forward", space=space)
-        if stage in chain and stage != "output_new":
+        if stage in chain and stage not in output_stages:
             actual_chain = oracle.run(stage, actual_chain, settings[stage])
             expected_chain = reference.apply(stage, expected_chain, settings[stage])
             if stage not in reversible:
                 baseline_chain = reference.apply(stage, baseline_chain, settings[stage])
 
-    output_settings = settings["output_new"]
-    forward_output = oracle.run("output_new", actual_chain, output_settings)
-    results["chain"] = metrics(forward_output, reference.apply("output_new", expected_chain, output_settings), pixels,
-                               comparison="Float64 forward chain", space=XYZ)
+    rational_settings = settings["output_rational"]
+    forward_output = oracle.run("output_rational", actual_chain, rational_settings)
+    results["chain_rational"] = metrics(
+        forward_output, reference.apply("output_rational", expected_chain, rational_settings), pixels,
+        comparison="Float64 forward chain", space=XYZ)
+    exponential_settings = settings["output_exponential"]
+    exponential_output = oracle.run("output_exponential", actual_chain, exponential_settings)
+    results["chain_exponential"] = metrics(
+        exponential_output, reference.apply("output_exponential", expected_chain, exponential_settings), pixels,
+        comparison="Float64 forward chain", space=XYZ)
     for stage in reversed(("warp6", "tone_stage", "adaptation", "appearance_density_after")):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
-    results["chain_export_after_undo"] = metrics(oracle.run("output_new", actual_chain, output_settings),
-                                                reference.apply("output_new", baseline_chain, output_settings),
-                                                pixels, comparison="Export after undoing all four grades", space=XYZ)
+    results["chain_export_after_undo"] = metrics(
+        oracle.run("output_rational", actual_chain, rational_settings),
+        reference.apply("output_rational", baseline_chain, rational_settings),
+        pixels, comparison="Rational export after undoing all four grades", space=XYZ)
     report = dict(samples=len(pixels), controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

@@ -3,7 +3,6 @@ import numpy as np
 
 from color_tools.perceptual_grade_core.model.hk_guard import guard
 from color_tools.perceptual_grade_reference.appearance import Appearance, CAT16, response_constants
-from color_tools.perceptual_grade_reference.export import OutputCompressionSettings, compress_saturation
 from color_tools.perceptual_grade_reference.model import (
     WHITES, adaptation, rgb_matrix, xyz_from_xy,
 )
@@ -112,7 +111,23 @@ def output_cube_boundary(ja, a, b, upper, to_rgb):
     return low, saved
 
 
-def limited_output(state, compression, gamut):
+def output_shoulder(chroma, ja, amount, knee, curve):
+    height = abs(ja)
+    start = height * knee
+    if amount == 0. or chroma <= start:
+        return chroma
+    if height == 0.:
+        return 0.
+    excess = chroma - start
+    if curve == "rational":
+        return start + excess * height / (height + amount * excess)
+    scaled_excess = amount * excess / height
+    if scaled_excess == 0.:
+        return chroma
+    return start + excess * (-np.expm1(-scaled_excess) / scaled_excess)
+
+
+def limited_output(state, amount, knee, curve, gamut):
     to_rgb = output_gamut_matrix(gamut)
     result = np.empty_like(state.q)
     for index, (point, ja) in enumerate(zip(state.q, state.ja)):
@@ -129,25 +144,33 @@ def limited_output(state, compression, gamut):
             result[index] = to_xyz(response(ja, 0., 0.))
             continue
 
-        # Solve as far as both the input and the configured shoulder require.
-        # Compute the transfer in saturation units, independently of the DCTL.
-        saturation = chroma / ja
-        probe = max(chroma, ja * compression.ceiling) if compression.enabled else chroma
-        radius, boundary_xyz = output_cube_boundary(ja, a, b, probe, to_rgb)
-        boundary = radius / ja
-        mapped = min(saturation, boundary)
-        if compression.enabled and saturation > compression.knee and boundary > compression.knee:
-            width = min(compression.ceiling, boundary) - compression.knee
-            excess = saturation - compression.knee
-            mapped = compression.knee + width / (1. + width / excess)
-        result[index] = (boundary_xyz if mapped == boundary else
-                         to_xyz(response(ja, a * (mapped / saturation), b * (mapped / saturation))))
+        source_xyz = to_xyz(response(ja, a, b))
+        source_rgb = to_rgb @ source_xyz
+        source_inside = np.isfinite(source_rgb).all() and np.all((source_rgb >= 0.) & (source_rgb <= 1024.))
+        mapped = output_shoulder(chroma, ja, amount, knee, curve)
+        if source_inside:
+            if mapped == chroma:
+                result[index] = source_xyz
+            else:
+                gain = mapped / chroma
+                result[index] = to_xyz(response(ja, a * gain, b * gain))
+            continue
+
+        capacity, boundary_xyz = output_cube_boundary(ja, a, b, chroma, to_rgb)
+        if mapped >= capacity:
+            result[index] = boundary_xyz
+        else:
+            gain = mapped / chroma
+            result[index] = to_xyz(response(ja, a * gain, b * gain))
     return result
 
 
-def output(wire, compression=OutputCompressionSettings(), *, limit=True, gamut=0, hk_repair=False):
+def output(wire, amount=0., knee=.4, *, curve="rational", limit=True, gamut=0, hk_repair=False):
     if (type(limit) is not bool or type(hk_repair) not in (bool, int) or
-            hk_repair not in (False, True, 0, 1) or not 0 <= gamut <= 2):
+            hk_repair not in (False, True, 0, 1) or not 0 <= gamut <= 2 or
+            not np.isfinite(amount) or not 0. <= amount <= 4. or
+            not np.isfinite(knee) or not 0. <= knee <= 2. or
+            curve not in ("rational", "exponential")):
         raise ValueError("Invalid output gamut controls")
     hk_repair = bool(hk_repair)
     physical = appearance(wire)
@@ -158,10 +181,15 @@ def output(wire, compression=OutputCompressionSettings(), *, limit=True, gamut=0
         q, repaired = physical.q.copy(), energy.copy()
     state = State(q, repaired)
     if limit:
-        return limited_output(state, compression, gamut)
-    graded = compress_saturation(state, compression)
-    changed = np.any(graded.q != physical.q, axis=-1) | (graded.energy != energy)
+        return limited_output(state, amount, knee, curve, gamut)
+    ja = state.ja
+    ab = state.q[..., 1:]
+    chroma = np.linalg.norm(ab, axis=-1)
+    mapped = np.array([output_shoulder(c, j, amount, knee, curve) for c, j in zip(chroma, ja)])
+    gain = np.divide(mapped, chroma, out=np.ones_like(mapped), where=chroma > 0.)
+    changed = ((mapped != chroma) | (repaired != energy)
+               | np.any(state.q != physical.q, axis=-1))
     result = np.asarray(wire, dtype=np.float64).copy()
-    result[changed] = response(graded.ja[changed], graded.q[changed, 1], graded.q[changed, 2])
+    result[changed] = response(ja[changed], ab[changed, 0] * gain[changed], ab[changed, 1] * gain[changed])
     result = to_xyz(result)
     return result

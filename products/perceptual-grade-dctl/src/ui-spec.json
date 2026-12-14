@@ -402,9 +402,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "saturationContrast",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -417,9 +416,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "saturationPivot",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -432,9 +430,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "shadowChroma",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -447,9 +444,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "highlightChroma",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -462,9 +458,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "toneCrossover",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -477,9 +472,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "toneCrossoverWidth",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -495,9 +489,8 @@
       "warp6",
       "tone_stage",
       "adaptation",
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "direction",
     "type": "DCTLUI_COMBO_BOX",
@@ -530,9 +523,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "subtractiveDensity",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -545,9 +537,8 @@
   },
   {
     "stages": [
-      "appearance_density_before",
       "appearance_density_after",
-      "appearance_density_before_gradual"
+      "appearance_density_after_gradual"
     ],
     "name": "densityKnee",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -560,17 +551,22 @@
   },
   {
     "stages": [
-      "output"
+      "output_rational",
+      "output_exponential"
     ],
-    "name": "saturationCompression",
-    "type": "DCTLUI_CHECK_BOX",
+    "name": "saturationCompressionAmount",
+    "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0,
+    "min": 0,
+    "max": 4,
+    "step": 0.01,
     "label_id": "output.compression",
     "tooltip_id": "output.tooltip.compression"
   },
   {
     "stages": [
-      "output"
+      "output_rational",
+      "output_exponential"
     ],
     "name": "saturationKnee",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -583,19 +579,9 @@
   },
   {
     "stages": [
-      "output"
+      "output_rational",
+      "output_exponential"
     ],
-    "name": "saturationCeiling",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0.9,
-    "min": 0,
-    "max": 2,
-    "step": 0.01,
-    "label_id": "output.saturationCeiling",
-    "tooltip_id": "output.tooltip.saturationCeiling"
-  },
-  {
-    "stages": ["output"],
     "name": "hkRepair",
     "type": "DCTLUI_CHECK_BOX",
     "default": 0,
@@ -603,7 +589,10 @@
     "tooltip_id": "output.tooltip.hkRepair"
   },
   {
-    "stages": ["output"],
+    "stages": [
+      "output_rational",
+      "output_exponential"
+    ],
     "name": "limitToGamut",
     "type": "DCTLUI_CHECK_BOX",
     "default": 1,
@@ -611,13 +600,24 @@
     "tooltip_id": "output.tooltip.limitToGamut"
   },
   {
-    "stages": ["output"],
+    "stages": [
+      "output_rational",
+      "output_exponential"
+    ],
     "name": "outputGamut",
     "type": "DCTLUI_COMBO_BOX",
     "default": 0,
     "options": [
-      ["G_AP1", "G_REC2020", "G_REC709"],
-      ["output.ap1", "output.rec2020", "output.rec709"]
+      [
+        "G_AP1",
+        "G_REC2020",
+        "G_REC709"
+      ],
+      [
+        "output.ap1",
+        "output.rec2020",
+        "output.rec709"
+      ]
     ],
     "label_id": "output.gamut",
     "tooltip_id": "output.tooltip.gamut"

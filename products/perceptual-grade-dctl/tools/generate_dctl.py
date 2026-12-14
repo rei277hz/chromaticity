@@ -17,10 +17,10 @@ CONE_DOMAINS = {
     "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
-    "appearance_density_before": "modCAM16 cone responses",
     "appearance_density_after": "modCAM16 cone responses",
-    "appearance_density_before_gradual": "modCAM16 cone responses",
-    "output": "modCAM16 cone responses to linear XYZ D65",
+    "appearance_density_after_gradual": "modCAM16 cone responses",
+    "output_rational": "modCAM16 cone responses to linear XYZ D65",
+    "output_exponential": "modCAM16 cone responses to linear XYZ D65",
 }
 STAGE_HEADERS = {
     "linear": ("linear",),
@@ -29,10 +29,10 @@ STAGE_HEADERS = {
     "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
-    "appearance_density_before": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
     "appearance_density_after": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "appearance_density_before_gradual": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "output": ("cone_chart", "hk_repair", "cone_output"),
+    "appearance_density_after_gradual": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
+    "output_rational": ("cone_chart", "hk_repair", "cone_output"),
+    "output_exponential": ("cone_chart", "hk_repair", "cone_output"),
 }
 
 
@@ -172,19 +172,18 @@ def stage_call(stage):
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
-    if stage in ("appearance_density_before", "appearance_density_after",
-                 "appearance_density_before_gradual"):
-        order = 0 if stage == "appearance_density_after" else 1
-        gradual = 1 if stage == "appearance_density_before_gradual" else 0
+    if stage in ("appearance_density_after", "appearance_density_after_gradual"):
+        gradual = 1 if stage == "appearance_density_after_gradual" else 0
         return "", ("pg_cone_appearance(pixel, subtractiveDensity, densityKnee, "
-                    f"{order}, {gradual}, saturationContrast, saturationPivot, shadowChroma, highlightChroma, "
+                    f"{gradual}, saturationContrast, saturationPivot, shadowChroma, highlightChroma, "
                     "toneCrossover, toneCrossoverWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
-    if stage == "output":
-        arguments = ("pixel, saturationCompression, saturationKnee, saturationCeiling, "
+    if stage in ("output_rational", "output_exponential"):
+        curve = "PG_COMPRESSION_RATIONAL" if stage == "output_rational" else "PG_COMPRESSION_EXPONENTIAL"
+        arguments = (f"pixel, saturationCompressionAmount, saturationKnee, {curve}, "
                      "hkRepair, limitToGamut, outputGamut")
         return "", "pg_cone_output(" + arguments + ")"
     raise ValueError(f"Unknown DCTL stage {stage}")
@@ -200,7 +199,8 @@ def entry_point(stage):
                     blackCompression, remapFit, peakNits, direction);
     }
 """
-    diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and stage != "output" else
+    diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and
+                  stage not in ("output_rational", "output_exponential") else
                   "pg_diagnostic(p_Width, p_Height, p_X, p_Y)")
     return """__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B) {
     float3 pixel = make_float3(p_R, p_G, p_B);
@@ -238,11 +238,12 @@ def main():
     appearance = viewing + header("foundation") + header("core")
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
+        output_stage = stage in ("output_rational", "output_exponential")
         controls = [control for control in spec if stage in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
-        if stage == "output":
+        if output_stage:
             helpers += output_gamut_source(fl, aw)
         headers = STAGE_HEADERS[stage]
         numerical = common + helpers + "".join(header(name) for name in headers)

@@ -11,10 +11,10 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance-Density-Before.dctl` | Subtractive Density before Saturation Contrast, Shadow/Highlight Chroma, and Tone Crossover controls |
 | `Perceptual-Grade-5-Cone-Appearance-Density-After.dctl` | The same Appearance controls with Subtractive Density applied after them |
-| `Perceptual-Grade-5-Cone-Appearance-Density-Before-Gradual.dctl` | Before ordering with a slower rational Subtractive Density curve |
-| `Perceptual-Grade-6-XYZ-Output.dctl` | Optional H–K repair, saturation compression, and gamut limiting, with linear XYZ D65 output |
+| `Perceptual-Grade-5-Cone-Appearance-Density-After-Gradual.dctl` | After ordering with a slower rational Subtractive Density curve |
+| `Perceptual-Grade-6-XYZ-Output-Rational.dctl` | Optional H–K repair, Rational saturation compression, and gamut limiting, with linear XYZ D65 output |
+| `Perceptual-Grade-6-XYZ-Output-Exponential.dctl` | The same output controls with an Exponential saturation shoulder |
 
 ## Install and use
 
@@ -38,8 +38,8 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    cone-response nodes.
 4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   At reset, XYZ Output limits to ACEScg AP1 with **H–K Repair** and
-   **Saturation Compression** off. For an open-range float32 XYZ round trip,
+   At reset, XYZ Output limits to ACEScg AP1 with **H–K Repair** off and
+   **Saturation Compression** at zero. For an open-range float32 XYZ round trip,
    turn off **Limit to Gamut**.
 
 ## Color and export
@@ -105,40 +105,42 @@ cannot be certified invertible.
 before Saturation Compression and Limit to Gamut. When disabled, the output
 mapping receives the incoming appearance directly.
 
-**Subtractive Density** is in all Appearance variants and works independently
-of the Saturation Compression switch. Density `D` ranges from −1 to +1 and
+**Subtractive Density** is in both Appearance variants and works independently
+of Saturation Compression. Density `D` ranges from −1 to +1 and
 defaults to zero. **Density Knee** defaults to 0.4. For modCAM16 saturation
 `s = C / |J_A|`, its weight is zero through the knee and rises as
 `1 − exp(−((s − knee) / 0.4)²)` above it. The curve has zero slope at the knee
 and approaches a weight of 1 asymptotically. Appearance scales signed `J_A`
 and both opponent coordinates by `10^(−D × weight)`, preserving hue and
 saturation. Negative density lifts lightness. Reverse applies the reciprocal
-gain directly. With the Before variant, density uses the saturation entering
-Appearance. With the After variant, it uses saturation after the other
-Appearance controls.
-The Before-Gradual variant uses `u = max(s − knee, 0) / 0.4` and
+gain directly. Both variants apply density after the other Appearance
+controls. The fast variant uses the exponential curve above. The gradual
+variant uses `u = max(s − knee, 0) / 0.4` and
 `weight = u² / (1 + u²)`. This keeps the same knee and transition scale while
 the weight rises more gradually toward 1.
 
-**Saturation Compression** defaults to off. Above **Saturation Knee** (default
-0.4), its shoulder rolls modCAM16 saturation smoothly toward **Saturation
-Ceiling** (default 0.90). The knee and ceiling must be finite and satisfy
-`0 ≤ knee < ceiling ≤ 2`. Invalid controls trigger the magenta diagnostic.
+**Saturation Compression** is an amount slider from 0 to 4, defaults to zero,
+and increases compression as it rises. **Saturation Knee** defaults to 0.4.
+For saturation `s = C / |J_A|` above knee `k`, let `e = s − k` and let `a` be
+the amount. The Rational DCTL uses `k + e / (1 + a e)`. The Exponential DCTL
+uses `k + (1 − exp(−a e)) / a`, with its continuous zero-amount limit equal to
+the input saturation. Both curves approach the same asymptotic saturation
+`k + 1/a`. At knee 0.4 and amount 2, this is 0.9. The two files let you
+compare how each shoulder approaches that asymptote.
 
-| Limit to Gamut | Saturation Compression | Mapped result |
+| Limit to Gamut | Saturation Compression amount | Mapped result |
 | --- | --- | --- |
-| Off | Off | Decode the optionally H–K-repaired appearance directly. |
-| Off | On | Preserve saturation through the knee, then roll off smoothly toward the slider ceiling. At zero achromatic lightness, chromatic input maps to black. |
-| On | Off | Preserve colors inside the cube. Project an outside color to the boundary at the same achromatic lightness and hue. |
-| On | On | Use the lower of the slider ceiling and the boundary saturation at that lightness and hue as the shoulder ceiling. |
+| Off | Zero | Decode the optionally H–K-repaired appearance directly. |
+| Off | Positive | Apply the selected shoulder without boundary mapping. At zero achromatic lightness, chromatic input maps to black. |
+| On | Zero | Preserve colors inside the cube. Project an outside color to the boundary at the same achromatic lightness and hue. |
+| On | Positive | Compare the shoulder result with the directional boundary and map to the boundary if the shoulder would exceed it. |
 
 When limiting is on, nonpositive achromatic lightness maps to black and
 lightness at or above the cube white maps to neutral white. At intermediate
-lightness, if the boundary is at or below the knee, saturation passes through
-up to the boundary and higher saturations map directly to it. Otherwise the
-shoulder starts at the knee and its width is the distance to the effective
-ceiling. For example, with a knee of 0.70, a slider ceiling of 0.90 and a
-boundary at 0.80, an input saturation of 1.00 maps to 0.775.
+lightness, an input outside the cube maps directly to the boundary when that
+boundary is at or below the knee. Otherwise the selected shoulder is evaluated
+first and its result is compared with the boundary. Boundary mapping stays
+active when compression amount is zero.
 
 ## Tone curve overlay
 

@@ -146,30 +146,33 @@ class NumericalTests(unittest.TestCase):
         neutral = np.array([[-2048.], [2048.]]) * reference.WHITE
         xyz = np.vstack([SAMPLES, neutral])
         wire = self.compare("input_new", xyz, {})
-        output = self.compare("output_new", wire, {"limitToGamut": 0})
+        output = self.compare("output_rational", wire, {"limitToGamut": 0})
         self.assertLess(np.max(output[-2]), -1024.)
         self.assertGreater(np.min(output[-1]), 1024.)
         self.assert_stage_close(output[-2:], neutral)
-        self.compare("output_new", [[210., 238., 263.], [-341., -293., -314.], [390., 389., 388.]], {"limitToGamut": 0})
+        self.compare("output_rational", [[210., 238., 263.], [-341., -293., -314.], [390., 389., 388.]], {"limitToGamut": 0})
 
     def test_output_hk_repair_toggle_preserves_and_repairs_signed_energy(self):
         wire = cone.pack([-30., -30., -5., 30.], [35., 0., 35., 35.], 0.).astype("f4")
         unguarded = cone.to_xyz(wire)
         controls = {"limitToGamut": 0}
-        output_off = self.compare("output_new", wire, controls)
+        output_off = self.compare("output_rational", wire, controls)
         self.assert_stage_close(output_off, unguarded)
-        output_on = self.compare("output_new", wire, dict(controls, hkRepair=1))
+        output_on = self.compare("output_rational", wire, dict(controls, hkRepair=1))
         self.assertTrue(np.all(np.max(abs(output_on[[0, 2]] - unguarded[[0, 2]]), axis=-1) > 1.e-4))
         self.assert_stage_close(output_on[[1, 3]], unguarded[[1, 3]])
         expected = cone.output(wire, limit=False, hk_repair=True)
         self.assert_stage_close(output_on, expected)
 
-        mapped_controls = dict(hkRepair=1, saturationCompression=1, saturationKnee=.2,
-                               saturationCeiling=.65, limitToGamut=0)
-        mapped = self.compare("output_new", wire, mapped_controls)
-        mapping = cone.OutputCompressionSettings(enabled=True, knee=.2, ceiling=.65)
-        expected_mapped = cone.output(wire, mapping, limit=False, hk_repair=True)
-        self.assert_stage_close(mapped, expected_mapped)
+        mapped_controls = dict(hkRepair=1, saturationCompressionAmount=1. / .45, saturationKnee=.2,
+                               limitToGamut=0)
+        for stage in ("output_rational", "output_exponential"):
+            with self.subTest(stage=stage):
+                mapped = self.compare(stage, wire, mapped_controls)
+                curve = "rational" if stage == "output_rational" else "exponential"
+                expected_mapped = cone.output(wire, amount=1. / .45, knee=.2,
+                                              curve=curve, limit=False, hk_repair=True)
+                self.assert_stage_close(mapped, expected_mapped)
 
         # Export repair would collapse negative energy here. Warp carries it through.
         spreads = {f"{axis}Spread{angle}": 25. for axis in ("radial", "perpendicular")
@@ -183,25 +186,61 @@ class NumericalTests(unittest.TestCase):
         neutral = cone.from_xyz(np.array([-2048., 2048.])[:, None] * cone.WHITE)
         # The weighted achromatic response 2R + G + .05B is exactly zero.
         wire = np.vstack((chromatic, neutral, [1., -2., 0.], [0., 0., 0.])).astype("f4")
-        baseline = self.compare("output_new", wire, {"limitToGamut": 0})
-        settings = dict(limitToGamut=0, saturationKnee=.2, saturationCeiling=.65)
-        np.testing.assert_array_equal(self.compare("output_new", wire, settings), baseline)
-        compressed = self.compare("output_new", wire, dict(settings, saturationCompression=1))
-        unchanged = [0, 4, 5, 7]
-        np.testing.assert_array_equal(compressed[unchanged], baseline[unchanged])
-        np.testing.assert_array_equal(compressed[[6]], np.zeros((1, 3)))
-        self.assertGreater(np.max(abs(compressed[3])), 1.e-4)
-        self.assertTrue(np.all(np.max(abs(baseline[[3, 6]]), axis=-1) > 1.e-6))
+        baseline = self.compare("output_rational", wire, {"limitToGamut": 0})
+        np.testing.assert_array_equal(
+            self.compare("output_rational", wire,
+                         dict(limitToGamut=0, saturationCompressionAmount=0.)), baseline)
+        for stage in ("output_rational", "output_exponential"):
+            with self.subTest(stage=stage):
+                settings = dict(limitToGamut=0, saturationKnee=.2, saturationCompressionAmount=2.)
+                compressed = self.compare(stage, wire, settings)
+                unchanged = [0, 4, 5, 7]
+                np.testing.assert_array_equal(compressed[unchanged], baseline[unchanged])
+                np.testing.assert_array_equal(compressed[[6]], np.zeros((1, 3)))
+                self.assertGreater(np.max(abs(compressed[3])), 1.e-4)
+                self.assertTrue(np.all(np.max(abs(baseline[[3, 6]]), axis=-1) > 1.e-6))
 
-        source = cone.appearance(wire[1:3])
-        result = cone.appearance(cone.from_xyz(compressed[1:3]))
-        before = np.linalg.norm(source.q[:, 1:], axis=-1)
-        after = np.linalg.norm(result.q[:, 1:], axis=-1)
-        np.testing.assert_allclose(result.ja, source.ja, atol=2.e-3)
-        np.testing.assert_allclose(result.q[:, 1:] / after[:, None],
-                                   source.q[:, 1:] / before[:, None], atol=2.e-4)
-        self.assertTrue(np.all(after < before))
-        self.assertTrue(np.all(after / abs(result.ja) < settings["saturationCeiling"]))
+                source = cone.appearance(wire[1:3])
+                result = cone.appearance(cone.from_xyz(compressed[1:3]))
+                before = np.linalg.norm(source.q[:, 1:], axis=-1)
+                after = np.linalg.norm(result.q[:, 1:], axis=-1)
+                np.testing.assert_allclose(result.ja, source.ja, atol=2.e-3)
+                np.testing.assert_allclose(result.q[:, 1:] / after[:, None],
+                                           source.q[:, 1:] / before[:, None], atol=2.e-4)
+                self.assertTrue(np.all(after < before))
+                self.assertTrue(np.all(after / abs(result.ja) < .2 + .5))
+
+    def test_output_compression_amount_is_continuous_and_curves_share_their_asymptote(self):
+        knee = .4
+        saturation = np.array([.1, knee, .4001, .6, .9, 1.5, 3.])
+        ja = np.full_like(saturation, 40.)
+        wire = cone.pack(ja, saturation * ja, 0.).astype("f4")
+        baseline = self.compare("output_rational", wire, {"limitToGamut": 0})
+        outputs = {}
+        for stage, curve in (("output_rational", "rational"),
+                             ("output_exponential", "exponential")):
+            results = []
+            for amount in (0., .0001, .5, 2., 4.):
+                xyz = self.compare(stage, wire, dict(limitToGamut=0, saturationKnee=knee,
+                                                     saturationCompressionAmount=amount))
+                actual = cone.appearance(cone.from_xyz(xyz))
+                actual_saturation = np.hypot(actual.q[:, 1], actual.q[:, 2]) / np.abs(actual.ja)
+                expected = np.array([cone.output_shoulder(value * 40., 40., amount, knee, curve) / 40.
+                                     for value in saturation])
+                np.testing.assert_allclose(actual_saturation, expected, atol=2.e-5, rtol=2.e-4)
+                np.testing.assert_allclose(actual.ja, ja, atol=2.e-3)
+                results.append(actual_saturation)
+            np.testing.assert_allclose(results[0], saturation, atol=2.e-5, rtol=2.e-4)
+            self.assertTrue(np.all(np.diff(np.stack(results), axis=0)[:, saturation > knee] <= 1.e-6))
+            np.testing.assert_allclose(results[-1][saturation <= knee], saturation[saturation <= knee],
+                                       atol=2.e-5, rtol=2.e-4)
+            outputs[curve] = results[3]
+        self.assertNotAlmostEqual(outputs["rational"][4], outputs["exponential"][4], places=3)
+        for curve in ("rational", "exponential"):
+            self.assertAlmostEqual(cone.output_shoulder(40. * 1.e9, 40., 2., knee, curve) / 40.,
+                                   knee + .5, places=8)
+        np.testing.assert_array_equal(baseline, self.compare("output_exponential", wire,
+                                                              {"limitToGamut": 0}))
 
     def test_appearance_density_has_c1_knee_and_is_independent(self):
         knee = .4
@@ -209,30 +248,38 @@ class NumericalTests(unittest.TestCase):
         ja = np.full_like(saturation, 40.)
         wire = cone.pack(ja, saturation * ja, 0.).astype("f4")
         settings = dict(subtractiveDensity=.8, densityKnee=knee)
-        expected_weight = np.zeros_like(saturation)
-        active = saturation > knee
-        ramp = (saturation[active] - knee) / .4
-        expected_weight[active] = 1. - np.exp(-(ramp * ramp))
-        expected_gain = 10. ** (-settings["subtractiveDensity"] * expected_weight)
 
-        for stage in ("appearance_density_before", "appearance_density_after"):
+        for stage in ("appearance_density_after", "appearance_density_after_gradual"):
             with self.subTest(stage=stage):
+                baseline = cone.enter(self.compare(
+                    stage, wire, dict(settings, subtractiveDensity=0.)))
+                baseline_chroma = np.hypot(baseline.q[:, 1], baseline.q[:, 2])
+                baseline_saturation = np.divide(
+                    baseline_chroma, np.abs(baseline.ja), out=np.zeros_like(baseline_chroma),
+                    where=np.abs(baseline.ja) > 0.)
+                ramp = np.maximum(baseline_saturation - knee, 0.) / .4
+                if stage == "appearance_density_after":
+                    weight = 1. - np.exp(-(ramp * ramp))
+                else:
+                    weight = ramp * ramp / (1. + ramp * ramp)
+                expected_gain = 10. ** (-settings["subtractiveDensity"] * weight)
                 result = self.compare(stage, wire, settings)
                 actual = cone.enter(result)
-                np.testing.assert_allclose(actual.ja / ja, expected_gain, rtol=1.e-3, atol=1.e-4)
+                np.testing.assert_allclose(actual.ja, baseline.ja * expected_gain,
+                                           rtol=1.e-3, atol=1.e-4)
                 result_chroma = np.hypot(actual.q[:, 1], actual.q[:, 2])
-                selected = saturation > 0.
-                np.testing.assert_allclose(result_chroma[selected] / (saturation[selected] * ja[selected]),
+                selected = baseline_chroma > 0.
+                np.testing.assert_allclose(result_chroma[selected] / baseline_chroma[selected],
                                            expected_gain[selected], rtol=1.e-3, atol=1.e-4)
-                self.assertLess(abs(actual.ja[2] - ja[2]), 2.e-3)
+                self.assertLess(abs(actual.ja[2] - baseline.ja[2]), 2.e-3)
 
-    def test_appearance_density_round_trips_and_orderings_differ(self):
+    def test_appearance_density_after_variants_round_trip_and_differ(self):
         wire = cone.pack(np.array([35., 50., 80.]), np.array([28., -45., 72.]),
                          np.array([12., 20., -24.])).astype("f4")
         controls = dict(densityKnee=.4, saturationContrast=2.4, saturationPivot=.25,
                         shadowChroma=.5, highlightChroma=-.4)
         results = {}
-        for stage in ("appearance_density_before", "appearance_density_after"):
+        for stage in ("appearance_density_after", "appearance_density_after_gradual"):
             for amount in (-1., 1.):
                 with self.subTest(stage=stage, amount=amount):
                     settings = dict(controls, subtractiveDensity=amount)
@@ -241,12 +288,11 @@ class NumericalTests(unittest.TestCase):
                     self.assert_stage_close(reverse, wire)
                     if amount == 1.:
                         results[stage] = forward
-        self.assertGreater(np.max(abs(results["appearance_density_before"] -
-                                       results["appearance_density_after"])), 1.e-3)
+        self.assertGreater(np.max(abs(results["appearance_density_after"] -
+                                       results["appearance_density_after_gradual"])), 1.e-3)
 
         zero_lightness = cone.pack([0., 0.], [20., -15.], [12., 22.]).astype("f4")
-        for stage in ("appearance_density_before", "appearance_density_after",
-                      "appearance_density_before_gradual"):
+        for stage in ("appearance_density_after", "appearance_density_after_gradual"):
             for amount in (-1., 1.):
                 settings = dict(controls, subtractiveDensity=amount)
                 forward = self.compare(stage, zero_lightness, settings)
@@ -254,7 +300,7 @@ class NumericalTests(unittest.TestCase):
                 reverse = self.compare(stage, forward, dict(settings, direction=1))
                 self.assert_stage_close(reverse, zero_lightness)
 
-    def test_gradual_before_density_curve_and_reverse(self):
+    def test_gradual_after_density_curve_and_reverse(self):
         knee = .4
         saturation = np.array([.2, knee, knee + 1.e-4, .8, 1., 2.])
         ja = np.full_like(saturation, 40.)
@@ -262,31 +308,42 @@ class NumericalTests(unittest.TestCase):
         settings = dict(subtractiveDensity=.8, densityKnee=knee,
                         saturationContrast=1.8, saturationPivot=.35,
                         shadowChroma=.3, highlightChroma=-.2)
-        result = self.compare("appearance_density_before_gradual", wire, settings)
+        baseline_settings = dict(settings, subtractiveDensity=0.)
+        baseline = cone.enter(self.compare("appearance_density_after_gradual", wire, baseline_settings))
+        baseline_chroma = np.hypot(baseline.q[:, 1], baseline.q[:, 2])
+        baseline_saturation = np.divide(
+            baseline_chroma, np.abs(baseline.ja), out=np.zeros_like(baseline_chroma),
+            where=np.abs(baseline.ja) > 0.)
+        result = self.compare("appearance_density_after_gradual", wire, settings)
         actual = cone.enter(result)
-        ramp = np.maximum(saturation - knee, 0.) / .4
+        ramp = np.maximum(baseline_saturation - knee, 0.) / .4
         weight = ramp * ramp / (1. + ramp * ramp)
         expected_gain = 10. ** (-settings["subtractiveDensity"] * weight)
-        np.testing.assert_allclose(actual.ja / ja, expected_gain, rtol=1.e-3, atol=1.e-4)
-        self.assertLess(abs(actual.ja[1] - ja[1]), 2.e-3)
-        self.assertAlmostEqual(weight[3], .5)
-        self.assertAlmostEqual(weight[4], 2.25 / 3.25)
-        self.assertLess(weight[3], 1. - np.exp(-1.))
+        np.testing.assert_allclose(actual.ja, baseline.ja * expected_gain, rtol=1.e-3, atol=1.e-4)
+        actual_chroma = np.hypot(actual.q[:, 1], actual.q[:, 2])
+        np.testing.assert_allclose(actual_chroma, baseline_chroma * expected_gain,
+                                   rtol=1.e-3, atol=1.e-4)
+        fast_weight = 1. - np.exp(-(ramp * ramp))
+        self.assertTrue(np.all(weight[baseline_saturation >= knee] <=
+                                fast_weight[baseline_saturation >= knee]))
 
-        reverse = self.compare("appearance_density_before_gradual", result,
+        reverse = self.compare("appearance_density_after_gradual", result,
                                dict(settings, direction=1))
         self.assert_stage_close(reverse, wire)
 
     def test_standard_output_saturation_limits(self):
         wire = cone.from_xyz(SAMPLES[:1])
-        self.compare("output_new", wire, dict(saturationCompression=1,
-                                              saturationKnee=1.99, saturationCeiling=2.))
+        for stage in ("output_rational", "output_exponential"):
+            self.compare(stage, wire, dict(saturationCompressionAmount=4., saturationKnee=1.99))
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
-        for controls in (dict(saturationCeiling=2.01),
-                         dict(saturationKnee=2., saturationCeiling=2.)):
-            with self.subTest(controls=controls):
-                np.testing.assert_allclose(oracle.run("output_new", wire, controls, x=60),
-                                           magenta[None, :], rtol=1.e-6)
+        for stage in ("output_rational", "output_exponential"):
+            for controls in (dict(saturationCompressionAmount=-.01),
+                             dict(saturationCompressionAmount=4.01),
+                             dict(saturationCompressionAmount=float("nan")),
+                             dict(saturationKnee=-.01), dict(saturationKnee=2.01)):
+                with self.subTest(stage=stage, controls=controls):
+                    np.testing.assert_allclose(oracle.run(stage, wire, controls, x=60),
+                                               magenta[None, :], rtol=1.e-6)
 
     def test_output_gamut_projects_cube_faces_and_handles_endpoints(self):
         angles = np.deg2rad(np.arange(0., 360., 30.))
@@ -302,7 +359,7 @@ class NumericalTests(unittest.TestCase):
                         rays.append(cone.response(ja, *(direction * (boundary * 1.1))))
                 wire = np.vstack((neutrals, rays)).astype("f4")
                 settings = dict(outputGamut=gamut)
-                xyz = self.compare("output_new", wire, settings)
+                xyz = self.compare("output_rational", wire, settings)
                 rgb = xyz @ to_rgb.T
                 np.testing.assert_array_equal(xyz[:2], np.zeros((2, 3)))
                 np.testing.assert_allclose(rgb[2:5], np.tile([[1.], [1024.], [1024.]], (1, 3)),
@@ -313,27 +370,27 @@ class NumericalTests(unittest.TestCase):
                 self.assertLess(np.max(faces), .002)
                 if gamut == 0:
                     np.testing.assert_array_equal(
-                        xyz, oracle.run("output_new", wire, {})
+                        xyz, oracle.run("output_rational", wire, {})
                     )
 
     def test_output_gamut_bypass_and_interior_identity(self):
         wire = cone.from_xyz(np.vstack((SAMPLES, cone.WHITE * 2048.))).astype("f4")
-        for compression in (0, 1):
-            settings = dict(limitToGamut=0, saturationCompression=compression)
-            results = [self.compare("output_new", wire, dict(settings, outputGamut=gamut))
-                       for gamut in range(3)]
-            np.testing.assert_array_equal(results[0], results[1])
-            np.testing.assert_array_equal(results[0], results[2])
-            self.assertGreater(results[0][-1, 1], 1024.)
+        for stage in ("output_rational", "output_exponential"):
+            for amount in (0., 2.):
+                settings = dict(limitToGamut=0, saturationCompressionAmount=amount)
+                results = [self.compare(stage, wire, dict(settings, outputGamut=gamut))
+                           for gamut in range(3)]
+                np.testing.assert_array_equal(results[0], results[1])
+                np.testing.assert_array_equal(results[0], results[2])
+                self.assertGreater(results[0][-1, 1], 1024.)
 
         interior = cone.from_xyz(np.array([[.18, .14, .12], [2., 1.9, 1.8]]) @ rgb_matrix("Linear Rec.709").T)
-        base = {}
-        for gamut in range(3):
-            for compression in (0, 1):
-                controls = dict(base, outputGamut=gamut, saturationCompression=compression)
+        for stage in ("output_rational", "output_exponential"):
+            for gamut in range(3):
+                controls = dict(outputGamut=gamut, saturationCompressionAmount=2.)
                 open_controls = dict(controls, limitToGamut=0)
-                expected = self.compare("output_new", interior, open_controls)
-                actual = self.compare("output_new", interior, controls)
+                expected = self.compare(stage, interior, open_controls)
+                actual = self.compare(stage, interior, controls)
                 np.testing.assert_array_equal(actual, expected)
 
     def test_gamut_limited_shoulder_uses_the_whole_ray(self):
@@ -341,28 +398,31 @@ class NumericalTests(unittest.TestCase):
         for gamut in range(3):
             radius, _ = cone.output_cube_boundary(ja, -1., 0., 4. * ja, cone.output_gamut_matrix(gamut))
             boundary = radius / ja
-            for knee_ratio, ceiling_ratio in ((.4, .8), (.4, 1.), (.4, 1.3), (1., 1.3), (1.1, 1.3)):
-                with self.subTest(gamut=gamut, knee=knee_ratio, ceiling=ceiling_ratio):
-                    knee, ceiling = knee_ratio * boundary, ceiling_ratio * boundary
-                    saturation = boundary * np.array([.15, knee_ratio, .75, 1., 1.2, 3.])
-                    wire = cone.response(ja, -ja * saturation, 0.).astype("f4")
-                    settings = dict(outputGamut=gamut, saturationCompression=1,
-                                    saturationKnee=knee, saturationCeiling=ceiling)
-                    xyz = self.compare("output_new", wire, settings)
-                    result = cone.appearance(cone.from_xyz(xyz))
-                    expected = np.minimum(saturation, boundary)
-                    width = min(ceiling, boundary) - knee
-                    if width > 0.:
-                        excess = np.maximum(0., saturation - knee)
-                        expected = np.minimum(saturation, knee) + width * excess / (width + excess)
-                    np.testing.assert_allclose(result.ja, ja, atol=1.e-3)
-                    np.testing.assert_allclose(result.q[:, 1] / ja, -expected, atol=2.e-5, rtol=2.e-4)
-                    np.testing.assert_allclose(result.q[:, 2] / ja, 0., atol=2.e-5)
+            for knee_ratio in (.4, 1.1):
+                knee = knee_ratio * boundary
+                saturation = boundary * np.array([.15, knee_ratio, .75, 1., 1.2, 3.])
+                wire = cone.response(ja, -ja * saturation, 0.).astype("f4")
+                for stage, curve in (("output_rational", "rational"),
+                                     ("output_exponential", "exponential")):
+                    for amount in (0., .0001, 2.):
+                        with self.subTest(gamut=gamut, knee_ratio=knee_ratio, amount=amount,
+                                          stage=stage):
+                            settings = dict(outputGamut=gamut, saturationCompressionAmount=amount,
+                                            saturationKnee=knee)
+                            xyz = self.compare(stage, wire, settings)
+                            result = cone.appearance(cone.from_xyz(xyz))
+                            raw = np.array([cone.output_shoulder(value * ja, ja, amount, knee, curve) / ja
+                                            for value in saturation])
+                            expected = np.minimum(raw, boundary)
+                            np.testing.assert_allclose(result.ja, ja, atol=1.e-3)
+                            np.testing.assert_allclose(result.q[:, 1] / ja, -expected,
+                                                       atol=2.e-5, rtol=2.e-4)
+                            np.testing.assert_allclose(result.q[:, 2] / ja, 0., atol=2.e-5)
 
     def test_appearance_subtractive_density_validates_controls_even_when_zero(self):
         wire = cone.from_xyz(SAMPLES[:1])
         diagnostic = np.array([[400., 0., 400.]])
-        for stage in ("appearance_density_before", "appearance_density_after"):
+        for stage in ("appearance_density_after", "appearance_density_after_gradual"):
             for settings in ({"subtractiveDensity": float("nan")}, {"subtractiveDensity": float("inf")},
                              {"subtractiveDensity": -1.0001}, {"subtractiveDensity": 1.0001},
                              {"densityKnee": float("nan")}, {"densityKnee": 2.01}):
@@ -371,20 +431,21 @@ class NumericalTests(unittest.TestCase):
         for settings in ({"hkRepair": -1}, {"hkRepair": 2}):
             with self.subTest(settings=settings):
                 magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
-                np.testing.assert_allclose(oracle.run("output_new", wire, settings, x=60),
+                np.testing.assert_allclose(oracle.run("output_rational", wire, settings, x=60),
                                            magenta[None, :], rtol=1.e-6)
 
     def test_output_saturation_compression_diagnoses_invalid_controls(self):
         wire = cone.from_xyz(SAMPLES[:1])
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
-        for settings in ({"saturationKnee": float("nan")}, {"saturationCeiling": float("inf")},
-                         {"saturationKnee": -.01}, {"saturationCeiling": 2.01},
-                         {"saturationKnee": 1.}, {"saturationKnee": 2.},
-                         {"saturationCompression": 2}, {"limitToGamut": 2}, {"outputGamut": -1},
-                         {"outputGamut": 3, "limitToGamut": 0}):
-            with self.subTest(settings=settings):
-                np.testing.assert_allclose(oracle.run("output_new", wire, settings, x=60),
-                                           magenta[None, :], rtol=1.e-6)
+        for stage in ("output_rational", "output_exponential"):
+            for settings in ({"saturationKnee": float("nan")}, {"saturationCompressionAmount": float("inf")},
+                             {"saturationKnee": -.01}, {"saturationKnee": 2.01},
+                             {"saturationCompressionAmount": -.01}, {"saturationCompressionAmount": 4.01},
+                             {"limitToGamut": 2}, {"outputGamut": -1},
+                             {"outputGamut": 3, "limitToGamut": 0}):
+                with self.subTest(stage=stage, settings=settings):
+                    np.testing.assert_allclose(oracle.run(stage, wire, settings, x=60),
+                                               magenta[None, :], rtol=1.e-6)
 
     def test_invalid_hues_and_poles_propagate_to_output_diagnostic(self):
         wire = cone.from_xyz(SAMPLES[:3])
@@ -392,21 +453,21 @@ class NumericalTests(unittest.TestCase):
         np.testing.assert_array_equal(oracle.run("warp6", wire, {"radialHueOffset150": 181.}), marker)
         np.testing.assert_array_equal(oracle.run("adaptation", wire, {"toneSAdaptanceA": 1.e6}), marker)
         for stage in ("warp6", "tone_stage", "adaptation", "appearance_density_after",
-                      "appearance_density_before_gradual"):
+                      "appearance_density_after_gradual"):
             with self.subTest(stage=stage):
                 invalid = np.array([[400., 0., 0.], [0., -400., 0.], [0., 0., np.inf]])
                 invalid = oracle.run(stage, invalid)
                 np.testing.assert_array_equal(invalid, marker)
         for x, magnitude in ((0, .06), (60, 1.)):
             magenta = rgb_matrix("Linear Rec.709") @ [magnitude, 0., magnitude]
-            np.testing.assert_allclose(oracle.run("output_new", invalid, x=x),
+            np.testing.assert_allclose(oracle.run("output_rational", invalid, x=x),
                                        np.tile(magenta, (len(wire), 1)), rtol=1.e-6)
         np.testing.assert_array_equal(oracle.run("input_new", [[np.inf, 0., 0.]]), marker[:1])
 
     def test_nearest_representable_pole_and_finite_overflow(self):
         inner = np.nextafter(np.float32(400.), np.float32(0.))
         wire = np.array([[inner] * 3, [-inner] * 3], dtype="f4")
-        output = self.compare("output_new", wire, {"limitToGamut": 0})
+        output = self.compare("output_rational", wire, {"limitToGamut": 0})
         np.testing.assert_array_equal(oracle.run("input_new", output), wire)
         self.assertGreater(np.min(output[0]), 1.e18)
         np.testing.assert_array_equal(oracle.run("input_new", [np.full(3, np.float32(1.e30))]),

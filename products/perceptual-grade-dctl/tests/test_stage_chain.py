@@ -27,7 +27,7 @@ class StageChainTests(unittest.TestCase):
     def test_reset_passes_cone_wire_exactly(self):
         wire = np.array([[0., -0., 0.], [390., -390., 150.], [-1., -2., -3.]], dtype="f4")
         for stage in ("warp6", "tone_stage", "adaptation", "appearance_density_after",
-                      "appearance_density_before_gradual"):
+                      "appearance_density_after_gradual"):
             for direction in (0, 1):
                 with self.subTest(stage=stage, direction=direction):
                     result = oracle.run(stage, wire, {"direction": direction})
@@ -151,11 +151,11 @@ class StageChainTests(unittest.TestCase):
                     result = oracle.run("warp6", wire, dict(settings, direction=direction))
                     np.testing.assert_array_equal(result, marker)
         for stage in ("tone_stage", "adaptation", "appearance_density_after",
-                      "appearance_density_before_gradual"):
+                      "appearance_density_after_gradual"):
             result = oracle.run(stage, result)
             np.testing.assert_array_equal(result, marker)
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
-        np.testing.assert_allclose(oracle.run("output_new", result, x=60), np.tile(magenta, (2, 1)), rtol=1e-6)
+        np.testing.assert_allclose(oracle.run("output_rational", result, x=60), np.tile(magenta, (2, 1)), rtol=1e-6)
 
     def test_warp_rejects_settings_just_outside_slider_limits(self):
         wire = polar(20., np.array([0., 12.]), np.array([30., 75.]))
@@ -299,7 +299,7 @@ class StageChainTests(unittest.TestCase):
                             exposureStops270=.4)),
             ("tone_stage", dict(blackCompression=.3, inputMidtones=30., peakNits=2)),
             ("adaptation", dict(toneSAdaptanceA=2., toneMAdaptanceB=-2., toneWAdaptanceA=3., peakNits=2)),
-            ("appearance_density_before_gradual", dict(subtractiveDensity=-.2, densityKnee=.4,
+            ("appearance_density_after_gradual", dict(subtractiveDensity=-.2, densityKnee=.4,
                                                         saturationContrast=1.25, saturationPivot=.4,
                                                         highlightChroma=.5)),
         )
@@ -311,4 +311,4 @@ class StageChainTests(unittest.TestCase):
         for stage, settings in reversed(stages):
             current = oracle.run(stage, current, dict(settings, direction=1))
         self.assert_wire_close(current, wire)
-        self.assert_wire_close(oracle.run("output_new", current), cone.output(wire))
+        self.assert_wire_close(oracle.run("output_rational", current), cone.output(wire))

@@ -1,8 +1,20 @@
-// Work in chroma units so the open-range shoulder is also defined at J_A = 0.
-__DEVICE__ float pg_output_shoulder(float chroma, float start, float width) {
-    if (chroma <= start) return chroma;
+#define PG_COMPRESSION_RATIONAL 0
+#define PG_COMPRESSION_EXPONENTIAL 1
+
+__DEVICE__ float pg_output_shoulder(float chroma, float start, float height,
+                                    float amount, int curve) {
+    if (amount == 0.0f || chroma <= start) return chroma;
+    if (height == 0.0f) return 0.0f;
     float excess = chroma - start;
-    return _fmaf(width, excess / (width + excess), start);
+    if (curve == PG_COMPRESSION_RATIONAL) {
+        float gain = height / (height + amount * excess);
+        return _fmaf(excess, gain, start);
+    }
+
+    float scaledExcess = amount * excess / height;
+    if (scaledExcess == 0.0f) return chroma;
+    float fraction = -pg_expm1(-scaledExcess) / scaledExcess;
+    return _fmaf(excess, fraction, start);
 }
 
 // Residual of a rounded sum (TwoSum), used only for samples at a cube face.
@@ -39,18 +51,21 @@ __DEVICE__ PGValue pg_output_ray(float3 neutral, float3 axis, float radius, PGOu
     return pg_output_in_cube(pg_xyz_from_response(neutral + axis * radius), target);
 }
 
-__DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, int compress,
-                                     float knee, float ceiling, int gamut) {
+__DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b,
+                                     float amount, float knee, int curve, int gamut) {
     if (ja <= 0.0f) return pg_value(color_zero3(), 1);
     if (ja >= PG_CUBE_WHITE_J) return pg_value(PG_CUBE_WHITE_XYZ, 1);
 
     float chroma = pg_hypot(a, b);
+    if (chroma == 0.0f) return pg_xyz_from_response(source);
     float start = ja * knee;
-    int shoulder = compress && chroma > start;
+    float mapped = pg_output_shoulder(chroma, start, ja, amount, curve);
     PGOutputGamut target = pg_output_gamut(gamut);
-    if (!shoulder) {
-        PGValue direct = pg_output_in_cube(pg_xyz_from_response(source), target);
-        if (direct.valid) return direct;
+    PGValue direct = pg_output_in_cube(pg_xyz_from_response(source), target);
+    if (direct.valid) {
+        if (mapped >= chroma) return direct;
+        float gain = mapped / chroma;
+        return pg_xyz_from_response(pg_response_from_ja_ab(ja, a * gain, b * gain));
     }
 
     // At fixed J_A and hue the physical cone responses are affine in chroma.
@@ -60,44 +75,34 @@ __DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b, 
     // the tip during inverse response decoding. Use the representable tip.
     if (!saved.valid && neutral.x > 0.0f && pg_expand_response(neutral.x) >= PG_CUBE_WHITE_XYZ.y)
         saved = pg_value(PG_CUBE_WHITE_XYZ, 1);
-    if (!saved.valid || chroma == 0.0f) return saved;
+    if (!saved.valid) return saved;
     float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
 
-    // Probe the slider ceiling even for an in-gamut input above the knee.
-    // A boundary between the input and the ceiling still narrows its shoulder.
-    float upper = shoulder ? ja * ceiling : chroma;
-    float capacity = upper;
-    PGValue probe = pg_output_ray(neutral, axis, upper, target);
-    if (probe.valid) {
-        saved = probe;
-    } else {
-        capacity = 0.0f;
-        for (int i = 0; i < 128; ++i) {
-            float middle = capacity + (upper - capacity) * 0.5f;
-            if (middle == capacity || middle == upper) break;
-            PGValue trial = pg_output_ray(neutral, axis, middle, target);
-            if (trial.valid) {
-                capacity = middle;
-                saved = trial;
-            } else {
-                upper = middle;
-            }
+    float capacity = 0.0f;
+    float upper = chroma;
+    for (int i = 0; i < 128; ++i) {
+        float middle = capacity + (upper - capacity) * 0.5f;
+        if (middle == capacity || middle == upper) break;
+        PGValue trial = pg_output_ray(neutral, axis, middle, target);
+        if (trial.valid) {
+            capacity = middle;
+            saved = trial;
+        } else {
+            upper = middle;
         }
     }
-    if (!shoulder || capacity <= start) return saved;
-    float mapped = pg_output_shoulder(chroma, start, capacity - start);
     if (mapped >= capacity) return saved;
     return pg_output_ray(neutral, axis, mapped, target);
 }
 
-__DEVICE__ PGValue pg_cone_output(float3 wire, int enabled, float knee, float ceiling,
+__DEVICE__ PGValue pg_cone_output(float3 wire, float amount, float knee, int curve,
                                  int hk_repair_enabled,
                                  int limit, int gamut) {
-    if (!pg_cone_valid(wire) || (enabled != 0 && enabled != 1) ||
+    if (!pg_cone_valid(wire) || !color_finite(amount) || amount < 0.0f || amount > 4.0f ||
+        !color_finite(knee) || knee < 0.0f || knee > 2.0f ||
+        (curve != PG_COMPRESSION_RATIONAL && curve != PG_COMPRESSION_EXPONENTIAL) ||
         (hk_repair_enabled != 0 && hk_repair_enabled != 1) ||
-        (limit != 0 && limit != 1) || gamut < 0 || gamut > 2 ||
-        !color_finite(knee) || !color_finite(ceiling) ||
-        knee < 0.0f || knee >= ceiling || ceiling > 2.0f) return pg_value(color_zero3(), 0);
+        (limit != 0 && limit != 1) || gamut < 0 || gamut > 2) return pg_value(color_zero3(), 0);
     PGState state = pg_state_from_response(wire);
     PGState repaired = hk_repair_enabled ? pg_guard(state, state.e) : state;
     if (!color_finite3(repaired.q) || !color_finite(repaired.e)) return pg_value(color_zero3(), 0);
@@ -105,12 +110,12 @@ __DEVICE__ PGValue pg_cone_output(float3 wire, int enabled, float knee, float ce
     float ja = pg_ja(repaired.e);
     if (limit) {
         float3 source = original ? wire : pg_response_from_state(repaired);
-        return pg_output_limited(source, ja, repaired.q.y, repaired.q.z, enabled, knee, ceiling, gamut);
+        return pg_output_limited(source, ja, repaired.q.y, repaired.q.z, amount, knee, curve, gamut);
     }
-    if (enabled) {
-        float chroma = pg_hypot(repaired.q.y, repaired.q.z);
+    float chroma = pg_hypot(repaired.q.y, repaired.q.z);
+    if (chroma > 0.0f && amount > 0.0f) {
         float height = _fabs(ja);
-        float mapped = pg_output_shoulder(chroma, height * knee, height * (ceiling - knee));
+        float mapped = pg_output_shoulder(chroma, height * knee, height, amount, curve);
         if (mapped < chroma) {
             float gain = mapped / chroma;
             return pg_xyz_from_response(pg_response_from_ja_ab(ja, repaired.q.y * gain,
