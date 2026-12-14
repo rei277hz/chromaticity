@@ -1,4 +1,4 @@
-"""Numerical contracts for the seven production Resolve stages."""
+"""Numerical contracts for the production Resolve stages."""
 import unittest
 
 import numpy as np
@@ -26,8 +26,7 @@ class StageChainTests(unittest.TestCase):
 
     def test_reset_passes_cone_wire_exactly(self):
         wire = np.array([[0., -0., 0.], [390., -390., 150.], [-1., -2., -3.]], dtype="f4")
-        for stage in ("warp6", "tone_stage", "adaptation", "appearance_density_after",
-                      "appearance_density_after_gradual"):
+        for stage in ("warp6", "tone_stage", "adaptation", "appearance"):
             for direction in (0, 1):
                 with self.subTest(stage=stage, direction=direction):
                     result = oracle.run(stage, wire, {"direction": direction})
@@ -150,8 +149,7 @@ class StageChainTests(unittest.TestCase):
                 with self.subTest(settings=settings, direction=direction):
                     result = oracle.run("warp6", wire, dict(settings, direction=direction))
                     np.testing.assert_array_equal(result, marker)
-        for stage in ("tone_stage", "adaptation", "appearance_density_after",
-                      "appearance_density_after_gradual"):
+        for stage in ("tone_stage", "adaptation", "appearance"):
             result = oracle.run(stage, result)
             np.testing.assert_array_equal(result, marker)
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
@@ -232,26 +230,26 @@ class StageChainTests(unittest.TestCase):
         wire = polar(height, chroma, 25.)
         for gain in (.1, 1., 4.):
             settings = dict(saturationContrast=gain, saturationPivot=pivot)
-            result = oracle.run("appearance_density_after", wire, settings)
+            result = oracle.run("appearance", wire, settings)
             below = 10. / (gain * .5 + .5)
             expected_c = np.array([0., below, 20., 20. + 20. * gain])
             actual = chart(result)
             np.testing.assert_allclose(actual[:, 0], height, rtol=3e-5)
             np.testing.assert_allclose(actual[:, 1], expected_c * np.cos(np.deg2rad(25.)), atol=5e-4)
             np.testing.assert_allclose(actual[:, 2], expected_c * np.sin(np.deg2rad(25.)), atol=5e-4)
-            self.assert_wire_close(oracle.run("appearance_density_after", result, dict(settings, direction=1)), wire)
+            self.assert_wire_close(oracle.run("appearance", result, dict(settings, direction=1)), wire)
 
     def test_appearance_zero_lightness_and_tonal_chroma(self):
         wire = polar(np.array([0., -20., 45., 100.]), np.array([20., 15., 10., 30.]), 50.)
         for pivot in (.01, .99):
             controls = dict(saturationContrast=2., saturationPivot=pivot)
-            intermediate = oracle.run("appearance_density_after", wire, controls)
+            intermediate = oracle.run("appearance", wire, controls)
             actual = chart(intermediate)
             self.assertAlmostEqual(np.linalg.norm(actual[0, 1:]), 40., places=3)
             tonal = dict(shadowChroma=-1.2, highlightChroma=1.5, toneCrossover=.45)
-            result = oracle.run("appearance_density_after", wire, controls | tonal)
-            self.assert_wire_close(result, reference.apply("appearance_density_after", intermediate, tonal))
-            self.assert_wire_close(oracle.run("appearance_density_after", result,
+            result = oracle.run("appearance", wire, controls | tonal)
+            self.assert_wire_close(result, reference.apply("appearance", intermediate, tonal))
+            self.assert_wire_close(oracle.run("appearance", result,
                                              dict(controls, **tonal, direction=1)), wire)
 
     def test_tonal_gain_interpolates_in_stops_at_half_weight(self):
@@ -260,21 +258,21 @@ class StageChainTests(unittest.TestCase):
         wire = polar(height, chroma, 30.)
         for stops in (-2., 2.):
             controls = dict(highlightChroma=stops)
-            result = oracle.run("appearance_density_after", wire, controls)
+            result = oracle.run("appearance", wire, controls)
             self.assert_wire_close(result, polar(height, chroma * np.exp2(stops / 2.), 30.))
-            self.assert_wire_close(oracle.run("appearance_density_after", result, dict(controls, direction=1)), wire)
+            self.assert_wire_close(oracle.run("appearance", result, dict(controls, direction=1)), wire)
 
     def test_appearance_crossover_width(self):
         wire = polar(np.array([-30., 40., 50.]), 18., 35.)
         tonal = dict(shadowChroma=-1., highlightChroma=1., toneCrossover=.4)
-        default = oracle.run("appearance_density_after", wire, tonal)
+        default = oracle.run("appearance", wire, tonal)
         chromas = []
         for width in (.25, 1., 2.):
             settings = dict(tonal, toneCrossoverWidth=width)
-            result = oracle.run("appearance_density_after", wire, settings)
-            self.assert_wire_close(result, reference.apply("appearance_density_after", wire, settings))
+            result = oracle.run("appearance", wire, settings)
+            self.assert_wire_close(result, reference.apply("appearance", wire, settings))
             self.assert_wire_close(result[1:2], wire[1:2])
-            self.assert_wire_close(oracle.run("appearance_density_after", result,
+            self.assert_wire_close(oracle.run("appearance", result,
                                              dict(settings, direction=1)), wire)
             chromas.append(np.linalg.norm(chart(result)[:, 1:], axis=-1))
             if width == 1.:
@@ -284,7 +282,7 @@ class StageChainTests(unittest.TestCase):
 
         marker = np.tile([400., 0., 400.], (len(wire), 1))
         for width in (.24, 2.01, float("nan")):
-            np.testing.assert_array_equal(oracle.run("appearance_density_after", wire,
+            np.testing.assert_array_equal(oracle.run("appearance", wire,
                                                     {"toneCrossoverWidth": width}), marker)
 
     def test_active_chain_can_be_undone_before_xyz_output(self):
@@ -299,7 +297,7 @@ class StageChainTests(unittest.TestCase):
                             exposureStops270=.4)),
             ("tone_stage", dict(blackCompression=.3, inputMidtones=30., peakNits=2)),
             ("adaptation", dict(toneSAdaptanceA=2., toneMAdaptanceB=-2., toneWAdaptanceA=3., peakNits=2)),
-            ("appearance_density_after_gradual", dict(subtractiveDensity=-.2, densityKnee=.4,
+            ("appearance", dict(subtractiveDensity=-.2, densityKnee=.4,
                                                         saturationContrast=1.25, saturationPivot=.4,
                                                         highlightChroma=.5)),
         )

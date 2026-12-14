@@ -11,25 +11,24 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance-Density-After.dctl` | The same Appearance controls with Subtractive Density applied after them |
-| `Perceptual-Grade-5-Cone-Appearance-Density-After-Gradual.dctl` | After ordering with a slower rational Subtractive Density curve |
-| `Perceptual-Grade-6-XYZ-Output-Rational.dctl` | Optional H–K repair, Rational saturation compression, and gamut limiting, with linear XYZ D65 output |
+| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast, tonal chroma, and Subtractive Density |
+| `Perceptual-Grade-6-XYZ-Output-Rational.dctl` | Rational saturation compression and gamut limiting, with linear XYZ D65 output |
 | `Perceptual-Grade-6-XYZ-Output-Exponential.dctl` | The same output controls with an Exponential saturation shoulder |
 
 ## Install and use
 
-1. Build both locales. Buck prints the directory containing 18 DCTL files,
-   nine English files and nine Simplified Chinese files.
+1. Build both locales. Buck prints the directory containing 16 DCTL files,
+   eight English files and eight Simplified Chinese files.
 
    ```sh
    buck2 build --remote-only //products/perceptual-grade-dctl:dctl --show-output
    ```
 
 2. In Resolve's **Project Settings → Color Management → Lookup Tables**, open
-   the LUT folder and install the nine English files or the nine Simplified
+   the LUT folder and install the eight English files or the eight Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
-   Use one Appearance variant in a node chain.
+   Use one Appearance node in a node chain.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
@@ -38,8 +37,8 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    cone-response nodes.
 4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   At reset, XYZ Output limits to ACEScg AP1 with **H–K Repair** off and
-   **Saturation Compression** at zero. For an open-range float32 XYZ round trip,
+   At reset, XYZ Output limits to ACEScg AP1 with **Saturation Compression** at
+   zero. For an open-range float32 XYZ round trip,
    turn off **Limit to Gamut**.
 
 ## Color and export
@@ -101,23 +100,15 @@ the cone nodes to the magenta diagnostic at XYZ Output. Both Warp directions
 trigger this diagnostic across the image if any sector collapses, folds, or
 cannot be certified invertible.
 
-**H–K Repair** defaults to off. When enabled, the standard H–K guard runs
-before Saturation Compression and Limit to Gamut. When disabled, the output
-mapping receives the incoming appearance directly.
-
-**Subtractive Density** is in both Appearance variants and works independently
-of Saturation Compression. Density `D` ranges from −1 to +1 and
+**Subtractive Density** is an Appearance control and works independently of
+Saturation Compression. Density `D` ranges from −0.3 to +0.3 and
 defaults to zero. **Density Knee** defaults to 0.4. For modCAM16 saturation
 `s = C / |J_A|`, its weight is zero through the knee and rises as
 `1 − exp(−((s − knee) / 0.4)²)` above it. The curve has zero slope at the knee
 and approaches a weight of 1 asymptotically. Appearance scales signed `J_A`
 and both opponent coordinates by `10^(−D × weight)`, preserving hue and
 saturation. Negative density lifts lightness. Reverse applies the reciprocal
-gain directly. Both variants apply density after the other Appearance
-controls. The fast variant uses the exponential curve above. The gradual
-variant uses `u = max(s − knee, 0) / 0.4` and
-`weight = u² / (1 + u²)`. This keeps the same knee and transition scale while
-the weight rises more gradually toward 1.
+gain directly. Density keeps the established Appearance control sequence.
 
 **Saturation Compression** is an amount slider from 0 to 4, defaults to zero,
 and increases compression as it rises. **Saturation Knee** defaults to 0.4.
@@ -130,7 +121,7 @@ compare how each shoulder approaches that asymptote.
 
 | Limit to Gamut | Saturation Compression amount | Mapped result |
 | --- | --- | --- |
-| Off | Zero | Decode the optionally H–K-repaired appearance directly. |
+| Off | Zero | Decode the incoming appearance directly. |
 | Off | Positive | Apply the selected shoulder without boundary mapping. At zero achromatic lightness, chromatic input maps to black. |
 | On | Zero | Preserve colors inside the cube. Project an outside color to the boundary at the same achromatic lightness and hue. |
 | On | Positive | Compare the shoulder result with the directional boundary and map to the boundary if the shoulder would exceed it. |

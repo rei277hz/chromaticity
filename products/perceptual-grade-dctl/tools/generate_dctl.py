@@ -1,4 +1,4 @@
-"""Generate the Resolve DCTL seven-stage product."""
+"""Generate the Resolve DCTL product stages."""
 import argparse
 import json
 from pathlib import Path
@@ -17,8 +17,7 @@ CONE_DOMAINS = {
     "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
-    "appearance_density_after": "modCAM16 cone responses",
-    "appearance_density_after_gradual": "modCAM16 cone responses",
+    "appearance": "modCAM16 cone responses",
     "output_rational": "modCAM16 cone responses to linear XYZ D65",
     "output_exponential": "modCAM16 cone responses to linear XYZ D65",
 }
@@ -29,10 +28,9 @@ STAGE_HEADERS = {
     "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
-    "appearance_density_after": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "appearance_density_after_gradual": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "output_rational": ("cone_chart", "hk_repair", "cone_output"),
-    "output_exponential": ("cone_chart", "hk_repair", "cone_output"),
+    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
+    "output_rational": ("cone_chart", "cone_output"),
+    "output_exponential": ("cone_chart", "cone_output"),
 }
 
 
@@ -172,10 +170,9 @@ def stage_call(stage):
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
-    if stage in ("appearance_density_after", "appearance_density_after_gradual"):
-        gradual = 1 if stage == "appearance_density_after_gradual" else 0
+    if stage == "appearance":
         return "", ("pg_cone_appearance(pixel, subtractiveDensity, densityKnee, "
-                    f"{gradual}, saturationContrast, saturationPivot, shadowChroma, highlightChroma, "
+                    "saturationContrast, saturationPivot, shadowChroma, highlightChroma, "
                     "toneCrossover, toneCrossoverWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
@@ -184,7 +181,7 @@ def stage_call(stage):
     if stage in ("output_rational", "output_exponential"):
         curve = "PG_COMPRESSION_RATIONAL" if stage == "output_rational" else "PG_COMPRESSION_EXPONENTIAL"
         arguments = (f"pixel, saturationCompressionAmount, saturationKnee, {curve}, "
-                     "hkRepair, limitToGamut, outputGamut")
+                     "limitToGamut, outputGamut")
         return "", "pg_cone_output(" + arguments + ")"
     raise ValueError(f"Unknown DCTL stage {stage}")
 

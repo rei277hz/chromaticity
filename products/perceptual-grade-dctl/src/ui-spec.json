@@ -402,8 +402,7 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "saturationContrast",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -416,8 +415,7 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "saturationPivot",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -430,8 +428,7 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "shadowChroma",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -444,8 +441,7 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "highlightChroma",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -458,8 +454,7 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "toneCrossover",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -472,8 +467,7 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "toneCrossoverWidth",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -489,8 +483,7 @@
       "warp6",
       "tone_stage",
       "adaptation",
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "direction",
     "type": "DCTLUI_COMBO_BOX",
@@ -523,22 +516,20 @@
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "subtractiveDensity",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0,
-    "min": -1,
-    "max": 1,
+    "min": -0.3,
+    "max": 0.3,
     "step": 0.01,
     "label_id": "appearance.subtractiveDensity",
     "tooltip_id": "appearance.tooltip.subtractiveDensity"
   },
   {
     "stages": [
-      "appearance_density_after",
-      "appearance_density_after_gradual"
+      "appearance"
     ],
     "name": "densityKnee",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -576,17 +567,6 @@
     "step": 0.01,
     "label_id": "output.saturationKnee",
     "tooltip_id": "output.tooltip.saturationKnee"
-  },
-  {
-    "stages": [
-      "output_rational",
-      "output_exponential"
-    ],
-    "name": "hkRepair",
-    "type": "DCTLUI_CHECK_BOX",
-    "default": 0,
-    "label_id": "output.hkRepair",
-    "tooltip_id": "output.tooltip.hkRepair"
   },
   {
     "stages": [

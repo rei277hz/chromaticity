@@ -1,7 +1,6 @@
 """Float64 equations at the Resolve cone-response wire and XYZ export boundaries."""
 import numpy as np
 
-from color_tools.perceptual_grade_core.model.hk_guard import guard
 from color_tools.perceptual_grade_reference.appearance import Appearance, CAT16, response_constants
 from color_tools.perceptual_grade_reference.model import (
     WHITES, adaptation, rgb_matrix, xyz_from_xy,
@@ -165,21 +164,14 @@ def limited_output(state, amount, knee, curve, gamut):
     return result
 
 
-def output(wire, amount=0., knee=.4, *, curve="rational", limit=True, gamut=0, hk_repair=False):
-    if (type(limit) is not bool or type(hk_repair) not in (bool, int) or
-            hk_repair not in (False, True, 0, 1) or not 0 <= gamut <= 2 or
+def output(wire, amount=0., knee=.4, *, curve="rational", limit=True, gamut=0):
+    if (type(limit) is not bool or not 0 <= gamut <= 2 or
             not np.isfinite(amount) or not 0. <= amount <= 4. or
             not np.isfinite(knee) or not 0. <= knee <= 2. or
             curve not in ("rational", "exponential")):
         raise ValueError("Invalid output gamut controls")
-    hk_repair = bool(hk_repair)
     physical = appearance(wire)
-    energy = physical.ja * abs(physical.ja)
-    if hk_repair:
-        q, repaired = guard(physical.q, energy, energy)
-    else:
-        q, repaired = physical.q.copy(), energy.copy()
-    state = State(q, repaired)
+    state = State(physical.q, physical.ja * abs(physical.ja))
     if limit:
         return limited_output(state, amount, knee, curve, gamut)
     ja = state.ja
@@ -187,8 +179,7 @@ def output(wire, amount=0., knee=.4, *, curve="rational", limit=True, gamut=0, h
     chroma = np.linalg.norm(ab, axis=-1)
     mapped = np.array([output_shoulder(c, j, amount, knee, curve) for c, j in zip(chroma, ja)])
     gain = np.divide(mapped, chroma, out=np.ones_like(mapped), where=chroma > 0.)
-    changed = ((mapped != chroma) | (repaired != energy)
-               | np.any(state.q != physical.q, axis=-1))
+    changed = mapped != chroma
     result = np.asarray(wire, dtype=np.float64).copy()
     result[changed] = response(ja[changed], ab[changed, 0] * gain[changed], ab[changed, 1] * gain[changed])
     result = to_xyz(result)

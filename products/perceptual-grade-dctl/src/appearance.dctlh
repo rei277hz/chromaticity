@@ -1,5 +1,5 @@
 __DEVICE__ PGValue pg_appearance_density(float3 point, float amount, float kneeValue,
-                                         int gradual, int invert) {
+                                         int invert) {
     float chroma = pg_hypot(point.y, point.z);
     if (amount == 0.0f || chroma == 0.0f) return pg_value(point, 1);
 
@@ -9,17 +9,7 @@ __DEVICE__ PGValue pg_appearance_density(float3 point, float amount, float kneeV
         float saturation = chroma / _fabs(ja);
         if (saturation <= kneeValue) return pg_value(point, 1);
         float ramp = (saturation - kneeValue) * 2.5f;
-        if (gradual) {
-            if (ramp <= 1.0f) {
-                float square = ramp * ramp;
-                weight = square / (1.0f + square);
-            } else {
-                float inverseRamp = 1.0f / ramp;
-                weight = 1.0f / (1.0f + inverseRamp * inverseRamp);
-            }
-        } else {
-            weight = 1.0f - _exp2f(-1.4426950408889634f * ramp * ramp);
-        }
+        weight = 1.0f - _exp2f(-1.4426950408889634f * ramp * ramp);
     }
 
     float signedAmount = invert ? amount : -amount;
@@ -54,13 +44,11 @@ __DEVICE__ PGValue pg_appearance_controls(float3 point, float gainContrast, floa
 }
 
 __DEVICE__ PGValue pg_cone_appearance(float3 wire, float density, float kneeValue,
-                                      int densityGradual,
                                       float gainContrast,
                                       float pivotSaturation, float shadow, float highlight,
                                       float crossover, float width, int invert) {
-    if (!pg_cone_valid(wire) || !color_finite(density) || density < -1.0f || density > 1.0f ||
+    if (!pg_cone_valid(wire) || !color_finite(density) || density < -0.3f || density > 0.3f ||
         !color_finite(kneeValue) || kneeValue < 0.0f || kneeValue > 2.0f ||
-        (densityGradual != 0 && densityGradual != 1) ||
         !(gainContrast >= 0.1f && gainContrast <= 4.0f) ||
         !(pivotSaturation >= 0.01f && pivotSaturation <= 0.99f) ||
         !(_fabs(shadow) <= 4.0f && _fabs(highlight) <= 4.0f) ||
@@ -77,12 +65,12 @@ __DEVICE__ PGValue pg_cone_appearance(float3 wire, float density, float kneeValu
     int densityFirst = invert;
     PGValue current = pg_value(point, 1);
     if (densityFirst)
-        current = pg_appearance_density(current.v, density, kneeValue, densityGradual, invert);
+        current = pg_appearance_density(current.v, density, kneeValue, invert);
     if (current.valid)
         current = pg_appearance_controls(current.v, gainContrast, pivotSaturation,
                                          shadow, highlight, crossover, width, invert);
     if (!densityFirst && current.valid)
-        current = pg_appearance_density(current.v, density, kneeValue, densityGradual, invert);
+        current = pg_appearance_density(current.v, density, kneeValue, invert);
     if (!current.valid) return current;
     return pg_cone_wire(current.v);
 }

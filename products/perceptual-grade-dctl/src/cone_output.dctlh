@@ -96,31 +96,26 @@ __DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b,
 }
 
 __DEVICE__ PGValue pg_cone_output(float3 wire, float amount, float knee, int curve,
-                                 int hk_repair_enabled,
                                  int limit, int gamut) {
     if (!pg_cone_valid(wire) || !color_finite(amount) || amount < 0.0f || amount > 4.0f ||
         !color_finite(knee) || knee < 0.0f || knee > 2.0f ||
         (curve != PG_COMPRESSION_RATIONAL && curve != PG_COMPRESSION_EXPONENTIAL) ||
-        (hk_repair_enabled != 0 && hk_repair_enabled != 1) ||
         (limit != 0 && limit != 1) || gamut < 0 || gamut > 2) return pg_value(color_zero3(), 0);
     PGState state = pg_state_from_response(wire);
-    PGState repaired = hk_repair_enabled ? pg_guard(state, state.e) : state;
-    if (!color_finite3(repaired.q) || !color_finite(repaired.e)) return pg_value(color_zero3(), 0);
-    int original = repaired.e == state.e && repaired.q.y == state.q.y && repaired.q.z == state.q.z;
-    float ja = pg_ja(repaired.e);
+    if (!color_finite3(state.q) || !color_finite(state.e)) return pg_value(color_zero3(), 0);
+    float ja = pg_ja(state.e);
     if (limit) {
-        float3 source = original ? wire : pg_response_from_state(repaired);
-        return pg_output_limited(source, ja, repaired.q.y, repaired.q.z, amount, knee, curve, gamut);
+        return pg_output_limited(wire, ja, state.q.y, state.q.z, amount, knee, curve, gamut);
     }
-    float chroma = pg_hypot(repaired.q.y, repaired.q.z);
+    float chroma = pg_hypot(state.q.y, state.q.z);
     if (chroma > 0.0f && amount > 0.0f) {
         float height = _fabs(ja);
         float mapped = pg_output_shoulder(chroma, height * knee, height, amount, curve);
         if (mapped < chroma) {
             float gain = mapped / chroma;
-            return pg_xyz_from_response(pg_response_from_ja_ab(ja, repaired.q.y * gain,
-                                                               repaired.q.z * gain));
+            return pg_xyz_from_response(pg_response_from_ja_ab(ja, state.q.y * gain,
+                                                               state.q.z * gain));
         }
     }
-    return original ? pg_xyz_from_response(wire) : pg_decode_xyz(repaired);
+    return pg_xyz_from_response(wire);
 }

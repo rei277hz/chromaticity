@@ -9,10 +9,9 @@ CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 
 
 class InterfaceTests(unittest.TestCase):
-    def test_stage_distribution_has_appearance_density_variants(self):
+    def test_stage_distribution_has_one_appearance_stage(self):
         self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
-                                         "adaptation", "appearance_density_after",
-                                         "appearance_density_after_gradual", "output_rational",
+                                         "adaptation", "appearance", "output_rational",
                                          "output_exponential"))
         self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
         expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
@@ -27,21 +26,16 @@ class InterfaceTests(unittest.TestCase):
                                             ("perpendicularSpread", (0, -95, 150, .1)),
                                             ("perpendicularHueOffset", (0, -90, 90, .1)))}
                      | {"halfInfluenceSaturation": (.25, .05, 1., .01)},
-            "appearance_density_after_gradual": {"saturationContrast": (1, .1, 4, .01),
+            "appearance": {"saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
                            "toneCrossoverWidth": (1, .25, 2, .01),
-                           "subtractiveDensity": (0, -1, 1, .01), "densityKnee": (.4, 0, 2, .01)},
-            "appearance_density_after": {"saturationContrast": (1, .1, 4, .01),
-                           "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
-                           "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
-                           "toneCrossoverWidth": (1, .25, 2, .01),
-                           "subtractiveDensity": (0, -1, 1, .01), "densityKnee": (.4, 0, 2, .01)},
+                           "subtractiveDensity": (0, -.3, .3, .01), "densityKnee": (.4, 0, 2, .01)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
             expected_order = [*sliders, "direction"]
-            if stage.startswith("appearance_density_"):
+            if stage == "appearance":
                 expected_order = [name for name in sliders if name not in ("subtractiveDensity", "densityKnee")]
                 expected_order.extend(("direction", "subtractiveDensity", "densityKnee"))
             self.assertEqual(list(records), expected_order)
@@ -67,7 +61,7 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(row["label"], half_label)
                 self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")), (.25, .05, 1., .01))
             labels = {row["name"]: row["label"]
-                      for row in controls(oracle.source("appearance_density_after", locale))}
+                      for row in controls(oracle.source("appearance", locale))}
             self.assertEqual(tuple(labels[key] for key in ("saturationContrast", "saturationPivot",
                                                           "toneCrossover", "toneCrossoverWidth")), appearance_labels)
 
@@ -106,13 +100,12 @@ class InterfaceTests(unittest.TestCase):
                                      [expected])
                     self.assertRegex(entry(source), r"\breturn\s+make_float3\(")
 
-    def test_hk_repair_is_only_bundled_into_xyz_output(self):
+    def test_hk_repair_is_not_bundled_into_the_product(self):
         for stage in STAGES:
             with self.subTest(stage=stage):
                 source = oracle.source(stage)
-                expected = "PGState repaired = hk_repair_enabled ? pg_guard(state, state.e) : state;"
-                self.assertEqual(expected in body(source), stage.startswith("output_"))
-                self.assertEqual("hkRepair" in entry(source), stage.startswith("output_"))
+                self.assertNotIn("pg_guard", body(source))
+                self.assertNotIn("hkRepair", entry(source))
 
     def test_controls_belong_to_their_stage(self):
         expected = {
@@ -125,16 +118,13 @@ class InterfaceTests(unittest.TestCase):
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
-            "appearance_density_after": {"saturationContrast", "saturationPivot", "shadowChroma",
-                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction",
-                           "subtractiveDensity", "densityKnee"},
-            "appearance_density_after_gradual": {"saturationContrast", "saturationPivot", "shadowChroma",
+            "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction",
                            "subtractiveDensity", "densityKnee"},
             "output_rational": {"saturationCompressionAmount", "saturationKnee",
-                                 "hkRepair", "limitToGamut", "outputGamut"},
+                                 "limitToGamut", "outputGamut"},
             "output_exponential": {"saturationCompressionAmount", "saturationKnee",
-                                   "hkRepair", "limitToGamut", "outputGamut"},
+                                   "limitToGamut", "outputGamut"},
         }
         for stage in STAGES:
             with self.subTest(stage=stage):
@@ -144,9 +134,6 @@ class InterfaceTests(unittest.TestCase):
                     amount = records["saturationCompressionAmount"]
                     self.assertEqual(tuple(amount[key] for key in ("type", "default", "min", "max", "step")),
                                      ("DCTLUI_SLIDER_FLOAT", 0, 0, 4, .01))
-                    hk_repair = records["hkRepair"]
-                    self.assertEqual((hk_repair["type"], hk_repair["default"]),
-                                     ("DCTLUI_CHECK_BOX", 0))
                     fields = ("type", "default", "min", "max", "step")
                     self.assertEqual(tuple(records["saturationKnee"][key] for key in fields),
                                      ("DCTLUI_SLIDER_FLOAT", .4, 0., 2., .01))
@@ -161,19 +148,11 @@ class InterfaceTests(unittest.TestCase):
                                          (selector_label, "DCTLUI_COMBO_BOX", 0))
                         self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
                         self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
-                    labels = {
-                        "en": "H–K Repair",
-                        "zh_HANS": "H–K 修复",
-                    }
-                    for locale, label in labels.items():
-                        localized = {item["name"]: item["label"]
-                                      for item in controls(oracle.source(stage, locale))}
-                        self.assertEqual(localized["hkRepair"], label)
-                if stage.startswith("appearance_density_"):
+                if stage == "appearance":
                     density = records["subtractiveDensity"]
                     knee = records["densityKnee"]
                     self.assertEqual(tuple(density[key] for key in ("type", "default", "min", "max", "step")),
-                                     ("DCTLUI_SLIDER_FLOAT", 0, -1, 1, .01))
+                                     ("DCTLUI_SLIDER_FLOAT", 0, -.3, .3, .01))
                     self.assertEqual(tuple(knee[key] for key in ("type", "default", "min", "max", "step")),
                                      ("DCTLUI_SLIDER_FLOAT", .4, 0, 2, .01))
                     translated = {item["name"]: item["label"]

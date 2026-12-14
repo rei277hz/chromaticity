@@ -106,7 +106,7 @@ def warp6(wire, controls):
 
 
 def apply(stage, values, controls):
-    """Evaluate one node using only its own input for all selectors and repair."""
+    """Evaluate one node using only its own input for all selectors."""
     values = np.asarray(values, dtype=np.float64)
     if stage == "linear_new":
         return values @ linear_matrix(linear_settings(controls), WHITE).T
@@ -118,15 +118,14 @@ def apply(stage, values, controls):
                                      amount=controls.get("saturationCompressionAmount", 0.),
                                      knee=controls.get("saturationKnee", .4), curve=curve,
                                      limit=bool(controls.get("limitToGamut", True)),
-                                     gamut=controls.get("outputGamut", 0),
-                                     hk_repair=controls.get("hkRepair", 0))
+                                     gamut=controls.get("outputGamut", 0))
     if stage == "warp6":
         return warp6(values, controls)
 
     appearance = cone_reference.enter(values)
     state = State(appearance.q, appearance.ja * abs(appearance.ja))
     inverse = bool(controls.get("direction", 0))
-    if stage in ("appearance_density_after", "appearance_density_after_gradual"):
+    if stage == "appearance":
         settings = AppearanceSettings(
             saturation_contrast=controls.get("saturationContrast", 1.),
             saturation_pivot=controls.get("saturationPivot", .5),
@@ -136,7 +135,6 @@ def apply(stage, values, controls):
             tone_crossover_width=controls.get("toneCrossoverWidth", 1.),
         )
         grade = AppearanceStage(settings)
-        gradual = stage == "appearance_density_after_gradual"
         density_first = inverse
 
         def density_step(source):
@@ -151,16 +149,7 @@ def apply(stage, values, controls):
             weight = np.zeros_like(chroma)
             active = (chroma > 0.) & (saturation > knee)
             ramp = (saturation[active] - knee) / .4
-            if gradual:
-                values = np.empty_like(ramp)
-                near = ramp <= 1.
-                square = ramp[near] * ramp[near]
-                values[near] = square / (1. + square)
-                inverse_ramp = 1. / ramp[~near]
-                values[~near] = 1. / (1. + inverse_ramp * inverse_ramp)
-                weight[active] = values
-            else:
-                weight[active] = 1. - np.exp(-(ramp * ramp))
+            weight[active] = 1. - np.exp(-(ramp * ramp))
             weight[(chroma > 0.) & (ja == 0.)] = 1.
             amount = controls.get("subtractiveDensity", 0.)
             gain = 10. ** ((amount if inverse else -amount) * weight)
