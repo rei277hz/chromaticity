@@ -4,9 +4,7 @@ from functools import lru_cache
 import numpy as np
 import PyOpenColorIO as ocio
 
-from . import (
-    full, full_appearance, full_appearance_exponential, joint, linear,
-)
+from . import joint, linear, objective
 from .metric import reference_ucs
 
 CONFIG = "ocio://cg-config-v4.0.0_aces-v2.0_ocio-v2.5"
@@ -28,20 +26,12 @@ def display_encoded(graded_ap1):
 
 def replay(theta, input_ap1, *, variant="full"):
     theta = np.asarray(theta, dtype=np.float64)
-    if theta.shape not in ((len(linear.NAMES),), (len(joint.NAMES),), (len(full.NAMES),)):
-        raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(full.NAMES)} Grade controls")
+    model = objective.controls(theta, variant)
     to_ap1 = linear.XYZ_D65_TO_AP1 @ linear.reference_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
     graded = input_ap1 @ to_ap1.T
-    if theta.size == len(joint.NAMES):
+    if model is joint:
         graded = joint.reference_guarded_ap1(graded, theta[9:])
-    elif theta.size == len(full.NAMES):
-        model = {
-            "full": full,
-            "full-appearance-rational": full_appearance,
-            "full-appearance-exponential": full_appearance_exponential,
-        }.get(variant)
-        if model is None:
-            raise ValueError(f"Unknown full-fit variant {variant}")
+    elif model is not linear:
         graded = model.reference_guarded_ap1(graded, theta)
     codes = display_encoded(graded)
     # OCIO's XYZ/display matrix round-trip can leave float noise at a

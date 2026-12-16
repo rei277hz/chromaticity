@@ -4,13 +4,15 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import (
-    aces, full, full_appearance, full_appearance_exponential, joint, linear, metric, tone,
+    aces, full, full_appearance, full_appearance_exponential,
+    joint, linear, metric, output_fit, tone,
 )
 
 # A Python caller can import JAX before this package sets its environment.
 jax.config.update("jax_enable_x64", True)
 
 FULL_VARIANTS = {
+    **output_fit.MODELS,
     "full": full,
     "full-appearance-rational": full_appearance,
     "full-appearance-exponential": full_appearance_exponential,
@@ -22,37 +24,39 @@ def controls(theta, variant="full"):
         return linear
     if np.shape(theta) == (len(joint.NAMES),):
         return joint
-    if np.shape(theta) == (len(full.NAMES),):
-        try:
-            return FULL_VARIANTS[variant]
-        except KeyError as error:
-            raise ValueError(f"Unknown full-fit variant {variant}") from error
-    raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(full.NAMES)} Grade controls")
+    if variant not in FULL_VARIANTS:
+        raise ValueError(f"Unknown full-fit variant {variant}")
+    model = FULL_VARIANTS[variant]
+    if np.shape(theta) == (len(model.NAMES),):
+        return model
+    raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(model.NAMES)} Grade controls")
 
 
-def _shape(theta, input_ap1, *, black_j=None, variant="full"):
+def _shape(theta, input_ap1, *, black_j=None, variant="full", limit_to_gamut=True):
     """Map ACEScg to display-linear Rec.709. Admit full settings before tracing."""
     model = controls(theta, variant)
-    full_models = (full, full_appearance, full_appearance_exponential)
-    if model in full_models and not isinstance(theta, jax.core.Tracer):
+    if model in FULL_VARIANTS.values() and not isinstance(theta, jax.core.Tracer):
         model.to_unit(theta)
     matrix = linear.XYZ_D65_TO_AP1 @ linear.linear_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
     graded = jnp.asarray(input_ap1, dtype=jnp.float64) @ matrix.T
     if model is joint:
         graded = joint.guarded_ap1(graded, theta[9:], black_j)
-    elif model in full_models:
-        graded = model.guarded_ap1(graded, theta, black_j)
+    elif model in FULL_VARIANTS.values():
+        graded = model.guarded_ap1(graded, theta, black_j,
+                                   limit_to_gamut=limit_to_gamut)
     return aces.display_linear(graded)
 
 
-def shape(theta, input_ap1, *, black_j=None):
-    return _shape(theta, input_ap1, black_j=black_j)
+def shape(theta, input_ap1, *, black_j=None, limit_to_gamut=True):
+    return _shape(theta, input_ap1, black_j=black_j,
+                  limit_to_gamut=limit_to_gamut)
 
 
 def shape_for(variant):
     """Return the differentiable map for a named fit variant."""
-    return lambda theta, input_ap1, *, black_j=None: _shape(
-        theta, input_ap1, black_j=black_j, variant=variant)
+    return lambda theta, input_ap1, *, black_j=None, limit_to_gamut=True: _shape(
+        theta, input_ap1, black_j=black_j, variant=variant,
+        limit_to_gamut=limit_to_gamut)
 
 
 def loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None):
@@ -80,7 +84,7 @@ _VALUE_GRADIENTS = {
 def slider_gradients(theta, input_ap1, target_ucs, weights=None, *, variant="full"):
     """Return derivatives in native slider units; black nits at zero is singular."""
     model = controls(theta, variant)
-    if model in (full, full_appearance, full_appearance_exponential):
+    if model in FULL_VARIANTS.values():
         model.to_unit(theta)
     gradient_fn = _VALUE_GRADIENTS.get(variant, value_and_gradient)
     value, gradient = gradient_fn(theta, input_ap1, target_ucs, weights)

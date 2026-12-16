@@ -11,7 +11,7 @@ from color_tools.perceptual_grade_lut_fit import (
 
 
 class FullFitTests(unittest.TestCase):
-    def test_appearance_variants_skip_ap1_projection(self):
+    def test_output_variants_apply_soft_ap1_mapping(self):
         theta = full.DEFAULTS.copy()
         theta[full.NAMES.index("subtractive_density")] = .25
         scene = linear.cineon_to_ap1(cube.coordinates(5))
@@ -19,47 +19,45 @@ class FullFitTests(unittest.TestCase):
         for model, variant, saturation_curve in (
                 (full_appearance, "full-appearance-rational", "rational"),
                 (full_appearance_exponential, "full-appearance-exponential", "exponential")):
-            expected = full.guarded_ap1(
-                scene, theta, saturation_curve=saturation_curve, ap1_limit=False)
-            reference_expected = full.reference_guarded_ap1(
-                scene, theta, saturation_curve=saturation_curve, ap1_limit=False)
+            expected = full.guarded_ap1(scene, theta, saturation_curve=saturation_curve)
+            reference_expected = full.reference_guarded_ap1(scene, theta,
+                                                            saturation_curve=saturation_curve)
             np.testing.assert_allclose(expected, reference_expected, atol=5e-7, rtol=2e-7)
             self.assertIs(objective.controls(theta, variant), model)
             np.testing.assert_allclose(objective.shape_for(variant)(theta, scene),
                                        oracle.display_encoded(reference_expected)**2.4,
                                        atol=5e-4)
 
-            with (patch.object(full.ap1_guard, "apply", side_effect=AssertionError("AP1 projection ran")),
+            with (patch.object(full.ap1_guard, "soft_map", wraps=full.ap1_guard.soft_map) as mapping,
                   patch.object(full.stages, "output", wraps=full.stages.output) as compression):
                 actual = model.guarded_ap1(scene, theta)
                 np.testing.assert_allclose(actual, expected, atol=2e-13, rtol=3e-14)
                 compression.assert_called_once()
+                self.assertGreater(mapping.call_count, 0)
 
-            with (patch.object(full.ap1_guard, "reference_apply",
-                               side_effect=AssertionError("reference AP1 projection ran")),
+            with (patch.object(full.ap1_guard, "reference_soft_map",
+                               wraps=full.ap1_guard.reference_soft_map) as reference_mapping,
                   patch.object(full.stages, "reference_output",
                                wraps=full.stages.reference_output) as reference_compression):
                 actual_reference = model.reference_guarded_ap1(scene, theta)
                 np.testing.assert_allclose(actual_reference, reference_expected,
                                            atol=2e-13, rtol=3e-14)
                 reference_compression.assert_called_once()
+                self.assertGreater(reference_mapping.call_count, 0)
 
-        self.assertTrue(full.AP1_LIMIT)
-        with patch.object(full.ap1_guard, "apply", wraps=full.ap1_guard.apply) as ap1_limit:
-            full.guarded_ap1(scene, theta)
-            ap1_limit.assert_called_once()
-
-        with patch.object(full.ap1_guard, "reference_apply",
-                          wraps=full.ap1_guard.reference_apply) as reference_ap1_limit:
-            full.reference_guarded_ap1(scene, theta)
-            reference_ap1_limit.assert_called_once()
+        with patch.object(full.ap1_guard, "apply",
+                          side_effect=AssertionError("hard AP1 projection ran")):
+            limited = full.guarded_ap1(scene, theta)
+            reference_limited = full.reference_guarded_ap1(scene, theta)
+        self.assertTrue(np.all((limited >= -1.e-7) & (limited <= ap1_guard._PEAK + 1.e-7)))
+        np.testing.assert_allclose(limited, reference_limited, atol=5e-7, rtol=2e-7)
+        self.assertFalse(hasattr(full, "HK_REPAIR"))
 
         chart_samples = np.array([[0., 0., 0.], [20., 8., -3.], [75., -15., 22.],
                                   [110., 25., 15.], [-4., 3., 5.]])
         np.testing.assert_allclose(ap1_guard.decode(chart_samples),
                                    ap1_guard.reference_decode(chart_samples),
                                    atol=5e-8, rtol=2e-8)
-        self.assertFalse(hasattr(full, "HK_REPAIR"))
 
     def test_complete_forward_replay_and_native_derivatives(self):
         theta = full.DEFAULTS.copy()
@@ -68,7 +66,7 @@ class FullFitTests(unittest.TestCase):
         theta[full.WARP.start:full.WARP.stop-1] = np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(
             np.linspace(-1., 1., 6), 5)
         theta[full.EFFECTS] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75, .3,
-                               1.15, .4, -.2, .35, .6, .8, .09, .55, .12, .9]
+                               1.15, .4, -.2, .35, .6, .8, .09, .55, .9, .24]
         self.assertEqual(len(set(full.NAMES)), 64)
         self.assertEqual(full.FIXED_SETTINGS, {
             "saturation_gain": 1., "tone_hk_influence": 1., "input_white_nits": 203.})
@@ -115,7 +113,7 @@ class FullFitTests(unittest.TestCase):
 
     def test_invalid_settings_rejected_before_eager_shape_and_replay(self):
         scene = np.zeros((1, 3))
-        for invalid in ("warp", "knee"):
+        for invalid in ("warp", "gamut softness"):
             theta = full.DEFAULTS.copy()
             if invalid == "warp":
                 theta[full.NAMES.index("warp_radial_spread_30")] = -100.

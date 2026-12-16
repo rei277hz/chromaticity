@@ -12,8 +12,7 @@ from scipy.optimize import minimize
 from scipy.stats import qmc
 
 from . import (
-    cube, full, full_appearance, full_appearance_exponential, full_search, joint, linear, metric,
-    objective, oracle, tone,
+    cube, full, full_search, joint, linear, metric, objective, oracle, output_fit, tone,
 )
 
 SEED = 2383
@@ -22,13 +21,9 @@ TONE_MAX_ITERATIONS = 1500
 VARIANTS = {
     "linear": linear,
     "linear-tone": joint,
-    "full": full,
-    "full-appearance-rational": full_appearance,
-    "full-appearance-exponential": full_appearance_exponential,
+    **objective.FULL_VARIANTS,
 }
-FULL_FIT_VARIANTS = frozenset((
-    "full", "full-appearance-rational", "full-appearance-exponential",
-))
+FULL_FIT_VARIANTS = frozenset(objective.FULL_VARIANTS)
 
 # Independent OCIO replay from the original Linear run (commit 41515a6d405c).
 BASELINE_TARGET_SHA256 = "711a29555999319c77502d6898907491bc7ed33dd5c1ae5eba3cf5226ccea7a3"
@@ -43,13 +38,24 @@ def inputs(path):
     return linear.cineon_to_ap1(codes), metric.reference_ucs(target**2.4)
 
 
-def initial_points(variant="linear"):
+def initial_points(variant="linear", count=None):
+    if variant in output_fit.MODELS:
+        if count is not None and not 1 <= count <= output_fit.START_COUNT:
+            raise ValueError("Expected 1 to 64 matched starts")
+        return output_fit.MODELS[variant].initial_points()[:count]
     if variant in FULL_FIT_VARIANTS:
-        return full_search.initial_points()
+        return full_search.initial_points()[:128 if count is None else count]
+    count = 32 if count is None else count
+    if not 1 <= count <= 64:
+        raise ValueError("Expected between 1 and 64 deterministic starts")
     model = VARIANTS[variant]
     reset = model.to_unit(model.DEFAULTS)
-    near = qmc.Sobol(len(reset), scramble=True, seed=SEED).random_base2(4)[:15]
-    wide = qmc.Sobol(len(reset), scramble=True, seed=SEED + 1).random_base2(4)
+    near_count = max(0, count // 2 - 1)
+    wide_count = count - near_count - 1
+    near_power = max(0, int(np.ceil(np.log2(max(near_count, 1)))))
+    wide_power = max(0, int(np.ceil(np.log2(max(wide_count, 1)))))
+    near = qmc.Sobol(len(reset), scramble=True, seed=SEED).random_base2(near_power)[:near_count]
+    wide = qmc.Sobol(len(reset), scramble=True, seed=SEED + 1).random_base2(wide_power)[:wide_count]
     starts = np.vstack((reset, np.clip(reset + 0.24 * (near - 0.5), 0, 1), wide))
     if model is joint:
         starts[1] = joint.to_unit(np.concatenate((BASELINE_LINEAR, tone.DEFAULTS)))
@@ -88,11 +94,14 @@ def solve(compiled, initial, ap1, targets, *, variant="linear"):
     }
 
 
-def prepare_worker(cube_path, variant, weights=None):
+def prepare_worker(cube_path, variant, weights=None, start_count=None):
     """Prepare one worker's persistent lattice, starts and XLA executable."""
     scene, reference_targets = inputs(cube_path)
+    if variant in output_fit.MODELS and weights is not None:
+        supported = weights > 0.
+        scene, reference_targets, weights = scene[supported], reference_targets[supported], weights[supported]
     ap1, targets = map(jnp.asarray, (scene, reference_targets))
-    starts = initial_points(variant)
+    starts = initial_points(variant, start_count)
     before_compile = perf_counter()
     compiled = objective.compile_unit_gradient(starts[0], ap1, targets, weights, variant=variant)
     compile_seconds = perf_counter() - before_compile
@@ -100,7 +109,7 @@ def prepare_worker(cube_path, variant, weights=None):
     def fit_start(index):
         before = perf_counter()
         if variant in FULL_FIT_VARIANTS:
-            record = full_search.solve(compiled, starts[index], ap1, targets)
+            record = full_search.solve(compiled, starts[index], ap1, targets, decode=VARIANTS[variant].from_unit)
             # Replay in the same pinned worker so independent reference
             # transforms can share the available CPUs.
             _, coords = oracle.replay(record["settings"], scene, variant=variant)
@@ -115,8 +124,8 @@ def prepare_worker(cube_path, variant, weights=None):
     return fit_start, compile_seconds
 
 
-def run_starts(cube_path, indices, variant="linear", weights=None):
-    fit_start, compile_seconds = prepare_worker(cube_path, variant, weights)
+def run_starts(cube_path, indices, variant="linear", weights=None, start_count=None):
+    fit_start, compile_seconds = prepare_worker(cube_path, variant, weights, start_count)
     records = [fit_start(index) for index in indices]
     return {"compile_seconds": compile_seconds, "records": records}
 
@@ -230,15 +239,15 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
         "target_sha256": sha256(Path(cube_path).read_bytes()).hexdigest(),
         "lattice": {"size": 33, "vertices": len(ap1), "order": "red fastest", **weight_metadata},
         "source": "standard Kodak Cineon on Rec.709/D65; Bradford from/to ACEScg (ACES white)",
-        "grade": {
+        "grade": model.family if variant in output_fit.MODELS else {
             "linear": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
             "linear-tone": "D65 XYZ Linear + continuous Tone and native AP1 cube projection",
-            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance, Subtractive Density, "
-                    "Rational saturation compression and native AP1 cube projection",
+            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance, Rational saturation "
+                    "compression, coupled Subtractive Density and soft native AP1 gamut mapping",
             "full-appearance-rational": "Linear, Warp, continuous Tone, Adaptance, Appearance, "
-                                        "Subtractive Density and Rational saturation compression",
+                                        "Rational saturation compression and coupled Subtractive Density",
             "full-appearance-exponential": "Linear, Warp, continuous Tone, Adaptance, Appearance, "
-                                           "Subtractive Density and Exponential saturation compression",
+                                           "Exponential saturation compression and coupled Subtractive Density",
         }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},
@@ -274,29 +283,31 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
                                 max_iterations=full_search.MAX_ITERATIONS,
                                 correction_pairs=full_search.MEMORY,
                                 start_count=len(records))
-        report["appearance"] = {
-            "subtractive_density": True,
-            "density_curve": "exponential",
-        }
-        saturation_curve = "exponential" if variant.endswith("exponential") else "rational"
-        has_ap1_projection = variant == "full"
-        report["output"] = {
-            "saturation_compression": True,
-            "saturation_curve": saturation_curve,
-            "saturation_knee": float(theta[full.NAMES.index("saturation_knee")]),
-            "saturation_compression_amount": float(
-                theta[full.NAMES.index("saturation_compression_amount")]),
-            "native_ap1_projection": has_ap1_projection,
-        }
+        settings = report["best"]["settings"]
+        if variant in output_fit.MODELS:
+            report["output"] = {
+                "family": model.family, "curve": model.curve,
+                "coordinate": "chroma" if model.chroma_mode else "saturation",
+                "limit_to_gamut": model.gamut is not None, "gamut": model.gamut,
+                **{name: settings[name] for name in names[output_fit.OUTPUT:]},
+            }
+        else:
+            report["output"] = {
+                "saturation_compression": True,
+                "saturation_curve": "exponential" if variant.endswith("exponential") else "rational",
+                "native_ap1_soft_mapping": True,
+                **{name: settings[name] for name in names[output_fit.OUTPUT:]},
+            }
         report["search"]["cpu_usage"] = utilization
         if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
-            warm = full_search.warm_settings()
+            warm = np.asarray(model.from_unit(initial_points(variant, 2)[1]))
             _, coords = oracle.replay(warm, ap1, variant=variant)
             report["comparison"] = {
                 "recorded_linear_loss": BASELINE_LOSS,
                 "historical_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
                 "constrained_warm_start_with_compression": statistics(coords - targets, weights),
-                "warm_settings": dict(zip(full.NAMES, warm.tolist(), strict=True)),
+                "warm_settings": dict(zip(names, warm.tolist(), strict=True)),
             }
     (directory / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(f"Reset loss {reset_stats['loss']:.9g}; best continuous loss {stats['loss']:.9g}", flush=True)
+    return report

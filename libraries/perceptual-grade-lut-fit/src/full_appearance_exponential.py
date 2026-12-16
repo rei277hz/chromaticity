@@ -14,11 +14,13 @@ warp_from_unit = full.warp_from_unit
 warp_certified_unit = full.warp_certified_unit
 
 
-def guarded_ap1(graded_ap1, theta, black_j=None):
+def guarded_ap1(graded_ap1, theta, black_j=None, *, limit_to_gamut=True):
     return full.guarded_ap1(
-        graded_ap1, theta, black_j, saturation_curve="exponential", ap1_limit=False)
+        graded_ap1, theta, black_j, saturation_curve="exponential",
+        limit_to_gamut=limit_to_gamut)
 
 
-def reference_guarded_ap1(graded_ap1, theta):
+def reference_guarded_ap1(graded_ap1, theta, *, limit_to_gamut=True):
     return full.reference_guarded_ap1(
-        graded_ap1, theta, saturation_curve="exponential", ap1_limit=False)
+        graded_ap1, theta, saturation_curve="exponential",
+        limit_to_gamut=limit_to_gamut)
