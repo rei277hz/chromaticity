@@ -229,3 +229,24 @@ generate(
     tool = ":saturation_response_tool",
 )
 
+python_tool(
+    name = "inspect_limit_gamut_tool",
+    main_module = "inspect_limit_gamut",
+    srcs = {"inspect_limit_gamut.py": "src/inspect_limit_gamut.py"},
+    deps = ["//libraries/color-core:runtime", "//third_party/lut-fit:openexr", "//third_party:numpy"],
+)
+
+source_tree(
+    name = "limit_gamut_input",
+    srcs = {path.rsplit("/", 1)[-1]: path
+            for path in glob(["datasets/limit-to-gamut/*.exr"])},
+)
+
+generate(
+    name = "inspect_limit_gamut",
+    args = ["--input-dir", "$(location :limit_gamut_input)"],
+    outputs = {"report": "limit-gamut-report.json"},
+    tool = ":inspect_limit_gamut_tool",
+)
+
+
