@@ -1,0 +1,33 @@
+__DEVICE__ int pg_handle_valid(float handle) {
+    return _fabs(handle) <= 100.0f;
+}
+
+__DEVICE__ float pg_focus_hue(int gamut, int i) {
+    if (gamut == 0) return PG_FOCUS_HUE_0[i];
+    if (gamut == 1) return PG_FOCUS_HUE_1[i];
+    return PG_FOCUS_HUE_2[i];
+}
+
+__DEVICE__ float pg_focus_cusp(int gamut, int i) {
+    if (gamut == 0) return PG_FOCUS_J_0[i];
+    if (gamut == 1) return PG_FOCUS_J_1[i];
+    return PG_FOCUS_J_2[i];
+}
+
+__DEVICE__ float3 pg_focus_point(int gamut, float hue, float handle) {
+    // The closest quarter-degree knot was moved to each primary/secondary.
+    int i = (int)_floorf(hue * ((float)PG_FOCUS_STEPS / 360.0f));
+    if (hue < pg_focus_hue(gamut, i)) --i;
+    else if (hue > pg_focus_hue(gamut, i + 1)) ++i;
+    float left = pg_focus_hue(gamut, i);
+    float t = (hue - left) / (pg_focus_hue(gamut, i + 1) - left);
+    float cusp = pg_focus_cusp(gamut, i);
+    cusp = _fmaf(t, pg_focus_cusp(gamut, i + 1) - cusp, cusp);
+
+    float u = handle / 100.0f;
+    float low = (1.0f + u) * cusp;
+    float high = (1.0f - u) * (PG_CUBE_WHITE_J - cusp);
+    float focus = PG_CUBE_WHITE_J * (low / (low + high));
+    float gap = PG_CUBE_WHITE_J * (high / (low + high));
+    return make_float3(focus, gap, 0.0f);
+}

@@ -1,0 +1,7 @@
+__DEVICE__ int pg_handle_valid(float handle) {
+    return handle >= 0.0f && handle <= 100.0f;
+}
+
+__DEVICE__ float3 pg_focus_point(int gamut, float hue, float handle) {
+    return make_float3(handle, PG_CUBE_WHITE_J - handle, 0.0f);
+}

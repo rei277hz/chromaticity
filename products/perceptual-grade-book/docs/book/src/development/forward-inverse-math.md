@@ -65,10 +65,11 @@ saturation shoulder and Density have inverse operations within their valid
 ranges. H–K repair can alter the state, so a candidate assembled from local
 inverses must be evaluated against the complete forward Grade.
 
-The Resolve Direction controls operate on the individual Warp, Tone,
-Adaptation and Appearance stages. To reverse those stages, evaluate inverse
-Appearance, Adaptation, Tone and Warp in that order. XYZ Output still applies
-its repair and output effects after those nodes.
+In Resolve, reverse XYZ Output first, then Appearance, Adaptation, Tone
+and Warp. Inverse XYZ Output converts XYZ D65 to cone responses, undoes
+any invertible part of the gamut limiter and retraces the same chroma path.
+It rejects a detected invalid inverse with magenta. Hard clipping loses
+information. Keep the Output variant and all its settings matched.
 
 ## Reference full-grade inverse
 

@@ -516,23 +516,9 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential"
-    ],
-    "name": "saturationCompressionStrength",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": 0,
-    "max": 4,
-    "step": 0.01,
-    "label_id": "output.compression",
-    "tooltip_id": "output.tooltip.compression"
-  },
-  {
-    "stages": [
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "chromaCompressionStrength",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -545,11 +531,9 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "saturationKnee",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -562,53 +546,36 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential"
-    ],
-    "name": "subtractiveDensity",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": -0.3,
-    "max": 0.3,
-    "step": 0.01,
-    "label_id": "output.subtractiveDensity",
-    "tooltip_id": "output.tooltip.subtractiveDensity"
-  },
-  {
-    "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
       "output_slope_chroma_rational"
     ],
     "name": "compressionSlope",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0,
-    "min": -0.4,
-    "max": 0.4,
+    "min": -1,
+    "max": 1,
     "step": 0.01,
     "label_id": "output.compressionSlope",
     "tooltip_id": "output.tooltip.compressionSlope"
   },
   {
     "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
-    "name": "slopeSofteningKnee",
+    "name": "maximumSlope",
     "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 1,
+    "default": 0.4,
     "min": 0,
-    "max": 2,
+    "max": 1,
     "step": 0.01,
-    "label_id": "output.slopeSofteningKnee",
-    "tooltip_id": "output.tooltip.slopeSofteningKnee"
+    "label_id": "output.maximumSlope",
+    "tooltip_id": "output.tooltip.maximumSlope"
   },
   {
     "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "shadowSlopeTransition",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -621,9 +588,9 @@
   },
   {
     "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "highlightSlopeTransition",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -636,11 +603,179 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "focusDistance",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0.25,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "output.focusDistance",
+    "tooltip_id": "output.tooltip.focusDistance"
+  },
+  {
+    "stages": [
+      "output_focus_chroma_rational"
+    ],
+    "name": "focusJ30",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -100,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.focusJ30",
+    "tooltip_id": "output.tooltip.focusJ"
+  },
+  {
+    "stages": [
+      "output_focus_chroma_rational"
+    ],
+    "name": "focusJ90",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -100,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.focusJ90",
+    "tooltip_id": "output.tooltip.focusJ"
+  },
+  {
+    "stages": [
+      "output_focus_chroma_rational"
+    ],
+    "name": "focusJ150",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -100,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.focusJ150",
+    "tooltip_id": "output.tooltip.focusJ"
+  },
+  {
+    "stages": [
+      "output_focus_chroma_rational"
+    ],
+    "name": "focusJ210",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -100,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.focusJ210",
+    "tooltip_id": "output.tooltip.focusJ"
+  },
+  {
+    "stages": [
+      "output_focus_chroma_rational"
+    ],
+    "name": "focusJ270",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -100,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.focusJ270",
+    "tooltip_id": "output.tooltip.focusJ"
+  },
+  {
+    "stages": [
+      "output_focus_chroma_rational"
+    ],
+    "name": "focusJ330",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -100,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.focusJ330",
+    "tooltip_id": "output.tooltip.focusJ"
+  },
+  {
+    "stages": [
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "directJ30",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 50,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.directJ30",
+    "tooltip_id": "output.tooltip.directJ"
+  },
+  {
+    "stages": [
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "directJ90",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 50,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.directJ90",
+    "tooltip_id": "output.tooltip.directJ"
+  },
+  {
+    "stages": [
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "directJ150",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 50,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.directJ150",
+    "tooltip_id": "output.tooltip.directJ"
+  },
+  {
+    "stages": [
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "directJ210",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 50,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.directJ210",
+    "tooltip_id": "output.tooltip.directJ"
+  },
+  {
+    "stages": [
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "directJ270",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 50,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.directJ270",
+    "tooltip_id": "output.tooltip.directJ"
+  },
+  {
+    "stages": [
+      "output_direct_focus_chroma_rational"
+    ],
+    "name": "directJ330",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 50,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "label_id": "output.directJ330",
+    "tooltip_id": "output.tooltip.directJ"
+  },
+  {
+    "stages": [
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "limitToGamut",
     "type": "DCTLUI_CHECK_BOX",
@@ -650,11 +785,9 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "gamutSoftness",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -667,11 +800,9 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "outputGamut",
     "type": "DCTLUI_COMBO_BOX",
@@ -693,11 +824,9 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output_slope_chroma_rational",
+      "output_focus_chroma_rational",
+      "output_direct_focus_chroma_rational"
     ],
     "name": "direction",
     "type": "DCTLUI_COMBO_BOX",

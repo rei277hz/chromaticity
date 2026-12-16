@@ -88,20 +88,61 @@ to scene RGB.
 
 ## Resolve XYZ Output
 
-Resolve skips H–K repair. Choose one Output DCTL. Rational and Exponential
-compress saturation and scale both signed lightness and chroma according to
-the fraction of saturation removed and the selected Subtractive Density.
-The three slope variants adjust lightness as chroma decreases. Slope Rational
-and Slope Exponential roll off saturation. Slope Chroma Rational rolls off
-chroma in absolute units. All five variants default to zero strength.
+Resolve skips H–K repair. Choose one of three Rational chroma paths.
+With \(L=|J_A|\), all preserve hue and the sign of lightness before gamut
+limiting. Above \(C=kL\), let \(C_0\) be the chroma where the path meets
+that knee. For Chroma Compression Strength \(q>0\), the result is
 
-To compare the Rational shoulder with the formula above, set Density to zero,
-disable Limit to Gamut and use the same knee \(k\). Strength \(a=1/(c-k)\)
-gives the same width \(w=j/a\) when \(a\) lies in the slider range from 0
-to 4. Zero strength disables compression. For signed colors, the comparison
-uses the reference model with H–K repair disabled.
+$$
+C'=C_0+\frac{C-C_0}{1+q(C-C_0)/100}.
+$$
+
+The width is \(100/q\) in absolute chroma units across all lightnesses.
+The default strength of zero leaves the color unchanged before limiting.
+
+**Slope Chroma Rational** lets the user set a slope from −1 to +1 in the \(C,L\) plane.
+It transitions toward horizontal near black and the limiter's cube white.
+With a slope of +0.2, a loss of ten chroma units reduces \(L\) by two
+between the transitions.
+
+**Focus Chroma Rational** uses the selected gamut's \([0,1]^3\) cusp
+lightness \(F_c\) at the color's hue. Six cyclic adjustments interpolate
+to \(u\) between −1 and 1. With cube white \(H\), the adjusted focus is
+
+$$
+F=H\frac{(1+u)F_c}{(1+u)F_c+(1-u)(H-F_c)}.
+$$
+
+**Direct Focus Chroma Rational** sets \(F\) with six absolute lightness
+handles at 30°, 90°, 150°, 210°, 270° and 330°. They range from 0 to 100
+and default to 50. Both focus variants use the periodic blend
+\(t^2(3-2t)\) across each sector. Direct Focus interpolates the lightness
+values directly, independently of Output Gamut.
+
+All three variants use a lightness axis \(Y(L)\) that equals \(L\) between
+the shadow and highlight transitions. The reciprocal tails of this axis
+flatten the physical paths toward black and cube white. Each path keeps
+the neutral intercept \(I=Y(L)-mC\) constant. Both focus variants use Maximum Slope
+\(S\) and Focus Distance \(D\) to set
+
+$$
+m=S\frac{I-Y(F)}{54D+|I-Y(F)|}.
+$$
+
+Removing chroma raises \(L\) below focus and lowers it above focus.
+The path stays continuous through unit white and becomes horizontal
+at black and at or above cube white. Setting all six offsets to −100%
+gives \(m=+S\), while +100% gives \(m=-S\). Output Gamut selects the
+cusp even with limiting off. Direct Focus reaches the positive slope
+endpoint with six zero handles. Its range ends at unit white. Peak Nits
+has no role in compression.
+
+Maximum Slope ranges from 0 to 1. The absolute fixed slope or Maximum
+Slope multiplied by \(k\) must be at most 0.90. This ensures
+\(Y'(L)-mk\ge 0.10\), so each interior path meets the knee exactly once.
+Invalid settings give magenta even when compression is disabled.
 
 Limit to Gamut acts after compression and before XYZ D65 export. The limiter
 uses the \([0,1024]^3\) cube in ACEScg (AP1), linear Rec.2020 or linear
 Rec.709. At the default settings it clips to the AP1 boundary. Increasing
-Gamut Softness starts the roll-off inside the cube.
+Gamut Softness starts the Rational roll-off inside the cube.

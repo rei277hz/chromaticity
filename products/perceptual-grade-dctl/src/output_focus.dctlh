@@ -1,0 +1,50 @@
+typedef struct {
+    float maximum;
+    float shadow;
+    float highlight;
+    float distanceScale;
+    float handles[6];
+} PGSteering;
+
+__DEVICE__ int pg_steering_valid(PGSteering s, float knee) {
+    for (int i = 0; i < 6; ++i)
+        if (!pg_handle_valid(s.handles[i])) return 0;
+    return s.maximum >= 0.0f && s.maximum <= 1.0f && s.maximum * knee <= 0.9000001f &&
+           s.distanceScale >= 0.25f && s.distanceScale <= 4.0f;
+}
+
+__DEVICE__ float pg_path_slope(PGSteering s, float axis, float chroma, float a, float b, int gamut) {
+    float hue = _atan2f(b, a) * 57.29577951308232f;
+    if (hue < 0.0f) hue += 360.0f;
+    if (hue >= 360.0f) hue = 0.0f;
+    float position = (hue - 30.0f) / 60.0f;
+    int sector = (int)_floorf(position);
+    float t = position - (float)sector;
+    sector = (sector + 6) % 6;
+    float offset = s.handles[sector];
+    float handle = _fmaf(t * t * (3.0f - 2.0f * t),
+                    s.handles[(sector + 1) % 6] - offset, offset);
+    float3 point = pg_focus_point(gamut, hue, handle);
+    float focus = point.x;
+    float gap = point.y;
+
+    // Represent Y(F) as p/q. At black or cube white q is zero, so the
+    // same expression below gives exactly +maximum or -maximum.
+    float span = PG_CUBE_WHITE_J - s.highlight;
+    float q = _fminf(1.0f, _fminf(focus / s.shadow, gap / span));
+    float p = focus < s.shadow ? 2.0f * focus - s.shadow :
+              focus > s.highlight ? _fmaf(s.highlight - span, q, span) : focus;
+
+    // Y(L) = I + m C, m = maximum * (I - Y(F)) / (54 D + |I - Y(F)|).
+    // Scale the quadratic before squaring and use its rationalized root.
+    float x = _fmaf(q, axis, -p);
+    float w = q * (54.0f * s.distanceScale);
+    float v = q * s.maximum * chroma;
+    float scale = _fmaxf(_fabs(x), w + v);
+    x /= scale;
+    w /= scale;
+    v /= scale;
+    float z = _fabs(x) + w;
+    float root = _sqrtf(_fmaf(z - v, z - v, 4.0f * w * v));
+    return s.maximum * (2.0f * x / (z + v + root));
+}

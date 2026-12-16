@@ -112,29 +112,20 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage in ("output_rational", "output_exponential"):
-        curve = "rational" if stage == "output_rational" else "exponential"
-        return cone_reference.output(values,
-                                     density=controls.get("subtractiveDensity", 0.),
-                                     amount=controls.get("saturationCompressionStrength", 0.),
-                                     knee=controls.get("saturationKnee", .4),
-                                     softness=controls.get("gamutSoftness", 0.), curve=curve,
-                                     gamut=controls.get("outputGamut", 0),
-                                     limit=bool(controls.get("limitToGamut", 1)),
-                                     inverse=bool(controls.get("direction", 0)))
-    if stage in ("output_slope_rational", "output_slope_exponential", "output_slope_chroma_rational"):
-        curve = "exponential" if stage == "output_slope_exponential" else "rational"
-        chroma_mode = stage == "output_slope_chroma_rational"
-        strength = "chromaCompressionStrength" if chroma_mode else "saturationCompressionStrength"
-        return cone_reference.output_slope(
-            values, chroma_mode=chroma_mode,
-            slope=controls.get("compressionSlope", 0.),
-            soft_knee=controls.get("slopeSofteningKnee", 1.),
+    if stage in ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational"):
+        offsets = handles = None
+        if stage == "output_focus_chroma_rational":
+            offsets = [controls.get(f"focusJ{h}", 0.) for h in range(30, 360, 60)]
+        elif stage == "output_direct_focus_chroma_rational":
+            handles = [controls.get(f"directJ{h}", 50.) for h in range(30, 360, 60)]
+        return cone_reference.output(
+            values, offsets=offsets, handles=handles, distance=controls.get("focusDistance", 1.),
+            slope=controls.get("compressionSlope", 0.), maximum=controls.get("maximumSlope", .4),
             shadow=controls.get("shadowSlopeTransition", 10.),
             highlight=controls.get("highlightSlopeTransition", 985.),
-            amount=controls.get(strength, 0.),
+            amount=controls.get("chromaCompressionStrength", 0.),
             knee=controls.get("saturationKnee", .4),
-            softness=controls.get("gamutSoftness", 0.), curve=curve,
+            softness=controls.get("gamutSoftness", 0.),
             gamut=controls.get("outputGamut", 0),
             limit=bool(controls.get("limitToGamut", 1)),
             inverse=bool(controls.get("direction", 0)))

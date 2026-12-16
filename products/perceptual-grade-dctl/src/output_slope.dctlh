@@ -1,0 +1,9 @@
+typedef struct { float slope; float shadow; float highlight; } PGSteering;
+
+__DEVICE__ int pg_steering_valid(PGSteering s, float knee) {
+    return _fabs(s.slope) <= 1.0f && _fabs(s.slope) * knee <= 0.9000001f;
+}
+
+__DEVICE__ float pg_path_slope(PGSteering s, float axis, float chroma, float a, float b, int gamut) {
+    return s.slope;
+}

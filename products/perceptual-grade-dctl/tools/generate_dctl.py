@@ -10,15 +10,11 @@ from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
 from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, emit_table_source
+from color_tools.color_core.output_focus import HUE_STEPS, cusp_table
 from .stages import DCTL_STAGES
 
 
-SLOPE_CURVES = {
-    "output_slope_rational": "PG_COMPRESSION_RATIONAL",
-    "output_slope_exponential": "PG_COMPRESSION_EXPONENTIAL",
-    "output_slope_chroma_rational": "PG_COMPRESSION_CHROMA_RATIONAL",
-}
-OUTPUT_STAGES = ("output_rational", "output_exponential", *SLOPE_CURVES)
+OUTPUT_STAGES = ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational")
 CONE_DOMAINS = {
     "input": "Linear XYZ D65 to modCAM16 cone responses",
     "warp6": "modCAM16 cone responses",
@@ -35,7 +31,9 @@ STAGE_HEADERS = {
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
     "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    **{stage: ("cone_chart", "cone_output") for stage in OUTPUT_STAGES},
+    "output_slope_chroma_rational": ("cone_chart", "output_slope", "output_path", "cone_output"),
+    "output_focus_chroma_rational": ("cone_chart", "output_cusp", "output_focus", "output_path", "cone_output"),
+    "output_direct_focus_chroma_rational": ("cone_chart", "output_direct", "output_focus", "output_path", "cone_output"),
 }
 
 
@@ -131,7 +129,7 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def output_gamut_source(fl, aw):
+def output_gamut_source(fl, aw, focus):
     def vector(values):
         return "make_float3(" + ", ".join(map(number, values)) + ")"
 
@@ -164,6 +162,12 @@ def output_gamut_source(fl, aw):
     lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
     tables = [capacity_table(fl, aw, matrix, white_j) for matrix in matrices]
     lines.append(emit_table_source(tables))
+    if focus:
+        lines.append(f"#define PG_FOCUS_STEPS {HUE_STEPS}")
+        for i, matrix in enumerate(matrices):
+            for name, values in zip(("HUE", "J"), cusp_table(fl, aw, matrix), strict=True):
+                data = ", ".join(map(number, values))
+                lines.append(f"__CONSTANT__ float PG_FOCUS_{name}_{i}[{HUE_STEPS + 1}] = {{{data}}};")
     return "\n".join(lines) + "\n"
 
 
@@ -189,19 +193,16 @@ def stage_call(stage):
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
-    if stage in ("output_rational", "output_exponential"):
-        curve = "PG_COMPRESSION_RATIONAL" if stage == "output_rational" else "PG_COMPRESSION_EXPONENTIAL"
-        arguments = (f"pixel, subtractiveDensity, saturationCompressionStrength, saturationKnee, "
-                     f"limitToGamut, gamutSoftness, {curve}, outputGamut, direction")
-        return "", "pg_cone_output(" + arguments + ")"
-    if stage in SLOPE_CURVES:
-        curve = SLOPE_CURVES[stage]
-        strength = ("chromaCompressionStrength" if stage == "output_slope_chroma_rational"
-                    else "saturationCompressionStrength")
-        arguments = ("pixel, compressionSlope, slopeSofteningKnee, shadowSlopeTransition, "
-                     f"highlightSlopeTransition, {strength}, saturationKnee, "
-                     f"limitToGamut, gamutSoftness, {curve}, outputGamut, direction")
-        return "", "pg_cone_output_slope(" + arguments + ")"
+    if stage in OUTPUT_STAGES:
+        if stage != "output_slope_chroma_rational":
+            prefix = "directJ" if stage == "output_direct_focus_chroma_rational" else "focusJ"
+            handles = ", ".join(f"{prefix}{angle}" for angle in ANCHOR_DEGREES)
+            fields = "maximumSlope, shadowSlopeTransition, highlightSlopeTransition, focusDistance, {" + handles + "}"
+        else:
+            fields = "compressionSlope, shadowSlopeTransition, highlightSlopeTransition"
+        setup = "    PGSteering settings = {" + fields + "};\n"
+        return setup, ("pg_cone_output(pixel, settings, chromaCompressionStrength, saturationKnee, "
+                       "limitToGamut, gamutSoftness, outputGamut, direction)")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -260,7 +261,7 @@ def main():
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
         if output_stage:
-            helpers += output_gamut_source(fl, aw)
+            helpers += output_gamut_source(fl, aw, stage == "output_focus_chroma_rational")
         headers = STAGE_HEADERS[stage]
         numerical = common + helpers + "".join(header(name) for name in headers)
         body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)

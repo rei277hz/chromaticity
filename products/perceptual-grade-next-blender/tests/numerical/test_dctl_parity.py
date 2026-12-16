@@ -12,7 +12,7 @@ from color_tools.kernel import (
 from color_tools.kernel.warp6 import project
 from color_tools.perceptual_grade_reference import model as reference
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
-from tests.support import cone_reference, oracle
+from tests.support import cone_reference, dctl_reference, oracle
 from tests.support.dctl import STAGES
 
 
@@ -98,19 +98,23 @@ class DctlParityTests(unittest.TestCase):
             if not stage.startswith("output_"):
                 wire = oracle.run(stage, wire, controls.get(stage))
 
-        # The Rational shoulder approaches knee + 1 / strength.
+        # Only Blender uses the reference model's saturation ceiling and H–K repair.
+        # Recover the uncompressed physical chart for Resolve's three C–J paths.
         compression = ref.output_compression
-        strength = 1. / (compression.ceiling - compression.knee) if compression.enabled else 0.
-        dctl_xyz = oracle.run("output_rational", wire, dict(
-            saturationCompressionStrength=strength, saturationKnee=compression.knee,
-            subtractiveDensity=0., limitToGamut=0,
-        ))
-
-        # Resolve preserves signed rays. Blender still repairs H–K before compression.
+        shared = replace(ref, output_compression=replace(compression, enabled=False))
         with np.errstate(divide="raise", invalid="raise"):
-            resolve_reference = reference.Model(ref, hk_guard=False).forward_xyz(self.xyz)
+            raw = reference.Model(shared, hk_guard=False).forward_xyz(self.xyz)
             blender_reference = reference.Model(ref).forward_xyz(self.xyz)
-        self.assert_xyz_close("Resolve", dctl_xyz, resolve_reference)
+        expected_wire = cone_reference.from_xyz(raw)
+        for stage, steering in (
+            ("output_direct_focus_chroma_rational", dict(directJ30=60., directJ270=30., focusDistance=.8)),
+            ("output_focus_chroma_rational", dict(focusJ30=10., focusJ270=-20., focusDistance=.8)),
+            ("output_slope_chroma_rational", dict(compressionSlope=.2)),
+        ):
+            settings = dict(steering, chromaCompressionStrength=2. if compression.enabled else 0.,
+                            saturationKnee=compression.knee, limitToGamut=0)
+            dctl_xyz = oracle.run(stage, wire, settings)
+            self.assert_xyz_close(stage, dctl_xyz, dctl_reference.apply(stage, expected_wire, settings))
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             working = reference.Model(ref, space)
             rgb = self.xyz @ working.xyz_to_rgb.T
@@ -256,10 +260,12 @@ class DctlParityTests(unittest.TestCase):
         magenta_xyz = reference.rgb_matrix("Linear Rec.709") @ (1., 0., 1.)
         for knee, strength in ((-.01, 0.), (2.01, 2.), (.3, -.01), (.3, 4.01)):
             with self.subTest(knee=knee, strength=strength):
-                invalid = oracle.run("output_rational", wire, dict(
-                    saturationKnee=knee, saturationCompressionStrength=strength,
-                ), x=60)
-                np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
+                for stage in ("output_slope_chroma_rational", "output_focus_chroma_rational",
+                              "output_direct_focus_chroma_rational"):
+                    invalid = oracle.run(stage, wire, dict(
+                        saturationKnee=knee, chromaCompressionStrength=strength,
+                    ), x=60)
+                    np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
 
     def test_output_rejects_unordered_knee_and_ceiling_even_when_disabled(self):
         for enabled in (False, True):

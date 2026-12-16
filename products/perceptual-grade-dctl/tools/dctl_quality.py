@@ -38,16 +38,12 @@ def cases():
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
         "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
                             shadowChroma=.3, highlightChroma=-.2),
-        "output_rational": dict(saturationCompressionStrength=2., saturationKnee=.4,
-                                subtractiveDensity=.18, gamutSoftness=.24),
-        "output_exponential": dict(saturationCompressionStrength=2., saturationKnee=.4,
-                                   subtractiveDensity=-.18, gamutSoftness=.24),
-        "output_slope_rational": dict(saturationCompressionStrength=2., compressionSlope=.2,
-                                      slopeSofteningKnee=.8, gamutSoftness=.24),
-        "output_slope_exponential": dict(saturationCompressionStrength=2., compressionSlope=-.2,
-                                         slopeSofteningKnee=1.2, gamutSoftness=.24),
         "output_slope_chroma_rational": dict(chromaCompressionStrength=2., compressionSlope=.2,
-                                             slopeSofteningKnee=.8, gamutSoftness=.24),
+                                             gamutSoftness=.24),
+        "output_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
+                                             focusJ30=15., focusJ270=-15., gamutSoftness=.24),
+        "output_direct_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
+                                                    directJ30=75., directJ270=25., gamutSoftness=.24),
     }
 
 
@@ -103,15 +99,15 @@ def run(output, size):
         results[name + "_round_trip"] = metrics(
             restored, actual_chain[interior], pixels[interior],
             comparison="Forward and inverse Output on interior colors", space=CONE)
-    rational_settings = settings["output_rational"]
+    rational_settings = settings["output_slope_chroma_rational"]
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
     results["chain_export_after_undo"] = metrics(
-        oracle.run("output_rational", actual_chain, rational_settings),
-        reference.apply("output_rational", baseline_chain, rational_settings),
+        oracle.run("output_slope_chroma_rational", actual_chain, rational_settings),
+        reference.apply("output_slope_chroma_rational", baseline_chain, rational_settings),
         pixels, comparison="Rational export after undoing all four grades", space=XYZ)
     report = dict(samples=len(pixels), output_round_trip_samples=int(interior.sum()),
                   controls=settings, results=results)

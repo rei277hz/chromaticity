@@ -7,6 +7,7 @@ from color_tools.perceptual_grade_reference.model import (
     WHITES, adaptation, rgb_matrix, xyz_from_xy,
 )
 from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, OPPONENT, State, eccentricity, signed_hk
+from color_tools.color_core.output_focus import cusp_table, direct_focus_j, focus_j, focus_slope
 from color_tools.color_core.output_capacity import (
     BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, capacity_table, lookup_capacity,
 )
@@ -148,22 +149,6 @@ def _output_cube_candidate(ja, a, b, radius, to_rgb):
     return xyz, legal
 
 
-def output_shoulder(chroma, ja, amount, knee, curve):
-    height = abs(ja)
-    start = height * knee
-    if amount == 0. or chroma <= start:
-        return chroma
-    if height == 0.:
-        return 0.
-    excess = chroma - start
-    if curve == "rational":
-        return start + excess * height / (height + amount * excess)
-    scaled_excess = amount * excess / height
-    if scaled_excess == 0.:
-        return chroma
-    return start + excess * (-np.expm1(-scaled_excess) / scaled_excess)
-
-
 @lru_cache(maxsize=3)
 def _capacity_table(gamut):
     return capacity_table(FL, AW, output_gamut_matrix(gamut), CUBE_WHITE_J)
@@ -200,7 +185,7 @@ def _output_lookup_fix(ja, chroma, a, b, gamut, limit):
     return _output_lookup_fix_once(ja, chroma, a, b, gamut, limit)
 
 
-def soft_gamut_chroma(ja, chroma, a, b, softness, curve, gamut, limit=True):
+def soft_gamut_chroma(ja, chroma, a, b, softness, gamut, limit=True):
     if not limit:
         return chroma
     if ja <= 0. or ja >= CUBE_WHITE_J or chroma <= 0.:
@@ -220,14 +205,11 @@ def soft_gamut_chroma(ja, chroma, a, b, softness, curve, gamut, limit=True):
     if chroma <= start:
         return chroma
     excess = max(chroma - start, 0.)
-    if curve == "rational":
-        mapped = start + excess * span / (span + excess)
-    else:
-        mapped = start + span * (-np.expm1(-excess / span))
+    mapped = start + excess * span / (span + excess)
     return mapped
 
 
-def soft_gamut_lightness(ja, softness, curve, limit=True):
+def soft_gamut_lightness(ja, softness, limit=True):
     if not limit:
         return ja
     if softness <= 0.:
@@ -237,14 +219,11 @@ def soft_gamut_lightness(ja, softness, curve, limit=True):
     if ja <= start:
         return ja
     excess = ja - start
-    if curve == "rational":
-        mapped = start + excess * span / (span + excess)
-    else:
-        mapped = start + span * (-np.expm1(-excess / span))
+    mapped = start + excess * span / (span + excess)
     return min(mapped, CUBE_WHITE_J - max(CUBE_WHITE_J * 1.e-5, 1.e-3))
 
 
-def inverse_soft_gamut_lightness(ja, softness, curve, limit=True):
+def inverse_soft_gamut_lightness(ja, softness, limit=True):
     if not limit:
         return ja
     if softness <= 0.:
@@ -261,12 +240,10 @@ def inverse_soft_gamut_lightness(ja, softness, curve, limit=True):
         raise ValueError("The gamut lightness boundary has no finite inverse")
     if excess >= span:
         raise ValueError("The gamut lightness boundary has no finite inverse")
-    if curve == "rational":
-        return start + span * excess / (span - excess)
-    return start - span * np.log1p(-excess / span)
+    return start + span * excess / (span - excess)
 
 
-def inverse_soft_gamut_chroma(ja, chroma, opponents, softness, curve, gamut, limit):
+def inverse_soft_gamut_chroma(ja, chroma, opponents, softness, gamut, limit):
     if not limit or chroma == 0.:
         return chroma
     capacity = ja * capacity_saturation(ja, *opponents, gamut)
@@ -280,216 +257,82 @@ def inverse_soft_gamut_chroma(ja, chroma, opponents, softness, curve, gamut, lim
     if delta <= 0.:
         return chroma
     fraction = delta / span
-    if curve == "rational":
-        return start + span * fraction / (1. - fraction)
-    return start - span * np.log1p(-fraction)
+    return start + span * fraction / (1. - fraction)
 
 
-def inverse_output_shoulder(saturation, amount, knee, curve):
-    if amount == 0. or saturation <= knee:
-        return saturation
-    fraction = amount * (saturation - knee)
-    if fraction >= 1.:
-        raise ValueError("The saturation shoulder has no finite inverse")
-    if curve == "rational":
-        return knee + (saturation - knee) / (1. - fraction)
-    return knee - np.log1p(-fraction) / amount
+@lru_cache(maxsize=3)
+def focus_table(gamut):
+    return cusp_table(FL, AW, output_gamut_matrix(gamut))
 
 
-def output(wire, density=0., amount=0., knee=.4, softness=0., *, curve="rational",
-           gamut=0, limit=True, inverse=False):
-    if (not 0 <= gamut <= 2 or
-            not np.isfinite(density) or not -.3 <= density <= .3 or
-            not np.isfinite(amount) or not 0. <= amount <= 4. or
-            not np.isfinite(knee) or not 0. <= knee <= 2. or
-            not np.isfinite(softness) or not 0. <= softness <= .5 or
-            curve not in ("rational", "exponential")):
-        raise ValueError("Invalid output gamut controls")
-    wire = np.asarray(wire, dtype=np.float64)
-    physical = appearance(from_xyz(wire) if inverse else wire)
-    ja = physical.ja
-    ab = physical.q[..., 1:]
-    chroma = np.hypot(ab[:, 0], ab[:, 1])
-    result = np.empty((len(ja), 3), dtype=np.float64)
-    for index, (source_ja, source_ab, source_chroma) in enumerate(zip(ja, ab, chroma)):
-        if inverse:
-            if ((limit and source_ja <= 0.) or source_ja == 0.
-                    or (limit and source_ja >= CUBE_WHITE_J)):
-                raise ValueError("Gamut endpoints do not have an exact inverse")
-            pre_soft_ja = inverse_soft_gamut_lightness(source_ja, softness, curve, limit)
-            if source_chroma == 0.:
-                result[index] = response(pre_soft_ja, 0., 0.)
-                continue
-            pre_gamut_chroma = inverse_soft_gamut_chroma(
-                pre_soft_ja, source_chroma, source_ab, softness, curve, gamut, limit)
-            height = abs(pre_soft_ja)
-            if height == 0.:
-                if density != 0. or amount != 0.:
-                    raise ValueError("Zero-lightness chromatic output has no exact inverse")
-                result[index] = response(pre_soft_ja, *source_ab)
-                continue
-            output_saturation = pre_gamut_chroma / height
-            input_saturation = inverse_output_shoulder(output_saturation, amount, knee, curve)
-            weight = np.clip(1. - output_saturation / input_saturation, 0., 1.)
-            gain = 10. ** (-density * weight)
-            input_ja = pre_soft_ja / gain
-            input_chroma = input_saturation * abs(input_ja)
-            # `source_ab` is the chroma vector after the gamut shoulder.  The
-            # inverse saturation and density gains are applied relative to
-            # that returned vector.  `pre_gamut_chroma` is the recovered
-            # pre-shoulder radius, so using it as the scale denominator would
-            # attenuate the inverse whenever gamut softness is active.
-            result[index] = response(input_ja, *(source_ab * input_chroma / source_chroma))
-            continue
-
-        shoulder = output_shoulder(source_chroma, source_ja, amount, knee, curve)
-        weight = (np.clip(1. - shoulder / source_chroma, 0., 1.)
-                  if source_chroma > 0. and amount > 0. else 0.)
-        gain = 10. ** (-density * weight)
-        output_ja = soft_gamut_lightness(source_ja * gain, softness, curve, limit)
-        output_chroma = shoulder * gain
-        output_ab = source_ab * (output_chroma / source_chroma if source_chroma > 0. else 1.)
-        if limit and output_ja <= 0.:
-            result[index] = 0.
-        elif output_chroma > 0.:
-            mapped = soft_gamut_chroma(output_ja, output_chroma, *output_ab,
-                                       softness, curve, gamut, limit)
-            result[index] = to_xyz(response(output_ja, *(output_ab * mapped / output_chroma)))
-        else:
-            result[index] = to_xyz(response(output_ja, *output_ab))
-    return result
-
-
-def _slope_magnitude(height, source, target, slope, soft_knee, shadow, highlight):
-    if height == 0. or height >= CUBE_WHITE_J or slope == 0. or source == target:
-        return height
-
-    def factor(saturation):
-        excess = max(saturation - soft_knee, 0.)
-        softened = min(saturation, soft_knee) + excess / (1. + excess / (2.25 - soft_knee))
-        return 1. - slope * softened
-
-    headroom = CUBE_WHITE_J - highlight
+def _fixed_path(height, chroma, slope, shadow, highlight, knee):
+    """Solve the two reciprocal tails independently with float64 roots."""
+    if height == 0. or height >= CUBE_WHITE_J or not slope:
+        return knee * height, lambda radius: height
+    span = CUBE_WHITE_J - highlight
+    axis = height
     if height < shadow:
-        position = np.log(shadow) + 1. - shadow / height
+        axis = 2. * shadow - shadow**2 / height
     elif height > highlight:
-        position = np.log(highlight) + headroom / highlight * (height - highlight) / (CUBE_WHITE_J - height)
-    else:
-        position = np.log(height)
-    position += np.log(factor(source)) - np.log(factor(target))
-    if position < np.log(shadow):
-        return shadow / (1. + np.log(shadow) - position)
-    if position > np.log(highlight):
-        excess = position - np.log(highlight)
-        return highlight + headroom * excess / (headroom / highlight + excess)
-    return np.exp(position)
+        axis = CUBE_WHITE_J - 2. * span + span**2 / (CUBE_WHITE_J - height)
+    position = axis - slope * chroma
+
+    def solve(p, rate):
+        if shadow <= p / (1. - rate) <= highlight:
+            return p / (1. - rate)
+        upper = p > (1. - rate) * highlight
+        width = span if upper else shadow
+        offset = (1. - rate) * CUBE_WHITE_J - p if upper else p
+        roots = np.roots([rate, offset - 2. * width, width**2])
+        d = min(r.real for r in roots if r.imag == 0. and r.real > 0.)
+        return CUBE_WHITE_J - d if upper else d
+
+    return knee * solve(position, slope * knee), lambda radius: solve(position + slope * radius, 0.)
 
 
-def _chroma_path(height, chroma, amount, knee, slope, soft_knee, shadow, highlight, inverse):
-    """Intersect the path in physical lightness using independent float64 polynomials."""
-    if amount == 0. or chroma <= knee * height:
-        return height, chroma
-
-    def axis(level):
-        if level < shadow:
-            return 2. * shadow - shadow**2 / level
-        if level > highlight:
-            return 2. * highlight - CUBE_WHITE_J + (CUBE_WHITE_J - highlight)**2 / (CUBE_WHITE_J - level)
-        return level
-
-    weight = slope / (1. - slope * soft_knee)
-
-    def path(level, radius):
-        distance = radius - soft_knee * level
-        return axis(level) - weight * distance / (1. + max(0., distance) / 100.)
-
-    def intersect(offset, gradient):
-        variable = np.polynomial.Polynomial([0., 1.])
-        level = variable
-        if position < path(shadow, offset + gradient * shadow):
-            low, high = 0., shadow
-            numerator = (2. * shadow - position) * level - shadow**2
-            denominator = level
-        elif position > path(highlight, offset + gradient * highlight):
-            low, high = highlight, CUBE_WHITE_J
-            level = CUBE_WHITE_J - variable
-            denominator = variable
-            numerator = ((2. * highlight - CUBE_WHITE_J - position) * denominator
-                         + (CUBE_WHITE_J - highlight)**2)
-        else:
-            low, high = shadow, highlight
-            numerator = level - position
-            denominator = 1.
-        excess = offset + (gradient - soft_knee) * level
-        for tapered in (False, True):
-            scale = 1. + excess / 100. if tapered else 1.
-            equation = numerator * scale - weight * excess * denominator
-            for root in equation.roots():
-                if not np.isreal(root):
-                    continue
-                candidate = level(root.real)
-                if not low - 1.e-10 <= candidate <= high + 1.e-10:
-                    continue
-                distance = excess(root.real)
-                if abs(distance) <= 1.e-10 or (distance > 0.) == tapered:
-                    return candidate
-        raise ArithmeticError("No valid intersection on the chroma path")
-
-    tilted = slope != 0. and 0. < height < CUBE_WHITE_J
-    if tilted:
-        position = path(height, chroma)
-    start = knee * (intersect(0., knee) if tilted and knee else height)
-    delta = chroma - start
-    divisor = 1. + (-amount if inverse else amount) * delta / 100.
-    if divisor <= 0.:
-        raise ValueError("The chroma shoulder has no finite inverse")
-    mapped = start + delta / divisor
-    return (intersect(mapped, 0.) if tilted else height), mapped
-
-
-def output_slope(wire, *, slope=0., soft_knee=1., shadow=10., highlight=985.,
-                 amount=0., knee=.4, softness=0., curve="rational", gamut=0,
-                 limit=True, inverse=False, chroma_mode=False):
-    """Apply a fixed-hue path parameterized by saturation or chroma."""
-    if (not -.4 <= slope <= .4 or not 0. <= soft_knee <= 2. or
-            not 1. <= shadow <= 1093. or not 2. <= highlight <= 1094. or
-            not shadow < highlight < CUBE_WHITE_J or not 0 <= gamut <= 2 or
-            not 0. <= amount <= 4. or not 0. <= knee <= 2. or
-            not 0. <= softness <= .5 or curve not in ("rational", "exponential")):
-        raise ValueError("Invalid slope output controls")
+def output(wire, *, slope=0., shadow=10., highlight=985., maximum=.4, distance=1., offsets=None, handles=None,
+           amount=0., knee=.4, softness=0., gamut=0, limit=True, inverse=False):
+    steer = offsets is not None or handles is not None
+    if (not -1. <= slope <= 1. or not 1. <= shadow <= 1093. or not 2. <= highlight <= 1094.
+            or not shadow < highlight < CUBE_WHITE_J or not 0 <= gamut <= 2
+            or not 0. <= amount <= 4. or not 0. <= knee <= 2. or not 0. <= softness <= .5
+            or not .25 <= distance <= 4. or not 0. <= maximum <= 1.
+            or (maximum if steer else abs(slope)) * knee > .9000001
+            or (handles is not None and (offsets is not None or not np.all(
+                (np.asarray(handles) >= 0.) & (np.asarray(handles) <= 100.))))
+            or (offsets is not None and not np.all(np.abs(offsets) <= 100.))):
+        raise ValueError("Invalid chroma output controls")
     physical = appearance(from_xyz(wire) if inverse else wire)
     result = np.empty((len(physical.ja), 3), dtype=np.float64)
     for index, (ja, opponents) in enumerate(zip(physical.ja, physical.q[..., 1:])):
         chroma = np.hypot(*opponents)
         unit = opponents / chroma if chroma else opponents
         if inverse:
-            if (not chroma_mode and ja == 0.) or (limit and not 0. < ja < CUBE_WHITE_J):
+            if limit and not 0. < ja < CUBE_WHITE_J:
                 raise ValueError("Gamut endpoints do not have an exact inverse")
-            chroma = inverse_soft_gamut_chroma(ja, chroma, opponents, softness, curve, gamut, limit)
-            ja = inverse_soft_gamut_lightness(ja, softness, curve, limit)
+            chroma = inverse_soft_gamut_chroma(ja, chroma, opponents, softness, gamut, limit)
+            ja = inverse_soft_gamut_lightness(ja, softness, limit)
         height = abs(ja)
-        if chroma_mode:
-            mapped, chroma = _chroma_path(height, chroma, amount, knee, slope, soft_knee,
-                                          shadow, highlight, inverse)
-            ja = np.copysign(mapped, ja)
-        elif height == 0.:
-            if amount > 0.:
-                chroma = 0.
-        else:
-            source = chroma / height
-            if inverse:
-                target = inverse_output_shoulder(source, amount, knee, curve)
-            else:
-                target = output_shoulder(source, 1., amount, knee, curve)
-            mapped = _slope_magnitude(height, source, target, slope, soft_knee, shadow, highlight)
-            ja = np.copysign(mapped, ja)
-            chroma = target * mapped
+        if amount and chroma > knee * height:
+            m = slope
+            if steer:
+                hue = np.degrees(np.arctan2(unit[1], unit[0]))
+                focus = (direct_focus_j(hue, handles) if handles is not None else
+                         focus_j(focus_table(gamut), hue, offsets, CUBE_WHITE_J))
+                m = focus_slope(height, chroma, focus, maximum, distance, shadow, highlight, CUBE_WHITE_J)
+            start, solve = _fixed_path(height, chroma, m, shadow, highlight, knee)
+            excess = chroma - start
+            denominator = 1. + (-amount if inverse else amount) * excess / 100.
+            if denominator <= 0.:
+                raise ValueError("No finite inverse above the chroma asymptote")
+            chroma = start + excess / denominator
+            ja = np.copysign(solve(chroma), ja)
         if inverse:
             result[index] = response(ja, *(unit * chroma))
         elif limit and ja <= 0.:
             result[index] = 0.
         else:
-            ja = soft_gamut_lightness(ja, softness, curve, limit)
-            chroma = soft_gamut_chroma(ja, chroma, *(unit * chroma), softness, curve, gamut, limit)
+            ja = soft_gamut_lightness(ja, softness, limit)
+            chroma = soft_gamut_chroma(ja, chroma, *(unit * chroma), softness, gamut, limit)
             result[index] = to_xyz(response(ja, *(unit * chroma)))
     return result

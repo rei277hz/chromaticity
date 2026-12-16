@@ -88,12 +88,17 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies physical H-K repair, Density and Saturation Compression in Blender and the reference. Explains the equivalent Rational shoulder and the separate gamut limiter in Resolve.",
+      "review": "Specifies physical H-K repair, Density and Saturation Compression in Blender and the reference. Explains the three Rational chroma paths and the separate gamut limiter in Resolve.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/export.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/cone_output.dctlh",
+        "products/perceptual-grade-dctl/src/output_cusp.dctlh",
+        "products/perceptual-grade-dctl/src/output_direct.dctlh",
+        "products/perceptual-grade-dctl/src/output_focus.dctlh",
+        "products/perceptual-grade-dctl/src/output_path.dctlh",
+        "products/perceptual-grade-dctl/src/output_slope.dctlh",
         "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py",
         "products/perceptual-grade-next-blender/tools/template_build/guard_graph.py",
         "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
