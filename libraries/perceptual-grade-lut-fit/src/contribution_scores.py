@@ -70,8 +70,8 @@ def scorer(path):
     masks = regions(target)
     lightness = np.searchsorted([25., 50., 75.], gray[:, 0], side="right")
 
-    def score(settings):
-        _, result = oracle.replay(settings, scene)
+    def score(settings, *, variant="full"):
+        _, result = oracle.replay(settings, scene, variant=variant)
         output, gray_output = np.split(result, [len(interiors)])
         return {"uniform": summarize(target, output), "gray_ramp": summarize(gray, gray_output),
                 "gray_by_lightness": [summarize(gray[lightness == i], gray_output[lightness == i])

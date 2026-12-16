@@ -108,6 +108,6 @@ adjustments default to zero.
 
 <p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
 
-Output closes the chart, performs H–K repair, and applies Density and optional
-saturation compression before decoding. Its equations are in
-[H–K repair and Output](hk-guard.md).
+After the chart closes, Blender and the default reference model perform
+H–K repair and apply Density and optional saturation compression. Resolve
+uses the selected [XYZ Output variant](hk-guard.md).

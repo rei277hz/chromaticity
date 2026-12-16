@@ -1,4 +1,4 @@
-"""Grade Linear and Tone with H–K repair and the native AP1 guard."""
+"""Grade Linear and Tone with the native AP1 guard."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -21,10 +21,10 @@ def to_unit(theta):
 def guarded_ap1(graded_ap1, tone_settings, black_j=None):
     opened = chart.enter(graded_ap1)
     toned = tone.apply(opened, tone_settings, black_j=black_j)
-    return ap1_guard.apply(chart.hk_guard(chart.close(toned)))
+    return ap1_guard.apply(chart.close(toned))
 
 
 def reference_guarded_ap1(graded_ap1, tone_settings):
     opened = chart.reference_enter(graded_ap1)
     toned = tone.reference_apply(opened, tone_settings)
-    return ap1_guard.reference_apply(chart.reference_hk_guard(chart.reference_close(toned)))
+    return ap1_guard.reference_apply(chart.reference_close(toned))

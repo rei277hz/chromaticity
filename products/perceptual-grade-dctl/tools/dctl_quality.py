@@ -37,8 +37,17 @@ def cases():
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
         "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
-                           shadowChroma=.3, highlightChroma=-.2),
-        "output_new": {},
+                            shadowChroma=.3, highlightChroma=-.2),
+        "output_rational": dict(saturationCompressionStrength=2., saturationKnee=.4,
+                                subtractiveDensity=.18, gamutSoftness=.24),
+        "output_exponential": dict(saturationCompressionStrength=2., saturationKnee=.4,
+                                   subtractiveDensity=-.18, gamutSoftness=.24),
+        "output_slope_rational": dict(saturationCompressionStrength=2., compressionSlope=.2,
+                                      slopeSofteningKnee=.8, gamutSoftness=.24),
+        "output_slope_exponential": dict(saturationCompressionStrength=2., compressionSlope=-.2,
+                                         slopeSofteningKnee=1.2, gamutSoftness=.24),
+        "output_slope_chroma_rational": dict(chromaCompressionStrength=2., compressionSlope=.2,
+                                             slopeSofteningKnee=.8, gamutSoftness=.24),
     }
 
 
@@ -60,9 +69,10 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
+    output_stages = tuple(stage for stage in STAGES if stage.startswith("output_"))
     reversible = ("warp6", "tone_stage", "adaptation", "appearance")
     for stage in STAGES:
-        inputs = wire if stage in (*reversible, "output_new") else pixels
+        inputs = wire if stage in (*reversible, *output_stages) else pixels
         space = CONE if stage in ("input_new", *reversible) else XYZ
         result = oracle.run(stage, inputs, settings[stage])
         expected = reference.apply(stage, inputs, settings[stage])
@@ -75,30 +85,42 @@ def run(output, size):
             restored = oracle.run(stage, oracle.run(stage, inputs, inverse), settings[stage])
             results[stage + "_inverse_first"] = metrics(restored, inputs, inputs,
                                                         comparison="Inverse then forward", space=space)
-        if stage != "output_new":
+        if stage not in output_stages:
             actual_chain = oracle.run(stage, actual_chain, settings[stage])
             expected_chain = reference.apply(stage, expected_chain, settings[stage])
             if stage not in reversible:
                 baseline_chain = reference.apply(stage, baseline_chain, settings[stage])
 
-    output_settings = settings["output_new"]
-    forward_output = oracle.run("output_new", actual_chain, output_settings)
-    results["chain"] = metrics(forward_output, reference.apply("output_new", expected_chain, output_settings), pixels,
-                               comparison="Float64 forward chain", space=XYZ)
+    lightness = cone.appearance(expected_chain).ja
+    interior = (lightness > 0.) & (lightness < cone.CUBE_WHITE_J)
+    for stage in output_stages:
+        exported = oracle.run(stage, actual_chain, settings[stage])
+        name = stage.replace("output_", "chain_")
+        results[name] = metrics(
+            exported, reference.apply(stage, expected_chain, settings[stage]), pixels,
+            comparison="Float64 forward chain", space=XYZ)
+        restored = oracle.run(stage, exported[interior], dict(settings[stage], direction=1))
+        results[name + "_round_trip"] = metrics(
+            restored, actual_chain[interior], pixels[interior],
+            comparison="Forward and inverse Output on interior colors", space=CONE)
+    rational_settings = settings["output_rational"]
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
-    results["chain_export_after_undo"] = metrics(oracle.run("output_new", actual_chain, output_settings),
-                                                reference.apply("output_new", baseline_chain, output_settings),
-                                                pixels, comparison="Export after undoing all four grades", space=XYZ)
-    report = dict(samples=len(pixels), controls=settings, results=results)
+    results["chain_export_after_undo"] = metrics(
+        oracle.run("output_rational", actual_chain, rational_settings),
+        reference.apply("output_rational", baseline_chain, rational_settings),
+        pixels, comparison="Rational export after undoing all four grades", space=XYZ)
+    report = dict(samples=len(pixels), output_round_trip_samples=int(interior.sum()),
+                  controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     lines = ["# Float32 DCTL quality", "",
-             f"{len(pixels)} samples per test. The chain evaluates Linear, XYZ Input, Warp, Tone, "
-             "Adaptation, Appearance and XYZ Output.",
+             f"{len(pixels)} samples. Output round trips use the {interior.sum()} samples with "
+             "input lightness strictly between black and cube white. The four grade stages "
+             "are reversed before export on the full set.",
              "The tolerance is 0.1% of the maximum expected channel magnitude in each pixel, with an absolute floor of 1e-7.",
              "", "| Stage | Comparison | Output space | Worst error / tolerance | Pixels outside tolerance |",
              "| --- | --- | --- | ---: | ---: |"]

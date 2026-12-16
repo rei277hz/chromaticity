@@ -58,6 +58,45 @@ buck2 build --remote-only \
   --out libraries/grading-image-study/results/saturation-by-hue-and-lightness
 ```
 
+## Saturation slider response by hue
+
+This analysis pairs the nine aligned EXRs by pixel position and uses the
+control-0 image as the source. Its first two figures are 3×3 plots with one
+panel per slider setting and hue-direction curves overlaid in each panel. Hue comes from the
+baseline modCAM16 coordinates. Baseline lightnesses are pooled within each
+15° hue sector, and baseline saturation is grouped into up to 16 tie-preserving
+equal-population bins. The first figure plots destination saturation against
+source saturation. The second plots destination-minus-baseline `J_A` against
+source saturation. A third figure plots signed hue shift against baseline hue,
+with nine panels for equal-population baseline `J_A` bands from 0 to 200 and
+nine slider-setting curves in each panel. It includes baseline pixels with
+modCAM16 chroma `C ≥ 1`. CSV files retain each bin's p10–p90 spread and sample
+count.
+
+The analysis defaults to the retained nine-image saturation dataset while the
+new EXRs are prepared. Select a different dataset directory with
+`grading-image-study.saturation_response_dataset`.
+
+Place the selected dataset under `datasets/` with a `metadata.json` catalog and
+exactly nine EXRs. Each image entry gives its numeric slider value and filename.
+Set `baseline_value` to `0` and `input_encoding` to `Linear CIE XYZ D65`.
+Store X, Y, and Z in each EXR's R, G, and B channels. All nine images must have
+matching data and display windows so pixels can be paired by position. The
+catalog may set `viewing_reference_nits`, which defaults to 203.
+
+```sh
+buck2 build --remote-only \
+  //libraries/grading-image-study:saturation_response \
+  --out libraries/grading-image-study/results/saturation-response
+```
+
+```sh
+buck2 build --remote-only \
+  --config grading-image-study.saturation_response_dataset=your-dataset-directory \
+  //libraries/grading-image-study:saturation_response \
+  --out libraries/grading-image-study/results/your-dataset-directory
+```
+
 ## Analyze another RGB series
 
 The general `analysis` target supports catalogs whose `input_rgb` names a color space supported by `libraries/color-core`. Select a dataset explicitly because the retained datasets use Linear CIE XYZ D65 and are handled by the specialized targets above.

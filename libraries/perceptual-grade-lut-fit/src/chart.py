@@ -1,17 +1,16 @@
-"""Grade's open grading chart, physical export chart and final-energy H–K repair.
+"""Grade's open grading chart and physical export chart.
 
 All chart triples carry signed achromatic lightness J_A and the two Cartesian
-opponent coordinates. Reconstruct H only for reference calls and the repair.
+opponent coordinates. Reconstruct H only for reference calls.
 """
 from functools import lru_cache
 
 import jax.numpy as jnp
 import numpy as np
 
-from color_tools.perceptual_grade_core.model import hk_guard as reference_guard
 from color_tools.perceptual_grade_reference import Model
 from color_tools.perceptual_grade_reference import appearance, responses
-from color_tools.perceptual_grade_reference.responses import GAMMA, HK, INVERSE
+from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE
 
 from .metric import _eccentricity
 
@@ -91,31 +90,6 @@ def close(opened_chart):
     return jnp.where(jnp.any(mag > 200., axis=-1, keepdims=True), closed, opened_chart)
 
 
-def hk_guard(physical_chart):
-    """Export repair with the incoming physical energy as its knee reference."""
-    ja = physical_chart[..., 0]
-    ab = physical_chart[..., 1:]
-    negative_chromatic = (ja < 0.) & jnp.any(ab != 0., axis=-1)
-    # Positive energy meets the guard knee. All active repairs have negative
-    # energy, a zero knee and a nonnegative requested H. Give inactive rows
-    # regular temporary values to keep their dormant square roots finite.
-    chroma = jnp.sqrt(jnp.where(negative_chromatic, jnp.sum(ab * ab, axis=-1), 1.))
-    base = jnp.sqrt(HK * chroma)
-    m = jnp.hypot(ja, base)
-    h = 2. * base - m
-    energy = -ja * ja
-    u = energy / (m + base)
-    deficit = energy + 2. * u * u
-    active = negative_chromatic & (h >= 0.) & (deficit < 0.)
-    square = h * h
-    allocation = reference_guard.ALLOCATION * square
-    missing = jnp.where(active, -deficit, 1.)
-    lift = allocation * (missing / jnp.hypot(2. * allocation, missing))
-    gain = jnp.minimum(1., (square + lift) / (HK * chroma))
-    repaired = jnp.concatenate((jnp.zeros_like(ja)[..., None], ab * gain[..., None]), axis=-1)
-    return jnp.where(active[..., None], repaired, physical_chart)
-
-
 def reference_state(chart):
     """Translate a packed chart into the reference's signed energy and H–K triple."""
     ja = chart[..., 0]
@@ -138,6 +112,3 @@ def reference_close(opened_chart):
     return _pack(appearance.state_from_response(wire, AW))
 
 
-def reference_hk_guard(physical_chart):
-    state = reference_state(np.asarray(physical_chart, dtype=np.float64))
-    return _pack(responses.State(*reference_guard.guard(state.q, state.energy, state.energy)))

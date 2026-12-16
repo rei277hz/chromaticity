@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "dataset_name": "Saturation compression",
+  "control_name": "Saturation compression",
+  "baseline_value": 0,
+  "input_encoding": "Linear CIE XYZ D65",
+  "viewing_reference_nits": 203,
+  "images": [
+    {"file": "sc0_00000000.exr", "value": 0},
+    {"file": "sc0.2_00000000.exr", "value": 0.2},
+    {"file": "sc0.5_00000000.exr", "value": 0.5},
+    {"file": "sc1_00000000.exr", "value": 1},
+    {"file": "sc1.5_00000000.exr", "value": 1.5},
+    {"file": "sc2_00000000.exr", "value": 2},
+    {"file": "sc3_00000000.exr", "value": 3},
+    {"file": "sc4_00000000.exr", "value": 4},
+    {"file": "sc5_00000000.exr", "value": 5}
+  ]
+}

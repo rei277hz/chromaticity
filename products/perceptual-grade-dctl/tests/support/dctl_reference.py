@@ -5,9 +5,7 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
     AdaptanceSettings, AdaptanceStage, AppearanceSettings, AppearanceStage, ToneStage, ToneStageSettings,
 )
 from color_tools.perceptual_grade_reference.responses import State
-from color_tools.perceptual_grade_reference.export import OutputCompressionSettings
 from color_tools.perceptual_grade_reference.model import LinearSettings, WHITES, linear_matrix
-from tests.support.stages import DCTL_OUTPUT_VARIANTS
 
 from . import cone_reference
 
@@ -108,24 +106,38 @@ def warp6(wire, controls):
 
 
 def apply(stage, values, controls):
-    """Evaluate one node using only its own input for all selectors and repair."""
+    """Evaluate one node using only its own input for all selectors."""
     values = np.asarray(values, dtype=np.float64)
     if stage == "linear_new":
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage in ("output_new", *DCTL_OUTPUT_VARIANTS):
-        compression = OutputCompressionSettings(
-            enabled=bool(controls.get("saturationCompression", False)),
-            knee=controls.get("saturationKnee", .7),
-            ceiling=controls.get("saturationCeiling", .9),
-        )
-        return cone_reference.output(values, compression,
-                                     density=controls.get("subtractiveDensity", .05),
-                                     limit=bool(controls.get("limitToGamut", True)),
+    if stage in ("output_rational", "output_exponential"):
+        curve = "rational" if stage == "output_rational" else "exponential"
+        return cone_reference.output(values,
+                                     density=controls.get("subtractiveDensity", 0.),
+                                     amount=controls.get("saturationCompressionStrength", 0.),
+                                     knee=controls.get("saturationKnee", .4),
+                                     softness=controls.get("gamutSoftness", 0.), curve=curve,
                                      gamut=controls.get("outputGamut", 0),
-                                     hk_lift_mode=DCTL_OUTPUT_VARIANTS.get(stage, {}).get("mode", 0),
-                                     lift_strength=controls.get("saturatedColorLiftStrength", 1.))
+                                     limit=bool(controls.get("limitToGamut", 1)),
+                                     inverse=bool(controls.get("direction", 0)))
+    if stage in ("output_slope_rational", "output_slope_exponential", "output_slope_chroma_rational"):
+        curve = "exponential" if stage == "output_slope_exponential" else "rational"
+        chroma_mode = stage == "output_slope_chroma_rational"
+        strength = "chromaCompressionStrength" if chroma_mode else "saturationCompressionStrength"
+        return cone_reference.output_slope(
+            values, chroma_mode=chroma_mode,
+            slope=controls.get("compressionSlope", 0.),
+            soft_knee=controls.get("slopeSofteningKnee", 1.),
+            shadow=controls.get("shadowSlopeTransition", 10.),
+            highlight=controls.get("highlightSlopeTransition", 985.),
+            amount=controls.get(strength, 0.),
+            knee=controls.get("saturationKnee", .4),
+            softness=controls.get("gamutSoftness", 0.), curve=curve,
+            gamut=controls.get("outputGamut", 0),
+            limit=bool(controls.get("limitToGamut", 1)),
+            inverse=bool(controls.get("direction", 0)))
     if stage == "warp6":
         return warp6(values, controls)
 
@@ -143,6 +155,8 @@ def apply(stage, values, controls):
         )
         grade = AppearanceStage(settings)
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)
+        values = cone_reference.pack(result.ja, result.q[:, 1], result.q[:, 2])
+        return values
     elif stage in ("tone_stage", "adaptation"):
         tone = ToneStage(tone_settings(controls))
         if stage == "tone_stage":

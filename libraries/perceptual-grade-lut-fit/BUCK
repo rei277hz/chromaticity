@@ -1,4 +1,5 @@
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
+load(":output_comparison.bzl", "output_comparison")
 
 python_library(
     name = "weights",
@@ -9,7 +10,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py", "src/contribution_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py", "src/contribution_*.py", "src/output_report.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -96,7 +97,13 @@ python_test(
         "JAX_PLATFORMS": "cpu",
         "OPENBLAS_NUM_THREADS": "1",
     },
-    deps = [":contribution_report", ":model", ":weight_generator_model"],
+    deps = [
+        ":contribution_report",
+        ":model",
+        ":output_report",
+        ":weight_generator_model",
+        "//products/perceptual-grade-dctl/tests:support",
+    ],
 )
 
 _INITIAL_PHOTOS = [
@@ -180,15 +187,85 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
         "residuals": "residuals.npy",
     },
     tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in ["linear-tone", "full"]]
+) for _ in _PRIVATE_INPUT for variant in ["linear-tone"]]
 
 [generate(
-    name = "fit-full-32",
-    args = ["--cube", "$(location :target_lut)", "--variant", "full", "--starts", "32"],
+    name = "fit-" + variant + "-32",
+    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "32"],
     outputs = {
-        "cube": "full.cube",
+        "cube": variant + ".cube",
         "report": "report.json",
         "residuals": "residuals.npy",
     },
     tool = ":runner",
+) for _ in _PRIVATE_INPUT for variant in [
+    "full-appearance-rational",
+    "full-appearance-exponential",
+]]
+
+[generate(
+    name = "fit-" + variant + "-64",
+    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "64"],
+    outputs = {
+        "cube": variant + ".cube",
+        "report": "report.json",
+        "residuals": "residuals.npy",
+    },
+    tool = ":runner",
+) for _ in _PRIVATE_INPUT for variant in [
+    "full-appearance-rational",
+    "full-appearance-exponential",
+]]
+
+_OUTPUT_VARIANTS = [
+    "full-" + family + "-" + gamut
+    for family in [
+        "density-rational",
+        "density-exponential",
+        "slope-rational",
+        "slope-exponential",
+        "slope-chroma-rational",
+    ]
+    for gamut in ["off", "ap1", "rec2020", "rec709"]
+]
+
+[generate(
+    name = "search-" + variant + "-64",
+    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "64", "--search-only"],
+    outputs = {"fits": "fits.json"},
+    tool = ":runner",
+) for _ in _PRIVATE_INPUT for variant in _OUTPUT_VARIANTS]
+
+python_library(
+    name = "output_report",
+    srcs = {"output_report.py": "src/output_report.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":model", ":contribution_report"],
+)
+
+python_binary(
+    name = "output_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.output_report",
+    deps = [":output_report"],
+)
+
+[generate(
+    name = "fit-" + variant + "-64",
+    args = [
+        "--cube", "$(location :target_lut)",
+        "--variant", variant,
+        "--fits", "$(location :search-" + variant + "-64[fits])",
+    ],
+    outputs = {
+        "cube": variant + ".cube",
+        "report": "report.json",
+        "residuals": "residuals.npy",
+    },
+    tool = ":output_report_runner",
+) for _ in _PRIVATE_INPUT for variant in _OUTPUT_VARIANTS]
+
+[output_comparison(
+    name = "output-comparison-64",
+    fits = {variant: ":fit-" + variant + "-64" for variant in _OUTPUT_VARIANTS},
+    tool = ":output_report_runner",
 ) for _ in _PRIVATE_INPUT]

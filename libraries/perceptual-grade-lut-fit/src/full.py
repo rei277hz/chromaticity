@@ -1,4 +1,4 @@
-"""Full Grade fit with mandatory output compression and AP1 projection."""
+"""Full Grade fit with soft native AP1 gamut mapping."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -37,17 +37,31 @@ def to_unit(theta):
     return np.concatenate((joint.to_unit(theta[:WARP.start]), warp_z, stages.to_unit(theta[EFFECTS])))
 
 
-def guarded_ap1(graded_ap1, theta, black_j=None):
+def physical_chart(graded_ap1, theta, black_j=None):
     opened = warp.apply(chart.enter(graded_ap1), theta[WARP])
     toned = tone.apply(opened, theta[9:WARP.start], black_j=black_j)
     shaped = stages.apply(toned, theta[EFFECTS])
-    repaired = chart.hk_guard(chart.close(shaped))
-    return ap1_guard.apply(stages.output(repaired, theta[EFFECTS]))
+    return chart.close(shaped)
 
 
-def reference_guarded_ap1(graded_ap1, theta):
+def guarded_ap1(graded_ap1, theta, black_j=None, *, saturation_curve="rational",
+                limit_to_gamut=True):
+    physical = physical_chart(graded_ap1, theta, black_j)
+    output = stages.output(physical, theta[EFFECTS], saturation_curve=saturation_curve,
+                           limit_to_gamut=limit_to_gamut)
+    return ap1_guard.decode(output)
+
+
+def reference_physical_chart(graded_ap1, theta):
     opened = warp.reference_apply(chart.reference_enter(graded_ap1), theta[WARP])
     toned = tone.reference_apply(opened, theta[9:WARP.start])
     shaped = stages.reference_apply(toned, theta[EFFECTS])
-    repaired = chart.reference_hk_guard(chart.reference_close(shaped))
-    return ap1_guard.reference_apply(stages.reference_output(repaired, theta[EFFECTS]))
+    return chart.reference_close(shaped)
+
+
+def reference_guarded_ap1(graded_ap1, theta, *, saturation_curve="rational",
+                          limit_to_gamut=True):
+    physical = reference_physical_chart(graded_ap1, theta)
+    output = stages.reference_output(physical, theta[EFFECTS], saturation_curve=saturation_curve,
+                                    limit_to_gamut=limit_to_gamut)
+    return ap1_guard.reference_decode(output)

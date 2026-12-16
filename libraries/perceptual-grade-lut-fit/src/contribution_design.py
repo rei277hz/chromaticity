@@ -40,8 +40,8 @@ STAGES = {
         "Tonal Chroma": ("shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width"),
     },
     "XYZ Output": {
-        DENSITY: ("subtractive_density", "density_pivot"),
-        "Saturation Shoulder": ("saturation_knee", "saturation_ceiling"),
+        DENSITY: ("subtractive_density",),
+        "Saturation Shoulder": ("saturation_knee", "saturation_compression_strength", "gamut_softness"),
     },
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}

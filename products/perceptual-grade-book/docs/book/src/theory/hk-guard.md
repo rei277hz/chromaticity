@@ -1,10 +1,11 @@
 # H–K repair and Output
 
-After Appearance, the grading chart closes to physical cone responses. Output
-encodes those responses as signed achromatic energy \(E=J_A|J_A|\), H–K
-lightness \(H\), and an opponent pair of radius \(C\). It uses this final
-energy for H–K repair, then applies Subtractive Density and optional
-Saturation Compression before decoding. The complete reference `Model`
+After Appearance, the grading chart closes to physical cone responses.
+Blender and the default reference model encode those responses as signed
+achromatic energy \(E=J_A|J_A|\), H–K lightness \(H\), and an opponent pair
+of radius \(C\). They use this final energy for H–K repair, then apply
+Subtractive Density and optional Saturation Compression before decoding.
+The complete reference `Model`
 returns signed scene-linear values without a default AP1 cube projection.
 
 ## Repair in physical coordinates
@@ -75,8 +76,8 @@ $$
 The shoulder preserves achromatic lightness and hue wherever the output
 radius is positive. For \(j>0\), saturation approaches the ceiling from
 below. At \(j=0\), the shoulder sends chromatic inputs to zero radius. The
-control defaults off, with knee 0.70 and ceiling 0.90. Resolve decodes to XYZ
-D65. The reference and Blender Stack entries use an open-range decode. An
+control defaults off, with knee 0.70 and ceiling 0.90. The reference and
+Blender Stack entries use an open-range decode. An
 ordinary Blender Grade checks the decoded value in ACEScg (AP1). It projects
 out-of-range colors into the cube from 0 to 1024 per channel before converting
 to scene RGB.
@@ -84,3 +85,23 @@ to scene RGB.
 ![Saturation compression above the knee](../assets/figures/output-compression.svg)
 
 <p class="figure-caption">Saturation Compression retains low saturation and rolls off the upper range toward the chosen ceiling.</p>
+
+## Resolve XYZ Output
+
+Resolve skips H–K repair. Choose one Output DCTL. Rational and Exponential
+compress saturation and scale both signed lightness and chroma according to
+the fraction of saturation removed and the selected Subtractive Density.
+The three slope variants adjust lightness as chroma decreases. Slope Rational
+and Slope Exponential roll off saturation. Slope Chroma Rational rolls off
+chroma in absolute units. All five variants default to zero strength.
+
+To compare the Rational shoulder with the formula above, set Density to zero,
+disable Limit to Gamut and use the same knee \(k\). Strength \(a=1/(c-k)\)
+gives the same width \(w=j/a\) when \(a\) lies in the slider range from 0
+to 4. Zero strength disables compression. For signed colors, the comparison
+uses the reference model with H–K repair disabled.
+
+Limit to Gamut acts after compression and before XYZ D65 export. The limiter
+uses the \([0,1024]^3\) cube in ACEScg (AP1), linear Rec.2020 or linear
+Rec.709. At the default settings it clips to the AP1 boundary. Increasing
+Gamut Softness starts the roll-off inside the cube.

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "dataset_name": "Saturation compression with H–K lightness lift",
+  "control_name": "H–K lift strength",
+  "baseline_value": 0,
+  "input_encoding": "Linear CIE XYZ D65",
+  "viewing_reference_nits": 203,
+  "images": [
+    {"file": "sc2ll-2_00000000.exr", "value": -2},
+    {"file": "sc2ll-1.5_00000000.exr", "value": -1.5},
+    {"file": "sc2ll-1_00000000.exr", "value": -1},
+    {"file": "sc2ll-0.5_00000000.exr", "value": -0.5},
+    {"file": "sc2ll0_00000000.exr", "value": 0},
+    {"file": "sc2ll+0.5_00000000.exr", "value": 0.5},
+    {"file": "sc2ll+1_00000000.exr", "value": 1},
+    {"file": "sc2ll+1.5_00000000.exr", "value": 1.5},
+    {"file": "sc2ll+2_00000000.exr", "value": 2}
+  ]
+}

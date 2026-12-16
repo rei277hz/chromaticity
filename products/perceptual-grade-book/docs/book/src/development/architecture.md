@@ -22,12 +22,12 @@ supports.
 Both products evaluate Linear, cone encoding, Warp, Tone, Adaptance,
 Appearance and Output in that order. Blender uses a native Grade graph or a
 complete Stack LUT. Resolve converts scene-linear XYZ D65 to signed cone
-responses and returns XYZ D65 after Output repair and effects.
+responses and returns XYZ D65 after the selected Output stage.
 
 Standalone Blender Grades project out-of-range results into the linear ACEScg
 (AP1) cube from 0 to 1024 per channel before converting to the scene working
 space. Blender Stack entries and the default reference model use an open-range
-decode. Resolve likewise preserves signed and HDR values in its XYZ output.
+decode. Resolve uses an open-range decode when Limit to Gamut is off.
 
 ## Blender runtime
 
@@ -87,8 +87,8 @@ individual lifecycle contracts.
 ## Resolve DCTL product
 
 The DCTL build assembles shared `.dctlh` fragments with localized control
-declarations. Its default product target emits seven English DCTL files and
-seven Simplified Chinese DCTL files.
+declarations. Each language edition contains eleven DCTL files. The release
+includes both English and Simplified Chinese.
 
 | Position | DCTL | Boundary |
 |---|---|---|
@@ -98,7 +98,7 @@ seven Simplified Chinese DCTL files.
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
 | 5 | Cone Appearance | Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
-| 6 | XYZ Output | H–K repair, Subtractive Density, optional saturation compression, and decode to scene-linear XYZ D65 |
+| 6 | XYZ Output | Compression with Subtractive Density or a lightness slope, optional gamut limiting and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL
@@ -107,10 +107,9 @@ entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
-Resolve users place the seven DCTL files on serial nodes in the listed order.
-Its input and output boundaries accept scene-linear XYZ D65. XYZ Output performs
-H–K repair, applies Subtractive Density to achromatic lightness, then optionally
-compresses saturation before decoding.
+Resolve users place the six shared files on serial nodes and select one
+[XYZ Output variant](../theory/hk-guard.md) for the seventh node. The input
+and output boundaries use scene-linear XYZ D65.
 
 ## Change ownership
 

@@ -1,5 +1,5 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
-load(":stages.bzl", "DCTL_OUTPUT_VARIANTS", "DCTL_STAGES")
+load(":stages.bzl", "DCTL_STAGES")
 
 source_tree(
     name = "sources",
@@ -30,7 +30,7 @@ python_tool(
         "pg_dctl_tools/stages.py": ":stage_manifest",
     },
     main_module = "pg_dctl_tools.generate_dctl",
-    deps = ["//libraries/perceptual-grade-reference:model_code"],
+    deps = ["//libraries/perceptual-grade-reference:model_code", "//libraries/color-core:runtime"],
 )
 
 GENERATOR_ARGS = [
@@ -52,19 +52,10 @@ DCTL_FILES = {
     for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
 }
 
-DCTL_VARIANT_FILES = {
-    locale: {
-        variant + "_" + locale: "Perceptual-Grade-" + details["slug"] + suffix + ".dctl"
-        for variant, details in DCTL_OUTPUT_VARIANTS.items()
-    }
-    for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
-}
-
 generate(
     name = "dctl",
     args = GENERATOR_ARGS,
-    outputs = (DCTL_FILES["en"] | DCTL_VARIANT_FILES["en"] |
-               DCTL_FILES["zh_HANS"] | DCTL_VARIANT_FILES["zh_HANS"]),
+    outputs = DCTL_FILES["en"] | DCTL_FILES["zh_HANS"],
     tool = ":generator",
     visibility = ["PUBLIC"],
 )
@@ -87,7 +78,7 @@ generate(
     ] + [
         arg
         for locale, directory in [("en", "en"), ("zh_HANS", "zh-Hans")]
-        for stage, filename in (DCTL_FILES[locale] | DCTL_VARIANT_FILES[locale]).items()
+        for stage, filename in DCTL_FILES[locale].items()
         for arg in [
             "--file",
             directory + "/" + filename,

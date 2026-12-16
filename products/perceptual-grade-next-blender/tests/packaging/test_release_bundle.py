@@ -26,9 +26,11 @@ DCTL_STAGES = (
     "3-Cone-Tone",
     "4-Cone-Adaptation",
     "5-Cone-Appearance",
-    "6-XYZ-Output",
-    "6-XYZ-Output-SourceEnergy",
-    "6-XYZ-Output-Open",
+    "6-XYZ-Output-Rational",
+    "6-XYZ-Output-Exponential",
+    "6-XYZ-Output-Slope-Rational",
+    "6-XYZ-Output-Slope-Exponential",
+    "6-XYZ-Output-Slope-Chroma-Rational",
 )
 LICENSES = ("LICENSE-MIT", "LICENSE-APACHE")
 
