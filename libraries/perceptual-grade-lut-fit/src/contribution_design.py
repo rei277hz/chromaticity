@@ -12,7 +12,7 @@ SPREAD = "Linear Spread"
 WARP_EV = "Warp Exposure"
 RADIAL = "Warp Radial Spread"
 NITS = "Tone Input Landmarks"
-DENSITY = "Subtractive Density"
+SLOPE = "Chroma Slope"
 GATE = "Adaptance Half-Influence"
 STAGES = {
     "Linear": {
@@ -40,8 +40,8 @@ STAGES = {
         "Tonal Chroma": ("shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width"),
     },
     "XYZ Output": {
-        DENSITY: ("subtractive_density",),
-        "Saturation Shoulder": ("saturation_knee", "saturation_compression_strength", "gamut_softness"),
+        SLOPE: ("slope", "slope_shadow_ja", "slope_highlight_ja"),
+        "Chroma Shoulder": ("saturation_knee", "chroma_compression_strength", "gamut_softness"),
     },
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}
@@ -106,8 +106,8 @@ def experiments():
 
     compare("Saturation", (SPREAD, RADIAL), [{SPREAD}, {RADIAL}])
     for tied in (False, True):
-        compare("Hue exposure and density" + (" (tied exposures)" if tied else ""),
-                (WARP_EV, DENSITY), [{WARP_EV}, {DENSITY}], tied=tied)
+        compare("Hue exposure and slope" + (" (tied exposures)" if tied else ""),
+                (WARP_EV, SLOPE), [{WARP_EV}, {SLOPE}], tied=tied)
     for scale in (False, True):
         compare("Exposure and tone" + (" (common scale)" if scale else ""),
                 (EXPOSURE, "Non-White landmark scale" if scale else NITS), [{EXPOSURE}, {NITS}], scale=scale)

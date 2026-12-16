@@ -17,7 +17,6 @@ _TIED_WARP = np.arange(full.WARP.stop - full.WARP.start)
 _TIED_WARP[WARP_STOPS - full.WARP.start] = WARP_STOPS[0] - full.WARP.start
 GATE_INDEX = full.NAMES.index(FAMILIES[GATE][0])
 REFERENCE = full.DEFAULTS.copy()
-REFERENCE[full.NAMES.index("subtractive_density")] = 0.
 
 # Separate shadow and midtone values at unit-box faces, even after exponentiation.
 # White stays fixed in tone.input_nits. Its neighboring bounds are already in tone.

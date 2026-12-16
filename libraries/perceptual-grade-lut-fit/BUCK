@@ -189,44 +189,10 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
     tool = ":runner",
 ) for _ in _PRIVATE_INPUT for variant in ["linear-tone"]]
 
-[generate(
-    name = "fit-" + variant + "-32",
-    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "32"],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in [
-    "full-appearance-rational",
-    "full-appearance-exponential",
-]]
-
-[generate(
-    name = "fit-" + variant + "-64",
-    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "64"],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in [
-    "full-appearance-rational",
-    "full-appearance-exponential",
-]]
-
 _OUTPUT_VARIANTS = [
-    "full-" + family + "-" + gamut
-    for family in [
-        "density-rational",
-        "density-exponential",
-        "slope-rational",
-        "slope-exponential",
-        "slope-chroma-rational",
-    ]
-    for gamut in ["off", "ap1", "rec2020", "rec709"]
+    "full-slope-chroma-rational-off",
+    "full-focus-chroma-rational-off",
+    "full-direct-focus-chroma-rational-off",
 ]
 
 [generate(

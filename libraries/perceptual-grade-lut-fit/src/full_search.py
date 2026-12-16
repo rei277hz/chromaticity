@@ -24,10 +24,9 @@ _GEOMETRY = _ANCHOR_GEOMETRY.ravel()
 
 
 def warm_settings():
-    """Start from the historical seed with fixed input white and zero density."""
+    """Start from the historical seed with fixed input white and horizontal slope."""
     theta = full.DEFAULTS.copy()
     theta[:full.WARP.start] = TONE_WARM_SETTINGS
-    theta[full.NAMES.index("subtractive_density")] = 0.
     return theta
 
 

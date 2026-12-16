@@ -1,4 +1,4 @@
-"""Matched continuous full-Grade fits for the five Output DCTLs."""
+"""Matched AP1 fits for the three chroma-domain Output DCTLs with limiting off."""
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -6,136 +6,105 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.stats import qmc
 
-from . import ap1_guard, full, full_search, joint, slopes, stages, warp
+from color_tools.color_core.output_focus import ANCHORS
+from . import ap1_guard, full, full_search, slopes, stages
 
 
-OUTPUT = full.NAMES.index("subtractive_density")
+OUTPUT = full.EFFECTS.start + stages.OUTPUT
 START_COUNT = 64
-FAMILIES = ("density-rational", "density-exponential", "slope-rational",
-            "slope-exponential", "slope-chroma-rational")
+BASELINE = "full-slope-chroma-rational-off"
+FOCUS = "full-focus-chroma-rational-off"
+DIRECT = "full-direct-focus-chroma-rational-off"
 
 
 @dataclass(frozen=True)
 class OutputModel:
-    family: str
-    gamut: str | None
+    variant: str
     BLACK_INDEX = full.BLACK_INDEX
     FIXED_SETTINGS = full.FIXED_SETTINGS
+    gamut = "ap1"
 
     @property
-    def curve(self):
-        return self.family.split("-")[-1]
+    def family(self):
+        return self.variant.removeprefix("full-").removesuffix("-off")
 
     @property
-    def uses_slope(self):
-        return self.family.startswith("slope-")
+    def focus(self):
+        return self.variant != BASELINE
 
     @property
-    def chroma_mode(self):
-        return self.family == "slope-chroma-rational"
-
-    @cached_property
-    def output_controls(self):
-        # Native name, lower bound, upper bound, benchmark reset.
-        if self.uses_slope:
-            strength = "chroma_compression_strength" if self.chroma_mode else "saturation_compression_strength"
-            controls = [
-                ("slope", -.4, .4, 0.), ("saturation_knee", 0., 2., .4),
-                (strength, 0., 4., 2.), ("slope_softening_knee", 0., 2., 1.),
-                ("slope_shadow_ja", 1., 1093., 10.), ("slope_highlight_ja", 2., 1094., 985.),
-            ]
-        else:
-            controls = list(zip(stages.NAMES[-4:-1], stages.LOWER[-4:-1],
-                                stages.UPPER[-4:-1], stages.DEFAULTS[-4:-1], strict=True))
-        if self.gamut:
-            controls.append(("gamut_softness", 0., .5, 0.))
-        return controls
+    def direct(self):
+        return self.variant == DIRECT
 
     @cached_property
     def NAMES(self):
-        return (*full.NAMES[:OUTPUT], *(row[0] for row in self.output_controls))
+        if self.focus:
+            prefix = "direct_j" if self.direct else "focus_j"
+            return (*full.NAMES[:OUTPUT + 2], "maximum_slope", "slope_shadow_ja", "slope_highlight_ja",
+                    "focus_distance", *(f"{prefix}_{angle}" for angle in ANCHORS))
+        return full.NAMES[:-1]
 
     @cached_property
     def DEFAULTS(self):
-        return np.r_[full.DEFAULTS[:OUTPUT], [row[3] for row in self.output_controls]]
+        if self.focus:
+            return np.r_[full.DEFAULTS[:OUTPUT + 2], .4, 10., 985., 1., np.full(6, 50. if self.direct else 0.)]
+        return full.DEFAULTS[:-1]
 
     @cached_property
     def bounds(self):
-        return np.array([row[1:3] for row in self.output_controls]).T
+        if self.focus:
+            low = 0. if self.direct else -100.
+            return np.array([[0., 0., 0., 1., 2., .25, *([low] * 6)],
+                             [2., 4., 1., 1093., 1094., 4., *([100.] * 6)]])
+        return np.array([stages.LOWER[stages.OUTPUT:-1], stages.UPPER[stages.OUTPUT:-1]])
 
     def from_unit(self, point):
         unit = jnp.asarray(point, dtype=jnp.float64)
-        lower, upper = self.bounds
-        values = unit[OUTPUT:]
-        output = (1. - values) * lower + values * upper
-        if self.uses_slope:
-            minimum = output[4] + 1.
-            output = output.at[5].set(minimum + values[5] * (upper[5] - minimum))
-        effects = unit[full.WARP.stop:OUTPUT]
-        return jnp.concatenate((joint.from_unit(unit[:full.WARP.start]), full.warp_from_unit(unit),
-                                (1. - effects) * stages.LOWER[:-4] + effects * stages.UPPER[:-4], output))
+        if not self.focus:
+            return full.from_unit(jnp.append(unit, 0.))[:-1]
+        # Use the shared ordered transition parameterization for both models.
+        common = full.from_unit(jnp.append(unit[:OUTPUT + 5], 0.))[:-1]
+        lower, upper = self.bounds[:, 5:]
+        magnitude = stages.slope_limit(common[OUTPUT]) * unit[OUTPUT + 2]
+        return jnp.concatenate((common.at[OUTPUT + 2].set(magnitude),
+                                lower + unit[OUTPUT + 5:] * (upper - lower)))
 
     def to_unit(self, theta):
         theta = np.asarray(theta, dtype=np.float64)
         if theta.shape != (len(self.NAMES),) or not np.isfinite(theta).all():
             raise ValueError(f"Expected {len(self.NAMES)} finite controls")
-        if not warp.certified(theta[full.WARP]):
-            raise ValueError("Uncertified Warp")
-        warp_unit = (theta[full.WARP] - warp.LOWER) / (warp.UPPER - warp.LOWER)
-        effects = theta[full.WARP.stop:OUTPUT]
-        if np.any(effects < stages.LOWER[:-4]) or np.any(effects > stages.UPPER[:-4]):
-            raise ValueError("Adaptance or Appearance outside slider bounds")
+        if not self.focus:
+            return full.to_unit(np.append(theta, 0.))[:-1]
+        lower, upper = self.bounds
         output = theta[OUTPUT:]
-        lower, upper = self.bounds.copy()
-        if self.uses_slope:
-            lower[5] = output[4] + 1.
         if np.any(output < lower) or np.any(output > upper):
-            raise ValueError("Output outside slider bounds or unordered slope transitions")
-        return np.concatenate((joint.to_unit(theta[:full.WARP.start]), warp_unit,
-                               (effects - stages.LOWER[:-4]) / (stages.UPPER[:-4] - stages.LOWER[:-4]),
-                               np.divide(output - lower, upper - lower, out=np.zeros_like(output),
-                                         where=upper > lower)))
+            raise ValueError("Focus controls outside slider bounds")
+        common = full.to_unit(np.r_[theta[:OUTPUT + 2], 0., output[3:5], 0.])[:-1]
+        common[OUTPUT + 2] = stages.slope_fraction(output[0], output[2])
+        return np.r_[common, (output[5:] - lower[5:]) / (upper[5:] - lower[5:])]
 
     def initial_points(self):
         sequence = full_search.initial_points()
         mixed = np.vstack((sequence[:32], sequence[64:96]))
-        columns = [mixed[:, :-1]]
-        if self.uses_slope:
-            center = self.to_unit(self.DEFAULTS)[OUTPUT + 3:OUTPUT + 6]
-            near = qmc.Sobol(3, seed=full_search.SEED + 3).random_base2(5)[:30]
-            wide = qmc.Sobol(3, seed=full_search.SEED + 4).random_base2(5)
-            columns.append(np.vstack((center, center, np.clip(center + .24 * (near - .5), 0., 1.), wide)))
-        if self.gamut:
-            columns.append(mixed[:, -1:])
-        return np.hstack(columns)
+        if not self.focus:
+            return mixed[:, :-1]
+        # Match upstream, knee, strength and both transition coordinates.
+        default = self.to_unit(self.DEFAULTS)
+        center = np.r_[default[OUTPUT + 2], default[OUTPUT + 5:]]
+        near = qmc.Sobol(len(center), seed=full_search.SEED + 3).random_base2(5)[:30]
+        wide = qmc.Sobol(len(center), seed=full_search.SEED + 4).random_base2(5)
+        controls = np.vstack((center, center, np.clip(center + .24 * (near - .5), 0., 1.), wide))
+        return np.hstack((mixed[:, :OUTPUT + 2], controls[:, :1], mixed[:, OUTPUT + 3:OUTPUT + 5], controls[:, 1:]))
 
-    def apply_output(self, physical, theta, *, limit_to_gamut=True):
-        if self.uses_slope:
-            result = slopes.output(physical, theta[OUTPUT:OUTPUT + 6], self.curve, self.chroma_mode)
-        else:
-            effects = theta[full.EFFECTS]
-            if self.gamut is None:
-                effects = jnp.append(effects, 0.)
-            result = stages.output(physical, effects, self.curve, limit_to_gamut=False)
-        if self.gamut and limit_to_gamut:
-            result = ap1_guard.soft_map(result, theta[-1], self.curve, self.gamut)
-        return result
+    def apply_output(self, physical, theta):
+        return slopes.output(physical, theta[OUTPUT:], focus=self.focus, direct=self.direct, gamut=self.gamut)
 
     def reference_output(self, physical, theta):
-        if self.uses_slope:
-            result = slopes.reference_output(physical, theta[OUTPUT:OUTPUT + 6], self.curve, self.chroma_mode)
-        else:
-            effects = theta[full.EFFECTS]
-            if self.gamut is None:
-                effects = np.append(effects, 0.)
-            result = stages.reference_output(physical, effects, self.curve, limit_to_gamut=False)
-        if self.gamut:
-            result = ap1_guard.reference_soft_map(result, theta[-1], self.curve, self.gamut)
-        return result
+        return slopes.reference_output(physical, theta[OUTPUT:], focus=self.focus, direct=self.direct, gamut=self.gamut)
 
     def guarded_ap1(self, graded_ap1, theta, black_j=None, *, limit_to_gamut=True):
         physical = full.physical_chart(graded_ap1, theta, black_j)
-        return ap1_guard.decode(self.apply_output(physical, theta, limit_to_gamut=limit_to_gamut))
+        return ap1_guard.decode(self.apply_output(physical, theta))
 
     def reference_guarded_ap1(self, graded_ap1, theta):
         self.to_unit(theta)
@@ -143,5 +112,4 @@ class OutputModel:
         return ap1_guard.reference_decode(self.reference_output(physical, theta))
 
 
-MODELS = {f"full-{family}-{gamut or 'off'}": OutputModel(family, gamut)
-          for family in FAMILIES for gamut in (None, *ap1_guard.GAMUTS)}
+MODELS = {name: OutputModel(name) for name in (BASELINE, FOCUS, DIRECT)}

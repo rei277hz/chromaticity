@@ -1,4 +1,4 @@
-"""Adaptance, Appearance, saturation compression, and output density."""
+"""Adaptance, Appearance, and Slope Chroma Rational output."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -7,7 +7,7 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
     ToneStage, ToneStageSettings,
 )
 
-from . import ap1_guard, chart
+from . import ap1_guard, chart, slopes
 
 
 NAMES = (
@@ -16,25 +16,41 @@ NAMES = (
     "adaptance_half_influence_saturation",
     "saturation_contrast", "saturation_pivot",
     "shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width",
-    "subtractive_density", "saturation_knee", "saturation_compression_strength", "gamut_softness",
+    "saturation_knee", "chroma_compression_strength", "slope", "slope_shadow_ja", "slope_highlight_ja",
+    "gamut_softness",
 )
 FIXED_SETTINGS = {"saturation_gain": 1.}
-DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1., 0., .4, 2., 0.])
-LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, -.3, 0., 0., 0.])
-UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., .3, 2., 4., .5])
+DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1., .4, 2., 0., 10., 985., 0.])
+LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, 0., 0., -1., 1., 2., 0.])
+UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., 2., 4., 1., 1093., 1094., .5])
 _ADAPTANCE = slice(0, 9)
-_APPEARANCE = slice(_ADAPTANCE.stop, len(NAMES) - 4)
-_OUTPUT = slice(_APPEARANCE.stop, None)
+_APPEARANCE = slice(_ADAPTANCE.stop, NAMES.index("saturation_knee"))
+OUTPUT = _APPEARANCE.stop
 
 _TONE = ToneStage(ToneStageSettings(peak_nits=1000))
 _ANCHORS = np.r_[0., 100. * _TONE.target[1:]]
 _PICKER_SCALE = 34.09902169100728 / 75.
 
 
+def slope_limit(knee):
+    """Keep the knee intersection derivative at least 0.10 for either sign."""
+    return .9 / jnp.maximum(.9, knee)
+
+
+def slope_fraction(knee, slope):
+    limit = .9 / max(.9, knee)
+    if abs(slope) > limit + 1.e-12:
+        raise ValueError("Slope magnitude times saturation knee exceeds 0.90")
+    return np.clip(slope / limit, -1., 1.)
+
+
 def from_unit(z):
     """Decode the unit box into native slider values."""
     z = jnp.asarray(z, dtype=jnp.float64)
-    return (1. - z) * LOWER + z * UPPER
+    values = (1. - z) * LOWER + z * UPPER
+    values = values.at[OUTPUT + 2].multiply(slope_limit(values[OUTPUT]))
+    floor = values[-3] + 1.
+    return values.at[-2].set(floor + z[-2] * (UPPER[-2] - floor))
 
 
 def to_unit(theta):
@@ -43,7 +59,13 @@ def to_unit(theta):
     if (theta.shape != (len(NAMES),) or not np.isfinite(theta).all()
             or np.any(theta < LOWER) or np.any(theta > UPPER)):
         raise ValueError(f"Expected {len(NAMES)} in-range Adaptance, Appearance, and Output sliders")
-    return (theta - LOWER) / (UPPER - LOWER)
+    lower = LOWER.copy()
+    lower[-2] = theta[-3] + 1.
+    if theta[-2] < lower[-2]:
+        raise ValueError("Unordered slope transitions")
+    unit = np.divide(theta - lower, UPPER - lower, out=np.zeros_like(theta), where=UPPER > lower)
+    unit[OUTPUT + 2] = .5 * (1. + slope_fraction(theta[OUTPUT], theta[OUTPUT + 2]))
+    return unit
 
 
 def _denominator(x):
@@ -98,54 +120,6 @@ def apply(open_chart, theta):
     return jnp.concatenate((points[..., :1], shaped), axis=-1)
 
 
-def _exponential_rolloff(excess, amount):
-    """Return the exponential excess response with a stable zero-amount limit."""
-    x = amount * excess
-    small_x = jnp.minimum(x, 1.e-3)
-    small_x2 = small_x * small_x
-    series = 1. - .5 * small_x + small_x2 / 6. - small_x2 * small_x / 24. + small_x2 * small_x2 / 120.
-    denominator = jnp.where(x > 1.e-3, x, 1.)
-    ratio = jnp.where(x > 1.e-3, -jnp.expm1(-x) / denominator, series)
-    return excess * ratio
-
-
-def output(physical, theta, saturation_curve="rational", *, limit_to_gamut=True):
-    """Apply saturation compression, shoulder density, and optional gamut mapping."""
-    if saturation_curve not in ("rational", "exponential"):
-        raise ValueError(f"Unknown saturation curve {saturation_curve}")
-    points = jnp.asarray(physical, dtype=jnp.float64)
-    density, knee, amount, softness = jnp.asarray(theta, dtype=jnp.float64)[_OUTPUT]
-    ja = points[..., 0]
-    ab = points[..., 1:]
-    chroma = _chroma(ab)
-
-    height = jnp.abs(ja)
-    start = height * knee
-    excess = jnp.maximum(0., chroma - start)
-    saturation_excess = excess / _denominator(height)
-    if saturation_curve == "rational":
-        compressed_excess = saturation_excess / (1. + amount * saturation_excess)
-    else:
-        compressed_excess = _exponential_rolloff(saturation_excess, amount)
-    removed = saturation_excess - compressed_excess
-    radius = jnp.maximum(start, chroma - height * removed)
-    compressed = (chroma > start) & ((height > 0.) | (amount > 0.))
-    shoulder_gain = jnp.where(compressed, radius / _denominator(chroma), 1.)
-    shoulder_gain = jnp.where(compressed & (height == 0.), 0., shoulder_gain)
-    shoulder_chroma = chroma * shoulder_gain
-    # Density is driven only by the explicit saturation shoulder. This keeps
-    # density inactive at compression strength zero and avoids a per-pixel
-    # feedback solve through gamut mapping.
-    weight = jnp.where(chroma > 0.,
-                       jnp.clip(1. - shoulder_chroma / jnp.where(chroma > 0., chroma, 1.), 0., 1.),
-                       0.)
-    gain = jnp.power(10., -density * weight)
-    output_chart = jnp.concatenate(((ja * gain)[..., None],
-                                    ab * (shoulder_gain * gain)[..., None]), axis=-1)
-    return (ap1_guard.soft_map(output_chart, softness, saturation_curve)
-            if limit_to_gamut else output_chart)
-
-
 def reference_apply(open_chart, theta):
     """Independent replay using the reference model's prepared stage classes."""
     theta = np.asarray(theta, dtype=np.float64)
@@ -155,51 +129,17 @@ def reference_apply(open_chart, theta):
     appearance = AppearanceStage(AppearanceSettings(**appearance_fields))
     state = chart.reference_state(np.asarray(open_chart, dtype=np.float64))
     result = adapted.apply_state(state)
-    points = np.concatenate((result.ja[..., None], result.q[..., 1:]), axis=-1)
     result = appearance.apply_state(result)
     points = np.concatenate((result.ja[..., None], result.q[..., 1:]), axis=-1)
     return points
 
 
-def reference_output(physical, theta, saturation_curve="rational", *, limit_to_gamut=True):
-    """Independent NumPy replay of output saturation and optional AP1 mapping."""
-    if saturation_curve not in ("rational", "exponential"):
-        raise ValueError(f"Unknown saturation curve {saturation_curve}")
-    theta = np.asarray(theta, dtype=np.float64)
+def output(physical, theta, *, limit_to_gamut=True):
+    values = slopes.output(jnp.asarray(physical), theta[OUTPUT:-1])
+    return ap1_guard.soft_map(values, theta[-1]) if limit_to_gamut else values
+
+
+def reference_output(physical, theta, *, limit_to_gamut=True):
     to_unit(theta)
-    points = np.asarray(physical, dtype=np.float64)
-    density, knee, amount, softness = theta[_OUTPUT]
-    ja = points[..., 0]
-    ab = points[..., 1:]
-    chroma = np.hypot(ab[..., 0], ab[..., 1])
-    height = np.abs(ja)
-    start = height * knee
-    excess = np.maximum(chroma - start, 0.)
-    saturation_excess = np.divide(excess, height, out=np.zeros_like(excess), where=height > 0.)
-    if saturation_curve == "rational":
-        compressed_excess = saturation_excess / (1. + amount * saturation_excess)
-    else:
-        x = amount * saturation_excess
-        small_x = np.minimum(x, 1.e-3)
-        small_x2 = small_x * small_x
-        series = 1. - .5 * small_x + small_x2 / 6. - small_x2 * small_x / 24. + small_x2 * small_x2 / 120.
-        denominator = np.where(x > 1.e-3, x, 1.)
-        ratio = np.where(x > 1.e-3, -np.expm1(-x) / denominator, series)
-        compressed_excess = saturation_excess * ratio
-    removed = saturation_excess - compressed_excess
-    radius = np.maximum(start, chroma - height * removed)
-    compressed = (chroma > start) & ((height > 0.) | (amount > 0.))
-    shoulder_gain = np.divide(radius, chroma, out=np.ones_like(chroma), where=chroma > 0.)
-    shoulder_gain = np.where(compressed, shoulder_gain, 1.)
-    shoulder_gain = np.where(compressed & (height == 0.), 0., shoulder_gain)
-    shoulder_chroma = chroma * shoulder_gain
-    direction = np.divide(ab, chroma[..., None], out=np.zeros_like(ab),
-                          where=chroma[..., None] > 0.)
-    weight = np.where(chroma > 0.,
-                      np.clip(1. - shoulder_chroma / np.where(chroma > 0., chroma, 1.), 0., 1.),
-                      0.)
-    gain = 10. ** (-density * weight)
-    candidate = np.concatenate(((ja * gain)[..., None],
-                                direction * (shoulder_chroma * gain)[..., None]), axis=-1)
-    return (ap1_guard.reference_soft_map(candidate, softness, saturation_curve)
-            if limit_to_gamut else candidate)
+    values = slopes.reference_output(np.asarray(physical), theta[OUTPUT:-1])
+    return ap1_guard.reference_soft_map(values, theta[-1]) if limit_to_gamut else values

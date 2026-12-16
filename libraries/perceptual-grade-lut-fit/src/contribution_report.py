@@ -314,12 +314,12 @@ def markdown(data):
         lines.append("")
 
     regional = []
-    for row in data["substitutions"]["Hue exposure and density"]["rows"]:
+    for row in data["substitutions"]["Hue exposure and slope"]["rows"]:
         for start in range(0, 360, 60):
             region = configs[row["configuration"]]["scores"]["regions"][f"{start}<=h<{start+60}"]
             regional.append([", ".join(row["enabled"]) or "Neither", f"{start}–{start+60}°",
                              *region_values(region)])
-    table("Hue exposure and density by target hue", ["Adjustable", "Hue", "Count", "P95 ΔE", "Mean ΔJ′",
+    table("Hue exposure and slope by target hue", ["Adjustable", "Hue", "Count", "P95 ΔE", "Mean ΔJ′",
                                                      "Mean ΔC′"], regional)
     gray = []
     chromatic = []

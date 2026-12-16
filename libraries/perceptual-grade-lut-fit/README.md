@@ -9,23 +9,14 @@ Place `Rec709_Kodak_2383_D65_repaired.cube` in this directory. The fit action se
 ```sh
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:tests
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:output-comparison-64 --show-output
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full-slope-chroma-rational-rec709-64 --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full-slope-chroma-rational-off-64 --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full-focus-chroma-rational-off-64 --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full-direct-focus-chroma-rational-off-64 --show-output
 ```
 
-The comparison runs five Output variants with **Limit to Gamut off, ACEScg AP1, Rec.2020 and Rec.709**. With limiting off, neither the target selector nor Gamut Softness affects the result. Each Output therefore needs just one off run. All 20 fits use the same photo weights and the same ACEScg to ACES 2.0 SDR Rec.709 display transform. The selected gamut controls only the Output boundary.
+The comparison fits **Slope Chroma Rational**, **Focus Chroma Rational** and **Direct Focus Chroma Rational**, all with **Output Gamut set to ACEScg AP1** and **Limit to Gamut off**. Tone and Adaptation use a 1000-nit peak. Only Focus reads the AP1 unit-cube cusp. The Output computation has no peak parameter. All three use the same photo weights and ACES 2.0 SDR Rec.709 display transform.
 
-Build a single fit with `:fit-full-<family>-<mode>-64`. The families are `density-rational`, `density-exponential`, `slope-rational`, `slope-exponential` and `slope-chroma-rational`. Modes are `off`, `ap1`, `rec2020` and `rec709`. The aggregate target schedules one fit at a time on the shared executor and collects the 20 private fit directories, `comparison.json` and `results.md`. Use `[report]` or `[results]` for just the corresponding comparison file. A separate `:search-full-<family>-<mode>-64[fits]` action caches all starts for each fit.
-
-The earlier AP1 density benchmarks use a different set of starts and remain available separately.
-
-```sh
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-appearance-rational-32[report]' --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-appearance-exponential-32[report]' --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-appearance-rational-64[report]' --show-output
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:fit-full-appearance-exponential-64[report]' --show-output
-```
-
-The earlier AP1 targets fit 64 controls with Subtractive Density coupled to Rational or Exponential saturation compression. Density ranges from −0.3 to +0.3. Saturation Compression Strength ranges from 0 to 4, Saturation Knee defaults to 0.4 with a fitted range of 0 to 2, and Gamut Softness defaults to 0 with a fitted range of 0 to 0.5. Both targets enable ACEScg AP1 mapping. Density follows only the saturation removed by the explicit shoulder, so it is inactive when compression strength is zero. The `-32` and `-64` targets use matching deterministic prefixes of 32 and 64 starts. Their reports and cubes can be compared directly. The smaller benchmarks are `:fit` for the nine Linear controls and `:fit-linear-tone` for the 14 Linear and Tone controls with native AP1 projection. The full fits start from the historical Linear + Tone winner with zero Subtractive Density and amount 2, whose Rational shoulder approaches saturation 0.9 at the default knee.
+The aggregate target schedules one fit at a time. It collects all three private fit directories, `comparison.json` and `results.md`. Use the subtargets `[report]` or `[results]` for just the comparison file. Each `:search-full-<family>-off-64[fits]` target caches its starts separately from reporting. Smaller benchmarks are `:fit` for nine Linear controls and `:fit-linear-tone` for 14 Linear and Tone controls with native AP1 projection.
 
 Each fit target writes three private files.
 
@@ -33,80 +24,164 @@ Each fit target writes three private files.
 - Each `full-*.cube`, `linear-tone.cube`, or `linear.cube` contains the fitted Cineon/Rec.709 to display-encoded Rec.709 gamma 2.4 transform from independent replay.
 - `residuals.npy` contains 35,937 float64 triples, candidate minus target in J′, a′, b′ in cube row order. The weighted average of their squared norms gives the replay loss.
 
-## Kodak 2383 Output comparison, 64 starts per configuration
+## Kodak 2383 Output comparison, 64 starts per variant
 
-**Slope Chroma Rational** gave the four lowest photo-weighted losses. The best continuous fit used Rec.709 limiting and scored **8.943372**. For entering settings in Resolve, the AP1 fit scored best after rounding at **9.043794**. The rounded comparison replays each configuration's continuous winner once. It does not search the discrete slider grid.
+**Focus achieved the lowest continuous loss. Direct Focus had the lowest median and the best rounded recipe in this run.** Direct Focus finished 0.16% above Focus on the continuous minimum and won 33 of their 64 matched starts. Both beat Slope on most starts. All upstream sliders were refitted separately for each Output.
 
-The curve choice mattered more than the limiter on this LUT. The four Slope Chroma Rational winners spanned 8.9434–9.0100. Switching from limiting off to Rec.709 lowered the best loss by 0.71% and improved 35 of 64 matched starts. The best Slope Chroma Rational result improved on the best saturation-based Slope Rational result by 9.9% and the best density result by 27.0%. All Grade controls were refitted in every run, so the scores describe complete grades.
+| Output | Best loss | Median loss | Rounded loss | Mean ΔE | P95 ΔE | Max ΔE | Uniform off-grid P95 | Gray P95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Slope | 9.075764 | 13.7612 | 9.242622 | 2.3355 | 5.8799 | 44.6904 | 35.7954 | 7.5569 |
+| Focus | 8.772800 | 11.9149 | 8.987235 | 2.3233 | 5.8968 | 41.6608 | 33.1294 | 7.5569 |
+| Direct Focus | 8.786680 | 11.5827 | 8.857317 | 2.3191 | 5.8905 | 42.2610 | 34.3518 | 7.5569 |
 
-**Uniform sampling gives a different tradeoff.** Slope Rational with Rec.709 had the lowest off-grid P95 at 27.3370 ΔE, compared with 32.7940 for the photo-weighted winner. These 32,768 samples cover the entire input cube uniformly, including colors that the 26-photo profile gives little or no weight. The photo-weighted objective uses 25,759 of 35,937 vertices. The neutral ramp P95 was 7.5569 ΔE for all 20 continuous winners.
+Lower loss is better. Independent replay uses photo-weighted mean squared ΔE on 35,937 LUT vertices. The 26 photographs give 25,759 vertices positive weight. Mean, P95 and maximum use that support. The final two columns report P95 ΔE on 32,768 uniformly sampled cell interiors and a 128-sample neutral ramp. The off-grid errors are much larger than the photo-weighted errors for all three.
 
-| Rank | Output | Limit | Loss | Rounded loss | Median loss | Mean ΔE | P95 ΔE | Off-grid P95 ΔE | Start |
-|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 1 | Slope Chroma Rational | Rec.709 | 8.943372 | 9.097984 | 14.8944 | 2.3343 | 5.8490 | 32.7940 | 15 |
-| 2 | Slope Chroma Rational | AP1 | 9.002765 | 9.043794 | 11.4882 | 2.3225 | 5.9117 | 31.6418 | 11 |
-| 3 | Slope Chroma Rational | Off | 9.007334 | 9.272026 | 14.8480 | 2.3473 | 5.8862 | 35.4898 | 21 |
-| 4 | Slope Chroma Rational | Rec.2020 | 9.010050 | 9.151561 | 14.2849 | 2.3309 | 5.8925 | 31.6588 | 11 |
-| 5 | Slope Rational | Rec.709 | 9.925120 | 10.264246 | 15.2895 | 2.5040 | 6.4808 | 27.3370 | 3 |
-| 6 | Slope Rational | Rec.2020 | 10.073180 | 10.210472 | 13.5867 | 2.5066 | 6.6718 | 28.7037 | 38 |
-| 7 | Slope Rational | Off | 10.090503 | 10.118534 | 15.0006 | 2.5017 | 6.0464 | 29.1319 | 16 |
-| 8 | Slope Rational | AP1 | 10.098772 | 10.249097 | 14.6760 | 2.5046 | 6.0288 | 29.5775 | 16 |
-| 9 | Slope Exponential | Rec.709 | 10.143764 | 10.156844 | 15.0112 | 2.5296 | 6.7195 | 29.3018 | 11 |
-| 10 | Slope Exponential | Off | 10.173962 | 10.383908 | 15.4969 | 2.5242 | 6.6692 | 28.3712 | 7 |
-| 11 | Slope Exponential | AP1 | 10.211842 | 10.311545 | 15.3111 | 2.5317 | 6.7201 | 27.3373 | 3 |
-| 12 | Slope Exponential | Rec.2020 | 10.253428 | 10.423729 | 15.5088 | 2.5439 | 6.7953 | 27.9786 | 7 |
-| 13 | Density Exponential | Rec.709 | 12.255504 | 12.455745 | 16.2363 | 2.7317 | 6.2809 | 37.4034 | 38 |
-| 14 | Density Exponential | Rec.2020 | 12.372156 | 12.562744 | 16.4416 | 2.7101 | 6.1811 | 39.5131 | 38 |
-| 15 | Density Rational | Rec.709 | 12.375182 | 19.310423 | 15.4281 | 2.7479 | 6.9943 | 34.2971 | 9 |
-| 16 | Density Exponential | Off | 12.447300 | 12.599107 | 16.7632 | 2.7429 | 6.9746 | 40.6987 | 23 |
-| 17 | Density Rational | Off | 12.467542 | 12.511384 | 16.3074 | 2.7419 | 7.1020 | 40.0904 | 23 |
-| 18 | Density Rational | AP1 | 12.497774 | 12.611273 | 15.7172 | 2.7442 | 7.1796 | 40.8595 | 21 |
-| 19 | Density Exponential | AP1 | 12.506066 | 12.583085 | 16.8143 | 2.7463 | 7.2006 | 40.5295 | 21 |
-| 20 | Density Rational | Rec.2020 | 12.521092 | 13.438771 | 15.2981 | 2.7477 | 7.2325 | 40.0894 | 11 |
+| First | Second | First wins | Second wins | Ties | Median paired difference |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slope | Focus | 19 | 45 | 0 | 0.85647 |
+| Slope | Direct Focus | 16 | 48 | 0 | 1.32274 |
+| Focus | Direct Focus | 31 | 33 | 0 | 0.01147 |
 
-Loss is the independently replayed photo-weighted mean squared ΔE. Median loss covers all 64 starts of the same configuration. Mean and P95 are photo-weighted and refer to the continuous winner. Start numbers are zero-based. Both the Rec.709 and AP1 Slope Chroma Rational winners reached the 1,500-iteration cap. Treat these as observed minima. The Rec.709 cube readback scored 8.943371880944 and its maximum display-linear JAX versus OCIO channel difference was 0.0000152.
+The paired difference is the first loss minus the second for each shared start. All three winners came from start 3 and reached the 1,500-iteration limit. Each exported cube reproduced its independent replay loss within 0.000001. These results describe this search budget and this LUT. The earlier narrow-range Slope minimum of 9.023252 and rounded Focus loss of 8.814415 remain achievable with the wider controls.
 
-### Slope Chroma Rational settings
+| Output | Winning start (zero-based) | Converged | Iteration limit | No certified descent step | Search time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Slope | 3 | 0 | 55 | 9 | 756.6 s |
+| Focus | 3 | 4 | 58 | 2 | 715.0 s |
+| Direct Focus | 3 | 2 | 56 | 6 | 735.8 s |
 
-The table gives the continuous winner and the best recipe at Resolve slider precision. Both enable Limit to Gamut. Gamut Softness was below 10⁻¹⁷ for both continuous winners. Rounding the two winning recipes required multiplying Warp spreads and hue offsets by 0.999 before rounding to pass the invertibility certificate. The aggregate `results.md` lists every control for both recipes at both precisions.
+### How much steering did the fits use?
 
-| Output control | Continuous winner | Rounded winner |
-|---|---:|---:|
-| Output Gamut | Rec.709 | ACEScg AP1 |
-| Slope | +0.39999994 | +0.40 |
-| Saturation Knee | 0.05690049 | 0.07 |
-| Chroma Compression Strength | 1.66504762 | 1.76 |
-| Slope Softening Knee | 1.99998712 | 2.00 |
-| Shadow Slope Transition | 81.78136 | 84 |
-| Highlight Slope Transition | 923.94356 | 1012 |
-| Gamut Softness | 1.047 × 10⁻¹⁸ | 0.00 |
+These diagnostics replay the continuous winners without refitting. The shares count photo-weighted removed chroma where the magnitude of the effective slope exceeds the stated threshold. The cap replays reduce only the slope control magnitude. The black replay sets all six handles to the positive-slope endpoint. The last column measures the change in output lightness after rotating the hue entering Output by 180° with lightness and chroma held fixed.
 
-Use the following upstream controls with the **rounded AP1 recipe**. Use Forward direction, Custom Source White, 203 nits Input White, 1,000 nits Peak Anchor, full H–K Influence and unity Saturation Gain.
+| Output | Removed C above 0.40 | Above 0.45 | Loss at cap 0.40 | At cap 0.45 | All handles at black | Opposite hue RMS ΔJ_A |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Slope | 89.13% | 85.41% | 9.712196 | 9.137186 | — | 0.0000 |
+| Focus | 70.63% | 50.01% | 13.375184 | 12.207197 | 19.625952 | 1.1287 |
+| Direct Focus | 77.25% | 61.63% | 12.950775 | 11.763851 | 15.724680 | 0.6133 |
 
-| Stage | Controls in order | Resolve values |
-|---|---|---|
-| Linear | Exposure, Source White x and y | 0.51, 0.2486, 0.1383 |
-| Linear | Cyan–Red and Yellow–Blue Balance | −0.14, −0.14 |
-| Linear | Cyan–Red and Yellow–Blue Spread | −26.0, −19.1 |
-| Linear | Cyan–Red and Yellow–Blue Heading | 29.4°, 20.7° |
-| Warp | Half-Influence Saturation | 0.22 |
-| Tone | Input Shadows, Midtones and Highlights in nits | 0.01, 51.8, 679.2 |
-| Tone | Black Compression in nits, Remap Fit | 10, 2 |
-| Adaptance | Shadows a and b, Midtones a and b | 7.8, −14.7, 28.9, −31.0 |
-| Adaptance | White a and b, Highlights a and b | 56.8, −54.2, 94.9, −93.7 |
-| Adaptance | Half-Influence Saturation | 1.00 |
-| Appearance | Saturation Contrast and Pivot | 1.96, 0.86 |
-| Appearance | Shadow and Highlight Chroma | −3.87, 0.09 |
-| Appearance | Tone Crossover and Width | 0.345, 0.91 |
+All three used the extra range. For Direct Focus, 61.63% of weighted removed chroma had an effective slope above 0.45. Forcing all six of its handles to zero raised loss from 8.786680 to 15.724680. That replay retains the fitted maximum of 0.693535 and the rest of the Direct Focus grade.
 
-| Warp anchor | Exposure | Radial spread | Radial hue offset | Perpendicular spread | Perpendicular hue offset |
-|---:|---:|---:|---:|---:|---:|
-| 30° | 0.11 | 149.8 | −15.8° | 10.8 | −37.1° |
-| 90° | 0.32 | 123.8 | −45.6° | 145.8 | −34.7° |
-| 150° | 0.28 | 22.9 | −25.4° | 146.5 | −0.4° |
-| 210° | 0.38 | 52.1 | 40.8° | 43.1 | 11.7° |
-| 270° | 0.49 | 98.3 | −7.0° | 6.2 | 38.8° |
-| 330° | 0.26 | −13.8 | −16.9° | 19.7 | −56.0° |
+A separate equivalence test copied the **Slope** winner into each Focus variant with all handles at black and Maximum Slope equal to the winning positive slope. Both translations reproduced 9.07576445 continuously and 9.24262221 after rounding, within 1e−8. The report includes rounded diagnostics separately. These extra replays are excluded from the 192 starts.
+
+### Winning Output settings
+
+Focus handles are offsets in percent relative to the AP1 unit-cube cusp. Direct Focus handles are absolute `J_A`. The [offline comparison](../../products/perceptual-grade-dctl/README.md#offline-output-comparison) uses the rounded Output columns on a shared probe.
+
+| Control | Slope continuous | Slope rounded | Focus continuous | Focus rounded | Direct Focus continuous | Direct Focus rounded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Saturation Knee | 0.037072 | 0.04 | 0.037810 | 0.04 | 0.033167 | 0.03 |
+| Chroma Compression Strength | 1.320006 | 1.32 | 1.330919 | 1.33 | 1.306196 | 1.31 |
+| Slope or Maximum Slope | 0.471160 | 0.47 | 0.730130 | 0.73 | 0.693535 | 0.69 |
+| Shadow Slope Transition | 46.393622 | 46 | 48.228070 | 48 | 47.027368 | 47 |
+| Highlight Slope Transition | 934.727107 | 935 | 935.006273 | 935 | 934.823550 | 935 |
+| Focus Distance | — | — | 1.816033 | 1.82 | 1.192538 | 1.19 |
+| 30° handle | — | — | −99.983315 | −100 | 0.000001 | 0 |
+| 90° handle | — | — | −56.648167 | −57 | 27.877483 | 28 |
+| 150° handle | — | — | −77.300927 | −77 | 11.508648 | 12 |
+| 210° handle | — | — | −99.657660 | −100 | 0.000000 | 0 |
+| 270° handle | — | — | −35.313769 | −35 | 19.747153 | 20 |
+| 330° handle | — | — | −81.471070 | −81 | 13.288926 | 13 |
+
+### Upstream settings for Resolve
+
+Use the matching column for each Output, with Custom Source White, Forward direction, 203-nit reference white, 1000-nit Tone and Adaptation, AP1 and limiting off. The only rounding repair in each recipe was a 0.999 scale on Warp geometry before rounding to maintain invertibility. These values include the repair. The generated `results.md` contains every continuous and rounded value.
+
+| Stage | Controls in order | Slope rounded | Focus rounded | Direct Focus rounded |
+| --- | --- | --- | --- | --- |
+| Linear | Exposure, Source White x and y | 1.05, 0.2498, 0.1493 | 1.03, 0.2509, 0.1463 | 0.95, 0.2519, 0.1500 |
+| Linear | Cyan–Red and Yellow–Blue Balance | −0.03, −0.19 | −0.09, −0.13 | −0.09, −0.12 |
+| Linear | Cyan–Red and Yellow–Blue Spread | −30.4, −22.7 | −23.6, −12.5 | −25.1, −11.7 |
+| Linear | Cyan–Red and Yellow–Blue Heading | 20.1°, 28.8° | 20.6°, 27.5° | 23.1°, 29.1° |
+| Warp | Half-Influence Saturation | 0.70 | 0.86 | 0.67 |
+| Tone | Input Shadows, Midtones and Highlights in nits | 0.01, 52.9, 699.4 | 0.01, 53.0, 685.1 | 0.01, 52.9, 688.3 |
+| Tone | Black Compression in nits, Remap Fit | 10.000, 2 | 10.000, 2 | 10.000, 2 |
+| Adaptation | Shadows a and b, Midtones a and b | 7.8, −14.3, 29.0, −29.6 | 8.2, −13.8, 30.7, −28.0 | 8.1, −13.9, 30.0, −28.6 |
+| Adaptation | White a and b, Highlights a and b | 56.7, −51.0, 92.8, −88.7 | 60.1, −47.7, 100.0, −80.5 | 58.8, −48.8, 97.2, −84.9 |
+| Adaptation | Half-Influence Saturation | 1.00 | 0.99 | 1.00 |
+| Appearance | Saturation Contrast and Pivot | 1.96, 0.89 | 2.03, 0.88 | 1.97, 0.88 |
+| Appearance | Shadow and Highlight Chroma | −3.76, 0.05 | −3.90, −0.05 | −3.97, −0.06 |
+| Appearance | Tone Crossover and Width | 0.342, 0.89 | 0.341, 0.91 | 0.343, 0.92 |
+
+Each Warp row lists Exposure, Radial Spread, Radial Hue Offset, Perpendicular Spread and Perpendicular Hue Offset, in that order.
+
+| Anchor | Slope rounded | Focus rounded | Direct Focus rounded |
+| --- | --- | --- | --- |
+| 30° | 0.03, 149.8, −21.2°, 17.2, −7.2° | 0.08, 149.0, −27.5°, 2.8, −18.5° | −0.10, 149.8, −21.5°, −6.6, −22.5° |
+| 90° | 0.46, 119.4, −34.6°, 85.2, −50.0° | 0.47, 68.3, −26.1°, 42.5, −45.1° | 0.43, 76.5, −30.7°, 42.0, −38.6° |
+| 150° | 0.10, 19.7, −31.5°, 101.8, 0.5° | 0.07, 4.7, −27.4°, 123.1, −1.5° | 0.09, 8.7, −29.1°, 149.8, −0.8° |
+| 210° | −0.10, 106.3, 37.5°, 48.2, 27.2° | 0.13, 93.3, 48.8°, 46.2, 12.6° | 0.17, 102.4, 39.6°, 55.8, −3.8° |
+| 270° | 0.38, 117.6, −9.3°, 45.4, 42.2° | 0.38, 87.2, −6.7°, 39.1, 36.4° | 0.42, 79.7, −14.0°, 20.5, 32.8° |
+| 330° | 0.39, −21.3, −50.7°, 40.3, −29.0° | 0.15, −51.6, −28.3°, 34.6, −41.5° | 0.09, −49.5, −39.2°, 23.9, −40.4° |
+
+### Historical comparison with narrower slope ranges
+
+With Slope limited to ±0.40 and Focus to 0.45, Focus achieved the lowest continuous and rounded losses. Slope won 36 of 64 paired starts. The separate endpoint replays of Slope through Focus reproduced 9.02325196 and 9.64929262 for the continuous and rounded grades.
+
+| Output | Best loss | Median loss | Rounded loss | Mean ΔE | P95 ΔE | Max ΔE | Uniform off-grid P95 | Gray P95 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Slope | 9.023252 | 12.3725 | 9.649293 | 2.3437 | 5.9095 | 45.7711 | 35.6892 | 7.5569 |
+| Focus | 8.794360 | 15.3198 | 8.814415 | 2.3138 | 5.9464 | 43.9813 | 34.4945 | 7.5569 |
+
+Loss is independently replayed photo-weighted mean squared ΔE. The 26 photographs give 25,759 vertices positive weight. Mean, P95 and maximum refer to that support for each continuous winner. The last two columns cover 32,768 uniformly sampled cell interiors and 128 neutral samples respectively. The much larger uniform P95 values show that both recipes have significant errors away from the photo-weighted distribution.
+
+| Output | Winning start (zero-based) | Converged | Iteration limit | No certified descent step | Search time |
+|---|---:|---:|---:|---:|---:|
+| Slope | 3 | 1 | 59 | 4 | 559.7 s |
+| Focus | 3 | 1 | 58 | 5 | 763.3 s |
+
+Both winning searches reached the 1,500-iteration limit. The results establish the best fits observed under this search budget. Reading back each exported cube reproduced its replay loss within 0.000001.
+
+The Focus winner used the full 0.45 slope magnitude. The effective slope exceeded 0.40 for 13.72% of photo-weighted removed chroma. Lowering Maximum Slope to 0.40 with the rest of that grade fixed raised loss to 9.135674. The hue adjustments moved all six cusps toward black, reaching it at 30° and almost reaching it at 210°. Rotating the input hue at Output by 180° with lightness and chroma fixed changed output J_A by 0.665 RMS across the photo-weighted lattice.
+
+#### Historical Output settings
+
+| Control | Slope continuous | Slope rounded | Focus continuous | Focus rounded |
+|---|---:|---:|---:|---:|
+| Saturation Knee | 0.026294 | 0.03 | 0.010286 | 0.01 |
+| Chroma Compression Strength | 1.339396 | 1.34 | 1.402385 | 1.40 |
+| Compression Slope | +0.400000 | +0.40 | — | — |
+| Maximum Slope | — | — | 0.450000 | 0.45 |
+| Shadow Slope Transition | 46.066684 | 46 | 43.057801 | 43 |
+| Highlight Slope Transition | 934.677353 | 935 | 934.219460 | 934 |
+| Focus Distance | — | — | 1.065465 | 1.07 |
+| 30° Focus J % | — | — | −100.000 | −100 |
+| 90° Focus J % | — | — | −56.857 | −57 |
+| 150° Focus J % | — | — | −77.617 | −78 |
+| 210° Focus J % | — | — | −99.999814 | −100 |
+| 270° Focus J % | — | — | −33.421 | −33 |
+| 330° Focus J % | — | — | −80.197 | −80 |
+
+#### Historical upstream settings for Resolve
+
+Pair each rounded Output with its own column below. Use Custom Source White, Forward direction, 203-nit reference white, 1000-nit Tone and Adaptation, AP1 and limiting off. The rounded recipes scale Warp geometry by 0.998 for Slope and 0.999 for Focus to keep the sectors invertible. The tables already include that adjustment. The generated `results.md` includes the continuous values for every control.
+
+| Stage | Controls in order | Slope rounded | Focus rounded |
+|---|---|---|---|
+| Linear | Exposure, Source White x and y | 0.99, 0.2461, 0.1408 | 0.98, 0.2477, 0.1458 |
+| Linear | Cyan–Red and Yellow–Blue Balance | −0.05, −0.23 | −0.09, −0.13 |
+| Linear | Cyan–Red and Yellow–Blue Spread | −27.9, −26.2 | −21.3, −12.6 |
+| Linear | Cyan–Red and Yellow–Blue Heading | 20.3°, 24.1° | 19.3°, 28.0° |
+| Warp | Half-Influence Saturation | 0.65 | 0.86 |
+| Tone | Input Shadows, Midtones and Highlights in nits | 0.01, 52.7, 704.9 | 0.01, 52.3, 693.7 |
+| Tone | Black Compression in nits, Remap Fit | 10, 2 | 10, 2 |
+| Adaptation | Shadows a and b, Midtones a and b | 7.7, −14.5, 29.0, −29.8 | 8.0, −14.7, 30.3, −29.9 |
+| Adaptation | White a and b, Highlights a and b | 56.7, −51.4, 91.6, −89.1 | 59.6, −51.1, 97.4, −85.8 |
+| Adaptation | Half-Influence Saturation | 1.00 | 0.86 |
+| Appearance | Saturation Contrast and Pivot | 2.03, 0.88 | 2.25, 0.89 |
+| Appearance | Shadow and Highlight Chroma | −3.99, 0.03 | −4.00, 0.13 |
+| Appearance | Tone Crossover and Width | 0.341, 0.91 | 0.348, 0.98 |
+
+Enter the Warp controls in this order — Exposure, Radial Spread, Radial Hue Offset, Perpendicular Spread, Perpendicular Hue Offset.
+
+| Anchor | Slope rounded | Focus rounded |
+|---:|---|---|
+| 30° | −0.06, 149.7, −24.6°, 19.1, −11.5° | 0.10, 149.8, −23.7°, 12.3, −13.4° |
+| 90° | 0.50, 111.6, −36.9°, 83.4, −40.9° | 0.40, 86.1, −31.2°, 65.7, −49.9° |
+| 150° | 0.18, 13.6, −28.0°, 114.5, 3.0° | 0.11, 8.0, −29.5°, 111.7, −3.2° |
+| 210° | 0.08, 81.7, 51.2°, 80.1, 28.7° | 0.15, 102.3, 55.5°, 56.8, 22.5° |
+| 270° | 0.42, 95.7, 0.9°, 35.9, 32.1° | 0.39, 104.9, 0.5°, 44.4, 42.8° |
+| 330° | 0.32, −48.3, −27.7°, 29.2, −57.0° | 0.16, −46.5, −23.1°, 34.5, −40.6° |
 
 ## Contribution of stages and control families
 
@@ -114,15 +189,15 @@ Use the following upstream controls with the **rounded AP1 recipe**. Use Forward
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:contribution-study --show-output
 ```
 
-The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero density, a 0.4 saturation knee, Rational saturation compression amount 2, and Gamut Softness 0.2. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
+The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero slope, transitions at 10 and 985, a 0.4 saturation knee, Chroma Compression Strength 2 and Gamut Softness 0 with AP1 limiting on. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
 
-Stage Shapley credit is the average loss reduction from making a stage adjustable across all stage orderings. Unique cost is the loss increase from locking it in the full model. The paired comparisons cover Linear Spread and Warp Radial Spread, Warp Exposure and Subtractive Density, Global Exposure and the Tone input landmarks, and Source White and Adaptance. The Tone scale comparison fixes the geometric mean of the three free landmarks at its reference while retaining two degrees of freedom for curve shape. The tied Warp comparison shares a single exposure across the six anchors. The Source White comparison also runs with Adaptance Half-Influence Saturation fixed at 0.25 or 1.
+Stage Shapley credit is the average loss reduction from making a stage adjustable across all stage orderings. Unique cost is the loss increase from locking it in the full model. The paired comparisons cover Linear Spread and Warp Radial Spread, Warp Exposure and Chroma Slope, Global Exposure and the Tone input landmarks, and Source White and Adaptance. The Tone scale comparison fixes the geometric mean of the three free landmarks at its reference while retaining two degrees of freedom for curve shape. The tied Warp comparison shares a single exposure across the six anchors. The Source White comparison also runs with Adaptance Half-Influence Saturation fixed at 0.25 or 1.
 
 The search runs four matched starts per adjustable configuration. It interleaves reset, warm, local Sobol and broad Sobol starts across configurations in a single resource-bounded process pool. Duplicate masks share results. The all-locked configuration is scored directly. The fit sums over the 25,759 vertices with positive photo weight. The best independently replayed photo-weighted mean squared ΔE determines the winner. Rank ranges and paired marginal costs show sensitivity to omitting one start. Signed differences remain visible when a restricted fit beats an enclosing fit.
 
 Off-grid diagnostics compare analytic Grade replay to tetrahedral interpolation of the Kodak cube in encoded RGB at 32,768 cell-interior points and on a separate 128-point input gray ramp. The report includes mean and P95 ΔE and signed candidate-minus-target J′ and C′ errors. Regional tables use target lightness boundaries of 25, 50 and 75, target chroma boundaries of 5 and 25, and six 60° hue sectors for C′ ≥ 5. Each region carries its sample count.
 
-The report compares the full 64-control winner with the prior 67-control study and its 66-control Gain-locked fit when the LUT, photo profile, metric, OCIO, and off-grid sampling provenance match. The historical study let Tone H–K Influence and Input White vary in both fits. The comparison retains each search's observed winner and reports changes in regional off-grid P95.
+The report compares the full 66-control Slope winner with the prior 67-control study and its 66-control Gain-locked fit when the LUT, photo profile, metric, OCIO, and off-grid sampling provenance match. The historical study let Tone H–K Influence and Input White vary in both fits. The comparison retains each search's observed winner and reports changes in regional off-grid P95.
 
 ## Historical all-photo fit, 32 starts
 
@@ -228,7 +303,7 @@ The compressed NPZ stores 35,937 float32 weights in `.cube` row order (`r + 33*g
 
 ## Controls
 
-The first 14 scalars control Linear and Tone in both AP1-projected fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. Tone Input White is fixed at 203 nits and Tone H–K Influence at 1. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values.
+The first 14 scalars control Linear and Tone in all three fits. Peak Anchor Nits is fixed at 1000, reference white at 203 nits and direction at Forward. Source White uses Custom. Tone Input White is fixed at 203 nits and Tone H–K Influence at 1. The four input landmarks must increase strictly. Remap Fit varies continuously through the published width equation `0.05 × 2^(−fit)`. The DCTL accepts integer Fit values.
 
 New fits use the product limits of 202.4 nits for maximum Midtones and 203.6 nits for minimum Highlights. This preserves at least 0.001 in normalized neutral lightness on each side of the fixed 203-nit White input.
 
@@ -245,7 +320,7 @@ New fits use the product limits of 202.4 nits for maximum Midtones and 203.6 nit
 | Black Compression Nits | 1 | 0–10 | 0 | 0.001 |
 | Remap Fit | 1 | −2 to +2 | 0 | 1 |
 
-The density fit with the limiter enabled adds the following 50 continuous controls. Each of the five Warp families has an independent slider at each of 30°, 90°, 150°, 210°, 270° and 330°. Adaptance offers two axes for each of Shadows, Midtones, White and Highlights. The full fitter omits Saturation Gain and passes unity when replaying the shared reference. [DCTL specification](../../products/perceptual-grade-dctl/src/ui-spec.json) · [Generated Warp controls](../../products/perceptual-grade-dctl/tools/generate_dctl.py)
+All three fits add 50 shared controls and their own steering controls. Each of the five Warp families has an independent slider at each of 30°, 90°, 150°, 210°, 270° and 330°. Adaptance offers two axes for each of Shadows, Midtones, White and Highlights. The full fitter omits Saturation Gain and passes unity when replaying the shared reference. [DCTL specification](../../products/perceptual-grade-dctl/src/ui-spec.json) · [Generated Warp controls](../../products/perceptual-grade-dctl/tools/generate_dctl.py)
 
 | Stage and slider | Count | Range | Reset | DCTL step |
 |---|---:|---|---|---|
@@ -262,28 +337,31 @@ The density fit with the limiter enabled adds the following 50 continuous contro
 | Appearance Shadow Chroma, Highlight Chroma | 2 | −4 to +4 stops | 0 | 0.01 |
 | Appearance Tone Crossover | 1 | 0.1–1.4 | 0.45 | 0.001 |
 | Appearance Tone Crossover Width | 1 | 0.25–2 | 1 | 0.01 |
-| XYZ Output Subtractive Density | 1 | −0.3 to +0.3 | 0 | 0.01 |
 | XYZ Output Saturation Knee | 1 | 0–2 | 0.4 | 0.01 |
-| XYZ Output Saturation Compression Strength | 1 | 0–4 | 2 | 0.01 |
-| XYZ Output Gamut Softness | 1 | 0–0.5 | 0 | 0.01 |
+| XYZ Output Chroma Compression Strength | 1 | 0–4 | 2 in study, 0 in Resolve | 0.01 |
+| Slope only · Compression Slope | 1 | −1 to +1 | 0 | 0.01 |
+| Both Focus variants · Maximum Slope | 1 | 0–1 | 0.40 | 0.01 |
+| Shadow Slope Transition | 1 | 1–1093 | 10 | 1 |
+| Highlight Slope Transition | 1 | 2–1094 | 985 | 1 |
+| Both Focus variants · Focus Distance | 1 | 0.25–4 | 1 | 0.01 |
+| Focus only · Focus J % | 6 | −100 to +100 | 0 | 1 |
+| Direct Focus only · Direct J | 6 | 0–100 | 50 | 1 |
 
-The slope variants replace Density with Slope (−0.4 to +0.4, reset 0), Slope Softening Knee (0–2, reset 1), Shadow Slope Transition (1–1093, reset 10) and Highlight Slope Transition (2–1094, reset 985). Both transitions use whole J_A units in Resolve. The fitter keeps the highlight transition at least one unit above the shadow transition. Slope and its softening knee have steps of 0.01. The chroma variant uses Chroma Compression Strength with the same range and step as Saturation Compression Strength. Benchmark strength starts at 2 even though the DCTL defaults to 0.
-
-Every configuration fits the same first 60 controls. Density has 63 free controls with the limiter off and 64 with it enabled. Slope has 66 and 67 respectively.
+The three fits share the first 62 controls and both transition positions. Slope fits 65 controls and each Focus variant fits 72. At a given knee `k`, the slope magnitude is bounded by `0.90 / max(0.90, k)`. The normalized search coordinates cover the entire legal interval, including both signs for Slope. The fitter keeps the highlight transition at least one unit above the shadow transition. The separate contribution study uses Slope with AP1 limiting and also fits Gamut Softness (0–0.5, default 0, step 0.01).
 
 ## Signal path and loss
 
 For each input triple `(r,g,b)/32`, decode standard Kodak Cineon (95 black, 685 reference white, 300 ten-bit codes per decade) to scene-linear Rec.709, including signed sub-black and above-white samples. Convert through XYZ D65 with Bradford adaptation to ACEScg at the ACES white. The stored LUT row supplies the target display code.
 
-Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma. Output applies the selected compression and optional gamut mapping. Let `s_in` be source saturation and `s_shoulder` the saturation after the explicit shoulder. The removed fraction `w = clamp(1 − s_shoulder / s_in, 0, 1)` drives density, which scales signed `J_A` and both opponent coordinates by `10^(−D × w)`. Positive density lowers lightness as saturation is removed, while negative density raises it. Gamut clipping and gamut softness do not contribute to `w`.
+Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In the full fit, Warp deforms the opened chart and applies saturation-weighted exposure by hue. Tone applies near-black compression and the four-landmark remap, scaling achromatic lightness and opponent chroma together. Adaptance interpolates a/b destinations at the four **output** tonal landmarks. Appearance shapes saturation contrast and tonal chroma. Output applies the selected compression and optional gamut mapping.
 
 Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. Physical chart closure folds cone responses back inside their response pole.
 
-All three slope paths begin compression at C = knee × |J_A|. Slope Rational and Slope Exponential compress C / |J_A|, transporting the signed lightness along the DCTL's softened logarithmic path. Slope Chroma Rational compresses the excess C beyond the intersection of the path with the knee, using a fixed width of 100 chroma units. The fitter solves the quadratic path equation analytically and differentiates its constraint. Its independent NumPy replay solves the same equation in interval coordinates.
+Both [Output variants](../../products/perceptual-grade-dctl/README.md#xyz-output) compress absolute chroma above `C = knee × |J_A|`. If the path intersects the knee at `C₀`, the new chroma is `C₀ + e / (1 + q e / 100)` for excess `e = C − C₀` and strength `q`. Both preserve hue and restore the original lightness sign.
 
-Every full route closes the chart without output repair. With gamut limiting enabled, Gamut Softness reserves the selected fraction of the selected cube’s lightness and chroma capacity for smooth roll-off. At zero it clips to the boundary. The Rational and Exponential curves approach the boundary as softness increases. For saturation `s`, knee `k`, amount `a`, and excess `e = max(s − k, 0)`, the Rational curve returns `k + e / (1 + a × e)`. The Exponential curve returns `k + (1 − exp(−a × e)) / a`, using its identity limit at `a = 0`. Both curves approach `k + 1/a`; amount 2 and knee 0.4 therefore match the Rational shoulder's 0.9 asymptote. The Linear + Tone benchmark uses zero density and disabled saturation compression.
+All three preserve `I = Y(|J_A|) − m C`, with reciprocal tails near black and cube white. Slope sets `m` directly. Focus sets it from the neutral intercept and the adjusted AP1 unit-cube cusp at the input hue. Direct Focus interpolates six absolute lightnesses at 30° through 330° in 60° intervals, using periodic smoothstep and no cusp lookup. Both Focus variants steer through unit white using the same equation. JAX differentiates the analytic solution. NumPy independently solves for the distance of the neutral intercept from the focus and for the knee on the appropriate interval.
 
-The full fitter uses the DCTL's shared 1024 × 256 quantized log-saturation atlas for the selected RGB cube and applies the same face correction. The cube spans [0, 1024] on each linear channel. Limiting off preserves signed values through Output. The downstream OCIO display processor still has its own range operations.
+The optional limiter uses the DCTL's shared 1024 × 256 quantized log-saturation atlas for the selected RGB cube and applies the same face correction. The cube spans [0, 1024] on each linear channel. Limiting off preserves signed values through Output. The downstream OCIO display processor still has its own range operations.
 
 The Linear + Tone benchmark uses geometric projection into the native AP1 cube. [Tone](../../products/perceptual-grade-book/docs/book/src/theory/tone.md) · [Reference cube projection](../perceptual-grade-reference/src/cube_guard.py)
 
@@ -293,13 +371,15 @@ Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting lu
 
 ## Optimization and derivatives
 
-`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (64).
+`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (66).
 
-The new Output comparison uses `objective.shape_for(variant)` and `output_fit.MODELS[variant].NAMES`. Each configuration runs **64 matched starts** with seed 2383, comprising reset, the historical Linear + Tone warm start, 30 nearby Sobol perturbations and 32 broad Sobol points. The shared controls use the same coordinates across all configurations. Three extra Sobol dimensions cover the slope softening and lightness transitions. Warp geometry is admitted by the same invertibility certificate. Only positive-weight vertices enter the solver. Each winner is replayed on all 35,937 vertices and scored separately on 32,768 off-grid points and a 128-sample neutral ramp against the tetrahedral interpolant of the encoded LUT.
+The new Output comparison uses `objective.shape_for(variant)` and `output_fit.MODELS[variant].NAMES`. Each configuration runs **64 matched starts** with seed 2383, comprising reset, the historical Linear + Tone warm start, 30 nearby Sobol perturbations and 32 broad Sobol points. The shared controls use the same coordinates across all configurations. The two Focus variants share Sobol coordinates for steering. Their handle values map to different physical ranges. Slope samples a signed interval. Warp geometry is admitted by the same invertibility certificate. Only positive-weight vertices enter the solver. Each winner is replayed on all 35,937 vertices and scored separately on 32,768 off-grid points and a 128-sample neutral ramp against the tetrahedral interpolant of the encoded LUT.
 
-The report also rounds each winner to DCTL steps, including integer Remap Fit, and scores that recipe without further optimization. If rounding violates Tone order or the Warp certificate, it raises the midtone landmark one step above shadows or contracts the rounded Warp geometry toward neutral and records the adjustment. The rounded scores use the independent reference pipeline.
+The report also rounds each winner to DCTL steps, including integer Remap Fit, and scores that recipe without further optimization. If rounding violates Tone order or the Warp certificate, it raises the midtone landmark one step above shadows or contracts the rounded Warp geometry toward neutral and records the adjustment. If rounding breaks the slope–knee bound, it reduces the slope magnitude to the largest legal hundredth at the rounded knee, keeping its sign. The report records repairs and scores the result through the independent reference pipeline.
 
-JAX compiles a float64 loss and reverse-mode gradient per worker. In the earlier AP1 benchmarks, each `-32` comparison uses the first **32 deterministic starts**, and each `-64` comparison uses the first **64 deterministic starts** from the shared sequence. Both saturation-curve comparisons receive identical starts for a given count. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
+The report replays the continuous and rounded Slope winners as Focus by copying the absolute slope into Maximum Slope and setting all offsets to −100% for nonnegative slopes or +100% otherwise. Direct Focus also replays a nonnegative Slope winner with six zero handles. Its handles cannot reach cube white for a negative slope. Each equivalent replay must agree within 1e−8. Additional replays cap the magnitude at 0.40 and 0.45 for each variant or put all six focus handles at black with the remaining controls fixed. Only the original 64 starts per variant participate in the rankings.
+
+JAX compiles a float64 loss and reverse-mode gradient per worker. Every trial must pass the reference Warp sector and winding certificate before evaluating the lattice. The projected limited-memory BFGS solver backtracks failed proposals and records certificate rejections, iteration counts and termination reasons. Each worker replays its best eligible settings independently for every start. The lowest replay loss determines the exported cube.
 
 The smaller benchmarks used 32 starts of bounded L-BFGS-B. All reported minima are observed on this particular lattice and target.
 

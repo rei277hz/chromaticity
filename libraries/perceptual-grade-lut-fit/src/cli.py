@@ -117,7 +117,7 @@ def add_profile_option(parser):
 
 def main():
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-    from . import ap1_guard, output_fit
+    from . import output_fit
     from .optimizer import FULL_FIT_VARIANTS, VARIANTS
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -139,10 +139,6 @@ def main():
 
     if args.search_only and args.variant not in output_fit.MODELS:
         parser.error("--search-only requires an Output comparison variant")
-    if args.variant in output_fit.MODELS:
-        gamut = output_fit.MODELS[args.variant].gamut
-        if gamut:
-            ap1_guard._capacity_atlas(gamut)
     full_search = args.variant in FULL_FIT_VARIANTS
     if full_search:
         partitions = full_partitions(args.starts, args.workers, cpus_per_worker=2)

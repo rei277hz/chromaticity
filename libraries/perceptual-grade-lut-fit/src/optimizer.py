@@ -242,12 +242,7 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
         "grade": model.family if variant in output_fit.MODELS else {
             "linear": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
             "linear-tone": "D65 XYZ Linear + continuous Tone and native AP1 cube projection",
-            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance, Rational saturation "
-                    "compression, coupled Subtractive Density and soft native AP1 gamut mapping",
-            "full-appearance-rational": "Linear, Warp, continuous Tone, Adaptance, Appearance, "
-                                        "Rational saturation compression and coupled Subtractive Density",
-            "full-appearance-exponential": "Linear, Warp, continuous Tone, Adaptance, Appearance, "
-                                           "Exponential saturation compression and coupled Subtractive Density",
+            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance and Slope Chroma Rational with AP1 limiting",
         }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},
@@ -272,7 +267,6 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
     if model is linear:
         report["gradient_check_and_timing"] = warm_timing(ap1, targets, weights)
     elif model is joint:
-        report["tone"].update(subtractive_density=0, saturation_compression=False)
         if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
             report["linear_baseline"] = {
                 "recorded_loss": BASELINE_LOSS, "source_commit": "41515a6d405c",
@@ -284,20 +278,12 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
                                 correction_pairs=full_search.MEMORY,
                                 start_count=len(records))
         settings = report["best"]["settings"]
-        if variant in output_fit.MODELS:
-            report["output"] = {
-                "family": model.family, "curve": model.curve,
-                "coordinate": "chroma" if model.chroma_mode else "saturation",
-                "limit_to_gamut": model.gamut is not None, "gamut": model.gamut,
-                **{name: settings[name] for name in names[output_fit.OUTPUT:]},
-            }
-        else:
-            report["output"] = {
-                "saturation_compression": True,
-                "saturation_curve": "exponential" if variant.endswith("exponential") else "rational",
-                "native_ap1_soft_mapping": True,
-                **{name: settings[name] for name in names[output_fit.OUTPUT:]},
-            }
+        report["output"] = {
+            "family": model.family if variant in output_fit.MODELS else "slope-chroma-rational",
+            "curve": "rational", "coordinate": "chroma",
+            "limit_to_gamut": variant == "full", "gamut": "ap1",
+            **{name: settings[name] for name in names[output_fit.OUTPUT:]},
+        }
         report["search"]["cpu_usage"] = utilization
         if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
             warm = np.asarray(model.from_unit(initial_points(variant, 2)[1]))

@@ -1,208 +1,144 @@
-"""Differentiable forward paths for the three signed-slope Output DCTLs."""
-import jax
+"""Rational compression in absolute chroma, with fixed or hue-dependent slope."""
+from functools import lru_cache
+
 import jax.numpy as jnp
 import numpy as np
 
-from . import ap1_guard, stages
+from color_tools.color_core.output_focus import HUE_STEPS, cusp_table, direct_focus_j, focus_j, focus_slope
+from . import ap1_guard, chart
+
 
 WHITE = ap1_guard._WHITE_J
 
 
-def _sat_height(height, chroma, radius, slope, soft_knee, shadow, highlight):
+@lru_cache(maxsize=3)
+def cusps(gamut):
+    return cusp_table(chart.FL, chart.AW, ap1_guard.boundary_matrix(gamut))
+
+
+def _focus(hue, handles, gamut, direct):
+    position = (hue - 30.) / 60.
+    i = jnp.floor(position).astype(int)
+    t = position - i
+    left = handles[i % 6]
+    value = left + t * t * (3. - 2. * t) * (handles[(i + 1) % 6] - left)
+    if direct:
+        return value, WHITE - value
+    u = value / 100.
+    knots, heights = map(jnp.asarray, cusps(gamut))
+    i = jnp.minimum(jnp.floor(hue * (HUE_STEPS / 360.)).astype(int), HUE_STEPS - 1)
+    i = i + jnp.where(hue < knots[i], -1, jnp.where(hue > knots[i + 1], 1, 0))
+    t = (hue - knots[i]) / (knots[i + 1] - knots[i])
+    base = heights[i] + t * (heights[i + 1] - heights[i])
+    left, right = (1. + u) * base, (1. - u) * (WHITE - base)
+    return WHITE * (left / (left + right)), WHITE * (right / (left + right))
+
+
+def _focus_slope(axis, chroma, focus, gap, maximum, distance, shadow, highlight):
+    # Y(F) = p/q with q zero at either endpoint. The signed numerator
+    # preserves the derivative at focus and the endpoint slopes are exact.
+    span = WHITE - highlight
+    q = jnp.minimum(1., jnp.minimum(focus / shadow, gap / span))
+    p = jnp.where(focus < shadow, 2. * focus - shadow,
+                  jnp.where(focus > highlight, (highlight - span) * q + span, focus))
+    x = q * axis - p
+    w, a = q * (54. * distance), q * maximum * chroma
+    scale = jnp.maximum(jnp.abs(x), w + a)
+    x, w, a = x / scale, w / scale, a / scale
+    b = jnp.abs(x) + w
+    return maximum * (2. * x / (b + a + jnp.sqrt((b - a)**2 + 4. * w * a)))
+
+
+def _intersect(position, rate, shadow, highlight):
+    """Solve Y(L) - rate L = position with distance-to-white in the upper tail."""
+    low = position < (1. - rate) * shadow
+    high = position > (1. - rate) * highlight
+    width = jnp.where(high, WHITE - highlight, shadow)
+    p = jnp.where(high, (1. - rate) * WHITE - position, position)
+    b = 2. * width - jnp.where(low | high, p, 0.)
+    d = 2. * width**2 / (b + jnp.sqrt(b**2 - 4. * rate * width**2))
+    return jnp.where(low, d, jnp.where(high, WHITE - d, position / (1. - rate)))
+
+
+def output(physical, controls, *, focus=False, direct=False, gamut="ap1"):
+    knee, amount, parameter = controls[:3]
+    ja, ab = physical[..., 0], physical[..., 1:]
+    height = jnp.abs(ja)
+    square = jnp.sum(ab * ab, axis=-1)
+    chroma = jnp.where(square > 0., jnp.sqrt(jnp.where(square > 0., square, 1.)), 0.)
+    active = chroma > knee * height
+    shadow, highlight = controls[3:5]
     interior = (height > 0.) & (height < WHITE)
     level = jnp.where(interior, height, shadow)
-
-    def factor(value):
-        saturation = value / level
-        excess = jnp.maximum(saturation - soft_knee, 0.)
-        softened = jnp.minimum(saturation, soft_knee) + excess / (1. + excess / (2.25 - soft_knee))
-        return 1. - slope * softened
-
-    span = WHITE - highlight
-    lower, upper = jnp.log(shadow), jnp.log(highlight)
-    position = jnp.where(level < shadow, lower + 1. - shadow / level,
-                         jnp.where(level > highlight, upper + span / highlight
-                                   * (level - highlight) / (WHITE - level), jnp.log(level)))
-    position += jnp.log(factor(chroma) / factor(radius))
-    below = jnp.maximum(lower - position, 0.)
-    above = jnp.maximum(position - upper, 0.)
-    mapped = jnp.where(position < lower, shadow / (1. + below),
-                       jnp.where(position > upper, highlight + span * above / (span / highlight + above),
-                                 jnp.exp(jnp.minimum(position, upper))))
-    return jnp.where(interior, mapped, height)
-
-
-def _axis(level, shadow, highlight):
-    return jnp.where(level < shadow, 2. * shadow - shadow**2 / level,
-                     jnp.where(level > highlight, highlight + (WHITE - highlight)
-                               * (level - highlight) / (WHITE - level), level))
-
-
-def _taper(distance):
-    return distance / (1. + jnp.maximum(distance, 0.) / 100.)
-
-
-@jax.custom_jvp
-def _intersect(position, weight, shadow, highlight, offset, rate):
-    """Solve Y(L) - weight V(offset + rate L) = position on its increasing branch."""
-    low = position < shadow - weight * _taper(offset + rate * shadow)
-    high = position > highlight - weight * _taper(offset + rate * highlight)
-    span = WHITE - highlight
-    neutral = jnp.where(position < shadow, shadow**2 / (shadow + jnp.maximum(shadow - position, 0.)),
-                        jnp.where(position > highlight,
-                                  WHITE - span**2 / (span + jnp.maximum(position - highlight, 0.)),
-                                  position))
-    tapered = offset + rate * neutral > 0.
-
-    # Use distance from white in the upper branch so neither pole causes cancellation.
-    base = jnp.where(high, offset + rate * WHITE, offset)
-    delta = jnp.where(high, -rate, rate)
-    scale = jnp.where(tapered, 1. + base / 100., 1.)
-    change = jnp.where(tapered, delta / 100., 0.)
-    intercept = jnp.where(low, -shadow**2, jnp.where(high, -span**2, -position))
-    gradient = jnp.where(low, 2. * shadow - position,
-                         jnp.where(high, position + WHITE - 2. * highlight, 1.))
-    outer = low | high
-    signed_weight = jnp.where(high, -weight, weight)
-    quadratic = gradient * change - jnp.where(outer, signed_weight * delta, 0.)
-    linear = gradient * scale + intercept * change - signed_weight * jnp.where(outer, base, delta)
-    constant = intercept * scale - jnp.where(outer, 0., signed_weight * base)
-    radical = jnp.sqrt(jnp.maximum(linear**2 - 4. * quadratic * constant, 0.))
-    root = jnp.where(linear >= 0., -2. * constant / jnp.where(linear >= 0., linear + radical, 1.),
-                     (radical - linear) / jnp.where(linear < 0., 2. * quadratic, 1.))
-    return jnp.where(high, WHITE - root, root)
-
-
-@_intersect.defjvp
-def _intersection_derivative(primals, tangents):
-    """Differentiate the path constraint, including at linear/quadratic transitions."""
-    position, weight, shadow, highlight, offset, rate = primals
-    d_position, d_weight, d_shadow, d_highlight, d_offset, d_rate = tangents
-    level = _intersect(*primals)
-    distance = offset + rate * level
-    taper_grad = (1. + jnp.maximum(distance, 0.) / 100.) ** -2
-    lower = jnp.maximum(shadow / level, 1.)
-    upper = jnp.maximum((WHITE - highlight) / (WHITE - level), 1.)
-    axis_grad = lower**2 + upper**2 - 1.
-    motion = (d_position + d_weight * _taper(distance) + weight * taper_grad * (d_offset + level * d_rate)
-              + 2. * ((lower - 1.) * d_shadow + (upper - 1.) * d_highlight))
-    return level, motion / (axis_grad - weight * taper_grad * rate)
-
-
-def output(physical, controls, curve, chroma_mode):
-    slope, knee, amount, soft_knee, shadow, highlight = controls
-    ja, opponents = physical[..., 0], physical[..., 1:]
-    height, chroma = jnp.abs(ja), stages._chroma(opponents)
-    active = chroma > height * knee
-    if chroma_mode:
-        interior = (height > 0.) & (height < WHITE)
-        level = jnp.where(interior, height, shadow)
-        weight = slope / (1. - slope * soft_knee)
-        position = _axis(level, shadow, highlight) - weight * _taper(chroma - soft_knee * level)
-        start = knee * jnp.where(interior, _intersect(position, weight, shadow, highlight,
-                                                       0., knee - soft_knee), height)
-        excess = jnp.maximum(chroma - start, 0.)
-        radius = start + excess / (1. + amount * excess / 100.)
-        mapped = _intersect(position, weight, shadow, highlight, radius, -soft_knee)
-        mapped = jnp.where(interior, mapped, height)
-    else:
-        excess = jnp.maximum(chroma - height * knee, 0.)
-        scaled = excess / stages._denominator(height)
-        shoulder = (scaled / (1. + amount * scaled) if curve == "rational"
-                    else stages._exponential_rolloff(scaled, amount))
-        radius = jnp.where((height == 0.) & (amount == 0.), chroma, height * (knee + shoulder))
-        mapped = _sat_height(height, chroma, radius, slope, soft_knee, shadow, highlight)
-        radius *= jnp.where(height > 0., mapped / stages._denominator(height), 1.)
-    gain = jnp.where(active, radius / stages._denominator(chroma), 1.)
+    axis = jnp.where(level < shadow, 2. * shadow - shadow**2 / level,
+                     jnp.where(level > highlight, WHITE - 2. * (WHITE - highlight)
+                               + (WHITE - highlight)**2 / (WHITE - level), level))
+    slope = parameter
+    if focus or direct:
+        hue = jnp.degrees(jnp.arctan2(ab[..., 1], jnp.where(square > 0., ab[..., 0], 1.))) % 360.
+        f, gap = _focus(hue, controls[6:], gamut, direct)
+        slope = _focus_slope(axis, chroma, f, gap, parameter, controls[5], shadow, highlight)
+    position = axis - slope * chroma
+    start = knee * jnp.where(interior, _intersect(position, slope * knee, shadow, highlight), height)
+    excess = jnp.where(active, chroma - start, 0.)
+    removed = excess * (amount * excess / (100. + amount * excess))
+    mapped = jnp.where(interior, _intersect(axis - slope * removed, 0., shadow, highlight), height)
+    gain = 1. - removed / jnp.where(chroma > 0., chroma, 1.)
     result = jnp.where(active, jnp.sign(ja) * mapped, ja)
-    return jnp.concatenate((result[..., None], opponents * gain[..., None]), axis=-1)
+    return jnp.concatenate((result[..., None], ab * gain[..., None]), axis=-1)
 
 
-def _reference_chroma(height, chroma, slope, knee, amount, soft_knee, shadow, highlight):
-    """Vectorized NumPy solution in interval coordinates, independent of the JAX root."""
-    weight = slope / (1. - slope * soft_knee)
+def _reference_fixed(height, chroma, knee, amount, slope, shadow, highlight):
+    """Solve the knee intersection with endpoint residuals on each interval."""
     interior = (height > 0.) & (height < WHITE)
     level = np.where(interior, height, shadow)
+    span = WHITE - highlight
+    axis = np.where(level < shadow, shadow + shadow * (level - shadow) / level,
+                    np.where(level > highlight, highlight + span * (level - highlight) / (WHITE - level),
+                             level))
+    position = axis - slope * chroma
+    rate = slope * knee
+    low = position < shadow * (1. - rate)
+    high = position > highlight * (1. - rate)
+    left = np.where(low, 0., np.where(high, highlight, shadow))
+    right = np.where(low, shadow, np.where(high, WHITE, highlight))
 
-    def axis(value):
-        return np.where(value < shadow, shadow + shadow * (value - shadow) / value,
-                        np.where(value > highlight, highlight + (WHITE - highlight)
-                                 * (value - highlight) / (WHITE - value), value))
+    def residual(value):
+        q = position + rate * value
+        return np.where(low, (shadow - q) * value + shadow * (value - shadow),
+                        np.where(high, (highlight - q) * (WHITE - value) + span * (value - highlight),
+                                 value - q))
 
-    def taper(value):
-        return value / (1. + np.maximum(value, 0.) * .01)
-
-    position = axis(level) - weight * taper(chroma - soft_knee * level)
-
-    def solve(offset, rate):
-        low = position < shadow - weight * taper(offset + rate * shadow)
-        high = position > highlight - weight * taper(offset + rate * highlight)
-        left = np.where(low, 0., np.where(high, highlight, shadow))
-        right = np.where(low, shadow, np.where(high, WHITE, highlight))
-        if rate < 0.:
-            transition = offset / -rate
-            crossing = (left < transition) & (transition < right)
-            before = position < axis(np.where(crossing, transition, shadow))
-            left = np.where(crossing & ~before, transition, left)
-            right = np.where(crossing & before, transition, right)
-
-        def residual(value):
-            den = np.where(low, value, np.where(high, WHITE - value, 1.))
-            num = np.where(low, (shadow - position) * den + shadow * (value - shadow),
-                           np.where(high, (highlight - position) * den + (WHITE - highlight)
-                                    * (value - highlight), value - position))
-            distance = offset + rate * value
-            return num * (1. + np.maximum(distance, 0.) / 100.) - weight * distance * den
-
-        start = np.maximum(-residual(left), 0.)
-        end = np.maximum(residual(right), 0.)
-        middle = 4. * residual((left + right) / 2.) + start - end
-        radical = np.hypot(middle, 2. * np.sqrt(start * end))
-        fraction = np.where(middle >= 0., 2. * start / np.maximum(2. * start + radical + middle, 1.e-300),
-                            1. - 2. * end / np.maximum(2. * end + radical - middle, 1.e-300))
-        return left + fraction * (right - left)
-
-    start = knee * np.where(interior, solve(0., knee - soft_knee), height)
-    delta = np.maximum(chroma - start, 0.)
-    radius = start + delta / (1. + amount * delta / 100.)
-    return np.where(interior, solve(radius, -soft_knee), height), radius
+    start = np.maximum(-residual(left), 0.)
+    end = np.maximum(residual(right), 0.)
+    middle = 4. * residual((left + right) / 2.) + start - end
+    radical = np.hypot(middle, 2. * np.sqrt(start * end))
+    fraction = np.where(middle >= 0., 2. * start / np.maximum(2. * start + radical + middle, 1.e-300),
+                        1. - 2. * end / np.maximum(2. * end + radical - middle, 1.e-300))
+    c0 = knee * np.where(interior, left + fraction * (right - left), height)
+    delta = np.maximum(chroma - c0, 0.)
+    radius = c0 + delta / (1. + amount * delta / 100.)
+    p = position + slope * radius
+    mapped = np.where(p < shadow, shadow**2 / (shadow + np.maximum(shadow - p, 0.)),
+                      np.where(p > highlight, WHITE - span**2 / (span + np.maximum(p - highlight, 0.)), p))
+    return np.where(interior, mapped, height), radius
 
 
-def reference_output(physical, controls, curve, chroma_mode):
-    slope, knee, amount, soft_knee, shadow, highlight = controls
-    ja, opponents = physical[..., 0], physical[..., 1:]
+def reference_output(physical, controls, *, focus=False, direct=False, gamut="ap1"):
+    knee, amount, parameter = controls[:3]
+    ja, ab = physical[..., 0], physical[..., 1:]
     height = np.abs(ja)
-    chroma = np.hypot(*np.moveaxis(opponents, -1, 0))
+    chroma = np.hypot(ab[..., 0], ab[..., 1])
     active = chroma > height * knee
     if not amount or not np.any(active):
         return physical
-    if chroma_mode:
-        mapped, radius = _reference_chroma(height, chroma, *controls)
-    else:
-        level = np.where(height > 0., height, 1.)
-        source = chroma / level
-        delta = np.maximum(source - knee, 0.)
-        target = knee + (delta / (1. + amount * delta) if curve == "rational"
-                         else -np.expm1(-amount * delta) / amount)
-        mapped = height.copy()
-        middle = (height > 0.) & (height < WHITE) & active
-        values = height[middle]
-        span = WHITE - highlight
-        position = np.log(values)
-        low, high = values < shadow, values > highlight
-        position[low] = np.log(shadow) + 1. - shadow / values[low]
-        position[high] = np.log(highlight) + span / highlight * (values[high] - highlight) / (WHITE - values[high])
-        for saturation, sign in ((source[middle], 1.), (target[middle], -1.)):
-            excess = np.maximum(saturation - soft_knee, 0.)
-            softened = np.minimum(saturation, soft_knee) + excess / (1. + excess / (2.25 - soft_knee))
-            position += sign * np.log1p(-slope * softened)
-        low, high = position < np.log(shadow), position > np.log(highlight)
-        restored = np.exp(np.minimum(position, np.log(highlight)))
-        restored[low] = shadow / (1. + np.log(shadow) - position[low])
-        delta = position[high] - np.log(highlight)
-        restored[high] = highlight + span * delta / (span / highlight + delta)
-        mapped[middle] = restored
-        radius = target * mapped
+    shadow, highlight = controls[3:5]
+    slope = parameter
+    if focus or direct:
+        hue = np.degrees(np.arctan2(ab[..., 1], ab[..., 0]))
+        f = direct_focus_j(hue, controls[6:]) if direct else focus_j(cusps(gamut), hue, controls[6:], WHITE)
+        slope = focus_slope(height, chroma, f, parameter, controls[5], shadow, highlight, WHITE)
+    mapped, radius = _reference_fixed(height, chroma, knee, amount, slope, shadow, highlight)
     gain = np.divide(radius, chroma, out=np.ones_like(chroma), where=active)
     return np.concatenate((np.where(active, np.copysign(mapped, ja), ja)[..., None],
-                           opponents * gain[..., None]), axis=-1)
+                           ab * gain[..., None]), axis=-1)

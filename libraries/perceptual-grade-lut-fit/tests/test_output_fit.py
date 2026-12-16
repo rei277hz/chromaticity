@@ -13,32 +13,44 @@ from color_tools.perceptual_grade_lut_fit import (
 
 class OutputFitTests(unittest.TestCase):
     def test_matched_starts_and_bounds(self):
-        self.assertEqual(len(output_fit.MODELS), 20)
+        self.assertEqual(len(output_fit.MODELS), 3)
         sequence = full_search.initial_points()
         common = np.vstack((sequence[:32], sequence[64:96]))
         for variant, model in output_fit.MODELS.items():
             with self.subTest(variant=variant):
                 points = optimizer.initial_points(variant)
-                self.assertEqual(points.shape, (64, 63 + 3 * model.uses_slope + bool(model.gamut)))
-                np.testing.assert_array_equal(points[:, :63], common[:, :63])
-                if model.gamut:
-                    np.testing.assert_array_equal(points[:, -1], common[:, -1])
-                self.assertEqual("gamut_softness" in model.NAMES, model.gamut is not None)
+                self.assertEqual(points.shape, (64, 72 if model.focus else 65))
+                np.testing.assert_array_equal(points[:, :62], common[:, :62])
+                self.assertNotIn("gamut_softness", model.NAMES)
                 np.testing.assert_allclose(model.from_unit(points[0]), model.DEFAULTS, atol=1e-10)
                 self.assertIs(objective.controls(model.DEFAULTS, variant), model)
                 native = np.asarray(jax.vmap(model.from_unit)(points))
                 for point, theta in zip(points, native, strict=True):
                     np.testing.assert_allclose(model.to_unit(theta), point, atol=1e-10)
-                if model.uses_slope:
-                    self.assertTrue(np.all(native[:, 65] >= native[:, 64] + 1.))
-                    invalid = model.DEFAULTS.copy()
-                    invalid[65] = invalid[64]
+                np.testing.assert_array_equal(points[:, 63:65], common[:, 63:65])
+                self.assertTrue(np.all(native[:, 64] >= native[:, 63] + 1.))
+                self.assertTrue(np.all(abs(native[:, 62]) * native[:, 60] <= .9 + 1.e-12))
+                invalid = model.DEFAULTS.copy()
+                for knee, m in ((.9, 1.), (1.5, .6), (2., .45)):
+                    invalid[60], invalid[62] = knee, m
+                    np.testing.assert_allclose(model.from_unit(model.to_unit(invalid)), invalid, atol=1.e-10)
+                    invalid[62] += .01
                     with self.assertRaises(ValueError):
                         model.to_unit(invalid)
-                    end = points[0].copy()
-                    end[64:66] = [1., .5]
-                    np.testing.assert_array_equal(model.from_unit(end)[64:66], [1093., 1094.])
-                    self.assertTrue(np.all(np.isfinite(model.to_unit(model.from_unit(end)))))
+                if model.focus:
+                    for index, value in ((62, -.01), (66, -1. if model.direct else -101.), (71, 101.)):
+                        invalid = model.DEFAULTS.copy()
+                        invalid[index] = value
+                        with self.assertRaises(ValueError):
+                            model.to_unit(invalid)
+                invalid = model.DEFAULTS.copy()
+                invalid[64] = invalid[63]
+                with self.assertRaises(ValueError):
+                    model.to_unit(invalid)
+                end = points[0].copy()
+                end[63:65] = [1., .5]
+                np.testing.assert_array_equal(model.from_unit(end)[63:65], [1093., 1094.])
+                self.assertTrue(np.all(np.isfinite(model.to_unit(model.from_unit(end)))))
         self.assertTrue(all(full.warp_certified_unit(point) for point in common))
 
     def test_all_output_paths_match_float32_host(self):
@@ -49,60 +61,89 @@ class OutputFitTests(unittest.TestCase):
         state = cone.appearance(wire)
         physical = np.column_stack((state.ja, state.q[:, 1:]))
         for model in output_fit.MODELS.values():
-            stage = "output_" + model.family.removeprefix("density-").replace("-", "_")
-            for softness in ((0., .27) if model.gamut else (0.,)):
-                with self.subTest(stage=stage, gamut=model.gamut, softness=softness):
-                    settings = dict(limitToGamut=int(bool(model.gamut)), gamutSoftness=softness,
-                                    outputGamut=list(ap1_guard.GAMUTS).index(model.gamut or "ap1"),
-                                    saturationKnee=.31)
-                    strength = "chromaCompressionStrength" if model.chroma_mode else "saturationCompressionStrength"
-                    settings[strength] = 1.6
-                    theta = model.DEFAULTS.copy()
-                    if model.uses_slope:
-                        settings.update(compressionSlope=-.26, slopeSofteningKnee=.82,
-                                        shadowSlopeTransition=13., highlightSlopeTransition=300.)
-                        theta[60:66] = [-.26, .31, 1.6, .82, 13., 300.]
-                    else:
-                        settings.update(subtractiveDensity=.17)
-                        theta[60:63] = [.17, .31, 1.6]
-                    if model.gamut:
-                        theta[-1] = softness
-                    chart = model.apply_output(physical, theta)
-                    np.testing.assert_allclose(chart, model.reference_output(physical, theta),
-                                               rtol=1e-9, atol=2e-9)
-                    expected = np.asarray(ap1_guard.decode(chart)) @ linear.AP1_TO_XYZ_D65.T
-                    error = np.max(abs(host.run(stage, wire, settings) - expected), axis=1)
-                    self.assertLessEqual(np.max(error / dctl_reference.tolerance(expected)), 1.)
+            stage = "output_" + model.family.replace("-", "_")
+            with self.subTest(stage=stage):
+                settings = dict(limitToGamut=0, outputGamut=0, saturationKnee=.31,
+                                chromaCompressionStrength=1.6)
+                theta = model.DEFAULTS.copy()
+                theta[60:62] = [.31, 1.6]
+                if model.focus:
+                    prefix = "directJ" if model.direct else "focusJ"
+                    offsets = [-81., 35., -42., 15., 93., -25.]
+                    if model.direct:
+                        offsets = [0., 12., 85., 65., 41., 100.]
+                    settings.update(maximumSlope=.93, shadowSlopeTransition=13., highlightSlopeTransition=300.,
+                                    focusDistance=.6, **dict(zip(
+                        (f"{prefix}{h}" for h in range(30, 360, 60)), offsets, strict=True)))
+                    theta[62:] = [.93, 13., 300., .6, *offsets]
+                else:
+                    settings.update(compressionSlope=-.86, shadowSlopeTransition=13.,
+                                    highlightSlopeTransition=300.)
+                    theta[62:] = [-.86, 13., 300.]
+                chart = model.apply_output(physical, theta)
+                np.testing.assert_allclose(chart, model.reference_output(physical, theta),
+                                           rtol=1e-9, atol=2e-9)
+                expected = np.asarray(ap1_guard.decode(chart)) @ linear.AP1_TO_XYZ_D65.T
+                error = np.max(abs(host.run(stage, wire, settings) - expected), axis=1)
+                self.assertLessEqual(np.max(error / dctl_reference.tolerance(expected)), 1.)
 
-    def test_slope_derivatives_include_zero_slope_and_transitions(self):
-        physical = np.array([[0., 0., 0.], [1.25, 8., -1.], [-40., -40., 12.],
-                             [95., 150., 75.], [340., -600., -310.], [1100., 900., 400.]])
-        for curve, chroma_mode in (("rational", False), ("exponential", False), ("rational", True)):
+    def test_steering_derivatives_include_zero_slope_transitions_and_offsets(self):
+        angles = np.deg2rad(np.arange(30., 360., 60.))
+        colors = np.column_stack(([1.25, -40., 95., 53., -29., 14.],
+                                  80. * np.cos(angles), 80. * np.sin(angles)))
+        physical = np.vstack((colors, [[0., 0., 0.], [340., -600., -310.], [1100., 900., 400.]]))
+        for path in ([0., 12., 310.], [-.94, 12., 310.], [.71, 12., 310.],
+                     [.83, 12., 310., .84, -10., 35., -20., 15., -30., 25.],
+                     [.85, 12., 310., .84, 10., 35., 20., 15., 30., 25.]):
+            focus = len(path) == 10
+            direct = focus and min(path[4:]) >= 0.
+
             def value(params):
-                return jnp.sum(slopes.output(physical, params, curve, chroma_mode))
+                return jnp.sum(slopes.output(physical, params, focus=focus, direct=direct))
 
-            for slope in (0., -.34, .31):
-                with self.subTest(curve=curve, chroma_mode=chroma_mode, slope=slope):
-                    controls = np.array([slope, .28, 1.7, .74, 12., 310.])
-                    gradient = jax.grad(value)(controls)
-                    for axis, step in enumerate([1.e-6] * 4 + [1.e-4, 1.e-3]):
-                        delta = np.zeros_like(controls)
-                        delta[axis] = step
-                        plus = slopes.reference_output(physical, controls + delta, curve, chroma_mode)
-                        minus = slopes.reference_output(physical, controls - delta, curve, chroma_mode)
-                        np.testing.assert_allclose(gradient[axis], np.sum(plus - minus) / (2. * step),
-                                                   rtol=2e-5, atol=2e-6)
+            controls = np.array([.28, 1.7, *path])
+            gradient = jax.grad(value)(controls)
+            steps = [1.e-6] * 3 + [1.e-4, 1.e-3] + ([1.e-6] + [1.e-4] * 6 if focus else [])
+            for axis, step in enumerate(steps):
+                with self.subTest(path=path, axis=axis):
+                    delta = np.zeros_like(controls)
+                    delta[axis] = step
+                    plus = slopes.reference_output(physical, controls + delta, focus=focus, direct=direct)
+                    minus = slopes.reference_output(physical, controls - delta, focus=focus, direct=direct)
+                    np.testing.assert_allclose(gradient[axis], np.sum(plus - minus) / (2. * step),
+                                               rtol=2e-5, atol=2e-6)
 
     def test_signed_extremes_and_chroma_intersection(self):
         rng = np.random.default_rng(2020)
-        levels = np.r_[0., slopes.WHITE, -slopes.WHITE, rng.uniform(-1200., 1200., 300)]
+        levels = np.r_[0., -100., 100., slopes.WHITE, -slopes.WHITE, rng.uniform(-1200., 1200., 300)]
         physical = np.column_stack((levels, rng.normal(0., 600., (len(levels), 2))))
-        for shadow, highlight in ((1., 2.), (10., 985.), (1093., 1094.)):
-            for slope in (-.4, 0., .4):
-                for knee, soft_knee in ((0., 2.), (2., 0.), (.4, .4), (2., 2.)):
-                    for strength in (0., 4.):
-                        controls = np.array([slope, knee, strength, soft_knee, shadow, highlight])
-                        result = slopes.output(physical, controls, "rational", True)
-                        expected = slopes.reference_output(physical, controls, "rational", True)
-                        np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-8)
-                        np.testing.assert_array_equal(np.sign(result[:, 0]), np.sign(levels))
+        paths = [[slope, *edges] for edges in ((1., 2.), (10., 985.), (1093., 1094.))
+                 for slope in (-1., -.45, 0., .45, 1.)]
+        paths.extend([[.45, *edges, d, *([u] * 6)] for edges in ((1., 2.), (10., 985.), (1093., 1094.))
+                      for d, u in ((.25, -100.), (4., 100.), (1., 0.))])
+        for path in paths:
+            focus = len(path) == 10
+            for knee in (0., .4, .9, 2.):
+                if abs(path[0]) * knee > .9:
+                    continue
+                for strength in (0., 4.):
+                    controls = np.array([knee, strength, *path])
+                    result = slopes.output(physical, jnp.asarray(controls), focus=focus)
+                    expected = slopes.reference_output(physical, controls, focus=focus)
+                    np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-8)
+                    np.testing.assert_array_equal(np.sign(result[:, 0]), np.sign(levels))
+
+    def test_endpoint_gradients_and_signed_slope_equivalence(self):
+        physical = np.array([[0., 200., 0.], [-1., 93., 2.], [65., -92., 1.], [120., 135., -20.],
+                             [400., 1., 590.], [slopes.WHITE, 330., 450.], [1100., 900., 50.]])
+        for m in (-1., -.4, -.1, 0., .3, .4, 1.):
+            fixed = jnp.array([.2, 1.8, m, 31., 330.])
+            focus = jnp.array([.2, 1.8, abs(m), 31., 330., .25, *([100. if m < 0. else -100.] * 6)])
+            np.testing.assert_allclose(slopes.output(physical, focus, focus=True),
+                                       slopes.output(physical, fixed), atol=1.e-10, rtol=0.)
+            if m >= 0.:
+                direct = focus.at[-6:].set(0.)
+                np.testing.assert_allclose(slopes.output(physical, direct, direct=True, gamut="unused"),
+                                           slopes.output(physical, fixed), atol=1.e-10, rtol=0.)
+            gradient = jax.grad(lambda p: jnp.sum(slopes.output(physical, p, focus=True)))(focus)
+            self.assertTrue(np.all(np.isfinite(gradient)))

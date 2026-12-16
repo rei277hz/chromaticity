@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import (
-    aces, full, full_appearance, full_appearance_exponential,
+    aces, full,
     joint, linear, metric, output_fit, tone,
 )
 
@@ -14,8 +14,6 @@ jax.config.update("jax_enable_x64", True)
 FULL_VARIANTS = {
     **output_fit.MODELS,
     "full": full,
-    "full-appearance-rational": full_appearance,
-    "full-appearance-exponential": full_appearance_exponential,
 }
 
 
