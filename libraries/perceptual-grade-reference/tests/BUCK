@@ -119,3 +119,10 @@ python_test(
     deps = ["//libraries/perceptual-grade-reference:boundary_table_code"],
 )
 
+
+python_test(
+    name = "direct_focus",
+    srcs = ["test_direct_focus.py"],
+    base_module = "tests.reference",
+    deps = ["//libraries/perceptual-grade-reference:model_code"],
+)

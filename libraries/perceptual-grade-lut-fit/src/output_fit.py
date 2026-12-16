@@ -42,13 +42,13 @@ class OutputModel:
             prefix = "direct_j" if self.direct else "focus_j"
             return (*full.NAMES[:OUTPUT + 2], "maximum_slope", "slope_shadow_ja", "slope_highlight_ja",
                     "focus_distance", *(f"{prefix}_{angle}" for angle in ANCHORS))
-        return full.NAMES[:-1]
+        return full.NAMES
 
     @cached_property
     def DEFAULTS(self):
         if self.focus:
             return np.r_[full.DEFAULTS[:OUTPUT + 2], .4, 10., 985., 1., np.full(6, 50. if self.direct else 0.)]
-        return full.DEFAULTS[:-1]
+        return full.DEFAULTS
 
     @cached_property
     def bounds(self):
@@ -56,14 +56,14 @@ class OutputModel:
             low = 0. if self.direct else -100.
             return np.array([[0., 0., 0., 1., 2., .25, *([low] * 6)],
                              [2., 4., 1., 1093., 1094., 4., *([100.] * 6)]])
-        return np.array([stages.LOWER[stages.OUTPUT:-1], stages.UPPER[stages.OUTPUT:-1]])
+        return np.array([stages.LOWER[stages.OUTPUT:], stages.UPPER[stages.OUTPUT:]])
 
     def from_unit(self, point):
         unit = jnp.asarray(point, dtype=jnp.float64)
         if not self.focus:
-            return full.from_unit(jnp.append(unit, 0.))[:-1]
+            return full.from_unit(unit)
         # Use the shared ordered transition parameterization for both models.
-        common = full.from_unit(jnp.append(unit[:OUTPUT + 5], 0.))[:-1]
+        common = full.from_unit(unit[:OUTPUT + 5])
         lower, upper = self.bounds[:, 5:]
         magnitude = stages.slope_limit(common[OUTPUT]) * unit[OUTPUT + 2]
         return jnp.concatenate((common.at[OUTPUT + 2].set(magnitude),
@@ -74,12 +74,12 @@ class OutputModel:
         if theta.shape != (len(self.NAMES),) or not np.isfinite(theta).all():
             raise ValueError(f"Expected {len(self.NAMES)} finite controls")
         if not self.focus:
-            return full.to_unit(np.append(theta, 0.))[:-1]
+            return full.to_unit(theta)
         lower, upper = self.bounds
         output = theta[OUTPUT:]
         if np.any(output < lower) or np.any(output > upper):
             raise ValueError("Focus controls outside slider bounds")
-        common = full.to_unit(np.r_[theta[:OUTPUT + 2], 0., output[3:5], 0.])[:-1]
+        common = full.to_unit(np.r_[theta[:OUTPUT + 2], 0., output[3:5]])
         common[OUTPUT + 2] = stages.slope_fraction(output[0], output[2])
         return np.r_[common, (output[5:] - lower[5:]) / (upper[5:] - lower[5:])]
 
@@ -87,7 +87,7 @@ class OutputModel:
         sequence = full_search.initial_points()
         mixed = np.vstack((sequence[:32], sequence[64:96]))
         if not self.focus:
-            return mixed[:, :-1]
+            return mixed
         # Match upstream, knee, strength and both transition coordinates.
         default = self.to_unit(self.DEFAULTS)
         center = np.r_[default[OUTPUT + 2], default[OUTPUT + 5:]]

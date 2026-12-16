@@ -44,6 +44,16 @@ _OPPONENT = np.array(((451., 288.), (-891., -261.), (-220., -6300.)), dtype=np.f
 _WHITE = np.array((.3127 / .329, 1., (1. - .3127 - .329) / .329), dtype=np.float64)
 
 
+def cube_white_xyz(matrices):
+    """Brightest float32 D65 neutral inside all three output RGB cubes."""
+    level = np.float32(1024.)
+    tip = (_WHITE * float(level)).astype("f4")
+    while np.max(np.asarray(matrices) @ tip) > 1024.:
+        level = np.nextafter(level, np.float32(0.))
+        tip = (_WHITE * float(level)).astype("f4")
+    return tip
+
+
 def _eccentricity(cos_hue, sin_hue):
     c2 = cos_hue * cos_hue - sin_hue * sin_hue
     s2 = 2. * cos_hue * sin_hue
@@ -145,7 +155,8 @@ def lookup_capacity(table, ja, hue, white_j, *, log_min=LOG_SATURATION_MIN,
     lower_h = np.floor(position_h).astype(np.int64) % HUE_COUNT
     upper_h = (lower_h + 1) % HUE_COUNT
     fraction_h = position_h - np.floor(position_h)
-    sample = values.astype(np.float64)
+    # The interpolation weights promote the sampled codes to float64.
+    sample = values
     c00 = sample[lower_j, lower_h]
     c01 = sample[lower_j, upper_h]
     c10 = sample[upper_j, lower_h]

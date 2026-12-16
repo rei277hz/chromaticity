@@ -122,36 +122,6 @@ def decode(physical_chart):
     return _decode(neutral[..., None] + offset)[0]
 
 
-def soft_lightness(ja, softness):
-    """Roll positive lightness toward the ACEScg neutral white boundary."""
-    start = (1. - softness) * _WHITE_J
-    span = _WHITE_J - start
-    values = jnp.asarray(ja)
-    excess = jnp.maximum(values - start, 0.)
-    denominator = jnp.where(span + excess > 0., span + excess, 1.)
-    mapped = start + excess * span / denominator
-    margin = max(_WHITE_J * 1.e-5, 1.e-3)
-    mapped = jnp.where(values <= start, values, mapped)
-    soft = jnp.minimum(mapped, _WHITE_J - margin)
-    hard = jnp.minimum(jnp.maximum(values, 0.), _WHITE_J)
-    return jnp.where(softness <= 0., hard,
-                     jnp.where(values <= 0., 0., soft))
-
-
-def reference_soft_lightness(ja, softness):
-    """NumPy replay of the upper lightness roll-off."""
-    values = np.asarray(ja, dtype=np.float64)
-    start = (1. - softness) * _WHITE_J
-    span = _WHITE_J - start
-    excess = np.maximum(values - start, 0.)
-    mapped = start + excess * span / np.where(span + excess > 0., span + excess, 1.)
-    margin = max(_WHITE_J * 1.e-5, 1.e-3)
-    mapped = np.where(values <= start, values, mapped)
-    if softness <= 0.:
-        return np.minimum(np.maximum(values, 0.), _WHITE_J)
-    return np.where(values <= 0., 0., np.minimum(mapped, _WHITE_J - margin))
-
-
 def _lookup_fix(ja, chroma, a, b, gamut="ap1"):
     """Keep an atlas-mapped ray inside the selected [0, 1024] cube."""
     response = chart.response_from_chart(
@@ -226,68 +196,44 @@ def reference_decode(physical_chart):
     return chart.reference_model().boundary.decode(state.q, state.energy)
 
 
-def soft_map(physical_chart, softness, gamut="ap1"):
-    """Roll lightness and chroma toward the selected cube with a smooth shoulder."""
+def limit(physical_chart, gamut="ap1"):
+    """Hard limit lightness and chroma to the selected RGB cube."""
     values = jnp.asarray(physical_chart, dtype=jnp.float64)
     ja, ab = values[..., 0], values[..., 1:]
     chroma_squared = jnp.sum(ab * ab, axis=-1)
     chroma = jnp.where(chroma_squared > 0.,
                        jnp.sqrt(jnp.where(chroma_squared > 0., chroma_squared, 1.)), 0.)
     safe_chroma = jnp.where(chroma > 0., chroma, 1.)
-    mapped_ja = soft_lightness(ja, softness)
+    mapped_ja = jnp.clip(ja, 0., _WHITE_J)
     interior = (mapped_ja > 0.) & (mapped_ja < _WHITE_J)
     safe_ja = jnp.where(interior, mapped_ja, 100.)
     capacity = safe_ja * _capacity_saturation(
         safe_ja, ab[..., 0], ab[..., 1], gamut)
     capacity = jnp.where(interior, capacity, 0.)
-    # Repair the sampled capacity before building the soft shoulder. This
-    # keeps the shoulder below the actual cube face while preserving an
-    # exact inverse that recomputes the same capacity.
-    capacity_direction = ab * (capacity / safe_chroma)[..., None]
-    repaired_capacity = _lookup_fix(
-        safe_ja, capacity, capacity_direction[..., 0], capacity_direction[..., 1], gamut)
-    capacity = jnp.where((softness > 0.) & interior, repaired_capacity, capacity)
-    start = (1. - softness) * capacity
-    span = softness * capacity
-    excess = jnp.maximum(chroma - start, 0.)
-    denominator = jnp.where(span + excess > 0., span + excess, 1.)
-    mapped = start + excess * span / denominator
-    mapped = jnp.where(chroma <= start, chroma, mapped)
-    fixed = _lookup_fix(mapped_ja, mapped,
-                        ab[..., 0] * mapped / safe_chroma,
-                        ab[..., 1] * mapped / safe_chroma, gamut)
-    mapped = jnp.where(softness <= 0., fixed, mapped)
+    mapped = jnp.minimum(chroma, capacity)
+    mapped = _lookup_fix(mapped_ja, mapped,
+                         ab[..., 0] * mapped / safe_chroma,
+                         ab[..., 1] * mapped / safe_chroma, gamut)
     gain = jnp.where(chroma > 0., mapped / safe_chroma, 1.)
     mapped_ab = jnp.where(interior[..., None], ab * gain[..., None], 0.)
     return jnp.concatenate((mapped_ja[..., None], mapped_ab), axis=-1)
 
 
-def reference_soft_map(physical_chart, softness, gamut="ap1"):
-    """Independent NumPy replay of the selected cube soft shoulder."""
+def reference_limit(physical_chart, gamut="ap1"):
+    """Independent NumPy replay of hard selected-cube limiting."""
     values = np.asarray(physical_chart, dtype=np.float64)
     ja, ab = values[..., 0], values[..., 1:]
     chroma = np.hypot(ab[..., 0], ab[..., 1])
-    mapped_ja = reference_soft_lightness(ja, softness)
+    mapped_ja = np.clip(ja, 0., _WHITE_J)
     interior = (mapped_ja > 0.) & (mapped_ja < _WHITE_J)
     safe_ja = np.where(interior, mapped_ja, 100.)
     safe_chroma = np.where(chroma > 0., chroma, 1.)
     hue = np.mod(np.arctan2(ab[..., 1], ab[..., 0]), 2. * np.pi)
     capacity = safe_ja * lookup_capacity(_capacity_atlas(gamut), safe_ja, hue, _WHITE_J)
     capacity = np.where(interior, capacity, 0.)
-    repaired_capacity = _reference_lookup_fix(
-        safe_ja, capacity,
-        ab[..., 0] * capacity / safe_chroma,
-        ab[..., 1] * capacity / safe_chroma, gamut,
-    )
-    capacity = np.where((softness > 0.) & interior, repaired_capacity, capacity)
-    start = (1. - softness) * capacity
-    span = softness * capacity
-    excess = np.maximum(chroma - start, 0.)
-    mapped = start + excess * span / np.where(span + excess > 0., span + excess, 1.)
-    mapped = np.where(chroma <= start, chroma, mapped)
-    if softness <= 0.:
-        mapped = _reference_lookup_fix(mapped_ja, mapped, ab[..., 0] * mapped / safe_chroma,
-                                       ab[..., 1] * mapped / safe_chroma, gamut)
+    mapped = np.minimum(chroma, capacity)
+    mapped = _reference_lookup_fix(mapped_ja, mapped, ab[..., 0] * mapped / safe_chroma,
+                                   ab[..., 1] * mapped / safe_chroma, gamut)
     gain = np.divide(mapped, safe_chroma, out=np.ones_like(chroma), where=chroma > 0.)
     mapped_ab = np.where(interior[..., None], ab * gain[..., None], 0.)
     return np.concatenate((mapped_ja[..., None], mapped_ab), axis=-1)

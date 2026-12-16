@@ -38,12 +38,11 @@ def cases():
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
         "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
                             shadowChroma=.3, highlightChroma=-.2),
-        "output_slope_chroma_rational": dict(chromaCompressionStrength=2., compressionSlope=.2,
-                                             gamutSoftness=.24),
+        "output_slope_chroma_rational": dict(chromaCompressionStrength=2., compressionSlope=.2),
         "output_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
-                                             focusJ30=15., focusJ270=-15., gamutSoftness=.24),
+                                             focusJ30=15., focusJ270=-15.),
         "output_direct_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
-                                                    directJ30=75., directJ270=25., gamutSoftness=.24),
+                                                    directJ30=75., directJ270=25.),
     }
 
 
@@ -87,18 +86,19 @@ def run(output, size):
             if stage not in reversible:
                 baseline_chain = reference.apply(stage, baseline_chain, settings[stage])
 
-    lightness = cone.appearance(expected_chain).ja
-    interior = (lightness > 0.) & (lightness < cone.CUBE_WHITE_J)
     for stage in output_stages:
         exported = oracle.run(stage, actual_chain, settings[stage])
         name = stage.replace("output_", "chain_")
         results[name] = metrics(
             exported, reference.apply(stage, expected_chain, settings[stage]), pixels,
             comparison="Float64 forward chain", space=XYZ)
-        restored = oracle.run(stage, exported[interior], dict(settings[stage], direction=1))
+        # Clipping loses information even on rays with interior lightness.
+        unrestricted = dict(settings[stage], limitToGamut=0)
+        unbounded = oracle.run(stage, actual_chain, unrestricted)
+        restored = oracle.run(stage, unbounded, dict(unrestricted, direction=1))
         results[name + "_round_trip"] = metrics(
-            restored, actual_chain[interior], pixels[interior],
-            comparison="Forward and inverse Output on interior colors", space=CONE)
+            restored, actual_chain, pixels,
+            comparison="Forward and inverse Output with limiting off", space=CONE)
     rational_settings = settings["output_slope_chroma_rational"]
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
@@ -109,14 +109,14 @@ def run(output, size):
         oracle.run("output_slope_chroma_rational", actual_chain, rational_settings),
         reference.apply("output_slope_chroma_rational", baseline_chain, rational_settings),
         pixels, comparison="Rational export after undoing all four grades", space=XYZ)
-    report = dict(samples=len(pixels), output_round_trip_samples=int(interior.sum()),
+    report = dict(samples=len(pixels), output_round_trip_samples=len(pixels),
                   controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     lines = ["# Float32 DCTL quality", "",
-             f"{len(pixels)} samples. Output round trips use the {interior.sum()} samples with "
-             "input lightness strictly between black and cube white. The four grade stages "
-             "are reversed before export on the full set.",
+             f"{len(pixels)} samples. Forward Output uses gamut limiting. "
+             "Output round trips disable limiting to avoid irreversible clipping. "
+             "The four grade stages are reversed before export on the full set.",
              "The tolerance is 0.1% of the maximum expected channel magnitude in each pixel, with an absolute floor of 1e-7.",
              "", "| Stage | Comparison | Output space | Worst error / tolerance | Pixels outside tolerance |",
              "| --- | --- | --- | ---: | ---: |"]

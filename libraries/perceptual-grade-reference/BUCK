@@ -32,6 +32,7 @@ component_library(
         "grading.py": PREFIX + "grading.py",
         "inverse.py": PREFIX + "inverse.py",
         "model.py": PREFIX + "model.py",
+        "output_direct.py": PREFIX + "output_direct.py",
         "responses.py": PREFIX + "responses.py",
         "stack.py": PREFIX + "stack.py",
         "stack_bake.py": PREFIX + "stack_bake.py",

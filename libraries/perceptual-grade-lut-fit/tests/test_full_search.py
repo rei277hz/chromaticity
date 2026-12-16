@@ -9,7 +9,7 @@ from color_tools.perceptual_grade_lut_fit import full, full_search
 class FullSearchTests(unittest.TestCase):
     def test_deterministic_certified_starts_and_warm_settings(self):
         starts = full_search.initial_points()
-        self.assertEqual(starts.shape, (128, 66))
+        self.assertEqual(starts.shape, (128, len(full.NAMES)))
         np.testing.assert_array_equal(starts, full_search.initial_points())
         self.assertEqual(len(np.unique(starts, axis=0)), len(starts))
         self.assertTrue(np.all((0. <= starts) & (starts <= 1.)))

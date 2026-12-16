@@ -21,8 +21,8 @@ class ContributionTests(unittest.TestCase):
         self.assertCountEqual(names, full.NAMES)
         stages_, omitted, studies = design.experiments()
         self.assertEqual(len(stages_), 64)
-        self.assertEqual(stages_[63].degrees, 66)
-        self.assertEqual(omitted[design.NITS].degrees, 63)
+        self.assertEqual(stages_[63].degrees, 65)
+        self.assertEqual(omitted[design.NITS].degrees, 62)
         self.assertEqual(len(studies["Saturation"][1]), 4)
         configs = design.configurations()
         self.assertEqual(len(configs), 97)
@@ -33,7 +33,7 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual([label for c, label in tasks if c == stages_[63]], list(design.STARTS))
         self.assertEqual(studies["Exposure and tone (common scale)"][1][0].degrees,
                          omitted[design.EXPOSURE].degrees - 1)
-        self.assertEqual(studies["Hue exposure and slope (tied exposures)"][1][3].degrees, 61)
+        self.assertEqual(studies["Hue exposure and slope (tied exposures)"][1][3].degrees, 60)
         self.assertEqual(studies["Source white and Adaptance (gate 1)"][1][0],
                          studies["Source white and Adaptance"][1][0])
         self.assertFalse(studies["Source white and Adaptance (gate 1)"][1][3].contains(
@@ -200,7 +200,7 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual(len(result["family_knockouts"]), len(design.FAMILIES))
         self.assertEqual(len(result["leave_one_start_out"]), 4)
         self.assertEqual(len(result["substitutions"]["Saturation"]["marginals"]), 4)
-        self.assertAlmostEqual(sum(row["shapley"] for row in result["stages"]), 66.)
+        self.assertAlmostEqual(sum(row["shapley"] for row in result["stages"]), len(full.NAMES))
         self.assertIn("uncertified", report.markdown(result))
         json.dumps(result, allow_nan=False)
 

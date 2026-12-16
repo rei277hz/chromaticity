@@ -189,7 +189,7 @@ Enter the Warp controls in this order — Exposure, Radial Spread, Radial Hue Of
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:contribution-study --show-output
 ```
 
-The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero slope, transitions at 10 and 985, a 0.4 saturation knee, Chroma Compression Strength 2 and Gamut Softness 0 with AP1 limiting on. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
+The private target produces `results.md` and `report.json`. It fits all 64 subsets of the six stages and measures each family's contribution with the other families adjustable. Every row runs the full Grade and display pipeline with unity Saturation Gain, full Tone H–K Influence, and a 203-nit Tone Input White. Locked controls take their native reference values, including D65 source white, zero slope, transitions at 10 and 985, a 0.4 saturation knee, Chroma Compression Strength 2 with AP1 limiting on. A frozen recipe is replayed with the remaining sliders at the full winner. The refitted recipe measures how much of that loss the other sliders can recover.
 
 Stage Shapley credit is the average loss reduction from making a stage adjustable across all stage orderings. Unique cost is the loss increase from locking it in the full model. The paired comparisons cover Linear Spread and Warp Radial Spread, Warp Exposure and Chroma Slope, Global Exposure and the Tone input landmarks, and Source White and Adaptance. The Tone scale comparison fixes the geometric mean of the three free landmarks at its reference while retaining two degrees of freedom for curve shape. The tied Warp comparison shares a single exposure across the six anchors. The Source White comparison also runs with Adaptance Half-Influence Saturation fixed at 0.25 or 1.
 
@@ -197,7 +197,7 @@ The search runs four matched starts per adjustable configuration. It interleaves
 
 Off-grid diagnostics compare analytic Grade replay to tetrahedral interpolation of the Kodak cube in encoded RGB at 32,768 cell-interior points and on a separate 128-point input gray ramp. The report includes mean and P95 ΔE and signed candidate-minus-target J′ and C′ errors. Regional tables use target lightness boundaries of 25, 50 and 75, target chroma boundaries of 5 and 25, and six 60° hue sectors for C′ ≥ 5. Each region carries its sample count.
 
-The report compares the full 66-control Slope winner with the prior 67-control study and its 66-control Gain-locked fit when the LUT, photo profile, metric, OCIO, and off-grid sampling provenance match. The historical study let Tone H–K Influence and Input White vary in both fits. The comparison retains each search's observed winner and reports changes in regional off-grid P95.
+The report compares the full 65-control Slope winner with the prior 67-control study and its 66-control Gain-locked fit when the LUT, photo profile, metric, OCIO, and off-grid sampling provenance match. The historical study let Tone H–K Influence and Input White vary in both fits. The comparison retains each search's observed winner and reports changes in regional off-grid P95.
 
 ## Historical all-photo fit, 32 starts
 
@@ -347,7 +347,7 @@ All three fits add 50 shared controls and their own steering controls. Each of t
 | Focus only · Focus J % | 6 | −100 to +100 | 0 | 1 |
 | Direct Focus only · Direct J | 6 | 0–100 | 50 | 1 |
 
-The three fits share the first 62 controls and both transition positions. Slope fits 65 controls and each Focus variant fits 72. At a given knee `k`, the slope magnitude is bounded by `0.90 / max(0.90, k)`. The normalized search coordinates cover the entire legal interval, including both signs for Slope. The fitter keeps the highlight transition at least one unit above the shadow transition. The separate contribution study uses Slope with AP1 limiting and also fits Gamut Softness (0–0.5, default 0, step 0.01).
+The three fits share the first 62 controls and both transition positions. Slope fits 65 controls and each Focus variant fits 72. At a given knee `k`, the slope magnitude is bounded by `0.90 / max(0.90, k)`. The normalized search coordinates cover the entire legal interval, including both signs for Slope. The fitter keeps the highlight transition at least one unit above the shadow transition. The separate contribution study uses Slope with AP1 limiting enabled.
 
 ## Signal path and loss
 
@@ -357,7 +357,7 @@ Apply Grade's Linear matrix in XYZ D65, with unit scene white at 203 cd/m². In 
 
 Tone uses the full H–K chroma coefficient of 66 when measuring Tone height and solving for the common gain. A zero-height ray receives unity gain. Physical chart closure folds cone responses back inside their response pole.
 
-Both [Output variants](../../products/perceptual-grade-dctl/README.md#xyz-output) compress absolute chroma above `C = knee × |J_A|`. If the path intersects the knee at `C₀`, the new chroma is `C₀ + e / (1 + q e / 100)` for excess `e = C − C₀` and strength `q`. Both preserve hue and restore the original lightness sign.
+All three [Output variants](../../products/perceptual-grade-dctl/README.md#xyz-output) compress absolute chroma above `C = knee × |J_A|`. If the path intersects the knee at `C₀`, the new chroma is `C₀ + e / (1 + q e / 100)` for excess `e = C − C₀` and strength `q`. They preserve hue and restore the original lightness sign.
 
 All three preserve `I = Y(|J_A|) − m C`, with reciprocal tails near black and cube white. Slope sets `m` directly. Focus sets it from the neutral intercept and the adjusted AP1 unit-cube cusp at the input hue. Direct Focus interpolates six absolute lightnesses at 30° through 330° in 60° intervals, using periodic smoothstep and no cusp lookup. Both Focus variants steer through unit white using the same equation. JAX differentiates the analytic solution. NumPy independently solves for the distance of the neutral intercept from the focus and for the knee on the appropriate interval.
 
@@ -371,7 +371,7 @@ Decode display codes with gamma 2.4. Use adopted white D65 at Y=100, adapting lu
 
 ## Optimization and derivatives
 
-`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (66).
+`color_tools.perceptual_grade_lut_fit.objective.shape(theta, scene_ap1)` returns display-linear Rec.709. `slider_gradients(theta, scene_ap1, target_ucs, weights=weights)` returns the loss and its native slider derivatives for the supplied rows and weights. The native parameter orders are `linear.NAMES` (9), `joint.NAMES` (14), and `full.NAMES` (65).
 
 The new Output comparison uses `objective.shape_for(variant)` and `output_fit.MODELS[variant].NAMES`. Each configuration runs **64 matched starts** with seed 2383, comprising reset, the historical Linear + Tone warm start, 30 nearby Sobol perturbations and 32 broad Sobol points. The shared controls use the same coordinates across all configurations. The two Focus variants share Sobol coordinates for steering. Their handle values map to different physical ranges. Slope samples a signed interval. Warp geometry is admitted by the same invertibility certificate. Only positive-weight vertices enter the solver. Each winner is replayed on all 35,937 vertices and scored separately on 32,768 off-grid points and a 128-sample neutral ramp against the tetrahedral interpolant of the encoded LUT.
 

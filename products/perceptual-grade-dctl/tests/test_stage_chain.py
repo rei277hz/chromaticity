@@ -306,7 +306,7 @@ class StageChainTests(unittest.TestCase):
             self.assertGreater(np.max(abs(graded - current)), .001, stage)
             current = graded
         output_settings = dict(compressionSlope=-.2, chromaCompressionStrength=2.,
-                               saturationKnee=.4, gamutSoftness=.2, limitToGamut=0)
+                               saturationKnee=.4, limitToGamut=0)
         graded_wire = current.copy()
         output_xyz = oracle.run("output_slope_chroma_rational", current, output_settings)
         current = oracle.run("output_slope_chroma_rational", output_xyz, dict(output_settings, direction=1))
@@ -339,23 +339,20 @@ class StageChainTests(unittest.TestCase):
                     self.assert_wire_close(restored, reference.apply(stage, xyz, inverse))
                     self.assert_wire_close(restored, samples)
 
-    def test_slope_reverses_simultaneous_gamut_rolloffs_in_all_gamuts(self):
+    def test_compression_reverses_interior_colors_in_all_gamuts(self):
         for stage in ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational"):
             steering = dict(compressionSlope=.2) if stage == "output_slope_chroma_rational" else {}
             for gamut in range(3):
                 with self.subTest(stage=stage, gamut=gamut):
                     settings = dict(steering, chromaCompressionStrength=.05, saturationKnee=0.,
-                                    outputGamut=gamut, gamutSoftness=.45)
+                                    outputGamut=gamut)
                     height = .85 * cone.CUBE_WHITE_J
-                    limited = cone.soft_gamut_lightness(height, .45)
-                    radius = .9 * limited * cone.capacity_saturation(limited, 1., 0., gamut)
+                    radius = .9 * height * cone.capacity_saturation(height, 1., 0., gamut)
                     interior = cone.to_xyz(cone.response([height], [radius], [0.]))
                     wire = reference.apply(stage, interior, dict(settings, direction=1, limitToGamut=0))
                     xyz = oracle.run(stage, wire, settings)
                     self.assert_wire_close(xyz, reference.apply(stage, wire, settings))
-                    mapped = cone.appearance(cone.from_xyz(xyz))
-                    self.assertLess(mapped.ja[0], height)
-                    self.assertLess(np.linalg.norm(mapped.q[0, 1:]), radius)
+                    self.assert_wire_close(xyz, interior)
                     rgb = xyz @ cone.output_gamut_matrix(gamut).T
                     self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
                     inverse = dict(settings, direction=1)

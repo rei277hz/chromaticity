@@ -109,18 +109,17 @@ class ChromaSlopeTests(unittest.TestCase):
     def test_reset_and_nonpositive_gamut_limit(self):
         wire = np.vstack([cone.response([50., -50., 1200.], 120., 0.), [1., -2., 0.], [0., 0., 0.]])
         for limit in (0, 1):
-            settings = dict(limitToGamut=limit, gamutSoftness=.25)
+            settings = dict(limitToGamut=limit)
             fixed = oracle.run(STAGE, wire, settings)
             for stage in (FOCUS, DIRECT):
                 np.testing.assert_array_equal(fixed, oracle.run(stage, wire, settings))
         for gamut in range(3):
-            for softness in (0., .25):
-                settings = dict(chromaCompressionStrength=2., compressionSlope=-.3,
-                                gamutSoftness=softness, outputGamut=gamut)
-                xyz = oracle.run(STAGE, wire, settings)
-                np.testing.assert_array_equal(xyz[[1, 3, 4]], np.zeros((3, 3)))
-                rgb = xyz @ cone.output_gamut_matrix(gamut).T
-                self.assertTrue(np.all((rgb >= -.001) & (rgb <= 1024.001)), rgb)
+            settings = dict(chromaCompressionStrength=2., compressionSlope=-.3,
+                            outputGamut=gamut)
+            xyz = oracle.run(STAGE, wire, settings)
+            np.testing.assert_array_equal(xyz[[1, 3, 4]], np.zeros((3, 3)))
+            rgb = xyz @ cone.output_gamut_matrix(gamut).T
+            self.assertTrue(np.all((rgb >= -.001) & (rgb <= 1024.001)), rgb)
 
     def test_diagnostics_for_invalid_controls_and_unreachable_colors(self):
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]

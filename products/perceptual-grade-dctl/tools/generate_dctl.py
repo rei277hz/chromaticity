@@ -9,7 +9,7 @@ from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
-from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, emit_table_source
+from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, cube_white_xyz, emit_table_source
 from color_tools.color_core.output_focus import HUE_STEPS, cusp_table
 from .stages import DCTL_STAGES
 
@@ -149,14 +149,7 @@ def output_gamut_source(fl, aw, focus):
         lines.extend((f"    {branch} {{", f"        result.high = {matrix_literal(high)};",
                       f"        result.low = {matrix_literal(matrix - high)};", "    }"))
     lines.extend(("    return result;", "}"))
-    # Choose the brightest float32 D65 neutral inside all three native cubes.
-    white = np.array(linear.xyz(linear.D65))
-    level = np.float32(1024.)
-    tip = (white * float(level)).astype("f4")
-    while np.max(np.asarray(matrices) @ tip) > 1024.:
-        level = np.nextafter(level, np.float32(0.))
-        tip = (white * float(level)).astype("f4")
-    lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(tip)}")
+    lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(cube_white_xyz(matrices))}")
     lines.append(f"#define PG_OUTPUT_BOUNDARY_MARGIN {number(BOUNDARY_MARGIN)}")
     white_j = 100. * (3.05 * white_response(fl) / aw) ** GAMMA
     lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
@@ -202,7 +195,7 @@ def stage_call(stage):
             fields = "compressionSlope, shadowSlopeTransition, highlightSlopeTransition"
         setup = "    PGSteering settings = {" + fields + "};\n"
         return setup, ("pg_cone_output(pixel, settings, chromaCompressionStrength, saturationKnee, "
-                       "limitToGamut, gamutSoftness, outputGamut, direction)")
+                       "limitToGamut, outputGamut, direction)")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 

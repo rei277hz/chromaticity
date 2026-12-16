@@ -175,6 +175,24 @@ class ProofTests(unittest.TestCase):
             'unified_tone_curve_inverse_exists', 'unified_chroma_radius_inverse_exists',
             'unified_ray_height_unique', 'unified_ray_gain', 'unified_chroma_tone_inverse_exists_unique',
         })
+        required.update({
+            'direct_focus_smoothstep_bounds', 'direct_focus_blend_bounds',
+            'direct_focus_slope_denominator', 'direct_focus_slope_coordinate_strict_mono',
+            'direct_focus_slope_monotone', 'direct_focus_slope_bounded',
+            'direct_focus_steering_bounded', 'direct_focus_intercept_path_strict_mono',
+            'direct_focus_intercept_exists_unique', 'direct_focus_intercept_unique',
+            'direct_focus_shoulder_inverse', 'direct_focus_shoulder_output_bound',
+            'direct_focus_shoulder_inverse_right', 'direct_focus_shoulder_strict_mono',
+            'direct_focus_capacity_identity', 'direct_focus_cutoff_le_atlas',
+            'direct_focus_capacity_rejects_clipped', 'direct_focus_output_capacity_left_inverse',
+            'direct_focus_output_core_roundtrip', 'direct_focus_output_left_inverse',
+            'direct_focus_horizontal_roundtrip', 'direct_focus_signed_output_left_inverse',
+            'direct_focus_path_preserves_active', 'direct_focus_path_roundtrip',
+            'direct_focus_axis_expands_interval', 'direct_focus_intercept_inverse_spec',
+            'direct_focus_axis_corrections', 'direct_focus_axis_strict_mono',
+            'direct_focus_axis_intersection_unique', 'direct_focus_axis_intersection_spec',
+            'direct_focus_axis_intersection_exists_unique', 'direct_focus_axis_intersection_left',
+        })
         self.assertLessEqual({'PerceptualGrade.'+name for name in required}, set(report['theorems']))
         correspondence = (RESOURCES / 'README.md').read_text().partition('## Machine-checked theorem correspondence')[2]
         documented = re.findall(r'`([a-z]+(?:_[a-z0-9]+)+)`', correspondence)

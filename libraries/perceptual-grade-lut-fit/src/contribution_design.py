@@ -41,7 +41,7 @@ STAGES = {
     },
     "XYZ Output": {
         SLOPE: ("slope", "slope_shadow_ja", "slope_highlight_ja"),
-        "Chroma Shoulder": ("saturation_knee", "chroma_compression_strength", "gamut_softness"),
+        "Chroma Shoulder": ("saturation_knee", "chroma_compression_strength"),
     },
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}

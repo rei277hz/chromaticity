@@ -356,7 +356,7 @@
       ]
     ],
     "label_id": "control.peak_nits.label",
-    "tooltip_id": "tooltip.dctl.peak"
+    "tooltip_id": "cone.tooltip.peak"
   },
   {
     "stages": [
@@ -782,21 +782,6 @@
     "default": 1,
     "label_id": "output.limitToGamut",
     "tooltip_id": "output.tooltip.limitToGamut"
-  },
-  {
-    "stages": [
-      "output_slope_chroma_rational",
-      "output_focus_chroma_rational",
-      "output_direct_focus_chroma_rational"
-    ],
-    "name": "gamutSoftness",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": 0,
-    "max": 0.5,
-    "step": 0.01,
-    "label_id": "output.gamutSoftness",
-    "tooltip_id": "output.tooltip.gamutSoftness"
   },
   {
     "stages": [

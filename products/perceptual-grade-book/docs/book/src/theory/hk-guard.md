@@ -144,5 +144,5 @@ Invalid settings give magenta even when compression is disabled.
 
 Limit to Gamut acts after compression and before XYZ D65 export. The limiter
 uses the \([0,1024]^3\) cube in ACEScg (AP1), linear Rec.2020 or linear
-Rec.709. At the default settings it clips to the AP1 boundary. Increasing
-Gamut Softness starts the Rational roll-off inside the cube.
+Rec.709. At the default settings it clips to the AP1 boundary. Turn off
+limiting to preserve signed values and avoid irreversible clipping.

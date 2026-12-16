@@ -111,7 +111,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_controls_belong_to_their_stage(self):
         common = {"chromaCompressionStrength", "saturationKnee",
-                  "limitToGamut", "gamutSoftness", "outputGamut", "direction"}
+                  "limitToGamut", "outputGamut", "direction"}
         direct = {f"directJ{h}" for h in range(30, 360, 60)}
         focus = {f"focusJ{h}" for h in range(30, 360, 60)}
         expected = {
@@ -160,9 +160,6 @@ class InterfaceTests(unittest.TestCase):
                                          ("DCTLUI_SLIDER_FLOAT", *limits))
                     self.assertEqual((records["limitToGamut"]["type"], records["limitToGamut"]["default"]),
                                      ("DCTLUI_CHECK_BOX", 1))
-                    softness = records["gamutSoftness"]
-                    self.assertEqual(tuple(softness[key] for key in ("type", "default", "min", "max", "step")),
-                                     ("DCTLUI_SLIDER_FLOAT", 0, 0, .5, .01))
                     for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
                         ui = {item["name"]: item for item in controls(oracle.source(stage, locale))}
                         selector = ui["outputGamut"]
@@ -180,7 +177,6 @@ class InterfaceTests(unittest.TestCase):
                         self.assertEqual(translated["compressionSlope"], "压缩斜率")
                         self.assertEqual(translated["shadowSlopeTransition"], "暗部斜率过渡点")
                         self.assertEqual(translated["highlightSlopeTransition"], "亮部斜率过渡点")
-                    self.assertEqual(translated["gamutSoftness"], "色域柔化")
                     self.assertEqual(translated["limitToGamut"], "限制到色域")
                 self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
                 if "peakNits" in records:

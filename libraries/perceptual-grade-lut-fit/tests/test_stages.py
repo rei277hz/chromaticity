@@ -12,7 +12,7 @@ class StageTests(unittest.TestCase):
                         [10., 0., 0.], [25., -8., 9.], [45., 20., -28.],
                         [85., 3., 75.], [130., 22., 38.], [340., 80., -150.]])
     sliders = np.array([2., -1.5, -4., 7., 9., -3., 12., 7.5, .43,
-                        .72, .36, .7, -.55, .55, 1.35, .55, 1.18, .23, 10., 280., .24])
+                        .72, .36, .7, -.55, .55, 1.35, .55, 1.18, .23, 10., 280.])
 
     def test_reference_on_signed_chart_and_tone_landmarks(self):
         landmarks = np.column_stack((stages._ANCHORS, np.zeros((5, 2))))
@@ -74,7 +74,7 @@ class StageTests(unittest.TestCase):
         np.testing.assert_allclose(stages.output(samples, settings), stages.output(samples, changed),
                                    atol=1.e-12, rtol=1.e-12)
 
-    def test_soft_ap1_gamut_mapping_and_slope_gradients(self):
+    def test_ap1_gamut_limiting_and_slope_gradients(self):
         scene = np.array([[1024., 2., 1.], [1., 1024., 2.], [2., 1., 1024.],
                           [1024., 1024., 0.], [0., 1024., 1024.]])
         physical = np.asarray(chart.enter(scene))
@@ -82,7 +82,6 @@ class StageTests(unittest.TestCase):
         theta[stages.NAMES.index("slope")] = .18
         theta[stages.NAMES.index("saturation_knee")] = .3
         theta[stages.NAMES.index("chroma_compression_strength")] = .8
-        theta[stages.NAMES.index("gamut_softness")] = .22
 
         actual = np.asarray(stages.output(physical, theta))
         expected = stages.reference_output(physical, theta)
@@ -90,7 +89,7 @@ class StageTests(unittest.TestCase):
         rgb = np.asarray(ap1_guard.decode(actual))
         self.assertTrue(np.all((rgb >= -1.e-7) & (rgb <= ap1_guard._PEAK + 1.e-7)))
         unbounded = stages.reference_output(physical, theta, limit_to_gamut=False)
-        np.testing.assert_allclose(actual[:, 0], ap1_guard.reference_soft_lightness(unbounded[:, 0], .22),
+        np.testing.assert_allclose(actual[:, 0], np.clip(unbounded[:, 0], 0., ap1_guard._WHITE_J),
                                    rtol=2.e-7, atol=2.e-9)
 
         weights = np.random.default_rng(509).normal(size=physical.shape)
@@ -104,14 +103,14 @@ class StageTests(unittest.TestCase):
 
         gradient = np.asarray(jax.grad(loss)(jnp.asarray(theta)))
         step = 1.e-5
-        for name in ("slope", "gamut_softness"):
+        for name in ("slope", "chroma_compression_strength"):
             index = stages.NAMES.index(name)
             delta = np.zeros_like(theta)
             delta[index] = step
             finite = (value(theta + delta) - value(theta - delta)) / (2. * step)
             np.testing.assert_allclose(gradient[index], finite, rtol=3.e-3, atol=3.e-5)
 
-    def test_gamut_switch_and_zero_softness_boundary_clipping(self):
+    def test_gamut_switch_and_boundary_clipping(self):
         scene = np.array([[1024., 1024., 0.], [0., 1024., 1024.],
                           [1024., 0., 1024.]])
         physical = np.asarray(chart.enter(scene))
@@ -131,25 +130,21 @@ class StageTests(unittest.TestCase):
         rgb = np.asarray(ap1_guard.decode(clipped))
         self.assertTrue(np.all((rgb >= -1.e-7) & (rgb <= ap1_guard._PEAK + 1.e-7)))
 
-        theta[stages.NAMES.index("gamut_softness")] = .35
-        softened = np.asarray(stages.output(physical, theta, limit_to_gamut=True))
-        self.assertGreater(np.max(np.abs(softened - clipped)), 1.e-5)
-        np.testing.assert_array_equal(
-            stages.output(physical, theta, limit_to_gamut=False), physical)
+        self.assertGreater(np.max(np.abs(open_range - clipped)), 1.e-5)
+        np.testing.assert_allclose(clipped, stages.reference_output(physical, theta),
+                                   atol=3.e-6, rtol=2.e-8)
 
     def test_ordered_native_parameter_mapping(self):
         dimension = len(stages.NAMES)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("slope")], 0.)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("saturation_knee")], .4)
         self.assertEqual(stages.DEFAULTS[stages.NAMES.index("chroma_compression_strength")], 2.)
-        self.assertEqual(stages.DEFAULTS[stages.NAMES.index("gamut_softness")], 0.)
+        self.assertEqual(stages.NAMES[-2:], ("slope_shadow_ja", "slope_highlight_ja"))
         slope_index = stages.NAMES.index("slope")
         self.assertEqual(stages.LOWER[slope_index], -1.)
         self.assertEqual(stages.UPPER[slope_index], 1.)
         self.assertEqual(stages.UPPER[stages.NAMES.index("saturation_knee")], 2.)
         self.assertEqual(stages.UPPER[stages.NAMES.index("chroma_compression_strength")], 4.)
-        self.assertEqual(stages.LOWER[stages.NAMES.index("gamut_softness")], 0.)
-        self.assertEqual(stages.UPPER[stages.NAMES.index("gamut_softness")], .5)
         for unit in (np.zeros(dimension), np.ones(dimension), stages.to_unit(self.sliders),
                      np.random.default_rng(306).random(dimension)):
             native = np.asarray(stages.from_unit(unit))
@@ -159,7 +154,7 @@ class StageTests(unittest.TestCase):
         for name, value in (("saturation_knee", -0.01), ("saturation_knee", 2.01),
                             ("chroma_compression_strength", -0.01),
                             ("chroma_compression_strength", 4.01),
-                            ("gamut_softness", -.01), ("gamut_softness", .501)):
+                            ("slope_highlight_ja", 10.), ("slope_highlight_ja", 1095.)):
             invalid = stages.DEFAULTS.copy()
             invalid[stages.NAMES.index(name)] = value
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
@@ -195,8 +190,6 @@ class StageTests(unittest.TestCase):
 
         for source_theta in (self.sliders, stages.DEFAULTS):
             theta = source_theta.copy()
-            if theta[stages.NAMES.index("gamut_softness")] == 0.:
-                theta[stages.NAMES.index("gamut_softness")] = .24
             gradient = np.asarray(jax.grad(loss)(theta))
             step = 1.e-5
             expected = [(score(theta + delta) - score(theta - delta)) / (2. * step)

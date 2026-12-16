@@ -21,7 +21,7 @@ class OutputFitTests(unittest.TestCase):
                 points = optimizer.initial_points(variant)
                 self.assertEqual(points.shape, (64, 72 if model.focus else 65))
                 np.testing.assert_array_equal(points[:, :62], common[:, :62])
-                self.assertNotIn("gamut_softness", model.NAMES)
+                self.assertEqual(model.NAMES[63:65], ("slope_shadow_ja", "slope_highlight_ja"))
                 np.testing.assert_allclose(model.from_unit(points[0]), model.DEFAULTS, atol=1e-10)
                 self.assertIs(objective.controls(model.DEFAULTS, variant), model)
                 native = np.asarray(jax.vmap(model.from_unit)(points))

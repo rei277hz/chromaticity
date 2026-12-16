@@ -1,4 +1,4 @@
-"""Full Grade fit with soft native AP1 gamut mapping."""
+"""Full Grade fit with native AP1 gamut limiting."""
 import jax.numpy as jnp
 import numpy as np
 

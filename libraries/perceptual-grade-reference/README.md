@@ -6,9 +6,17 @@ The [source-package README](src/README.md#settings-contract) describes the
 current settings contract and stage equations.
 
 The reference implements the latest DCTL model in the order Linear → Warp →
-Tone → Adaptance → Appearance → Export. Its `Settings` schema contains
-`linear`, `warp`, `tone`, `adaptance`, `appearance`, `output_density`, and
-`output_compression`. It has no required Blender dependency. Its `BakeStack`
+Tone → Adaptance → Appearance → Export → optional Direct Focus Output.
+See [Direct Focus Output](src/README.md#direct-focus-output) for the
+`output_direct_focus` settings, Resolve parity configuration and inverse
+domain. The Lean proofs model each fixed-hue ray with its fitted atlas, RGB
+decode, and clipped secant correction. They prove recovery below the repaired
+cutoff and rejection at a positive clipped cutoff. They do not establish that
+runtime atlas interpolation conservatively bounds the RGB cube. The numerical
+model uses the same fitted atlas and RGB face correction as Resolve. Clipped
+points are outside the inverse domain.
+
+The package has no required Blender dependency. Its `BakeStack`
 uses the current CPU `Stack` model. GPU baking reports that the current stages
 have no shader until one is implemented.
 

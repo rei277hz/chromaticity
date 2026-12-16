@@ -17,12 +17,11 @@ NAMES = (
     "saturation_contrast", "saturation_pivot",
     "shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width",
     "saturation_knee", "chroma_compression_strength", "slope", "slope_shadow_ja", "slope_highlight_ja",
-    "gamut_softness",
 )
 FIXED_SETTINGS = {"saturation_gain": 1.}
-DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1., .4, 2., 0., 10., 985., 0.])
-LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, 0., 0., -1., 1., 2., 0.])
-UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., 2., 4., 1., 1093., 1094., .5])
+DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1., .4, 2., 0., 10., 985.])
+LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, 0., 0., -1., 1., 2.])
+UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., 2., 4., 1., 1093., 1094.])
 _ADAPTANCE = slice(0, 9)
 _APPEARANCE = slice(_ADAPTANCE.stop, NAMES.index("saturation_knee"))
 OUTPUT = _APPEARANCE.stop
@@ -49,8 +48,8 @@ def from_unit(z):
     z = jnp.asarray(z, dtype=jnp.float64)
     values = (1. - z) * LOWER + z * UPPER
     values = values.at[OUTPUT + 2].multiply(slope_limit(values[OUTPUT]))
-    floor = values[-3] + 1.
-    return values.at[-2].set(floor + z[-2] * (UPPER[-2] - floor))
+    floor = values[-2] + 1.
+    return values.at[-1].set(floor + z[-1] * (UPPER[-1] - floor))
 
 
 def to_unit(theta):
@@ -60,8 +59,8 @@ def to_unit(theta):
             or np.any(theta < LOWER) or np.any(theta > UPPER)):
         raise ValueError(f"Expected {len(NAMES)} in-range Adaptance, Appearance, and Output sliders")
     lower = LOWER.copy()
-    lower[-2] = theta[-3] + 1.
-    if theta[-2] < lower[-2]:
+    lower[-1] = theta[-2] + 1.
+    if theta[-1] < lower[-1]:
         raise ValueError("Unordered slope transitions")
     unit = np.divide(theta - lower, UPPER - lower, out=np.zeros_like(theta), where=UPPER > lower)
     unit[OUTPUT + 2] = .5 * (1. + slope_fraction(theta[OUTPUT], theta[OUTPUT + 2]))
@@ -135,11 +134,11 @@ def reference_apply(open_chart, theta):
 
 
 def output(physical, theta, *, limit_to_gamut=True):
-    values = slopes.output(jnp.asarray(physical), theta[OUTPUT:-1])
-    return ap1_guard.soft_map(values, theta[-1]) if limit_to_gamut else values
+    values = slopes.output(jnp.asarray(physical), theta[OUTPUT:])
+    return ap1_guard.limit(values) if limit_to_gamut else values
 
 
 def reference_output(physical, theta, *, limit_to_gamut=True):
     to_unit(theta)
-    values = slopes.reference_output(np.asarray(physical), theta[OUTPUT:-1])
-    return ap1_guard.reference_soft_map(values, theta[-1]) if limit_to_gamut else values
+    values = slopes.reference_output(np.asarray(physical), theta[OUTPUT:])
+    return ap1_guard.reference_limit(values) if limit_to_gamut else values

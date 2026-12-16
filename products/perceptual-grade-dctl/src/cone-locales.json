@@ -1,7 +1,7 @@
 {
   "en": {
+    "cone.tooltip.peak": "Use the same Peak Nits selection on Tone and Adaptation. Selecting different peaks gives undefined DCTL behavior.",
     "output.limitToGamut": "Limit to Gamut",
-    "output.gamutSoftness": "Gamut Softness",
     "output.chromaCompression": "Chroma Compression Strength",
     "output.tooltip.chromaCompression": "Roll off chroma above Saturation Knee. The shoulder width in chroma units is 100 divided by strength. Zero disables compression.",
     "output.saturationKnee": "Saturation Knee",
@@ -10,8 +10,7 @@
     "output.rec2020": "Rec.2020 D65",
     "output.rec709": "Rec.709 D65",
     "output.tooltip.limitToGamut": "Limit output to the selected RGB cube. Turn off to retain signed and over-white colors.",
-    "output.tooltip.gamutSoftness": "Set from 0 to 0.5. Zero clips to the selected gamut boundary. Higher values start a smooth roll-off before the boundary.",
-    "output.tooltip.saturationKnee": "Set the modCAM16 saturation C / |J_A| where compression begins. Gamut Softness starts rolling off before the selected gamut boundary. Slope magnitude times Saturation Knee must be at most 0.90. Invalid pairs show magenta.",
+    "output.tooltip.saturationKnee": "Set the modCAM16 saturation C / |J_A| where compression begins. Slope magnitude times Saturation Knee must be at most 0.90. Invalid pairs show magenta.",
     "output.tooltip.gamut": "Select the RGB cube for limiting. Focus Chroma Rational also uses its unit-cube cusps with limiting off. Output stays linear XYZ D65.",
     "cone.direction": "Direction",
     "cone.forward": "Forward",
@@ -74,8 +73,8 @@
     "output.directJ330": "330° Direct J"
   },
   "zh_HANS": {
+    "cone.tooltip.peak": "请在色调和适应节点中选择相同的峰值亮度。选择不同峰值会导致 DCTL 行为未定义。",
     "output.limitToGamut": "限制到色域",
-    "output.gamutSoftness": "色域柔化",
     "output.chromaCompression": "色度压缩强度",
     "output.tooltip.chromaCompression": "超过饱和度起压点后压缩色度。以色度为单位的肩部宽度等于 100 除以强度。设为零可关闭压缩。",
     "output.saturationKnee": "饱和度起压点",
@@ -84,8 +83,7 @@
     "output.rec2020": "Rec.2020 D65",
     "output.rec709": "Rec.709 D65",
     "output.tooltip.limitToGamut": "将输出限制在所选 RGB 立方体内。关闭时保留有符号颜色和超白颜色。",
-    "output.tooltip.gamutSoftness": "范围为 0 到 0.5。零值将颜色裁切到所选色域边界，更高值会在边界前开始平滑滚降。",
-    "output.tooltip.saturationKnee": "设置 modCAM16 饱和度 C / |J_A| 开始压缩的位置。色域柔化会在所选色域边界前开始滚降。斜率绝对值与饱和度起压点的乘积不得超过 0.90，否则显示品红色。",
+    "output.tooltip.saturationKnee": "设置 modCAM16 饱和度 C / |J_A| 开始压缩的位置。斜率绝对值与饱和度起压点的乘积不得超过 0.90，否则显示品红色。",
     "output.tooltip.gamut": "选择限制输出的 RGB 立方体。焦点色度有理压缩在关闭限制时仍使用该单位立方体的尖点。输出始终为线性 XYZ D65。",
     "cone.direction": "方向",
     "cone.forward": "正向",

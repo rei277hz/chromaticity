@@ -38,10 +38,11 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    the working gamut and gamma. Set tone mapping and gamut mapping to **None**
    on both transforms. Keep display rendering and RGB operations outside the
    cone-response nodes.
-4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
+4. Choose the same **Peak Nits** on Tone and Adaptation. The control appears
+   on both nodes because the DCTLs run separately. Selecting different peaks
+   gives **undefined DCTL behavior**. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   At reset, XYZ Output limits to ACEScg AP1 with compression strength and
-   **Gamut Softness** both at zero.
+   At reset, XYZ Output limits to ACEScg AP1 with zero compression strength.
 
 ## Color and export
 
@@ -217,15 +218,16 @@ Steering continues above 100.
 **Limit to Gamut** runs last, even at zero compression strength. It defaults
 on and uses a separate **[0,1024]³** boundary in the selected gamut. ACEScg
 AP1 (default) uses Bradford adaptation from D65 to ACES white. Rec.2020 and
-Rec.709 use D65 directly. Nonpositive lightness maps to black. **Gamut
-Softness** (0–0.5) defaults to hard clipping at zero. Positive values reserve
-that fraction of lightness and chroma capacity for a Rational roll-off.
-With limiting off, softness has no effect and signed colors stay open.
+Rec.709 use D65 directly. Nonpositive lightness maps to black. Lightness
+at or above cube white maps to cube white. Between these endpoints, the
+limiter caps chroma along each hue ray at fixed lightness. Turning off
+limiting preserves signed colors.
 
-Inverse first undoes the limiter's chroma and lightness maps, then reverses
-the shoulder along the same path. Clipped colors and values rounded to an
-asymptote can lose information. An invalid inverse produces magenta, as do
-invalid cone data, unordered slope transitions and uncertifiable Warp sectors.
+Inverse reverses the compression shoulder along the same path. With limiting
+on, only colors strictly inside the gamut and below the chroma cap have an
+unambiguous inverse. Clipping and rounding to the compression asymptote
+lose information. An invalid inverse produces magenta, as do invalid cone
+data, unordered slope transitions and uncertifiable Warp sectors.
 
 ## Offline Output comparison
 

@@ -125,7 +125,6 @@ def apply(stage, values, controls):
             highlight=controls.get("highlightSlopeTransition", 985.),
             amount=controls.get("chromaCompressionStrength", 0.),
             knee=controls.get("saturationKnee", .4),
-            softness=controls.get("gamutSoftness", 0.),
             gamut=controls.get("outputGamut", 0),
             limit=bool(controls.get("limitToGamut", 1)),
             inverse=bool(controls.get("direction", 0)))

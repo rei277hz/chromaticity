@@ -16,7 +16,7 @@ def parameters(dctl):
     labels = json.loads((dctl / "cone-locales.json").read_text())["en"]
     sliders = {}
     for item in controls:
-        if item["type"] == "DCTLUI_SLIDER_FLOAT" and item["name"] != "gamutSoftness" and any(
+        if item["type"] == "DCTLUI_SLIDER_FLOAT" and any(
                 stage.startswith("output_") for stage in item["stages"]):
             sliders[item["name"]] = {key: item[key] for key in ("default", "min", "max", "step")}
             sliders[item["name"]]["label"] = labels[item["label_id"]]

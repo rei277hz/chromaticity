@@ -27,7 +27,7 @@ try {
   assert.ok(await page.evaluate(() => {
     const {slope, focus, direct} = state;
     return [slope, focus, direct].every(s => Object.entries(spec.sliders).every(([key, ui]) => s[key] === ui.default))
-      && !Object.keys(spec.sliders).some(name => /limit|softness/i.test(name));
+      && !Object.keys(spec.sliders).some(name => /limit/i.test(name));
   }));
   assert.equal(await page.locator("#metrics tr").count(), 3);
   const actual = await page.evaluate(rows => rows.map(p => {

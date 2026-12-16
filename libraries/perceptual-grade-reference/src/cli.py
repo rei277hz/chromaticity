@@ -4,6 +4,7 @@ Example: {"operation":"forward","values":[[0.18,0.18,0.18]],"linear":{"exposure"
 """
 import json
 import sys
+import numpy as np
 from .model import Model, Settings, LinearSettings
 from .export import OutputCompressionSettings, OutputDensitySettings
 from .dctl_stages import ToneStageSettings, AdaptanceSettings, AppearanceSettings
@@ -19,14 +20,18 @@ def main():
                         adaptance=AdaptanceSettings(**request.get('adaptance', {})),
                         appearance=AppearanceSettings(**request.get('appearance', {})),
                         output_density=OutputDensitySettings(**request.get('output_density', {})),
-                        output_compression=OutputCompressionSettings(**request.get('output_compression', {})))
-    model = Model(settings, request.get('space', 'Linear Rec.709'))
+                        output_compression=OutputCompressionSettings(**request.get('output_compression', {})),
+                        output_direct_focus=request.get('output_direct_focus'))
+    model = Model(settings, request.get('space', 'Linear Rec.709'), hk_guard=request.get('hk_guard', True))
     operation = request.get('operation', 'forward')
     if operation == 'forward':
         result = dict(value=model.forward(request['values']).tolist())
     elif operation == 'inverse':
         inverse = model.inverse(request['values'])
-        result = dict(value=inverse.value.tolist(), residual=inverse.residual.tolist(), status=inverse.status.tolist())
+        invalid = inverse.status == "invalid"
+        result = dict(value=np.where(invalid[..., None], None, inverse.value).tolist(),
+                      residual=np.where(invalid, None, inverse.residual).tolist(),
+                      status=inverse.status.tolist())
     else:
         raise ValueError('Operation must be forward or inverse')
     json.dump(result, sys.stdout, allow_nan=False)

@@ -9,7 +9,7 @@ from color_tools.perceptual_grade_reference.model import (
 from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, OPPONENT, State, eccentricity, signed_hk
 from color_tools.color_core.output_focus import cusp_table, direct_focus_j, focus_j, focus_slope
 from color_tools.color_core.output_capacity import (
-    BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, capacity_table, lookup_capacity,
+    BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, capacity_table, cube_white_xyz, lookup_capacity,
 )
 
 WHITE = xyz_from_xy(WHITES["D65"])
@@ -77,6 +77,9 @@ def output_gamut_matrix(gamut):
     else:
         d65_to_space_white = np.eye(3)
     return np.linalg.inv(rgb_matrix(space)) @ d65_to_space_white
+
+
+CUBE_WHITE_XYZ = cube_white_xyz([output_gamut_matrix(i) for i in range(3)])
 
 
 def output_cube_boundary(ja, a, b, upper, to_rgb):
@@ -161,9 +164,7 @@ def capacity_saturation(ja, a, b, gamut):
                                  np.arctan2(b, a), CUBE_WHITE_J))
 
 
-def _output_lookup_fix_once(ja, chroma, a, b, gamut, limit):
-    if not limit or ja <= 0. or ja >= CUBE_WHITE_J or chroma <= 0.:
-        return chroma
+def _output_lookup_fix(ja, chroma, a, b, gamut):
     response_value = response(ja, a, b)
     xyz = to_xyz(response_value)
     rgb_matrix = output_gamut_matrix(gamut)
@@ -179,85 +180,6 @@ def _output_lookup_fix_once(ja, chroma, a, b, gamut, limit):
     if scale < 1.:
         scale *= LOOKUP_SAFETY_SCALE
     return chroma * np.clip(scale, 0., 1.)
-
-
-def _output_lookup_fix(ja, chroma, a, b, gamut, limit):
-    return _output_lookup_fix_once(ja, chroma, a, b, gamut, limit)
-
-
-def soft_gamut_chroma(ja, chroma, a, b, softness, gamut, limit=True):
-    if not limit:
-        return chroma
-    if ja <= 0. or ja >= CUBE_WHITE_J or chroma <= 0.:
-        return 0.
-    capacity = ja * capacity_saturation(ja, a, b, gamut)
-    if softness <= 0.:
-        mapped = min(chroma, capacity)
-        return _output_lookup_fix(ja, mapped, a * mapped / chroma,
-                                  b * mapped / chroma, gamut, limit)
-    # Repair the sampled capacity before building the soft shoulder. This
-    # keeps the shoulder inside the cube and leaves its inverse exact.
-    capacity = _output_lookup_fix(ja, capacity,
-                                  a * capacity / chroma,
-                                  b * capacity / chroma, gamut, limit)
-    start = capacity * (1. - softness)
-    span = capacity * softness
-    if chroma <= start:
-        return chroma
-    excess = max(chroma - start, 0.)
-    mapped = start + excess * span / (span + excess)
-    return mapped
-
-
-def soft_gamut_lightness(ja, softness, limit=True):
-    if not limit:
-        return ja
-    if softness <= 0.:
-        return min(max(ja, 0.), CUBE_WHITE_J)
-    start = CUBE_WHITE_J * (1. - softness)
-    span = CUBE_WHITE_J - start
-    if ja <= start:
-        return ja
-    excess = ja - start
-    mapped = start + excess * span / (span + excess)
-    return min(mapped, CUBE_WHITE_J - max(CUBE_WHITE_J * 1.e-5, 1.e-3))
-
-
-def inverse_soft_gamut_lightness(ja, softness, limit=True):
-    if not limit:
-        return ja
-    if softness <= 0.:
-        if ja >= CUBE_WHITE_J:
-            raise ValueError("The gamut lightness boundary has no finite inverse")
-        return ja
-    start = CUBE_WHITE_J * (1. - softness)
-    span = CUBE_WHITE_J - start
-    excess = ja - start
-    if excess <= 0.:
-        return ja
-    margin = max(CUBE_WHITE_J * 1.e-5, 1.e-3)
-    if ja >= CUBE_WHITE_J - margin:
-        raise ValueError("The gamut lightness boundary has no finite inverse")
-    if excess >= span:
-        raise ValueError("The gamut lightness boundary has no finite inverse")
-    return start + span * excess / (span - excess)
-
-
-def inverse_soft_gamut_chroma(ja, chroma, opponents, softness, gamut, limit):
-    if not limit or chroma == 0.:
-        return chroma
-    capacity = ja * capacity_saturation(ja, *opponents, gamut)
-    if softness > 0. and capacity > 0.:
-        capacity = _output_lookup_fix(ja, capacity, *(opponents * capacity / chroma), gamut, limit)
-    start = capacity * (1. - softness)
-    span = capacity * softness
-    delta = chroma - start
-    if delta >= span:
-        raise ValueError("The gamut boundary has no finite inverse")
-    if delta <= 0.:
-        return chroma
-    fraction = delta / span
-    return start + span * fraction / (1. - fraction)
 
 
 @lru_cache(maxsize=3)
@@ -291,11 +213,11 @@ def _fixed_path(height, chroma, slope, shadow, highlight, knee):
 
 
 def output(wire, *, slope=0., shadow=10., highlight=985., maximum=.4, distance=1., offsets=None, handles=None,
-           amount=0., knee=.4, softness=0., gamut=0, limit=True, inverse=False):
+           amount=0., knee=.4, gamut=0, limit=True, inverse=False):
     steer = offsets is not None or handles is not None
     if (not -1. <= slope <= 1. or not 1. <= shadow <= 1093. or not 2. <= highlight <= 1094.
             or not shadow < highlight < CUBE_WHITE_J or not 0 <= gamut <= 2
-            or not 0. <= amount <= 4. or not 0. <= knee <= 2. or not 0. <= softness <= .5
+            or not 0. <= amount <= 4. or not 0. <= knee <= 2.
             or not .25 <= distance <= 4. or not 0. <= maximum <= 1.
             or (maximum if steer else abs(slope)) * knee > .9000001
             or (handles is not None and (offsets is not None or not np.all(
@@ -307,11 +229,15 @@ def output(wire, *, slope=0., shadow=10., highlight=985., maximum=.4, distance=1
     for index, (ja, opponents) in enumerate(zip(physical.ja, physical.q[..., 1:])):
         chroma = np.hypot(*opponents)
         unit = opponents / chroma if chroma else opponents
-        if inverse:
-            if limit and not 0. < ja < CUBE_WHITE_J:
+        if inverse and limit:
+            rgb = output_gamut_matrix(gamut) @ wire[index]
+            if (not 0. < ja < CUBE_WHITE_J or not np.all((rgb > 0.) & (rgb < 1024.))
+                    or np.array_equal(wire[index], CUBE_WHITE_XYZ)):
                 raise ValueError("Gamut endpoints do not have an exact inverse")
-            chroma = inverse_soft_gamut_chroma(ja, chroma, opponents, softness, gamut, limit)
-            ja = inverse_soft_gamut_lightness(ja, softness, limit)
+            if chroma:
+                capacity = ja * capacity_saturation(ja, *unit, gamut)
+                if chroma >= _output_lookup_fix(ja, capacity, *(unit * capacity), gamut):
+                    raise ValueError("The gamut boundary has no unique inverse")
         height = abs(ja)
         if amount and chroma > knee * height:
             m = slope
@@ -331,8 +257,11 @@ def output(wire, *, slope=0., shadow=10., highlight=985., maximum=.4, distance=1
             result[index] = response(ja, *(unit * chroma))
         elif limit and ja <= 0.:
             result[index] = 0.
+        elif limit and ja >= CUBE_WHITE_J:
+            result[index] = CUBE_WHITE_XYZ
         else:
-            ja = soft_gamut_lightness(ja, softness, limit)
-            chroma = soft_gamut_chroma(ja, chroma, *(unit * chroma), softness, gamut, limit)
+            if limit and chroma:
+                chroma = min(chroma, ja * capacity_saturation(ja, *unit, gamut))
+                chroma = _output_lookup_fix(ja, chroma, *(unit * chroma), gamut)
             result[index] = to_xyz(response(ja, *(unit * chroma)))
     return result
