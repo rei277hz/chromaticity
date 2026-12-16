@@ -12,7 +12,8 @@ class InterfaceTests(unittest.TestCase):
     def test_stage_distribution_has_one_appearance_stage(self):
         self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
                                          "adaptation", "appearance", "output_rational",
-                                         "output_exponential"))
+                                         "output_exponential", "output_slope_rational",
+                                         "output_slope_exponential", "output_slope_chroma_rational"))
         self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
         expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
         self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
@@ -29,15 +30,11 @@ class InterfaceTests(unittest.TestCase):
             "appearance": {"saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
-                           "toneCrossoverWidth": (1, .25, 2, .01),
-                           "subtractiveDensity": (0, -.3, .3, .01), "densityKnee": (.4, 0, 2, .01)},
+                           "toneCrossoverWidth": (1, .25, 2, .01)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
             expected_order = [*sliders, "direction"]
-            if stage == "appearance":
-                expected_order = [name for name in sliders if name not in ("subtractiveDensity", "densityKnee")]
-                expected_order.extend(("direction", "subtractiveDensity", "densityKnee"))
             self.assertEqual(list(records), expected_order)
             for name, limits in sliders.items():
                 with self.subTest(stage=stage, slider=name):
@@ -83,12 +80,16 @@ class InterfaceTests(unittest.TestCase):
                     if "options" in left:
                         self.assertEqual(left["options"][0], right["options"][0])
                 for source in (english, chinese):
+                    self.assertNotRegex(source, r"\\u[0-9a-fA-F]{4}")
                     labels = [item["label"] for item in controls(source)]
                     self.assertEqual(len(set(labels)), len(labels))
                     for label in labels:
                         self.assertNotRegex(label, r"[()]")
                     tooltip_labels = re.findall(r"^DEFINE_UI_TOOLTIP\(([^,]+),", source, re.M)
                     self.assertCountEqual(tooltip_labels, labels)
+                if stage == "output_rational":
+                    self.assertIn('DEFINE_UI_TOOLTIP(减色法密度, "范围为', chinese)
+                    self.assertIn("密度跟随压缩肩部", chinese)
 
     def test_public_transform_signature_and_return(self):
         expected = "intp_Width,intp_Height,intp_X,intp_Y,floatp_R,floatp_G,floatp_B"
@@ -108,6 +109,9 @@ class InterfaceTests(unittest.TestCase):
                 self.assertNotIn("hkRepair", entry(source))
 
     def test_controls_belong_to_their_stage(self):
+        slope_controls = {"saturationCompressionStrength", "saturationKnee", "compressionSlope",
+                          "slopeSofteningKnee", "shadowSlopeTransition", "highlightSlopeTransition",
+                          "limitToGamut", "gamutSoftness", "outputGamut", "direction"}
         expected = {
             "linear_new": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
             "input_new": set(),
@@ -119,45 +123,73 @@ class InterfaceTests(unittest.TestCase):
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
-                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction",
-                           "subtractiveDensity", "densityKnee"},
-            "output_rational": {"saturationCompressionAmount", "saturationKnee",
-                                 "limitToGamut", "outputGamut"},
-            "output_exponential": {"saturationCompressionAmount", "saturationKnee",
-                                   "limitToGamut", "outputGamut"},
+                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
+            "output_rational": {"saturationCompressionStrength", "saturationKnee", "subtractiveDensity",
+                                 "limitToGamut", "gamutSoftness", "outputGamut", "direction"},
+            "output_exponential": {"saturationCompressionStrength", "saturationKnee", "subtractiveDensity",
+                                   "limitToGamut", "gamutSoftness", "outputGamut", "direction"},
+            "output_slope_rational": slope_controls,
+            "output_slope_exponential": slope_controls,
+            "output_slope_chroma_rational": (slope_controls - {"saturationCompressionStrength"})
+                                            | {"chromaCompressionStrength"},
         }
         for stage in STAGES:
             with self.subTest(stage=stage):
                 records = {item["name"]: item for item in oracle.ui(stage)}
                 self.assertEqual(records.keys(), expected[stage])
                 if stage.startswith("output_"):
-                    amount = records["saturationCompressionAmount"]
+                    if stage == "output_slope_chroma_rational":
+                        amount = records["chromaCompressionStrength"]
+                        self.assertEqual(amount["label"], "Chroma Compression Strength")
+                    else:
+                        amount = records["saturationCompressionStrength"]
                     self.assertEqual(tuple(amount[key] for key in ("type", "default", "min", "max", "step")),
                                      ("DCTLUI_SLIDER_FLOAT", 0, 0, 4, .01))
                     fields = ("type", "default", "min", "max", "step")
                     self.assertEqual(tuple(records["saturationKnee"][key] for key in fields),
                                      ("DCTLUI_SLIDER_FLOAT", .4, 0., 2., .01))
-                    for locale, limit_label, selector_label in (
-                        ("en", "Limit to Gamut", "Output Gamut"), ("zh_HANS", "限制到色域", "输出色域")
-                    ):
+                    if "subtractiveDensity" in records:
+                        density = records["subtractiveDensity"]
+                        self.assertEqual(tuple(density[key] for key in ("type", "default", "min", "max", "step")),
+                                         ("DCTLUI_SLIDER_FLOAT", 0, -.3, .3, .01))
+                    else:
+                        for name, limits in (
+                            ("compressionSlope", (0, -.4, .4, .01)),
+                            ("slopeSofteningKnee", (1, 0, 2, .01)),
+                            ("shadowSlopeTransition", (10, 1, 1093, 1)),
+                            ("highlightSlopeTransition", (985, 2, 1094, 1)),
+                        ):
+                            self.assertEqual(tuple(records[name][key] for key in fields),
+                                             ("DCTLUI_SLIDER_FLOAT", *limits))
+                    self.assertEqual((records["limitToGamut"]["type"], records["limitToGamut"]["default"]),
+                                     ("DCTLUI_CHECK_BOX", 1))
+                    softness = records["gamutSoftness"]
+                    self.assertEqual(tuple(softness[key] for key in ("type", "default", "min", "max", "step")),
+                                     ("DCTLUI_SLIDER_FLOAT", 0, 0, .5, .01))
+                    for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
                         ui = {item["name"]: item for item in controls(oracle.source(stage, locale))}
-                        limit, selector = ui["limitToGamut"], ui["outputGamut"]
-                        self.assertEqual((limit["label"], limit["type"], limit["default"]),
-                                         (limit_label, "DCTLUI_CHECK_BOX", 1))
+                        selector = ui["outputGamut"]
                         self.assertEqual((selector["label"], selector["type"], selector["default"]),
                                          (selector_label, "DCTLUI_COMBO_BOX", 0))
                         self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
                         self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
-                if stage == "appearance":
-                    density = records["subtractiveDensity"]
-                    knee = records["densityKnee"]
-                    self.assertEqual(tuple(density[key] for key in ("type", "default", "min", "max", "step")),
-                                     ("DCTLUI_SLIDER_FLOAT", 0, -.3, .3, .01))
-                    self.assertEqual(tuple(knee[key] for key in ("type", "default", "min", "max", "step")),
-                                     ("DCTLUI_SLIDER_FLOAT", .4, 0, 2, .01))
+                if stage.startswith("output_") and "subtractiveDensity" in records:
                     translated = {item["name"]: item["label"]
                                   for item in controls(oracle.source(stage, "zh_HANS"))}
                     self.assertEqual(translated["subtractiveDensity"], "减色法密度")
+                    self.assertEqual(translated["gamutSoftness"], "色域柔化")
+                    self.assertEqual(translated["limitToGamut"], "限制到色域")
+                elif stage.startswith("output_"):
+                    translated = {item["name"]: item["label"]
+                                  for item in controls(oracle.source(stage, "zh_HANS"))}
+                    if stage == "output_slope_chroma_rational":
+                        self.assertEqual(translated["chromaCompressionStrength"], "色度压缩强度")
+                    self.assertEqual(translated["compressionSlope"], "压缩斜率")
+                    self.assertEqual(translated["slopeSofteningKnee"], "斜率柔化起点")
+                    self.assertEqual(translated["shadowSlopeTransition"], "暗部斜率过渡点")
+                    self.assertEqual(translated["highlightSlopeTransition"], "亮部斜率过渡点")
+                    self.assertEqual(translated["gamutSoftness"], "色域柔化")
+                    self.assertEqual(translated["limitToGamut"], "限制到色域")
                 self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
                 if "peakNits" in records:
                     self.assertEqual(records["peakNits"]["default"], 1)

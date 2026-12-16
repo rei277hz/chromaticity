@@ -30,7 +30,7 @@ python_tool(
         "pg_dctl_tools/stages.py": ":stage_manifest",
     },
     main_module = "pg_dctl_tools.generate_dctl",
-    deps = ["//libraries/perceptual-grade-reference:model_code"],
+    deps = ["//libraries/perceptual-grade-reference:model_code", "//libraries/color-core:runtime"],
 )
 
 GENERATOR_ARGS = [

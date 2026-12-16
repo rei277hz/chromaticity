@@ -115,10 +115,29 @@ def apply(stage, values, controls):
     if stage in ("output_rational", "output_exponential"):
         curve = "rational" if stage == "output_rational" else "exponential"
         return cone_reference.output(values,
-                                     amount=controls.get("saturationCompressionAmount", 0.),
-                                     knee=controls.get("saturationKnee", .4), curve=curve,
-                                     limit=bool(controls.get("limitToGamut", True)),
-                                     gamut=controls.get("outputGamut", 0))
+                                     density=controls.get("subtractiveDensity", 0.),
+                                     amount=controls.get("saturationCompressionStrength", 0.),
+                                     knee=controls.get("saturationKnee", .4),
+                                     softness=controls.get("gamutSoftness", 0.), curve=curve,
+                                     gamut=controls.get("outputGamut", 0),
+                                     limit=bool(controls.get("limitToGamut", 1)),
+                                     inverse=bool(controls.get("direction", 0)))
+    if stage in ("output_slope_rational", "output_slope_exponential", "output_slope_chroma_rational"):
+        curve = "exponential" if stage == "output_slope_exponential" else "rational"
+        chroma_mode = stage == "output_slope_chroma_rational"
+        strength = "chromaCompressionStrength" if chroma_mode else "saturationCompressionStrength"
+        return cone_reference.output_slope(
+            values, chroma_mode=chroma_mode,
+            slope=controls.get("compressionSlope", 0.),
+            soft_knee=controls.get("slopeSofteningKnee", 1.),
+            shadow=controls.get("shadowSlopeTransition", 10.),
+            highlight=controls.get("highlightSlopeTransition", 985.),
+            amount=controls.get(strength, 0.),
+            knee=controls.get("saturationKnee", .4),
+            softness=controls.get("gamutSoftness", 0.), curve=curve,
+            gamut=controls.get("outputGamut", 0),
+            limit=bool(controls.get("limitToGamut", 1)),
+            inverse=bool(controls.get("direction", 0)))
     if stage == "warp6":
         return warp6(values, controls)
 
@@ -135,34 +154,8 @@ def apply(stage, values, controls):
             tone_crossover_width=controls.get("toneCrossoverWidth", 1.),
         )
         grade = AppearanceStage(settings)
-        density_first = inverse
-
-        def density_step(source):
-            if controls.get("subtractiveDensity", 0.) == 0.:
-                return source
-            chart = cone_reference.enter(source)
-            ja = chart.ja
-            chroma = np.hypot(chart.q[:, 1], chart.q[:, 2])
-            knee = controls.get("densityKnee", .4)
-            saturation = np.divide(chroma, np.abs(ja), out=np.full_like(chroma, np.inf),
-                                   where=np.abs(ja) > 0.)
-            weight = np.zeros_like(chroma)
-            active = (chroma > 0.) & (saturation > knee)
-            ramp = (saturation[active] - knee) / .4
-            weight[active] = 1. - np.exp(-(ramp * ramp))
-            weight[(chroma > 0.) & (ja == 0.)] = 1.
-            amount = controls.get("subtractiveDensity", 0.)
-            gain = 10. ** ((amount if inverse else -amount) * weight)
-            return cone_reference.pack(ja * gain, chart.q[:, 1] * gain, chart.q[:, 2] * gain)
-
-        if density_first:
-            values = density_step(values)
-            appearance = cone_reference.enter(values)
-            state = State(appearance.q, appearance.ja * abs(appearance.ja))
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)
         values = cone_reference.pack(result.ja, result.q[:, 1], result.q[:, 2])
-        if not density_first:
-            values = density_step(values)
         return values
     elif stage in ("tone_stage", "adaptation"):
         tone = ToneStage(tone_settings(controls))

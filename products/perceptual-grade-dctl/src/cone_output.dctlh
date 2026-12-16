@@ -1,121 +1,521 @@
 #define PG_COMPRESSION_RATIONAL 0
 #define PG_COMPRESSION_EXPONENTIAL 1
+#define PG_COMPRESSION_CHROMA_RATIONAL 2
+
+typedef struct { float value; int valid; } PGOutputScalar;
 
 __DEVICE__ float pg_output_shoulder(float chroma, float start, float height,
                                     float amount, int curve) {
     if (amount == 0.0f || chroma <= start) return chroma;
     if (height == 0.0f) return 0.0f;
     float excess = chroma - start;
+    if (curve == PG_COMPRESSION_RATIONAL)
+        return _fmaf(excess, height / (height + amount * excess), start);
+    float x = amount * excess / height;
+    if (x == 0.0f) return chroma;
+    return _fmaf(excess, -pg_expm1(-x) / x, start);
+}
+
+__DEVICE__ PGOutputScalar pg_output_unshoulder(float mapped, float start, float height,
+                                               float amount, int curve) {
+    PGOutputScalar result;
+    result.value = mapped;
+    result.valid = 1;
+    if (amount == 0.0f || mapped <= start) return result;
+    if (height <= 0.0f) { result.valid = 0; return result; }
+    float excess = mapped - start;
+    float fraction = amount * excess / height;
     if (curve == PG_COMPRESSION_RATIONAL) {
-        float gain = height / (height + amount * excess);
-        return _fmaf(excess, gain, start);
+        if (fraction >= 1.0f) { result.valid = 0; return result; }
+        result.value = start + excess / (1.0f - fraction);
+    } else {
+        if (fraction >= 1.0f) { result.valid = 0; return result; }
+        result.value = start - height * pg_log1p(-fraction) / amount;
     }
-
-    float scaledExcess = amount * excess / height;
-    if (scaledExcess == 0.0f) return chroma;
-    float fraction = -pg_expm1(-scaledExcess) / scaledExcess;
-    return _fmaf(excess, fraction, start);
+    result.valid = color_finite(result.value);
+    return result;
 }
 
-// Residual of a rounded sum (TwoSum), used only for samples at a cube face.
-__DEVICE__ float pg_output_sum_error(float a, float b, float sum) {
-    float fromB = sum - a;
-    return (a - (sum - fromB)) + (b - fromB);
+__DEVICE__ float pg_output_soft_lightness(float ja, float softness, int curve, int limit) {
+    if (!limit) return ja;
+    float white = PG_CUBE_WHITE_J;
+    if (ja <= 0.0f) return 0.0f;
+    if (softness <= 0.0f) return _fminf(ja, white);
+    float start = white * (1.0f - softness);
+    float span = white - start;
+    float mapped = pg_output_shoulder(ja, start, span, 1.0f, curve);
+    float margin = _fmaxf(white * 1e-5f, 0.001f);
+    return _fminf(mapped, white - margin);
 }
 
-__DEVICE__ int pg_output_legal_channel(float3 high, float3 low, float3 xyz) {
-    float3 terms = high * xyz;
-    float partial = terms.x + terms.y;
-    float rgb = partial + terms.z;
-    float bound = (_fabs(terms.x) + _fabs(terms.y) + _fabs(terms.z)) * 4.7683716e-7f;
-    if (rgb > bound && 1024.0f - rgb > bound) return 1;
-    if (rgb < -bound || rgb - 1024.0f > bound) return 0;
-
-    // Compare the small part separately: adding it to RGB could round an
-    // exterior value to exactly 0 or 1024. Include the matrix rounding error.
-    float residual = pg_output_sum_error(terms.x, terms.y, partial) + pg_output_sum_error(partial, terms.z, rgb)
-                   + color_dot(low, xyz) + _fmaf(high.x, xyz.x, -terms.x)
-                   + _fmaf(high.y, xyz.y, -terms.y) + _fmaf(high.z, xyz.z, -terms.z);
-    return residual >= -rgb && residual <= 1024.0f - rgb;
-}
-
-__DEVICE__ PGValue pg_output_in_cube(PGValue xyz, PGOutputGamut target) {
-    if (!xyz.valid) return xyz;
-    xyz.valid = pg_output_legal_channel(target.high.a, target.low.a, xyz.v)
-             && pg_output_legal_channel(target.high.b, target.low.b, xyz.v)
-             && pg_output_legal_channel(target.high.c, target.low.c, xyz.v);
-    return xyz;
-}
-
-__DEVICE__ PGValue pg_output_ray(float3 neutral, float3 axis, float radius, PGOutputGamut target) {
-    return pg_output_in_cube(pg_xyz_from_response(neutral + axis * radius), target);
-}
-
-__DEVICE__ PGValue pg_output_limited(float3 source, float ja, float a, float b,
-                                     float amount, float knee, int curve, int gamut) {
-    if (ja <= 0.0f) return pg_value(color_zero3(), 1);
-    if (ja >= PG_CUBE_WHITE_J) return pg_value(PG_CUBE_WHITE_XYZ, 1);
-
-    float chroma = pg_hypot(a, b);
-    if (chroma == 0.0f) return pg_xyz_from_response(source);
-    float start = ja * knee;
-    float mapped = pg_output_shoulder(chroma, start, ja, amount, curve);
-    PGOutputGamut target = pg_output_gamut(gamut);
-    PGValue direct = pg_output_in_cube(pg_xyz_from_response(source), target);
-    if (direct.valid) {
-        if (mapped >= chroma) return direct;
-        float gain = mapped / chroma;
-        return pg_xyz_from_response(pg_response_from_ja_ab(ja, a * gain, b * gain));
+__DEVICE__ PGOutputScalar pg_output_soft_lightness_inverse(float mapped, float softness,
+                                                            int curve, int limit) {
+    PGOutputScalar result;
+    result.value = mapped;
+    result.valid = 1;
+    if (!limit) return result;
+    float white = PG_CUBE_WHITE_J;
+    if (mapped <= 0.0f) { result.value = 0.0f; return result; }
+    if (softness <= 0.0f) {
+        if (mapped >= white) result.valid = 0;
+        return result;
     }
+    float start = white * (1.0f - softness);
+    float span = white - start;
+    float excess = mapped - start;
+    if (excess <= 0.0f) return result;
+    float margin = _fmaxf(white * 1e-5f, 0.001f);
+    if (mapped >= white - margin || excess >= span) {
+        result.valid = 0;
+        return result;
+    }
+    if (curve == PG_COMPRESSION_RATIONAL)
+        result.value = start + span * excess / (span - excess);
+    else
+        result.value = start - span * pg_log1p(-excess / span);
+    result.valid = color_finite(result.value);
+    return result;
+}
 
-    // At fixed J_A and hue the physical cone responses are affine in chroma.
-    float3 neutral = pg_response_from_ja_ab(ja, 0.0f, 0.0f);
-    PGValue saved = pg_output_in_cube(pg_xyz_from_response(neutral), target);
-    // An interior neutral within a few float32 steps of white can round past
-    // the tip during inverse response decoding. Use the representable tip.
-    if (!saved.valid && neutral.x > 0.0f && pg_expand_response(neutral.x) >= PG_CUBE_WHITE_XYZ.y)
-        saved = pg_value(PG_CUBE_WHITE_XYZ, 1);
-    if (!saved.valid) return saved;
-    float3 axis = pg_response_from_ja_ab(0.0f, a / chroma, b / chroma);
+__DEVICE__ unsigned short pg_output_capacity_code(int gamut, int index) {
+    if (gamut == 0) return PG_OUTPUT_CAPACITY_0[index];
+    if (gamut == 1) return PG_OUTPUT_CAPACITY_1[index];
+    return PG_OUTPUT_CAPACITY_2[index];
+}
 
-    float capacity = 0.0f;
-    float upper = chroma;
-    for (int i = 0; i < 128; ++i) {
-        float middle = capacity + (upper - capacity) * 0.5f;
-        if (middle == capacity || middle == upper) break;
-        PGValue trial = pg_output_ray(neutral, axis, middle, target);
-        if (trial.valid) {
-            capacity = middle;
-            saved = trial;
-        } else {
-            upper = middle;
+/*
+ * The capacity atlas is sampled across hue, while the RGB cube boundary has
+ * a crease where the active cube face changes.  A bilinear sample can land a
+ * little outside that face.  Correct that one lookup along the neutral to
+ * chromatic ray.  This is a closed form face repair and does not search for a
+ * boundary per pixel.
+ */
+__DEVICE__ float pg_output_lookup_fix_once(float ja, float chroma, float a, float b,
+                                            int gamut, int limit) {
+    if (!limit || ja <= 0.0f || ja >= PG_CUBE_WHITE_J || chroma <= 0.0f)
+        return chroma;
+    PGValue decoded = pg_xyz_from_response(pg_response_from_ja_ab(ja, a, b));
+    if (!decoded.valid) return 0.0f;
+    PGOutputGamut selected = pg_output_gamut(gamut);
+    float3 rgb = color_mv(selected.high, decoded.v) + color_mv(selected.low, decoded.v);
+    PGValue neutralDecoded = pg_xyz_from_response(pg_response_from_ja_ab(ja, 0.0f, 0.0f));
+    float3 neutralRgb = color_mv(selected.high, neutralDecoded.v)
+                      + color_mv(selected.low, neutralDecoded.v);
+    float3 secant = rgb - neutralRgb;
+    float scale = 1.0f;
+    float margin = PG_OUTPUT_BOUNDARY_MARGIN;
+    if (rgb.x < 0.0f && secant.x < 0.0f)
+        scale = _fminf(scale, _fmaxf(0.0f, (neutralRgb.x - margin) / -secant.x));
+    if (rgb.y < 0.0f && secant.y < 0.0f)
+        scale = _fminf(scale, _fmaxf(0.0f, (neutralRgb.y - margin) / -secant.y));
+    if (rgb.z < 0.0f && secant.z < 0.0f)
+        scale = _fminf(scale, _fmaxf(0.0f, (neutralRgb.z - margin) / -secant.z));
+    if (rgb.x > 1024.0f && secant.x > 0.0f)
+        scale = _fminf(scale, _fmaxf(0.0f, (1024.0f - margin - neutralRgb.x) / secant.x));
+    if (rgb.y > 1024.0f && secant.y > 0.0f)
+        scale = _fminf(scale, _fmaxf(0.0f, (1024.0f - margin - neutralRgb.y) / secant.y));
+    if (rgb.z > 1024.0f && secant.z > 0.0f)
+        scale = _fminf(scale, _fmaxf(0.0f, (1024.0f - margin - neutralRgb.z) / secant.z));
+    if (scale < 1.0f) scale *= PG_OUTPUT_CAPACITY_LOOKUP_SAFETY;
+    scale = _fminf(1.0f, _fmaxf(0.0f, scale));
+    return chroma * scale;
+}
+
+__DEVICE__ float pg_output_lookup_fix(float ja, float chroma, float a, float b,
+                                       int gamut, int limit) {
+    return pg_output_lookup_fix_once(ja, chroma, a, b, gamut, limit);
+}
+
+__DEVICE__ float pg_output_capacity_saturation(float ja, float a, float b, int gamut) {
+    if (ja <= 0.0f || ja >= PG_CUBE_WHITE_J) return 0.0f;
+    float hue = _atan2f(b, a);
+    if (hue < 0.0f) hue += 6.283185307179586f;
+    float jp = ja / PG_CUBE_WHITE_J * (float)PG_OUTPUT_CAPACITY_J_COUNT - 0.5f;
+    jp = _fmaxf(0.0f, _fminf((float)PG_OUTPUT_CAPACITY_J_COUNT - 1.0f, jp));
+    int j0 = (int)_floorf(jp);
+    int j1 = j0 + 1;
+    if (j1 >= PG_OUTPUT_CAPACITY_J_COUNT) j1 = PG_OUTPUT_CAPACITY_J_COUNT - 1;
+    float jf = jp - (float)j0;
+    float hp = hue * PG_OUTPUT_CAPACITY_INV_HUE;
+    float hf = hp - _floorf(hp);
+    int h0 = (int)_floorf(hp) % PG_OUTPUT_CAPACITY_HUE_COUNT;
+    int h1 = (h0 + 1) % PG_OUTPUT_CAPACITY_HUE_COUNT;
+    int row0 = j0 * PG_OUTPUT_CAPACITY_HUE_COUNT;
+    int row1 = j1 * PG_OUTPUT_CAPACITY_HUE_COUNT;
+    float c00 = (float)pg_output_capacity_code(gamut, row0 + h0) / 65535.0f;
+    float c01 = (float)pg_output_capacity_code(gamut, row0 + h1) / 65535.0f;
+    float c10 = (float)pg_output_capacity_code(gamut, row1 + h0) / 65535.0f;
+    float c11 = (float)pg_output_capacity_code(gamut, row1 + h1) / 65535.0f;
+    float c0 = c00 + hf * (c01 - c00);
+    float c1 = c10 + hf * (c11 - c10);
+    float encoded = c0 + jf * (c1 - c0);
+    encoded = _fmaxf(encoded - PG_OUTPUT_CAPACITY_INSET_CODES / 65535.0f, 0.0f);
+    float log_saturation = PG_OUTPUT_CAPACITY_LOG_MIN +
+                           encoded * (PG_OUTPUT_CAPACITY_LOG_MAX - PG_OUTPUT_CAPACITY_LOG_MIN);
+    float saturation = _exp2f(log_saturation);
+    float left = c00 + jf * (c10 - c00);
+    float right = c01 + jf * (c11 - c01);
+    int hm = h0 - 1;
+    if (hm < 0) hm += PG_OUTPUT_CAPACITY_HUE_COUNT;
+    int hn = h1 + 1;
+    if (hn >= PG_OUTPUT_CAPACITY_HUE_COUNT) hn -= PG_OUTPUT_CAPACITY_HUE_COUNT;
+    float previous = (float)pg_output_capacity_code(gamut, row0 + hm) / 65535.0f;
+    previous = _fmaf(jf,
+                     (float)pg_output_capacity_code(gamut, row1 + hm) / 65535.0f - previous,
+                     previous);
+    float following = (float)pg_output_capacity_code(gamut, row0 + hn) / 65535.0f;
+    following = _fmaf(jf,
+                      (float)pg_output_capacity_code(gamut, row1 + hn) / 65535.0f - following,
+                      following);
+    if (left <= previous && right <= following) {
+        float left_value = _exp2f(PG_OUTPUT_CAPACITY_LOG_MIN +
+                                  _fmaxf(left - PG_OUTPUT_CAPACITY_INSET_CODES / 65535.0f, 0.0f)
+                                  * (PG_OUTPUT_CAPACITY_LOG_MAX - PG_OUTPUT_CAPACITY_LOG_MIN));
+        float right_value = _exp2f(PG_OUTPUT_CAPACITY_LOG_MIN +
+                                   _fmaxf(right - PG_OUTPUT_CAPACITY_INSET_CODES / 65535.0f, 0.0f)
+                                   * (PG_OUTPUT_CAPACITY_LOG_MAX - PG_OUTPUT_CAPACITY_LOG_MIN));
+        float minimum = _fminf(left_value, right_value);
+        float width = PG_OUTPUT_CAPACITY_CREASE_SMOOTHING * _fmaxf(minimum, 1e-12f);
+        float difference = _fabs(left_value - right_value);
+        float blend = _fmaxf(width - difference, 0.0f) / width;
+        float smooth = minimum - blend * blend * blend * width / 6.0f;
+        if (difference < width) saturation = _fminf(saturation, smooth);
+    }
+    return saturation;
+}
+
+__DEVICE__ PGOutputScalar pg_output_soft_map(float ja, float chroma, float a, float b,
+                                              float softness, int curve, int gamut, int limit) {
+    PGOutputScalar result;
+    result.value = chroma;
+    result.valid = 1;
+    if (!limit) return result;
+    if (ja <= 0.0f || ja >= PG_CUBE_WHITE_J || chroma <= 0.0f) {
+        result.value = 0.0f;
+        return result;
+    }
+    float capacity = ja * pg_output_capacity_saturation(ja, a, b, gamut);
+    if (softness <= 0.0f) {
+        result.value = _fminf(chroma, capacity);
+        if (chroma > 0.0f)
+            result.value = pg_output_lookup_fix(ja, result.value,
+                                                a * result.value / chroma,
+                                                b * result.value / chroma, gamut, limit);
+        return result;
+    }
+    // Repair the sampled capacity before building the soft shoulder. This
+    // keeps the shoulder below the actual cube face while preserving an
+    // exact inverse that recomputes the same capacity.
+    if (capacity > 0.0f && chroma > 0.0f)
+        capacity = pg_output_lookup_fix(ja, capacity,
+                                        a * capacity / chroma,
+                                        b * capacity / chroma, gamut, limit);
+    float start = capacity * (1.0f - softness);
+    float span = capacity * softness;
+    if (chroma <= start) return result;
+    result.value = pg_output_shoulder(chroma, start, span, 1.0f, curve);
+    // The atlas inset keeps the soft shoulder inside the cube. A hard
+    // post-lookup projection would destroy the shoulder's invertibility.
+    return result;
+}
+
+__DEVICE__ PGOutputScalar pg_output_soft_inverse(float ja, float chroma, float a, float b,
+                                                  float softness, int curve, int gamut, int limit) {
+    PGOutputScalar result;
+    result.value = chroma;
+    result.valid = 1;
+    if (!limit || chroma <= 0.0f) return result;
+    if (ja <= 0.0f || ja >= PG_CUBE_WHITE_J) { result.valid = 0; return result; }
+    float capacity = ja * pg_output_capacity_saturation(ja, a, b, gamut);
+    if (softness > 0.0f && capacity > 0.0f && chroma > 0.0f)
+        capacity = pg_output_lookup_fix(ja, capacity,
+                                        a * capacity / chroma,
+                                        b * capacity / chroma, gamut, limit);
+    if (softness <= 0.0f) {
+        if (chroma >= capacity) result.valid = 0;
+        return result;
+    }
+    float start = capacity * (1.0f - softness);
+    float span = capacity * softness;
+    float excess = chroma - start;
+    if (excess <= 0.0f) return result;
+    float fraction = excess / span;
+    if (fraction >= 1.0f) { result.valid = 0; return result; }
+    if (curve == PG_COMPRESSION_RATIONAL)
+        result.value = start + span * fraction / (1.0f - fraction);
+    else
+        result.value = start - span * pg_log1p(-fraction);
+    result.valid = color_finite(result.value);
+    return result;
+}
+
+__DEVICE__ PGValue pg_output_cone_response(float ja, float a, float b) {
+    float3 response = pg_response_from_ja_ab(ja, a, b);
+    return pg_value(response, pg_cone_valid(response));
+}
+
+__DEVICE__ PGValue pg_output_export(PGState state, float chroma, float ja, float outputChroma,
+                                    int limit, float softness, int curve, int gamut) {
+    float outputJa = pg_output_soft_lightness(ja, softness, curve, limit);
+    float outputA = chroma > 0.0f ? state.q.y * outputChroma / chroma : 0.0f;
+    float outputB = chroma > 0.0f ? state.q.z * outputChroma / chroma : 0.0f;
+    if (limit && outputJa <= 0.0f) return pg_value(color_zero3(), 1);
+    PGOutputScalar mapped = pg_output_soft_map(outputJa, outputChroma, outputA, outputB,
+                                                softness, curve, gamut, limit);
+    if (!mapped.valid) return pg_value(color_zero3(), 0);
+    float mapGain = outputChroma > 0.0f ? mapped.value / outputChroma : 1.0f;
+    outputA *= mapGain;
+    outputB *= mapGain;
+    return pg_xyz_from_response(pg_response_from_ja_ab(outputJa, outputA, outputB));
+}
+
+__DEVICE__ float pg_output_slope_gain(float height, float source, float target,
+                                       float slope, float softKnee, float shadow, float highlight) {
+    if (source == target) return 1.0f;
+    float span = 2.25f - softKnee;
+    float fromSat = pg_output_shoulder(source, softKnee, span, 1.0f, PG_COMPRESSION_RATIONAL);
+    float toSat = pg_output_shoulder(target, softKnee, span, 1.0f, PG_COMPRESSION_RATIONAL);
+    float denominator = _fmaf(-slope, toSat, 1.0f);
+    float gain = _fmaf(-slope, fromSat, 1.0f) / denominator;
+    float straight = height * gain;
+    if (height >= shadow && height <= highlight && straight >= shadow && straight <= highlight)
+        return gain;
+
+    float shift = pg_log1p(slope * (toSat - fromSat) / denominator);
+    float headroom = PG_CUBE_WHITE_J - highlight;
+    float upperScale = headroom / highlight;
+    float position;
+    if (height < shadow)
+        position = _logf(shadow) + (height - shadow) / height;
+    else if (height > highlight)
+        position = _logf(highlight) + upperScale * (height - highlight) / (PG_CUBE_WHITE_J - height);
+    else
+        position = _logf(height);
+    position += shift;
+    float below = _logf(shadow) - position;
+    if (below > 0.0f) return (shadow / (1.0f + below)) / height;
+    float above = position - _logf(highlight);
+    if (above > 0.0f)
+        return (highlight + headroom * (above / (upperScale + above))) / height;
+    return _expf(position) / height;
+}
+
+__DEVICE__ float pg_chroma_axis(float height, float shadow, float highlight) {
+    if (height < shadow) return shadow + shadow * (height - shadow) / height;
+    if (height > highlight)
+        return highlight + (PG_CUBE_WHITE_J - highlight) * (height - highlight)
+                         / (PG_CUBE_WHITE_J - height);
+    return height;
+}
+
+__DEVICE__ float pg_chroma_taper(float excess) {
+    return excess / (1.0f + 0.01f * _fmaxf(excess, 0.0f));
+}
+
+__DEVICE__ float pg_chroma_intersection(float position, float weight, float shadow, float highlight,
+                                         float offset, float rate) {
+    float atShadow = _fmaf(-weight, pg_chroma_taper(_fmaf(rate, shadow, offset)), shadow);
+    float atHighlight = _fmaf(-weight, pg_chroma_taper(_fmaf(rate, highlight, offset)), highlight);
+    int lower = position < atShadow;
+    int upper = position > atHighlight;
+    float left = lower ? 0.0f : (upper ? highlight : shadow);
+    float right = lower ? shadow : (upper ? PG_CUBE_WHITE_J : highlight);
+
+    if (rate < 0.0f && offset > 0.0f) {
+        float transition = offset / -rate;
+        if (transition > left && transition < right) {
+            if (position < pg_chroma_axis(transition, shadow, highlight))
+                right = transition;
+            else
+                left = transition;
         }
     }
-    if (mapped >= capacity) return saved;
-    return pg_output_ray(neutral, axis, mapped, target);
+
+    float leftExcess = _fmaf(rate, left, offset);
+    float rightExcess = _fmaf(rate, right, offset);
+    float leftTaper = 1.0f + 0.01f * _fmaxf(leftExcess, 0.0f);
+    float rightTaper = 1.0f + 0.01f * _fmaxf(rightExcess, 0.0f);
+    float leftDen = 1.0f;
+    float rightDen = 1.0f;
+    float leftAxis = left - position;
+    float rightAxis = right - position;
+    if (lower) {
+        leftDen = left;
+        rightDen = right;
+        leftAxis = _fmaf(shadow - position, leftDen, shadow * (left - shadow));
+        rightAxis = _fmaf(shadow - position, rightDen, shadow * (right - shadow));
+    } else if (upper) {
+        float span = PG_CUBE_WHITE_J - highlight;
+        leftDen = PG_CUBE_WHITE_J - left;
+        rightDen = PG_CUBE_WHITE_J - right;
+        leftAxis = _fmaf(highlight - position, leftDen, span * (left - highlight));
+        rightAxis = _fmaf(highlight - position, rightDen, span * (right - highlight));
+    }
+
+    float leftResidual = _fmaf(weight * leftExcess, leftDen, -leftAxis * leftTaper);
+    float rightResidual = _fmaf(-weight * rightExcess, rightDen, rightAxis * rightTaper);
+    if (leftResidual <= 0.0f) return left;
+    if (rightResidual <= 0.0f) return right;
+    if (leftDen == rightDen && leftTaper == rightTaper)
+        return _fmaf(right - left, leftResidual / (leftResidual + rightResidual), left);
+
+    float middle = _fmaf(leftAxis, rightTaper, rightAxis * leftTaper)
+                 - weight * _fmaf(leftExcess, rightDen, rightExcess * leftDen);
+    float radical = pg_hypot(middle, 2.0f * _sqrtf(leftResidual) * _sqrtf(rightResidual));
+    if (middle >= 0.0f)
+        return _fmaf(right - left, 2.0f * leftResidual / (2.0f * leftResidual + radical + middle), left);
+    return _fmaf(left - right, 2.0f * rightResidual / (2.0f * rightResidual + radical - middle), right);
 }
 
-__DEVICE__ PGValue pg_cone_output(float3 wire, float amount, float knee, int curve,
-                                 int limit, int gamut) {
-    if (!pg_cone_valid(wire) || !color_finite(amount) || amount < 0.0f || amount > 4.0f ||
+__DEVICE__ PGValue pg_cone_output_slope(float3 wire, float slope, float softKnee,
+                                        float shadow, float highlight, float amount, float knee,
+                                        int limit, float softness, int variant, int gamut,
+                                        int inverseMode) {
+    int chromaMode = variant == PG_COMPRESSION_CHROMA_RATIONAL;
+    int curve = chromaMode ? PG_COMPRESSION_RATIONAL : variant;
+    if (!color_finite3(wire) || (!inverseMode && !pg_cone_valid(wire)) ||
+        !color_finite(slope) || slope < -0.4f || slope > 0.4f ||
+        !color_finite(softKnee) || softKnee < 0.0f || softKnee > 2.0f ||
+        !color_finite(shadow) || shadow < 1.0f || shadow > 1093.0f ||
+        !color_finite(highlight) || highlight < 2.0f || highlight > 1094.0f ||
+        shadow >= highlight || highlight >= PG_CUBE_WHITE_J ||
+        !color_finite(amount) || amount < 0.0f || amount > 4.0f ||
         !color_finite(knee) || knee < 0.0f || knee > 2.0f ||
+        !color_finite(softness) || softness < 0.0f || softness > 0.5f ||
         (curve != PG_COMPRESSION_RATIONAL && curve != PG_COMPRESSION_EXPONENTIAL) ||
-        (limit != 0 && limit != 1) || gamut < 0 || gamut > 2) return pg_value(color_zero3(), 0);
+        gamut < 0 || gamut > 2 || (limit != 0 && limit != 1) ||
+        (inverseMode != 0 && inverseMode != 1)) return pg_value(color_zero3(), 0);
+    if (inverseMode) {
+        PGValue entered = pg_cone_input(wire);
+        if (!entered.valid) return pg_value(color_zero3(), 0);
+        wire = entered.v;
+    }
     PGState state = pg_state_from_response(wire);
     if (!color_finite3(state.q) || !color_finite(state.e)) return pg_value(color_zero3(), 0);
     float ja = pg_ja(state.e);
-    if (limit) {
-        return pg_output_limited(wire, ja, state.q.y, state.q.z, amount, knee, curve, gamut);
-    }
     float chroma = pg_hypot(state.q.y, state.q.z);
-    if (chroma > 0.0f && amount > 0.0f) {
-        float height = _fabs(ja);
-        float mapped = pg_output_shoulder(chroma, height * knee, height, amount, curve);
-        if (mapped < chroma) {
-            float gain = mapped / chroma;
-            return pg_xyz_from_response(pg_response_from_ja_ab(ja, state.q.y * gain,
-                                                               state.q.z * gain));
+    float radius = chroma;
+    if (inverseMode) {
+        if ((!chromaMode && ja == 0.0f) || (limit && (ja <= 0.0f || ja >= PG_CUBE_WHITE_J)))
+            return pg_value(color_zero3(), 0);
+        PGOutputScalar unbounded = pg_output_soft_inverse(ja, chroma, state.q.y, state.q.z,
+                                                           softness, curve, gamut, limit);
+        PGOutputScalar unsoftened = pg_output_soft_lightness_inverse(ja, softness, curve, limit);
+        if (!unbounded.valid || !unsoftened.valid) return pg_value(color_zero3(), 0);
+        ja = unsoftened.value;
+        radius = unbounded.value;
+    }
+    float height = _fabs(ja);
+    float start = height * knee;
+    float outputJa = ja;
+    float outputChroma = radius;
+    if (amount > 0.0f && radius > start) {
+        int tilted = height > 0.0f && slope != 0.0f && height < PG_CUBE_WHITE_J;
+        float position = 0.0f;
+        float weight = 0.0f;
+        if (chromaMode && tilted) {
+            weight = slope / _fmaf(-slope, softKnee, 1.0f);
+            float excess = _fmaf(-softKnee, height, radius);
+            position = _fmaf(-weight, pg_chroma_taper(excess), pg_chroma_axis(height, shadow, highlight));
+            if (!color_finite(position)) return pg_value(color_zero3(), 0);
+            if (knee > 0.0f)
+                start = knee * pg_chroma_intersection(position, weight, shadow, highlight,
+                                                       0.0f, knee - softKnee);
+        }
+        float width = chromaMode ? 100.0f : height;
+        if (inverseMode) {
+            PGOutputScalar restored = pg_output_unshoulder(radius, start, width, amount, curve);
+            if (!restored.valid) return pg_value(color_zero3(), 0);
+            outputChroma = restored.value;
+        } else {
+            outputChroma = pg_output_shoulder(radius, start, width, amount, curve);
+        }
+        if (tilted && outputChroma != radius) {
+            if (chromaMode) {
+                float mappedHeight = pg_chroma_intersection(position, weight, shadow, highlight,
+                                                            outputChroma, -softKnee);
+                if (mappedHeight <= 0.0f || mappedHeight >= PG_CUBE_WHITE_J)
+                    return pg_value(color_zero3(), 0);
+                outputJa = ja < 0.0f ? -mappedHeight : mappedHeight;
+            } else {
+                float source = radius / height;
+                float target = outputChroma / height;
+                if (!color_finite(source) || !color_finite(target)) return pg_value(color_zero3(), 0);
+                float gain = pg_output_slope_gain(height, source, target, slope, softKnee, shadow, highlight);
+                if (gain <= 0.0f) return pg_value(color_zero3(), 0);
+                outputJa *= gain;
+                outputChroma *= gain;
+            }
         }
     }
-    return pg_xyz_from_response(wire);
+    if (!color_finite(outputJa) || !color_finite(outputChroma)) return pg_value(color_zero3(), 0);
+    if (inverseMode) {
+        float scale = chroma > 0.0f ? outputChroma / chroma : 1.0f;
+        return pg_output_cone_response(outputJa, state.q.y * scale, state.q.z * scale);
+    }
+    return pg_output_export(state, chroma, outputJa, outputChroma, limit, softness, curve, gamut);
+}
+
+__DEVICE__ PGValue pg_cone_output_inverse(float ja, float a, float b, float density,
+                                          float amount, float knee, float softness,
+                                          int curve, int gamut, int limit) {
+    if ((limit && ja <= 0.0f) || (!limit && ja == 0.0f) ||
+        (limit && ja >= PG_CUBE_WHITE_J))
+        return pg_value(color_zero3(), 0);
+    PGOutputScalar unsoftenedJa = pg_output_soft_lightness_inverse(ja, softness, curve, limit);
+    if (!unsoftenedJa.valid) return pg_value(color_zero3(), 0);
+    float sourceJa = unsoftenedJa.value;
+    float chroma = pg_hypot(a, b);
+    if (chroma == 0.0f) return pg_output_cone_response(sourceJa, 0.0f, 0.0f);
+    PGOutputScalar unbounded = pg_output_soft_inverse(sourceJa, chroma, a, b,
+                                                       softness, curve, gamut, limit);
+    if (!unbounded.valid) return pg_value(color_zero3(), 0);
+    float postGainChroma = unbounded.value;
+    float outputSaturation = postGainChroma / _fabs(sourceJa);
+    float inputSaturation = outputSaturation;
+    if (amount > 0.0f && outputSaturation > knee) {
+        PGOutputScalar unshouldered = pg_output_unshoulder(outputSaturation, knee, 1.0f,
+                                                            amount, curve);
+        if (!unshouldered.valid) return pg_value(color_zero3(), 0);
+        inputSaturation = unshouldered.value;
+    }
+    float weight = _fminf(1.0f, _fmaxf(0.0f,
+                         1.0f - outputSaturation / _fmaxf(inputSaturation, 1e-20f)));
+    float gain = _powf(10.0f, -density * weight);
+    float inputJa = sourceJa / gain;
+    float inputChroma = inputSaturation * _fabs(inputJa);
+    float chromaGain = inputChroma / _fmaxf(chroma, 1e-20f);
+    return pg_output_cone_response(inputJa, a * chromaGain, b * chromaGain);
+}
+
+__DEVICE__ PGValue pg_cone_output(float3 wire, float density, float amount, float knee,
+                                  int limit, float softness, int curve, int gamut,
+                                  int inverseMode) {
+    if (!color_finite3(wire) || (inverseMode == 0 && !pg_cone_valid(wire)) ||
+        !color_finite(density) || density < -0.3f || density > 0.3f ||
+        !color_finite(amount) || amount < 0.0f || amount > 4.0f ||
+        !color_finite(knee) || knee < 0.0f || knee > 2.0f ||
+        !color_finite(softness) || softness < 0.0f || softness > 0.5f ||
+        (curve != PG_COMPRESSION_RATIONAL && curve != PG_COMPRESSION_EXPONENTIAL) ||
+        gamut < 0 || gamut > 2 || (limit != 0 && limit != 1) ||
+        (inverseMode != 0 && inverseMode != 1)) return pg_value(color_zero3(), 0);
+    if (inverseMode) {
+        PGValue entered = pg_cone_input(wire);
+        if (!entered.valid) return pg_value(color_zero3(), 0);
+        wire = entered.v;
+    }
+    PGState state = pg_state_from_response(wire);
+    if (!color_finite3(state.q) || !color_finite(state.e)) return pg_value(color_zero3(), 0);
+    float ja = pg_ja(state.e);
+    if (inverseMode)
+        return pg_cone_output_inverse(ja, state.q.y, state.q.z, density, amount, knee,
+                                      softness, curve, gamut, limit);
+
+    float chroma = pg_hypot(state.q.y, state.q.z);
+    float height = _fabs(ja);
+    float shoulder = pg_output_shoulder(chroma, height * knee, height, amount, curve);
+    float weight = (amount > 0.0f && chroma > 0.0f)
+        ? _fminf(1.0f, _fmaxf(0.0f, 1.0f - shoulder / chroma)) : 0.0f;
+    float gain = _powf(10.0f, -density * weight);
+    return pg_output_export(state, chroma, ja * gain, shoulder * gain, limit, softness, curve, gamut);
 }

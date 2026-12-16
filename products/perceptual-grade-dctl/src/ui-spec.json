@@ -516,36 +516,12 @@
   },
   {
     "stages": [
-      "appearance"
-    ],
-    "name": "subtractiveDensity",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": -0.3,
-    "max": 0.3,
-    "step": 0.01,
-    "label_id": "appearance.subtractiveDensity",
-    "tooltip_id": "appearance.tooltip.subtractiveDensity"
-  },
-  {
-    "stages": [
-      "appearance"
-    ],
-    "name": "densityKnee",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0.4,
-    "min": 0,
-    "max": 2,
-    "step": 0.01,
-    "label_id": "appearance.densityKnee",
-    "tooltip_id": "appearance.tooltip.densityKnee"
-  },
-  {
-    "stages": [
       "output_rational",
-      "output_exponential"
+      "output_exponential",
+      "output_slope_rational",
+      "output_slope_exponential"
     ],
-    "name": "saturationCompressionAmount",
+    "name": "saturationCompressionStrength",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0,
     "min": 0,
@@ -556,8 +532,24 @@
   },
   {
     "stages": [
+      "output_slope_chroma_rational"
+    ],
+    "name": "chromaCompressionStrength",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": 0,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "output.chromaCompression",
+    "tooltip_id": "output.tooltip.chromaCompression"
+  },
+  {
+    "stages": [
       "output_rational",
-      "output_exponential"
+      "output_exponential",
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
     ],
     "name": "saturationKnee",
     "type": "DCTLUI_SLIDER_FLOAT",
@@ -573,6 +565,83 @@
       "output_rational",
       "output_exponential"
     ],
+    "name": "subtractiveDensity",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -0.3,
+    "max": 0.3,
+    "step": 0.01,
+    "label_id": "output.subtractiveDensity",
+    "tooltip_id": "output.tooltip.subtractiveDensity"
+  },
+  {
+    "stages": [
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
+    "name": "compressionSlope",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -0.4,
+    "max": 0.4,
+    "step": 0.01,
+    "label_id": "output.compressionSlope",
+    "tooltip_id": "output.tooltip.compressionSlope"
+  },
+  {
+    "stages": [
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
+    "name": "slopeSofteningKnee",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 0,
+    "max": 2,
+    "step": 0.01,
+    "label_id": "output.slopeSofteningKnee",
+    "tooltip_id": "output.tooltip.slopeSofteningKnee"
+  },
+  {
+    "stages": [
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
+    "name": "shadowSlopeTransition",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 10,
+    "min": 1,
+    "max": 1093,
+    "step": 1,
+    "label_id": "output.shadowSlopeTransition",
+    "tooltip_id": "output.tooltip.shadowSlopeTransition"
+  },
+  {
+    "stages": [
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
+    "name": "highlightSlopeTransition",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 985,
+    "min": 2,
+    "max": 1094,
+    "step": 1,
+    "label_id": "output.highlightSlopeTransition",
+    "tooltip_id": "output.tooltip.highlightSlopeTransition"
+  },
+  {
+    "stages": [
+      "output_rational",
+      "output_exponential",
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
     "name": "limitToGamut",
     "type": "DCTLUI_CHECK_BOX",
     "default": 1,
@@ -582,7 +651,27 @@
   {
     "stages": [
       "output_rational",
-      "output_exponential"
+      "output_exponential",
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
+    "name": "gamutSoftness",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": 0,
+    "max": 0.5,
+    "step": 0.01,
+    "label_id": "output.gamutSoftness",
+    "tooltip_id": "output.tooltip.gamutSoftness"
+  },
+  {
+    "stages": [
+      "output_rational",
+      "output_exponential",
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
     ],
     "name": "outputGamut",
     "type": "DCTLUI_COMBO_BOX",
@@ -601,5 +690,32 @@
     ],
     "label_id": "output.gamut",
     "tooltip_id": "output.tooltip.gamut"
+  },
+  {
+    "stages": [
+      "output_rational",
+      "output_exponential",
+      "output_slope_rational",
+      "output_slope_exponential",
+      "output_slope_chroma_rational"
+    ],
+    "name": "direction",
+    "type": "DCTLUI_COMBO_BOX",
+    "default": 0,
+    "min": null,
+    "max": null,
+    "step": null,
+    "options": [
+      [
+        "PG_FORWARD",
+        "PG_INVERSE"
+      ],
+      [
+        "cone.forward",
+        "cone.inverse"
+      ]
+    ],
+    "label_id": "cone.direction",
+    "tooltip_id": "cone.tooltip.direction"
   }
 ]

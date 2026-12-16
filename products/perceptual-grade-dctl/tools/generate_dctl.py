@@ -9,17 +9,23 @@ from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
+from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, emit_table_source
 from .stages import DCTL_STAGES
 
 
+SLOPE_CURVES = {
+    "output_slope_rational": "PG_COMPRESSION_RATIONAL",
+    "output_slope_exponential": "PG_COMPRESSION_EXPONENTIAL",
+    "output_slope_chroma_rational": "PG_COMPRESSION_CHROMA_RATIONAL",
+}
+OUTPUT_STAGES = ("output_rational", "output_exponential", *SLOPE_CURVES)
 CONE_DOMAINS = {
     "input": "Linear XYZ D65 to modCAM16 cone responses",
     "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
     "appearance": "modCAM16 cone responses",
-    "output_rational": "modCAM16 cone responses to linear XYZ D65",
-    "output_exponential": "modCAM16 cone responses to linear XYZ D65",
+    **{stage: "modCAM16 cone responses to linear XYZ D65" for stage in OUTPUT_STAGES},
 }
 STAGE_HEADERS = {
     "linear": ("linear",),
@@ -29,8 +35,7 @@ STAGE_HEADERS = {
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
     "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "output_rational": ("cone_chart", "cone_output"),
-    "output_exponential": ("cone_chart", "cone_output"),
+    **{stage: ("cone_chart", "cone_output") for stage in OUTPUT_STAGES},
 }
 
 
@@ -85,7 +90,10 @@ def ui_header(stage, slug, version, controls, messages):
             encode = number if kind == "DCTLUI_SLIDER_FLOAT" else str
             arguments = [encode(control[key]) for key in ("default", "min", "max", "step")]
         lines.append(f"DEFINE_UI_PARAMS({name}, {label}, {kind}, {', '.join(arguments)})")
-        tooltip = json.dumps(messages[control["tooltip_id"]], ensure_ascii=True)
+        # Resolve reads DEFINE_UI_TOOLTIP strings as UTF-8 source text. C-style
+        # ``\\uXXXX`` escapes are not decoded by the DCTL UI parser, so keep
+        # localized characters as UTF-8 in the generated source.
+        tooltip = json.dumps(messages[control["tooltip_id"]], ensure_ascii=False)
         tooltips.append(f"DEFINE_UI_TOOLTIP({label}, {tooltip})")
     for kind in ("DCTLUI_SLIDER_INT", "DCTLUI_SLIDER_FLOAT"):
         if sum(c["type"] == kind for c in controls) > 64:
@@ -151,8 +159,11 @@ def output_gamut_source(fl, aw):
         level = np.nextafter(level, np.float32(0.))
         tip = (white * float(level)).astype("f4")
     lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(tip)}")
+    lines.append(f"#define PG_OUTPUT_BOUNDARY_MARGIN {number(BOUNDARY_MARGIN)}")
     white_j = 100. * (3.05 * white_response(fl) / aw) ** GAMMA
     lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
+    tables = [capacity_table(fl, aw, matrix, white_j) for matrix in matrices]
+    lines.append(emit_table_source(tables))
     return "\n".join(lines) + "\n"
 
 
@@ -171,8 +182,8 @@ def stage_call(stage):
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
-        return "", ("pg_cone_appearance(pixel, subtractiveDensity, densityKnee, "
-                    "saturationContrast, saturationPivot, shadowChroma, highlightChroma, "
+        return "", ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
+                    "shadowChroma, highlightChroma, "
                     "toneCrossover, toneCrossoverWidth, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
@@ -180,9 +191,17 @@ def stage_call(stage):
         return "", "pg_cone_input(pixel)"
     if stage in ("output_rational", "output_exponential"):
         curve = "PG_COMPRESSION_RATIONAL" if stage == "output_rational" else "PG_COMPRESSION_EXPONENTIAL"
-        arguments = (f"pixel, saturationCompressionAmount, saturationKnee, {curve}, "
-                     "limitToGamut, outputGamut")
+        arguments = (f"pixel, subtractiveDensity, saturationCompressionStrength, saturationKnee, "
+                     f"limitToGamut, gamutSoftness, {curve}, outputGamut, direction")
         return "", "pg_cone_output(" + arguments + ")"
+    if stage in SLOPE_CURVES:
+        curve = SLOPE_CURVES[stage]
+        strength = ("chromaCompressionStrength" if stage == "output_slope_chroma_rational"
+                    else "saturationCompressionStrength")
+        arguments = ("pixel, compressionSlope, slopeSofteningKnee, shadowSlopeTransition, "
+                     f"highlightSlopeTransition, {strength}, saturationKnee, "
+                     f"limitToGamut, gamutSoftness, {curve}, outputGamut, direction")
+        return "", "pg_cone_output_slope(" + arguments + ")"
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -197,7 +216,7 @@ def entry_point(stage):
     }
 """
     diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and
-                  stage not in ("output_rational", "output_exponential") else
+                  stage not in OUTPUT_STAGES else
                   "pg_diagnostic(p_Width, p_Height, p_X, p_Y)")
     return """__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B) {
     float3 pixel = make_float3(p_R, p_G, p_B);
@@ -235,7 +254,7 @@ def main():
     appearance = viewing + header("foundation") + header("core")
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
-        output_stage = stage in ("output_rational", "output_exponential")
+        output_stage = stage in OUTPUT_STAGES
         controls = [control for control in spec if stage in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]

@@ -53,6 +53,7 @@ python_library(
     deps = [
         ":dctl_parser",
         "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
+        "//libraries/color-core:runtime",
     ],
 )
 
@@ -85,7 +86,7 @@ python_test(
 
 python_test(
     name = "numerical",
-    srcs = ["test_numerical.py", "test_stage_chain.py"],
+    srcs = ["test_chroma_slope.py", "test_numerical.py", "test_stage_chain.py"],
     base_module = "tests.dctl",
     deps = [":support"],
 )
