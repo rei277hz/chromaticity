@@ -67,7 +67,7 @@
     {
       "path": "theory/evaluation.md",
       "scope": "shared",
-      "review": "Describes the current six grading stages, complete Stack handoffs, final-energy Output repair, and distinct reference, Blender, and Resolve export boundaries.",
+      "review": "Describes the common grading stages, complete Stack handoffs, Blender and reference H-K repair, and the choice of one Resolve Output stage.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
@@ -88,11 +88,11 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies physical H-K repair from final energy, Subtractive Density, optional Saturation Compression, their mathematical guarantees, and product-specific guard placement.",
+      "review": "Specifies physical H-K repair, Density and Saturation Compression in Blender and the reference. Explains the equivalent Rational shoulder and the separate gamut limiter in Resolve.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/export.py",
-        "products/perceptual-grade-dctl/src/hk_repair.dctlh",
+        "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/cone_output.dctlh",
         "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py",
         "products/perceptual-grade-next-blender/tools/template_build/guard_graph.py",

@@ -63,14 +63,14 @@ def active_grade(width):
         "appearance": dict(saturationContrast=1.4, saturationPivot=.35,
                            shadowChroma=.85, highlightChroma=-.6, toneCrossover=.55,
                            toneCrossoverWidth=width),
-        "output_new": dict(saturationCompression=1, saturationKnee=.3, saturationCeiling=2.),
     }
     blender = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
                        appearance=appearance, output=output)
     ref = reference.Settings(
         linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp), tone=asdict(tone),
         adaptance=asdict(adaptance), appearance=asdict(appearance),
-        output_compression=dict(enabled=True, knee=.3, ceiling=2.),
+        output_compression=dict(enabled=output.saturation_compression, knee=output.saturation_knee,
+                                ceiling=output.saturation_ceiling),
     )
     return controls, ref, blender
 
@@ -86,39 +86,47 @@ class DctlParityTests(unittest.TestCase):
         cls.xyz = np.vstack([xyz * gain for gain in (.01, .12, .5, 1., 4., 10.)] + [
             ((0., 0., 0.), (-.1, .2, .05), (-.2, -.1, -.35),
              (.8, -.3, 1.1), (2500., 2000., 1700.), (-2000., -1450., -2400.)),
+            # Negative J_A with positive H exercises Blender's H–K repair.
+            cone_reference.to_xyz(cone_reference.response(-10., 30., 0.)),
         ]).astype(np.float32)
 
     def assert_chain_matches(self, controls, ref, blender):
-        # Reference and Blender use open XYZ output.
-        # Align the DCTL at zero density with gamut limiting off.
-        controls = dict(controls, output_new=dict(controls.get("output_new", {}),
-                                                   subtractiveDensity=0., limitToGamut=0))
         ref = replace(ref, output_density=replace(ref.output_density, amount=0.))
         blender = replace(blender, output=replace(blender.output, density=0.))
-        dctl_xyz = self.xyz
+        wire = self.xyz
         for stage in STAGES:
-            dctl_xyz = oracle.run(stage, dctl_xyz, controls.get(stage))
+            if not stage.startswith("output_"):
+                wire = oracle.run(stage, wire, controls.get(stage))
 
+        # The Rational shoulder approaches knee + 1 / strength.
+        compression = ref.output_compression
+        strength = 1. / (compression.ceiling - compression.knee) if compression.enabled else 0.
+        dctl_xyz = oracle.run("output_rational", wire, dict(
+            saturationCompressionStrength=strength, saturationKnee=compression.knee,
+            subtractiveDensity=0., limitToGamut=0,
+        ))
+
+        # Resolve preserves signed rays. Blender still repairs H–K before compression.
         with np.errstate(divide="raise", invalid="raise"):
-            outputs = {"reference XYZ": reference.Model(ref).forward_xyz(self.xyz)}
+            resolve_reference = reference.Model(ref, hk_guard=False).forward_xyz(self.xyz)
+            blender_reference = reference.Model(ref).forward_xyz(self.xyz)
+        self.assert_xyz_close("Resolve", dctl_xyz, resolve_reference)
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             working = reference.Model(ref, space)
             rgb = self.xyz @ working.xyz_to_rgb.T
             alpha = np.linspace(0., 1., len(rgb))
             result = prepare(replace(blender, space=space)).forward_rgb_open(np.column_stack((rgb, alpha)))
             np.testing.assert_array_equal(result[:, 3], alpha)
-            outputs[space] = result[:, :3] @ working.rgb_to_xyz.T
-
-        # Each DCTL boundary stores float32, including the bounded HDR cone wire.
-        # Apply the released DCTL host's 0.1% per-pixel XYZ peak tolerance.
-        tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(dctl_xyz), axis=1))
-        for name, result in outputs.items():
-            with self.subTest(model=name):
-                error = np.max(abs(result - dctl_xyz), axis=1)
-                worst = np.argmax(error / tolerance)
-                self.assertTrue(np.all(error <= tolerance),
-                                (self.xyz[worst], dctl_xyz[worst], result[worst], tolerance[worst]))
+            self.assert_xyz_close(space, result[:, :3] @ working.rgb_to_xyz.T, blender_reference)
         return dctl_xyz
+
+    def assert_xyz_close(self, name, result, expected):
+        with self.subTest(model=name):
+            tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(expected), axis=1))
+            error = np.max(abs(result - expected), axis=1)
+            worst = np.argmax(error / tolerance)
+            self.assertTrue(np.all(error <= tolerance),
+                            (self.xyz[worst], expected[worst], result[worst], tolerance[worst]))
 
     def test_default_chain_matches_signed_xyz_at_zero_density(self):
         self.assert_chain_matches({}, reference.Settings(), Settings())
@@ -243,16 +251,20 @@ class DctlParityTests(unittest.TestCase):
                 tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(wire), axis=1))
                 np.testing.assert_array_less(np.max(abs(restored - wire), axis=1), tolerance)
 
-    def test_output_rejects_unordered_knee_and_ceiling_even_when_disabled(self):
+    def test_dctl_rational_output_rejects_invalid_knee_and_strength(self):
         wire = oracle.run("input_new", ((.2, .4, .3),))
         magenta_xyz = reference.rgb_matrix("Linear Rec.709") @ (1., 0., 1.)
+        for knee, strength in ((-.01, 0.), (2.01, 2.), (.3, -.01), (.3, 4.01)):
+            with self.subTest(knee=knee, strength=strength):
+                invalid = oracle.run("output_rational", wire, dict(
+                    saturationKnee=knee, saturationCompressionStrength=strength,
+                ), x=60)
+                np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
+
+    def test_output_rejects_unordered_knee_and_ceiling_even_when_disabled(self):
         for enabled in (False, True):
             for knee, ceiling in ((.8, .8), (1.1, .9)):
                 with self.subTest(enabled=enabled, knee=knee, ceiling=ceiling):
-                    invalid = oracle.run("output_new", wire, dict(
-                        saturationCompression=int(enabled), saturationKnee=knee, saturationCeiling=ceiling,
-                    ), x=60)
-                    np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
                     with self.assertRaises(ValueError):
                         reference.Settings(output_compression=dict(enabled=enabled, knee=knee, ceiling=ceiling))
                     with self.assertRaises(ValueError):

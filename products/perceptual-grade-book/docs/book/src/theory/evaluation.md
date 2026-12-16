@@ -1,20 +1,22 @@
 # Evaluation and interpolation
 
 The analytic reference in `libraries/perceptual-grade-reference` defines the
-current forward stages and inverse contract. Resolve evaluates its seven DCTL
-files serially. Blender prepares the same grading stages in a native Grade
-graph and samples complete ordered Grade Stacks into a cube.
+forward stages and inverse contract. A Resolve chain uses six common DCTL
+files followed by one of five XYZ Output variants. Blender prepares a native
+Grade graph and samples complete ordered Grade Stacks into a cube.
 
 ## From appearance to RGB
 
 The shared order is Linear, cone encoding and chart opening, Warp, Tone,
-Adaptance, Appearance, chart closing, H–K repair, Density, optional saturation
-compression and decoding. Output repair uses the final physical chart energy
-as its reference. The complete reference `Model` accepts signed input and its
-forward path has no default AP1 cube projection. Resolve accepts and returns
-scene-linear XYZ D65. Blender converts through its selected working RGB space.
+Adaptance, Appearance and chart closing. Blender and the default reference
+model then use the final physical chart energy for H–K repair, followed by
+Density, optional saturation compression and decoding. The reference accepts
+signed input and its forward path has no default AP1 cube projection.
+Resolve accepts and returns scene-linear XYZ D65. Its [Output variants](hk-guard.md)
+operate directly on the signed physical chart and can limit the result to a
+selected RGB gamut. Blender converts through its selected working RGB space.
 
-After the shared Output effects, Blender's standalone Shader and Compositor
+After the Output effects, Blender's standalone Shader and Compositor
 Grades apply a boundary in linear ACEScg/AP1. With an identity Grade (including
 zero Density), a source already inside \([0,1024]^3\) in AP1 passes through
 exactly. Otherwise, nonpositive energy maps to black and energy at or above

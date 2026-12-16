@@ -6,16 +6,18 @@ execution. Choose the tests that exercise the changed contract.
 ## Shared model and DCTL sources
 
 The `preparation` target includes `test_dctl_parity.py`. A compiled test host
-runs the seven generated DCTLs in order, with float32 values at each stage
-boundary. The test compares final XYZ D65 with the reference model and the
-open-range Blender CPU evaluation used by Stack baking (`forward_rgb_open`).
-It runs the Blender calculation in Linear Rec.709, Linear Rec.2020 and ACEScg,
-converts each result back to XYZ, and checks exact alpha passthrough.
+runs the six shared DCTLs followed by Rational XYZ Output with gamut limiting
+off. Each stage boundary uses float32. The test disables H–K repair in the
+reference model for the Resolve comparison and enables it for the open-range
+Blender CPU path used by Stack baking (`forward_rgb_open`). Both paths use
+zero Density. The test runs Blender calculations in Linear Rec.709, Linear
+Rec.2020 and ACEScg, converts each result back to XYZ D65 and checks exact
+alpha passthrough.
 
-The samples include black, mixed-sign XYZ and positive and negative HDR.
-The test covers the source defaults and a grade with all six stages active
+The samples include black, mixed-sign XYZ, a color that triggers H–K repair
+and positive and negative HDR. The test covers a neutral grade and an active grade
 at three Appearance crossover widths. For each pixel, the largest absolute
-XYZ component error may be at most 0.1% of that pixel's largest absolute DCTL
+XYZ component error may be at most 0.1% of that pixel's largest absolute reference
 output component, with an absolute tolerance floor of \(10^{-7}\). Native
 Blender tests exercise the generated node graph and the standalone Grade's AP1
 output guard. Resolve GPU execution and its localized controls require
