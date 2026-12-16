@@ -101,3 +101,18 @@ python_test(
     },
     deps = [":support"],
 )
+
+python_test(
+    name = "output_comparison",
+    srcs = ["test_output_comparison.py"],
+    base_module = "tests.dctl",
+    resources = {
+        "browser.mjs": "output_comparison.mjs",
+        "index.html": "//products/perceptual-grade-dctl:output_comparison[html]",
+        "site.zip": "//products/perceptual-grade-dctl:output_comparison[zip]",
+    },
+    deps = [
+        ":dctl_reference",
+        "//products/perceptual-grade-book/diagrams:browser_fixtures",
+    ],
+)

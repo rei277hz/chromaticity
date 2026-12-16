@@ -108,3 +108,31 @@ export_file(
     src = "README.md",
     visibility = ["PUBLIC"],
 )
+
+source_tree(
+    name = "comparison_sources",
+    srcs = {path[len("comparison/"):]: path for path in glob(["comparison/*"])},
+)
+
+python_tool(
+    name = "comparison_builder",
+    main_module = "pg_dctl_tools.build_comparison",
+    srcs = {"pg_dctl_tools/build_comparison.py": "tools/build_comparison.py"},
+    deps = ["//libraries/color-core:runtime", "//libraries/perceptual-grade-reference:model_code"],
+)
+
+generate(
+    name = "output_comparison",
+    args = [
+        "--sources", "$(location :comparison_sources)",
+        "--dctl", "$(location :sources)",
+        "--license", "LICENSE-MIT", "$(location //:license_mit)",
+        "--license", "LICENSE-APACHE", "$(location //:license_apache)",
+    ],
+    outputs = {
+        "html": "index.html",
+        "zip": "output-comparison.zip",
+    },
+    tool = ":comparison_builder",
+    visibility = ["PUBLIC"],
+)
