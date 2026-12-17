@@ -1,12 +1,11 @@
-"""Build the offline C–J comparison with the same cusp tables as XYZ Output."""
+"""Build the offline C–J comparison of both Direct Focus variants."""
 import argparse
 import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from color_tools.color_core import linear
 from color_tools.color_core.modcam16 import GAMMA
-from color_tools.color_core.output_focus import ANCHORS, cusp_table
+from color_tools.color_core.output_focus import ANCHORS
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.cube import white_response
 
@@ -14,24 +13,20 @@ from color_tools.perceptual_grade_reference.cube import white_response
 def parameters(dctl):
     controls = json.loads((dctl / "ui-spec.json").read_text())
     labels = json.loads((dctl / "cone-locales.json").read_text())["en"]
-    sliders = {}
-    for item in controls:
-        if item["type"] == "DCTLUI_SLIDER_FLOAT" and any(
-                stage.startswith("output_") for stage in item["stages"]):
-            sliders[item["name"]] = {key: item[key] for key in ("default", "min", "max", "step")}
-            sliders[item["name"]]["label"] = labels[item["label_id"]]
+
+    def sliders(stage):
+        result = {}
+        for item in controls:
+            if item["type"] == "DCTLUI_SLIDER_FLOAT" and stage in item["stages"]:
+                ui = {key: item[key] for key in ("default", "min", "max", "step")}
+                result[item["name"]] = dict(ui, label=labels[item["label_id"]])
+        return result
 
     fl, aw = response_constants(203.)
-    selector = next(item for item in controls if item["name"] == "outputGamut")
-    spaces = {"G_AP1": "ACEScg", "G_REC2020": "Linear Rec.2020", "G_REC709": "Linear Rec.709"}
-    gamuts = []
-    for key, label in zip(*selector["options"], strict=True):
-        space = spaces[key]
-        adaptation = linear.bradford(linear.D65, linear.SPACES[space][1])
-        matrix = linear.mm(linear.xyz_to_rgb(space), adaptation)
-        knots, heights = cusp_table(fl, aw, matrix)
-        gamuts.append(dict(name=labels[label], hue=knots.tolist(), j=heights.tolist()))
-    return dict(sliders=sliders, gamuts=gamuts, gamut=selector["default"], anchors=ANCHORS,
+    direct = sliders("output_direct_focus_chroma_rational")
+    density = sliders("output_direct_focus_density_rational")
+    return dict(sliders=dict(direct=direct, density=density),
+                anchors=ANCHORS,
                 white=100. * (3.05 * white_response(fl) / aw) ** GAMMA)
 
 

@@ -740,6 +740,7 @@ python_test(
         "dctl_sources": "//products/perceptual-grade-dctl:sources",
         "next_sources": "//products/perceptual-grade-next-blender:book_reference_sources",
         "next_tests": ":technical_report_audit_tests",
+        "reference_proofs": "//libraries/perceptual-grade-reference/proofs:sources",
         "reference_sources": "//libraries/perceptual-grade-reference:sources",
         "warp_proof": "//products/perceptual-grade-next-blender:warp6_sources",
     },

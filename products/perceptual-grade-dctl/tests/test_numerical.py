@@ -6,7 +6,8 @@ from color_tools.perceptual_grade_reference.dctl_stages import ToneStage
 from color_tools.perceptual_grade_reference.model import rgb_matrix
 from tests.support import cone_reference as cone, dctl_reference as reference, oracle
 
-OUTPUTS = ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational")
+OUTPUTS = ("output_slope_chroma_rational", "output_focus_chroma_rational",
+           "output_direct_focus_chroma_rational", "output_direct_focus_density_rational")
 SAMPLES = np.array([[.25, .18, .04], [.15, .07, .42], [.5, .8, .2], [3., 1., .8],
                     [-.09, -.07, -.04], [1.e-6, 2.e-6, 5.e-6]], dtype=np.float32)
 
@@ -286,7 +287,9 @@ class NumericalTests(unittest.TestCase):
                             settings = dict(outputGamut=gamut, chromaCompressionStrength=amount,
                                             saturationKnee=knee)
                             # This check isolates the limiter along a constant-J ray.
-                            if stage != "output_slope_chroma_rational":
+                            if stage == "output_direct_focus_density_rational":
+                                settings["focusDensity"] = 0.
+                            elif stage != "output_slope_chroma_rational":
                                 settings["maximumSlope"] = 0.
                             xyz = self.compare(stage, wire, settings)
                             result = cone.appearance(cone.from_xyz(xyz))
@@ -309,6 +312,23 @@ class NumericalTests(unittest.TestCase):
                 with self.subTest(stage=stage, settings=settings):
                     np.testing.assert_allclose(oracle.run(stage, wire, settings, x=60),
                                                magenta[None, :], rtol=1.e-6)
+
+    def test_density_range_is_validated_in_both_directions(self):
+        stage = "output_direct_focus_density_rational"
+        wire = cone.response([35., 120.], [45., -80.], [10., 32.]).astype("f4")
+        magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
+        for density in (-.01, 1.0000001, 1.01, np.nan, np.inf):
+            for direction in (0, 1):
+                with self.subTest(density=density, direction=direction):
+                    actual = oracle.run(stage, wire, {
+                        "focusDensity": density,
+                        "saturationKnee": 2.,
+                        "direction": direction,
+                        "limitToGamut": 0,
+                    }, x=60)
+                    np.testing.assert_allclose(
+                        actual, np.tile(magenta, (len(wire), 1)), rtol=1.e-6,
+                    )
 
     def test_output_limit_switch_bypasses_gamut_at_zero_compression(self):
         wire = cone.from_xyz(np.array([[2048., -512., 1536.], [1.2, .2, .1]])).astype("f4")

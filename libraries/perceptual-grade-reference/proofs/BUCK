@@ -3,6 +3,7 @@ load("//build_defs:artifacts.bzl", "generate", "source_tree")
 source_tree(
     name = "sources",
     srcs = {path: path for path in glob(["PerceptualGrade/*.lean"])},
+    visibility = ["//products/perceptual-grade-next-blender/tests:technical_report_audit"],
 )
 
 generate(

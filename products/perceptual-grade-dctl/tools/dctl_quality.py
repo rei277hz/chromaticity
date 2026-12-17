@@ -7,7 +7,6 @@ import numpy as np
 from color_tools.perceptual_grade_reference.model import rgb_matrix
 
 from tests.support import cone_reference as cone, dctl_reference as reference, oracle
-from tests.support.dctl import STAGES
 
 XYZ = "Linear XYZ D65, 203-nit reference white"
 CONE = "Raw modCAM16 cone responses"
@@ -38,11 +37,10 @@ def cases():
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
         "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
                             shadowChroma=.3, highlightChroma=-.2),
-        "output_slope_chroma_rational": dict(chromaCompressionStrength=2., compressionSlope=.2),
-        "output_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
-                                             focusJ30=15., focusJ270=-15.),
         "output_direct_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
                                                     directJ30=75., directJ270=25.),
+        "output_direct_focus_density_rational": dict(chromaCompressionStrength=2., focusDensity=.6,
+                                                     directJ30=75., directJ270=25.),
     }
 
 
@@ -64,9 +62,9 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
-    output_stages = tuple(stage for stage in STAGES if stage.startswith("output_"))
+    output_stages = tuple(stage for stage in settings if stage.startswith("output_"))
     reversible = ("warp6", "tone_stage", "adaptation", "appearance")
-    for stage in STAGES:
+    for stage in settings:
         inputs = wire if stage in (*reversible, *output_stages) else pixels
         space = CONE if stage in ("input_new", *reversible) else XYZ
         result = oracle.run(stage, inputs, settings[stage])
@@ -99,16 +97,16 @@ def run(output, size):
         results[name + "_round_trip"] = metrics(
             restored, actual_chain, pixels,
             comparison="Forward and inverse Output with limiting off", space=CONE)
-    rational_settings = settings["output_slope_chroma_rational"]
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
-    results["chain_export_after_undo"] = metrics(
-        oracle.run("output_slope_chroma_rational", actual_chain, rational_settings),
-        reference.apply("output_slope_chroma_rational", baseline_chain, rational_settings),
-        pixels, comparison="Rational export after undoing all four grades", space=XYZ)
+    for stage in output_stages:
+        results[stage + "_after_undo"] = metrics(
+            oracle.run(stage, actual_chain, settings[stage]),
+            reference.apply(stage, baseline_chain, settings[stage]),
+            pixels, comparison="Export after undoing all four grades", space=XYZ)
     report = dict(samples=len(pixels), output_round_trip_samples=len(pixels),
                   controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)

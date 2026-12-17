@@ -21,7 +21,8 @@ def main():
                         appearance=AppearanceSettings(**request.get('appearance', {})),
                         output_density=OutputDensitySettings(**request.get('output_density', {})),
                         output_compression=OutputCompressionSettings(**request.get('output_compression', {})),
-                        output_direct_focus=request.get('output_direct_focus'))
+                        output_direct_focus=request.get('output_direct_focus'),
+                        output_direct_focus_density=request.get('output_direct_focus_density'))
     model = Model(settings, request.get('space', 'Linear Rec.709'), hk_guard=request.get('hk_guard', True))
     operation = request.get('operation', 'forward')
     if operation == 'forward':

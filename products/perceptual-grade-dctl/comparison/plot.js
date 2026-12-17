@@ -1,4 +1,4 @@
-const palette = {slope: "#55dbe6", focus: "#ffac6e", direct: "#bc9aff", text: "#e6edf8", dim: "#97a5b9"};
+const palette = {direct: "#bc9aff", density: "#55dbe6", text: "#e6edf8", dim: "#97a5b9"};
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const num = (value, places = 2) => Number(value.toFixed(places)).toFixed(places).replace("-", "−");
 const signed = (value, places) => (Number(value.toFixed(places)) > 0 ? "+" : "") + num(value, places);
@@ -27,7 +27,6 @@ function surface(canvas) {
     ctx.fillStyle = color;
     ctx.beginPath();
     if (shape === "round") ctx.arc(x, y, radius, 0, 2 * Math.PI);
-    else if (shape === "square") ctx.rect(x - radius, y - radius, 2 * radius, 2 * radius);
     else if (shape === "triangle") {
       ctx.moveTo(x, y - radius * 1.3);
       ctx.lineTo(x + radius * 1.15, y + radius * .8);
@@ -50,7 +49,7 @@ function stepFor(span, count) {
 }
 
 function renderPlot(canvas, state, result) {
-  const {focus: focal, direct} = result.points;
+  const {points: focus} = result;
   const {ctx, width, height, line, dot} = surface(canvas);
   const {C, J, view, field} = state;
   const narrow = width < 560;
@@ -138,40 +137,31 @@ function renderPlot(canvas, state, result) {
     if (side === "left") label(name, left + 5, py, color);
     else label(name, right - 5, py, color, true);
   }
-  // Combine repeated levels, even when just two variants share a setting.
-  function groups(key) {
+  // Coincident settings share one guide.
+  function groups(source, key) {
     const levels = new Map();
     for (const id of keys) {
-      const v = state[id][key];
-      if (!levels.has(v)) levels.set(v, []);
-      levels.get(v).push(id);
+      const value = source[id][key];
+      if (!levels.has(value)) levels.set(value, []);
+      levels.get(value).push(id);
     }
     return levels;
   }
   const guideColor = ids => ids.length === 1 ? palette[ids[0]] : "#bbc3d0";
-  const guideTitle = (ids, title) => ids.length === 2 ?
-    ids.map(id => variants[id][0]).join("+") + " " + title : title;
   for (const sign of [1, -1]) {
     const mark = (value, title) => title + "  " + num(value * sign, Number.isInteger(value) ? 0 : 1);
-    const merged = Math.abs(focal.cusp - focal.F) < 1e-7;
-    if (sign > 0 || focal.F !== 0) {
-      guide(sign * focal.F, mark(focal.F, merged ? "Cusp · Focus" : "Focus"), palette.focus, [6, 5]);
-    }
-    if (sign > 0 || direct.F !== 0) {
-      guide(sign * direct.F, mark(direct.F, "Direct"), palette.direct, [3, 4], "left");
-    }
-    if (!merged) guide(sign * focal.cusp, mark(focal.cusp, "Cusp"), "#bbc3d0", [2, 4]);
     guide(sign * 100, sign > 0 ? "Unit white  100" : "−100", "#b3bdcd", [8, 6]);
-    for (const [key, title] of [["shadowSlopeTransition", "Shadow"], ["highlightSlopeTransition", "Highlight"]]) {
-      for (const [level, ids] of groups(key)) {
-        guide(sign * level, mark(level, guideTitle(ids, title)), guideColor(ids), [3, 6],
-              ids[0] === "focus" ? "left" : "right");
+    for (const [key, title] of [["F", "Focus J"], ["shadowSlopeTransition", "Shadow"], ["highlightSlopeTransition", "Highlight"]]) {
+      for (const [level, ids] of groups(focus, key)) {
+        if (level === 0 && sign < 0) continue;
+        guide(sign * level, mark(level, title), guideColor(ids), key === "F" ? [6, 5] : [3, 6],
+              key === "F" ? "left" : "right");
       }
     }
-    if (focal.F !== spec.white) guide(sign * spec.white, mark(spec.white, "Cube white"), "#bbc3d0", [8, 5]);
+    guide(sign * spec.white, mark(spec.white, "Cube white"), "#bbc3d0", [8, 5]);
   }
 
-  for (const [k, ids] of groups("saturationKnee")) {
+  for (const [k, ids] of groups(state, "saturationKnee")) {
     const edge = j => [x(Math.abs(j) * k), y(j)];
     const a = view.j, b = a + view.h;
     const points = [edge(a), ...(a < 0 && b > 0 ? [edge(0)] : []), edge(b)];
@@ -185,7 +175,7 @@ function renderPlot(canvas, state, result) {
     line(points, color + "ba", 1.35, [5, 5]);
     const j = Math.abs(b) >= Math.abs(a) ? b - view.h * .05 : a + view.h * .05;
     const px = edge(j)[0];
-    if (px >= left && px <= right) label(guideTitle(ids, "Knee") + "  " + num(k), px + 3, y(j), color);
+    if (px >= left && px <= right) label("Knee  " + num(k), px + 3, y(j), color);
   }
 
   if (field !== "off") {
@@ -224,8 +214,8 @@ function renderPlot(canvas, state, result) {
     const r = result[key], color = palette[key];
     const layers = keys.slice(i + 1).filter(other =>
       Math.abs(r.axisSlope - result[other].axisSlope) < 1e-9 && (r.axisSlope === 0 ||
-        (state[key].shadowSlopeTransition === state[other].shadowSlopeTransition &&
-         state[key].highlightSlopeTransition === state[other].highlightSlopeTransition))).length;
+        (focus[key].shadowSlopeTransition === focus[other].shadowSlopeTransition &&
+         focus[key].highlightSlopeTransition === focus[other].highlightSlopeTransition))).length;
     const start = Math.min(r.knee.c, C);
     const end = Math.max(r.knee.c, C);
     trace(r, 0, start, color + "88", 1.5 + 2.5 * layers, [4, 5]);
@@ -265,7 +255,7 @@ function renderPlot(canvas, state, result) {
     if (r.removed > 0 && inside(x(r.c), y(r.j))) {
       const count = later.filter(o => near(o, r)).length;
       const shared = count || keys.slice(0, i).some(k => near(result[k], r));
-      const shape = shared ? "round" : {slope: "round", focus: "square", direct: "triangle"}[key];
+      const shape = shared || key === "density" ? "round" : "triangle";
       const radius = shared ? 3 + 3.5 * count : 5;
       dot(x(r.c), y(r.j), radius + 1, "#10141b", shape);
       dot(x(r.c), y(r.j), radius, color, shape);
@@ -290,21 +280,16 @@ function renderPlot(canvas, state, result) {
 }
 
 function renderProfile(canvas, state, points) {
-  const {ctx, width, height, line, dot} = surface(canvas);
+  const {width, height, line, dot} = surface(canvas);
   const x = hue => 8 + hue / 360 * (width - 16);
-  const profile = Array.from({length: 361}, (_, h) => Model.focalPoint(state.gamut, h, state.focus));
-  const peak = Math.max(100, ...profile.map(f => f.F));
-  const top = Math.min(spec.white, 100 * Math.ceil(peak / 100));
-  document.getElementById("profile-range").textContent = "J 0–" + num(top, 0);
-  const y = j => height - 7 - j / top * (height - 14);
+  const y = j => height - 7 - j / 100 * (height - 14);
   for (const hue of spec.anchors) line([[x(hue), 0], [x(hue), height]], "#252c38");
-  const original = profile.map((f, h) => [x(h), y(f.cusp)]);
-  const adjusted = profile.map((f, h) => [x(h), y(f.F)]);
-  line(original, "#a1acbc", 1.5, [3, 3]);
-  line(adjusted, palette.focus, 1.85);
-  line(profile.map((_, h) => [x(h), y(Model.directPoint(h, state.direct).F)]), palette.direct, 2, [7, 3]);
+  for (const key of keys) {
+    const profile = Array.from({length: 361}, (_, h) => [x(h), y(Model.handleAt(h, state[key]))]);
+    line(profile, palette[key], 2, key === "density" ? [7, 3] : []);
+  }
   const cursor = x(state.hue);
   line([[cursor, 0], [cursor, height]], "#ffffff77");
-  dot(cursor, y(points.focus.F), 4, palette.focus);
-  dot(cursor, y(points.direct.F), 3, palette.direct);
+  dot(cursor, y(points.direct.F), 5, palette.direct);
+  dot(cursor, y(points.density.F), 3, palette.density);
 }

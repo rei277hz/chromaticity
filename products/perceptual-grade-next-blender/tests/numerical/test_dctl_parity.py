@@ -13,13 +13,15 @@ from color_tools.kernel.warp6 import project
 from color_tools.perceptual_grade_reference import model as reference
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
 from color_tools.perceptual_grade_reference.output_direct import (
-    DirectFocusDomainError, DirectFocusOutputSettings, direct_focus_output,
+    DirectFocusDensityOutputSettings, DirectFocusDomainError, DirectFocusOutputSettings,
+    direct_focus_output,
 )
 from tests.support import cone_reference, dctl_reference, oracle
 from tests.support.dctl import STAGES
 
 
 DIRECT = "output_direct_focus_chroma_rational"
+DENSITY = "output_direct_focus_density_rational"
 
 
 def direct_focus_controls(settings):
@@ -30,6 +32,18 @@ def direct_focus_controls(settings):
         "highlightSlopeTransition": settings.highlight,
         "maximumSlope": settings.maximum_slope,
         "focusDistance": settings.distance,
+        "limitToGamut": int(settings.limit_to_gamut),
+        "outputGamut": settings.gamut,
+        **{f"directJ{angle}": value
+           for angle, value in zip(range(30, 360, 60), settings.handles)},
+    }
+
+
+def density_controls(settings):
+    return {
+        "chromaCompressionStrength": settings.amount,
+        "saturationKnee": settings.knee,
+        "focusDensity": settings.focus_density,
         "limitToGamut": int(settings.limit_to_gamut),
         "outputGamut": settings.gamut,
         **{f"directJ{angle}": value
@@ -134,6 +148,15 @@ class DctlParityTests(unittest.TestCase):
             blender_reference = reference.Model(ref).forward_xyz(self.xyz)
         direct_xyz = oracle.run(DIRECT, wire, direct_focus_controls(direct))
         self.assert_wire_close(DIRECT, direct_xyz, direct_reference)
+        density = DirectFocusDensityOutputSettings(
+            amount=direct.amount, knee=direct.knee, focus_density=.4,
+            handles=direct.handles, limit_to_gamut=False,
+        )
+        density_reference = reference.Model(
+            replace(shared, output_direct_focus_density=density), hk_guard=False,
+        ).forward_xyz(self.xyz)
+        density_xyz = oracle.run(DENSITY, wire, density_controls(density))
+        self.assert_wire_close(DENSITY, density_xyz, density_reference)
 
         # Other Resolve variants use their independent test equations.
         expected_wire = cone_reference.from_xyz(raw)
@@ -175,6 +198,48 @@ class DctlParityTests(unittest.TestCase):
         self.assert_wire_close("inverse", restored, inverse)
         self.assert_wire_close("round trip", restored, wire)
         return actual
+
+    def assert_density_round_trip(self, wire, settings):
+        controls = density_controls(settings)
+        actual = oracle.run(DENSITY, wire, controls)
+        expected = direct_focus_output(wire, settings)
+        self.assert_wire_close("density forward", actual, expected)
+        restored = oracle.run(DENSITY, actual, dict(controls, direction=1))
+        inverse = direct_focus_output(expected, settings, inverse=True)
+        self.assert_wire_close("density inverse", restored, inverse)
+        self.assert_wire_close("density round trip", restored, wire)
+        return actual
+
+    def test_density_round_trips_limited_interiors_in_each_gamut(self):
+        interior_rgb = np.array(((.25, .27, .30), (.12, .13, .12),
+                                 (.55, .52, .50), (.80, .78, .82)))
+        for gamut in range(3):
+            settings = DirectFocusDensityOutputSettings(
+                amount=.85, knee=.65, focus_density=.8,
+                handles=(5., 35., 65., 90., 70., 20.), gamut=gamut,
+            )
+            matrix = cone_reference.output_gamut_matrix(gamut)
+            xyz = interior_rgb @ np.linalg.inv(matrix).T
+            wire = cone_reference.from_xyz(xyz).astype(np.float32)
+            with self.subTest(gamut=gamut):
+                actual = self.assert_density_round_trip(wire, settings)
+                rgb = actual @ matrix.T
+                self.assertTrue(np.all((rgb > 0.) & (rgb < 1024.)), rgb)
+
+    def test_density_zero_matches_horizontal_direct_focus_defaults(self):
+        wire = cone_reference.response([12., 45., -80.], [15., -36., 42.],
+                                       [8., 19., -20.]).astype(np.float32)
+        density = DirectFocusDensityOutputSettings(
+            amount=.7, knee=1.2, focus_density=0., limit_to_gamut=False,
+        )
+        direct = DirectFocusOutputSettings(
+            amount=.7, knee=1.2, maximum_slope=0., shadow=10., highlight=985.,
+            distance=1., limit_to_gamut=False,
+        )
+        np.testing.assert_array_equal(
+            self.assert_density_round_trip(wire, density),
+            self.assert_direct_focus_round_trip(wire, direct),
+        )
 
     def test_direct_focus_unlimited_is_independent_of_output_gamut(self):
         heights = np.array([8., 22., 75., 180., 420., 820., -12., -64., -240., -760.])

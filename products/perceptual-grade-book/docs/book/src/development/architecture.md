@@ -87,7 +87,7 @@ individual lifecycle contracts.
 ## Resolve DCTL product
 
 The DCTL build assembles shared `.dctlh` fragments with localized control
-declarations. Each language edition contains nine DCTL files. The release
+declarations. Each language edition contains ten DCTL files. The release
 includes both English and Simplified Chinese.
 
 | Position | DCTL | Boundary |
@@ -98,7 +98,7 @@ includes both English and Simplified Chinese.
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
 | 5 | Cone Appearance | Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
-| 6 | XYZ Output | Rational chroma compression with a fixed slope, a cusp-relative focus or a direct focus, optional gamut limiting and decode to scene-linear XYZ D65 |
+| 6 | XYZ Output | Slope, Focus, Direct Focus or Direct Focus Density compression, optional gamut limiting and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL

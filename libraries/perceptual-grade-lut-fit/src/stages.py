@@ -31,9 +31,9 @@ _ANCHORS = np.r_[0., 100. * _TONE.target[1:]]
 _PICKER_SCALE = 34.09902169100728 / 75.
 
 
-def slope_limit(knee):
+def slope_limit(knee, *, xp=jnp):
     """Keep the knee intersection derivative at least 0.10 for either sign."""
-    return .9 / jnp.maximum(.9, knee)
+    return .9 / xp.maximum(.9, knee)
 
 
 def slope_fraction(knee, slope):

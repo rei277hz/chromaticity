@@ -15,21 +15,22 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-6-XYZ-Output-Slope-Chroma-Rational.dctl` | Signed slope with shadow and highlight transitions |
 | `Perceptual-Grade-6-XYZ-Output-Focus-Chroma-Rational.dctl` | Hue-dependent slope from the selected gamut's unit-cube cusp and six adjustable offsets |
 | `Perceptual-Grade-6-XYZ-Output-Direct-Focus-Chroma-Rational.dctl` | Hue-dependent slope from six absolute focus lightnesses |
+| `Perceptual-Grade-6-XYZ-Output-Direct-Focus-Density-Rational.dctl` | Direct Focus with one density control and implicit slope easing |
 
 ## Install and use
 
-1. Build both locales. Buck prints the directory containing 18 DCTL files,
-   nine English files and nine Simplified Chinese files.
+1. Build both locales. Buck prints the directory containing 20 DCTL files,
+   ten English files and ten Simplified Chinese files.
 
    ```sh
    buck2 build --remote-only //products/perceptual-grade-dctl:dctl --show-output
    ```
 
 2. In Resolve's **Project Settings → Color Management → Lookup Tables**, open
-   the LUT folder and install the nine English files or the nine Simplified
+   the LUT folder and install the ten English files or the ten Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
-   Use one Appearance node and choose one of the three Output variants.
+   Use one Appearance node and choose one of the four Output variants.
    For an existing grade, keep a copy of the previous DCTLs and recheck each
    Output setting. The control layout and high-chroma behavior have changed.
 3. If your node graph works in RGB or log, place a Color Space Transform before
@@ -51,7 +52,7 @@ complete grade, place inverse copies in reverse order: XYZ Output, Appearance,
 Adaptation, Tone, then Warp. In inverse mode, XYZ Output takes linear XYZ and
 restores cone responses for the preceding node.
 Use matching settings and Peak Nits. With gamut limiting enabled, inverse
-Output requires a color inside the cube. With limiting off, all three
+Output requires a color inside the cube. With limiting off, all four
 variants support inversion at zero lightness.
 
 Warp has six fixed input hues at 60° intervals in the modCAM16 opponent plane:
@@ -98,14 +99,13 @@ near neutral before converting stops to a multiplier.
 
 ## XYZ Output
 
-All variants return linear XYZ D65. To compare them, disable **Limit to
-Gamut**, set **Saturation Knee** to 0.4 and **Chroma Compression Strength**
-to 2. Leave the other controls at reset. Slope preserves lightness in this
-example. Focus moves compressed colors toward the lightness of the cusp
-at their hue. Direct Focus moves them toward `|J_A| = 50` at every hue.
+All variants return linear XYZ D65. Direct Focus Density uses the same
+absolute focus handles and rational chroma shoulder as Direct Focus. Density
+zero keeps lightness horizontal while chroma compresses. Increasing density
+moves lightness toward the interpolated Direct J values.
 **Peak Nits** belongs to Tone and Adaptation. Output has no peak setting.
 
-Chroma `C = hypot(a, b)` is nonnegative. All three preserve hue, use
+Chroma `C = hypot(a, b)` is nonnegative. All four preserve hue, use
 `L = |J_A|`, and restore the sign of `J_A` before limiting. Compression
 starts at `C > k L` for **Saturation Knee** `k` (0–2, default 0.4).
 **Chroma Compression Strength** `q` ranges from 0 to 4 and defaults to 0,
@@ -119,15 +119,17 @@ Inverse    e′ = C′ − C₀       C  = C₀ + e′ / (1 − q e′ / 100)
 ```
 
 [ACES 2.0 gamut compression](https://docs.acescentral.com/system-components/output-transforms/technical-details/gamut-compression/#compression)
-uses a similar Rational curve on colorfulness with a boundary-derived knee
-and width. Here the user sets both, and the shoulder operates on absolute
-modCAM16 chroma. All three paths have closed-form intersections and inverses.
+uses a similar rational curve on colorfulness. Given a target boundary
+`B` and a larger reach `R` on the path, ACES sets its knee at
+`T = B × max(B / R, 0.75)`. The scale `(R − T)(B − T) / (R − B)` maps
+the reach to the boundary. Direct Focus and Direct Focus Density keep
+`C₀` tied to Saturation Knee and use the same `100 / q` width in every
+gamut. For example, at `q = 2`, 50 units of excess chroma compress to 25.
 
-**Keep the slope magnitude times Saturation Knee at or below 0.90.**
-Use the absolute Compression Slope for Slope and Maximum Slope for either
-Focus variant. At knee 0.4 the full slope range is available. At knee 1
-the limit is 0.90 and at knee 2 it is 0.45. An invalid combination
-produces magenta even at zero strength and in inverse mode.
+The three existing slope-based paths require the slope magnitude times
+Saturation Knee to stay at or below 0.90. An invalid combination produces
+magenta even at zero strength and in inverse mode. Direct Focus Density
+keeps this bound automatically.
 
 ### Slope Chroma Rational
 
@@ -189,12 +191,6 @@ at black and at or above cube white. Interior paths stay ordered because
 `Y′(L) − m k ≥ 1 − 0.90 = 0.10`. The DCTL solves both equations
 analytically, including in reverse.
 
-To reproduce Slope, match the knee, strength and transitions. Set Maximum
-Slope to the absolute value of Compression Slope. Set all six adjustments
-to −100% for a positive slope or +100% for a negative slope. These are
-the limits as `Y(F)` tends to negative or positive infinity. Focus Distance
-has no effect at either endpoint.
-
 **Existing Focus grades** need review. The percentage scale, slope and
 highlight behavior have changed. Previous settings can give different
 results with compression enabled.
@@ -208,10 +204,35 @@ the lightness values directly. The remaining equations, transitions,
 Maximum Slope and Focus Distance are shared with Focus. Changing Output
 Gamut affects only the optional limiter in this variant.
 
-Setting all six handles to zero reproduces a positive Slope with the same
-magnitude. The highest handle value is unit white, so Direct Focus cannot
-place the focus at cube white to reproduce a constant negative slope.
-Steering continues above 100.
+Steering continues above unit white.
+
+### Direct Focus Density Rational
+
+This variant shares Direct Focus's six absolute Direct J handles, chroma
+compression strength, Saturation Knee, gamut limiter and direction. It
+replaces Maximum Slope, both transition sliders and Focus Distance with
+Focus Density ρ, from 0 to 1, default 0.4.
+
+Density and the selected knee k determine the slope limit.
+
+```text
+S = ρ × 0.90 / max(k, 0.90)
+```
+
+For k ≤ 0.90, density directly sets the slope limit. For larger knees, the
+maximum slope falls so S × k ≤ 0.90 for every allowed setting. Density zero
+makes all paths horizontal. Density one selects the largest permitted
+slope limit. The path approaches that limit smoothly as the neutral
+intercept moves away from focus. Focus Distance stays at 1. The default
+density and knee match the default Direct Focus steering.
+
+ACES 2.0 blends the gamut cusp lightness toward middle gray. Its slope
+depends on the neutral intercept's distance from black below focus and
+from peak white above focus, with extra attenuation in the highlights.
+Direct Focus Density uses the six absolute focus handles and fixes the
+transitions at 10 and 985. The physical slope `dL/dC` equals `m (L/10)²`
+below 10 and `m ((H − L)/(H − 985))²` above 985 up to cube white `H`.
+It approaches zero at both endpoints while `m` stays constant on the path.
 
 ### Gamut limiting and inverse
 
@@ -226,8 +247,13 @@ limiting preserves signed colors.
 Inverse reverses the compression shoulder along the same path. With limiting
 on, only colors strictly inside the gamut and below the chroma cap have an
 unambiguous inverse. Clipping and rounding to the compression asymptote
-lose information. An invalid inverse produces magenta, as do invalid cone
-data, unordered slope transitions and uncertifiable Warp sectors.
+lose information. For both Direct Focus variants, Lean proves round trips
+on signed paths without limiting and on the strict RGB interior with
+limiting. Nonzero chroma must stay below the fitted atlas cutoff after RGB
+face correction. The proof takes the atlas as an input and leaves the
+accuracy of its fitted samples to numerical checks. An invalid inverse
+produces magenta, as do invalid cone data, unordered slope transitions
+and uncertifiable Warp sectors.
 
 ## Offline Output comparison
 
@@ -240,19 +266,18 @@ buck2 test --remote-only //products/perceptual-grade-dctl/tests:output_compariso
 ```
 
 Extract the ZIP and open `index.html` in a browser. The page runs offline.
-It compares forward compression on the physical C–J plane before gamut
-limiting. Output Gamut selects the unit-cube cusp for Focus.
+It compares Direct Focus and Direct Focus Density on the physical C–J plane
+before gamut limiting.
 
 At **DCTL Reset**, compression is off. Dashed lines show possible paths
-through the same input. Select **Matched Compression** to set all knees to
-0.4 and strengths to 2, with a +0.40 Slope and the default Focus steering.
-Drag the point across unit white to see how Focus steers highlights. Use
-the hue graph to compare the two focus lightnesses. **Kodak 2383 Winners** loads only
-the three rounded sets of Output controls from the
-[matched study](../../libraries/perceptual-grade-lut-fit/README.md#winning-output-settings).
-All variants share the same probe. Linked controls use the strictest knee
-limit of the three variants. Relinking copies Slope strength and uses
-the lesser of the Slope knee and that shared limit.
+through the same input. Select **Matched Compression** to set both knees to
+0.4 and strengths to 2. The paths coincide at these settings. Adjust Focus
+Density and drag the input across unit white to see the paths diverge.
+
+**Kodak 2383 Direct Fit** starts from the historical rounded Direct Focus
+fit. Density matches its knee (0.03), strength (1.31), six Direct J values
+and slope limit (0.69). It keeps its own fixed transitions and distance.
+This preset does not include an independent fit for Density.
 
 ## Tone curve overlay
 

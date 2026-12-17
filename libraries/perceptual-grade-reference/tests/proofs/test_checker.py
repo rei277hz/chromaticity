@@ -187,6 +187,8 @@ class ProofTests(unittest.TestCase):
             'direct_focus_capacity_rejects_clipped', 'direct_focus_output_capacity_left_inverse',
             'direct_focus_output_core_roundtrip', 'direct_focus_output_left_inverse',
             'direct_focus_horizontal_roundtrip', 'direct_focus_signed_output_left_inverse',
+            'direct_focus_density_bounds', 'direct_focus_density_signed_output_left_inverse',
+            'direct_focus_density_output_left_inverse',
             'direct_focus_path_preserves_active', 'direct_focus_path_roundtrip',
             'direct_focus_axis_expands_interval', 'direct_focus_intercept_inverse_spec',
             'direct_focus_axis_corrections', 'direct_focus_axis_strict_mono',

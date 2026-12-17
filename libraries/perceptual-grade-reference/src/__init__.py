@@ -11,7 +11,9 @@ from .dctl_stages import (
 from .export import OutputCompressionSettings, OutputDensitySettings
 from .inverse import InverseResult
 from .model import LinearSettings, Model, Settings
-from .output_direct import DirectFocusOutputSettings, direct_focus_output
+from .output_direct import (
+    DirectFocusDensityOutputSettings, DirectFocusOutputSettings, direct_focus_output,
+)
 from .stack import Stack
 from .stack_bake import BakeStack
 from .warp6 import (
@@ -29,6 +31,7 @@ __all__ = (
     "AppearanceSettings",
     "BakeStack",
     "DirectFocusOutputSettings",
+    "DirectFocusDensityOutputSettings",
     "direct_focus_output",
     "InverseResult",
     "LinearSettings",

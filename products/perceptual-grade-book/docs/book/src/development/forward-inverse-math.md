@@ -66,10 +66,23 @@ ranges. H–K repair can alter the state, so a candidate assembled from local
 inverses must be evaluated against the complete forward Grade.
 
 In Resolve, reverse XYZ Output first, then Appearance, Adaptation, Tone
-and Warp. Inverse XYZ Output converts XYZ D65 to cone responses, undoes
-any invertible part of the gamut limiter and retraces the same chroma path.
-It rejects a detected invalid inverse with magenta. Hard clipping loses
-information. Keep the Output variant and all its settings matched.
+and Warp. Inverse XYZ Output converts XYZ D65 to cone responses and retraces
+the same chroma path. Keep the Output variant and settings matched. A
+detected invalid inverse produces magenta.
+
+For both Direct Focus paths, the output preserves the neutral intercept
+and the knee intersection. The inverse recovers them from the mapped point,
+undoes the rational shoulder and restores lightness along the same path.
+The [Lean proof](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/DirectFocusOutput.lean)
+shows that with limiting off this recovers signed lightness and chroma at
+fixed hue in exact arithmetic, including zero steering and horizontal paths.
+
+With limiting enabled, the proof requires lightness strictly between black
+and cube white and a compressed color strictly inside the selected RGB cube.
+For nonzero chroma it also requires a radius below the fitted atlas limit
+after correction against the cube faces. Neutrals skip the atlas lookup.
+Under these conditions the limiter leaves the color unchanged. Clipping
+loses information.
 
 ## Reference full-grade inverse
 

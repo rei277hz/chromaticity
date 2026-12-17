@@ -11,6 +11,7 @@ from color_tools.perceptual_grade_reference.appearance import CAT16, cone_wire, 
 from color_tools.perceptual_grade_reference.model import Model, Settings
 from color_tools.perceptual_grade_reference.output_direct import (
     DirectFocusDomainError,
+    DirectFocusDensityOutputSettings,
     DirectFocusOutputSettings,
     direct_focus_output,
     _CLIPPED_WHITE,
@@ -29,6 +30,56 @@ def _wire_from_xyz(values):
 
 
 class DirectFocusOutputTests(unittest.TestCase):
+    def test_density_settings_bound_the_steering_and_match_default_direct_focus(self):
+        density = DirectFocusDensityOutputSettings(amount=1., limit_to_gamut=False)
+        direct = DirectFocusOutputSettings(amount=1., limit_to_gamut=False)
+        self.assertEqual(density.maximum_slope, .4)
+        wire = np.array([[32., 18., -7.], [75., 42., 13.], [-56., -24., 31.]])
+        np.testing.assert_array_equal(
+            direct_focus_output(wire, density),
+            direct_focus_output(wire, direct),
+        )
+        for knee in (0., .4, .9, 1., 1.5, 2.):
+            for focus_density in (0., .4, 1.):
+                with self.subTest(knee=knee, focus_density=focus_density):
+                    settings = DirectFocusDensityOutputSettings(
+                        amount=.8, knee=knee, focus_density=focus_density,
+                        handles=(5., 35., 65., 90., 70., 20.), limit_to_gamut=False,
+                    )
+                    self.assertGreaterEqual(settings.maximum_slope, 0.)
+                    self.assertLessEqual(settings.maximum_slope, 1.)
+                    self.assertLessEqual(settings.maximum_slope * knee, .9000000001)
+                    output = direct_focus_output(wire, settings)
+                    restored = direct_focus_output(output, settings, inverse=True)
+                    np.testing.assert_allclose(restored, wire, rtol=2.e-11, atol=2.e-11)
+
+    def test_density_settings_reject_invalid_controls_and_competing_variants(self):
+        for value in (-.01, 1.01, np.nan, np.inf):
+            with self.subTest(focus_density=value), self.assertRaises(ValueError):
+                DirectFocusDensityOutputSettings(focus_density=value)
+        with self.assertRaises(ValueError):
+            Settings(output_direct_focus={}, output_direct_focus_density={})
+
+    def test_density_variant_round_trips_limited_interiors_in_each_gamut(self):
+        rgb = np.array([[.22, .24, .18], [.28, .31, .27], [.35, .36, .33]])
+        wire_model = Model(Settings(), "ACEScg")
+        source_xyz = rgb @ wire_model.rgb_to_xyz.T
+        wire = _wire_from_xyz(source_xyz)
+        for gamut in range(3):
+            settings = DirectFocusDensityOutputSettings(
+                amount=.8, knee=.01, focus_density=.8, gamut=gamut,
+            )
+            stage_output = direct_focus_output(wire, settings)
+            self.assertFalse(np.allclose(stage_output, source_xyz))
+            restored = direct_focus_output(stage_output, settings, inverse=True)
+            np.testing.assert_allclose(restored, wire, rtol=3.e-9, atol=3.e-9)
+            model = Model(Settings(output_direct_focus_density=settings,
+                                   output_density={"amount": 0.}), "ACEScg", hk_guard=False)
+            forward = model.forward_xyz(source_xyz)
+            inverse = model.inverse_xyz(forward)
+            self.assertTrue(np.all(inverse.status == "root"), inverse.status)
+            np.testing.assert_allclose(inverse.value, source_xyz, rtol=3.e-8, atol=3.e-8)
+
     def test_unlimited_output_is_invertible_on_the_open_response_domain(self):
         settings = DirectFocusOutputSettings(
             amount=1.3, knee=.3, shadow=30., highlight=900.,
@@ -148,6 +199,31 @@ class DirectFocusOutputTests(unittest.TestCase):
                 self.assertTrue(all(row == [None, None, None] for row in rows))
                 self.assertTrue(all(value is None for value in residuals))
                 self.assertTrue(all(status == "invalid" for status in statuses))
+
+    def test_cli_accepts_density_output_settings(self):
+        values = [[.25, .3, .2]]
+        request = {
+            "operation": "forward",
+            "values": values,
+            "hk_guard": False,
+            "output_density": {"amount": 0.},
+            "output_direct_focus_density": {
+                "amount": .7, "knee": .01, "focus_density": .8,
+                "handles": [20., 30., 45., 60., 55., 35.],
+                "limit_to_gamut": True, "gamut": 2,
+            },
+        }
+        output = io.StringIO()
+        with patch("sys.stdin", io.StringIO(json.dumps(request))), patch("sys.stdout", output):
+            run_cli()
+        result = np.asarray(json.loads(output.getvalue())["value"])
+        expected = Model(
+            Settings(output_density={"amount": 0.},
+                     output_direct_focus_density=request["output_direct_focus_density"]),
+            "Linear Rec.709", hk_guard=False,
+        ).forward(values)
+        self.assertFalse(np.allclose(result, values))
+        np.testing.assert_allclose(result, expected, rtol=2.e-12, atol=2.e-12)
 
 
 if __name__ == "__main__":

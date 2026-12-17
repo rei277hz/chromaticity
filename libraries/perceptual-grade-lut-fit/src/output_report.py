@@ -14,7 +14,8 @@ from .weights import load_profile
 
 def rounded_settings(model, theta):
     """Round to DCTL increments, preserving ordered landmarks and certified Warp."""
-    output_digits = [0 if name.endswith("_ja") or name.startswith(("focus_j_", "direct_j_")) else 2 for name in model.NAMES[output_fit.OUTPUT:]]
+    output_digits = [0 if name.endswith("_ja") or name.startswith(("focus_j_", "direct_j_")) else 2
+                     for name in model.NAMES[output_fit.OUTPUT:]]
     digits = [2, 4, 4, 2, 2, 1, 1, 1, 1, 2, 1, 1, 3, 0,
               *([2, 1, 1, 1, 1] * 6), 2, *([1] * 8), 2, 2, 2, 2, 2, 3, 2, *output_digits]
     rounded = np.array([round(float(value), places)
@@ -23,15 +24,16 @@ def rounded_settings(model, theta):
     if rounded[10] <= rounded[9]:
         rounded[10] = (int(np.floor(rounded[9] * 10)) + 1) / 10
         adjustments["input_midtones_nits"] = float(rounded[10])
-    high = model.NAMES.index("slope_highlight_ja")
-    if rounded[high] <= rounded[high - 1]:
-        rounded[high] = rounded[high - 1] + 1.
-        adjustments["slope_highlight_ja"] = float(rounded[high])
-    index = output_fit.OUTPUT + 2
-    knee = rounded[output_fit.OUTPUT]
-    if knee * abs(rounded[index]) > .9 + 1.e-12:
-        rounded[index] = np.copysign(np.floor(90. / knee + 1.e-9) / 100., rounded[index])
-        adjustments[model.NAMES[index]] = float(rounded[index])
+    if not model.density:
+        high = model.NAMES.index("slope_highlight_ja")
+        if rounded[high] <= rounded[high - 1]:
+            rounded[high] = rounded[high - 1] + 1.
+            adjustments["slope_highlight_ja"] = float(rounded[high])
+        index = output_fit.OUTPUT + 2
+        knee = rounded[output_fit.OUTPUT]
+        if knee * abs(rounded[index]) > .9 + 1.e-12:
+            rounded[index] = np.copysign(np.floor(90. / knee + 1.e-9) / 100., rounded[index])
+            adjustments[model.NAMES[index]] = float(rounded[index])
     if not warp.certified(rounded[full.WARP]):
         geometry = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, 5)[:, 1:]
         for scale in np.linspace(.999, 0., 1000):
@@ -53,11 +55,13 @@ def bound_hits(model, theta):
             hits[name] = "minimum"
         elif np.isclose(value, high, rtol=0., atol=1.e-8):
             hits[name] = "maximum"
-    high = model.NAMES.index("slope_highlight_ja")
-    if np.isclose(theta[high] - theta[high - 1], 1., rtol=0., atol=1.e-8):
-        hits["slope_highlight_ja"] = "shadow transition + 1"
-    if np.isclose(theta[output_fit.OUTPUT] * abs(theta[output_fit.OUTPUT + 2]), .9, rtol=0., atol=1.e-8):
-        hits["slope_knee_product"] = "maximum"
+    if not model.density:
+        high = model.NAMES.index("slope_highlight_ja")
+        if np.isclose(theta[high] - theta[high - 1], 1., rtol=0., atol=1.e-8):
+            hits["slope_highlight_ja"] = "shadow transition + 1"
+        index = output_fit.OUTPUT + 2
+        if np.isclose(theta[output_fit.OUTPUT] * abs(theta[index]), .9, rtol=0., atol=1.e-8):
+            hits["slope_knee_product"] = "maximum"
     return hits
 
 
@@ -71,51 +75,18 @@ def check_starts(model, records):
             raise ValueError("Nonfinite score in start records")
 
 
-def equivalent_focus(theta, *, direct=False):
-    """Translate the Slope winner when the destination can reach its endpoint."""
-    slope = theta[output_fit.OUTPUT + 2]
-    if direct and slope < 0.:
-        return None
-    handle = 0. if direct else (-100. if slope >= 0. else 100.)
-    translated = np.r_[theta, 1., np.full(6, handle)]
-    translated[output_fit.OUTPUT + 2] = abs(slope)
-    return translated
-
-
-def steering_diagnostics(model, theta, scene, targets, weights, loss):
-    def score(settings, variant=model.variant):
-        _, replay = oracle.replay(settings, scene, variant=variant)
-        return optimizer.replay_loss(replay - targets, weights)
-
+def steering_diagnostics(model, theta, scene, targets, weights):
     index = output_fit.OUTPUT + 2
-    result = {"slope_control": float(theta[index])}
-    if model.focus:
-        endpoint = theta.copy()
-        endpoint[-6:] = 0. if model.direct else -100.
-        result["black_focus_loss"] = score(endpoint)
-    else:
-        for variant, key in ((output_fit.FOCUS, "focus"), (output_fit.DIRECT, "direct_focus")):
-            translated = equivalent_focus(theta, direct=variant == output_fit.DIRECT)
-            if translated is None:
-                result[f"equivalent_{key}_loss"] = None
-                continue
-            equivalent_loss = score(translated, variant)
-            np.testing.assert_allclose(equivalent_loss, loss, rtol=0., atol=1.e-8)
-            result[f"equivalent_{key}_loss"] = equivalent_loss
-            result[f"{key}_output"] = dict(zip(output_fit.MODELS[variant].NAMES[output_fit.OUTPUT:],
-                                              translated[output_fit.OUTPUT:].tolist(), strict=True))
+    result = {"control_name": model.NAMES[index], "control_value": float(theta[index]),
+              "implied_maximum_slope": float(model.path_controls(theta)[2])}
+    endpoint = theta.copy()
+    endpoint[-6:] = 0.
+    _, replay = oracle.replay(endpoint, scene, variant=model.variant)
+    result["black_focus_loss"] = optimizer.replay_loss(replay - targets, weights)
 
     to_ap1 = linear.XYZ_D65_TO_AP1 @ linear.reference_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
     before = full.reference_physical_chart(scene @ to_ap1.T, theta)
     after = model.reference_output(before, theta)
-    removed = np.maximum(0., np.linalg.norm(before[:, 1:], axis=1) - np.linalg.norm(after[:, 1:], axis=1))
-    mass = weights * removed
-    for cap, suffix in ((.4, "040"), (.45, "045")):
-        over = np.abs(after[:, 0] - before[:, 0]) > cap * removed + 1.e-9
-        result[f"removed_chroma_share_over_{suffix}"] = float(mass[over].sum() / mass.sum()) if mass.sum() else None
-        capped = theta.copy()
-        capped[index] = np.clip(theta[index], -cap, cap)
-        result[f"capped_loss_{suffix}"] = score(capped)
     opposite = model.reference_output(before * [1., -1., -1.], theta)
     result["opposite_hue_rms_ja"] = float(np.sqrt(np.average((after[:, 0] - opposite[:, 0])**2, weights=weights)))
     return result
@@ -143,7 +114,7 @@ def export(cube, directory, variant, fits):
         "settings": dict(zip(model.NAMES, rounded.tolist(), strict=True)),
         "adjustments": adjustments, **optimizer.statistics(replay - targets, weights),
     }
-    report["steering"] = {name: steering_diagnostics(model, values, scene, targets, weights, report[name]["loss"])
+    report["steering"] = {name: steering_diagnostics(model, values, scene, targets, weights)
                           for name, values in (("best", theta), ("rounded", rounded))}
     report["search"].update(
         design={"reset": 1, "warm": 1, "nearby": 30, "broad": 32},
@@ -162,8 +133,8 @@ def export(cube, directory, variant, fits):
 
 
 def comparison(reports):
-    if Counter(report["variant"] for report in reports) != Counter(output_fit.MODELS.keys()):
-        raise ValueError("Expected exactly one report per Output and gamut configuration")
+    if Counter(report["variant"] for report in reports) != Counter(output_fit.COMPARISON_VARIANTS):
+        raise ValueError("Expected exactly one report per Direct Focus comparison variant")
     shared = ("target", "target_sha256", "lattice", "source", "fixed_settings", "tone", "metric", "ocio")
     provenance = {key: reports[0][key] for key in shared}
     rows = []
@@ -195,7 +166,7 @@ def comparison(reports):
     for rank, row in enumerate(rows, 1):
         row["rank"] = rank
     pairs = []
-    for a, b in combinations(output_fit.MODELS, 2):
+    for a, b in combinations(output_fit.COMPARISON_VARIANTS, 2):
         first, second = by_variant[a], by_variant[b]
         differences = np.subtract(first["losses"], second["losses"])
         pairs.append(dict(first=a, second=b, first_wins=int(np.sum(differences < 0.)),
@@ -243,33 +214,19 @@ def markdown(report):
             f"| {row['converged']} | {counts.get('iteration limit', 0)} "
             f"| {counts.get('no certified descent step accepted', 0)} | {row['cpu_usage']['wall_seconds']:.1f} |")
     lines.extend(["", "## Steering replays", "",
-                  "These replays are excluded from the searches and rankings. Each cap reduces only the magnitude "
-                  "of the slope control. Black focus sets all offsets to −100% or all direct handles to zero. "
-                  "The two shares weight removed chroma by photograph frequency and use absolute effective slope "
-                  "|ΔJ_A / ΔC|. The last column gives the photo-weighted RMS lightness change after rotating only "
-                  "the input hue at Output by 180°.", "",
-                  "| Output | Recipe | Slope or max | Share > 0.40 | Share > 0.45 | Loss at cap 0.40 | Loss at cap 0.45 | Black focus loss | Opposite hue RMS ΔJ_A |",
-                  "|---|---|---:|---:|---:|---:|---:|---:|---:|"])
-
-    def display(value, fmt=".6f"):
-        return "n/a" if value is None else format(value, fmt)
+                  "These replays are excluded from the searches and rankings. Black focus sets all six direct "
+                  "lightness handles to zero. Implied maximum slope is the Direct Focus Maximum Slope control, "
+                  "or Focus Density multiplied by its knee-safe slope limit. The last column gives the "
+                  "photo-weighted RMS lightness change after rotating the input hue at Output by 180°.", "",
+                  "| Output | Recipe | Control | Value | Implied maximum slope | Black focus loss | Opposite hue RMS ΔJ_A |",
+                  "|---|---|---|---:|---:|---:|---:|"])
 
     for row in rows:
         for key in ("best", "rounded"):
             d = row["steering"][key]
-            lines.append(f"| {row['output']['family']} | {key} | {d['slope_control']:.6f} "
-                         f"| {display(d['removed_chroma_share_over_040'], '.2%')} "
-                         f"| {display(d['removed_chroma_share_over_045'], '.2%')} "
-                         f"| {d['capped_loss_040']:.6f} | {d['capped_loss_045']:.6f} "
-                         f"| {display(d.get('black_focus_loss'))} | {d['opposite_hue_rms_ja']:.6f} |")
-    fixed = next(row for row in rows if row["variant"] == output_fit.BASELINE)
-    lines.extend(["", "Slope can be replayed through Focus at either endpoint. Direct Focus can reproduce "
-                  "nonnegative slopes at black. Its handles cannot reach cube white for negative slopes.", "",
-                  "| Recipe | Slope loss | As Focus | As Direct Focus |", "|---|---:|---:|---:|"])
-    for key in ("best", "rounded"):
-        d = fixed["steering"][key]
-        lines.append(f"| {key} | {fixed[key]['loss']:.8f} | {d['equivalent_focus_loss']:.8f} "
-                     f"| {display(d['equivalent_direct_focus_loss'], '.8f')} |")
+            lines.append(f"| {row['output']['family']} | {key} | {d['control_name']} | {d['control_value']:.4f} "
+                         f"| {d['implied_maximum_slope']:.6f} | {d['black_focus_loss']:.6f} "
+                         f"| {d['opposite_hue_rms_ja']:.6f} |")
     lines.extend(["", "## Winning recipes", "",
                   "The rounded recipe is the continuous winner of its own configuration snapped to DCTL steps. "
                   "All recipes use a 203-nit input white, a 1,000-nit peak anchor and unity H–K and Saturation Gain."])
@@ -293,7 +250,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--cube", type=Path)
-    parser.add_argument("--variant", choices=output_fit.MODELS)
+    parser.add_argument("--variant", choices=output_fit.COMPARISON_VARIANTS)
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--fits", type=Path)
     inputs.add_argument("--reports", type=Path, nargs="+")

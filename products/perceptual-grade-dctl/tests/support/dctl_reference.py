@@ -112,19 +112,24 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage in ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational"):
+    if stage in ("output_slope_chroma_rational", "output_focus_chroma_rational",
+                 "output_direct_focus_chroma_rational", "output_direct_focus_density_rational"):
         offsets = handles = None
+        knee = controls.get("saturationKnee", .4)
+        maximum = controls.get("maximumSlope", .4)
         if stage == "output_focus_chroma_rational":
             offsets = [controls.get(f"focusJ{h}", 0.) for h in range(30, 360, 60)]
-        elif stage == "output_direct_focus_chroma_rational":
+        elif stage.startswith("output_direct_focus_"):
             handles = [controls.get(f"directJ{h}", 50.) for h in range(30, 360, 60)]
+            if stage == "output_direct_focus_density_rational":
+                maximum = controls.get("focusDensity", .4) * (1. if knee <= .9 else .9 / knee)
         return cone_reference.output(
             values, offsets=offsets, handles=handles, distance=controls.get("focusDistance", 1.),
-            slope=controls.get("compressionSlope", 0.), maximum=controls.get("maximumSlope", .4),
+            slope=controls.get("compressionSlope", 0.), maximum=maximum,
             shadow=controls.get("shadowSlopeTransition", 10.),
             highlight=controls.get("highlightSlopeTransition", 985.),
             amount=controls.get("chromaCompressionStrength", 0.),
-            knee=controls.get("saturationKnee", .4),
+            knee=knee,
             gamut=controls.get("outputGamut", 0),
             limit=bool(controls.get("limitToGamut", 1)),
             inverse=bool(controls.get("direction", 0)))

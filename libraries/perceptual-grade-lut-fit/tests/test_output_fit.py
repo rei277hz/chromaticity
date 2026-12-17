@@ -13,20 +13,33 @@ from color_tools.perceptual_grade_lut_fit import (
 
 class OutputFitTests(unittest.TestCase):
     def test_matched_starts_and_bounds(self):
-        self.assertEqual(len(output_fit.MODELS), 3)
+        self.assertEqual(output_fit.COMPARISON_VARIANTS, (output_fit.DIRECT, output_fit.DIRECT_DENSITY))
         sequence = full_search.initial_points()
         common = np.vstack((sequence[:32], sequence[64:96]))
         for variant, model in output_fit.MODELS.items():
             with self.subTest(variant=variant):
                 points = optimizer.initial_points(variant)
-                self.assertEqual(points.shape, (64, 72 if model.focus else 65))
+                self.assertEqual(points.shape, (64, 69 if model.density else 72 if model.focus else 65))
                 np.testing.assert_array_equal(points[:, :62], common[:, :62])
-                self.assertEqual(model.NAMES[63:65], ("slope_shadow_ja", "slope_highlight_ja"))
                 np.testing.assert_allclose(model.from_unit(points[0]), model.DEFAULTS, atol=1e-10)
                 self.assertIs(objective.controls(model.DEFAULTS, variant), model)
                 native = np.asarray(jax.vmap(model.from_unit)(points))
                 for point, theta in zip(points, native, strict=True):
                     np.testing.assert_allclose(model.to_unit(theta), point, atol=1e-10)
+                if model.density:
+                    direct = output_fit.MODELS[output_fit.DIRECT]
+                    self.assertEqual(model.NAMES[62:], ("focus_density", *direct.NAMES[-6:]))
+                    baseline = direct.initial_points()
+                    np.testing.assert_array_equal(points[:, :63], baseline[:, :63])
+                    np.testing.assert_array_equal(points[:, -6:], baseline[:, -6:])
+                    np.testing.assert_array_equal(native[:, 62], points[:, 62])
+                    for index, value in ((60, 2.01), (61, 4.01), (62, -.01), (62, 1.01), (63, -1.), (68, 101.)):
+                        invalid = model.DEFAULTS.copy()
+                        invalid[index] = value
+                        with self.assertRaises(ValueError):
+                            model.to_unit(invalid)
+                    continue
+                self.assertEqual(model.NAMES[63:65], ("slope_shadow_ja", "slope_highlight_ja"))
                 np.testing.assert_array_equal(points[:, 63:65], common[:, 63:65])
                 self.assertTrue(np.all(native[:, 64] >= native[:, 63] + 1.))
                 self.assertTrue(np.all(abs(native[:, 62]) * native[:, 60] <= .9 + 1.e-12))
@@ -72,10 +85,14 @@ class OutputFitTests(unittest.TestCase):
                     offsets = [-81., 35., -42., 15., 93., -25.]
                     if model.direct:
                         offsets = [0., 12., 85., 65., 41., 100.]
-                    settings.update(maximumSlope=.93, shadowSlopeTransition=13., highlightSlopeTransition=300.,
-                                    focusDistance=.6, **dict(zip(
-                        (f"{prefix}{h}" for h in range(30, 360, 60)), offsets, strict=True)))
-                    theta[62:] = [.93, 13., 300., .6, *offsets]
+                    settings.update(zip((f"{prefix}{h}" for h in range(30, 360, 60)), offsets, strict=True))
+                    if model.density:
+                        settings.update(focusDensity=.93, saturationKnee=1.2)
+                        theta[60], theta[62:] = 1.2, [.93, *offsets]
+                    else:
+                        settings.update(maximumSlope=.93, shadowSlopeTransition=13., highlightSlopeTransition=300.,
+                                        focusDistance=.6)
+                        theta[62:] = [.93, 13., 300., .6, *offsets]
                 else:
                     settings.update(compressionSlope=-.86, shadowSlopeTransition=13.,
                                     highlightSlopeTransition=300.)
@@ -86,6 +103,34 @@ class OutputFitTests(unittest.TestCase):
                 expected = np.asarray(ap1_guard.decode(chart)) @ linear.AP1_TO_XYZ_D65.T
                 error = np.max(abs(host.run(stage, wire, settings) - expected), axis=1)
                 self.assertLessEqual(np.max(error / dctl_reference.tolerance(expected)), 1.)
+
+    def test_density_derives_direct_path_for_every_knee(self):
+        direct, density = (output_fit.MODELS[name] for name in output_fit.COMPARISON_VARIANTS)
+        physical = np.array([[1., 100., 0.], [-50., 20., 120.], [150., -350., 50.], [1050., 2500., 200.]])
+        theta = density.DEFAULTS.copy()
+        theta[-6:] = [0., 25., 50., 75., 100., 10.]
+        for knee in (0., .4, .9, 1.5, 2.):
+            for amount in (0., .4, 1.):
+                theta[60], theta[62] = knee, amount
+                maximum = amount * (.9 / max(.9, knee))
+                baseline = np.r_[theta[:62], maximum, 10., 985., 1., theta[-6:]]
+                np.testing.assert_array_equal(density.path_controls(theta), baseline[60:])
+                expected = direct.reference_output(physical, baseline)
+                np.testing.assert_allclose(density.apply_output(physical, theta), expected, rtol=1.e-9, atol=2.e-9)
+                np.testing.assert_allclose(density.reference_output(physical, theta), expected, rtol=1.e-9, atol=2.e-9)
+
+    def test_density_knee_and_steering_gradients(self):
+        model = output_fit.MODELS[output_fit.DIRECT_DENSITY]
+        physical = np.array([[3., 50., 12.], [-39., 170., 80.], [1015., 2100., 80.]])
+        theta = model.DEFAULTS.copy()
+        theta[60:63] = [1.2, 1.5, .72]
+        gradient = jax.grad(lambda p: jnp.sum(model.apply_output(physical, p)))(theta)
+        for index in (60, 61, 62):
+            delta = np.zeros_like(theta)
+            delta[index] = 1.e-5
+            plus = model.reference_output(physical, theta + delta)
+            minus = model.reference_output(physical, theta - delta)
+            np.testing.assert_allclose(gradient[index], np.sum(plus - minus) / 2.e-5, rtol=2.e-5, atol=2.e-6)
 
     def test_steering_derivatives_include_zero_slope_transitions_and_offsets(self):
         angles = np.deg2rad(np.arange(30., 360., 60.))

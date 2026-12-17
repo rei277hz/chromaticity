@@ -88,7 +88,7 @@ to scene RGB.
 
 ## Resolve XYZ Output
 
-Resolve skips H–K repair. Choose one of three Rational chroma paths.
+Resolve skips H–K repair. Choose among four Rational chroma paths.
 With \(L=|J_A|\), all preserve hue and the sign of lightness before gamut
 limiting. Above \(C=kL\), let \(C_0\) be the chroma where the path meets
 that knee. For Chroma Compression Strength \(q>0\), the result is
@@ -99,6 +99,17 @@ $$
 
 The width is \(100/q\) in absolute chroma units across all lightnesses.
 The default strength of zero leaves the color unchanged before limiting.
+For an output above the knee, write \(e'=C'-C_0\). When
+\(q e'/100<1\), the shoulder inverse is
+
+$$
+C=C_0+\frac{e'}{1-qe'/100}.
+$$
+
+[ACES 2 gamut compression](https://docs.acescentral.com/system-components/output-transforms/technical-details/gamut-compression/)
+derives its knee and compression range from gamut boundaries. Here the
+same \(100/q\) width applies in every output gamut. For example, at \(q=2\),
+an excess of 50 chroma units maps to 25 at any lightness.
 
 **Slope Chroma Rational** lets the user set a slope from −1 to +1 in the \(C,L\) plane.
 It transitions toward horizontal near black and the limiter's cube white.
@@ -115,34 +126,67 @@ $$
 
 **Direct Focus Chroma Rational** sets \(F\) with six absolute lightness
 handles at 30°, 90°, 150°, 210°, 270° and 330°. They range from 0 to 100
-and default to 50. Both focus variants use the periodic blend
-\(t^2(3-2t)\) across each sector. Direct Focus interpolates the lightness
-values directly, independently of Output Gamut.
+and default to 50. The focus paths interpolate neighboring handles using
+the periodic blend \(t^2(3-2t)\) across each sector. Direct Focus blends the
+lightness values directly, independently of Output Gamut.
 
-All three variants use a lightness axis \(Y(L)\) that equals \(L\) between
-the shadow and highlight transitions. The reciprocal tails of this axis
-flatten the physical paths toward black and cube white. Each path keeps
-the neutral intercept \(I=Y(L)-mC\) constant. Both focus variants use Maximum Slope
-\(S\) and Focus Distance \(D\) to set
+**Direct Focus Density Rational** keeps the six Direct J handles. One
+**Focus Density** control replaces Maximum Slope, Focus Distance and both
+slope transitions. Its value \(\rho\) ranges from 0 to 1 and defaults to 0.4.
+At zero, the shoulder still compresses chroma when \(q>0\), but lightness
+stays fixed. Increasing density steers compressed colors more strongly
+toward the selected focus. With Saturation Knee \(k\), the slope limit is
+
+$$
+S=\rho\frac{0.9}{\max(k,0.9)}.
+$$
+
+At the default knee of 0.4, \(S=\rho\). At the highest knee of 2,
+\(S=0.45\rho\). This keeps \(Sk\le0.9\) across the full control range.
+The path uses Focus Distance \(D=1\) and fixed shadow and highlight
+transitions of 10 and 985. Its default steering matches Direct Focus.
+
+All four paths use a lightness axis \(Y(L)\) that equals \(L\)
+between the shadow and highlight transitions. Reciprocal tails flatten the
+physical paths toward black and cube white. Each path keeps the neutral
+intercept \(I=Y(L)-mC\) constant. The focus paths use the slope
 
 $$
 m=S\frac{I-Y(F)}{54D+|I-Y(F)|}.
 $$
 
-Removing chroma raises \(L\) below focus and lowers it above focus.
+For Focus and Direct Focus, the controls set Maximum Slope \(S\) and Focus
+Distance \(D\). As the intercept moves away from focus, the slope magnitude
+approaches \(S\) smoothly. Removing chroma raises \(L\) below focus and
+lowers it above focus.
 The path stays continuous through unit white and becomes horizontal
-at black and at or above cube white. Setting all six offsets to −100%
-gives \(m=+S\), while +100% gives \(m=-S\). Output Gamut selects the
-cusp even with limiting off. Direct Focus reaches the positive slope
-endpoint with six zero handles. Its range ends at unit white. Peak Nits
-has no role in compression.
+at black and at or above cube white. In the cusp-relative Focus path, six
+offsets of −100% give \(m=+S\), while +100% gives \(m=-S\). Output Gamut
+selects that path's cusp even with limiting off. Both Direct Focus paths
+reach \(m=+S\) with six zero handles. Peak Nits has no role in compression.
 
-Maximum Slope ranges from 0 to 1. The absolute fixed slope or Maximum
-Slope multiplied by \(k\) must be at most 0.90. This ensures
+ACES 2 blends the hue's gamut cusp lightness toward middle gray to set the
+focus. Its slope depends on the neutral intercept's distance from focus
+and from black below focus or peak white above it. An additional gain
+reduces steering in the highlights.
+
+Direct Focus Density eases steering with the reciprocal tails alone.
+The physical slope
+\(dL/dC=m/Y'(L)\) is \(m(L/10)^2\) below 10 and
+\(m((H-L)/(H-985))^2\) between 985 and cube white \(H\).
+It approaches zero smoothly at each endpoint. Keeping \(m\) constant
+along a path allows an analytic inverse.
+
+In Slope, Focus and Direct Focus, the fixed slope or Maximum Slope ranges
+from 0 to 1 in magnitude. Its magnitude multiplied by \(k\) must be at most
+0.90. This ensures
 \(Y'(L)-mk\ge 0.10\), so each interior path meets the knee exactly once.
 Invalid settings give magenta even when compression is disabled.
 
-Limit to Gamut acts after compression and before XYZ D65 export. The limiter
-uses the \([0,1024]^3\) cube in ACEScg (AP1), linear Rec.2020 or linear
-Rec.709. At the default settings it clips to the AP1 boundary. Turn off
-limiting to preserve signed values and avoid irreversible clipping.
+Limit to Gamut acts after compression and before XYZ D65 export. It uses
+a fitted atlas to cap chroma along each hue ray for the \([0,1024]^3\)
+cube in ACEScg (AP1), linear Rec.2020 or linear Rec.709. It then checks the
+candidate against the cube faces and reduces chroma if needed. Turning
+limiting off preserves signed values and avoids irreversible clipping.
+The [inverse contract](../development/forward-inverse-math.md) describes
+the admissible interior with limiting enabled.

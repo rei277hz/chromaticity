@@ -137,7 +137,7 @@ def main():
     if args.workers is not None and args.workers < 1:
         parser.error("--workers must be positive")
 
-    if args.search_only and args.variant not in output_fit.MODELS:
+    if args.search_only and args.variant not in output_fit.COMPARISON_VARIANTS:
         parser.error("--search-only requires an Output comparison variant")
     full_search = args.variant in FULL_FIT_VARIANTS
     if full_search:

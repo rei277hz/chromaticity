@@ -12,7 +12,8 @@ class InterfaceTests(unittest.TestCase):
     def test_stage_distribution_has_one_appearance_stage(self):
         self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
                                          "adaptation", "appearance", "output_slope_chroma_rational",
-                                         "output_focus_chroma_rational", "output_direct_focus_chroma_rational"))
+                                         "output_focus_chroma_rational", "output_direct_focus_chroma_rational",
+                                         "output_direct_focus_density_rational"))
         self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
         expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
         self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
@@ -88,7 +89,7 @@ class InterfaceTests(unittest.TestCase):
                     self.assertCountEqual(tooltip_labels, labels)
                 if stage == "output_focus_chroma_rational":
                     self.assertIn("270° 焦点 J %", chinese)
-                elif stage == "output_direct_focus_chroma_rational":
+                elif stage.startswith("output_direct_focus_"):
                     self.assertIn("270° 直接焦点 J", chinese)
                     self.assertNotIn("PG_FOCUS_", english)
 
@@ -130,6 +131,7 @@ class InterfaceTests(unittest.TestCase):
                 "compressionSlope", "shadowSlopeTransition", "highlightSlopeTransition"},
             "output_direct_focus_chroma_rational": common | direct | {
                 "focusDistance", "maximumSlope", "shadowSlopeTransition", "highlightSlopeTransition"},
+            "output_direct_focus_density_rational": common | direct | {"focusDensity"},
             "output_focus_chroma_rational": common | focus | {
                 "focusDistance", "maximumSlope", "shadowSlopeTransition", "highlightSlopeTransition"},
         }
@@ -145,14 +147,19 @@ class InterfaceTests(unittest.TestCase):
                     fields = ("type", "default", "min", "max", "step")
                     self.assertEqual(tuple(records["saturationKnee"][key] for key in fields),
                                      ("DCTLUI_SLIDER_FLOAT", .4, 0., 2., .01))
-                    ranges = {"shadowSlopeTransition": (10, 1, 1093, 1),
-                              "highlightSlopeTransition": (985, 2, 1094, 1)}
+                    ranges = {}
+                    if "focusDensity" not in records:
+                        ranges.update(shadowSlopeTransition=(10, 1, 1093, 1),
+                                      highlightSlopeTransition=(985, 2, 1094, 1))
+                    if "directJ30" in records:
+                        ranges.update({name: (50., 0., 100., 1.) for name in direct})
+                    if "focusJ30" in records:
+                        ranges.update({name: (0., -100., 100., 1.) for name in focus})
                     if "focusDistance" in records:
-                        if "directJ30" in records:
-                            ranges.update({name: (50., 0., 100., 1.) for name in direct})
-                        else:
-                            ranges.update({name: (0., -100., 100., 1.) for name in focus})
                         ranges.update(focusDistance=(1., .25, 4., .01), maximumSlope=(.4, 0., 1., .01))
+                    elif "focusDensity" in records:
+                        self.assertEqual(records["focusDensity"]["label"], "Focus Density")
+                        ranges.update(focusDensity=(.4, 0., 1., .01))
                     else:
                         ranges.update(compressionSlope=(0, -1., 1., .01))
                     for name, limits in ranges.items():
@@ -173,6 +180,8 @@ class InterfaceTests(unittest.TestCase):
                     self.assertEqual(translated["chromaCompressionStrength"], "色度压缩强度")
                     if "focusDistance" in records:
                         self.assertEqual(translated["focusDistance"], "焦点距离")
+                    elif "focusDensity" in records:
+                        self.assertEqual(translated["focusDensity"], "焦点密度")
                     else:
                         self.assertEqual(translated["compressionSlope"], "压缩斜率")
                         self.assertEqual(translated["shadowSlopeTransition"], "暗部斜率过渡点")

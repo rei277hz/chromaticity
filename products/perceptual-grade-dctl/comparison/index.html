@@ -11,16 +11,15 @@
   <div class="bar">
     <div class="brand">
       <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke-width="2.7" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 9C20 9 22 32 36 32" stroke="var(--focus)"/>
-        <path d="M4 30C18 30 22 7 36 7" stroke="var(--slope)"/>
-        <path d="M4 20H36" stroke="var(--direct)"/>
+        <path d="M4 9C20 9 22 32 36 32" stroke="var(--direct)"/>
+        <path d="M4 30C18 30 22 7 36 7" stroke="var(--density)"/>
       </svg>
       <div><div class="eyebrow">Perceptual Grade</div><h1>Output comparison</h1></div>
     </div>
     <nav class="segmented presets" aria-label="Compression presets">
       <button data-preset="reset"><svg viewBox="0 0 20 20"><path d="M3 3v5h5M3 8a7 7 0 1 1 1 6"/></svg>DCTL Reset</button>
       <button data-preset="matched">Matched Compression</button>
-      <button data-preset="kodak">Kodak 2383 Winners</button>
+      <button data-preset="direct-fit" title="Historical Direct Focus fit with matched Density settings">Kodak 2383 Direct Fit</button>
     </nav>
     <button id="help" class="icon" aria-label="How to read the chart" title="How to read the chart">?</button>
   </div>
@@ -47,17 +46,15 @@
       </div>
       <div class="legend">
         <span><i class="dot"></i>Input</span>
-        <span class="slope"><i class="stroke"></i>Slope</span>
-        <span class="focus"><i class="stroke"></i>Focus</span>
         <span class="direct"><i class="stroke"></i>Direct Focus</span>
+        <span class="density"><i class="stroke"></i>Direct Focus Density</span>
         <span><i class="diamond"></i>Knee</span>
         <div class="fields" role="group" aria-label="Vector field">
           <span>Vector field</span>
           <div class="segmented">
             <button data-field="off">Off</button>
-            <button data-field="slope">Slope</button>
-            <button data-field="focus">Focus</button>
             <button data-field="direct">Direct Focus</button>
+            <button data-field="density">Density</button>
           </div>
         </div>
       </div>
@@ -70,46 +67,35 @@
         <tbody id="metrics"></tbody>
       </table>
       <div class="focus-stats">
-        <div><span>Unit cusp J</span><output id="cusp"></output></div>
-        <div><span>Focus J</span><output id="adjusted"></output></div>
-        <div><span>Focus slope</span><output id="axis-slope"></output></div>
         <div class="direct"><span>Direct J</span><output id="direct-j"></output></div>
-        <div class="direct"><span>Direct slope</span><output id="direct-slope"></output></div>
+        <div class="direct"><span>Axis slope</span><output id="direct-slope"></output></div>
+        <div class="direct"><span>Max slope</span><output id="direct-maximum"></output></div>
+        <div class="density"><span>Density J</span><output id="density-j"></output></div>
+        <div class="density"><span>Axis slope</span><output id="density-slope"></output></div>
+        <div class="density" title="Derived from Focus Density and Saturation Knee"><span>Max slope</span><output id="density-maximum"></output></div>
       </div>
     </section>
   </div>
   <aside class="panel">
     <section>
-      <div class="section-head"><h2>Input color</h2>
-        <select id="gamut" aria-label="Output Gamut" title="Output Gamut sets the unit-cube cusp for Focus"></select>
-      </div>
+      <h2>Input color</h2>
       <div class="pair">
         <label>Chroma <b>C</b><input type="number" id="chroma" min="0" max="10000" step="any"></label>
         <label>Lightness <b>J<sub>A</sub></b><input type="number" id="lightness" min="-10000" max="10000" step="any"></label>
       </div>
       <div id="hue-control"></div>
-      <p class="caption scope-note">Output Gamut sets the cusp for <strong class="focus">Focus</strong> only.</p>
+      <p class="caption scope-note">Both paths show compression before gamut limiting.</p>
     </section>
     <section>
       <div class="section-head">
         <h2>Compression</h2>
-        <button id="link" title="Link knee and strength using Slope values">
+        <button id="link" title="Link knee and strength using Direct Focus values">
           <svg viewBox="0 0 20 20"><path d="M8 6l2-2a4.2 4.2 0 0 1 6 6l-2 2M12 14l-2 2a4.2 4.2 0 0 1-6-6l2-2M7 13l6-6"/></svg>
           <span></span>
         </button>
       </div>
       <div id="shoulders"></div>
       <p class="caption" id="constraint"></p>
-    </section>
-    <section class="slope">
-      <h2><i class="stroke"></i>Slope Chroma Rational</h2>
-      <div id="fixed"></div>
-    </section>
-    <section class="focus">
-      <h2><i class="stroke"></i>Focus Chroma Rational</h2>
-      <div id="focus-steering"></div>
-      <div class="section-head anchors-heading"><h3>Focus J by hue</h3><span class="caption">Offset %</span></div>
-      <div id="focus-anchors" class="anchors"></div>
     </section>
     <section class="direct">
       <h2><i class="stroke"></i>Direct Focus Chroma Rational</h2>
@@ -118,24 +104,30 @@
       <div class="section-head anchors-heading"><h3>Focus J by hue</h3><span class="caption">Absolute J<sub>A</sub></span></div>
       <div id="direct-anchors" class="anchors"></div>
     </section>
+    <section class="density">
+      <h2><i class="stroke"></i>Direct Focus Density Rational</h2>
+      <p class="caption scope-note">Zero keeps lightness fixed. One uses the full slope range for the current knee.</p>
+      <div id="density-steering"></div>
+      <div class="section-head anchors-heading"><h3>Focus J by hue</h3><span class="caption">Absolute J<sub>A</sub></span></div>
+      <div id="density-anchors" class="anchors"></div>
+    </section>
     <section class="profiles">
       <div class="section-head"><h2>Focus by hue</h2><span class="caption">Drag to set hue</span></div>
       <canvas id="profile" aria-label="Focus J versus hue, from 0 to 360 degrees. Drag to change the input hue."></canvas>
-      <div class="profile-key"><span>Cusp</span><span>Focus</span><span>Direct</span><small id="profile-range"></small></div>
+      <div class="profile-key"><span>Direct Focus</span><span>Density</span><small id="profile-range">J 0–100</small></div>
     </section>
   </aside>
 </main>
 <dialog id="guide">
   <div class="section-head"><h2>How to read the comparison</h2><button class="icon" id="close" aria-label="Close">×</button></div>
-  <p>Drag the white input, click the plane, or use the arrow keys. Drag empty space to pan. Use the wheel or the zoom buttons to change scale. The fit button brings the input and all three outputs into view.</p>
-  <p>At reset, all three strengths are zero. Dashed paths preview the geometry. Raise Strength or select <strong>Matched Compression</strong> to see movement. Solid arrows trace actual compression. Diamonds mark where the paths cross the knee C = k |J<sub>A</sub>|.</p>
+  <p>Drag the white input, click the plane, or use the arrow keys. Drag empty space to pan. Use the wheel or the zoom buttons to change scale. The fit button brings the input and both outputs into view.</p>
+  <p>At reset, both strengths are zero. Dashed paths preview the geometry. Raise Strength or select <strong>Matched Compression</strong> to see movement. Solid arrows trace actual compression. Diamonds mark where the paths cross the knee C = k |J<sub>A</sub>|.</p>
   <p>Local slope measures d|J<sub>A</sub>| / dC at the input. Effective slope measures the same ratio over the actual movement. A dash means there was no chroma change. Vector arrows show direction, scaled to fit each grid cell.</p>
-  <p><strong class="slope">Slope</strong> eases toward horizontal near black and cube white. Keep the shadow transition below the highlight transition.</p>
-  <p><strong class="focus">Focus</strong> uses the selected gamut’s unit-cube cusp. Below the adjusted focus, compression raises |J<sub>A</sub>|. Above it, compression lowers |J<sub>A</sub>|, including beyond unit white. The slopes under the table show the values before easing near black and cube white. Smaller Focus Distance makes the slope approach Maximum Slope sooner.</p>
-  <p><strong class="direct">Direct Focus</strong> uses the same slope equation with six absolute J<sub>A</sub> values. The focus interpolates smoothly between handles across 0°. Only Focus responds to Output Gamut. Set all Direct handles to zero to reproduce positive Slope.</p>
-  <p>For each path, slope magnitude or Maximum Slope times Saturation Knee must stay at or below 0.90. The sliders constrain each other. Linking restores Slope strength and reduces its knee if necessary to fit all three.</p>
-  <p>Set all six Focus offsets to −100% to place the focus at black and reproduce positive Slope. Set all six to +100% for cube white and negative Slope. Match the slope magnitude and both transitions as well as the knee and strength.</p>
-  <p><strong>Kodak 2383 Winners</strong> loads the rounded Output controls from the three 64-start AP1 fits. All variants receive the same probe color. The rest of each grade is outside this study.</p>
+  <p>Each variant uses six absolute focus lightnesses that blend smoothly across 0°. Below the focus, compression raises |J<sub>A</sub>|. Above it, compression lowers |J<sub>A</sub>|. The axis slope shows steering before easing near black and cube white.</p>
+  <p><strong class="direct">Direct Focus</strong> lets you adjust Maximum Slope, Focus Distance and both easing transitions. Smaller distances bring the axis slope closer to its maximum. The sliders keep Maximum Slope × Saturation Knee at or below 0.90.</p>
+  <p><strong class="density">Direct Focus Density</strong> uses Focus Distance 1 and eases below 10 and above 985. Derived maximum slope equals Focus Density × 0.90 / max(Saturation Knee, 0.90).</p>
+  <p>Both variants use the same rational shoulder. Linking copies the Direct Focus knee and strength to Density. Select <strong>Matched Compression</strong> to see the paths coincide, then adjust Focus Density.</p>
+  <p><strong>Kodak 2383 Direct Fit</strong> loads the rounded Direct Focus Output controls from the 64-start AP1 study. Density copies that knee, strength and six handles and uses Focus Density 0.69 to match the maximum slope. This preset illustrates the change in steering with no separate Density fit.</p>
 </dialog>
 <script>
 "use strict";

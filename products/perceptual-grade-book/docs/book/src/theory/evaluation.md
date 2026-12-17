@@ -2,7 +2,7 @@
 
 The analytic reference in `libraries/perceptual-grade-reference` defines the
 forward stages and inverse contract. A Resolve chain uses six common DCTL
-files followed by one of three XYZ Output variants. Blender prepares a native
+files followed by one of four XYZ Output variants. Blender prepares a native
 Grade graph and samples complete ordered Grade Stacks into a cube.
 
 ## From appearance to RGB

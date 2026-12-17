@@ -11,4 +11,5 @@ DCTL_STAGES = {
     "output_slope_chroma_rational": "6-XYZ-Output-Slope-Chroma-Rational",
     "output_focus_chroma_rational": "6-XYZ-Output-Focus-Chroma-Rational",
     "output_direct_focus_chroma_rational": "6-XYZ-Output-Direct-Focus-Chroma-Rational",
+    "output_direct_focus_density_rational": "6-XYZ-Output-Direct-Focus-Density-Rational",
 }

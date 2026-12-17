@@ -340,7 +340,8 @@ class StageChainTests(unittest.TestCase):
                     self.assert_wire_close(restored, samples)
 
     def test_compression_reverses_interior_colors_in_all_gamuts(self):
-        for stage in ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational"):
+        for stage in ("output_slope_chroma_rational", "output_focus_chroma_rational",
+                      "output_direct_focus_chroma_rational", "output_direct_focus_density_rational"):
             steering = dict(compressionSlope=.2) if stage == "output_slope_chroma_rational" else {}
             for gamut in range(3):
                 with self.subTest(stage=stage, gamut=gamut):

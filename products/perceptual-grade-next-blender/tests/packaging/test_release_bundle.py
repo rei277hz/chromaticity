@@ -29,6 +29,7 @@ DCTL_STAGES = (
     "6-XYZ-Output-Slope-Chroma-Rational",
     "6-XYZ-Output-Focus-Chroma-Rational",
     "6-XYZ-Output-Direct-Focus-Chroma-Rational",
+    "6-XYZ-Output-Direct-Focus-Density-Rational",
 )
 LICENSES = ("LICENSE-MIT", "LICENSE-APACHE")
 

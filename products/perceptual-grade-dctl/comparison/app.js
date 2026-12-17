@@ -1,4 +1,4 @@
-const variants = {slope: "Slope", focus: "Focus", direct: "Direct Focus"};
+const variants = {direct: "Direct Focus", density: "Direct Focus Density"};
 const keys = Object.keys(variants);
 const byId = id => document.getElementById(id);
 const plot = byId("plot");
@@ -49,35 +49,26 @@ function reveal() {
   if (C < v.c || C > v.c + v.w || J < v.j || J > v.j + v.h) fit();
 }
 
-function kneeLimit(scope) {
-  const group = state.linked ? keys : [scope];
-  const largest = Math.max(...group.map(k => k === "slope" ?
-    Math.abs(state[k].compressionSlope) : state[k].maximumSlope));
-  return Model.limit(largest, spec.sliders.saturationKnee.max);
+function kneeLimit() {
+  return Model.limit(state.direct.maximumSlope, spec.sliders.direct.saturationKnee.max);
 }
 
 function limits(scope, name, ui) {
   const s = state[scope];
   if (name === "highlightSlopeTransition") return [s.shadowSlopeTransition + 1, ui.max];
   if (name === "shadowSlopeTransition") return [ui.min, s.highlightSlopeTransition - 1];
-  if (name === "saturationKnee") return [ui.min, kneeLimit(scope)];
-  if (name === "compressionSlope" || name === "maximumSlope") {
-    const bound = Model.limit(s.saturationKnee, ui.max);
-    return [Math.max(ui.min, -bound), bound];
-  }
+  if (name === "saturationKnee" && scope === "direct") return [ui.min, kneeLimit()];
+  if (name === "maximumSlope") return [ui.min, Model.limit(s.saturationKnee, ui.max)];
   return [ui.min, ui.max];
 }
 
 function linkControls() {
-  state.slope.saturationKnee = Math.min(state.slope.saturationKnee, kneeLimit("slope"));
-  for (const key of keys) {
-    for (const name of shared) state[key][name] = state.slope[name];
-  }
+  for (const name of shared) state.density[name] = state.direct[name];
 }
 
 const controls = [];
 function control(container, scope, name, shortName) {
-  const ui = spec.sliders[name] || {label: "Hue", min: 0, max: 360, step: .1};
+  const ui = scope ? spec.sliders[scope][name] : {label: "Hue", min: 0, max: 360, step: .1};
   const id = scope ? scope + "-" + name : name;
   const row = document.createElement("div");
   row.className = "control";
@@ -133,12 +124,6 @@ function control(container, scope, name, shortName) {
 }
 
 const shared = ["saturationKnee", "chromaCompressionStrength"];
-for (const [index, gamut] of spec.gamuts.entries()) byId("gamut").add(new Option(gamut.name, index));
-byId("gamut").onchange = e => {
-  state.gamut = Number(e.target.value);
-  select("preset", null);
-  refresh();
-};
 control(byId("hue-control"), "", "hue", "Hue (°)");
 const shoulderGroups = {};
 for (const scope of keys) {
@@ -152,16 +137,12 @@ for (const scope of keys) {
   byId("shoulders").append(group);
   shoulderGroups[scope] = group;
 }
-for (const name of ["compressionSlope", "shadowSlopeTransition", "highlightSlopeTransition"]) {
-  control(byId("fixed"), "slope", name);
-}
-for (const scope of ["focus", "direct"]) {
-  for (const name of ["maximumSlope", "focusDistance", "shadowSlopeTransition", "highlightSlopeTransition"]) {
-    control(byId(scope + "-steering"), scope, name);
-  }
-  const prefix = scope === "direct" ? "directJ" : "focusJ";
+for (const scope of keys) {
+  const steering = scope === "direct" ?
+    ["maximumSlope", "focusDistance", "shadowSlopeTransition", "highlightSlopeTransition"] : ["focusDensity"];
+  for (const name of steering) control(byId(scope + "-steering"), scope, name);
   for (const angle of spec.anchors) {
-    const row = control(byId(scope + "-anchors"), scope, prefix + angle, angle + "°");
+    const row = control(byId(scope + "-anchors"), scope, "directJ" + angle, angle + "°");
     row.style.setProperty("--hue", "hsl(" + angle + " 73% 67%)");
   }
 }
@@ -174,16 +155,15 @@ byId("link").onclick = () => {
 };
 function refresh() {
   for (const sync of controls) sync();
-  byId("gamut").value = state.gamut;
   byId("link").setAttribute("aria-pressed", state.linked);
   byId("link").querySelector("span").textContent = state.linked ? "Linked" : "Independent";
-  byId("link").title = state.linked ? "Adjust knee and strength independently" : "Use Slope strength and the closest safe Slope knee for all three";
-  shoulderGroups.slope.className = state.linked ? "" : "slope";
-  shoulderGroups.slope.firstChild.hidden = state.linked;
-  shoulderGroups.focus.hidden = shoulderGroups.direct.hidden = state.linked;
+  byId("link").title = state.linked ? "Adjust knee and strength independently" : "Use Direct Focus knee and strength for both";
+  shoulderGroups.direct.className = state.linked ? "" : "direct";
+  shoulderGroups.direct.firstChild.hidden = state.linked;
+  shoulderGroups.density.hidden = state.linked;
   byId("constraint").textContent = state.linked ?
-    "Linked knee ≤ " + num(kneeLimit("slope")) + " · |slope| × knee ≤ 0.90" :
-    "Each variant keeps |slope| × knee ≤ 0.90";
+    "Linked knee ≤ " + num(kneeLimit()) + " · maximum slope × knee ≤ 0.90" :
+    "Density adjusts its maximum slope to keep the full knee range available.";
   redraw();
 }
 for (const button of document.querySelectorAll("[data-preset]")) {
@@ -288,9 +268,7 @@ profile.onpointerdown = e => { profile.setPointerCapture(e.pointerId); profileHu
 profile.onpointermove = e => { if (profile.hasPointerCapture(e.pointerId)) profileHue(e); };
 
 function measurements() {
-  const focal = Model.focalPoint(state.gamut, state.hue, state.focus);
-  const direct = Model.directPoint(state.hue, state.direct);
-  const points = {slope: null, focus: focal, direct};
+  const points = Object.fromEntries(keys.map(key => [key, Model.focusPoint(state.hue, state[key])]));
   const results = {points};
   for (const key of keys) results[key] = Model.evaluate(state.C, state.J, state[key], points[key]);
   return results;
@@ -324,19 +302,21 @@ function render() {
       num(r.knee.c) + ", " + num(r.knee.j)];
     cells.forEach((v, i) => { tableRows[key][i].textContent = v; });
   }
-  const f = result.points.focus;
-  byId("direct-j").textContent = num(result.points.direct.F);
-  byId("direct-slope").textContent = signed(result.direct.axisSlope, 3);
-  byId("cusp").textContent = num(f.cusp);
-  byId("adjusted").textContent = num(f.F);
-  byId("axis-slope").textContent = signed(result.focus.axisSlope, 3);
+  for (const key of keys) {
+    byId(key + "-j").textContent = num(result.points[key].F);
+    byId(key + "-slope").textContent = signed(result[key].axisSlope, 3);
+    byId(key + "-maximum").textContent = num(result.points[key].maximumSlope, 3);
+  }
   const off = keys.every(k => !state[k].chromaCompressionStrength);
   const active = keys.some(k => result[k].removed > 0);
   const status = byId("state");
   status.textContent = off ? "Compression off" : active ? "Compressing" : "Below knee";
   status.classList.toggle("active", active);
-  let hint = "Drag the input point to compare all three paths.";
-  if (Math.abs(J) >= spec.white || J === 0) hint = "All paths are horizontal at black and at or above cube white.";
+  let hint = "Drag the input point to compare both paths.";
+  if (active && result.direct.c === result.density.c && result.direct.j === result.density.j) {
+    hint = "Both outputs coincide. Adjust Focus Density to see how steering changes.";
+  }
+  if (Math.abs(J) >= spec.white || J === 0) hint = "Both paths are horizontal at black and at or above cube white.";
   if (off) hint = "Dashed lines preview the paths. Raise Strength or select Matched Compression.";
   if (state.field !== "off" && !state[state.field].chromaCompressionStrength) {
     hint = "Raise Strength to see the " + variants[state.field] + " vector field.";

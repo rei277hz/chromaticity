@@ -9,6 +9,7 @@ from tests.support import cone_reference as cone, dctl_reference as reference, o
 STAGE = "output_slope_chroma_rational"
 FOCUS = "output_focus_chroma_rational"
 DIRECT = "output_direct_focus_chroma_rational"
+DENSITY = "output_direct_focus_density_rational"
 
 
 class ChromaSlopeTests(unittest.TestCase):
@@ -237,6 +238,37 @@ class ChromaSlopeTests(unittest.TestCase):
         for gamut in (1, 2):
             actual = oracle.run(DIRECT, wire, dict(settings, outputGamut=gamut, limitToGamut=0))
             np.testing.assert_array_equal(actual, expected)
+
+    def test_density_matches_direct_focus_and_round_trips_across_knees(self):
+        angles = np.deg2rad([0., 37., 91., 179., 270., 331.])
+        heights = np.array([8., 32., -28., 75., 98., -56.])
+        chroma = 2.1 * abs(heights) + 12.
+        wire = cone.response(heights, chroma * np.cos(angles), chroma * np.sin(angles)).astype("f4")
+        handles = {f"directJ{angle}": value
+                   for angle, value in zip(range(30, 360, 60), (5., 35., 65., 90., 70., 20.))}
+        for knee, limit in ((0., 1.), (.4, 1.), (.9, 1.), (1.5, .6), (2., .45)):
+            for density in (0., .4, 1.):
+                controls = dict(handles, saturationKnee=knee, chromaCompressionStrength=.8)
+                with self.subTest(knee=knee, density=density):
+                    self.round_trip(wire, DENSITY, focusDensity=density, **controls)
+                    controls["limitToGamut"] = 0
+                    baseline = oracle.run(DIRECT, wire, dict(controls, maximumSlope=density * limit))
+                    self.assert_close(oracle.run(DENSITY, wire, dict(controls, focusDensity=density)), baseline)
+
+    def test_density_steers_toward_focus_and_preserves_the_horizontal_shoulder(self):
+        heights = np.array([20., -20., 50., 80., -80.])
+        wire = cone.response(heights, 80., 0.)
+        distances = []
+        for density in (0., .4, 1.):
+            result = self.round_trip(wire, DENSITY, focusDensity=density, chromaCompressionStrength=2.)
+            if density == 0.:
+                start = .4 * abs(heights)
+                excess = 80. - start
+                np.testing.assert_allclose(result.ja, heights, atol=.001)
+                np.testing.assert_allclose(result.q[:, 1], start + excess / (1. + excess / 50.), atol=.001)
+            self.assertAlmostEqual(result.ja[2], 50., places=3)
+            distances.append(abs(abs(result.ja[heights != 50.]) - 50.))
+        self.assertTrue(np.all(np.diff(distances, axis=0) < 0.))
 
     def test_slope_knee_product_is_checked_even_with_compression_off(self):
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]

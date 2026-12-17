@@ -14,7 +14,7 @@ from color_tools.color_core.output_focus import HUE_STEPS, cusp_table
 from .stages import DCTL_STAGES
 
 
-OUTPUT_STAGES = ("output_slope_chroma_rational", "output_focus_chroma_rational", "output_direct_focus_chroma_rational")
+OUTPUT_STAGES = tuple(stage for stage in DCTL_STAGES if stage.startswith("output_"))
 CONE_DOMAINS = {
     "input": "Linear XYZ D65 to modCAM16 cone responses",
     "warp6": "modCAM16 cone responses",
@@ -34,6 +34,7 @@ STAGE_HEADERS = {
     "output_slope_chroma_rational": ("cone_chart", "output_slope", "output_path", "cone_output"),
     "output_focus_chroma_rational": ("cone_chart", "output_cusp", "output_focus", "output_path", "cone_output"),
     "output_direct_focus_chroma_rational": ("cone_chart", "output_direct", "output_focus", "output_path", "cone_output"),
+    "output_direct_focus_density_rational": ("cone_chart", "output_direct", "output_focus", "output_path", "cone_output"),
 }
 
 
@@ -187,13 +188,20 @@ def stage_call(stage):
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage in OUTPUT_STAGES:
-        if stage != "output_slope_chroma_rational":
-            prefix = "directJ" if stage == "output_direct_focus_chroma_rational" else "focusJ"
-            handles = ", ".join(f"{prefix}{angle}" for angle in ANCHOR_DEGREES)
-            fields = "maximumSlope, shadowSlopeTransition, highlightSlopeTransition, focusDistance, {" + handles + "}"
-        else:
+        setup = ""
+        if stage == "output_slope_chroma_rational":
             fields = "compressionSlope, shadowSlopeTransition, highlightSlopeTransition"
-        setup = "    PGSteering settings = {" + fields + "};\n"
+        else:
+            prefix = "focusJ" if stage == "output_focus_chroma_rational" else "directJ"
+            handles = ", ".join(f"{prefix}{angle}" for angle in ANCHOR_DEGREES)
+            if stage == "output_direct_focus_density_rational":
+                # Validate the slider before scaling. A large knee can hide an invalid density.
+                setup = ("    float steering = focusDensity >= 0.0f && focusDensity <= 1.0f\n"
+                         "        ? focusDensity * (0.9f / _fmaxf(saturationKnee, 0.9f)) : -1.0f;\n")
+                fields = "steering, 10.0f, 985.0f, 1.0f, {" + handles + "}"
+            else:
+                fields = "maximumSlope, shadowSlopeTransition, highlightSlopeTransition, focusDistance, {" + handles + "}"
+        setup += "    PGSteering settings = {" + fields + "};\n"
         return setup, ("pg_cone_output(pixel, settings, chromaCompressionStrength, saturationKnee, "
                        "limitToGamut, outputGamut, direction)")
     raise ValueError(f"Unknown DCTL stage {stage}")

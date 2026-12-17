@@ -6,14 +6,17 @@ execution. Choose the tests that exercise the changed contract.
 ## Shared model and DCTL sources
 
 The `preparation` target includes `test_dctl_parity.py`. A compiled test host
-runs the six shared DCTLs followed by each XYZ Output with limiting off.
-Each stage boundary uses float32. For Resolve, the test takes the unguarded
-reference color before Output compression and evaluates Slope, Focus and Direct Focus
-Chroma Rational in float64. For the open-range Blender CPU path used
-by Stack baking (`forward_rgb_open`), it keeps the reference H–K repair and
-saturation settings. The reference uses zero Density in both comparisons. The test runs Blender calculations in Linear Rec.709, Linear
-Rec.2020 and ACEScg, converts each result back to XYZ D65 and checks exact
-alpha passthrough.
+runs the six shared DCTLs followed by each shipped XYZ Output path with
+limiting off. Each stage boundary uses float32. The parity checks compare
+the Resolve outputs with float64 calculations. The separate fitting studies
+and interactive comparisons cover Direct Focus and Direct Focus Density.
+
+For the open-range Blender CPU path used by Stack baking
+(`forward_rgb_open`), the test keeps the reference H–K repair and saturation
+settings. The Resolve and Blender checks both set Subtractive Density to
+zero. The test runs Blender calculations in Linear Rec.709, Linear Rec.2020
+and ACEScg, converts each result back to XYZ D65 and checks exact alpha
+passthrough.
 
 The samples include black, mixed-sign XYZ, a color that triggers H–K repair
 and positive and negative HDR. The test covers a neutral grade and an active grade

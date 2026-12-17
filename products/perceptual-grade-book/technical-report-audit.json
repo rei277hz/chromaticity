@@ -88,10 +88,12 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies physical H-K repair, Density and Saturation Compression in Blender and the reference. Explains the three Rational chroma paths and the separate gamut limiter in Resolve.",
+      "review": "Specifies physical H-K repair, Density and Saturation Compression in Blender and the reference. Explains four Resolve Rational output paths, including Direct Focus Density, and the gamut-limiter inverse domain.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/export.py",
+        "libraries/perceptual-grade-reference/src/output_direct.py",
+        "libraries/perceptual-grade-reference/proofs/PerceptualGrade/DirectFocusOutput.lean",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/cone_output.dctlh",
         "products/perceptual-grade-dctl/src/output_cusp.dctlh",
@@ -229,7 +231,7 @@
     {
       "path": "development/testing.md",
       "scope": "shared",
-      "review": "Documents the compiled seven-DCTL comparison with the reference and open-range Blender CPU path, and the separate native, numerical, policy, and runtime tests.",
+      "review": "Documents parity checks for each shipped Resolve output path and the open-range Blender CPU path. Fitting studies compare Direct Focus with Direct Focus Density.",
       "evidence": [
         "products/perceptual-grade-next-blender/tests/BUCK",
         "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
@@ -262,11 +264,13 @@
     {
       "path": "development/forward-inverse-math.md",
       "scope": "shared",
-      "review": "Specifies the six-stage reference composition, Warp invertibility certificate, and the distinct Blender, reference, and DCTL boundaries.",
+      "review": "Specifies the shared reference composition, Warp and Direct Focus Density inverse contracts, and the distinct Blender, reference, and DCTL boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/inverse.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
+        "libraries/perceptual-grade-reference/src/output_direct.py",
+        "libraries/perceptual-grade-reference/proofs/PerceptualGrade/DirectFocusOutput.lean",
         "libraries/perceptual-grade-reference/src/stack.py",
         "libraries/perceptual-grade-reference/src/unified_chroma.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",

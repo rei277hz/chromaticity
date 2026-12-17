@@ -38,7 +38,7 @@ buck2 run --remote-only //libraries/perceptual-grade-reference:evaluate
 ## Processing model
 
 The complete order is Linear → Warp → Tone → Adaptance → Appearance → Export
-→ optional Direct Focus Output.
+→ optional Direct Focus output.
 Linear maps the input into the grading white. The six-anchor cone Warp changes
 opponent hue, perpendicular and radial scale, and exposure by hue. Tone maps
 lightness and applies black compression. Adaptance applies the four neutral
@@ -46,14 +46,16 @@ opponent targets. Appearance applies Saturation Contrast and tonal
 chroma controls. Export performs H-K repair, subtractive density, and optional
 saturation compression. Direct Focus, when configured, applies Resolve's
 Chroma Rational output curve and converts to XYZ before the RGB adapter.
+Direct Focus Density uses the same path with a knee-safe density setting and
+fixed axis easing.
 
 The model accepts finite signed RGB or XYZ values and keeps HDR values in the
 opened grading chart until physical Export. It uses D65 and a 203-nit viewing
 reference. RGB adapters are Linear Rec.709, Linear Rec.2020, and ACEScg.
-Direct Focus can limit to the selected output RGB cube.
+Both Direct Focus variants can limit to the selected output RGB cube.
 
-Inverse evaluation first applies Direct Focus's analytic inverse when that
-stage is configured, then undoes Export and the other stages. It reports a
+Inverse evaluation first applies the configured Direct Focus analytic inverse,
+then undoes Export and the other stages. It reports a
 normalized forward residual and a
 `root`, `approximate`, or `invalid` status for each input. The deterministic
 search profile does not prove global reachability or enumerate every root.
@@ -69,9 +71,10 @@ search profile does not prove global reachability or enumerate every root.
 | Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
 | Export | `output_density`, `output_compression` | Density amount defaults to 0.05 in `[0, 1]`, with pivot 0.7 in `[0.05, 2]`. Saturation compression is disabled by default with knee 0.7 and ceiling 0.9. When enabled, `0 ≤ knee < ceiling ≤ 2`. |
 | Direct Focus Output | optional `output_direct_focus` with `amount`, `knee`, `shadow`, `highlight`, `maximum_slope`, `distance`, six `handles`, `limit_to_gamut`, and `gamut` | Omit to preserve Export behavior. An empty object selects the Resolve defaults and field ranges listed below. |
+| Direct Focus Density Output | optional `output_direct_focus_density` with `amount`, `knee`, `focus_density`, six `handles`, `limit_to_gamut`, and `gamut` | Mutually exclusive with `output_direct_focus`. Density defaults to 0.4 in [0, 1]. Axis transitions are fixed at 10 and 985 and focus distance is fixed at 1. |
 
 Dictionary values are accepted for the nested Warp, Tone, Adaptance,
-Appearance, Export, and Direct Focus settings. Their field names are the same as the Python
+Appearance, Export, and both Direct Focus settings. Their field names are the same as the Python
 dataclasses and JSON CLI.
 
 Warp weights its hue-interpolated exposure in stops by
@@ -104,7 +107,7 @@ stops, the radial derivative divided by the applied gain is at least
 
 ## Direct Focus Output
 
-For Resolve parity, disable the reference H-K guard and density and leave
+For Resolve parity, disable the reference H-K guard and subtractive density and leave
 the separate Export saturation compression off. Use one peak setting across
 Tone and Adaptance. Selecting different Peak Nits on Resolve's separate Tone
 and Adaptation nodes gives undefined DCTL behavior. The reference model uses
@@ -131,7 +134,15 @@ restored = grade.inverse(rgb)
 | `handles` | six 50s | Absolute focus lightnesses in [0, 100] at 30°, 90°, 150°, 210°, 270° and 330° |
 | `limit_to_gamut`, `gamut` | true, 0 | Boolean and integer selector for ACEScg (0), Rec.2020 (1) or Rec.709 (2) |
 
-`direct_focus_output(wire, settings)` maps physical cone responses to D65
+To select Direct Focus Density, use `output_direct_focus_density` in place
+of `output_direct_focus`. Replace `shadow`, `highlight`, `maximum_slope`
+and `distance` with `focus_density` in [0, 1]. The default 0.4 matches
+Direct Focus at its default knee. The slope bound is
+`focus_density · 0.9 / max(knee, 0.9)`. A zero setting keeps lightness
+fixed and leaves the chroma shoulder active when `amount` is positive.
+
+`direct_focus_output(wire, settings)` accepts either `DirectFocusOutputSettings`
+or `DirectFocusDensityOutputSettings` and maps physical cone responses to D65
 XYZ. Use `inverse=True` to recover the wire from XYZ. Both accept arrays
 of shape `(..., 3)`. The model's `forward_native(export=False)` bypasses
 both Export and Direct Focus.
@@ -252,3 +263,9 @@ requires a strict RGB interior point and chroma below the repaired cutoff.
 atlas lookup maps to its repaired cutoff and rejects that boundary when the
 cutoff is positive. The proof treats the fitted atlas as an input. It does not
 prove that runtime atlas samples conservatively bound the selected RGB cube.
+
+`direct_focus_density_bounds` proves the derived maximum slope is in [0, 1]
+and its product with the knee is at most 0.9. The two specializations
+`direct_focus_density_signed_output_left_inverse` and
+`direct_focus_density_output_left_inverse` establish the corresponding
+round trips with the fixed distance and transitions.

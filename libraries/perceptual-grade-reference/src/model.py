@@ -14,7 +14,9 @@ from ..color_core.scaled import Scalar as S, dot
 from .export import (
     OutputCompressionSettings, OutputDensitySettings, apply_output_effects, inverse_output_effects,
 )
-from .output_direct import DirectFocusOutputSettings, direct_focus_output
+from .output_direct import (
+    DirectFocusDensityOutputSettings, DirectFocusOutputSettings, direct_focus_output,
+)
 from .cube import context as cube_context
 from ..perceptual_grade_core.model.hk_guard import guard
 from .responses import State
@@ -49,20 +51,29 @@ class Settings:
     output_density: OutputDensitySettings = field(default_factory=OutputDensitySettings)
     # Optional Resolve Direct Focus Chroma Rational output stage.
     output_direct_focus: DirectFocusOutputSettings | None = None
+    # Direct Focus Density keeps the same shoulder with implicit steering controls.
+    output_direct_focus_density: DirectFocusDensityOutputSettings | None = None
 
     def __post_init__(self):
         for name, kind in (("warp", Warp6Settings), ("tone", ToneStageSettings),
                            ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings),
                            ("output_compression", OutputCompressionSettings),
                            ("output_density", OutputDensitySettings),
-                           ("output_direct_focus", DirectFocusOutputSettings)):
+                           ("output_direct_focus", DirectFocusOutputSettings),
+                           ("output_direct_focus_density", DirectFocusDensityOutputSettings)):
             value = getattr(self, name)
-            if name == "output_direct_focus" and value is None:
+            if name in ("output_direct_focus", "output_direct_focus_density") and value is None:
                 continue
             if isinstance(value, dict):
                 object.__setattr__(self, name, kind(**value))
             elif not isinstance(value, kind):
                 raise TypeError(f"{name} must be {kind.__name__} or a settings object")
+        if self.output_direct_focus is not None and self.output_direct_focus_density is not None:
+            raise ValueError("Only one Direct Focus output variant may be configured")
+
+    @property
+    def direct_focus(self) -> DirectFocusOutputSettings | DirectFocusDensityOutputSettings | None:
+        return self.output_direct_focus or self.output_direct_focus_density
 
 
 def xyz_from_xy(xy):
@@ -261,8 +272,8 @@ class Model:
             wire = close_chart(response_from_state(graded, self.aw))
         if export:
             wire = self._export_wire(wire)
-        if export and self.settings.output_direct_focus is not None:
-            xyz = direct_focus_output(wire, self.settings.output_direct_focus)
+        if export and self.settings.direct_focus is not None:
+            xyz = direct_focus_output(wire, self.settings.direct_focus)
         else:
             cones = expand_wire(wire, self.fl)
             xyz = self.white * cones[..., 1, None] + (cones - cones[..., 1, None]) @ self.cones_to_xyz.T
@@ -278,8 +289,8 @@ class Model:
     def inverse_prior(self, xyz):
         """Analytic preimage where Output's physical repair is inactive."""
         xyz = self._triples(xyz)
-        if self.settings.output_direct_focus is not None:
-            wire = direct_focus_output(xyz, self.settings.output_direct_focus, inverse=True)
+        if self.settings.direct_focus is not None:
+            wire = direct_focus_output(xyz, self.settings.direct_focus, inverse=True)
         else:
             cones = xyz[..., 1, None] + ((xyz - xyz[..., 1, None] * self.white) @ CAT16.T) / self.white_cones
             wire = cone_wire(cones, self.fl)

@@ -708,5 +708,62 @@ theorem direct_focus_output_left_inverse
   rw [direct_focus_output_capacity_left_inverse b white _ hopen (hatlas _ hopen) hinterior]
   exact congrArg some hback
 
+/-- Focus Density uses a fraction of the available steering range at this knee. -/
+def directFocusDensityMaximum (density knee : ℝ) : ℝ :=
+  density * ((9/10) / max knee (9/10))
+
+theorem direct_focus_density_bounds (density knee : ℝ)
+    (hdensity : density ∈ Icc (0 : ℝ) 1) (hknee : 0 ≤ knee) :
+    directFocusDensityMaximum density knee ∈ Icc (0 : ℝ) 1 ∧
+    directFocusDensityMaximum density knee * knee ≤ 9/10 := by
+  have hden : (0 : ℝ) < max knee (9/10) :=
+    lt_of_lt_of_le (by norm_num) (le_max_right _ _)
+  have hscale : 0 ≤ (9/10) / max knee (9/10) := by positivity
+  have hle : directFocusDensityMaximum density knee ≤ (9/10) / max knee (9/10) := by
+    calc
+      _ ≤ 1 * ((9/10) / max knee (9/10)) :=
+        mul_le_mul_of_nonneg_right hdensity.2 hscale
+      _ = _ := one_mul _
+  refine ⟨⟨mul_nonneg hdensity.1 hscale, hle.trans ((div_le_one hden).2 (le_max_right _ _))⟩, ?_⟩
+  calc
+    _ ≤ (9/10) / max knee (9/10) * knee :=
+      mul_le_mul_of_nonneg_right hle hknee
+    _ ≤ (9/10) / max knee (9/10) * max knee (9/10) :=
+      mul_le_mul_of_nonneg_left (le_max_left _ _) hscale
+    _ = 9/10 := div_mul_cancel₀ _ hden.ne'
+
+/-- The fixed transitions and distance include zero steering and the horizontal tails. -/
+theorem direct_focus_density_signed_output_left_inverse
+    (white density amount knee ja radius : ℝ) (focus : Option ℝ)
+    (hwhite : 985 < white) (hdensity : density ∈ Icc (0 : ℝ) 1)
+    (hamount : 0 ≤ amount) (hknee : 0 ≤ knee) (hradius : 0 ≤ radius) :
+    directFocusSignedOutputCoreInverse 10 985 white (directFocusDensityMaximum density knee)
+      54 amount knee focus (directFocusSignedOutputCoreForward 10 985 white
+        (directFocusDensityMaximum density knee) 54 amount knee ja radius focus) =
+      (ja, radius) := by
+  obtain ⟨hm, hmk⟩ := direct_focus_density_bounds density knee hdensity hknee
+  exact direct_focus_signed_output_left_inverse 10 985 white _ 54 amount knee ja radius focus
+    (by norm_num) (by norm_num) hwhite hm.1 (by norm_num) hamount hknee
+    (lt_of_le_of_lt hmk (by norm_num)) hradius
+
+/-- As for Direct Focus, the limited inverse requires the mapped point to be interior. -/
+theorem direct_focus_density_output_left_inverse
+    (white density amount knee height radius : ℝ) (focus : Option ℝ) (b : DirectFocusBoundary)
+    (hwhite : 985 < white) (hdensity : density ∈ Icc (0 : ℝ) 1)
+    (hamount : 0 ≤ amount) (hknee : 0 ≤ knee)
+    (hheight : height ∈ Ioo (0 : ℝ) white) (hradius : 0 ≤ radius)
+    (hatlas : ∀ h ∈ Ioo (0 : ℝ) white, 0 ≤ b.atlas h)
+    (hinterior : directFocusInterior b
+      (directFocusOutputCoreForward 10 985 white (directFocusDensityMaximum density knee)
+        54 amount knee height radius focus)) :
+    Option.map (directFocusOutputCoreInverse 10 985 white (directFocusDensityMaximum density knee)
+      54 amount knee focus) (directFocusUnlimit b white (directFocusLimit b white
+        (directFocusOutputCoreForward 10 985 white (directFocusDensityMaximum density knee)
+          54 amount knee height radius focus))) = some (height, radius) := by
+  obtain ⟨hm, hmk⟩ := direct_focus_density_bounds density knee hdensity hknee
+  exact direct_focus_output_left_inverse 10 985 white _ 54 amount knee height radius focus b
+    (by norm_num) (by norm_num) hwhite hm.1 (by norm_num) hamount hknee
+    (lt_of_le_of_lt hmk (by norm_num)) hheight hradius hatlas hinterior
+
 end
 end PerceptualGrade

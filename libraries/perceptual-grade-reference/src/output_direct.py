@@ -1,6 +1,7 @@
-"""Float64 Direct Focus Chroma Rational Output on the physical response wire."""
+"""Float64 Direct Focus and Direct Focus Density on the physical response wire."""
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import ClassVar
 
 import numpy as np
 
@@ -34,6 +35,22 @@ class DirectFocusDomainError(ValueError):
     """The requested output has no admissible Direct Focus inverse."""
 
 
+def _validate_controls(settings, *steering):
+    for name, low, high in (("amount", 0., 4.), ("knee", 0., 2.), *steering):
+        value = float(getattr(settings, name))
+        if not low <= value <= high:
+            raise ValueError(f"Direct Focus {name} must be between {low} and {high}")
+        object.__setattr__(settings, name, value)
+    handles = np.asarray(settings.handles, dtype=np.float64)
+    if handles.shape != (6,) or not np.all((0. <= handles) & (handles <= 100.)):
+        raise ValueError("Direct Focus requires six handles between 0 and 100")
+    object.__setattr__(settings, "handles", tuple(float(value) for value in handles))
+    if type(settings.limit_to_gamut) is not bool:
+        raise ValueError("Direct Focus gamut limit must be a boolean")
+    if type(settings.gamut) is not int or settings.gamut not in (0, 1, 2):
+        raise ValueError("Direct Focus output gamut must be 0, 1, or 2")
+
+
 @dataclass(frozen=True)
 class DirectFocusOutputSettings:
     """Resolve Output controls. Handles are absolute Focus J at 30°, 90°, …, 330°."""
@@ -49,24 +66,33 @@ class DirectFocusOutputSettings:
     gamut: int = 0
 
     def __post_init__(self):
-        for name, low, high in (
-            ("amount", 0., 4.), ("knee", 0., 2.), ("shadow", 1., 1093.),
-            ("highlight", 2., 1094.), ("maximum_slope", 0., 1.), ("distance", .25, 4.),
-        ):
-            value = float(getattr(self, name))
-            if not low <= value <= high:
-                raise ValueError(f"Direct Focus {name} must be between {low} and {high}")
-            object.__setattr__(self, name, value)
+        _validate_controls(self, ("shadow", 1., 1093.), ("highlight", 2., 1094.),
+                           ("maximum_slope", 0., 1.), ("distance", .25, 4.))
         if not self.shadow < self.highlight < _WHITE_J or self.maximum_slope * self.knee > .9000001:
             raise ValueError("Direct Focus transitions or slope and knee are invalid")
-        handles = np.asarray(self.handles, dtype=np.float64)
-        if handles.shape != (6,) or not np.all((0. <= handles) & (handles <= 100.)):
-            raise ValueError("Direct Focus requires six handles between 0 and 100")
-        object.__setattr__(self, "handles", tuple(float(value) for value in handles))
-        if type(self.limit_to_gamut) is not bool:
-            raise ValueError("Direct Focus gamut limit must be a boolean")
-        if type(self.gamut) is not int or self.gamut not in (0, 1, 2):
-            raise ValueError("Direct Focus output gamut must be 0, 1, or 2")
+
+
+@dataclass(frozen=True)
+class DirectFocusDensityOutputSettings:
+    """Direct Focus with one nonnegative density control and fixed axis easing."""
+
+    amount: float = 0.
+    knee: float = .4
+    focus_density: float = .4
+    handles: tuple = (50.,) * 6
+    limit_to_gamut: bool = True
+    gamut: int = 0
+
+    shadow: ClassVar[float] = 10.
+    highlight: ClassVar[float] = 985.
+    distance: ClassVar[float] = 1.
+
+    def __post_init__(self):
+        _validate_controls(self, ("focus_density", 0., 1.))
+
+    @property
+    def maximum_slope(self):
+        return self.focus_density * (.9 / max(self.knee, .9))
 
 
 def _intersection(position, rate, settings):
@@ -166,7 +192,8 @@ def _limit(ja, radius, direction, hue, gamut, inverse):
     return result
 
 
-def direct_focus_output(values, settings, *, inverse=False):
+def direct_focus_output(values, settings: DirectFocusOutputSettings | DirectFocusDensityOutputSettings,
+                        *, inverse=False):
     """Convert physical responses to XYZ, or invert admissible XYZ to responses.
 
     A batch must be wholly admissible. Model.inverse_xyz reports invalid rows
