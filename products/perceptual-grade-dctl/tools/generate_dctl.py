@@ -10,18 +10,16 @@ from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
 from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, cube_white_xyz, emit_table_source
-from color_tools.color_core.output_focus import HUE_STEPS, cusp_table
 from .stages import DCTL_STAGES
 
 
-OUTPUT_STAGES = tuple(stage for stage in DCTL_STAGES if stage.startswith("output_"))
 CONE_DOMAINS = {
     "input": "Linear XYZ D65 to modCAM16 cone responses",
     "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
     "appearance": "modCAM16 cone responses",
-    **{stage: "modCAM16 cone responses to linear XYZ D65" for stage in OUTPUT_STAGES},
+    "output": "modCAM16 cone responses to linear XYZ D65",
 }
 STAGE_HEADERS = {
     "linear": ("linear",),
@@ -31,10 +29,7 @@ STAGE_HEADERS = {
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
     "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "output_slope_chroma_rational": ("cone_chart", "output_slope", "output_path", "cone_output"),
-    "output_focus_chroma_rational": ("cone_chart", "output_cusp", "output_focus", "output_path", "cone_output"),
-    "output_direct_focus_chroma_rational": ("cone_chart", "output_direct", "output_focus", "output_path", "cone_output"),
-    "output_direct_focus_density_rational": ("cone_chart", "output_direct", "output_focus", "output_path", "cone_output"),
+    "output": ("cone_chart", "cone_output"),
 }
 
 
@@ -47,19 +42,20 @@ def number(value):
 
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
-    "exposureStops": (-0.5, 0.5, 0.01),
-    "radialSpread": (-100, 150, 0.1),
-    "radialHueOffset": (-180, 180, 0.1),
-    "perpendicularSpread": (-95, 150, 0.1),
-    "perpendicularHueOffset": (-90, 90, 0.1),
+    "exposureStops": (0, -0.5, 0.5, 0.01),
+    "exposureBend": (0.5, 0.35, 1, 0.01),
+    "radialSpread": (0, -100, 150, 0.1),
+    "radialHueOffset": (0, -180, 180, 0.1),
+    "perpendicularSpread": (0, -95, 150, 0.1),
+    "perpendicularHueOffset": (0, -90, 90, 0.1),
 }
 
 
 def warp6_controls():
     for angle in ANCHOR_DEGREES:
-        for field, (minimum, maximum, step) in WARP_FIELDS.items():
+        for field, (default, minimum, maximum, step) in WARP_FIELDS.items():
             yield dict(name=f"{field}{angle}", type="DCTLUI_SLIDER_FLOAT",
-                       default=0, min=minimum, max=maximum, step=step,
+                       default=default, min=minimum, max=maximum, step=step,
                        label_id=f"warp6.{field}.{angle}", tooltip_id=f"warp6.tooltip.{field}")
 
 
@@ -130,7 +126,7 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def output_gamut_source(fl, aw, focus):
+def output_gamut_source(fl, aw):
     def vector(values):
         return "make_float3(" + ", ".join(map(number, values)) + ")"
 
@@ -156,12 +152,6 @@ def output_gamut_source(fl, aw, focus):
     lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
     tables = [capacity_table(fl, aw, matrix, white_j) for matrix in matrices]
     lines.append(emit_table_source(tables))
-    if focus:
-        lines.append(f"#define PG_FOCUS_STEPS {HUE_STEPS}")
-        for i, matrix in enumerate(matrices):
-            for name, values in zip(("HUE", "J"), cusp_table(fl, aw, matrix), strict=True):
-                data = ", ".join(map(number, values))
-                lines.append(f"__CONSTANT__ float PG_FOCUS_{name}_{i}[{HUE_STEPS + 1}] = {{{data}}};")
     return "\n".join(lines) + "\n"
 
 
@@ -187,23 +177,8 @@ def stage_call(stage):
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
-    if stage in OUTPUT_STAGES:
-        setup = ""
-        if stage == "output_slope_chroma_rational":
-            fields = "compressionSlope, shadowSlopeTransition, highlightSlopeTransition"
-        else:
-            prefix = "focusJ" if stage == "output_focus_chroma_rational" else "directJ"
-            handles = ", ".join(f"{prefix}{angle}" for angle in ANCHOR_DEGREES)
-            if stage == "output_direct_focus_density_rational":
-                # Validate the slider before scaling. A large knee can hide an invalid density.
-                setup = ("    float steering = focusDensity >= 0.0f && focusDensity <= 1.0f\n"
-                         "        ? focusDensity * (0.9f / _fmaxf(saturationKnee, 0.9f)) : -1.0f;\n")
-                fields = "steering, 10.0f, 985.0f, 1.0f, {" + handles + "}"
-            else:
-                fields = "maximumSlope, shadowSlopeTransition, highlightSlopeTransition, focusDistance, {" + handles + "}"
-        setup += "    PGSteering settings = {" + fields + "};\n"
-        return setup, ("pg_cone_output(pixel, settings, chromaCompressionStrength, saturationKnee, "
-                       "limitToGamut, outputGamut, direction)")
+    if stage == "output":
+        return "", "pg_cone_output(pixel, limitToGamut, outputGamut, direction)"
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -218,7 +193,7 @@ def entry_point(stage):
     }
 """
     diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and
-                  stage not in OUTPUT_STAGES else
+                  stage != "output" else
                   "pg_diagnostic(p_Width, p_Height, p_X, p_Y)")
     return """__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B) {
     float3 pixel = make_float3(p_R, p_G, p_B);
@@ -256,13 +231,12 @@ def main():
     appearance = viewing + header("foundation") + header("core")
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
-        output_stage = stage in OUTPUT_STAGES
         controls = [control for control in spec if stage in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
-        if output_stage:
-            helpers += output_gamut_source(fl, aw, stage == "output_focus_chroma_rational")
+        if stage == "output":
+            helpers += output_gamut_source(fl, aw)
         headers = STAGE_HEADERS[stage]
         numerical = common + helpers + "".join(header(name) for name in headers)
         body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)

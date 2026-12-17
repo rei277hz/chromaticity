@@ -17,7 +17,7 @@ from pg_book_build import assemble, languages, parts, site, zip_utils
 
 NUMERICAL_CHARTS = {
     'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
-    'appearance-chroma', 'output-density', 'output-compression', 'lut-input-grid',
+    'appearance-chroma', 'warp-exposure-bend', 'output-gamut-limit', 'lut-input-grid',
     'lut-interpolation',
 }
 CHART_PATHS = {
@@ -174,7 +174,7 @@ class BookTests(unittest.TestCase):
             'tone': ('Black', 'Shadows', 'Midtones', 'White', 'Highlights',
                      'Peak', 'Node-Owned Grade'),
             'color': ('扭曲', '白偏', '外观', '输出', '饱和度对比度',
-                      '影调交叉宽度', '密度饱和度中点'),
+                      '影调交叉宽度', '曝光弯曲', '水平色域限制'),
         }
         for name, required in controls.items():
             with self.subTest(chapter=name):
@@ -358,8 +358,9 @@ class BookTests(unittest.TestCase):
         self.assertIn('## Adaptance', color)
         self.assertIn('## Appearance', color)
         self.assertIn('## Repair in physical coordinates', guard)
-        self.assertIn('## Subtractive Density', guard)
-        self.assertIn('## Saturation Compression', guard)
+        self.assertIn('## Resolve XYZ Output', guard)
+        self.assertNotIn('Subtractive Density', guard)
+        self.assertNotIn('Saturation Compression', guard)
         self.assertIn('0.015507796089266005', tone)
         self.assertIn('Black Compression', tone)
         rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())

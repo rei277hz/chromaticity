@@ -1,31 +1,26 @@
 # Testing Perceptual Grade
 
-Run the Next Blender targets from the repository root with Buck2 remote
-execution. Choose the tests that exercise the changed contract.
+Use Buck2 remote execution from the repository root. Choose focused test
+targets that exercise the changed product contract.
 
-## Shared model and DCTL sources
+## DCTL, fitter and reference model
 
-The `preparation` target includes `test_dctl_parity.py`. A compiled test host
-runs the six shared DCTLs followed by each shipped XYZ Output path with
-limiting off. Each stage boundary uses float32. The parity checks compare
-the Resolve outputs with float64 calculations. The separate fitting studies
-and interactive comparisons cover Direct Focus and Direct Focus Density.
+The Resolve numerical tests compile the generated DCTLs and compare the
+float32 results with float64 calculations. They exercise the six common
+stages followed by one XYZ Output stage. Check the horizontal limiter in
+each of the three gamuts and with limiting disabled. The Warp tests cover
+Exposure Bend at the hue seam, near neutral and at high saturation.
+The LUT fitter tests compare the differentiable model with reference replay.
 
-For the open-range Blender CPU path used by Stack baking
-(`forward_rgb_open`), the test keeps the reference H–K repair and saturation
-settings. The Resolve and Blender checks both set Subtractive Density to
-zero. The test runs Blender calculations in Linear Rec.709, Linear Rec.2020
-and ACEScg, converts each result back to XYZ D65 and checks exact alpha
-passthrough.
+```sh
+buck2 test --remote-only \
+  //products/perceptual-grade-dctl/tests:numerical \
+  //libraries/perceptual-grade-reference/tests:warp6 \
+  //libraries/perceptual-grade-reference/tests:output \
+  //libraries/perceptual-grade-lut-fit:tests
+```
 
-The samples include black, mixed-sign XYZ, a color that triggers H–K repair
-and positive and negative HDR. The test covers a neutral grade and an active grade
-at three Appearance crossover widths. For each pixel, the largest absolute
-XYZ component error may be at most 0.1% of that pixel's largest absolute reference
-output component, with an absolute tolerance floor of \(10^{-7}\). Native
-Blender tests exercise the generated node graph and the standalone Grade's AP1
-output guard. Resolve GPU execution and its localized controls require
-verification in Resolve.
+Resolve GPU execution and its localized controls require verification in Resolve.
 
 ## Blender extension
 

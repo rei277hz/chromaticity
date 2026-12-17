@@ -35,19 +35,21 @@ def tone_settings(controls):
 def warp6(wire, controls):
     angles = np.arange(30, 360, 60)
 
-    def sliders(name):
-        return np.array([controls.get(f"{name}{angle}", 0.) for angle in angles])
+    def sliders(name, default=0.):
+        return np.array([controls.get(f"{name}{angle}", default) for angle in angles])
 
     def rays(degrees):
         radians = np.deg2rad(degrees)
         return np.stack((np.cos(radians), np.sin(radians)), axis=-1)
 
     exposure = sliders("exposureStops")
+    bend = sliders("exposureBend", .5)
     radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
     half_saturation = controls.get("halfInfluenceSaturation", .25)
-    for values, low, high in ((exposure, -.5, .5), (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
+    for values, low, high in ((exposure, -.5, .5), (bend, .35, 1.),
+                              (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
                               (radial_offset, -180., 180.), (tangent_offset, -90., 90.),
                               (half_saturation, .05, 1.)):
         if not np.all((low <= values) & (values <= high)):
@@ -97,8 +99,14 @@ def warp6(wire, controls):
 
     # After undoing the chroma matrix, the common exposure gain cancels in saturation.
     chroma_squared = np.linalg.norm(transformed if invert else ab, axis=-1) ** 2
-    total = chroma_squared + (half_saturation * abs(point.ja)) ** 2
-    weight = np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
+
+    def fade(radius):
+        total = chroma_squared + (radius * point.ja) ** 2
+        return np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
+
+    radius = np.interp(angle, angles, bend, period=360.)
+    f = fade(radius)
+    weight = fade(half_saturation) + 2. * (.5 - radius) * 4. * f * (1. - f)
     hue_stops = np.interp(angle, angles, exposure, period=360.)
     stops = weight * hue_stops
     gain = np.exp2(-stops if invert else stops)
@@ -112,25 +120,9 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage in ("output_slope_chroma_rational", "output_focus_chroma_rational",
-                 "output_direct_focus_chroma_rational", "output_direct_focus_density_rational"):
-        offsets = handles = None
-        knee = controls.get("saturationKnee", .4)
-        maximum = controls.get("maximumSlope", .4)
-        if stage == "output_focus_chroma_rational":
-            offsets = [controls.get(f"focusJ{h}", 0.) for h in range(30, 360, 60)]
-        elif stage.startswith("output_direct_focus_"):
-            handles = [controls.get(f"directJ{h}", 50.) for h in range(30, 360, 60)]
-            if stage == "output_direct_focus_density_rational":
-                maximum = controls.get("focusDensity", .4) * (1. if knee <= .9 else .9 / knee)
+    if stage == "output":
         return cone_reference.output(
-            values, offsets=offsets, handles=handles, distance=controls.get("focusDistance", 1.),
-            slope=controls.get("compressionSlope", 0.), maximum=maximum,
-            shadow=controls.get("shadowSlopeTransition", 10.),
-            highlight=controls.get("highlightSlopeTransition", 985.),
-            amount=controls.get("chromaCompressionStrength", 0.),
-            knee=knee,
-            gamut=controls.get("outputGamut", 0),
+            values, gamut=controls.get("outputGamut", 0),
             limit=bool(controls.get("limitToGamut", 1)),
             inverse=bool(controls.get("direction", 0)))
     if stage == "warp6":

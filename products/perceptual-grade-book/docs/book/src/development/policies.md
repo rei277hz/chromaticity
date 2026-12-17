@@ -320,7 +320,7 @@ tree for each socket.
 Both standalone Grade templates apply the six stages in order. After Output
 they test the decoded color against the AP1 cube, project out-of-range colors,
 and convert the result to the scene working space. A Grade with every stage
-set to identity, including Density at zero, returns the original sample
+set to identity returns the original sample
 exactly when it is already legal in AP1.
 See [Output and the H–K guard](../theory/hk-guard.md).
 

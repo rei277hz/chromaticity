@@ -18,13 +18,13 @@ TONE_WARM_SETTINGS = (
     .01, 15.275842688510771, 10000., 10., -.07867398408241333,
 )
 # Only the four geometric sliders at each anchor enter the sector certificate.
-# Exposure and both saturation gates can still move at a sector boundary.
-_ANCHOR_GEOMETRY = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, 5)[:, 1:]
+# Exposure, Bend and both saturation gates can still move at a sector boundary.
+_ANCHOR_GEOMETRY = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, -1)[:, 2:]
 _GEOMETRY = _ANCHOR_GEOMETRY.ravel()
 
 
 def warm_settings():
-    """Start from the historical seed with fixed input white and horizontal slope."""
+    """Start from the historical seed with fixed input white and reset Warp."""
     theta = full.DEFAULTS.copy()
     theta[:full.WARP.start] = TONE_WARM_SETTINGS
     return theta

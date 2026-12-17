@@ -16,7 +16,7 @@ class FullSearchTests(unittest.TestCase):
         self.assertTrue(all(full.warp_certified_unit(point) for point in starts))
         warm = full_search.warm_settings()
         np.testing.assert_array_equal(warm[:full.WARP.start], full_search.TONE_WARM_SETTINGS)
-        self.assertEqual(warm[full.NAMES.index("slope")], 0.)
+        np.testing.assert_array_equal(warm[full.WARP][1::6], .5)
         np.testing.assert_allclose(full.from_unit(starts[0]), full.DEFAULTS, atol=1e-10)
         np.testing.assert_allclose(full.from_unit(starts[1]), warm, atol=1e-10)
 
@@ -27,6 +27,8 @@ class FullSearchTests(unittest.TestCase):
         target = initial.copy()
         target[radius] += .4
         target[contrast] += .31
+        bend = full.NAMES.index("warp_exposure_bend_30")
+        target[bend] += .25
         # A synthetic certificate with a known boundary lets the test assert
         # that the costly objective is never called on a rejected candidate.
         limit = initial[radius] + .06
@@ -59,6 +61,7 @@ class FullSearchTests(unittest.TestCase):
         self.assertLessEqual(winner[radius], limit + 1e-14)
         self.assertGreater(winner[radius], limit - .001)
         self.assertAlmostEqual(winner[contrast], target[contrast], places=6)
+        self.assertAlmostEqual(winner[bend], target[bend], places=6)
         self.assertGreater(result["certificate_rejections"], 0)
         self.assertAlmostEqual(result["jax_loss"], np.sum((winner - target)**2))
 

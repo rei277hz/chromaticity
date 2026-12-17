@@ -286,7 +286,7 @@ def markdown(data):
                                 f"{row['shapley']:+.5f}",
                                 f"{row['shapley_rank']} ({rank_range(row['leave_out_shapley_ranks'])})"]
            for row in sorted(data["stages"], key=lambda r: r["shapley_rank"])])
-    lines.extend(["Shapley credit averages a stage’s marginal improvement across all six-stage orderings. "
+    lines.extend(["Shapley credit averages a stage’s marginal improvement across all stage orderings. "
                   "The credits sum to the measured improvement from the all-locked reference.", ""])
     table("Control families", columns + ["Rank (LOO)", "Off-grid mean ΔE", "Off-grid P95 ΔE"],
           [knockout_row(row) + [f"{row['rank']} ({rank_range(row['leave_out_ranks'])})",
@@ -314,12 +314,12 @@ def markdown(data):
         lines.append("")
 
     regional = []
-    for row in data["substitutions"]["Hue exposure and slope"]["rows"]:
+    for row in data["substitutions"]["Warp exposure and bend"]["rows"]:
         for start in range(0, 360, 60):
             region = configs[row["configuration"]]["scores"]["regions"][f"{start}<=h<{start+60}"]
             regional.append([", ".join(row["enabled"]) or "Neither", f"{start}–{start+60}°",
                              *region_values(region)])
-    table("Hue exposure and slope by target hue", ["Adjustable", "Hue", "Count", "P95 ΔE", "Mean ΔJ′",
+    table("Warp exposure and bend by target hue", ["Adjustable", "Hue", "Count", "P95 ΔE", "Mean ΔJ′",
                                                      "Mean ΔC′"], regional)
     gray = []
     chromatic = []

@@ -1,4 +1,4 @@
-"""Full Grade fit with native AP1 gamut limiting."""
+"""Full Grade fit with optional horizontal gamut limiting."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -44,9 +44,9 @@ def physical_chart(graded_ap1, theta, black_j=None):
     return chart.close(shaped)
 
 
-def guarded_ap1(graded_ap1, theta, black_j=None, *, limit_to_gamut=True):
+def guarded_ap1(graded_ap1, theta, black_j=None, *, limit_to_gamut=True, gamut="ap1"):
     physical = physical_chart(graded_ap1, theta, black_j)
-    output = stages.output(physical, theta[EFFECTS], limit_to_gamut=limit_to_gamut)
+    output = stages.output(physical, limit_to_gamut=limit_to_gamut, gamut=gamut)
     return ap1_guard.decode(output)
 
 
@@ -57,7 +57,7 @@ def reference_physical_chart(graded_ap1, theta):
     return chart.reference_close(shaped)
 
 
-def reference_guarded_ap1(graded_ap1, theta, *, limit_to_gamut=True):
+def reference_guarded_ap1(graded_ap1, theta, *, limit_to_gamut=True, gamut="ap1"):
     physical = reference_physical_chart(graded_ap1, theta)
-    output = stages.reference_output(physical, theta[EFFECTS], limit_to_gamut=limit_to_gamut)
+    output = stages.reference_output(physical, limit_to_gamut=limit_to_gamut, gamut=gamut)
     return ap1_guard.reference_decode(output)

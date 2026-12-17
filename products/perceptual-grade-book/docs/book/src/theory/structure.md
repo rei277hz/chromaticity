@@ -1,6 +1,6 @@
 # Appearance coordinates and grading
 
-Linear correction precedes modCAM16 cone encoding. Warp, Tone, Adaptance and Appearance operate in the opened appearance chart. Output closes the chart, repairs H–K using final energy, applies Density and optional saturation compression, and decodes. This chapter introduces the coordinates used by those stages.
+Linear correction precedes modCAM16 cone encoding. Warp, Tone, Adaptance and Appearance operate in the opened appearance chart. After the chart closes, Output converts physical cone responses to XYZ D65 and can limit chroma at fixed lightness and hue. This chapter introduces the coordinates used by those stages.
 
 This chapter describes the analytic model in `libraries/perceptual-grade-reference`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
 
@@ -10,7 +10,7 @@ modCAM16 is a revised color appearance model in the CAM16 family. It describes h
 
 <p class="figure-caption">Reference illustration: Agahian and Stolitzka, “Modeling Perceived Brightness in HDR Displays” (2025), Figure 2. XYZ and viewing conditions lead to relative lightness/chroma/hue or absolute brightness/colorfulness/hue. The figure describes their model framework, not this tool's node graph. <a href="https://doi.org/10.2352/CIC.2025.33.1.7">Source</a>.</p>
 
-The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters the saturation calculation and the H–K repair.
+The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters both the saturation calculation and the horizontal gamut limit.
 
 Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Appearance changes the radius, Warp transforms the plane, and Adaptance uses signed \(a\) and \(b\) destinations.
 
@@ -43,4 +43,4 @@ The complete analytic `Model` accepts Grade white D65 with Reference Nits 203, m
 
 The distinction matters on the negative branch. Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Adaptance and Appearance select their tonal controls using post-Tone \(|J_A|\).
 
-The [Tone model](tone.md) describes the saturation-preserving curve. [Warp, Adaptance and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains repair and output effects, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.
+The [Tone model](tone.md) describes the saturation-preserving curve. [Warp, Adaptance and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains horizontal gamut limiting and Blender's H–K repair, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.

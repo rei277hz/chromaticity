@@ -1,131 +1,86 @@
-"""Batched, differentiable forward model and full-lattice squared UCS loss."""
+"""Batched differentiable forward model and full-lattice squared UCS loss."""
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import (
-    aces, full,
-    joint, linear, metric, output_fit, tone,
-)
+from . import aces, full, joint, linear, metric, tone
 
 # A Python caller can import JAX before this package sets its environment.
 jax.config.update("jax_enable_x64", True)
 
-FULL_VARIANTS = {
-    **output_fit.MODELS,
-    "full": full,
-}
+VARIANTS = {"linear": linear, "linear-tone": joint, "full": full}
+_OUTPUT_OPTIONS = ("limit_to_gamut", "gamut")
 
 
-def controls(theta, variant="full"):
-    if np.shape(theta) == (len(linear.NAMES),):
-        return linear
-    if np.shape(theta) == (len(joint.NAMES),):
-        return joint
-    if variant not in FULL_VARIANTS:
-        raise ValueError(f"Unknown full-fit variant {variant}")
-    model = FULL_VARIANTS[variant]
-    if np.shape(theta) == (len(model.NAMES),):
-        return model
-    raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(model.NAMES)} Grade controls")
+def controls(theta, variant=None):
+    if variant is not None and variant not in VARIANTS:
+        raise ValueError(f"Unknown fit variant {variant}")
+    for name, model in VARIANTS.items():
+        if variant in (None, name) and np.shape(theta) == (len(model.NAMES),):
+            return model
+    raise ValueError(f"Expected {len(linear.NAMES)}, {len(joint.NAMES)} or {len(full.NAMES)} Grade controls "
+                     "matching the selected fit")
 
 
-def _shape(theta, input_ap1, *, black_j=None, variant="full", limit_to_gamut=True):
+def shape(theta, input_ap1, *, black_j=None, limit_to_gamut=True, gamut="ap1"):
     """Map ACEScg to display-linear Rec.709. Admit full settings before tracing."""
-    model = controls(theta, variant)
-    if model in FULL_VARIANTS.values() and not isinstance(theta, jax.core.Tracer):
-        model.to_unit(theta)
+    model = controls(theta)
+    if model is full and not isinstance(theta, jax.core.Tracer):
+        full.to_unit(theta)
     matrix = linear.XYZ_D65_TO_AP1 @ linear.linear_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
     graded = jnp.asarray(input_ap1, dtype=jnp.float64) @ matrix.T
     if model is joint:
         graded = joint.guarded_ap1(graded, theta[9:], black_j)
-    elif model in FULL_VARIANTS.values():
-        graded = model.guarded_ap1(graded, theta, black_j,
-                                   limit_to_gamut=limit_to_gamut)
+    elif model is full:
+        graded = full.guarded_ap1(graded, theta, black_j, limit_to_gamut=limit_to_gamut, gamut=gamut)
     return aces.display_linear(graded)
 
 
-def shape(theta, input_ap1, *, black_j=None, limit_to_gamut=True):
-    return _shape(theta, input_ap1, black_j=black_j,
-                  limit_to_gamut=limit_to_gamut)
-
-
-def shape_for(variant):
-    """Return the differentiable map for a named fit variant."""
-    return lambda theta, input_ap1, *, black_j=None, limit_to_gamut=True: _shape(
-        theta, input_ap1, black_j=black_j, variant=variant,
-        limit_to_gamut=limit_to_gamut)
-
-
-def loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None):
-    residual = metric.ucs(shape(theta, input_ap1, black_j=black_j)) - target_ucs
+def loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None,
+         limit_to_gamut=True, gamut="ap1"):
+    displayed = shape(theta, input_ap1, black_j=black_j, limit_to_gamut=limit_to_gamut, gamut=gamut)
+    residual = metric.ucs(displayed) - target_ucs
     return jnp.average(jnp.sum(residual * residual, axis=-1), weights=weights)
 
 
-def loss_for(variant):
-    shape_fn = shape_for(variant)
-
-    def variant_loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None):
-        residual = metric.ucs(shape_fn(theta, input_ap1, black_j=black_j)) - target_ucs
-        return jnp.average(jnp.sum(residual * residual, axis=-1), weights=weights)
-
-    return variant_loss
+# The selected boundary is fixed throughout a fit and has no slider derivatives.
+compiled_shape = jax.jit(shape, static_argnames=_OUTPUT_OPTIONS)
+value_and_gradient = jax.jit(jax.value_and_grad(loss), static_argnames=_OUTPUT_OPTIONS)
 
 
-value_and_gradient = jax.jit(jax.value_and_grad(loss))
-_VALUE_GRADIENTS = {
-    variant: jax.jit(jax.value_and_grad(loss_for(variant)))
-    for variant in FULL_VARIANTS if variant != "full"
-}
-
-
-def slider_gradients(theta, input_ap1, target_ucs, weights=None, *, variant="full"):
-    """Return derivatives in native slider units; black nits at zero is singular."""
+def slider_gradients(theta, input_ap1, target_ucs, weights=None, *, variant=None,
+                     limit_to_gamut=True, gamut="ap1"):
+    """Return derivatives in native slider units. Black nits at zero is singular."""
     model = controls(theta, variant)
-    if model in FULL_VARIANTS.values():
-        model.to_unit(theta)
-    gradient_fn = _VALUE_GRADIENTS.get(variant, value_and_gradient)
-    value, gradient = gradient_fn(theta, input_ap1, target_ucs, weights)
+    if model is full:
+        full.to_unit(theta)
+    value, gradient = value_and_gradient(theta, input_ap1, target_ucs, weights,
+                                         limit_to_gamut=limit_to_gamut, gamut=gamut)
     named = dict(zip(model.NAMES, map(float, np.asarray(gradient)), strict=True))
     if model is not linear and theta[model.BLACK_INDEX] == 0:
         named[model.NAMES[model.BLACK_INDEX]] = None
     return float(value), named
 
 
-def unit_loss(z, input_ap1, target_ucs, weights=None):
-    variant = controls(z)
-    theta = variant.from_unit(z)
+def unit_loss(z, input_ap1, target_ucs, weights=None, *, limit_to_gamut=True, gamut="ap1"):
+    model = controls(z)
+    theta = model.from_unit(z)
     # Optimize the smooth black compression threshold even at zero nits.
-    black_j = tone.black_from_unit(z[variant.BLACK_INDEX]) if variant is not linear else None
-    return loss(theta, input_ap1, target_ucs, weights, black_j=black_j)
+    black_j = tone.black_from_unit(z[model.BLACK_INDEX]) if model is not linear else None
+    return loss(theta, input_ap1, target_ucs, weights, black_j=black_j,
+                limit_to_gamut=limit_to_gamut, gamut=gamut)
 
 
-unit_value_gradient = jax.jit(jax.value_and_grad(unit_loss))
+unit_value_gradient = jax.jit(jax.value_and_grad(unit_loss), static_argnames=_OUTPUT_OPTIONS)
 
 
-def _unit_loss_for(variant):
-    model = FULL_VARIANTS[variant]
-    loss_fn = loss_for(variant)
-
-    def variant_unit_loss(z, input_ap1, target_ucs, weights=None):
-        theta = model.from_unit(z)
-        black_j = tone.black_from_unit(z[model.BLACK_INDEX])
-        return loss_fn(theta, input_ap1, target_ucs, weights, black_j=black_j)
-
-    return jax.jit(jax.value_and_grad(variant_unit_loss))
-
-
-_UNIT_VALUE_GRADIENTS = {
-    variant: _unit_loss_for(variant)
-    for variant in FULL_VARIANTS if variant != "full"
-}
-
-
-def compile_unit_gradient(z, input_ap1, target_ucs, weights, *, variant="full"):
-    """Bind one worker's lattice weights to its compiled solver objective."""
-    gradient_fn = _UNIT_VALUE_GRADIENTS.get(variant, unit_value_gradient)
+def compile_unit_gradient(z, input_ap1, target_ucs, weights, *, variant=None,
+                          limit_to_gamut=True, gamut="ap1"):
+    """Bind one worker's lattice weights and fixed Output options to its solver."""
+    controls(z, variant)
+    options = dict(limit_to_gamut=limit_to_gamut, gamut=gamut)
     if weights is None:
-        return gradient_fn.lower(z, input_ap1, target_ucs).compile()
+        return unit_value_gradient.lower(z, input_ap1, target_ucs, **options).compile()
     weights = jnp.asarray(weights)
-    compiled = gradient_fn.lower(z, input_ap1, target_ucs, weights).compile()
+    compiled = unit_value_gradient.lower(z, input_ap1, target_ucs, weights, **options).compile()
     return lambda point, ap1, targets: compiled(point, ap1, targets, weights)

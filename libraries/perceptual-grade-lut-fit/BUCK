@@ -1,5 +1,4 @@
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
-load(":output_comparison.bzl", "output_comparison")
 
 python_library(
     name = "weights",
@@ -10,7 +9,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py", "src/contribution_*.py", "src/output_report.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py", "src/contribution_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -100,7 +99,6 @@ python_test(
     deps = [
         ":contribution_report",
         ":model",
-        ":output_report",
         ":weight_generator_model",
         "//products/perceptual-grade-dctl/tests:support",
     ],
@@ -187,50 +185,4 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
         "residuals": "residuals.npy",
     },
     tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in ["linear-tone"]]
-
-_OUTPUT_VARIANTS = [
-    "full-direct-focus-chroma-rational-off",
-    "full-direct-focus-density-rational-off",
-]
-
-[generate(
-    name = "search-" + variant + "-64",
-    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "64", "--search-only"],
-    outputs = {"fits": "fits.json"},
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in _OUTPUT_VARIANTS]
-
-python_library(
-    name = "output_report",
-    srcs = {"output_report.py": "src/output_report.py"},
-    base_module = "color_tools.perceptual_grade_lut_fit",
-    deps = [":model", ":contribution_report"],
-)
-
-python_binary(
-    name = "output_report_runner",
-    main_module = "color_tools.perceptual_grade_lut_fit.output_report",
-    deps = [":output_report"],
-)
-
-[generate(
-    name = "fit-" + variant + "-64",
-    args = [
-        "--cube", "$(location :target_lut)",
-        "--variant", variant,
-        "--fits", "$(location :search-" + variant + "-64[fits])",
-    ],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":output_report_runner",
-) for _ in _PRIVATE_INPUT for variant in _OUTPUT_VARIANTS]
-
-[output_comparison(
-    name = "output-comparison-64",
-    fits = {variant: ":fit-" + variant + "-64" for variant in _OUTPUT_VARIANTS},
-    tool = ":output_report_runner",
-) for _ in _PRIVATE_INPUT]
+) for _ in _PRIVATE_INPUT for variant in ["linear-tone", "full"]]

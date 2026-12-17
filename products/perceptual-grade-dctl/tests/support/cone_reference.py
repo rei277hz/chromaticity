@@ -6,8 +6,7 @@ from color_tools.perceptual_grade_reference.appearance import Appearance, CAT16,
 from color_tools.perceptual_grade_reference.model import (
     WHITES, adaptation, rgb_matrix, xyz_from_xy,
 )
-from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, OPPONENT, State, eccentricity, signed_hk
-from color_tools.color_core.output_focus import cusp_table, direct_focus_j, focus_j, focus_slope
+from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, OPPONENT, eccentricity, signed_hk
 from color_tools.color_core.output_capacity import (
     BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, capacity_table, cube_white_xyz, lookup_capacity,
 )
@@ -118,40 +117,6 @@ def output_cube_boundary(ja, a, b, upper, to_rgb):
     return low, saved
 
 
-def output_cube_capacity(ja, a, b, to_rgb):
-    upper = max(abs(a) + abs(b), abs(ja) * .01, 1.e-6)
-    for _ in range(32):
-        _, legal = _output_cube_candidate(ja, a, b, upper, to_rgb)
-        if not legal:
-            break
-        upper *= 2.
-    else:
-        raise ArithmeticError("Could not bracket an output cube ray")
-    low = 0.
-    for _ in range(56):
-        middle = low + (upper - low) * .5
-        if middle == low or middle == upper:
-            break
-        _, legal = _output_cube_candidate(ja, a, b, middle, to_rgb)
-        if legal:
-            low = middle
-        else:
-            upper = middle
-    return low
-
-
-def _output_cube_candidate(ja, a, b, radius, to_rgb):
-    chroma = np.hypot(a, b)
-    direction = np.array([a, b]) / chroma
-    trial = response(ja, 0., 0.) + response(0., *direction) * radius
-    if np.any(abs(trial) >= 400.):
-        return None, False
-    xyz = to_xyz(trial)
-    rgb = to_rgb @ xyz
-    legal = np.isfinite(rgb).all() and np.all((rgb >= 0.) & (rgb <= 1024.))
-    return xyz, legal
-
-
 @lru_cache(maxsize=3)
 def _capacity_table(gamut):
     return capacity_table(FL, AW, output_gamut_matrix(gamut), CUBE_WHITE_J)
@@ -182,54 +147,17 @@ def _output_lookup_fix(ja, chroma, a, b, gamut):
     return chroma * np.clip(scale, 0., 1.)
 
 
-@lru_cache(maxsize=3)
-def focus_table(gamut):
-    return cusp_table(FL, AW, output_gamut_matrix(gamut))
-
-
-def _fixed_path(height, chroma, slope, shadow, highlight, knee):
-    """Solve the two reciprocal tails independently with float64 roots."""
-    if height == 0. or height >= CUBE_WHITE_J or not slope:
-        return knee * height, lambda radius: height
-    span = CUBE_WHITE_J - highlight
-    axis = height
-    if height < shadow:
-        axis = 2. * shadow - shadow**2 / height
-    elif height > highlight:
-        axis = CUBE_WHITE_J - 2. * span + span**2 / (CUBE_WHITE_J - height)
-    position = axis - slope * chroma
-
-    def solve(p, rate):
-        if shadow <= p / (1. - rate) <= highlight:
-            return p / (1. - rate)
-        upper = p > (1. - rate) * highlight
-        width = span if upper else shadow
-        offset = (1. - rate) * CUBE_WHITE_J - p if upper else p
-        roots = np.roots([rate, offset - 2. * width, width**2])
-        d = min(r.real for r in roots if r.imag == 0. and r.real > 0.)
-        return CUBE_WHITE_J - d if upper else d
-
-    return knee * solve(position, slope * knee), lambda radius: solve(position + slope * radius, 0.)
-
-
-def output(wire, *, slope=0., shadow=10., highlight=985., maximum=.4, distance=1., offsets=None, handles=None,
-           amount=0., knee=.4, gamut=0, limit=True, inverse=False):
-    steer = offsets is not None or handles is not None
-    if (not -1. <= slope <= 1. or not 1. <= shadow <= 1093. or not 2. <= highlight <= 1094.
-            or not shadow < highlight < CUBE_WHITE_J or not 0 <= gamut <= 2
-            or not 0. <= amount <= 4. or not 0. <= knee <= 2.
-            or not .25 <= distance <= 4. or not 0. <= maximum <= 1.
-            or (maximum if steer else abs(slope)) * knee > .9000001
-            or (handles is not None and (offsets is not None or not np.all(
-                (np.asarray(handles) >= 0.) & (np.asarray(handles) <= 100.))))
-            or (offsets is not None and not np.all(np.abs(offsets) <= 100.))):
-        raise ValueError("Invalid chroma output controls")
+def output(wire, *, gamut=0, limit=True, inverse=False):
+    if gamut not in (0, 1, 2):
+        raise ValueError("Invalid output gamut")
+    if not limit:
+        return from_xyz(wire) if inverse else to_xyz(wire)
     physical = appearance(from_xyz(wire) if inverse else wire)
     result = np.empty((len(physical.ja), 3), dtype=np.float64)
     for index, (ja, opponents) in enumerate(zip(physical.ja, physical.q[..., 1:])):
         chroma = np.hypot(*opponents)
         unit = opponents / chroma if chroma else opponents
-        if inverse and limit:
+        if inverse:
             rgb = output_gamut_matrix(gamut) @ wire[index]
             if (not 0. < ja < CUBE_WHITE_J or not np.all((rgb > 0.) & (rgb < 1024.))
                     or np.array_equal(wire[index], CUBE_WHITE_XYZ)):
@@ -238,29 +166,13 @@ def output(wire, *, slope=0., shadow=10., highlight=985., maximum=.4, distance=1
                 capacity = ja * capacity_saturation(ja, *unit, gamut)
                 if chroma >= _output_lookup_fix(ja, capacity, *(unit * capacity), gamut):
                     raise ValueError("The gamut boundary has no unique inverse")
-        height = abs(ja)
-        if amount and chroma > knee * height:
-            m = slope
-            if steer:
-                hue = np.degrees(np.arctan2(unit[1], unit[0]))
-                focus = (direct_focus_j(hue, handles) if handles is not None else
-                         focus_j(focus_table(gamut), hue, offsets, CUBE_WHITE_J))
-                m = focus_slope(height, chroma, focus, maximum, distance, shadow, highlight, CUBE_WHITE_J)
-            start, solve = _fixed_path(height, chroma, m, shadow, highlight, knee)
-            excess = chroma - start
-            denominator = 1. + (-amount if inverse else amount) * excess / 100.
-            if denominator <= 0.:
-                raise ValueError("No finite inverse above the chroma asymptote")
-            chroma = start + excess / denominator
-            ja = np.copysign(solve(chroma), ja)
-        if inverse:
-            result[index] = response(ja, *(unit * chroma))
-        elif limit and ja <= 0.:
+            result[index] = from_xyz(wire[index])
+        elif ja <= 0.:
             result[index] = 0.
-        elif limit and ja >= CUBE_WHITE_J:
+        elif ja >= CUBE_WHITE_J:
             result[index] = CUBE_WHITE_XYZ
         else:
-            if limit and chroma:
+            if chroma:
                 chroma = min(chroma, ja * capacity_saturation(ja, *unit, gamut))
                 chroma = _output_lookup_fix(ja, chroma, *(unit * chroma), gamut)
             result[index] = to_xyz(response(ja, *(unit * chroma)))

@@ -10,9 +10,9 @@ EXPOSURE = "Global Exposure"
 WHITE = "Source White"
 SPREAD = "Linear Spread"
 WARP_EV = "Warp Exposure"
+BEND = "Exposure Bend"
 RADIAL = "Warp Radial Spread"
 NITS = "Tone Input Landmarks"
-SLOPE = "Chroma Slope"
 GATE = "Adaptance Half-Influence"
 STAGES = {
     "Linear": {
@@ -22,6 +22,7 @@ STAGES = {
     },
     "Warp": {
         WARP_EV: (*_warp("exposure_stops"), "warp_half_influence_saturation"),
+        BEND: _warp("exposure_bend"),
         RADIAL: _warp("radial_spread"), "Warp Radial Offset": _warp("radial_hue_offset"),
         "Warp Perpendicular Spread": _warp("perpendicular_spread"),
         "Warp Perpendicular Offset": _warp("perpendicular_hue_offset"),
@@ -38,10 +39,6 @@ STAGES = {
     "Appearance": {
         "Saturation Contrast": ("saturation_contrast", "saturation_pivot"),
         "Tonal Chroma": ("shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width"),
-    },
-    "XYZ Output": {
-        SLOPE: ("slope", "slope_shadow_ja", "slope_highlight_ja"),
-        "Chroma Shoulder": ("saturation_knee", "chroma_compression_strength"),
     },
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}
@@ -106,8 +103,8 @@ def experiments():
 
     compare("Saturation", (SPREAD, RADIAL), [{SPREAD}, {RADIAL}])
     for tied in (False, True):
-        compare("Hue exposure and slope" + (" (tied exposures)" if tied else ""),
-                (WARP_EV, SLOPE), [{WARP_EV}, {SLOPE}], tied=tied)
+        compare("Warp exposure and bend" + (" (tied exposures)" if tied else ""),
+                (WARP_EV, BEND), [{WARP_EV}, {BEND}], tied=tied)
     for scale in (False, True):
         compare("Exposure and tone" + (" (common scale)" if scale else ""),
                 (EXPOSURE, "Non-White landmark scale" if scale else NITS), [{EXPOSURE}, {NITS}], scale=scale)

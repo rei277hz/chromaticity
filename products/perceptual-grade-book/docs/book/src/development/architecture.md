@@ -22,12 +22,13 @@ supports.
 Both products evaluate Linear, cone encoding, Warp, Tone, Adaptance,
 Appearance and Output in that order. Blender uses a native Grade graph or a
 complete Stack LUT. Resolve converts scene-linear XYZ D65 to signed cone
-responses and returns XYZ D65 after the selected Output stage.
+responses and returns XYZ D65 after XYZ Output.
 
 Standalone Blender Grades project out-of-range results into the linear ACEScg
 (AP1) cube from 0 to 1024 per channel before converting to the scene working
-space. Blender Stack entries and the default reference model use an open-range
-decode. Resolve uses an open-range decode when Limit to Gamut is off.
+space. Blender Stack entries use an open-range decode. Resolve and the
+reference model default to AP1 limiting and decode open-range values when
+Limit to Gamut is off.
 
 ## Blender runtime
 
@@ -87,18 +88,18 @@ individual lifecycle contracts.
 ## Resolve DCTL product
 
 The DCTL build assembles shared `.dctlh` fragments with localized control
-declarations. Each language edition contains ten DCTL files. The release
+declarations. Each language edition contains seven DCTL files. The release
 includes both English and Simplified Chinese.
 
 | Position | DCTL | Boundary |
 |---|---|---|
 | 1 | Linear | Scene-linear XYZ D65 adjustments |
 | 1B | XYZ Input | XYZ D65 to signed cone responses |
-| 2 | Cone Warp | Six fixed hue anchors with linearly interpolated Exposure and two-axis opponent transforms |
+| 2 | Cone Warp | Six fixed hue anchors with Exposure Bend, linearly interpolated Exposure and two-axis opponent transforms |
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
 | 5 | Cone Appearance | Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
-| 6 | XYZ Output | Slope, Focus, Direct Focus or Direct Focus Density compression, optional gamut limiting and decode to scene-linear XYZ D65 |
+| 6 | XYZ Output | Optional horizontal gamut limiting and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL
@@ -107,9 +108,8 @@ entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
-Resolve users place the six shared files on serial nodes and select one
-[XYZ Output variant](../theory/hk-guard.md) for the seventh node. The input
-and output boundaries use scene-linear XYZ D65.
+Resolve users place the seven DCTL stages on serial nodes in the order shown.
+The input and output boundaries use scene-linear XYZ D65.
 
 ## Change ownership
 

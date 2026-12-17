@@ -19,10 +19,15 @@ on either side. A hue of 0°, for example, receives equal contributions from
 - **Exposure** (±0.5 stop) scales signed achromatic lightness and both
   opponent coordinates together. Exact neutrals receive zero stops.
   **Half-Influence Saturation** sets the input saturation at which
-  half the interpolated stops apply. Warp measures saturation as chroma
-  divided by absolute achromatic lightness, `C / |J_A|`, before either axis
-  is edited. At the default of 0.25, a color on a +0.5-stop anchor with
-  chroma 10 and absolute lightness 40 receives +0.25 stop.
+  half the base-curve stops apply. **Exposure Bend** (0.35 to 1.00, default
+  0.50) sets where the bend has its strongest effect. Warp measures raw
+  modCAM16 saturation as chroma divided by absolute achromatic lightness,
+  `C / |J_A|`, before either axis is edited. Lowering Bend boosts the
+  mid-saturation exposure response. Raising it delays the response and can
+  reverse it. The bend fades away at high saturation, where Exposure reaches
+  its full interpolated value. At the default Half-Influence Saturation of
+  0.25 and Bend of 0.50, a color at saturation 0.50 on a +0.5-stop anchor
+  receives +0.4 stop.
 
 In Blender's **Warp** Gizmo, drag a circle for radial edits or one of its
 paired diamonds for perpendicular edits. Selecting a handle also exposes
@@ -72,24 +77,15 @@ of the guide to scale both Linear axis lengths together, or to its right to adju
 Saturation Contrast. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
 gives +1 stop (2× chroma).
 
-## Control saturated colors at Output
+## Limit colors at Resolve Output
 
-Output applies the Helmholtz–Kohlrausch (H–K) lightness repair,
-**Subtractive Density**, and optional **Saturation Compression**, in that order.
-Density darkens chromatic colors by reducing the magnitude of signed achromatic
-lightness while preserving hue and chroma. It leaves exact neutrals alone.
-Density ranges from 0 to 1 and defaults to 0.05. Set it to zero to disable it. At the **Density Pivot**
-(default 0.70), half the selected density applies.
+The Resolve Output stage only provides horizontal gamut limiting. It reduces
+chroma at fixed lightness and hue to fit the selected ACEScg AP1, Rec.2020 or
+Rec.709 cube. Limiting defaults on with AP1 selected. Turn it off to preserve
+signed and over-white colors. Hue-selective exposure shaping belongs in Warp.
+The reference model and LUT fitter use the same limiter. The Blender Output
+controls remain a separate implementation and are outside this update.
 
-Enable **Saturation Compression** to roll off the most saturated colors.
-It scales chroma at fixed achromatic lightness. Saturation up to the
-**Saturation Knee** (default 0.70) passes through, and higher saturation
-smoothly approaches the **Saturation Ceiling** (default 0.90). Both density
-and compression use the raw ratio `C / |J_A|`. Compression defaults off.
-Keep the knee below the ceiling, with both values between 0 and 2. Resolve
-checks these limits even when compression is off.
-An ordinary Blender Grade fits the result inside the linear ACEScg (AP1)
-cube, from 0 to 1024 per channel, before converting to the scene working
-space. That conversion can produce negative channels, for example in Linear
-Rec.709. Grade Stack entries pass the open-range RGB result to the next entry.
-In Resolve, XYZ Output returns open-range scene-linear XYZ D65.
+Resolve XYZ Output returns scene-linear XYZ D65. When converting back to RGB,
+the chosen RGB space may still contain negative channels even if XYZ Output
+limited to one of the supported RGB cubes.

@@ -12,18 +12,13 @@ from scipy.optimize import minimize
 from scipy.stats import qmc
 
 from . import (
-    cube, full, full_search, joint, linear, metric, objective, oracle, output_fit, tone,
+    cube, full, full_search, joint, linear, metric, objective, oracle, tone,
 )
 
 SEED = 2383
 MAX_ITERATIONS = 350
 TONE_MAX_ITERATIONS = 1500
-VARIANTS = {
-    "linear": linear,
-    "linear-tone": joint,
-    **objective.FULL_VARIANTS,
-}
-FULL_FIT_VARIANTS = frozenset(objective.FULL_VARIANTS)
+VARIANTS = objective.VARIANTS
 
 # Independent OCIO replay from the original Linear run (commit 41515a6d405c).
 BASELINE_TARGET_SHA256 = "711a29555999319c77502d6898907491bc7ed33dd5c1ae5eba3cf5226ccea7a3"
@@ -39,12 +34,10 @@ def inputs(path):
 
 
 def initial_points(variant="linear", count=None):
-    if variant in output_fit.MODELS:
-        if count is not None and not 1 <= count <= output_fit.START_COUNT:
-            raise ValueError("Expected 1 to 64 matched starts")
-        return output_fit.MODELS[variant].initial_points()[:count]
-    if variant in FULL_FIT_VARIANTS:
-        return full_search.initial_points()[:128 if count is None else count]
+    if variant == "full":
+        if count is not None and not 1 <= count <= full_search.START_COUNT:
+            raise ValueError(f"Expected between 1 and {full_search.START_COUNT} deterministic starts")
+        return full_search.initial_points()[:count]
     count = 32 if count is None else count
     if not 1 <= count <= 64:
         raise ValueError("Expected between 1 and 64 deterministic starts")
@@ -94,25 +87,26 @@ def solve(compiled, initial, ap1, targets, *, variant="linear"):
     }
 
 
-def prepare_worker(cube_path, variant, weights=None, start_count=None):
+def prepare_worker(cube_path, variant, weights=None, start_count=None,
+                   limit_to_gamut=True, gamut="ap1"):
     """Prepare one worker's persistent lattice, starts and XLA executable."""
     scene, reference_targets = inputs(cube_path)
-    if variant in output_fit.MODELS and weights is not None:
-        supported = weights > 0.
-        scene, reference_targets, weights = scene[supported], reference_targets[supported], weights[supported]
     ap1, targets = map(jnp.asarray, (scene, reference_targets))
     starts = initial_points(variant, start_count)
     before_compile = perf_counter()
-    compiled = objective.compile_unit_gradient(starts[0], ap1, targets, weights, variant=variant)
+    compiled = objective.compile_unit_gradient(
+        starts[0], ap1, targets, weights, variant=variant,
+        limit_to_gamut=limit_to_gamut, gamut=gamut)
     compile_seconds = perf_counter() - before_compile
 
     def fit_start(index):
         before = perf_counter()
-        if variant in FULL_FIT_VARIANTS:
-            record = full_search.solve(compiled, starts[index], ap1, targets, decode=VARIANTS[variant].from_unit)
+        if variant == "full":
+            record = full_search.solve(compiled, starts[index], ap1, targets)
             # Replay in the same pinned worker so independent reference
             # transforms can share the available CPUs.
-            _, coords = oracle.replay(record["settings"], scene, variant=variant)
+            _, coords = oracle.replay(record["settings"], scene, variant=variant,
+                                      limit_to_gamut=limit_to_gamut, gamut=gamut)
             record["reference_loss"] = replay_loss(coords - reference_targets, weights)
         else:
             record = solve(compiled, starts[index], ap1, targets, variant=variant)
@@ -124,8 +118,10 @@ def prepare_worker(cube_path, variant, weights=None, start_count=None):
     return fit_start, compile_seconds
 
 
-def run_starts(cube_path, indices, variant="linear", weights=None, start_count=None):
-    fit_start, compile_seconds = prepare_worker(cube_path, variant, weights, start_count)
+def run_starts(cube_path, indices, variant="linear", weights=None, start_count=None,
+               limit_to_gamut=True, gamut="ap1"):
+    fit_start, compile_seconds = prepare_worker(
+        cube_path, variant, weights, start_count, limit_to_gamut, gamut)
     records = [fit_start(index) for index in indices]
     return {"compile_seconds": compile_seconds, "records": records}
 
@@ -196,7 +192,7 @@ def warm_timing(ap1, targets, weights):
 
 
 def finish(cube_path, output_dir, worker_results, variant="linear", weights=None,
-           weight_metadata=None, *, utilization=None):
+           weight_metadata=None, *, utilization=None, limit_to_gamut=True, gamut="ap1"):
     ap1, targets = inputs(cube_path)
     if weight_metadata is None:
         weight_metadata = {
@@ -206,20 +202,26 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
         }
     model = VARIANTS[variant]
     names = model.NAMES
-    _, reset = oracle.replay(model.DEFAULTS, ap1, variant=variant)
+    _, reset = oracle.replay(model.DEFAULTS, ap1, variant=variant,
+                             limit_to_gamut=limit_to_gamut, gamut=gamut)
     reset_stats = statistics(reset - targets, weights)
     records = sorted((r for worker in worker_results for r in worker["records"]), key=lambda r: r["start"])
-    if variant not in FULL_FIT_VARIANTS:
+    if model is not full:
         for record in records:
-            _, coords = oracle.replay(record["settings"], ap1, variant=variant)
+            _, coords = oracle.replay(record["settings"], ap1, variant=variant,
+                                      limit_to_gamut=limit_to_gamut, gamut=gamut)
             record["reference_loss"] = replay_loss(coords - targets, weights)
     best = min(records, key=lambda r: r["reference_loss"])
     theta = np.array(best["settings"])
-    output_codes, best_ucs = oracle.replay(theta, ap1, variant=variant)
+    output_codes, best_ucs = oracle.replay(
+        theta, ap1, variant=variant, limit_to_gamut=limit_to_gamut, gamut=gamut)
     residual = best_ucs - targets
     stats = statistics(residual, weights)
-    jax_loss, gradients = objective.slider_gradients(theta, ap1, targets, weights, variant=variant)
-    direct_rgb = np.asarray(jax.jit(objective.shape_for(variant))(theta, ap1))
+    jax_loss, gradients = objective.slider_gradients(
+        theta, ap1, targets, weights, variant=variant,
+        limit_to_gamut=limit_to_gamut, gamut=gamut)
+    direct_rgb = np.asarray(objective.compiled_shape(
+        theta, ap1, limit_to_gamut=limit_to_gamut, gamut=gamut))
     linear_disagreement = float(np.max(np.abs(direct_rgb - output_codes**2.4)))
     if not np.isfinite(linear_disagreement) or linear_disagreement > 5e-4:
         raise ValueError(f"JAX/OCIO display-linear replay mismatch: {linear_disagreement}")
@@ -239,10 +241,10 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
         "target_sha256": sha256(Path(cube_path).read_bytes()).hexdigest(),
         "lattice": {"size": 33, "vertices": len(ap1), "order": "red fastest", **weight_metadata},
         "source": "standard Kodak Cineon on Rec.709/D65; Bradford from/to ACEScg (ACES white)",
-        "grade": model.family if variant in output_fit.MODELS else {
+        "grade": {
             "linear": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
             "linear-tone": "D65 XYZ Linear + continuous Tone and native AP1 cube projection",
-            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance and Slope Chroma Rational with AP1 limiting",
+            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance and horizontal gamut limiting",
         }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},
@@ -277,21 +279,16 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
                                 max_iterations=full_search.MAX_ITERATIONS,
                                 correction_pairs=full_search.MEMORY,
                                 start_count=len(records))
-        settings = report["best"]["settings"]
-        report["output"] = {
-            "family": model.family if variant in output_fit.MODELS else "slope-chroma-rational",
-            "curve": "rational", "coordinate": "chroma",
-            "limit_to_gamut": variant == "full", "gamut": "ap1",
-            **{name: settings[name] for name in names[output_fit.OUTPUT:]},
-        }
+        report["output"] = {"limit_to_gamut": limit_to_gamut, "gamut": gamut}
         report["search"]["cpu_usage"] = utilization
         if report["target_sha256"] == BASELINE_TARGET_SHA256 and weights is None:
             warm = np.asarray(model.from_unit(initial_points(variant, 2)[1]))
-            _, coords = oracle.replay(warm, ap1, variant=variant)
+            _, coords = oracle.replay(warm, ap1, variant=variant,
+                                      limit_to_gamut=limit_to_gamut, gamut=gamut)
             report["comparison"] = {
                 "recorded_linear_loss": BASELINE_LOSS,
                 "historical_linear_tone_loss": full_search.TONE_BASELINE_LOSS,
-                "constrained_warm_start_with_compression": statistics(coords - targets, weights),
+                "constrained_warm_start": statistics(coords - targets, weights),
                 "warm_settings": dict(zip(names, warm.tolist(), strict=True)),
             }
     (directory / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

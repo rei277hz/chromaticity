@@ -11,9 +11,8 @@ CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
 class InterfaceTests(unittest.TestCase):
     def test_stage_distribution_has_one_appearance_stage(self):
         self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
-                                         "adaptation", "appearance", "output_slope_chroma_rational",
-                                         "output_focus_chroma_rational", "output_direct_focus_chroma_rational",
-                                         "output_direct_focus_density_rational"))
+                                         "adaptation", "appearance", "output"))
+        self.assertEqual(STAGES["output"], "6-XYZ-Output")
         self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
         expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
         self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
@@ -22,6 +21,7 @@ class InterfaceTests(unittest.TestCase):
         ranges = {
             "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
                       for field, limits in (("exposureStops", (0, -.5, .5, .01)),
+                                            ("exposureBend", (.5, .35, 1., .01)),
                                             ("radialSpread", (0, -100, 150, .1)),
                                             ("radialHueOffset", (0, -180, 180, .1)),
                                             ("perpendicularSpread", (0, -95, 150, .1)),
@@ -87,10 +87,10 @@ class InterfaceTests(unittest.TestCase):
                         self.assertNotRegex(label, r"[()]")
                     tooltip_labels = re.findall(r"^DEFINE_UI_TOOLTIP\(([^,]+),", source, re.M)
                     self.assertCountEqual(tooltip_labels, labels)
-                if stage == "output_focus_chroma_rational":
-                    self.assertIn("270° 焦点 J %", chinese)
-                elif stage.startswith("output_direct_focus_"):
-                    self.assertIn("270° 直接焦点 J", chinese)
+                if stage == "warp6":
+                    self.assertIn("270° Exposure Bend", english)
+                    self.assertIn("270° 曝光弯曲", chinese)
+                if stage == "output":
                     self.assertNotIn("PG_FOCUS_", english)
 
     def test_public_transform_signature_and_return(self):
@@ -111,15 +111,11 @@ class InterfaceTests(unittest.TestCase):
                 self.assertNotIn("hkRepair", entry(source))
 
     def test_controls_belong_to_their_stage(self):
-        common = {"chromaCompressionStrength", "saturationKnee",
-                  "limitToGamut", "outputGamut", "direction"}
-        direct = {f"directJ{h}" for h in range(30, 360, 60)}
-        focus = {f"focusJ{h}" for h in range(30, 360, 60)}
         expected = {
             "linear_new": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
             "input_new": set(),
             "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
-                      for control in ("exposureStops", "radialSpread", "radialHueOffset",
+                      for control in ("exposureStops", "exposureBend", "radialSpread", "radialHueOffset",
                                       "perpendicularSpread", "perpendicularHueOffset")}
                      | {"halfInfluenceSaturation", "direction"},
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",
@@ -127,44 +123,14 @@ class InterfaceTests(unittest.TestCase):
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
-            "output_slope_chroma_rational": common | {
-                "compressionSlope", "shadowSlopeTransition", "highlightSlopeTransition"},
-            "output_direct_focus_chroma_rational": common | direct | {
-                "focusDistance", "maximumSlope", "shadowSlopeTransition", "highlightSlopeTransition"},
-            "output_direct_focus_density_rational": common | direct | {"focusDensity"},
-            "output_focus_chroma_rational": common | focus | {
-                "focusDistance", "maximumSlope", "shadowSlopeTransition", "highlightSlopeTransition"},
+            "output": {"limitToGamut", "outputGamut", "direction"},
         }
         for stage in STAGES:
             with self.subTest(stage=stage):
                 records = {item["name"]: item for item in oracle.ui(stage)}
                 self.assertEqual(records.keys(), expected[stage])
-                if stage.startswith("output_"):
-                    amount = records["chromaCompressionStrength"]
-                    self.assertEqual(amount["label"], "Chroma Compression Strength")
-                    self.assertEqual(tuple(amount[key] for key in ("type", "default", "min", "max", "step")),
-                                     ("DCTLUI_SLIDER_FLOAT", 0, 0, 4, .01))
-                    fields = ("type", "default", "min", "max", "step")
-                    self.assertEqual(tuple(records["saturationKnee"][key] for key in fields),
-                                     ("DCTLUI_SLIDER_FLOAT", .4, 0., 2., .01))
-                    ranges = {}
-                    if "focusDensity" not in records:
-                        ranges.update(shadowSlopeTransition=(10, 1, 1093, 1),
-                                      highlightSlopeTransition=(985, 2, 1094, 1))
-                    if "directJ30" in records:
-                        ranges.update({name: (50., 0., 100., 1.) for name in direct})
-                    if "focusJ30" in records:
-                        ranges.update({name: (0., -100., 100., 1.) for name in focus})
-                    if "focusDistance" in records:
-                        ranges.update(focusDistance=(1., .25, 4., .01), maximumSlope=(.4, 0., 1., .01))
-                    elif "focusDensity" in records:
-                        self.assertEqual(records["focusDensity"]["label"], "Focus Density")
-                        ranges.update(focusDensity=(.4, 0., 1., .01))
-                    else:
-                        ranges.update(compressionSlope=(0, -1., 1., .01))
-                    for name, limits in ranges.items():
-                        self.assertEqual(tuple(records[name][key] for key in fields),
-                                         ("DCTLUI_SLIDER_FLOAT", *limits))
+                if stage == "output":
+                    self.assertEqual(list(records), ["limitToGamut", "outputGamut", "direction"])
                     self.assertEqual((records["limitToGamut"]["type"], records["limitToGamut"]["default"]),
                                      ("DCTLUI_CHECK_BOX", 1))
                     for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
@@ -174,18 +140,8 @@ class InterfaceTests(unittest.TestCase):
                                          (selector_label, "DCTLUI_COMBO_BOX", 0))
                         self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
                         self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
-                if stage.startswith("output_"):
                     translated = {item["name"]: item["label"]
                                   for item in controls(oracle.source(stage, "zh_HANS"))}
-                    self.assertEqual(translated["chromaCompressionStrength"], "色度压缩强度")
-                    if "focusDistance" in records:
-                        self.assertEqual(translated["focusDistance"], "焦点距离")
-                    elif "focusDensity" in records:
-                        self.assertEqual(translated["focusDensity"], "焦点密度")
-                    else:
-                        self.assertEqual(translated["compressionSlope"], "压缩斜率")
-                        self.assertEqual(translated["shadowSlopeTransition"], "暗部斜率过渡点")
-                        self.assertEqual(translated["highlightSlopeTransition"], "亮部斜率过渡点")
                     self.assertEqual(translated["limitToGamut"], "限制到色域")
                 self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
                 if "peakNits" in records:

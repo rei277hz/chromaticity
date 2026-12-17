@@ -31,16 +31,13 @@ def cases():
         "input_new": {},
         "warp6": dict(exposureStops30=.25, radialSpread90=30., radialHueOffset150=8.,
                       perpendicularSpread210=-20., perpendicularHueOffset270=-7.,
-                      exposureStops330=-.35),
+                      exposureStops330=-.35, exposureBend30=.35, exposureBend330=.9),
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
         "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
                             shadowChroma=.3, highlightChroma=-.2),
-        "output_direct_focus_chroma_rational": dict(chromaCompressionStrength=2., focusDistance=1.1,
-                                                    directJ30=75., directJ270=25.),
-        "output_direct_focus_density_rational": dict(chromaCompressionStrength=2., focusDensity=.6,
-                                                     directJ30=75., directJ270=25.),
+        "output": {},
     }
 
 
@@ -62,10 +59,9 @@ def run(output, size):
     settings = cases()
     results = {}
     actual_chain = expected_chain = baseline_chain = pixels
-    output_stages = tuple(stage for stage in settings if stage.startswith("output_"))
     reversible = ("warp6", "tone_stage", "adaptation", "appearance")
     for stage in settings:
-        inputs = wire if stage in (*reversible, *output_stages) else pixels
+        inputs = wire if stage in (*reversible, "output") else pixels
         space = CONE if stage in ("input_new", *reversible) else XYZ
         result = oracle.run(stage, inputs, settings[stage])
         expected = reference.apply(stage, inputs, settings[stage])
@@ -78,35 +74,32 @@ def run(output, size):
             restored = oracle.run(stage, oracle.run(stage, inputs, inverse), settings[stage])
             results[stage + "_inverse_first"] = metrics(restored, inputs, inputs,
                                                         comparison="Inverse then forward", space=space)
-        if stage not in output_stages:
+        if stage != "output":
             actual_chain = oracle.run(stage, actual_chain, settings[stage])
             expected_chain = reference.apply(stage, expected_chain, settings[stage])
             if stage not in reversible:
                 baseline_chain = reference.apply(stage, baseline_chain, settings[stage])
 
-    for stage in output_stages:
-        exported = oracle.run(stage, actual_chain, settings[stage])
-        name = stage.replace("output_", "chain_")
-        results[name] = metrics(
-            exported, reference.apply(stage, expected_chain, settings[stage]), pixels,
-            comparison="Float64 forward chain", space=XYZ)
-        # Clipping loses information even on rays with interior lightness.
-        unrestricted = dict(settings[stage], limitToGamut=0)
-        unbounded = oracle.run(stage, actual_chain, unrestricted)
-        restored = oracle.run(stage, unbounded, dict(unrestricted, direction=1))
-        results[name + "_round_trip"] = metrics(
-            restored, actual_chain, pixels,
-            comparison="Forward and inverse Output with limiting off", space=CONE)
+    exported = oracle.run("output", actual_chain)
+    results["chain_output"] = metrics(
+        exported, reference.apply("output", expected_chain, {}), pixels,
+        comparison="Float64 forward chain", space=XYZ)
+    # Clipping loses information even on rays with interior lightness.
+    unrestricted = dict(limitToGamut=0)
+    unbounded = oracle.run("output", actual_chain, unrestricted)
+    restored = oracle.run("output", unbounded, dict(unrestricted, direction=1))
+    results["chain_output_round_trip"] = metrics(
+        restored, actual_chain, pixels,
+        comparison="Forward and inverse Output with limiting off", space=CONE)
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
                                                      comparison="Undo all four grades against float64 XYZ Input",
                                                      space=CONE)
-    for stage in output_stages:
-        results[stage + "_after_undo"] = metrics(
-            oracle.run(stage, actual_chain, settings[stage]),
-            reference.apply(stage, baseline_chain, settings[stage]),
-            pixels, comparison="Export after undoing all four grades", space=XYZ)
+    results["output_after_undo"] = metrics(
+        oracle.run("output", actual_chain),
+        reference.apply("output", baseline_chain, {}),
+        pixels, comparison="Export after undoing all four grades", space=XYZ)
     report = dict(samples=len(pixels), output_round_trip_samples=len(pixels),
                   controls=settings, results=results)
     output.mkdir(parents=True, exist_ok=True)

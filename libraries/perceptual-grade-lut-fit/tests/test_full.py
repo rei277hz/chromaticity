@@ -11,9 +11,8 @@ from color_tools.perceptual_grade_lut_fit import (
 
 
 class FullFitTests(unittest.TestCase):
-    def test_slope_output_limits_to_ap1(self):
+    def test_horizontal_output_defaults_to_ap1(self):
         theta = full.DEFAULTS.copy()
-        theta[full.NAMES.index("slope")] = .25
         scene = linear.cineon_to_ap1(cube.coordinates(5))
 
         expected = full.guarded_ap1(scene, theta)
@@ -23,23 +22,6 @@ class FullFitTests(unittest.TestCase):
         np.testing.assert_allclose(objective.shape(theta, scene),
                                    oracle.display_encoded(reference_expected)**2.4,
                                    atol=5e-4)
-
-        with (patch.object(full.ap1_guard, "limit", wraps=full.ap1_guard.limit) as mapping,
-              patch.object(full.stages, "output", wraps=full.stages.output) as compression):
-            actual = full.guarded_ap1(scene, theta)
-            np.testing.assert_allclose(actual, expected, atol=2e-13, rtol=3e-14)
-            compression.assert_called_once()
-            self.assertGreater(mapping.call_count, 0)
-
-        with (patch.object(full.ap1_guard, "reference_limit",
-                           wraps=full.ap1_guard.reference_limit) as reference_mapping,
-              patch.object(full.stages, "reference_output",
-                           wraps=full.stages.reference_output) as reference_compression):
-            actual_reference = full.reference_guarded_ap1(scene, theta)
-            np.testing.assert_allclose(actual_reference, reference_expected,
-                                       atol=2e-13, rtol=3e-14)
-            reference_compression.assert_called_once()
-            self.assertGreater(reference_mapping.call_count, 0)
 
         with patch.object(full.ap1_guard, "apply",
                           side_effect=AssertionError("hard AP1 projection ran")):
@@ -55,15 +37,31 @@ class FullFitTests(unittest.TestCase):
                                    ap1_guard.reference_decode(chart_samples),
                                    atol=5e-8, rtol=2e-8)
 
+    def test_selectable_horizontal_output_gamut(self):
+        theta = full.DEFAULTS.copy()
+        scene = np.array([[0.02, 0.04, 1.8], [1.4, 0.03, 0.02],
+                          [0.01, 0.9, 0.03], [1.5, 1.1, 0.8]])
+        for gamut in ("ap1", "rec2020", "rec709"):
+            with self.subTest(gamut=gamut):
+                actual = full.guarded_ap1(scene, theta, gamut=gamut)
+                expected = full.reference_guarded_ap1(scene, theta, gamut=gamut)
+                np.testing.assert_allclose(actual, expected, atol=5e-7, rtol=2e-7)
+        np.testing.assert_allclose(full.guarded_ap1(scene, theta, limit_to_gamut=False, gamut="ap1"),
+                                   full.guarded_ap1(scene, theta, limit_to_gamut=False, gamut="rec709"),
+                                   atol=2e-12, rtol=2e-13)
+        self.assertFalse(np.allclose(full.guarded_ap1(scene, theta, gamut="ap1"),
+                                     full.guarded_ap1(scene, theta, gamut="rec709"),
+                                     atol=1e-5, rtol=1e-6))
+
     def test_complete_forward_replay_and_native_derivatives(self):
         theta = full.DEFAULTS.copy()
         theta[:full.WARP.start] += [-.4, .005, -.003, .02, -.04, 10., -1., 2., -1.,
                                     2., 5., 180., .1, .45]
-        theta[full.WARP.start:full.WARP.stop-1] = np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(
-            np.linspace(-1., 1., 6), 5)
+        theta[full.WARP.start:full.WARP.stop-1] += np.tile([.1, .12, -1.2, 4., 2., -3.], 6) * np.repeat(
+            np.linspace(-1., 1., 6), 6)
         theta[full.EFFECTS] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75, .3,
-                               1.15, .4, -.2, .35, .6, .8, .55, .9, .09, 10., 985.]
-        self.assertEqual(len(set(full.NAMES)), 65)
+                               1.15, .4, -.2, .35, .6, .8]
+        self.assertEqual(len(set(full.NAMES)), 66)
         self.assertEqual(full.FIXED_SETTINGS, {
             "saturation_gain": 1., "tone_hk_influence": 1., "input_white_nits": 203.})
         self.assertTrue(set(full.FIXED_SETTINGS).isdisjoint(full.NAMES))
@@ -93,7 +91,7 @@ class FullFitTests(unittest.TestCase):
 
     def test_invalid_settings_rejected_before_eager_shape_and_replay(self):
         scene = np.zeros((1, 3))
-        for invalid, value in (("warp_radial_spread_30", -100.), ("chroma_compression_strength", 4.01)):
+        for invalid, value in (("warp_radial_spread_30", -100.), ("warp_exposure_bend_90", 1.01)):
             theta = full.DEFAULTS.copy()
             theta[full.NAMES.index(invalid)] = value
             for forward in (objective.shape, oracle.replay):

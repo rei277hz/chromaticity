@@ -12,10 +12,9 @@ $$
 
 The DCTL boundary is scene-linear XYZ D65. Blender converts its working RGB
 to and from the Grade coordinates. The reference supports its documented RGB
-spaces and XYZ, with D65 and a 203-nit reference. Its default forward path
-accepts signed values without an AP1 cube projection. Output evaluates H–K
-repair against final physical energy, applies Density and optional saturation
-compression, and then decodes. The [appearance coordinates](../theory/structure.md),
+spaces and XYZ, with D65 and a 203-nit reference. Its Output limiter defaults
+to the AP1 cube and can select Rec.2020, Rec.709, or no limiting. The
+[appearance coordinates](../theory/structure.md),
 [Tone](../theory/tone.md), [color operations](../theory/color.md), and
 [Output](../theory/hk-guard.md) chapters give the stage equations.
 
@@ -34,11 +33,13 @@ rounded H–K lightness and chroma.
 
 ## Warp inverse and admissibility
 
-For an input hue, Warp interpolates two adjacent anchor matrices \(A(h)\)
-and stops \(e(h)\). With pre-matrix chroma \(C\) and half-influence \(s\),
-its exposure gain is \(2^{e(h)C^2/(C^2+(s|J_A|)^2)}\). The matrix and
-common gain act on the opponent plane, and the same gain acts on \(J_A\).
-Exact neutrals retain unit gain.
+For an input hue, Warp interpolates two adjacent anchor matrices \(A(h)\),
+Exposure stops \(e(h)\), and Exposure Bend radius \(r(h)\). With raw
+modCAM16 saturation \(S=C/|J_A|\) and shared base half-influence \(s\),
+define \(F(x)=S^2/(S^2+x^2)\). The exposure gain is
+\(2^{e(h)[F(s)+2(0.5-r(h))4F(r(h))(1-F(r(h)))]}\). Stops and bend radius
+interpolate separately. The matrix and common gain act on the opponent
+plane, and the same gain acts on \(J_A\). Exact neutrals retain unit gain.
 
 The local inverse first finds the source hue whose interpolated matrix maps
 onto the destination hue, then undoes that matrix. The common exposure gain
@@ -58,31 +59,17 @@ nonzero \(T\), bisect \(m=W(q-mT)\) on \([0,5/4]\) and recover the input
 as \(q-mT\). The forward coordinate along \(T\) is strictly increasing, so
 the bracket contains exactly one root.
 Appearance first inverts the faded stop gain on chroma radius, then undoes
-Saturation Contrast. The radial derivative is positive
-throughout the full ±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
-establish both monotonicity results in exact arithmetic. Output's optional
-saturation shoulder and Density have inverse operations within their valid
-ranges. H–K repair can alter the state, so a candidate assembled from local
-inverses must be evaluated against the complete forward Grade.
+Saturation Contrast. The radial derivative is positive throughout the full
+±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
+establish both monotonicity results in exact arithmetic. The horizontal
+gamut limiter leaves strict interior colors unchanged. Boundary-limited
+colors lose information and are outside the inverse domain.
 
 In Resolve, reverse XYZ Output first, then Appearance, Adaptation, Tone
-and Warp. Inverse XYZ Output converts XYZ D65 to cone responses and retraces
-the same chroma path. Keep the Output variant and settings matched. A
-detected invalid inverse produces magenta.
-
-For both Direct Focus paths, the output preserves the neutral intercept
-and the knee intersection. The inverse recovers them from the mapped point,
-undoes the rational shoulder and restores lightness along the same path.
-The [Lean proof](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/proofs/PerceptualGrade/DirectFocusOutput.lean)
-shows that with limiting off this recovers signed lightness and chroma at
-fixed hue in exact arithmetic, including zero steering and horizontal paths.
-
-With limiting enabled, the proof requires lightness strictly between black
-and cube white and a compressed color strictly inside the selected RGB cube.
-For nonzero chroma it also requires a radius below the fitted atlas limit
-after correction against the cube faces. Neutrals skip the atlas lookup.
-Under these conditions the limiter leaves the color unchanged. Clipping
-loses information.
+and Warp. Inverse XYZ Output converts XYZ D65 to cone responses. With
+limiting enabled, a valid inverse must be strictly inside the selected RGB
+cube and the repaired capacity boundary. The limiter leaves those interior
+colors unchanged. A clipped boundary point has no unique inverse.
 
 ## Reference full-grade inverse
 

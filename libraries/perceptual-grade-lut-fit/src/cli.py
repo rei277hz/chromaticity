@@ -52,16 +52,18 @@ def load_worker_profile(selection):
     return load_profile(selection)
 
 
-def _run(cube, indices, cpus, variant, weights, start_count):
+def _run(cube, indices, cpus, variant, weights, start_count, limit_to_gamut, gamut):
     _pin(cpus)
     from .optimizer import run_starts
 
-    result = run_starts(cube, indices, variant, weights, start_count)
+    result = run_starts(cube, indices, variant, weights, start_count,
+                        limit_to_gamut, gamut)
     result["cpus"] = list(cpus)
     return result
 
 
-def _init_full_worker(cube, variant, weights, partitions, counter, warm_cache, start_count):
+def _init_full_worker(cube, variant, weights, partitions, counter, warm_cache,
+                      start_count, limit_to_gamut, gamut):
     global _fit_one, _worker_id, _compile_seconds, _launched_cpu
     with counter.get_lock():
         _worker_id = counter.value
@@ -74,7 +76,8 @@ def _init_full_worker(cube, variant, weights, partitions, counter, warm_cache, s
         warm_cache.wait()
     try:
         from .optimizer import prepare_worker
-        _fit_one, _compile_seconds = prepare_worker(cube, variant, weights, start_count)
+        _fit_one, _compile_seconds = prepare_worker(
+            cube, variant, weights, start_count, limit_to_gamut, gamut)
     finally:
         if _worker_id == 0:
             warm_cache.set()
@@ -85,14 +88,15 @@ def _full_start(index):
     return _worker_id, _compile_seconds, process_time() - _launched_cpu, record
 
 
-def _run_full(cube, variant, starts, partitions, weights):
+def _run_full(cube, variant, starts, partitions, weights, limit_to_gamut, gamut):
     context = get_context("fork")
     workers = [{"cpus": group, "records": [], "cpu_seconds": 0.} for group in partitions]
     before = perf_counter()
     with ProcessPoolExecutor(max_workers=len(partitions), mp_context=context,
                              initializer=_init_full_worker,
                              initargs=(cube, variant, weights, partitions,
-                                       context.Value("i", 0), context.Event(), starts)) as pool:
+                                       context.Value("i", 0), context.Event(), starts,
+                                       limit_to_gamut, gamut)) as pool:
         futures = [pool.submit(_full_start, i) for i in range(starts)]
         for job in as_completed(futures):
             worker_id, compile_seconds, cpu_seconds, record = job.result()
@@ -117,8 +121,8 @@ def add_profile_option(parser):
 
 def main():
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-    from . import output_fit
-    from .optimizer import FULL_FIT_VARIANTS, VARIANTS
+    from . import ap1_guard
+    from .optimizer import VARIANTS
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cube", type=Path, required=True)
@@ -126,7 +130,8 @@ def main():
     parser.add_argument("--workers", type=int, help="Override the parallel process count")
     parser.add_argument("--starts", type=int, help="Use a prefix of the variant's deterministic starts")
     parser.add_argument("--variant", choices=VARIANTS, default="linear")
-    parser.add_argument("--search-only", action="store_true", help="Save raw starts for a separate replay action")
+    parser.add_argument("--limit-to-gamut", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--gamut", choices=ap1_guard.GAMUTS, default="ap1")
     add_profile_option(parser)
     args = parser.parse_args()
     limit = 128 if args.variant == "full" else 64
@@ -137,9 +142,9 @@ def main():
     if args.workers is not None and args.workers < 1:
         parser.error("--workers must be positive")
 
-    if args.search_only and args.variant not in output_fit.COMPARISON_VARIANTS:
-        parser.error("--search-only requires an Output comparison variant")
-    full_search = args.variant in FULL_FIT_VARIANTS
+    full_search = args.variant == "full"
+    if not full_search and (not args.limit_to_gamut or args.gamut != "ap1"):
+        parser.error("Output settings require --variant full")
     if full_search:
         partitions = full_partitions(args.starts, args.workers, cpus_per_worker=2)
     else:
@@ -152,33 +157,27 @@ def main():
         os.environ["JAX_COMPILATION_CACHE_DIR"] = cache
         utilization = None
         if full_search:
-            results, utilization = _run_full(args.cube, args.variant, args.starts, partitions, weights)
+            results, utilization = _run_full(
+                args.cube, args.variant, args.starts, partitions, weights,
+                args.limit_to_gamut, args.gamut)
         elif count == 1:
                 results = [_run(args.cube, list(range(args.starts)), partitions[0], args.variant,
-                                weights, args.starts)]
+                                weights, args.starts, args.limit_to_gamut, args.gamut)]
         else:
             # Fork keeps the Buck Python import paths intact and starts before any XLA pools.
             with ProcessPoolExecutor(max_workers=count, mp_context=get_context("fork")) as pool:
                 jobs = [
                     pool.submit(_run, args.cube, list(range(i, args.starts, count)), cpus,
-                                args.variant, weights, args.starts)
+                                args.variant, weights, args.starts,
+                                args.limit_to_gamut, args.gamut)
                     for i, cpus in enumerate(partitions)
                 ]
                 results = [job.result() for job in jobs]
-        if args.search_only:
-            from hashlib import sha256
-            import json
-
-            args.output_dir.mkdir(parents=True, exist_ok=True)
-            raw = {"variant": args.variant, "workers": results, "cpu_usage": utilization,
-                   "target_sha256": sha256(args.cube.read_bytes()).hexdigest(), "profile": weight_metadata}
-            (args.output_dir / "fits.json").write_text(json.dumps(raw, allow_nan=False) + "\n")
-            return
         _pin(partitions[0])
         from .optimizer import finish
 
         finish(args.cube, args.output_dir, results, args.variant, weights, weight_metadata,
-               utilization=utilization)
+               utilization=utilization, limit_to_gamut=args.limit_to_gamut, gamut=args.gamut)
 
 
 if __name__ == "__main__":

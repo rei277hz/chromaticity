@@ -35,6 +35,7 @@ class StageChainTests(unittest.TestCase):
     def test_warp_maps_six_anchor_axes_and_linearly_interpolates(self):
         controls = {
             "exposureStops": (-.3, .2, -.1, .35, -.2, .1),
+            "exposureBend": (.35, .5, .6, .85, 1., .42),
             "radialSpread": (-15, 10, 5, -8, 12, -4),
             "radialHueOffset": (4, -3, 2, -4, 3, -2),
             "perpendicularSpread": (8, -12, 6, 10, -5, 4),
@@ -70,7 +71,7 @@ class StageChainTests(unittest.TestCase):
     def test_warp_exposure_preserves_neutral_wire_exactly(self):
         wire = np.array([[0., -0., 0.], [1., 1., 1.], [-3., -3., -3.], [390., 390., 390.]], dtype="f4")
         all_stops = {f"exposureStops{angle}": .5 for angle in range(30, 360, 60)}
-        for controls in (dict(exposureStops30=.5), all_stops):
+        for controls in (dict(exposureStops30=.5, exposureBend30=.35), all_stops):
             for direction in (0, 1):
                 with self.subTest(controls=controls, direction=direction):
                     result = oracle.run("warp6", wire, dict(controls, direction=direction))
@@ -95,6 +96,32 @@ class StageChainTests(unittest.TestCase):
                     inverse = dict(settings, direction=1)
                     self.assert_wire_close(oracle.run("warp6", result, inverse), wire)
                     self.assert_wire_close(reference.warp6(result, inverse), wire)
+
+    def test_bend_shapes_middle_saturation_without_clamping(self):
+        heights = np.array([20., -20., 20., -20., 0.])
+        chroma = np.array([10., 10., 20., 20., 10.])
+        wire = polar(heights, chroma, 30.)
+        for bend, at_half, at_one in ((.35, .8 + 1.2 * 100 * 49 / 149**2, 16/17 + 1.2 * 400 * 49 / 449**2),
+                                      (.50, .8, 16/17), (1., .16, -1/17)):
+            with self.subTest(bend=bend):
+                settings = dict(exposureBend30=bend)
+                np.testing.assert_array_equal(oracle.run("warp6", wire, settings).view("u4"), wire.view("u4"))
+                settings.update(exposureStops30=.5, radialSpread30=100.)
+                gain = np.exp2(.5 * np.array([at_half, at_half, at_one, at_one, 1.]))
+                expected = polar(heights * gain, 2. * chroma * gain, 30.)
+                result = oracle.run("warp6", wire, settings)
+                self.assert_wire_close(result, expected)
+                self.assert_wire_close(oracle.run("warp6", result, dict(settings, direction=1)), wire)
+
+    def test_bend_and_stops_interpolate_independently_across_seam(self):
+        wire = polar(20., 10., np.array([0.]))
+        controls = dict(exposureBend330=.35, exposureBend30=.65, exposureStops330=-.5, exposureStops30=.5)
+        self.assert_wire_close(oracle.run("warp6", wire, controls), wire)
+        # At hue 0° the interpolated bend resets to .5, even with different stops.
+        controls.update(exposureStops330=.25)
+        gain = np.exp2(.8 * .375)
+        expected = polar(20. * gain, 10. * gain, np.array([0.]))
+        self.assert_wire_close(oracle.run("warp6", wire, controls), expected)
 
     def test_warp_interpolates_exposure_stops_between_hues(self):
         wire = polar(20., 10., np.array([0.]))
@@ -153,7 +180,7 @@ class StageChainTests(unittest.TestCase):
             result = oracle.run(stage, result)
             np.testing.assert_array_equal(result, marker)
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
-        np.testing.assert_allclose(oracle.run("output_slope_chroma_rational", result, x=60), np.tile(magenta, (2, 1)), rtol=1e-6)
+        np.testing.assert_allclose(oracle.run("output", result, x=60), np.tile(magenta, (2, 1)), rtol=1e-6)
 
     def test_warp_rejects_settings_just_outside_slider_limits(self):
         wire = polar(20., np.array([0., 12.]), np.array([30., 75.]))
@@ -167,7 +194,8 @@ class StageChainTests(unittest.TestCase):
                     with self.subTest(fields=fields, value=value, direction=direction):
                         result = oracle.run("warp6", wire, dict(settings, direction=direction))
                         np.testing.assert_array_equal(result, marker)
-        for field, values in (("radialSpread", (-100.1, 150.1)),
+        for field, values in (("exposureBend", (.349, 1.001, np.nan, np.inf)),
+                              ("radialSpread", (-100.1, 150.1)),
                               ("perpendicularSpread", (-95.1, 150.1))):
             for value in values:
                 with self.subTest(field=field, value=value):
@@ -294,7 +322,7 @@ class StageChainTests(unittest.TestCase):
         stages = (
             ("warp6", dict(radialSpread90=30., radialHueOffset150=8,
                             perpendicularSpread330=-20., perpendicularHueOffset30=4.,
-                            exposureStops270=.4)),
+                            exposureStops270=.4, exposureBend270=.85)),
             ("tone_stage", dict(blackCompression=.3, inputMidtones=30., peakNits=2)),
             ("adaptation", dict(toneSAdaptanceA=2., toneMAdaptanceB=-2., toneWAdaptanceA=3., peakNits=2)),
             ("appearance", dict(saturationContrast=1.25, saturationPivot=.4,
@@ -305,58 +333,46 @@ class StageChainTests(unittest.TestCase):
             graded = oracle.run(stage, current, settings)
             self.assertGreater(np.max(abs(graded - current)), .001, stage)
             current = graded
-        output_settings = dict(compressionSlope=-.2, chromaCompressionStrength=2.,
-                               saturationKnee=.4, limitToGamut=0)
+        output_settings = dict(limitToGamut=0)
         graded_wire = current.copy()
-        output_xyz = oracle.run("output_slope_chroma_rational", current, output_settings)
-        current = oracle.run("output_slope_chroma_rational", output_xyz, dict(output_settings, direction=1))
+        output_xyz = oracle.run("output", current, output_settings)
+        current = oracle.run("output", output_xyz, dict(output_settings, direction=1))
         for stage, settings in reversed(stages):
             current = oracle.run(stage, current, dict(settings, direction=1))
         self.assert_wire_close(current, wire)
         np.testing.assert_allclose(
-            oracle.run("output_slope_chroma_rational", graded_wire, output_settings), output_xyz,
+            oracle.run("output", graded_wire, output_settings), output_xyz,
             rtol=1.e-6, atol=1.e-6)
 
-    def test_slope_output_round_trips_across_transitions(self):
+    def test_unlimited_output_round_trips_signed_and_saturated_colors(self):
         heights = np.array([2., 23., 25., 28., 90., 290., 300., 315., 1010., 1150.])
         heights = np.concatenate([heights, -heights])
         radius = abs(heights) * .8
         wire = cone.response(heights, radius, 0.).astype("f4")
         saturated = polar(np.array([20., -20., 10., -10.]), np.array([60., 60., 100., 100.]),
                           np.array([40., 80., 220., 280.]))
-        stage = "output_slope_chroma_rational"
-        for slope in (-.4, .4):
-            for samples, amount in ((wire, 2.), (saturated, .2)):
-                with self.subTest(stage=stage, slope=slope, amount=amount):
-                    settings = dict(compressionSlope=slope,
-                                    shadowSlopeTransition=25., highlightSlopeTransition=300.,
-                                    chromaCompressionStrength=amount, saturationKnee=.2,
-                                    limitToGamut=0)
-                    xyz = oracle.run(stage, samples, settings)
-                    self.assert_wire_close(xyz, reference.apply(stage, samples, settings))
-                    inverse = dict(settings, direction=1)
-                    restored = oracle.run(stage, xyz, inverse)
-                    self.assert_wire_close(restored, reference.apply(stage, xyz, inverse))
-                    self.assert_wire_close(restored, samples)
+        stage = "output"
+        for samples in (wire, saturated):
+            settings = dict(limitToGamut=0)
+            xyz = oracle.run(stage, samples, settings)
+            self.assert_wire_close(xyz, reference.apply(stage, samples, settings))
+            inverse = dict(settings, direction=1)
+            restored = oracle.run(stage, xyz, inverse)
+            self.assert_wire_close(restored, reference.apply(stage, xyz, inverse))
+            self.assert_wire_close(restored, samples)
 
-    def test_compression_reverses_interior_colors_in_all_gamuts(self):
-        for stage in ("output_slope_chroma_rational", "output_focus_chroma_rational",
-                      "output_direct_focus_chroma_rational", "output_direct_focus_density_rational"):
-            steering = dict(compressionSlope=.2) if stage == "output_slope_chroma_rational" else {}
-            for gamut in range(3):
-                with self.subTest(stage=stage, gamut=gamut):
-                    settings = dict(steering, chromaCompressionStrength=.05, saturationKnee=0.,
-                                    outputGamut=gamut)
-                    height = .85 * cone.CUBE_WHITE_J
-                    radius = .9 * height * cone.capacity_saturation(height, 1., 0., gamut)
-                    interior = cone.to_xyz(cone.response([height], [radius], [0.]))
-                    wire = reference.apply(stage, interior, dict(settings, direction=1, limitToGamut=0))
-                    xyz = oracle.run(stage, wire, settings)
-                    self.assert_wire_close(xyz, reference.apply(stage, wire, settings))
-                    self.assert_wire_close(xyz, interior)
-                    rgb = xyz @ cone.output_gamut_matrix(gamut).T
-                    self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
-                    inverse = dict(settings, direction=1)
-                    restored = oracle.run(stage, xyz, inverse)
-                    self.assert_wire_close(restored, reference.apply(stage, xyz, inverse))
-                    self.assert_wire_close(restored, wire)
+    def test_output_reverses_interior_colors_in_all_gamuts(self):
+        for gamut in range(3):
+            with self.subTest(gamut=gamut):
+                settings = dict(outputGamut=gamut)
+                height = .85 * cone.CUBE_WHITE_J
+                radius = .9 * height * cone.capacity_saturation(height, 1., 0., gamut)
+                wire = cone.response([height], [radius], [0.])
+                xyz = oracle.run("output", wire, settings)
+                self.assert_wire_close(xyz, cone.to_xyz(wire))
+                rgb = xyz @ cone.output_gamut_matrix(gamut).T
+                self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
+                inverse = dict(settings, direction=1)
+                restored = oracle.run("output", xyz, inverse)
+                self.assert_wire_close(restored, reference.apply("output", xyz, inverse))
+                self.assert_wire_close(restored, wire)

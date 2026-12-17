@@ -20,20 +20,20 @@ class ContributionTests(unittest.TestCase):
         names = [name for family in design.FAMILIES.values() for name in family]
         self.assertCountEqual(names, full.NAMES)
         stages_, omitted, studies = design.experiments()
-        self.assertEqual(len(stages_), 64)
-        self.assertEqual(stages_[63].degrees, 65)
-        self.assertEqual(omitted[design.NITS].degrees, 62)
+        self.assertEqual(len(stages_), 32)
+        self.assertEqual(stages_[31].degrees, 66)
+        self.assertEqual(omitted[design.NITS].degrees, 63)
         self.assertEqual(len(studies["Saturation"][1]), 4)
         configs = design.configurations()
-        self.assertEqual(len(configs), 97)
+        self.assertEqual(len(configs), 64)
         self.assertEqual(len(configs), len({c.key for c in configs}))
         tasks = list(search.jobs(configs))
         self.assertEqual(len(tasks), 4 * (len(configs) - 1) + 1)
         self.assertEqual([c for c, _ in tasks[:len(configs)]], configs)
-        self.assertEqual([label for c, label in tasks if c == stages_[63]], list(design.STARTS))
+        self.assertEqual([label for c, label in tasks if c == stages_[31]], list(design.STARTS))
         self.assertEqual(studies["Exposure and tone (common scale)"][1][0].degrees,
                          omitted[design.EXPOSURE].degrees - 1)
-        self.assertEqual(studies["Hue exposure and slope (tied exposures)"][1][3].degrees, 60)
+        self.assertEqual(studies["Warp exposure and bend (tied exposures)"][1][3].degrees, 61)
         self.assertEqual(studies["Source white and Adaptance (gate 1)"][1][0],
                          studies["Source white and Adaptance"][1][0])
         self.assertFalse(studies["Source white and Adaptance (gate 1)"][1][3].contains(
@@ -42,8 +42,8 @@ class ContributionTests(unittest.TestCase):
     def test_feasible_starts_native_freezes_and_derivatives(self):
         sequence = full_search.initial_points()
         stage_rows, omitted, studies = design.experiments()
-        for config in (stage_rows[1], stage_rows[2], stage_rows[32], omitted[design.RADIAL],
-                       omitted[design.SPREAD], studies["Hue exposure and slope (tied exposures)"][1][3],
+        for config in (stage_rows[1], stage_rows[2], stage_rows[16], omitted[design.RADIAL],
+                       omitted[design.SPREAD], studies["Warp exposure and bend (tied exposures)"][1][3],
                        studies["Exposure and tone (common scale)"][1][0],
                        studies["Source white and Adaptance (gate 1)"][1][3]):
             params = model.policy(config)
@@ -88,7 +88,7 @@ class ContributionTests(unittest.TestCase):
         ordinary, ordinary_grad = objective.unit_value_gradient(z, scene, target, weights)
         np.testing.assert_allclose(value, ordinary, atol=1e-9)
         np.testing.assert_allclose(grad, ordinary_grad, rtol=1e-7, atol=1e-6)
-        params = model.policy(design.Configuration(design.ALL - {design.SPREAD, design.SLOPE}))
+        params = model.policy(design.Configuration(design.ALL - {design.SPREAD, design.BEND}))
         native_warp = model.warp_from_unit(z, *params[:3], np)
         native_warp[0] += .05
         value, grad = model.value_gradient(z, scene, target, weights, *params, native_warp)
@@ -196,7 +196,7 @@ class ContributionTests(unittest.TestCase):
                   patch.object(scores, "scorer", return_value=lambda _: off_grid),
                   patch.object(report, "freeze_loss", side_effect=freeze)):
                 result = report.report(path, data)
-        self.assertEqual(len(result["stage_coalitions"]), 64)
+        self.assertEqual(len(result["stage_coalitions"]), 32)
         self.assertEqual(len(result["family_knockouts"]), len(design.FAMILIES))
         self.assertEqual(len(result["leave_one_start_out"]), 4)
         self.assertEqual(len(result["substitutions"]["Saturation"]["marginals"]), 4)

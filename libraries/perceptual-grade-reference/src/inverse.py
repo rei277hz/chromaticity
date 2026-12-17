@@ -2,15 +2,13 @@
 
 Canonical means nearest-linear among roots found by this fixed search profile.
 No claim is made that multistart enumerates all roots or proves reachability.
-Every RGB residual evaluates the forward H-K repair using that candidate's
-post-tone reference; no separate guard inverse is called during the search.
 """
 from dataclasses import dataclass
 from itertools import product
 import numpy as np
 from ..color_core.scaled import Scalar as S, dot, total
 from .responses import compress, uncompress, Response, GAMMA
-from .output_direct import DirectFocusDomainError
+from .output import OutputDomainError
 
 BOUND = float(2**20)
 TOLERANCE = 2e-10
@@ -182,9 +180,8 @@ def solve(model, xyz, forward=None):
             if error <= TOLERANCE:
                 out[index], errors[index], statuses[index] = preimage, error, 'root'
                 continue
-        except DirectFocusDomainError:
-            # A clipped target or a point beyond the shoulder cannot be
-            # recovered by searching over earlier stages.
+        except OutputDomainError:
+            # Clipped points have no unique preimage.
             continue
         except (ValueError, FloatingPointError, np.linalg.LinAlgError):
             pass

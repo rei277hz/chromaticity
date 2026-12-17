@@ -6,9 +6,9 @@ import shutil
 
 import numpy as np
 
+from color_tools.perceptual_grade_reference import appearance as ra, warp6
 from color_tools.perceptual_grade_reference import dctl_stages as ds
-from color_tools.perceptual_grade_reference import export
-from color_tools.perceptual_grade_reference import model as rm, responses as rr
+from color_tools.perceptual_grade_reference import model as rm, output as ro, responses as rr
 from color_tools.kernel import lut
 from pg_book_generators.figure_common import manifest, write_json
 
@@ -186,34 +186,45 @@ def numeric_figures(author):
     author.plot("appearance-chroma", "Appearance saturation contrast and tonal shaping",
                 "Saturation Contrast and the shadow/highlight controls combine with a soft Tone Crossover at three absolute lightness values.", body)
 
-    chroma = np.linspace(0, 160, 400)
-    ja = 80.
-    q = np.stack((rr.signed_hk(ja, chroma), chroma, np.zeros_like(chroma)), axis=-1)
-    density_settings = export.OutputDensitySettings()
-    density_state = export.apply_density(rr.State(q, np.full_like(chroma, ja * ja)), density_settings)
-    density = author.table("output-density", x=chroma, requested_h=rr.signed_hk(ja, chroma),
-                           output_h=density_state.q[:, 0], attenuation=np.divide(density_state.ja, ja))
-    body = [GROUP_BEGIN, panel(r"xlabel={Input chroma $C$},ylabel={H-K coordinate $H$},title={$|J_A|=80$, default Density}," + LEGEND_BELOW),
-            line(density, "requested_h", "Before density", "bookgray,dashed"),
-            line(density, "output_h", "After density", "bookblue"),
-            panel(r"xlabel={Input chroma $C$},ylabel={Achromatic attenuation},title={Density amount}"),
-            line(density, "attenuation", options="bookorange"), GROUP_END]
-    author.plot("output-density", "Output density across saturation",
-                "Subtractive Density attenuates signed achromatic lightness according to chroma and its Density Pivot while preserving chroma and hue. The default amount is .05 with pivot .7.", body)
+    saturation = np.linspace(0., 2., 401)
+    chart = np.column_stack((np.ones_like(saturation), saturation, np.zeros_like(saturation)))
+    bend_columns = {"saturation": saturation}
+    radii = [.35, .5, 1.]
+    for radius in radii:
+        settings = warp6.Warp6Settings(exposure_stops=(.5,) * 6, exposure_bend=(radius,) * 6)
+        _, gain = warp6.Warp6(settings).map(chart)
+        bend_columns[f"bend{round(radius * 100)}"] = np.log2(gain) / .5
+    bend_table = author.table("warp-exposure-bend", **bend_columns)
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $C/|J_A|$},"
+            r"ylabel={Exposure effectiveness},title={Warp Exposure Bend},xmin=0,xmax=2,ymin=-0.15,ymax=1.25,"
+            r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]",
+            line(bend_table, "bend35", "$r=0.35$", "bookblue", x="saturation"),
+            line(bend_table, "bend50", "Reset, $r=0.50$", "bookgray,dashed", x="saturation"),
+            line(bend_table, "bend100", "$r=1.00$", "bookgreen", x="saturation"), r"\end{axis}"]
+    author.plot("warp-exposure-bend", "Warp Exposure Bend across saturation",
+                "At the default half-influence saturation of 0.25, the per-hue Bend radius changes the middle-saturation exposure effectiveness. All curves fade at neutral and approach one at high saturation.", body)
 
-    compression = export.OutputCompressionSettings(enabled=True)
-    compression_state = export.compress_saturation(rr.State(q, np.full_like(chroma, ja * ja)), compression)
-    compression_table = author.table("output-compression", x=chroma, input_chroma=chroma,
-                                     output_chroma=np.hypot(compression_state.q[:, 1], compression_state.q[:, 2]),
-                                     input_h=rr.signed_hk(ja, chroma), output_h=compression_state.q[:, 0])
-    body = [GROUP_BEGIN, panel(r"xlabel={Input chroma $C$},ylabel={Output chroma $C$},title={Saturation shoulder}," + LEGEND_BELOW),
-            line(compression_table, "input_chroma", "Input", "bookgray,dashed"),
-            line(compression_table, "output_chroma", "Output", "bookblue"),
-            panel(r"xlabel={Input chroma $C$},ylabel={H-K coordinate $H$},title={Fixed $J_A$ and hue}"),
-            line(compression_table, "input_h", "Input", "bookgray,dashed"),
-            line(compression_table, "output_h", "Output", "bookorange"), GROUP_END]
-    author.plot("output-compression", "Output saturation compression",
-                "The optional Saturation Compression shoulder rolls off chroma above its knee at fixed signed achromatic lightness and hue. The example uses .7/.9 and the control is normally off.", body)
+    _, aw = ra.response_constants(203.)
+    ja = 80.
+    chroma = np.linspace(0., 160., 301)
+    output_columns = {"input_chroma": chroma}
+    wire = ra.response_from_ja_ab(
+        np.full_like(chroma, ja), np.column_stack((chroma, np.zeros_like(chroma))), aw)
+    for gamut in ("ap1", "rec2020", "rec709"):
+        xyz = ro.output_xyz(wire, gamut, True)
+        decoded = ro.output_xyz(xyz, limit_to_gamut=False, inverse=True)
+        output_state = ra.state_from_response(decoded, aw)
+        output_columns[gamut] = np.hypot(output_state.q[:, 1], output_state.q[:, 2])
+    output_table = author.table("output-gamut-limit", **output_columns)
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma $C$},"
+            r"ylabel={Output chroma $C$},title={Horizontal limiting at fixed lightness and hue},"
+            r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=4}]",
+            line(output_table, "input_chroma", "Input", "bookgray,dashed", x="input_chroma"),
+            line(output_table, "ap1", "ACEScg AP1", "bookblue", x="input_chroma"),
+            line(output_table, "rec2020", "Rec.2020", "bookorange", x="input_chroma"),
+            line(output_table, "rec709", "Rec.709", "bookgreen", x="input_chroma"), r"\end{axis}"]
+    author.plot("output-gamut-limit", "Horizontal Output gamut limiting",
+                "At fixed modCAM16 lightness and hue, Output preserves chroma inside the selected RGB cube and caps chroma along the same hue ray after its boundary.", body)
 
     grid_values = lut.axis()
     preview_values = lut.axis(lut.PREVIEW_SIZE)
@@ -266,9 +277,10 @@ def numeric_figures(author):
                           "half_influence_saturation": adaptance_settings.half_influence_saturation},
             "appearance_example": {"saturation_contrast": .7,
                                    "shadow_chroma": .5, "highlight_chroma": -.35},
-            "output_density": {"amount": density_settings.amount, "pivot": density_settings.pivot},
-            "output_compression": {"enabled_for_figure": compression.enabled,
-                                   "knee": compression.knee, "ceiling": compression.ceiling},
+            "warp_exposure_bend": {"half_influence_saturation": settings.half_influence_saturation,
+                                   "radii": radii},
+            "output_gamut_limit": {"lightness": ja, "input_hue_degrees": 0.,
+                                   "gamuts": ["ap1", "rec2020", "rec709"]},
             "lut_size": lut.SIZE, "lut_preview_size": lut.PREVIEW_SIZE,
             "lut_minimum": lut.MINIMUM, "lut_maximum": lut.MAXIMUM, "lut_kappa": lut.KAPPA}
 
@@ -284,8 +296,8 @@ def main(argv=None):
     write_json(args.output_dir / "numerical-data.json", numerical)
     write_json(args.output_dir / "figures.json", {"figures": author.figures})
     manifest(args.output_dir,
-             [args.style, Path(__file__), *(Path(module.__file__) for module in (ds, export, rm, rr, lut)),
-              Path(ds.__file__).with_name("appearance.py"),
+             [args.style, Path(__file__),
+              *(Path(module.__file__) for module in (ds, rm, ro, rr, ra, warp6, lut)),
               Path(ds.__file__).with_name("unified_chroma.py"),
               Path(ds.__file__).with_name("grading.py")],
              "Perceptual Grade DCTL reference stages and Blender LUT figures and PGFPlots sources",

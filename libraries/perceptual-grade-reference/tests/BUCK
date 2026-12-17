@@ -121,8 +121,8 @@ python_test(
 
 
 python_test(
-    name = "direct_focus",
-    srcs = ["test_direct_focus.py"],
+    name = "output",
+    srcs = ["test_output.py"],
     base_module = "tests.reference",
     deps = ["//libraries/perceptual-grade-reference:model_code"],
 )

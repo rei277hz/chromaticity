@@ -11,15 +11,8 @@ from .dctl_stages import (ToneStageSettings, AdaptanceSettings,
                            AppearanceStage)
 from .warp6 import Warp6Settings, Warp6
 from ..color_core.scaled import Scalar as S, dot
-from .export import (
-    OutputCompressionSettings, OutputDensitySettings, apply_output_effects, inverse_output_effects,
-)
-from .output_direct import (
-    DirectFocusDensityOutputSettings, DirectFocusOutputSettings, direct_focus_output,
-)
+from .output import output_xyz, validate_output
 from .cube import context as cube_context
-from ..perceptual_grade_core.model.hk_guard import guard
-from .responses import State
 
 
 WHITES = {'D65': (.3127, .329), 'D60': (.32161671, .33761992), 'ACES': (.32168, .33767),
@@ -47,33 +40,18 @@ class Settings:
     tone: ToneStageSettings = field(default_factory=ToneStageSettings)
     adaptance: AdaptanceSettings = field(default_factory=AdaptanceSettings)
     appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
-    output_compression: OutputCompressionSettings = field(default_factory=OutputCompressionSettings)
-    output_density: OutputDensitySettings = field(default_factory=OutputDensitySettings)
-    # Optional Resolve Direct Focus Chroma Rational output stage.
-    output_direct_focus: DirectFocusOutputSettings | None = None
-    # Direct Focus Density keeps the same shoulder with implicit steering controls.
-    output_direct_focus_density: DirectFocusDensityOutputSettings | None = None
+    limit_to_gamut: bool = True
+    gamut: str = 'ap1'
 
     def __post_init__(self):
-        for name, kind in (("warp", Warp6Settings), ("tone", ToneStageSettings),
-                           ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings),
-                           ("output_compression", OutputCompressionSettings),
-                           ("output_density", OutputDensitySettings),
-                           ("output_direct_focus", DirectFocusOutputSettings),
-                           ("output_direct_focus_density", DirectFocusDensityOutputSettings)):
+        for name, kind in (("linear", LinearSettings), ("warp", Warp6Settings), ("tone", ToneStageSettings),
+                           ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings)):
             value = getattr(self, name)
-            if name in ("output_direct_focus", "output_direct_focus_density") and value is None:
-                continue
             if isinstance(value, dict):
                 object.__setattr__(self, name, kind(**value))
             elif not isinstance(value, kind):
                 raise TypeError(f"{name} must be {kind.__name__} or a settings object")
-        if self.output_direct_focus is not None and self.output_direct_focus_density is not None:
-            raise ValueError("Only one Direct Focus output variant may be configured")
-
-    @property
-    def direct_focus(self) -> DirectFocusOutputSettings | DirectFocusDensityOutputSettings | None:
-        return self.output_direct_focus or self.output_direct_focus_density
+        validate_output(self.gamut, self.limit_to_gamut)
 
 
 def xyz_from_xy(xy):
@@ -163,16 +141,11 @@ def linear_matrix(settings, white):
 
 
 class Model:
-    def __init__(self, settings=Settings(), space='Linear Rec.709', *, hk_guard=True):
+    def __init__(self, settings=Settings(), space='Linear Rec.709'):
         if settings.white not in WHITES or space not in RGB_SPACES:
             raise ValueError('Unknown grading white or RGB space')
         if settings.white != 'D65' or settings.tone.reference_nits != 203.:
             raise ValueError('Only cached D65 / 203 nits is supported')
-        if not isinstance(settings.output_compression, OutputCompressionSettings):
-            raise ValueError('Unknown output compression settings schema')
-        if not isinstance(settings.output_density, OutputDensitySettings):
-            raise ValueError('Unknown output density settings schema')
-        self.hk_guard = bool(hk_guard)
         self.settings, self.space = settings, space
         self.white = xyz_from_xy(WHITES[settings.white])
         rgb_white = xyz_from_xy(colour.RGB_COLOURSPACES[RGB_SPACES[space]].whitepoint)
@@ -245,18 +218,6 @@ class Model:
             raise ValueError('Input must contain finite triples')
         return values
 
-    def _export_wire(self, wire):
-        """Run H-K repair and Output effects in physical cone-response coordinates."""
-        source = state_from_response(wire, self.aw)
-        physical = (State(*guard(source.q, source.energy, source.energy))
-                    if self.hk_guard else source)
-        mapped = apply_output_effects(physical, self.settings.output_density,
-                                      self.settings.output_compression)
-        changed = (mapped.energy != source.energy) | np.any(mapped.q[..., 1:] != source.q[..., 1:], axis=-1)
-        if not np.any(changed):
-            return wire
-        return np.where(changed[..., None], response_from_state(mapped, self.aw), wire)
-
     def _forward(self, values, input_matrix, output_matrix, apply_linear=True, export=True):
         values = self._triples(values)
         input_white = np.linalg.solve(input_matrix, self.white)
@@ -270,13 +231,7 @@ class Model:
             source = state_from_response(open_wire(wire), self.aw)
             graded = self.grade_state(source)
             wire = close_chart(response_from_state(graded, self.aw))
-        if export:
-            wire = self._export_wire(wire)
-        if export and self.settings.direct_focus is not None:
-            xyz = direct_focus_output(wire, self.settings.direct_focus)
-        else:
-            cones = expand_wire(wire, self.fl)
-            xyz = self.white * cones[..., 1, None] + (cones - cones[..., 1, None]) @ self.cones_to_xyz.T
+        xyz = output_xyz(wire, self.settings.gamut, export and self.settings.limit_to_gamut)
         output_white = output_matrix @ self.white
         return (xyz[..., 1, None] * output_white
                 + (xyz - xyz[..., 1, None] * self.white) @ output_matrix.T)
@@ -287,17 +242,9 @@ class Model:
                              apply_linear=apply_linear, export=export)
 
     def inverse_prior(self, xyz):
-        """Analytic preimage where Output's physical repair is inactive."""
+        """Analytic preimage for points inside the horizontal output domain."""
         xyz = self._triples(xyz)
-        if self.settings.direct_focus is not None:
-            wire = direct_focus_output(xyz, self.settings.direct_focus, inverse=True)
-        else:
-            cones = xyz[..., 1, None] + ((xyz - xyz[..., 1, None] * self.white) @ CAT16.T) / self.white_cones
-            wire = cone_wire(cones, self.fl)
-        physical = state_from_response(wire, self.aw)
-        physical = inverse_output_effects(physical, self.settings.output_density,
-                                          self.settings.output_compression)
-        wire = response_from_state(physical, self.aw)
+        wire = output_xyz(xyz, self.settings.gamut, self.settings.limit_to_gamut, inverse=True)
         if self.nonlinear_active:
             state = self.inverse_grade_state(state_from_response(open_wire(wire), self.aw))
             wire = close_chart(response_from_state(state, self.aw))

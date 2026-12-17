@@ -1,4 +1,4 @@
-"""Adaptance, Appearance, and Slope Chroma Rational output."""
+"""Adaptance and Appearance stages."""
 import jax.numpy as jnp
 import numpy as np
 
@@ -7,7 +7,7 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
     ToneStage, ToneStageSettings,
 )
 
-from . import ap1_guard, chart, slopes
+from . import ap1_guard, chart
 
 
 NAMES = (
@@ -16,40 +16,23 @@ NAMES = (
     "adaptance_half_influence_saturation",
     "saturation_contrast", "saturation_pivot",
     "shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width",
-    "saturation_knee", "chroma_compression_strength", "slope", "slope_shadow_ja", "slope_highlight_ja",
 )
 FIXED_SETTINGS = {"saturation_gain": 1.}
-DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1., .4, 2., 0., 10., 985.])
-LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25, 0., 0., -1., 1., 2.])
-UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2., 2., 4., 1., 1093., 1094.])
+DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1.])
+LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25])
+UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2.])
 _ADAPTANCE = slice(0, 9)
-_APPEARANCE = slice(_ADAPTANCE.stop, NAMES.index("saturation_knee"))
-OUTPUT = _APPEARANCE.stop
+_APPEARANCE = slice(_ADAPTANCE.stop, len(NAMES))
 
 _TONE = ToneStage(ToneStageSettings(peak_nits=1000))
 _ANCHORS = np.r_[0., 100. * _TONE.target[1:]]
 _PICKER_SCALE = 34.09902169100728 / 75.
 
 
-def slope_limit(knee, *, xp=jnp):
-    """Keep the knee intersection derivative at least 0.10 for either sign."""
-    return .9 / xp.maximum(.9, knee)
-
-
-def slope_fraction(knee, slope):
-    limit = .9 / max(.9, knee)
-    if abs(slope) > limit + 1.e-12:
-        raise ValueError("Slope magnitude times saturation knee exceeds 0.90")
-    return np.clip(slope / limit, -1., 1.)
-
-
 def from_unit(z):
     """Decode the unit box into native slider values."""
     z = jnp.asarray(z, dtype=jnp.float64)
-    values = (1. - z) * LOWER + z * UPPER
-    values = values.at[OUTPUT + 2].multiply(slope_limit(values[OUTPUT]))
-    floor = values[-2] + 1.
-    return values.at[-1].set(floor + z[-1] * (UPPER[-1] - floor))
+    return (1. - z) * LOWER + z * UPPER
 
 
 def to_unit(theta):
@@ -57,14 +40,8 @@ def to_unit(theta):
     theta = np.asarray(theta, dtype=np.float64)
     if (theta.shape != (len(NAMES),) or not np.isfinite(theta).all()
             or np.any(theta < LOWER) or np.any(theta > UPPER)):
-        raise ValueError(f"Expected {len(NAMES)} in-range Adaptance, Appearance, and Output sliders")
-    lower = LOWER.copy()
-    lower[-1] = theta[-2] + 1.
-    if theta[-1] < lower[-1]:
-        raise ValueError("Unordered slope transitions")
-    unit = np.divide(theta - lower, UPPER - lower, out=np.zeros_like(theta), where=UPPER > lower)
-    unit[OUTPUT + 2] = .5 * (1. + slope_fraction(theta[OUTPUT], theta[OUTPUT + 2]))
-    return unit
+        raise ValueError(f"Expected {len(NAMES)} in-range Adaptance and Appearance sliders")
+    return np.divide(theta - LOWER, UPPER - LOWER)
 
 
 def _denominator(x):
@@ -114,8 +91,7 @@ def apply(open_chart, theta):
     theta = jnp.asarray(theta, dtype=jnp.float64)
     height = jnp.abs(points[..., 0])
     adapted = _adapt(height, points[..., 1:], theta[_ADAPTANCE])
-    controls = theta[_APPEARANCE.start:_APPEARANCE.start + 6]
-    shaped = _appearance(height, adapted, controls)
+    shaped = _appearance(height, adapted, theta[_APPEARANCE])
     return jnp.concatenate((points[..., :1], shaped), axis=-1)
 
 
@@ -123,8 +99,7 @@ def reference_apply(open_chart, theta):
     """Independent replay using the reference model's prepared stage classes."""
     theta = np.asarray(theta, dtype=np.float64)
     adapted = AdaptanceStage(AdaptanceSettings(theta[:8].reshape(4, 2), theta[8]), _TONE)
-    controls = theta[_APPEARANCE.start:_APPEARANCE.start + 6]
-    appearance_fields = dict(zip(NAMES[_APPEARANCE.start:_APPEARANCE.start + 6], controls, strict=True))
+    appearance_fields = dict(zip(NAMES[_APPEARANCE], theta[_APPEARANCE], strict=True))
     appearance = AppearanceStage(AppearanceSettings(**appearance_fields))
     state = chart.reference_state(np.asarray(open_chart, dtype=np.float64))
     result = adapted.apply_state(state)
@@ -133,12 +108,18 @@ def reference_apply(open_chart, theta):
     return points
 
 
-def output(physical, theta, *, limit_to_gamut=True):
-    values = slopes.output(jnp.asarray(physical), theta[OUTPUT:])
-    return ap1_guard.limit(values) if limit_to_gamut else values
+def _validate_output(limit_to_gamut, gamut):
+    if type(limit_to_gamut) is not bool or gamut not in ap1_guard.GAMUTS:
+        raise ValueError("Expected a boolean limit_to_gamut and a known output gamut")
 
 
-def reference_output(physical, theta, *, limit_to_gamut=True):
-    to_unit(theta)
-    values = slopes.reference_output(np.asarray(physical), theta[OUTPUT:])
-    return ap1_guard.reference_limit(values) if limit_to_gamut else values
+def output(physical, *, limit_to_gamut=True, gamut="ap1"):
+    _validate_output(limit_to_gamut, gamut)
+    values = jnp.asarray(physical, dtype=jnp.float64)
+    return ap1_guard.limit(values, gamut) if limit_to_gamut else values
+
+
+def reference_output(physical, *, limit_to_gamut=True, gamut="ap1"):
+    _validate_output(limit_to_gamut, gamut)
+    values = np.asarray(physical, dtype=np.float64)
+    return ap1_guard.reference_limit(values, gamut) if limit_to_gamut else values

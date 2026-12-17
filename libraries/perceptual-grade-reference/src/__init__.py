@@ -8,12 +8,9 @@ from .dctl_stages import (
     ToneStage,
     ToneStageSettings,
 )
-from .export import OutputCompressionSettings, OutputDensitySettings
 from .inverse import InverseResult
 from .model import LinearSettings, Model, Settings
-from .output_direct import (
-    DirectFocusDensityOutputSettings, DirectFocusOutputSettings, direct_focus_output,
-)
+from .output import OutputDomainError, output_xyz
 from .stack import Stack
 from .stack_bake import BakeStack
 from .warp6 import (
@@ -30,14 +27,11 @@ __all__ = (
     "AppearanceStage",
     "AppearanceSettings",
     "BakeStack",
-    "DirectFocusOutputSettings",
-    "DirectFocusDensityOutputSettings",
-    "direct_focus_output",
     "InverseResult",
     "LinearSettings",
     "Model",
-    "OutputCompressionSettings",
-    "OutputDensitySettings",
+    "OutputDomainError",
+    "output_xyz",
     "Settings",
     "Stack",
     "ToneStageSettings",

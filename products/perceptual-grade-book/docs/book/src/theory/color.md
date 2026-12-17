@@ -10,17 +10,28 @@ achromatic lightness \(J_A\) and opponent coordinates \((a,b)\).
 Warp uses six fixed input hue anchors at 30°, 90°, 150°, 210°, 270° and
 330°. At each anchor, radial and perpendicular Spread and Hue Offset form a
 2×2 matrix. Neighboring matrices and Exposure stops interpolate linearly by
-input hue, including across the 330°–30° boundary. The matrix acts on the
-opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together, using
-pre-matrix chroma \(C\):
+input hue, including across the 330°–30° boundary. Resolve, the LUT fitter
+and the reference also interpolate Exposure Bend radii independently by
+the same hue. The matrix acts on the opponent pair. Exposure scales
+\(J_A\), \(a\), and \(b\) together using pre-matrix saturation \(S=C/|J_A|\).
 
 $$
-w=\frac{C^2}{C^2+(h|J_A|)^2},\qquad g=2^{ew}.
+F(x)=\frac{S^2}{S^2+x^2},\qquad
+w=F(h)+2(0.5-r)\,4F(r)(1-F(r)),\qquad g=2^{ew}.
 $$
 
-Here \(e\) is the interpolated Exposure in stops and \(h\) is the
-Half-Influence Saturation, default 0.25. Exact neutrals receive unit gain.
-The common scale preserves the post-matrix chroma-to-lightness ratio.
+Here \(e\) is the interpolated Exposure in stops, \(h\) is the shared
+Half-Influence Saturation for the base curve, and \(r\) is the interpolated
+Exposure Bend radius. The base curve defaults to \(h=0.25\). Bend defaults to
+\(r=0.50\) at all six anchors and ranges from 0.35 to 1.00. The added term
+peaks at \(S=r\), fades quadratically toward neutral, and tends to zero at
+high saturation. The weight can exceed one or turn negative. With zero
+lightness and positive chroma, the weight is one. Exact neutrals receive
+unit gain. The common scale preserves the post-matrix chroma-to-lightness ratio.
+
+![Warp Exposure effectiveness for three Bend radii](../assets/figures/warp-exposure-bend.svg)
+
+<p class="figure-caption">At a shared half-influence saturation of 0.25, moving Bend inward to 0.35 can amplify the chosen stops. Moving it outward to 1.00 can reverse their sign at middle saturations.</p>
 
 Every accepted Warp must have positive sector determinants, positive angular
 derivative and one turn around the hue circle. Blender projects edits onto
@@ -51,7 +62,7 @@ $$
 A zero target gives the identity. A nonzero target maps \(0\) to \(T\)
 and \(-T\) to \(0\), keeping the perpendicular coordinate and signed energy.
 In the small-tint limit the weight approaches \(R^2/(R^2+C^2)\), the
-complement of Warp's exposure weight for the same slider value. A finite
+complement of Warp's base exposure weight for the same slider value. A finite
 target broadens and recenters this profile. Forward evaluation uses only
 arithmetic. The inverse solves for one scalar in \([0,5/4]\).
 
@@ -108,6 +119,5 @@ adjustments default to zero.
 
 <p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
 
-After the chart closes, Blender and the default reference model perform
-H–K repair and apply Density and optional saturation compression. Resolve
-uses the selected [XYZ Output variant](hk-guard.md).
+After the chart closes, Resolve, the fitter and the reference model share
+the [horizontal gamut limiter](hk-guard.md#resolve-xyz-output).

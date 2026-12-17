@@ -50,7 +50,7 @@
     {
       "path": "theory/color.md",
       "scope": "shared",
-      "review": "Defines the six-anchor Warp, Adaptance destinations, Appearance chroma mapping, certified per-grade projection, and the analytic conservative invertibility witness.",
+      "review": "Defines six-anchor Warp with Exposure Bend, Adaptance destinations, Appearance chroma mapping, certified per-grade projection, and the analytic conservative invertibility witness.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "libraries/perceptual-grade-reference/src/warp6.py",
@@ -67,7 +67,7 @@
     {
       "path": "theory/evaluation.md",
       "scope": "shared",
-      "review": "Describes the common grading stages, complete Stack handoffs, Blender and reference H-K repair, and the choice of one Resolve Output stage.",
+      "review": "Describes the common grading stages, complete Stack handoffs, Blender Output behavior, and horizontal limiting in Resolve and the reference.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
@@ -88,19 +88,14 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies physical H-K repair, Density and Saturation Compression in Blender and the reference. Explains four Resolve Rational output paths, including Direct Focus Density, and the gamut-limiter inverse domain.",
+      "review": "Specifies Blender physical H-K repair and the horizontal gamut limiter and its inverse domain in Resolve and the reference.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/export.py",
-        "libraries/perceptual-grade-reference/src/output_direct.py",
-        "libraries/perceptual-grade-reference/proofs/PerceptualGrade/DirectFocusOutput.lean",
+        "libraries/perceptual-grade-reference/src/output.py",
+        "libraries/perceptual-grade-reference/proofs/PerceptualGrade/OutputLimit.lean",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/cone_output.dctlh",
-        "products/perceptual-grade-dctl/src/output_cusp.dctlh",
-        "products/perceptual-grade-dctl/src/output_direct.dctlh",
-        "products/perceptual-grade-dctl/src/output_focus.dctlh",
-        "products/perceptual-grade-dctl/src/output_path.dctlh",
-        "products/perceptual-grade-dctl/src/output_slope.dctlh",
         "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py",
         "products/perceptual-grade-next-blender/tools/template_build/guard_graph.py",
         "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
@@ -231,7 +226,7 @@
     {
       "path": "development/testing.md",
       "scope": "shared",
-      "review": "Documents parity checks for each shipped Resolve output path and the open-range Blender CPU path. Fitting studies compare Direct Focus with Direct Focus Density.",
+      "review": "Documents Resolve DCTL checks for the horizontal Output limiter and Warp Exposure Bend, LUT fitter checks, and reference-model checks, alongside separate Blender test groups.",
       "evidence": [
         "products/perceptual-grade-next-blender/tests/BUCK",
         "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
@@ -264,13 +259,13 @@
     {
       "path": "development/forward-inverse-math.md",
       "scope": "shared",
-      "review": "Specifies the shared reference composition, Warp and Direct Focus Density inverse contracts, and the distinct Blender, reference, and DCTL boundaries.",
+      "review": "Specifies the shared reference composition, Warp Exposure Bend, horizontal Output inverse domain, and the distinct Blender, reference, and DCTL boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/inverse.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "libraries/perceptual-grade-reference/src/output_direct.py",
-        "libraries/perceptual-grade-reference/proofs/PerceptualGrade/DirectFocusOutput.lean",
+        "libraries/perceptual-grade-reference/src/output.py",
+        "libraries/perceptual-grade-reference/proofs/PerceptualGrade/OutputLimit.lean",
         "libraries/perceptual-grade-reference/src/stack.py",
         "libraries/perceptual-grade-reference/src/unified_chroma.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",

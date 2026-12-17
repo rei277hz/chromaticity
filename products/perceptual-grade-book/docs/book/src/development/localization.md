@@ -28,9 +28,10 @@ declarations, slider types, counts, and locale coverage. Numerical and
 portability tests check the generated entry points independently of Resolve's
 interactive UI.
 
-The six-anchor Warp uses five floating-point sliders per anchor, including
-radial and perpendicular hue offsets in 0.1° steps. Its Half-Influence
-Saturation slider is shared across all anchors, bringing Warp to 31 sliders.
+The six-anchor Warp uses six floating-point sliders per anchor, including
+Exposure Bend and radial and perpendicular hue offsets in 0.1° steps. Its
+Half-Influence Saturation slider is shared across all anchors, bringing Warp
+to 37 sliders.
 Adaptance has an independent Half-Influence Saturation slider. Direction is a
 Forward/Inverse menu. Both locales use these control types and ranges.
 
