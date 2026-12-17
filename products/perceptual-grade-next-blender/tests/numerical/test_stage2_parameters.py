@@ -17,8 +17,6 @@ from color_tools.kernel import (
     prepare,
 )
 from color_tools.kernel.stage2_parameters import (
-    AP1_OUTPUT_BLUE_SLOT,
-    AP1_OUTPUT_RED_SLOT,
     ADAPTANCE_SCALARS_SLOT,
     ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT,
@@ -26,6 +24,7 @@ from color_tools.kernel.stage2_parameters import (
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
     OUTPUT_FLAGS_SLOT,
+    OUTPUT_MATRIX_ROW_SLOTS,
     OUTPUT_SCALARS_SLOT,
     PARAMETER_BUNDLE_SIGNATURE,
     PARAMETER_CONTENT_SIGNATURE,
@@ -36,7 +35,6 @@ from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES,
     PreparedParameters,
     WARP_ANCHOR_SLOTS,
-    WARP_HALF_INFLUENCE_SATURATION_SLOT,
     bind_parameter_bank,
     parameter_bank_images,
     parameter_bank_pair_images,
@@ -46,7 +44,7 @@ from color_tools.kernel.stage2_parameters import (
     parameter_image_matches,
     prepare_parameters,
 )
-from color_tools.kernel.lut import basis
+from color_tools.kernel.settings import SPACES
 
 
 def _settings():
@@ -55,6 +53,7 @@ def _settings():
         tone=ToneSettings(black_compression_nits=2.),
         warp=Warp6Settings(
             exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
+            exposure_bend=(.35, .45, .5, .7, .9, 1.),
             half_influence_saturation=.625,
             radial_spread=(2., -3., 4., -5., 6., -7.),
             radial_hue_offset=(1., -2., 3., -4., 5., -6.),
@@ -70,10 +69,7 @@ def _settings():
             shadow_chroma=-.3, highlight_chroma=.4,
             tone_crossover=.55, tone_crossover_width=1.6,
         ),
-        output=OutputSettings(
-            density=.05, density_pivot=.7, saturation_compression=True,
-            saturation_knee=.6, saturation_ceiling=1.4,
-        ),
+        output=OutputSettings(limit_to_gamut=False),
     )
 
 
@@ -129,13 +125,7 @@ class Stage2ParameterTests(unittest.TestCase):
             (appearance.shadow_chroma, appearance.highlight_chroma,
              appearance.tone_crossover_width, 1.),
         )
-        output = self.settings.output
-        np.testing.assert_allclose(
-            pixels[OUTPUT_SCALARS_SLOT],
-            (output.density, output.density_pivot,
-             output.saturation_knee, output.saturation_ceiling),
-        )
-        self.assertEqual(pixels[OUTPUT_FLAGS_SLOT, 0], 1.)
+        self.assertEqual(pixels[OUTPUT_FLAGS_SLOT, 0], 0.)
         np.testing.assert_allclose(
             pixels[ADAPTANCE_SCALARS_SLOT, :2],
             (self.settings.adaptance.half_influence_saturation, 1.),
@@ -143,8 +133,10 @@ class Stage2ParameterTests(unittest.TestCase):
         np.testing.assert_allclose(
             pixels[ADAPTANCE_TARGET_SLOTS, :2], self.settings.adaptance.targets,
         )
-        self.assertEqual(pixels[WARP_HALF_INFLUENCE_SATURATION_SLOT, 1],
+        self.assertEqual(pixels[OUTPUT_SCALARS_SLOT, 0],
                          self.settings.warp.half_influence_saturation)
+        np.testing.assert_allclose(pixels[WARP_ANCHOR_SLOTS[1::2], 1],
+                                   self.settings.warp.exposure_bend)
         for index in range(6):
             self.assertEqual(
                 pixels[WARP_ANCHOR_SLOTS[2 * index], 0],
@@ -157,22 +149,31 @@ class Stage2ParameterTests(unittest.TestCase):
         self.assertEqual(pixels[GRADE_FLAGS_SLOT, 0], 1.)
         self.assertEqual(pixels[LAST_PARAMETER_SLOT + 1, 0], 0.)
 
-    def test_ap1_boundary_output_conversion_is_packed_for_each_working_space(self):
-        for space in ("ACEScg", "Linear Rec.2020", "Linear Rec.709"):
+    def test_limiter_and_output_matrix_are_packed_for_each_working_space(self):
+        for index, space in enumerate(SPACES):
             with self.subTest(space=space):
-                prepared = prepare(replace(self.settings, space=space), full_fields=True)
+                prepared = prepare(replace(self.settings, space=space, output=OutputSettings()),
+                                   full_fields=True)
                 parameters = prepare_parameters(prepared)
-                expected = np.eye(3) if space == "ACEScg" else basis(space)[1]
                 pixels = parameters.pixels[0]
                 np.testing.assert_allclose(
-                    pixels[AP1_OUTPUT_RED_SLOT, :3], expected[:, 0], rtol=0, atol=1e-7,
+                    pixels[OUTPUT_MATRIX_ROW_SLOTS, :3], prepared.linear.from_cones,
                 )
-                np.testing.assert_allclose(
-                    pixels[AP1_OUTPUT_BLUE_SLOT, :3], expected[:, 2], rtol=0, atol=1e-7,
-                )
+                np.testing.assert_array_equal(pixels[OUTPUT_FLAGS_SLOT, :2], (1., index))
                 self.assertEqual(
                     pixels[GRADE_FLAGS_SLOT, 3], float(space == "ACEScg"),
                 )
+
+    def test_reject_invalid_bend_and_output_flags(self):
+        for slot, channel, value in ((WARP_ANCHOR_SLOTS[1], 1, .34),
+                                     (WARP_ANCHOR_SLOTS[-1], 1, 1.01),
+                                     (OUTPUT_FLAGS_SLOT, 0, .5),
+                                     (OUTPUT_FLAGS_SLOT, 1, 3.)):
+            with self.subTest(slot=slot, channel=channel, value=value):
+                values = self.parameters.pixels.copy()
+                values[0, slot, channel] = value
+                with self.assertRaises(ValueError):
+                    PreparedParameters(values)
 
     def test_parameter_storage_is_immutable_and_hashes_exact_bytes(self):
         source = self.parameters.pixels.copy()

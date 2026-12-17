@@ -51,7 +51,9 @@ vec3 inverse_warp(vec3 chart) {
     float fraction = .5 * (lo + hi);
     chart.yz = inverse(left + fraction*delta) * chart.yz;
     // Undoing the matrix recovers source saturation up to a common gain.
-    return chart * exp2(-warp_exposure_weight(chart) * mix(a.x, b.x, fraction));
+    float bend = mix(parameter_at(warp_base + 2*sector + 1).y,
+                     parameter_at(warp_base + 2*((sector + 1)%6) + 1).y, fraction);
+    return chart * exp2(-warp_exposure_weight(chart, bend) * mix(a.x, b.x, fraction));
 }
 
 vec3 inverse_tone(vec3 chart) {
@@ -112,32 +114,6 @@ vec3 inverse_appearance(vec3 chart) {
     return chart;
 }
 
-vec3 inverse_export(vec3 chart) {
-    vec4 controls = parameter_at(output_scalars);
-    float h = abs(chart.x), chroma = length(chart.yz);
-    if (parameter_at(output_flags).x != 0.0 && chroma > h * controls.z) {
-        float excess = chroma - h*controls.z;
-        float width = h*(controls.w - controls.z);
-        // Beyond the asymptote, retain the closest finite candidate and
-        // expose its reconstruction residual with the inverse receipt.
-        if (excess < width && width > 0.0) {
-            float source = h*controls.z + width*(excess/(width-excess));
-            chart.yz *= source/chroma;
-            chroma = source;
-        }
-    }
-    if (controls.x == 0.0 || h == 0.0 || chroma == 0.0) return chart;
-    float lo = h, hi = h * pow(10.0, controls.x);
-    for (int j = 0; j < 25; ++j) {
-        float mid = .5*(lo + hi);
-        float ratio = mid*controls.y/chroma;
-        float mapped = mid * pow(10.0, -controls.x/(1.0 + ratio*ratio));
-        if (mapped < h) lo = mid; else hi = mid;
-    }
-    chart.x = sign(chart.x)*(.5*(lo + hi));
-    return chart;
-}
-
 vec3 inverse_linear(vec3 cones) {
     int base = textureSize(grade_parameters, 0).x - 3;
     vec3 red = parameter_at(base).xyz;
@@ -148,7 +124,7 @@ vec3 inverse_linear(vec3 cones) {
 
 vec3 stack_inverse(vec3 target, out float residual) {
     vec3 cones = target_cones(target);
-    vec3 chart = open_chart(inverse_export(encode_cones(cones)));
+    vec3 chart = open_chart(encode_cones(cones));
     chart = inverse_appearance(chart);
     chart = inverse_adaptance(chart);
     chart = inverse_warp(inverse_tone(chart));

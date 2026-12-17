@@ -8,14 +8,13 @@ from color_tools.perceptual_grade_reference import model
 
 
 def reference_rgb(settings, rgb):
-    output = settings.output
     reference = model.Settings(
         linear=model.LinearSettings(**asdict(settings.linear)),
         warp=asdict(settings.warp), tone=asdict(settings.tone),
         adaptance=asdict(settings.adaptance), appearance=asdict(settings.appearance),
-        output_density=dict(amount=output.density, pivot=output.density_pivot),
-        output_compression=dict(enabled=output.saturation_compression,
-                                knee=output.saturation_knee, ceiling=output.saturation_ceiling),
+        limit_to_gamut=settings.output.limit_to_gamut,
+        gamut={"Linear Rec.709": "rec709", "Linear Rec.2020": "rec2020",
+               "ACEScg": "ap1"}[settings.space],
     )
     return model.Model(reference, space=settings.space).forward(rgb)
 

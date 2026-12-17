@@ -86,6 +86,21 @@ class GizmoGeometryTests(unittest.TestCase):
                 self.assertLessEqual(peak[0] + peak[2],
                                      box["rect"][0] + box["rect"][2] - 12 * scale)
 
+    def test_output_layout_keeps_xy_axes_at_equal_physical_scale(self):
+        for width, height, scale in ((1200, 900, 1.), (304, 256, 1.), (608, 512, 2.)):
+            with self.subTest(width=width, height=height, scale=scale):
+                box = self.geometry.layout("OUTPUT", width, height, scale)
+                self.assertIsNotNone(box)
+                x, y, plot_width, plot_height = box["output"]
+                self.assertAlmostEqual(plot_width / .8, plot_height / .9)
+                self.assertIn("output_tab", box)
+                self.assertIn("limit_to_gamut", box)
+                self.assertIn("clipped_only", box)
+                self.assertGreater(plot_width, 0.)
+                self.assertGreater(plot_height, 0.)
+                self.assertEqual(box["output_title"][0], box["rect"][0] + 12 * scale)
+                self.assertTrue(self.geometry.contains(box["rect"], (x, y)))
+
     def test_tone_curve_uses_selected_peak_as_both_axis_maxima(self):
         rect = (10., 20., 400., 240.)
         for peak in (500., 1000., 2000., 4000.):

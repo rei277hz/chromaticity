@@ -6,7 +6,7 @@ from .graph import FLOAT_MAX
 def finite_color(graph, color, *, observed=(), valid=1.):
     """Reject observed nonfinite values without mixing NaNs into magenta.
 
-    Exported AP1 cube colors in the supported working spaces fit binary16.
+    Colors in the supported working-space gamut limits fit binary16.
     The finite output bound also makes the unused interpolation operand safe
     when an Auto compositor materializes it in a half-float image. This is an
     observed-state check, not a proof of every intermediate's accuracy.

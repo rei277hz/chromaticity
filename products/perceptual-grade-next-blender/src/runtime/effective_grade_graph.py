@@ -47,6 +47,7 @@ def wrapper_structure_valid(tree):
             return False
         expected_interface = [
             ("INPUT", "Color", "NodeSocketColor"),
+            ("INPUT", "Clipped Only", "NodeSocketFloat"),
             ("OUTPUT", "Color", "NodeSocketColor"),
         ]
         if shader:
@@ -57,7 +58,17 @@ def wrapper_structure_valid(tree):
                      for item in tree.interface.items_tree if item.item_type == "SOCKET"]
         if sorted(interface) != sorted(expected_interface):
             return False
-        expected = [(source.outputs["Color"], live.inputs["Color"])]
+        clipped = tuple(item for item in tree.interface.items_tree
+                        if item.item_type == "SOCKET" and item.in_out == "INPUT"
+                        and item.name == "Clipped Only")
+        if (len(clipped) != 1 or clipped[0].default_value != 0.
+                or clipped[0].min_value != 0. or clipped[0].max_value != 1.
+                or (hasattr(clipped[0], "hide_value") and not clipped[0].hide_value)):
+            return False
+        expected = [
+            (source.outputs["Color"], live.inputs["Color"]),
+            (source.outputs["Clipped Only"], live.inputs["Clipped Only"]),
+        ]
         if shader:
             uv = unique(lambda item: bool(item.get(UV)))
             if (uv.bl_idname != "ShaderNodeUVMap" or getattr(uv, "from_instancer", False)

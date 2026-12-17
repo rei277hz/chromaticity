@@ -147,43 +147,6 @@ class StackLUTBaker:
         output[valid_indices[middle:]] = right
         return output
 
-    def _inverse_export(self, chart, grade):
-        settings = grade.output
-        output = chart.copy()
-        height = np.abs(output[:, 0])
-        chroma = np.hypot(output[:, 1], output[:, 2])
-        if settings.saturation_compression:
-            start = height * settings.saturation_knee
-            width = height * (settings.saturation_ceiling - settings.saturation_knee)
-            excess = chroma - start
-            invertible = (excess > 0.) & (excess < width) & (width > 0.)
-            source = start + np.divide(
-                width * excess, width - excess,
-                out=np.zeros_like(excess), where=(width - excess) > 0.,
-            )
-            gain = np.divide(source, chroma, out=np.ones_like(chroma), where=chroma > 0.)
-            output[:, 1:] = np.where(invertible[:, None],
-                                     output[:, 1:] * gain[:, None], output[:, 1:])
-            chroma = np.where(invertible, source, chroma)
-
-        if settings.density == 0.:
-            return output
-        active = (height > 0.) & (chroma > 0.)
-        low = height.copy()
-        high = height * (10. ** settings.density)
-        for _ in range(25):
-            middle = .5 * (low + high)
-            ratio = np.divide(
-                middle * settings.density_pivot, chroma,
-                out=np.zeros_like(chroma), where=chroma > 0.,
-            )
-            mapped = middle * np.power(10., -settings.density / (1. + ratio * ratio))
-            below = mapped < height
-            low = np.where(active & below, middle, low)
-            high = np.where(active & ~below, middle, high)
-        output[:, 0] = np.sign(output[:, 0]) * np.where(active, .5 * (low + high), height)
-        return output
-
     @staticmethod
     def _open_chart(chart, grade):
         responses = grade._responses(chart)
@@ -232,8 +195,7 @@ class StackLUTBaker:
         inverse_linear = self._inverse_matrices[grade_index]
         target_cones = targets @ self._target_cones.T
         encoded = encode_cones(target_cones, constants=(grade.fl, grade.aw))
-        compact = np.concatenate((encoded.ja[..., None], encoded.q[..., 1:]), axis=-1)
-        chart = self._inverse_export(compact, grade)
+        chart = np.concatenate((encoded.ja[..., None], encoded.q[..., 1:]), axis=-1)
 
         valid = np.isfinite(chart).all(axis=1)
         opened = np.full_like(chart, np.nan)

@@ -32,6 +32,7 @@ class CPUStackLUTTests(unittest.TestCase):
     def test_mixed_warp_pivots_match_reference_stack(self):
         first = Settings(space="ACEScg", warp=Warp6Settings(
             exposure_stops=(.5, -.25, .375, -.5, .125, .25),
+            exposure_bend=(.35, .45, .55, .65, .8, 1.),
             radial_hue_offset=(4., -3., 1., 0., -2., 3.),
             half_influence_saturation=.125,
         ))
@@ -49,7 +50,8 @@ class CPUStackLUTTests(unittest.TestCase):
 
         ids = np.array(((0, 0, 0), (18, 18, 18), (12, 13, 12), (13, 10, 15), (26, 25, 24)))
         source = axis()[::2][ids]
-        reference = Stack([ReferenceSettings(warp=asdict(item.warp)) for item in settings],
+        reference = Stack([ReferenceSettings(warp=asdict(item.warp), limit_to_gamut=False)
+                           for item in settings],
                           directions)
         expected = reference.apply_native(source)
         self.assertGreater(np.max(np.abs(source - expected) / (1. + np.abs(source))), .01)
@@ -117,6 +119,7 @@ class CPUStackLUTTests(unittest.TestCase):
             linear=LinearSettings(exposure=0.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .1, .3, -.5, .2),
+                               exposure_bend=(.9, .7, .45, 1., .35, .5),
                                half_influence_saturation=.6),
             tone=ToneSettings(fit=1, black_compression_nits=0.15),
             adaptance=AdaptanceSettings(
@@ -124,10 +127,7 @@ class CPUStackLUTTests(unittest.TestCase):
                 half_influence_saturation=.5,
             ),
             appearance=AppearanceSettings(saturation_contrast=0.9),
-            output=OutputSettings(
-                density=0.06, saturation_compression=True,
-                saturation_knee=.45, saturation_ceiling=1.1,
-            ),
+            output=OutputSettings(limit_to_gamut=False),
         )
         grade = prepare(settings, full_fields=True)
         backend = StackCPUBackend()

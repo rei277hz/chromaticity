@@ -372,26 +372,28 @@ def grade_settings(node):
     if kind in STACK_TYPES:
         active = tuple(entry for entry in node.pg_stack_entries
                        if entry.enabled and entry.grade is not None)
-        entries = tuple(_grade_values(entry.grade) for entry in active)
+        entries = tuple(_grade_values(entry.grade, stack=True) for entry in active)
+        limit = bool(getattr(node, "limit_to_gamut", True))
         directions = tuple(getattr(entry, "direction", "FORWARD") for entry in active)
         backend = getattr(node, "pg_stack_backend", "GPU")
         if "INVERSE" in directions:
-            return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, entries,
+            return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, limit, entries,
                     STACK_INVERSE_SCHEMA, directions)
         if len(entries) > 1:
-            return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, entries)
-        return ("stack_solver", backend, entries)
+            return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, limit, entries)
+        return ("stack_solver", backend, limit, entries)
     owner = getattr(node, "pg_grade", None) if kind in GRADE_TYPES else node
     return _grade_values(owner if owner is not None else node)
 
 
-def _grade_values(owner):
+def _grade_values(owner, *, stack=False):
     linear = getattr(owner, "pg_linear", owner)
     tone = getattr(owner, "pg_tone", owner)
     grade = getattr(owner, "pg_settings", owner)
     return (tuple((name, _plain(getattr(linear, name))) for name in LINEAR_FIELDS),
             tuple((name, _plain(getattr(tone, name))) for name in TONE_FIELDS),
-            tuple((name, _plain(getattr(grade, name))) for name in GRADE_FIELDS))
+            tuple((name, _plain(getattr(grade, name))) for name in GRADE_FIELDS
+                  if not stack or name != "limit_to_gamut"))
 
 
 def _absolute_path(host, path, library=None):
@@ -545,7 +547,7 @@ def instance_observations(inventory):
 class Walker:
     def __init__(self, host, scene, *, owner_kind, owner, full, compositor,
                  compositor_locator, dependencies=None, allow_dynamic_images=False,
-                 validate_geometry=None):
+                 validate_geometry=None, inspection_node=None):
         self.host, self.scene, self.full = host, scene, full
         self.owner = (owner_kind, datablock_key(host, owner))
         self.compositor = compositor
@@ -568,6 +570,7 @@ class Walker:
         self.unknown_compositor_extent = False
         self.allow_dynamic_images = allow_dynamic_images
         self.validate_geometry = validate_geometry
+        self.inspection_node = inspection_node
 
     def input(self, socket, parents, *, links=None):
         if links is None:
@@ -690,7 +693,8 @@ class Walker:
                 raise RouteBlocked("shader_to_rgb", "Bake does not support Shader to RGB")
             if kind in GRADE_TYPES | STACK_TYPES | PER_NODE_TYPES:
                 if (output.name in {"Baked Color", "Baked Alpha"}
-                        or bool(getattr(node, "pg_use_bake", False))):
+                        or (bool(getattr(node, "pg_use_bake", False))
+                            and not same(node, self.inspection_node))):
                     self.graph.append((semantic_identity(node), _socket_name(output), "baked"))
                     self._image(node, getattr(node, "pg_bake_image", None), output, parents, baked=True)
                     return
@@ -831,5 +835,3 @@ class Walker:
 
     def add_dependency(self, value):
         _collect_dependency(value, self.dependencies, self.dependency_pointers)
-
-

@@ -1033,6 +1033,7 @@ python_test(
         "runtime/test_gizmo_geometry.py",
         "runtime/test_vectorscope.py",
         "runtime/test_vectorscope_capture.py",
+        "runtime/test_vectorscope_output_scope.py",
     ],
     base_module = "tests.perceptual_grade_blender",
     resources = {

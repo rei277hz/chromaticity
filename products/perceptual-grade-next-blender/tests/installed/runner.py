@@ -56,6 +56,45 @@ def assert_current(node):
     assert nodes._kernel_is_current(node.node_tree, node.id_data.bl_idname, signature, stack=False)
 
 
+def check_inspection(tree):
+    key = (1, 2)
+    grade = nodes._make_grade()
+    selected = nodes.create_node(tree)
+    sibling = nodes.create_node(tree)
+    local = nodes.create_per_node_node(tree)
+    try:
+        selected.pg_grade = sibling.pg_grade = grade
+        assert not nodes._drain_preparations()
+        for item in (selected, sibling, local):
+            assert nodes._scope_output_settings(item) == (nodes._working_space(), True, False)
+            assert nodes._scope_warp_settings(item).exposure_bend == (.5,) * 6
+            socket = item.inputs["Clipped Only"]
+            assert socket.hide and socket.default_value == 0.
+        assert nodes._live_kernel(selected) == nodes._live_kernel(sibling)
+        nodes._toggle_output(key, selected, "clipped_only")
+        assert selected.inputs["Clipped Only"].default_value == 1.
+        assert sibling.inputs["Clipped Only"].default_value == 0.
+        grade.pg_settings.limit_to_gamut = False
+        assert not nodes._drain_preparations()
+        assert nodes._scope_output_settings(selected) == (nodes._working_space(), False, True)
+        assert selected.inputs["Clipped Only"].default_value == 1.
+        assert sibling.inputs["Clipped Only"].default_value == 0.
+        nodes._end_inspection(key)
+        assert selected.inputs["Clipped Only"].default_value == 0.
+        nodes._toggle_output(key, local, "clipped_only")
+        assert local.inputs["Clipped Only"].default_value == 1.
+        nodes._prepare_bake_kernels(selected, ())
+        assert local.inputs["Clipped Only"].default_value == 0.
+        nodes._toggle_output(key, local, "clipped_only")
+        nodes._save_pre(None)
+        assert local.inputs["Clipped Only"].default_value == 0.
+    finally:
+        for item in (selected, sibling, local):
+            tree.nodes.remove(item)
+        if not grade.users:
+            bpy.data.node_groups.remove(grade)
+
+
 assert addon_utils.enable(extension.__name__, default_set=False) is extension
 extension.register()
 assert_hooks(1)
@@ -66,6 +105,7 @@ trees = tuple(bpy.data.node_groups.new(name, kind) for name, kind in (
 for tree in trees:
     tree.use_fake_user = True
     ui["check_stage_panels"](nodes, tree)
+    check_inspection(tree)
 
 # The benchmark observes the exact worker settings through publication, even
 # when Linear, Warp, Tone, Adaptance, Appearance and Output all differ.
@@ -77,10 +117,11 @@ with probe["collect_probes"](nodes, node, detailed=True) as timing:
     with nodes._suspend(node):
         node.source_x = .32
         node.warp_radial_hue_offset_0 = 5.
+        node.warp_exposure_bend_0 = .75
         node.black_compression_nits = .25
         node.adaptance_a_0 = 1.
         node.saturation_contrast = .85
-    node.density = .1
+    node.limit_to_gamut = False
     assert not nodes._drain_preparations((node,))
     settings = nodes._settings_for_node(node)
     signature = preparation.preparation_signature(settings)

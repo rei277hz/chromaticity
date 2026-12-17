@@ -58,13 +58,14 @@ class LUTGPUComputeTests(unittest.TestCase):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),
+                               exposure_bend=(.35, .45, .5, .7, .8, 1.),
                                half_influence_saturation=.4,
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15))),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=.2, tone_crossover_width=1.5),
-            output=OutputSettings(density=.06, saturation_compression=True),
+            output=OutputSettings(limit_to_gamut=False),
         )
         prepared, receipts = self.bake((grade, Settings()), space="Linear Rec.2020")
         cube = receipts["full"].cube
@@ -84,13 +85,14 @@ class LUTGPUComputeTests(unittest.TestCase):
             linear=LinearSettings(exposure=.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .375, -.5, .125, .25),
+                               exposure_bend=(.9, .7, .45, 1., .35, .5),
                                half_influence_saturation=.125),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.)),
                                         half_influence_saturation=.12),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=-1., highlight_chroma=1.),
-            output=OutputSettings(density=.06),
+            output=OutputSettings(limit_to_gamut=False),
         )
         second = replace(grade, warp=replace(grade.warp, half_influence_saturation=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))

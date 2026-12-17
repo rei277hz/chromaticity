@@ -50,15 +50,26 @@ class LinearStackLUTTests(unittest.TestCase):
         for size in (PREVIEW_SIZE, SIZE):
             with self.subTest(size=size):
                 expected = np.array(
-                    [[[size, size**2, size**3, 1.0 / atlas_height(size)]]],
+                    [[[size, size**2, size**3, 1.0 / atlas_height(size)], [1., 0., 0., 1.]]],
                     dtype=np.float32,
                 )
                 actual = stack_config_pixels(size)
-                self.assertEqual(actual.shape, (1, 1, 4))
+                self.assertEqual(actual.shape, (1, 2, 4))
                 self.assertEqual(actual.dtype, np.float32)
                 np.testing.assert_array_equal(actual, expected)
         with self.assertRaises(ValueError):
             stack_config_pixels(17)
+
+    def test_stack_config_packs_working_space_and_limiter(self):
+        for index, space in enumerate(("Linear Rec.709", "Linear Rec.2020", "ACEScg")):
+            for limit in (True, False):
+                with self.subTest(space=space, limit=limit):
+                    pixels = stack_config_pixels(SIZE, space, limit_to_gamut=limit)
+                    np.testing.assert_array_equal(pixels[0, 1], [float(limit), index, 0., 1.])
+        with self.assertRaises(ValueError):
+            stack_config_pixels(SIZE, "display-sRGB")
+        with self.assertRaises(ValueError):
+            stack_config_pixels(SIZE, limit_to_gamut=1)
 
     def test_empty_and_ordered_stacks_preserve_the_linear_transform(self):
         first = np.array(((1.0, .2, 0.0), (0.0, .9, .1), (.1, 0.0, 1.0)))

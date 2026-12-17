@@ -25,10 +25,11 @@ def _reference_values():
         "linear.exposure": (0., .5),
         "tone.fit": (0, 1),
         "grade.warp_exposure_stops_0": (0., .5),
+        "grade.warp_exposure_bend_0": (.5, .75),
         "grade.adaptance_a_0": (0., 5.),
         "grade.saturation_contrast": (1., 1.25),
         "grade.tone_crossover_width": (1., 1.5),
-        "grade.density": (.05, .15),
+        "grade.limit_to_gamut": (True, False),
     }
 
 

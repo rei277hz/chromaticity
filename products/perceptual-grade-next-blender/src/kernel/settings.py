@@ -23,10 +23,6 @@ APPEARANCE_LIMITS = {
     'highlight_chroma': (-4., 4.), 'tone_crossover': (.1, 1.4),
     'tone_crossover_width': (.25, 2.),
 }
-OUTPUT_LIMITS = {
-    'density': (0., 1.), 'density_pivot': (.05, 2.),
-    'saturation_knee': (0., 2.), 'saturation_ceiling': (0., 2.),
-}
 ZERO42 = ((0., 0.),) * 4
 
 
@@ -107,22 +103,11 @@ class AppearanceSettings:
 
 @dataclass(frozen=True)
 class OutputSettings:
-    density: float = .05
-    density_pivot: float = .7
-    saturation_compression: bool = False
-    saturation_knee: float = .7
-    saturation_ceiling: float = .9
+    limit_to_gamut: bool = True
 
     def __post_init__(self):
-        for name, (low, high) in OUTPUT_LIMITS.items():
-            value = float(getattr(self, name))
-            if not math.isfinite(value) or not low <= value <= high:
-                raise ValueError(f'{name} must be between {low} and {high}')
-            object.__setattr__(self, name, value)
-        if not isinstance(self.saturation_compression, bool):
-            raise ValueError('Saturation compression enable must be boolean')
-        if self.saturation_knee >= self.saturation_ceiling:
-            raise ValueError('Saturation knee must be below its ceiling')
+        if not isinstance(self.limit_to_gamut, bool):
+            raise ValueError('Limit to Gamut must be boolean')
 
 
 @dataclass(frozen=True)

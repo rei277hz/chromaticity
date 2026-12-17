@@ -28,8 +28,12 @@ _POINTER_BUTTONS = {"LEFTMOUSE", "MIDDLEMOUSE", "RIGHTMOUSE", "BUTTON4MOUSE",
                     "BUTTON5MOUSE", "BUTTON6MOUSE", "BUTTON7MOUSE", "PEN", "ERASER"}
 _POINTER_MOVES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
 _CROSSOVERS = {"saturation_pivot", "tone_crossover", "tone_crossover_width"}
+_TABS = ("linear_tab", "warp_tab", "tone_tab", "output_tab")
+_OUTPUT_BUTTONS = ("limit_to_gamut", "clipped_only")
+_BUTTONS = {"close", "peak", *_TABS, *_OUTPUT_BUTTONS}
 _APPEARANCE_CONTROLS = _CROSSOVERS | geometry.DISTRIBUTION_DRAG_FIELDS
 _WARP_FAMILIES = {
+    "bend": ("warp_exposure_bend",),
     "radial": ("warp_radial_spread", "warp_radial_hue_offset"),
     "perpendicular": ("warp_perpendicular_spread", "warp_perpendicular_hue_offset"),
 }
@@ -48,6 +52,9 @@ class GestureCallbacks:
     warp_origin: Callable
     adaptance_settings: Callable
     peak_menu: Callable
+    output_settings: Callable
+    toggle_output: Callable
+    end_inspection: Callable
 
 
 @dataclass(frozen=True)
@@ -99,12 +106,12 @@ def _tone_hit(rect, point, model, selected, scale, peak_j):
 
 
 def _control_cursor(stage, mode):
-    if (mode in {"close", "linear_tab", "warp_tab", "tone_tab", "peak"}
+    if (mode in _BUTTONS
             or mode.startswith("warp_tone_")):
         return "HAND_POINT"
     if mode in {"warp_field", "adaptance_half_influence_saturation"}:
         return "SCROLL_X"
-    if (mode in {"header", "scope", "warp_center", "warp_radial", "warp_perpendicular"}
+    if (mode in {"header", "scope", "warp_center", "warp_radial", "warp_perpendicular", "warp_bend"}
             or mode in HANDLE_AXES):
         return "SCROLL_XY"
     if mode.startswith("resize_"):
@@ -318,8 +325,8 @@ class Interaction:
         return (-linear.balance[int(fields[0] == "yb_balance")],)
 
     def _control_at(self, key, node, box, point):
-        for item in ("close", "linear_tab", "warp_tab", "tone_tab"):
-            if geometry.contains(box[item], point):
+        for item in ("close", *_TABS, *_OUTPUT_BUTTONS):
+            if item in box and geometry.contains(box[item], point):
                 return _ControlHit(item)
         for handle, rect in box["resize_grips"].items():
             if geometry.contains(rect, point):
@@ -390,7 +397,7 @@ class Interaction:
                 return _ControlHit(handle, (axis + "_balance",))
             if geometry.contains(box["scope"], point):
                 return _ControlHit("scope", ("source_x", "source_y"))
-        elif geometry.contains(box["peak"], point):
+        elif "peak" in box and geometry.contains(box["peak"], point):
             return _ControlHit("peak")
         return _ControlHit("body")
 
@@ -422,7 +429,7 @@ class Interaction:
             rect = (x, y, width * pivot, height)
         elif mode in _APPEARANCE_CONTROLS:
             rect = box["appearance"]
-        elif mode in {"warp_radial", "warp_perpendicular", "warp_center"}:
+        elif mode in {"warp_radial", "warp_perpendicular", "warp_center", "warp_bend"}:
             rect = box["scope"]
         elif mode == "warp_field":
             field = fields[0].removeprefix("warp_").rsplit("_", 1)[0]
@@ -438,7 +445,7 @@ class Interaction:
             rect = box["scope"] if mode in HANDLE_AXES else box.get(mode, box["rect"])
         resizing = mode.startswith("resize_")
         chart_origin = None
-        if mode in {"warp_radial", "warp_perpendicular", "warp_center"}:
+        if mode in {"warp_radial", "warp_perpendicular", "warp_center", "warp_bend"}:
             index = int(fields[0].rsplit("_", 1)[1])
             if mode != "warp_center":
                 self.editors[key].warp_anchor = index
@@ -518,6 +525,8 @@ class Interaction:
             return view.centers[index]
         if mode == "warp_perpendicular":
             return warp_geometry.perpendicular_point(warp, index, perpendicular_side)
+        if mode == "warp_bend":
+            return warp_geometry.bend_point(warp, index)
         return warp_geometry.radial_point(warp, index)
 
     def _drag_values(self, drag, node, mouse):
@@ -542,6 +551,9 @@ class Interaction:
         if drag.chart_origin is not None:
             point = (drag.chart_origin[0] + 2. * dx / drag.rect[2],
                      drag.chart_origin[1] + 2. * dy / drag.rect[3])
+            if drag.mode == "warp_bend":
+                index = int(drag.fields[0].rsplit("_", 1)[1])
+                return (warp_geometry.bend_value(self.callbacks.warp_settings(node), index, point),)
             if drag.mode == "warp_center":
                 index = int(drag.fields[0].rsplit("_", 1)[1])
                 return warp_geometry.center_values(
@@ -640,6 +652,8 @@ class Interaction:
                 values = (TONE_DEFAULTS[drag.mode],)
             elif drag.mode == "adaptance_half_influence_saturation":
                 values = (.25,)
+            elif drag.fields[0].startswith("warp_exposure_bend_"):
+                values = (.5,)
             elif drag.white is not None:
                 values = D65
             elif drag.mode == "linear_spreads":
@@ -662,8 +676,7 @@ class Interaction:
         drag.last = None
 
     def _release_button(self, drag, area, region, click, node):
-        if (drag.mode not in {"close", "linear_tab", "warp_tab", "tone_tab", "peak"}
-                and not drag.mode.startswith("warp_tone_")):
+        if drag.mode not in _BUTTONS and not drag.mode.startswith("warp_tone_"):
             return
         point = click[0] - region.x, click[1] - region.y
         if not geometry.contains(drag.rect, point):
@@ -674,10 +687,12 @@ class Interaction:
             self.close_editor(drag.key)
         elif drag.mode == "peak":
             self.callbacks.peak_menu(bpy.context, node)
+        elif drag.mode in _OUTPUT_BUTTONS:
+            self.callbacks.toggle_output(drag.key, node, drag.mode)
+            if drag.mode == "clipped_only":
+                self.editors[drag.key].inspection_binding = editor.inspection_identity(node)
         else:
-            stage = {"linear_tab": "LINEAR", "warp_tab": "WARP",
-                     "tone_tab": "TONE"}[drag.mode]
-            self.change_stage(drag.key, stage)
+            self.change_stage(drag.key, drag.mode.removesuffix("_tab").upper())
         area.tag_redraw()
 
     def _drag_event(self, window, event, drag):

@@ -135,7 +135,10 @@ python_library(
     srcs = {"boundary.py": "tools/build_boundary.py"},
     base_module = "pg_nodes_build",
     visibility = ["PUBLIC"],
-    deps = [":kernel_code"],
+    deps = [
+        ":kernel_code",
+        "//third_party:colour-science",
+    ],
 )
 
 python_binary(
@@ -431,6 +434,7 @@ invariant_proof(
         "lagging_playback_accepts_partial_quality",
     ],
     required_properties = [
+        "inspection_reconciles_and_clears_on_lost_demand",
         "full_quality_is_required_for_current_output",
         "request_without_gesture_retains_last_good_output",
         "gesture_release_retains_last_good_output",

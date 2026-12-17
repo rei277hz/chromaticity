@@ -3,24 +3,42 @@
 Grade and Grade Stack nodes appear in the Shader and Compositor Color Add
 menus. Regular Grade nodes apply the six-stage pipeline through the product's
 `kernel` package. Processing runs in the order Linear, Warp, Tone, Adaptance,
-Appearance, and Export. Stack baking runs the six-stage GPU kernel in this order.
-Both node types use shared static Grade
-datablocks.
+Appearance, and Output. Stack entries use the same order with open-range
+intermediate results. Their optional limiter runs once after LUT interpolation
+and conversion back to the working space. Both node types use shared static
+Grade datablocks.
 The Add menus provide one Grade entry. Right-click a Grade node and choose
 **Convert to Node-Owned Grade** to give it independent settings and numeric keyframes
 in Blender's native animation editors. All variants use the same Grade controls and preparation
 model. Regular Grade controls remain disabled until a Grade datablock is selected.
 
+This is an alpha extension. Saved-file compatibility between alpha releases is
+not guaranteed, and controls may change or be removed without migration. Back
+up projects before upgrading. This release retires Output Density and
+Saturation Compression. Their previous values are not migrated to the new
+working-space gamut limiter. Review older looks after upgrading.
+
 The [Perceptual Grade handbook](../perceptual-grade-book/README.md) follows the
 latest mathematical reference in English and Simplified Chinese, with HTML,
 PDF, and EPUB editions. Its bilingual User Manual describes current Next
-behavior. Warp has six hue anchors. Exposure ranges from −0.5 to +0.5 stop.
-Exact neutrals retain their input exposure. Warp’s **Half-Influence Saturation**
-sets the source `C / |J_A|` where half the hue-interpolated exposure in stops
-applies. The Warp panel exposes this setting for Grades and selected
-Stack entries. It defaults to 0.25 and ranges from 0.05 to 1. Older files
-with exposure stops beyond ±0.5 evaluate at the nearest limit, including
-animated frames.
+behavior.
+
+Warp has six hue anchors. **Exposure** ranges from −0.5 to +0.5 stop.
+Exact neutrals receive zero stops. At high saturation the response approaches
+the full hue-interpolated exposure. **Half-Influence Saturation** sets the
+input modCAM16 saturation `C / |J_A|` where half the base exposure applies.
+This shared setting defaults to 0.25 and ranges from 0.05 to 1.
+
+Each anchor's **Exposure Bend** ranges from 0.35 to 1.00 and shapes the
+response at middle saturations. The default of 0.50 keeps the base curve.
+Drag the short mark on a Warp spoke inward toward 0.35 to strengthen the
+response or outward toward 1.00 to weaken or even reverse it. At the default,
+each mark indicates raw input modCAM16 saturation 0.5. It follows the spoke's
+rotation and length. Use the anchor's slider when the spoke is too short to
+show a mark. The Warp panel also provides these controls for selected Stack
+entries. Older files with exposure stops beyond ±0.5 evaluate at the nearest
+limit, including animated frames.
+
 Radial spread ranges from −100% to +150%, and perpendicular spread from −95% to +150%.
 Radial hue offset ranges from −180° to +180°, and perpendicular hue offset from
 −90° to +90°. Grade edits use certified per-grade limits. Dragging a
@@ -49,17 +67,22 @@ where the displacement from a small tint falls to half its neutral value.
 For larger tints, its direct rational falloff broadens to preserve invertibility.
 Appearance applies Saturation Contrast around Saturation Pivot. Shadow Chroma and Highlight Chroma then apply their
 adjustments in stops, weighted by lightness and saturation. Tone Crossover
-Width ranges from 0.25× to 2× and defaults to 1×. The Output section includes
-density controls and optional saturation compression. Density saturation
-midpoint and saturation knee default to 0.7, saturation ceiling defaults to 0.9,
-and their upper limits are 2.0. Subtractive Density ranges from 0 to 1 and defaults to 0.05.
+Width ranges from 0.25× to 2× and defaults to 1×.
 
-Standalone Grade maps out-of-bounds colors to the ACEScg/AP1 cube after
-density and saturation compression. It measures hue around D65 and tests
-the RGB boundary at ACES white. In ACEScg, each output channel is in
-`[0, 1024]`. In Linear Rec.2020 and Linear Rec.709, Blender receives the
-same mapped color converted to the scene working space, where channels can
-be negative. Grade Stack uses signed, open-range forward and inverse transforms.
+**Limit to Gamut** is on by default. It reduces chroma at fixed hue and
+achromatic lightness to fit the scene working space's `[0, 1024]³` RGB cube.
+This is horizontal limiting with no slope control or target selector. The
+target always follows Linear Rec.709, Linear Rec.2020, or ACEScg. Turn
+limiting off to retain signed and over-range colors. Grade Stack keeps
+forward and inverse entries open-range and applies its own limiter once,
+after LUT interpolation and conversion back to the working space.
+
+The [Output Gizmo](docs/GIZMO_DESIGN.md#output-chromaticity-diagram) plots
+colored density on a CIE 1931 xy diagram with the working-space triangle
+and white point. Enable **Clipped Only** to isolate the pixels the limiter
+would affect in both the diagram and the selected node's live preview.
+Other pixels appear black with their original alpha. This temporary view
+starts off.
 
 In Appearance Distribution, dragging across the left region scales the Cyan–Red and
 Yellow–Blue Linear axis lengths together. One region width doubles or halves both
@@ -485,10 +508,8 @@ data without changing template topology. Live kernels and bake Images remain
 runtime resources. Missing or incompatible assets produce a visible error and
 the existing alpha-preserving magenta output.
 
-The generated Grade Shader and Compositor kernels contain 1,706 and 2,824
-nodes, with 3,030 and 5,115 links, respectively. The Stack kernels contain 214
-and 238 nodes, with 320 and 356 links. The detailed structure report is a
-build-only asset.
+The build-only structure report records the node and link counts for each
+generated Grade and Stack kernel.
 
 The installed product and installed tests consume those exact generated
 resources. The long graph emitters live under `tools/template_build/` and are

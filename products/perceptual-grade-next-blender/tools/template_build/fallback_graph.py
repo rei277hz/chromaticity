@@ -35,6 +35,13 @@ def build_fallback_group(mode, tree_type, *, vector=False, name=None):
             tree.interface.new_socket(
                 name="Vector", in_out="INPUT", socket_type="NodeSocketVector",
             )
+    clipped_input = tree.interface.new_socket(
+        name="Clipped Only", in_out="INPUT", socket_type="NodeSocketFloat",
+    )
+    clipped_input.default_value = 0.
+    clipped_input.min_value, clipped_input.max_value = 0., 1.
+    if hasattr(clipped_input, "hide_value"):
+        clipped_input.hide_value = True
 
     source = tree.nodes.new("NodeGroupInput")
     output = tree.nodes.new("NodeGroupOutput")

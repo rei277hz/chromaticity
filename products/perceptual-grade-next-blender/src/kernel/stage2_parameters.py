@@ -10,13 +10,13 @@ from typing import Optional
 
 import numpy as np
 
-from .lut import basis
 from .prepare import PreparedGrade
+from .settings import SPACES
 from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 18
+PARAMETER_SCHEMA = 19
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -39,11 +39,7 @@ OUTPUT_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
 OUTPUT_FLAGS_SLOT = OUTPUT_SCALARS_SLOT + 1
 WARP_ANCHOR_SLOTS = tuple(range(OUTPUT_FLAGS_SLOT + 1,
                                 OUTPUT_FLAGS_SLOT + 1 + 12))
-# Green in the first anchor's second texel carries the common exposure pivot.
-WARP_HALF_INFLUENCE_SATURATION_SLOT = WARP_ANCHOR_SLOTS[1]
-AP1_OUTPUT_RED_SLOT = WARP_ANCHOR_SLOTS[-1] + 1
-AP1_OUTPUT_BLUE_SLOT = AP1_OUTPUT_RED_SLOT + 1
-LAST_PARAMETER_SLOT = AP1_OUTPUT_BLUE_SLOT
+LAST_PARAMETER_SLOT = WARP_ANCHOR_SLOTS[-1]
 PARAMETER_ROLES = ("parameter",)
 PARAMETER_ROLE_SHAPES = MappingProxyType({"parameter": PARAMETER_SHAPE})
 
@@ -73,7 +69,7 @@ class PreparedParameters:
         if not np.isfinite(data).all():
             raise ValueError("Grade parameters contain nonfinite values")
         if (not np.all(data[0, :TONE_SCALARS_SLOT, 3] == 1.)
-                or not np.all(data[0, AP1_OUTPUT_RED_SLOT:, 3] == 1.)
+                or not np.all(data[0, LAST_PARAMETER_SLOT + 1:, 3] == 1.)
                 or np.any(data[0, LAST_PARAMETER_SLOT + 1:, :3] != 0.)):
             raise ValueError("Grade parameter reserved lanes are invalid")
         tone_anchors = data[0, TONE_DOMAIN_SLOT]
@@ -87,7 +83,11 @@ class PreparedParameters:
             raise ValueError("Grade Tone parameters are outside their valid domain")
         if (data[0, ADAPTANCE_SCALARS_SLOT, 1] not in (0., 1.)
                 or data[0, APPEARANCE_TONE_SLOT, 3] not in (0., 1.)
-                or data[0, OUTPUT_FLAGS_SLOT, 0] not in (0., 1.)):
+                or not np.float32(.05) <= data[0, OUTPUT_SCALARS_SLOT, 0] <= 1.
+                or np.any(data[0, WARP_ANCHOR_SLOTS[1::2], 1] < np.float32(.35))
+                or np.any(data[0, WARP_ANCHOR_SLOTS[1::2], 1] > 1.)
+                or data[0, OUTPUT_FLAGS_SLOT, 0] not in (0., 1.)
+                or data[0, OUTPUT_FLAGS_SLOT, 1] not in (0., 1., 2.)):
             raise ValueError("Grade parameter flags are invalid")
         output_rows = data[0, OUTPUT_MATRIX_ROW_SLOTS, :3].astype(np.float64)
         neutral_gain = data[0, OUTPUT_MATRIX_ROW_SLOTS, 3].astype(np.float64)
@@ -265,10 +265,6 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 math.fsum(float(value) for value in row) for row in output_matrix
             ) / 3.
             pixels[0, OUTPUT_MATRIX_ROW_SLOTS, 3] = neutral_gain
-            ap1_to_scene = np.eye(3) if prepared.space == "ACEScg" else basis(prepared.space)[1]
-            pixels[0, AP1_OUTPUT_RED_SLOT, :3] = ap1_to_scene[:, 0]
-            pixels[0, AP1_OUTPUT_BLUE_SLOT, :3] = ap1_to_scene[:, 2]
-
             adaptance = settings.adaptance
             targets = np.asarray(adaptance.targets, dtype=np.float64)
             pixels[0, ADAPTANCE_SCALARS_SLOT] = (
@@ -293,14 +289,15 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 appearance.tone_crossover_width, float(appearance_active),
             )
 
+            warp = settings.warp
             output = settings.output
             pixels[0, OUTPUT_SCALARS_SLOT] = (
-                output.density, output.density_pivot,
-                output.saturation_knee, output.saturation_ceiling,
+                warp.half_influence_saturation, 0., 0., 1.,
             )
-            pixels[0, OUTPUT_FLAGS_SLOT, 0] = float(output.saturation_compression)
+            pixels[0, OUTPUT_FLAGS_SLOT] = (
+                float(output.limit_to_gamut), float(SPACES.index(prepared.space)), 0., 1.,
+            )
 
-            warp = settings.warp
             for index, slot in enumerate(WARP_ANCHOR_SLOTS[::2]):
                 next_slot = WARP_ANCHOR_SLOTS[2 * index + 1]
                 pixels[0, slot] = (
@@ -308,9 +305,8 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                     warp.radial_hue_offset[index], warp.perpendicular_spread[index],
                 )
                 pixels[0, next_slot] = (
-                    warp.perpendicular_hue_offset[index], 0., 0., 1.
+                    warp.perpendicular_hue_offset[index], warp.exposure_bend[index], 0., 1.
                 )
-            pixels[0, WARP_HALF_INFLUENCE_SATURATION_SLOT, 1] = warp.half_influence_saturation
     except (FloatingPointError, OverflowError) as error:
         raise ValueError("Grade parameters are not representable as float32") from error
     return PreparedParameters(pixels)

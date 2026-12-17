@@ -5,8 +5,9 @@ import math
 import numpy as np
 
 from ... import localization
+from ...color_core import linear as color_linear
 from ...kernel.warp6 import ANCHOR_DEGREES, FIELD_RANGES
-from . import appearance_scope, geometry, warp_geometry
+from . import appearance_scope, geometry, output_scope, warp_geometry
 from .geometry import SLIDER_RANGES as _SLIDER_RANGES
 from .geometry import curve_point as _curve_point
 from .geometry import tone_anchor_levels as _tone_anchor_levels
@@ -21,6 +22,7 @@ _PALETTE = {
     name: tuple(int(rgb[index:index + 2], 16) / 255 for index in (0, 2, 4)) + (1.,)
     for name, rgb in {
         "panel": "3d3d3d", "header": "303030", "plot": "282828",
+        "output_plot": "000000",
         "plot_highlight": "393939",
         "outline": "575757", "grid": "404040", "text": "e6e6e6",
         "muted": "aaaaaa", "blue": "265787", "orange": "e87d0d",
@@ -210,16 +212,19 @@ def _slider(rect, field, value, scale, *, vertical=False, track=None):
     _fill((knob[0] - 3 * scale, knob[1] - 3 * scale, 6 * scale, 6 * scale), tint)
 
 
-def _draw_header(box, stage):
+def _draw_header(box, stage, *, output_only=False):
     x, y, _, _ = box["header"]
     scale = box["scale"]
     _fill(box["rect"], _PALETTE["panel"])
     _fill(box["header"], _PALETTE["header"])
+    tabs = (["output"] if output_only else
+            [name for name in ("linear", "warp", "tone", "output")
+             if name + "_tab" in box])
     _text(localization.tr("gizmo.wordmark"), x + 12 * scale, y + 10 * scale,
-          10 * scale, _PALETTE["text"], 119 * scale)
-    for value, name in (("LINEAR", "linear"), ("WARP", "warp"), ("TONE", "tone")):
+          10 * scale, _PALETTE["text"], box[tabs[0] + "_tab"][0] - x - 16 * scale)
+    for name in tabs:
         rect = box[name + "_tab"]
-        active = stage == value
+        active = stage == name.upper()
         if active:
             _fill(rect, _PALETTE["blue"])
         _text(localization.tr("panel." + name), rect[0] + 4 * scale, rect[1] + 6 * scale,
@@ -580,6 +585,11 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
     for index, corner in enumerate(view.corners):
         radial_color = _PALETTE["text" if index == anchor and family == "radial" else "orange"]
         _circle(screen(corner), 4 * scale, radial_color, 2 * scale)
+    for index, marker, half in warp_geometry.bend_handles(warp, radius, scale):
+        color = _PALETTE["text" if index == anchor and family == "bend" else "C"]
+        ends = (screen(marker - half), screen(marker + half))
+        _lines(ends, _PALETTE["plot"], 4 * scale)
+        _lines(ends, color, 2 * scale)
     if tone_index is not None:
         _circle(screen(view.centers[tone_index]), 5 * scale, _PALETTE["C"], 2 * scale)
     for label, px, py in (("+a", center[0] + 4 * scale, y + side - 11 * scale),
@@ -608,6 +618,64 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
                      adaptance.half_influence_saturation, (.05, 1.), scale)
 
 
+def _draw_output(box, state, key, controls):
+    space, limited, inspecting = controls
+    scale = box["scale"]
+    rect = box["output"]
+    x, y, width, height = rect
+    unit = width / output_scope.X_MAX
+    tx, ty, tw, _ = box["output_title"]
+    _text(localization.tr("scope.output.title"), tx, ty + 4 * scale,
+          11 * scale, _PALETTE["text"], tw * .45)
+    _text(space, tx + tw * .48, ty + 4 * scale, 11 * scale,
+          _PALETTE["text"], tw * .52, align=1.)
+    _fill(rect, _PALETTE["output_plot"])
+    grid = []
+    tick_step = 2 if unit < 200 * scale else 1
+    for index in range(10):
+        offset = index * .1 * unit
+        grid.extend(((x, y + offset), (x + width, y + offset)))
+        if index < 9:
+            x_offset = index * .1 * unit
+            grid.extend(((x + x_offset, y), (x + x_offset, y + height)))
+        if index % tick_step == 0:
+            label = f"{index * .1:.1f}"
+            _text(label, x - 4 * scale, y + offset - 3 * scale, 8 * scale,
+                  _PALETTE["muted"], 17 * scale, align=1.)
+            if index < 9:
+                _text(label, x + index * .1 * unit, y - 12 * scale,
+                      8 * scale, _PALETTE["muted"],
+                      17 * scale, align=.5)
+    _lines(grid, _PALETTE["grid"], scale, cache=("xy grid", rect))
+
+    def screen(point):
+        return x + point[0] * unit, y + point[1] * unit
+
+    def outline(points, tint, thickness, cache):
+        path = [screen(point) for point in points]
+        path.append(path[0])
+        _lines([p for pair in zip(path, path[1:]) for p in pair], _PALETTE[tint],
+               thickness * scale, cache=cache)
+
+    # Close the spectral locus with the line of purples.
+    outline(output_scope.SPECTRAL_LOCUS, "reference", 1., ("xy locus", rect))
+    trace = None if state is None else state.output
+    if trace is not None:
+        _draw_trace(rect, trace.rgba, (key, "output"))
+        if trace.outside and state.status == "current":
+            sx, sy, sw, _ = box["status"]
+            _text(localization.tr("scope.output.outside", count=trace.outside),
+                  sx, sy + 3 * scale, 9 * scale, _PALETTE["orange"], sw)
+    primaries, white = color_linear.SPACES[space]
+    outline(primaries, "orange", 1.5, ("xy gamut", rect, space))
+    _circle(screen(white), 4 * scale, _PALETTE["text"], 1.5 * scale)
+    for name, active in (("limit_to_gamut", limited), ("clipped_only", inspecting)):
+        bx, by, bw, bh = box[name]
+        _fill(box[name], _PALETTE["blue" if active else "header"])
+        _text(localization.tr("property." + name), bx + bw * .5, by + bh * .3,
+              10 * scale, _PALETTE["text"], bw - 8 * scale, align=.5)
+
+
 def _draw_status(box, state):
     if state is not None and state.status == "current":
         return
@@ -623,7 +691,8 @@ def _draw_status(box, state):
 
 
 def draw(region, box, state, key, stage, linear, tone, appearance, selected, active_control,
-         warp=None, adaptance=None, warp_tone=4, warp_anchor=None, warp_family="radial"):
+         warp=None, adaptance=None, warp_tone=4, warp_anchor=None, warp_family="radial",
+         output=None, output_only=False):
     """Draw only the supplied view, with GPU state restored on exit."""
     import gpu
     from mathutils import Matrix
@@ -639,12 +708,14 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
                 (0, 2 / region.height, 0, -1),
                 (0, 0, -1, 0), (0, 0, 0, 1),
             )))
-            _draw_header(box, stage)
+            _draw_header(box, stage, output_only=output_only)
             if stage == "LINEAR":
                 _draw_linear(box, state, key, linear)
             elif stage == "WARP":
                 _draw_warp(box, state, key, warp, adaptance, tone, warp_tone, warp_anchor,
                            warp_family)
+            elif stage == "OUTPUT":
+                _draw_output(box, state, key, output)
             else:
                 _draw_tone(box, state, key, linear, tone, appearance, selected, active_control)
             _draw_status(box, state)
@@ -658,6 +729,7 @@ def release(key, *, appearance_only=False):
     if not appearance_only:
         _TEXTURES.pop(key, None)
         _TEXTURES.pop((key, "warp"), None)
+        _TEXTURES.pop((key, "output"), None)
 
 
 def reset():

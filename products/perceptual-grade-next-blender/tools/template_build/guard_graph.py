@@ -1,10 +1,19 @@
-"""Native H-K export repair and actual-decoder AP1 boundary projection."""
-from dataclasses import dataclass, replace
+"""Native H-K export repair and horizontal working-space gamut limiter."""
+from dataclasses import dataclass
 from functools import cached_property
 import math
 from typing import Optional
-from ..kernel.boundary import BISECTION_STEPS, P, INVERSE, prepare_boundary
-from ..kernel.stage2_bindings import TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_BOUNDARY
+from ..kernel.boundary import (
+    CAPACITY_HUE_COUNT, CAPACITY_J_COUNT, LOG_SATURATION_MIN,
+    LOG_SATURATION_MAX, prepare_boundary,
+)
+from ..kernel.stage2_bindings import (
+    TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_CAPACITY,
+)
+from ..color_core.output_capacity import (
+    BOUNDARY_MARGIN, CAPACITY_INSET_CODES, CREASE_SMOOTHING, LOOKUP_SAFETY_SCALE,
+)
+from ..kernel.boundary import MAXIMUM as OUTPUT_MAXIMUM
 
 
 @dataclass(frozen=True)
@@ -31,16 +40,6 @@ class GuardedSockets:
             math.sqrt(getattr(self.graph, '_color_energy_scale', 1.)))
     @cached_property
     def q(self): return self.graph.vector((self.H,self.a,self.b))
-
-
-@dataclass(frozen=True)
-class GuardResult:
-    color: object
-    valid: object
-    pole_margin: object
-    saturated: object
-    native_color: object
-    radius: object
 
 
 def hk_guard(g,state):
@@ -92,240 +91,121 @@ def hk_guard(g,state):
 
 
 def _boundary(g):
-    data=g.cache.get('prepared_boundary')
+    data = getattr(g.prepared, 'boundary', None)
     if data is None:
-        data=getattr(g.prepared,'boundary',None)
-        if data is None: data=prepare_boundary(g.prepared.fl,g.prepared.aw,g.prepared.gamma)
-        g.cache['prepared_boundary']=data
+        data = prepare_boundary(g.prepared.fl, g.prepared.aw, g.prepared.gamma)
+        g.cache['prepared_boundary'] = data
     return data
 
 
-def _native(g,vector,matrix):
-    red,green,blue=g.split(vector)
-    a=g.vscale(tuple(matrix[:,0]),g.sub(red,green))
-    b=g.vscale(tuple(matrix[:,2]),g.sub(blue,green))
-    return g.vadd(g.vadd(a,b),g.vector((green,)*3))
+def _capacity(g, height, hue, space_index, data):
+    """Sample the four wrapped hue columns of the working-space capacity atlas."""
+    pixels = data.atlas_pixels
+    j_count, hue_count = CAPACITY_J_COUNT, CAPACITY_HUE_COUNT
+    key = 'output_capacity'
+    row = g.clamp(g.madd(j_count / data.white, g.abs(height), -.5), 0., j_count - 1.)
+    lower = g.minimum(j_count - 2., g.op('FLOOR', row))
+    fraction = g.sub(row, lower)
+    base = g.madd(space_index, j_count, lower)
+    position = g.mul(hue_count / (2. * math.pi), hue)
+    left_column = g.op('FLOOR', position)
+
+    def sample(column, y):
+        color, _ = g.sample_texture(
+            pixels, pixel_coordinates=(column, y), key=key,
+            interpolation='Closest', label='Working-space gamut capacity',
+        )
+        return g.split(color)[0]
+
+    def column(offset):
+        x = g.op('FLOORED_MODULO', g.add(left_column, offset), hue_count)
+        return g._texture_mix(fraction, sample(x, base), sample(x, g.add(base, 1.)))
+
+    def decode(log_value):
+        inset = CAPACITY_INSET_CODES * (LOG_SATURATION_MAX - LOG_SATURATION_MIN) / 65535.
+        return g.power(2., g.maximum(LOG_SATURATION_MIN, g.sub(log_value, inset)))
+
+    previous, left, right, following = (column(offset) for offset in (-1., 0., 1., 2.))
+    image = g.cache[('packed_image', key)]
+    image[TEMPLATE_IMAGE_ROLE] = TEMPLATE_IMAGE_ROLE_CAPACITY
+    value = decode(g._texture_mix(g.sub(position, left_column), left, right))
+    left_value, right_value = decode(left), decode(right)
+    minimum = g.minimum(left_value, right_value)
+    width = g.mul(CREASE_SMOOTHING, g.maximum(minimum, 1.e-12))
+    difference = g.abs(g.sub(left_value, right_value))
+    blend = g.clamp(g.div(g.sub(width, difference), width))
+    smooth = g.sub(minimum, g.mul(g.power(blend, 3.), g.div(width, 6.)))
+    valley = g.sub(1., g.maximum(g.lt(previous, left), g.lt(following, right)))
+    active = g.mul(valley, g.lt(difference, width))
+    return g.mul(g.abs(height), g.select(active, g.minimum(value, smooth), value))
 
 
-def _linear_map(g,vector,matrix):
-    """Apply the fixed output conversion as three row dot products."""
-    return g.matrix(vector, matrix)
+def _repair(g, trial, neutral):
+    """One secant step toward the neutral at the same lightness."""
+    scale = trial.valid
+    for rgb, gray in zip(g.split(trial.color), g.split(neutral)):
+        delta = g.sub(rgb, gray)
+        low = g.mul(g.lt(rgb, 0.), g.lt(delta, 0.))
+        high = g.mul(g.lt(OUTPUT_MAXIMUM, rgb), g.lt(0., delta))
+        target = g.select(low, BOUNDARY_MARGIN, OUTPUT_MAXIMUM - BOUNDARY_MARGIN)
+        ratio = g.div(g.sub(target, gray), delta)
+        scale = g.minimum(scale, g.select(g.maximum(low, high), ratio, 1.))
+    return g.clamp(g.select(g.lt(scale, 1.), g.mul(scale, LOOKUP_SAFETY_SCALE), scale))
 
 
-def _legal(g,vector):
-    r,gc,b=g.split(vector)
-    low=g.minimum(r,g.minimum(gc,b));high=g.maximum(r,g.maximum(gc,b))
-    return g.mul(g.sub(1,g.lt(low,0)),g.sub(1,g.lt(1024,high)))
+def output_guard(g, state, limit, space_index, source, identity, clipped_only=0.):
+    """Limit final chroma horizontally and expose its pixels over black on demand."""
+    if state.graph is not g:
+        raise ValueError('Guard sockets belong to another graph')
+    from .graph import DecodeSockets
 
-
-def _inverse_vector(g,responses):
-    """Finite operand bounds protect unused trials; never clip output RGB."""
-    absolute=g.vop('MINIMUM',g.vop('ABSOLUTE',responses),(399.999969482421875,)*3)
-    p=g.vdiv(g.vscale(absolute,27.13),g.vsub((400.,)*3,absolute))
-    value=g.vscale(g.vop('POWER',p,(P,)*3),1/g.prepared.fl)
-    return g.vmul(g.vop('SIGN',responses),value)
-
-
-def _decode_trial(g, responses, matrix):
-    """Return native RGB, cube legality, and the largest absolute cone response."""
-    peak = g.maximum(g.abs(responses[0]), g.maximum(g.abs(responses[1]), g.abs(responses[2])))
-    native = _native(g, _inverse_vector(g, g.vector(responses)), matrix)
-    return native, g.mul(g.lt(peak, 400.), _legal(g, native)), peak
-
-
-def output_guard(g,state):
-    """Preserve legal raw decodes; otherwise project at fixed J_A and hue."""
-    if state.graph is not g: raise ValueError('Guard sockets belong to another Graph')
-    data=_boundary(g)
-    j=state.J_A
-    bounded=g.clamp(j,0.,data.white)
-    t=g.power(g.div(bounded,data.white),1/g.prepared.gamma)
-    # Preserve the small distance to white without squaring J_A in a
-    # half-precision compositor carrier.
-    hi=float(data.pixels.dtype.type(data.white));lo=data.white-hi
-    delta_j=g.clamp(g.add(g.div(g.sub(hi,bounded),data.white),lo/data.white))
-    deficit=g.mul(delta_j,g.sub(2.,delta_j))
-    return _output_projection(g,state,data,t,deficit,j,data.white)
-
-
-def returned_appearance(g, result):
-    """Encode the actual AP1 guard result, including its endpoint and fallback colors."""
-    # The AP1/cone basis preserves equal channels in both directions.
-    return g.encode_cones(_native(g, result.native_color, _boundary(g).inverse))
-
-
-def _retained_tone_responses(g,tone):
-    """Retain the raw basis only when Color and H-K are semantic identities."""
-    # Without authored Color changes, nonnegative post-Tone energy never
-    # invokes H-K: its threshold is E*H²/(E+H²) <= E. Negative H independently
-    # disables repair. Test signed coordinates, never rounded energy equality.
-    active=g.maximum(g._color_enabled('adaptance'),g._color_enabled('web'))
-    repair_possible=g.mul(g.lt(tone.J_A,0.),g.sub(1.,g.lt(tone.H,0.)))
-    retain=g.mul(g.sub(1.,active),g.sub(1.,repair_possible))
-    from .graph import INVERSE_OPPONENT
-    raw=g.vector((tone.achromatic,tone.raw_a,tone.raw_b))
-    return retain,tuple(g.dot(raw,row) for row in INVERSE_OPPONENT)
-
-
-def retain_legal_reset(g, result, source, cones, flags=None):
-    """Keep the original scene sample when the identity Grade exports it unchanged."""
-    if flags is not None:
-        reset, native_space = flags
-    elif g.parameters is None:
-        if not g.prepared.identity_grade:
-            return result
-        reset, native_space = True, g.prepared.space == 'ACEScg'
-    else:
-        from ..kernel.stage2_parameters import GRADE_FLAGS_SLOT
-        reset = g.split(g.parameters.sample(GRADE_FLAGS_SLOT)[0])[2]
-        native_space = g.parameters.sample(GRADE_FLAGS_SLOT)[1]
+    j, a, b, chroma = state.J_A, state.a, state.b, state.chroma
     data = _boundary(g)
-    # Use the neutral-preserving conversion used by the native decoder. Three
-    # independent row dots can tint an equal-channel sample after float32
-    # rounding and incorrectly reject an otherwise legal reset.
-    converted = _native(g, cones, data.matrix)
-    native = g.vselect(native_space, source, converted)
-    # A reset must preserve every legal input, including colored cube faces
-    # whose achromatic coordinate reaches an endpoint. The regular projection
-    # path intentionally maps those endpoints to neutral black or white.
-    retain = g.mul(reset, _legal(g, native))
-    return replace(result, color=g.vselect(retain, source, result.color))
-
-
-def compositor_stage2_output_guard(g,state,*,source=None,retained_tone=None,source_cones=None):
-    """Project the scaled Stage 3 carrier through signed J_A.
-
-    Interactive GPU compositing can materialize any shared arithmetic result
-    in a half-float image. Stage 3 carries energy divided by a fixed scale;
-    J_A and its distance to white avoid reconstructing an unscaled energy
-    image during projection. Reject observed nonfinite source/state/output;
-    finite saturation remains a separate representational diagnostic.
-    """
-    if state.graph is not g: raise ValueError('Guard sockets belong to another Graph')
-    data=_boundary(g)
-    j=state.J_A
-    bounded=g.clamp(j,0.,data.white)
-    t=g.power(g.div(bounded,data.white),1/g.prepared.gamma)
-    # Compensate the float32 white constant before forming the bounded
-    # energy deficit: 1-(J_A/J_white)^2 = delta_j*(2-delta_j).
-    hi=float(data.pixels.dtype.type(data.white));lo=data.white-hi
-    delta_j=g.clamp(g.add(g.div(g.sub(hi,bounded),data.white),lo/data.white))
-    deficit=g.mul(delta_j,g.sub(2.,delta_j))
-    # Identity paths avoid a second rounded power and hue reconstruction in
-    # the compositor's half-image carriers; legality and projection still run.
-    direct_responses=(None if retained_tone is None
-                      else _retained_tone_responses(g,retained_tone))
-    result=_output_projection(g,state,data,t,deficit,j,data.white,
-                              retained_responses=direct_responses)
-    if source_cones is not None:
-        result = retain_legal_reset(g, result, source, source_cones)
-    from .compositor_output import finite_color
-    observed=(state.H,state.a,state.b,state.chroma,state.energy,state.reference_energy)
-    if source is not None:
-        observed=(*observed,*g.split(source))
-    color,valid=finite_color(g,result.color,observed=observed,valid=result.valid)
-    return replace(result,color=color,valid=valid)
-
-
-def _output_projection(g,state,data,t,deficit,endpoint,white_point,*,retained_responses=None):
-    """Shared actual-decoder projection from bounded solver coordinates."""
-    rw=data.response_white
-    small=g.minimum(.1,deficit)
-    exponent=1/(2*g.prepared.gamma)
-    poly=g.madd(exponent*(exponent-1)*(exponent-2)*(exponent-3)*(exponent-4)/120,small,-exponent*(exponent-1)*(exponent-2)*(exponent-3)/24)
-    poly=g.madd(poly,small,exponent*(exponent-1)*(exponent-2)/6)
-    poly=g.madd(poly,small,-exponent*(exponent-1)/2)
-    poly=g.madd(poly,small,exponent)
-    physical_delta=g.select(g.lt(deficit,.1),g.mul(small,poly),g.sub(1,t))
-    # A GPU power can round t by multiple ulps near white. Carry the stable
-    # energy-derived deficit into the solver too, rather than amplifying that
-    # error through 1-t. The fifth-order remainder at deficit=.1 is <2.2e-8.
-    t=g.select(g.lt(deficit,.1),g.sub(1,physical_delta),t)
-    # Solver inputs include limiting geometry at both tips. Endpoint policy
-    # still uses the original signed coordinate rather than this solver clamp.
-    ts=g.clamp(t,0.,1.)
-    chroma=state.chroma if hasattr(state,"chroma") else g.hypot(state.a,state.b)
-    ca,sa=g.div(state.a,chroma),g.div(state.b,chroma)
-    polynomial=g.madd(g.madd(g.madd(g.madd(.2312,ca,-.5388),ca,-.2828),ca,.3459),ca,1.0547)
-    quadrature=g.madd(g.madd(g.madd(.0768,ca,.154),ca,-.1),ca,-.186)
-    ecc=g.madd(sa,quadrature,polynomial)
-    factor=g.div(g.prepared.aw,g.mul(1204,ecc))
-    direction_vector=g.vscale(g.vadd(g.vscale(tuple(INVERSE[:,1]),ca),g.vscale(tuple(INVERSE[:,2]),sa)),factor)
-    direction=g.split(direction_vector)
-    neutral=g.mul(rw,t)
-    direct_responses=tuple(g.madd(chroma,d,neutral) for d in direction)
-    if retained_responses is not None:
-        retain,responses=retained_responses
-        direct_responses=tuple(g.select(retain,raw,reconstructed)
-                               for raw,reconstructed in zip(responses,direct_responses))
-    direct_native,legal,max_response=_decode_trial(g,direct_responses,data.matrix)
-    hue=g.op('ARCTAN2',sa,ca)
-    hue=g.sub(g.div(hue,2*math.pi),g.op('FLOOR',g.div(hue,2*math.pi)))
-    height,width,_=data.pixels.shape
-    split=data.seed_split
-    row=g.add(g.mul(data.seed_low_cells/split,g.minimum(ts,split)),g.mul(data.seed_high_cells/(1-split),g.maximum(0,g.sub(ts,split))))
-    coordinates=({'pixel_coordinates':(g.mul(width-1,hue),row)}
-                 if g.tree.bl_idname=='ShaderNodeTree' else
-                 {'u':g.madd((width-1)/width,hue,.5/width),'v':g.madd(1/height,row,.5/height)})
-    faces,_=g.sample_texture(data.pixels,**coordinates,key='output_boundary_seed',
-        interpolation='Linear',label='AP1 boundary root seed')
-    image=g.cache[('packed_image','output_boundary_seed')]
-    image[TEMPLATE_IMAGE_ROLE]=TEMPLATE_IMAGE_ROLE_BOUNDARY
-    limits=g.split(faces)
-    normalized_radius=g.minimum(limits[0],g.minimum(limits[1],limits[2]))
-    seed = g.mul(normalized_radius, g.mul(rw, g.mul(t, physical_delta)))
-
-    # The response extrema of the eight AP1 vertices enclose all legal rays.
-    # A constant response places no restriction on the requested chroma.
-    high = chroma
-    for slope, lower_response, upper_response in zip(direction, data.response_low, data.response_high):
-        magnitude = g.abs(slope)
-        moving = g.lt(0., magnitude)
-        gap = g.select(g.lt(0., slope), g.sub(upper_response, neutral), g.sub(neutral, lower_response))
-        safe_magnitude = g.select(moving, magnitude, 1.)
-        bound = g.div(g.maximum(0., gap), safe_magnitude)
-        high = g.select(moving, g.minimum(high, bound), high)
-
-    def candidate(radius):
-        return _decode_trial(g, tuple(g.madd(radius, d, neutral) for d in direction), data.matrix)
-
-    seed = g.minimum(seed, high)
-    seed_native, seed_legal, seed_max = candidate(seed)
-    low = g.select(seed_legal, seed, 0.)
-    high = g.select(seed_legal, high, seed)
-    # The neutral ray origin is legal for every interior energy. Computing it
-    # relative to the white point avoids an out-of-cube rounding at the tip.
-    fraction = g.div(g.mul(t, 400. - rw), g.sub(400., neutral))
-    neutral_cone = g.minimum(1024., g.mul(1024., g.power(fraction, P)))
-    low_native = g.vselect(seed_legal, seed_native, g.vector((neutral_cone,) * 3))
-    low_max = g.select(seed_legal, seed_max, neutral)
-
-    high_native, high_legal, high_max = candidate(high)
-    low = g.select(high_legal, high, low)
-    low_native = g.vselect(high_legal, high_native, low_native)
-    low_max = g.select(high_legal, high_max, low_max)
-    for _ in range(BISECTION_STEPS):
-        middle = g.madd(.5, g.sub(high, low), low)
-        middle_native, middle_legal, middle_max = candidate(middle)
-        low_native = g.vselect(middle_legal, middle_native, low_native)
-        low_max = g.select(middle_legal, middle_max, low_max)
-        low = g.select(middle_legal, middle, low)
-        high = g.select(middle_legal, high, middle)
-
-    native=g.vselect(legal,direct_native,low_native)
-    positive=g.lt(0,endpoint);white=g.sub(1,g.lt(endpoint,white_point))
-    native=g.vselect(white,g.vector((1024.,)*3),native)
-    native=g.vscale(native,positive)
-    # Report the radius of the returned value, including neutral fallback and
-    # endpoint policies, rather than the radius of an abandoned solver trial.
-    returned_radius=g.select(legal,chroma,low)
-    returned_radius=g.mul(positive,g.select(white,0.,returned_radius))
-    # Keep the tested native value; do not perform another appearance decode.
-    parameters=getattr(g,'parameters',None)
-    color=(parameters.ap1_to_scene(native) if parameters is not None
-           else native if g.prepared.space == 'ACEScg'
-           else _linear_map(g,native,g.prepared.from_cones@data.inverse))
-    returned_max=g.select(legal,max_response,low_max)
-    returned_max=g.mul(positive,g.select(white,rw,returned_max))
-    chosen_margin=g.sub(400,returned_max)
-    return GuardResult(color,1.,chosen_margin,getattr(state,'saturated',0.),native,returned_radius)
+    chromatic = g.lt(0., chroma)
+    hue = g.op('ARCTAN2', b, g.select(chromatic, a, 1.))
+    capacity = _capacity(g, j, hue, space_index, data)
+    radius = g.minimum(chroma, capacity)
+    gain = g.div(radius, chroma)
+    trial = g.decode_coordinates(j, g.mul(a, gain), g.mul(b, gain))
+    neutral = g.decode_coordinates(j, 0., 0.)
+    repaired = g.mul(radius, _repair(g, trial, neutral.color))
+    reduce = g.lt(repaired, chroma)
+    limited_gain = g.div(repaired, chroma)
+    raw = g.decode_coordinates(j, a, b)
+    limited = g.decode_coordinates(j, g.mul(a, limited_gain), g.mul(b, limited_gain))
+    # Stack LUT output and identity Grades already have exact working RGB.
+    # Use that for open output, including negative and above-white channels.
+    opened = g.vselect(identity, source, raw.color)
+    lower_endpoint = g.sub(1., g.lt(0., j))
+    upper_endpoint = g.sub(1., g.lt(j, data.white))
+    endpoint = g.maximum(lower_endpoint, upper_endpoint)
+    trial_color = g.vselect(reduce, limited.color, opened)
+    # The secant correction can still round a face slightly outside the cube.
+    bounded = g.vector(tuple(g.clamp(x, 0., OUTPUT_MAXIMUM) for x in g.split(trial_color)))
+    limited_color = g.vselect(
+        lower_endpoint, (0., 0., 0.),
+        g.vselect(upper_endpoint, (OUTPUT_MAXIMUM,) * 3, bounded),
+    )
+    source_rgb = g.split(source)
+    source_legal = g.sub(1., g.maximum(
+        g.maximum(g.lt(source_rgb[0], 0.), g.lt(source_rgb[1], 0.)),
+        g.maximum(g.lt(source_rgb[2], 0.), g.maximum(
+            g.maximum(g.lt(OUTPUT_MAXIMUM, source_rgb[0]),
+                      g.lt(OUTPUT_MAXIMUM, source_rgb[1])),
+            g.lt(OUTPUT_MAXIMUM, source_rgb[2]),
+        )),
+    ))
+    preserve = g.mul(identity, source_legal)
+    limited_color = g.vselect(preserve, source, limited_color)
+    # Use the same mask as PreparedGrade._limit, regardless of the switch.
+    dr, dg, db = g.split(g.vsub(limited_color, opened))
+    affected = g.lt(0., g.maximum(g.abs(dr), g.maximum(g.abs(dg), g.abs(db))))
+    color = g.vselect(limit, limited_color, opened)
+    clipped_view = g.vscale(color, affected)
+    selected = g.vselect(clipped_only, clipped_view, color)
+    enabled = g.mul(limit, g.maximum(reduce, endpoint))
+    limited_valid = g.select(endpoint, 1., limited.valid)
+    limited_margin = g.select(endpoint, 400., limited.pole_margin)
+    valid = g.select(enabled, limited_valid, raw.valid)
+    margin = g.select(enabled, limited_margin, raw.pole_margin)
+    return DecodeSockets(selected, valid, margin, getattr(state, 'saturated', 0.))

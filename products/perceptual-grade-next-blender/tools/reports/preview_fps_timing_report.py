@@ -35,7 +35,7 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
-REPORT_SCHEMA = 4
+REPORT_SCHEMA = 5
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
@@ -52,17 +52,13 @@ TONE_SETTINGS_FIELDS = {
     "input_nits", "fit", "reference_nits", "peak_nits", "black_compression_nits",
 }
 WARP_ANCHOR_FIELDS = {
-    "exposure_stops", "radial_spread", "radial_hue_offset",
+    "exposure_stops", "exposure_bend", "radial_spread", "radial_hue_offset",
     "perpendicular_spread", "perpendicular_hue_offset",
 }
 ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_influence_saturation"}
 APPEARANCE_SETTINGS_FIELDS = {
     "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
-}
-OUTPUT_SETTINGS_FIELDS = {
-    "density", "density_pivot", "saturation_compression", "saturation_knee",
-    "saturation_ceiling",
 }
 
 
@@ -288,9 +284,9 @@ def _complete_grade_snapshot(settings):
             or tone["fit"] not in (-2, -1, 0, 1, 2)):
         return False
     if (not isinstance(warp, dict)
-            or set(warp) - {"half_influence_saturation"} != WARP_ANCHOR_FIELDS
+            or set(warp) != WARP_ANCHOR_FIELDS | {"half_influence_saturation"}
             or any(not _finite_vector(warp.get(field), 6) for field in WARP_ANCHOR_FIELDS)
-            or not _finite_number(warp.get("half_influence_saturation", .25))):
+            or not _finite_number(warp.get("half_influence_saturation"))):
         return False
     if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
             or not _finite_rows(adaptance.get("targets"), 4, 2)
@@ -300,10 +296,8 @@ def _complete_grade_snapshot(settings):
             or not all(_finite_number(appearance.get(field))
                        for field in APPEARANCE_SETTINGS_FIELDS)):
         return False
-    if (not isinstance(output, dict) or set(output) != OUTPUT_SETTINGS_FIELDS
-            or not all(_finite_number(output.get(field)) for field in OUTPUT_SETTINGS_FIELDS
-                       if field != "saturation_compression")
-            or type(output.get("saturation_compression")) is not bool):
+    if (not isinstance(output, dict) or set(output) != {"limit_to_gamut"}
+            or type(output["limit_to_gamut"]) is not bool):
         return False
     return True
 

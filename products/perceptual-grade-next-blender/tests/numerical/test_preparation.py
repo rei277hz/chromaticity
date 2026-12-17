@@ -31,7 +31,6 @@ from color_tools.perceptual_grade_reference import (
     Warp6Settings as PublicReferenceWarp6Settings,
 )
 from color_tools.perceptual_grade_reference import model as reference
-from color_tools.perceptual_grade_reference import cube, cube_guard
 from color_tools.perceptual_grade_reference.warp6 import (
     Warp6,
     Warp6InvertibilityWitness,
@@ -106,8 +105,7 @@ class PreparationTests(unittest.TestCase):
             adaptance=dict(
                 targets=((1., -1.), (2., .5), (-1., 1.), (0., -2.)),
             ),
-            output_density=dict(amount=.3, pivot=.45),
-            output_compression=dict(enabled=True, knee=.4, ceiling=1.5),
+            limit_to_gamut=True,
             appearance=dict(
                 saturation_contrast=1.1,
                 shadow_chroma=.4, highlight_chroma=-.25,
@@ -195,7 +193,7 @@ class PreparationTests(unittest.TestCase):
                 np.testing.assert_allclose(restored, values, rtol=2.e-10, atol=2.e-9)
 
     def test_reference_signed_identity_keeps_negative_and_hdr_neutrals(self):
-        grade = reference.Model(reference.Settings(output_density=dict(amount=0.)))
+        grade = reference.Model(reference.Settings(limit_to_gamut=False))
         rgb = np.broadcast_to(np.array([-.5, 0., 1., 2048., 1.e5])[:, None], (5, 3))
         np.testing.assert_allclose(grade.forward(rgb), rgb, rtol=2.e-12, atol=1.e-14)
         np.testing.assert_allclose(grade.forward_xyz(rgb * grade.white), rgb * grade.white,
@@ -204,6 +202,7 @@ class PreparationTests(unittest.TestCase):
     def test_reference_signed_hdr_full_grade_and_stack(self):
         linear = LinearSettings(exposure=.25, heading=(3., -2.), spread=(5., -4.))
         warp = Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.),
+                             exposure_bend=(.35, .5, .75, .95, 1., .4),
                              perpendicular_hue_offset=(2., 1., -2., -1., 2., 0.),
                              exposure_stops=(.25, 0., -.125, 0., .125, 0.))
         tone = ToneSettings(input_nits=(2., 30., 1300.), peak_nits=2000.,
@@ -212,16 +211,13 @@ class PreparationTests(unittest.TestCase):
         appearance = AppearanceSettings(saturation_contrast=1.1,
                                         shadow_chroma=.4, highlight_chroma=-.25,
                                         tone_crossover_width=1.75)
-        output = OutputSettings(density=.14, saturation_compression=True,
-                                saturation_knee=.7, saturation_ceiling=1.7)
+        output = OutputSettings(limit_to_gamut=False)
         settings = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
                             appearance=appearance, output=output)
         oracle_settings = reference.Settings(
             linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp),
             tone=asdict(tone), adaptance=asdict(adaptance), appearance=asdict(appearance),
-            output_density=dict(amount=output.density, pivot=output.density_pivot),
-            output_compression=dict(enabled=True, knee=output.saturation_knee,
-                                    ceiling=output.saturation_ceiling),
+            limit_to_gamut=output.limit_to_gamut,
         )
         rgb = np.array(((.2, .08, .04), (-.1, .2, .55), (-.3, -.3, -.3),
                         (2050., 1800., 2600.), (-12000., -10000., -9000.)))
@@ -275,7 +271,7 @@ class PreparationTests(unittest.TestCase):
             warp=Warp6Settings(exposure_stops=(.1, 0., -.1, 0., .1, 0.)),
             adaptance=AdaptanceSettings(targets=((1., -1.),) * 4),
             appearance=AppearanceSettings(tone_crossover_width=1.7),
-            output=OutputSettings(density=.05),
+            output=OutputSettings(limit_to_gamut=False),
         )
         prepared = prepare(settings, full_fields=True)
         self.assertEqual(prepared.linear.settings, settings.linear)
@@ -293,9 +289,9 @@ class PreparationTests(unittest.TestCase):
 
     def test_grade_snapshots_share_the_immutable_boundary_resource(self):
         first = prepare(Settings()).boundary
-        second = prepare(Settings(output=OutputSettings(density=.1))).boundary
+        second = prepare(Settings(output=OutputSettings(limit_to_gamut=False))).boundary
         self.assertIs(first, second)
-        self.assertFalse(first.pixels.flags.writeable)
+        self.assertFalse(first.tables.flags.writeable)
 
     def test_full_pipeline_analysis_matches_forward_entrypoint(self):
         settings = Settings(
@@ -310,64 +306,61 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(appearance.shape, rgba.shape)
         np.testing.assert_array_equal(appearance[:, 3], rgba[:, 3])
 
-    def test_output_matrix_decodes_each_working_space(self):
+    def test_disabled_output_limiter_preserves_each_working_space(self):
         rng = np.random.default_rng(17)
         rgba = np.concatenate((rng.uniform(.01, .8, (12, 3)),
                                np.ones((12, 1))), axis=-1)
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             with self.subTest(space=space):
-                prepared = prepare(Settings(space=space, output=OutputSettings(density=0.)))
-                actual, _appearance = prepared.analyze_rgb(rgba)
+                prepared = prepare(Settings(space=space, output=OutputSettings(limit_to_gamut=False)))
+                actual = prepared.forward_rgb(rgba)
                 np.testing.assert_allclose(actual[..., :3], rgba[..., :3],
                                            rtol=2.e-10, atol=2.e-10)
+                np.testing.assert_array_equal(actual[..., 3], rgba[..., 3])
 
-    def test_standalone_export_projects_all_six_acescg_faces_after_output(self):
-        # A different channel crosses its lower or upper face on each row.
-        rgb = np.array(((-.2, 1., 1.), (1., -.2, 1.), (1., 1., -.2),
-                        (1200., 500., 500.), (500., 1200., 500.), (500., 500., 1200.),
-                        (-2., -2., -2.), (2048., 2048., 2048.), (.18, .2, .17)))
+    def test_horizontal_limiter_preserves_lightness_and_hue(self):
+        rgb = np.array(((-.2, .6, .6), (.6, -.2, .6), (.6, .6, -.2),
+                        (-.08, .12, .18), (.18, .2, .17),
+                        (1200., 500., 500.), (500., 1200., 500.),
+                        (500., 500., 1200.), (-2., -2., -2.), (2048., 2048., 2048.)))
         rgba = np.column_stack((rgb, np.linspace(0., 1., len(rgb))))
-        for output in (OutputSettings(density=0.),
-                       OutputSettings(density=.04, saturation_compression=True,
-                                      saturation_knee=.45, saturation_ceiling=1.1)):
-            with self.subTest(output=output):
-                grade = prepare(Settings(space="ACEScg", output=output))
-                oracle = reference.Model(reference.Settings(
-                    output_density=dict(amount=output.density, pivot=output.density_pivot),
-                    output_compression=dict(enabled=output.saturation_compression,
-                                            knee=output.saturation_knee,
-                                            ceiling=output.saturation_ceiling)), "ACEScg")
-                unbounded = oracle.forward_native(rgb)
-                physical = oracle.encode_cones(unbounded @ np.linalg.inv(oracle.native_matrix).T)
-                white = oracle.encode_cones(np.full((1, 3), 1024.)).ja.item()
-                geometry = cube.Context(white, oracle.fl, oracle.aw, oracle.native_matrix, {})
-                # Bracket and bisect through the independent float64 decoder, without a seed.
-                with patch.object(cube.Context, "capacity", return_value=0.):
-                    energy = physical.ja * np.abs(physical.ja)
-                    _, _, expected = cube_guard.guard(geometry, physical.q, energy)
-                actual, chart = grade.analyze_rgb(rgba)
-                self.assertTrue(np.all((actual[:, :3] >= 0.) & (actual[:, :3] <= 1024.)))
-                np.testing.assert_allclose(actual[:, :3], expected, rtol=2e-6, atol=1e-7)
-                np.testing.assert_array_equal(actual[:, 3], rgba[:, 3])
-                np.testing.assert_array_equal(actual[6:8, :3], [[0.] * 3, [1024.] * 3])
-                np.testing.assert_array_equal(actual, grade.forward_rgb(rgba))
-                np.testing.assert_array_equal(chart, grade.appearance_from_rgb(actual))
-                if output.density == 0.:
-                    # Projected pixels must retain lightness and hue even if the
-                    # capacity estimate falls far from the decoded boundary.
-                    with patch.object(type(grade.boundary), "seed", return_value=0.):
-                        unseeded = grade.forward_rgb(rgba[:6])[:, :3]
-                    restored = oracle.encode_cones(unseeded @ np.linalg.inv(oracle.native_matrix).T)
-                    wanted_ab = physical.q[:6, 1:]
-                    actual_ab = restored.q[:, 1:]
-                    np.testing.assert_allclose(restored.ja, physical.ja[:6], rtol=1e-12)
-                    np.testing.assert_allclose(actual_ab / np.linalg.norm(actual_ab, axis=1)[:, None],
-                                               wanted_ab / np.linalg.norm(wanted_ab, axis=1)[:, None],
-                                               rtol=0., atol=1e-11)
-                    self.assertTrue(np.all((unseeded >= 0.) & (unseeded <= 1024.)))
-                    np.testing.assert_allclose(unseeded, expected[:6], rtol=2e-6, atol=1e-4)
-                    np.testing.assert_allclose(grade.forward_rgb_open(rgba)[:, :3], rgb,
-                                               rtol=2e-10, atol=1e-11)
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            with self.subTest(space=space):
+                grade = prepare(Settings(space=space))
+                opened, limited, clipped = grade.inspect_rgb(rgba)
+                np.testing.assert_allclose(opened, rgba, rtol=2e-10, atol=1e-11)
+                np.testing.assert_array_equal(limited, grade.forward_rgb(rgba))
+                np.testing.assert_array_equal(limited[:, 3], rgba[:, 3])
+                np.testing.assert_array_equal(clipped,
+                                              np.any(limited[:, :3] != opened[:, :3], axis=-1))
+                self.assertTrue(np.any(clipped))
+                self.assertFalse(clipped[4])
+                self.assertTrue(np.all((limited[:, :3] >= 0.) & (limited[:, :3] <= 1024.)))
+
+                opened_chart = grade.appearance_from_rgb(opened)
+                limited_chart = grade.appearance_from_rgb(limited)
+                opened_radius = np.linalg.norm(opened_chart[:, 1:3], axis=-1)
+                limited_radius = np.linalg.norm(limited_chart[:, 1:3], axis=-1)
+                interior = ((opened_chart[:, 0] > 0.)
+                            & (opened_chart[:, 0] < grade.boundary.white)
+                            & (opened_radius > 0.))
+                horizontal_clip = clipped & interior
+                self.assertTrue(np.any(horizontal_clip))
+                np.testing.assert_allclose(limited_chart[horizontal_clip, 0],
+                                           opened_chart[horizontal_clip, 0],
+                                           rtol=2.e-7, atol=2.e-7)
+                np.testing.assert_allclose(
+                    limited_chart[horizontal_clip, 1:3]
+                    / limited_radius[horizontal_clip, None],
+                    opened_chart[horizontal_clip, 1:3]
+                    / opened_radius[horizontal_clip, None],
+                    rtol=0., atol=2.e-7,
+                )
+                self.assertTrue(np.all(limited_radius[horizontal_clip]
+                                       < opened_radius[horizontal_clip]))
+                bypass = prepare(Settings(space=space, output=OutputSettings(limit_to_gamut=False)))
+                np.testing.assert_array_equal(bypass.forward_rgb(rgba),
+                                              bypass.forward_rgb_open(rgba))
 
     def test_legal_acescg_colors_can_have_signed_scene_channels(self):
         for space in ("Linear Rec.709", "Linear Rec.2020"):
@@ -375,33 +368,15 @@ class PreparationTests(unittest.TestCase):
                 oracle = reference.Model(reference.Settings(), space)
                 ap1 = np.array((1., 0., 0.))
                 scene = np.linalg.solve(oracle.to_acescg, ap1)
-                grade = prepare(Settings(space=space, output=OutputSettings(density=0.)))
+                grade = prepare(Settings(space=space, output=OutputSettings(limit_to_gamut=False)))
                 out = grade.forward_rgb(np.append(scene, .625))
                 self.assertLess(min(out[:3]), 0.)
                 np.testing.assert_allclose(out[:3] @ oracle.to_acescg.T, ap1,
                                            rtol=0., atol=1e-12)
                 self.assertEqual(out[3], .625)
 
-    def test_default_output_density_is_not_an_identity_grade(self):
-        self.assertFalse(prepare(Settings()).identity_grade)
-
-    def test_output_subtractive_density_accepts_one_and_rejects_larger_amounts(self):
-        self.assertEqual(OutputSettings(density=1.).density, 1.)
-        with self.assertRaises(ValueError):
-            OutputSettings(density=1.01)
-
-    def test_saturation_compression_preserves_chroma_below_its_knee(self):
-        appearance = np.array(((30., 2., 1.), (30., 30., 40.)))
-        settings = OutputSettings(
-            density=0., saturation_compression=True,
-            saturation_knee=.7, saturation_ceiling=.9,
-        )
-        output, _energy = prepare(Settings(output=settings))._export(
-            appearance, appearance[:, 0] * np.abs(appearance[:, 0]), settings,
-        )
-        np.testing.assert_array_equal(output[0], appearance[0])
-        self.assertLess(np.hypot(output[1, 1], output[1, 2]),
-                        np.hypot(appearance[1, 1], appearance[1, 2]))
+    def test_limiter_is_enabled_by_default(self):
+        self.assertTrue(Settings().output.limit_to_gamut)
 
     def test_update_reuses_only_unchanged_linear_and_tone_preparation(self):
         baseline = prepare(Settings(), full_fields=True)
@@ -431,8 +406,7 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AppearanceSettings(tone_crossover_width=2.01)
         with self.assertRaises(ValueError):
-            OutputSettings(saturation_compression=True,
-                           saturation_knee=1.2, saturation_ceiling=1.)
+            OutputSettings(limit_to_gamut=1)
 
 
 if __name__ == "__main__":

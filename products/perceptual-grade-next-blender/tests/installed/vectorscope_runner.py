@@ -175,17 +175,20 @@ vectorscope_ui.display._draw_tone = track_tone_draw
 
 # Observe completed draws, including the actual density texture passed to Blender.
 warp_draws = {}
+output_draws = []
 draw_trace = vectorscope_ui.display._draw_trace
 
 
-def track_warp_trace(rect, trace, key, **kwargs):
+def track_scope_trace(rect, trace, key, **kwargs):
     draw_trace(rect, trace, key, **kwargs)
     if isinstance(key, tuple) and key[-1] == "warp":
         selection = vectorscope_ui._editors[key[0]].warp_tone
         warp_draws[selection] = trace
+    elif isinstance(key, tuple) and key[-1] == "output":
+        output_draws[:] = [trace]
 
 
-vectorscope_ui.display._draw_trace = track_warp_trace
+vectorscope_ui.display._draw_trace = track_scope_trace
 
 
 def checkpoint(step):
@@ -410,6 +413,13 @@ def exercise_warp_controls():
     assert pointer.settings(grade) == before
     report["warp_radial_drag_offset_cancel"] = True
 
+    adjusted = yield from pointer.drag_control("warp_bend", grade, (-6, 10), cancel=True)
+    bend = adjusted.warp.exposure_bend
+    assert .5 < bend[0] <= 1. and bend[1:] == (.5,) * 5
+    assert adjusted == replace(before, warp=replace(before.warp, exposure_bend=bend))
+    assert pointer.settings(grade) == before
+    report["warp_bend_drag_cancel"] = True
+
     control = "warp_perpendicular"
     delta = np.array((4, -3))
     mirrored_edits = []
@@ -439,6 +449,29 @@ def exercise_warp_controls():
     assert mirrored_edits[0] == mirrored_edits[1]
     report["warp_perpendicular_mirrored_drag_reset_cancel"] = True
     preferences.position = original_position
+
+
+def exercise_output_controls():
+    def drawn_with_density(expected):
+        view = state()
+        return (view is not None and view.status == "current" and view.output is not None
+                and output_draws and output_draws[0] is view.output.rgba
+                and bool(np.any(view.output.rgba[..., 3])) == expected)
+
+    yield from pointer.click_control("output_tab", grade)
+    yield from wait_for(lambda: drawn_with_density(True), "Output did not draw the red sample")
+    assert grade.limit_to_gamut and not nodes._inspecting(grade)
+    # This fixture is entirely inside the working gamut.
+    yield from pointer.click_control("clipped_only", grade)
+    assert nodes._inspecting(grade)
+    yield from wait_for(lambda: drawn_with_density(False), "Clipped Only retained an in-gamut color")
+    yield from pointer.click_control("limit_to_gamut", grade)
+    assert not grade.limit_to_gamut and nodes._inspecting(grade)
+    yield from pointer.click_control("limit_to_gamut", grade)
+    assert grade.limit_to_gamut and nodes._inspecting(grade)
+    yield from pointer.click_control("tone_tab", grade)
+    assert not nodes._inspecting(grade) and grade.inputs["Clipped Only"].default_value == 0.
+    report["output_gizmo_controls"] = True
 
 
 def exercise_gizmo_controls():
@@ -471,7 +504,7 @@ def exercise_gizmo_controls():
     report["linear_gizmo_controls"] = True
 
     yield from exercise_warp_controls()
-    yield from pointer.click_control("tone_tab", grade)
+    yield from exercise_output_controls()
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
         and value.tone_histogram is not None,

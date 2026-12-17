@@ -12,50 +12,16 @@ from color_tools.kernel import (
 from color_tools.kernel.warp6 import project
 from color_tools.perceptual_grade_reference import model as reference
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
-from color_tools.perceptual_grade_reference.output_direct import (
-    DirectFocusDensityOutputSettings, DirectFocusDomainError, DirectFocusOutputSettings,
-    direct_focus_output,
-)
 from tests.support import cone_reference, dctl_reference, oracle
 from tests.support.dctl import STAGES
-
-
-DIRECT = "output_direct_focus_chroma_rational"
-DENSITY = "output_direct_focus_density_rational"
-
-
-def direct_focus_controls(settings):
-    return {
-        "chromaCompressionStrength": settings.amount,
-        "saturationKnee": settings.knee,
-        "shadowSlopeTransition": settings.shadow,
-        "highlightSlopeTransition": settings.highlight,
-        "maximumSlope": settings.maximum_slope,
-        "focusDistance": settings.distance,
-        "limitToGamut": int(settings.limit_to_gamut),
-        "outputGamut": settings.gamut,
-        **{f"directJ{angle}": value
-           for angle, value in zip(range(30, 360, 60), settings.handles)},
-    }
-
-
-def density_controls(settings):
-    return {
-        "chromaCompressionStrength": settings.amount,
-        "saturationKnee": settings.knee,
-        "focusDensity": settings.focus_density,
-        "limitToGamut": int(settings.limit_to_gamut),
-        "outputGamut": settings.gamut,
-        **{f"directJ{angle}": value
-           for angle, value in zip(range(30, 360, 60), settings.handles)},
-    }
 
 
 def warp_controls(warp):
     return {
         f"{control}{angle}": value
         for control, values in (
-            ("exposureStops", warp.exposure_stops), ("radialSpread", warp.radial_spread),
+            ("exposureStops", warp.exposure_stops), ("exposureBend", warp.exposure_bend),
+            ("radialSpread", warp.radial_spread),
             ("radialHueOffset", warp.radial_hue_offset),
             ("perpendicularSpread", warp.perpendicular_spread),
             ("perpendicularHueOffset", warp.perpendicular_hue_offset),
@@ -69,6 +35,7 @@ def active_grade(width):
                             balance=(.08, -.12), spread=(5., -4.), heading=(3., -2.))
     warp = Warp6Settings(
         exposure_stops=(-.3, .2, -.1, .35, -.2, .1),
+        exposure_bend=(.35, .5, .7, .45, .9, 1.),
         half_influence_saturation=.4,
         radial_spread=(-15., 10., 5., -8., 12., -4.),
         radial_hue_offset=(4., -3., 2., -4., 3., -2.),
@@ -82,7 +49,6 @@ def active_grade(width):
     appearance = AppearanceSettings(saturation_contrast=1.4, saturation_pivot=.35,
                                     shadow_chroma=.85, highlight_chroma=-.6,
                                     tone_crossover=.55, tone_crossover_width=width)
-    output = OutputSettings(saturation_compression=True, saturation_knee=.3, saturation_ceiling=2.)
 
     controls = {
         "linear_new": dict(srcWhite=3, globalExposure=.3, le=.08, be=-.12,
@@ -100,12 +66,10 @@ def active_grade(width):
                            toneCrossoverWidth=width),
     }
     blender = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
-                       appearance=appearance, output=output)
+                       appearance=appearance)
     ref = reference.Settings(
         linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp), tone=asdict(tone),
         adaptance=asdict(adaptance), appearance=asdict(appearance),
-        output_compression=dict(enabled=output.saturation_compression, knee=output.saturation_knee,
-                                ceiling=output.saturation_ceiling),
     )
     return controls, ref, blender
 
@@ -121,61 +85,31 @@ class DctlParityTests(unittest.TestCase):
         cls.xyz = np.vstack([xyz * gain for gain in (.01, .12, .5, 1., 4., 10.)] + [
             ((0., 0., 0.), (-.1, .2, .05), (-.2, -.1, -.35),
              (.8, -.3, 1.1), (2500., 2000., 1700.), (-2000., -1450., -2400.)),
-            # Negative J_A with positive H exercises Blender's H–K repair.
+            # Negative J_A with positive H must remain signed with the limiter off.
             cone_reference.to_xyz(cone_reference.response(-10., 30., 0.)),
         ]).astype(np.float32)
 
     def assert_chain_matches(self, controls, ref, blender):
-        ref = replace(ref, output_density=replace(ref.output_density, amount=0.))
-        blender = replace(blender, output=replace(blender.output, density=0.))
+        ref = replace(ref, limit_to_gamut=False)
+        blender = replace(blender, output=OutputSettings(limit_to_gamut=False))
         wire = self.xyz
         for stage in STAGES:
-            if not stage.startswith("output_"):
+            if stage != "output":
                 wire = oracle.run(stage, wire, controls.get(stage))
 
-        # Only Blender uses the reference model's saturation ceiling and H–K repair.
-        compression = ref.output_compression
-        shared = replace(ref, output_compression=replace(compression, enabled=False))
-        direct = DirectFocusOutputSettings(
-            amount=2. if compression.enabled else 0., knee=compression.knee, distance=.8,
-            handles=(60., 50., 50., 50., 30., 50.), limit_to_gamut=False,
-        )
         with np.errstate(divide="raise", invalid="raise"):
-            direct_reference = reference.Model(
-                replace(shared, output_direct_focus=direct), hk_guard=False,
-            ).forward_xyz(self.xyz)
-            raw = reference.Model(shared, hk_guard=False).forward_xyz(self.xyz)
-            blender_reference = reference.Model(ref).forward_xyz(self.xyz)
-        direct_xyz = oracle.run(DIRECT, wire, direct_focus_controls(direct))
-        self.assert_wire_close(DIRECT, direct_xyz, direct_reference)
-        density = DirectFocusDensityOutputSettings(
-            amount=direct.amount, knee=direct.knee, focus_density=.4,
-            handles=direct.handles, limit_to_gamut=False,
-        )
-        density_reference = reference.Model(
-            replace(shared, output_direct_focus_density=density), hk_guard=False,
-        ).forward_xyz(self.xyz)
-        density_xyz = oracle.run(DENSITY, wire, density_controls(density))
-        self.assert_wire_close(DENSITY, density_xyz, density_reference)
-
-        # Other Resolve variants use their independent test equations.
-        expected_wire = cone_reference.from_xyz(raw)
-        for stage, steering in (
-            ("output_focus_chroma_rational", dict(focusJ30=10., focusJ270=-20., focusDistance=.8)),
-            ("output_slope_chroma_rational", dict(compressionSlope=.2)),
-        ):
-            settings = dict(steering, chromaCompressionStrength=direct.amount,
-                            saturationKnee=direct.knee, limitToGamut=0)
-            dctl_xyz = oracle.run(stage, wire, settings)
-            self.assert_wire_close(stage, dctl_xyz, dctl_reference.apply(stage, expected_wire, settings))
+            expected_xyz = reference.Model(ref).forward_xyz(self.xyz)
+        output_controls = dict(controls.get("output", {}), limitToGamut=0)
+        output_xyz = oracle.run("output", wire, output_controls)
+        self.assert_wire_close("output", output_xyz, expected_xyz)
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             working = reference.Model(ref, space)
             rgb = self.xyz @ working.xyz_to_rgb.T
             alpha = np.linspace(0., 1., len(rgb))
-            result = prepare(replace(blender, space=space)).forward_rgb_open(np.column_stack((rgb, alpha)))
+            result = prepare(replace(blender, space=space)).forward_rgb(np.column_stack((rgb, alpha)))
             np.testing.assert_array_equal(result[:, 3], alpha)
-            self.assert_wire_close(space, result[:, :3] @ working.rgb_to_xyz.T, blender_reference)
-        return direct_xyz
+            self.assert_wire_close(space, result[:, :3] @ working.rgb_to_xyz.T, expected_xyz)
+        return output_xyz
 
     def assert_wire_close(self, name, result, expected):
         with self.subTest(model=name):
@@ -185,136 +119,8 @@ class DctlParityTests(unittest.TestCase):
             self.assertTrue(np.all(error <= tolerance),
                             (worst, expected[worst], result[worst], tolerance[worst]))
 
-    def test_default_chain_matches_signed_xyz_at_zero_density(self):
+    def test_default_chain_matches_signed_xyz(self):
         self.assert_chain_matches({}, reference.Settings(), Settings())
-
-    def assert_direct_focus_round_trip(self, wire, settings):
-        controls = direct_focus_controls(settings)
-        actual = oracle.run(DIRECT, wire, controls)
-        expected = direct_focus_output(wire, settings)
-        self.assert_wire_close("forward", actual, expected)
-        restored = oracle.run(DIRECT, actual, dict(controls, direction=1))
-        inverse = direct_focus_output(expected, settings, inverse=True)
-        self.assert_wire_close("inverse", restored, inverse)
-        self.assert_wire_close("round trip", restored, wire)
-        return actual
-
-    def assert_density_round_trip(self, wire, settings):
-        controls = density_controls(settings)
-        actual = oracle.run(DENSITY, wire, controls)
-        expected = direct_focus_output(wire, settings)
-        self.assert_wire_close("density forward", actual, expected)
-        restored = oracle.run(DENSITY, actual, dict(controls, direction=1))
-        inverse = direct_focus_output(expected, settings, inverse=True)
-        self.assert_wire_close("density inverse", restored, inverse)
-        self.assert_wire_close("density round trip", restored, wire)
-        return actual
-
-    def test_density_round_trips_limited_interiors_in_each_gamut(self):
-        interior_rgb = np.array(((.25, .27, .30), (.12, .13, .12),
-                                 (.55, .52, .50), (.80, .78, .82)))
-        for gamut in range(3):
-            settings = DirectFocusDensityOutputSettings(
-                amount=.85, knee=.65, focus_density=.8,
-                handles=(5., 35., 65., 90., 70., 20.), gamut=gamut,
-            )
-            matrix = cone_reference.output_gamut_matrix(gamut)
-            xyz = interior_rgb @ np.linalg.inv(matrix).T
-            wire = cone_reference.from_xyz(xyz).astype(np.float32)
-            with self.subTest(gamut=gamut):
-                actual = self.assert_density_round_trip(wire, settings)
-                rgb = actual @ matrix.T
-                self.assertTrue(np.all((rgb > 0.) & (rgb < 1024.)), rgb)
-
-    def test_density_zero_matches_horizontal_direct_focus_defaults(self):
-        wire = cone_reference.response([12., 45., -80.], [15., -36., 42.],
-                                       [8., 19., -20.]).astype(np.float32)
-        density = DirectFocusDensityOutputSettings(
-            amount=.7, knee=1.2, focus_density=0., limit_to_gamut=False,
-        )
-        direct = DirectFocusOutputSettings(
-            amount=.7, knee=1.2, maximum_slope=0., shadow=10., highlight=985.,
-            distance=1., limit_to_gamut=False,
-        )
-        np.testing.assert_array_equal(
-            self.assert_density_round_trip(wire, density),
-            self.assert_direct_focus_round_trip(wire, direct),
-        )
-
-    def test_direct_focus_unlimited_is_independent_of_output_gamut(self):
-        heights = np.array([8., 22., 75., 180., 420., 820., -12., -64., -240., -760.])
-        angles = np.deg2rad(np.arange(len(heights)) * 37. + 3.)
-        wire = cone_reference.response(heights, .48 * heights * np.cos(angles),
-                                       .48 * heights * np.sin(angles)).astype(np.float32)
-        settings = DirectFocusOutputSettings(
-            amount=1.3, knee=.3, shadow=30., distance=.8,
-            handles=(5., 35., 65., 90., 70., 20.), limit_to_gamut=False,
-        )
-        previous = None
-        for gamut in range(3):
-            with self.subTest(gamut=gamut):
-                actual = self.assert_direct_focus_round_trip(wire, replace(settings, gamut=gamut))
-                if previous is not None:
-                    np.testing.assert_array_equal(actual, previous)
-                previous = actual
-
-    def test_direct_focus_is_horizontal_at_zero_and_outside_cube_white(self):
-        white = cone_reference.CUBE_WHITE_J
-        wire = np.vstack((
-            # Exact 2R + G + 0.05B == 0 with nonzero opponent chroma.
-            (1., -2., 0.),
-            cone_reference.response([white + 20., -white - 20.], [500., -520.], 0.),
-        )).astype(np.float32)
-        settings = DirectFocusOutputSettings(
-            amount=2., knee=.3, distance=.6, handles=(0., 25., 50., 75., 100., 50.),
-            limit_to_gamut=False,
-        )
-        actual = self.assert_direct_focus_round_trip(wire, settings)
-        before = cone_reference.appearance(wire)
-        after = cone_reference.appearance(cone_reference.from_xyz(actual))
-        start = settings.knee * abs(before.ja)
-        excess = np.linalg.norm(before.q[:, 1:], axis=-1) - start
-        self.assertTrue(np.all(excess > 0.))
-        expected = start + excess / (1. + settings.amount * excess / 100.)
-        np.testing.assert_allclose(after.ja, before.ja, rtol=1.e-4, atol=1.e-3)
-        np.testing.assert_allclose(np.linalg.norm(after.q[:, 1:], axis=-1),
-                                   expected, rtol=1.e-4, atol=1.e-3)
-
-    def test_direct_focus_gamut_limiter_matches_reference_in_each_gamut(self):
-        settings = DirectFocusOutputSettings(
-            amount=1.1, knee=.25, maximum_slope=.35, distance=1.2,
-            handles=(0., 25., 60., 100., 70., 10.), limit_to_gamut=True,
-        )
-        interior_rgb = np.array(((.25, .27, .30), (.12, .13, .12),
-                                 (.55, .52, .50), (.80, .78, .82)))
-        over_capacity = cone_reference.response(
-            [45., 110., 260.], [220., -260., 390.], [80., 170., -240.],
-        ).astype(np.float32)
-        for gamut in range(3):
-            with self.subTest(gamut=gamut):
-                selected = replace(settings, gamut=gamut)
-                matrix = cone_reference.output_gamut_matrix(gamut)
-                xyz = interior_rgb @ np.linalg.inv(matrix).T
-                wire = cone_reference.from_xyz(xyz).astype(np.float32)
-                actual = self.assert_direct_focus_round_trip(wire, selected)
-                limited = oracle.run(DIRECT, over_capacity, direct_focus_controls(selected))
-                self.assert_wire_close("limited", limited, direct_focus_output(over_capacity, selected))
-                rgb = np.vstack((actual, limited)) @ matrix.T
-                self.assertTrue(np.all((rgb > 0.) & (rgb < 1024.)), rgb)
-
-    def test_direct_focus_default_output_clips_and_rejects_endpoint_inverses(self):
-        wire = cone_reference.from_xyz(np.array([-2., -1., 2048., 4096.])[:, None]
-                                       * cone_reference.WHITE).astype(np.float32)
-        actual = oracle.run(DIRECT, wire)
-        settings = DirectFocusOutputSettings()
-        np.testing.assert_array_equal(actual, direct_focus_output(wire, settings))
-        np.testing.assert_array_equal(actual[::2], actual[1::2])
-        for endpoint in actual[::2]:
-            with self.assertRaises(DirectFocusDomainError):
-                direct_focus_output(endpoint, settings, inverse=True)
-        rejected = oracle.run(DIRECT, actual, dict(direction=1), x=60)
-        magenta = reference.rgb_matrix("Linear Rec.709") @ (1., 0., 1.)
-        np.testing.assert_allclose(rejected, np.tile(magenta, (len(wire), 1)), rtol=1.e-6)
 
     def test_adaptance_uses_the_tone_peak(self):
         adaptance = reference.AdaptanceSettings(
@@ -463,24 +269,19 @@ class DctlParityTests(unittest.TestCase):
                 tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(wire), axis=1))
                 np.testing.assert_array_less(np.max(abs(restored - wire), axis=1), tolerance)
 
-    def test_dctl_rational_output_rejects_invalid_knee_and_strength(self):
-        wire = oracle.run("input_new", ((.2, .4, .3),))
-        magenta_xyz = reference.rgb_matrix("Linear Rec.709") @ (1., 0., 1.)
-        for knee, strength in ((-.01, 0.), (2.01, 2.), (.3, -.01), (.3, 4.01)):
-            with self.subTest(knee=knee, strength=strength):
-                for stage in ("output_slope_chroma_rational", "output_focus_chroma_rational",
-                              "output_direct_focus_chroma_rational"):
-                    invalid = oracle.run(stage, wire, dict(
-                        saturationKnee=knee, chromaCompressionStrength=strength,
-                    ), x=60)
-                    np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
-
-    def test_output_rejects_unordered_knee_and_ceiling_even_when_disabled(self):
-        for enabled in (False, True):
-            for knee, ceiling in ((.8, .8), (1.1, .9)):
-                with self.subTest(enabled=enabled, knee=knee, ceiling=ceiling):
-                    with self.assertRaises(ValueError):
-                        reference.Settings(output_compression=dict(enabled=enabled, knee=knee, ceiling=ceiling))
-                    with self.assertRaises(ValueError):
-                        OutputSettings(saturation_compression=enabled,
-                                       saturation_knee=knee, saturation_ceiling=ceiling)
+    def test_horizontal_limiter_targets_the_working_space(self):
+        rgb = np.array(((.3, .15, .1), (-.1, .35, .15), (.1, -.025, .6), (.8, .5, -.1)))
+        alpha = np.linspace(0., 1., len(rgb))
+        for index, (space, gamut) in enumerate((
+            ("ACEScg", "ap1"), ("Linear Rec.2020", "rec2020"), ("Linear Rec.709", "rec709"),
+        )):
+            with self.subTest(space=space):
+                model = reference.Model(reference.Settings(gamut=gamut), space)
+                xyz = rgb @ model.rgb_to_xyz.T
+                wire = oracle.run("input_new", xyz)
+                expected = model.forward_xyz(xyz)
+                self.assert_wire_close("output", oracle.run("output", wire, dict(outputGamut=index)), expected)
+                limited = prepare(Settings(space=space)).forward_rgb(np.column_stack((rgb, alpha)))
+                np.testing.assert_array_equal(limited[:, 3], alpha)
+                self.assertTrue(np.all(limited[:, :3] >= 0.))
+                self.assert_wire_close(space, limited[:, :3] @ model.rgb_to_xyz.T, expected)

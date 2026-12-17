@@ -76,12 +76,12 @@ def check_stage_panels(nodes, tree):
         (nodes.PG_PT_adaptance, ("adaptance_half_influence_saturation",
                                  *(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab"))),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
-        (nodes.PG_PT_output, nodes._OUTPUT_FIELDS),
+        (nodes.PG_PT_output, ("limit_to_gamut",)),
     )
 
     def assert_settings(node, owner, enabled=True):
         tree.nodes.active = node
-        context = SimpleNamespace(space_data=SimpleNamespace(edit_tree=tree))
+        context = SimpleNamespace(space_data=SimpleNamespace(edit_tree=tree), area=None, window=None)
         for panel, fields in panels:
             assert panel.poll(context)
             layout = Layout()
@@ -89,6 +89,11 @@ def check_stage_panels(nodes, tree):
             expected = [] if owner is None else [
                 (owner.as_pointer(), field, enabled) for field in fields
             ]
+            if panel == nodes.PG_PT_output:
+                if nodes._is_stack_node(node):
+                    expected = [(node.as_pointer(), "limit_to_gamut", True)]
+                if expected:
+                    assert nodes._working_space() in layout.labels
             assert layout.property_states == expected, (panel.bl_idname, layout.property_states)
 
     shared = nodes.create_node(tree)
@@ -117,8 +122,14 @@ def check_stage_panels(nodes, tree):
         second = stack.pg_stack_entries.add()
         second.grade = other
         assert_settings(stack, grade.pg_settings)
+        assert stack.limit_to_gamut
+        stack.limit_to_gamut = False
         stack.pg_active_index = 1
         assert_settings(stack, other.pg_settings)
+        assert not stack.limit_to_gamut
+        assert grade.pg_settings.limit_to_gamut and other.pg_settings.limit_to_gamut
+        assert all(not entry.settings.output.limit_to_gamut
+                   for entry in nodes._settings_for_node(stack))
         second.enabled = False
         assert_settings(stack, None)
     finally:

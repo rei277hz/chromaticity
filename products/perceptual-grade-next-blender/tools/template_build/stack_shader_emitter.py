@@ -8,7 +8,7 @@ from .stack_inverse_shader import INVERSE_SOURCE
 from ..kernel.prepare import GAMMA, prepare_linear, viewing
 from ..kernel.stage2_parameters import (
     ADAPTANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
-    OUTPUT_FLAGS_SLOT, OUTPUT_SCALARS_SLOT, TONE_JET_COUNT, TONE_SCALARS_SLOT,
+    TONE_JET_COUNT, TONE_SCALARS_SLOT,
     WARP_ANCHOR_SLOTS,
 )
 
@@ -185,7 +185,7 @@ def grade_source():
     cones = graph.matrix(_Expression("rgb", "vec3"), linear.to_cones)
     emit("vec3 target_cones(vec3 rgb)", graph, _code(cones))
 
-    for name in ("warp6", "tone", "adaptance6", "appearance6", "export6"):
+    for name in ("warp6", "tone", "adaptance6", "appearance6"):
         graph = _ComputeGraph()
         ja, a, b = graph.split(_Expression("chart", "vec3"))
         state = graph._state(graph, ja, a, b)
@@ -213,7 +213,7 @@ def grade_source():
     chart = stage_tone(chart);
     chart = stage_adaptance6(chart);
     chart = stage_appearance6(chart);
-    chart = stage_export6(chart);
+    chart = close_chart(chart);
     return stack_release(chart);
 }""")
     graph = _ComputeGraph()
@@ -221,8 +221,8 @@ def grade_source():
     emit("float tone_height(float height)", graph, _code(remapped))
     sections.append("#ifdef STACK_INVERSE")
     graph = _ComputeGraph()
-    weight = graph.warp_exposure_weight(*graph.split(_Expression("chart", "vec3")))
-    emit("float warp_exposure_weight(vec3 chart)", graph, _code(weight))
+    weight = graph.warp_exposure_weight(*graph.split(_Expression("chart", "vec3")), _Expression("bend"))
+    emit("float warp_exposure_weight(vec3 chart, float bend)", graph, _code(weight))
     graph = _ComputeGraph()
     target = graph._adaptance_target(_Expression("height"))
     emit("vec3 adaptance_target(float height)", graph, _code(target))
@@ -230,8 +230,6 @@ def grade_source():
         f"const int warp_base = {WARP_ANCHOR_SLOTS[0]};",
         f"const int appearance_tone = {APPEARANCE_TONE_SLOT};",
         f"const int adaptance_scalars = {ADAPTANCE_SCALARS_SLOT};",
-        f"const int output_scalars = {OUTPUT_SCALARS_SLOT};",
-        f"const int output_flags = {OUTPUT_FLAGS_SLOT};",
         f"const int grade_flags = {GRADE_FLAGS_SLOT};",
         INVERSE_SOURCE, "#endif",
     ))

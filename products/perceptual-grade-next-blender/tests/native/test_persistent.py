@@ -21,7 +21,7 @@ from color_tools.kernel.stage2_bindings import (
     PARAMETER_BANK_BINDINGS,
     PARAMETER_GENERATION,
     TEMPLATE_IMAGE_ROLE,
-    TEMPLATE_IMAGE_ROLE_BOUNDARY,
+    TEMPLATE_IMAGE_ROLE_CAPACITY,
 )
 from color_tools.kernel.stage2_parameters import (
     PARAMETER_CONTENT_SIGNATURE,
@@ -60,13 +60,7 @@ def active_settings():
             tone_crossover=.5,
             tone_crossover_width=.75,
         ),
-        output=OutputSettings(
-            density=.1,
-            density_pivot=.7,
-            saturation_compression=True,
-            saturation_knee=.5,
-            saturation_ceiling=1.1,
-        ),
+        output=OutputSettings(limit_to_gamut=False),
     )
 
 
@@ -101,7 +95,7 @@ class PersistentTests(unittest.TestCase):
             image_pointers = tuple(image.as_pointer() for image in built.images)
             boundary_image, = (
                 image for image in built.images
-                if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_BOUNDARY
+                if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_CAPACITY
             )
             boundary_pixels = read_pixels(boundary_image)
             self.assertEqual(set(built.images), {*built.parameter_images, boundary_image})

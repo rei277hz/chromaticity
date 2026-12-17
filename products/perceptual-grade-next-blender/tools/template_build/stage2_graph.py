@@ -5,14 +5,13 @@ import math
 
 from .graph import Graph, AppearanceSockets, DecodeSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
-from .guard_graph import output_guard, retain_legal_reset
+from .guard_graph import output_guard
 from ..kernel.stage2_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
-    AP1_OUTPUT_RED_SLOT, AP1_OUTPUT_BLUE_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
-    OUTPUT_SCALARS_SLOT, OUTPUT_FLAGS_SLOT, WARP_ANCHOR_SLOTS, WARP_HALF_INFLUENCE_SATURATION_SLOT,
+    OUTPUT_FLAGS_SLOT, OUTPUT_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -81,16 +80,22 @@ class ParameterGraph(Graph):
                 self.sub(self.mul(ry, axis_x), self.mul(tx, axis_y)),
                 self.add(self.mul(ry, axis_y), self.mul(tx, axis_x)))
 
-    def warp_exposure_weight(self, ja, a, b):
-        """Evaluate the quadratic source-saturation weight in normalized chart units."""
-        half_influence_saturation = self._parameter_lanes(WARP_HALF_INFLUENCE_SATURATION_SLOT)[1]
+    def warp_exposure_weight(self, ja, a, b, bend):
+        """Evaluate both fades in the source chart, before moving the hue axes."""
+        half = self._parameter_lanes(OUTPUT_SCALARS_SLOT)[0]
         scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
         x, y = self.div(a, scale), self.div(b, scale)
-        half = self.mul(half_influence_saturation, self.div(ja, scale))
+        height = self.div(ja, scale)
         chroma2 = self.madd(x, x, self.mul(y, y))
-        half2 = self.mul(half, half)
-        # Both native Math nodes and the compute emitter define 0/0 as zero.
-        return self.div(chroma2, self.add(half2, chroma2))
+
+        def fade(pivot):
+            threshold = self.mul(pivot, height)
+            # Native Math nodes and the compute emitter both define 0/0 as zero.
+            return self.div(chroma2, self.madd(threshold, threshold, chroma2))
+
+        middle = fade(bend)
+        lift = self.mul(self.mul(8., self.sub(.5, bend)), self.mul(middle, self.sub(1., middle)))
+        return self.add(fade(half), lift)
 
     def warp6(self, state):
         """Apply the six-anchor cone Warp to an AppearanceSockets state."""
@@ -124,21 +129,19 @@ class ParameterGraph(Graph):
         out_a = self.add(self.mul(m00, a), self.mul(m01, b))
         out_b = self.add(self.mul(m10, a), self.mul(m11, b))
 
-        exposure = tuple(
-            self.split(self.parameters.sample(WARP_ANCHOR_SLOTS[2 * i])[0])[0]
-            for i in range(6)
-        )
-        stop = exposure[0]
-        for index in range(1, 6):
-            stop = self.select(self.op('COMPARE', sector, float(index), .25),
-                               exposure[index], stop)
-        next_exposure = tuple(exposure[(i + 1) % 6] for i in range(6))
-        next_stop = next_exposure[0]
-        for index in range(1, 6):
-            next_stop = self.select(self.op('COMPARE', sector, float(index), .25),
-                                    next_exposure[index], next_stop)
-        hue_stops = self.madd(fraction, self.sub(next_stop, stop), stop)
-        weight = self.warp_exposure_weight(ja, a, b)
+        def interpolate(offset, lane):
+            row = tuple(self._parameter_lanes(WARP_ANCHOR_SLOTS[2*i + offset])[lane]
+                        for i in range(6))
+            left, right = row[:2]
+            for index in range(1, 6):
+                match = self.op('COMPARE', sector, float(index), .25)
+                left = self.select(match, row[index], left)
+                right = self.select(match, row[(index + 1) % 6], right)
+            return self.madd(fraction, self.sub(right, left), left)
+
+        hue_stops = interpolate(0, 0)
+        bend = interpolate(1, 1)
+        weight = self.warp_exposure_weight(ja, a, b, bend)
         gain = self.power(2., self.mul(weight, hue_stops))
         ja = self.mul(ja, gain)
         a = self.mul(out_a, gain)
@@ -218,42 +221,6 @@ class ParameterGraph(Graph):
         b = self.select(enabled, b, state.b)
         return AppearanceSockets(self, state.J_A, a, b, state.achromatic,
                                  1., self._safe_hypot(a, b))
-
-    def export6(self, state):
-        state = self.close_chart(state)
-        density, pivot, knee, ceiling = self._parameter_lanes(OUTPUT_SCALARS_SLOT)
-        enabled = self.split(self.parameters.sample(OUTPUT_FLAGS_SLOT)[0])[0]
-        from .guard_graph import GuardedSockets, hk_guard
-
-        raw_energy = self.mul(state.J_A, self.abs(state.J_A))
-        repaired = hk_guard(self, GuardedSockets(
-            self, state.H, state.a, state.b, raw_energy, raw_energy,
-            chroma_value=state.chroma, ja_value=state.J_A,
-        ))
-        ja, a, b = repaired.J_A, repaired.a, repaired.b
-        chroma = self._safe_hypot(a, b)
-        threshold = self.mul(pivot, self.abs(ja))
-        scale = self.maximum(chroma, threshold)
-        safe_scale = self.select(self.lt(0., scale), scale, 1.)
-        c = self.div(chroma, safe_scale)
-        t = self.div(threshold, safe_scale)
-        c_square, t_square = self.mul(c, c), self.mul(t, t)
-        weight = self.div(c_square, self.add(c_square, t_square))
-        density_gain = self.power(10., self.mul(self.mul(-1., density), weight))
-        density_active = self.mul(self.lt(0., chroma), self.lt(0., self.abs(ja)))
-        density_gain = self.select(density_active, density_gain, 1.)
-        ja = self.mul(ja, density_gain)
-        start = self.mul(self.abs(ja), knee)
-        width = self.mul(self.abs(ja), self.maximum(self.sub(ceiling, knee), 0.))
-        excess = self.maximum(self.sub(chroma, start), 0.)
-        mapped = self.add(start, self.mul(width, self.div(excess, self.add(width, excess))))
-        saturation_gain = self.div(mapped, chroma)
-        saturation_gain = self.select(self.lt(0., chroma), saturation_gain, 1.)
-        compression_gain = self.select(enabled, saturation_gain, 1.)
-        compression_gain = self.select(self.lt(start, chroma), compression_gain, 1.)
-        a, b = self.mul(a, compression_gain), self.mul(b, compression_gain)
-        return AppearanceSockets(self, ja, a, b, state.achromatic,
-                                 state.factor, self._safe_hypot(a, b))
 
 
 class ParameterBindings:
@@ -481,15 +448,6 @@ class ParameterBindings:
         neutral = graph.vscale(neutral_gain, green)
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
-    def ap1_to_scene(self, rgb):
-        graph = self.graph
-        red, green, blue = graph.split(rgb)
-        red_delta = graph.vscale(self.sample(AP1_OUTPUT_RED_SLOT)[0], graph.sub(red, green))
-        blue_delta = graph.vscale(self.sample(AP1_OUTPUT_BLUE_SLOT)[0], graph.sub(blue, green))
-        converted = graph.vadd(graph.vadd(red_delta, blue_delta), graph.vector((green,) * 3))
-        # Keep the tested AP1 value, including exact zeros at limiting faces.
-        return graph.vselect(self.sample(GRADE_FLAGS_SLOT)[1], rgb, converted)
-
 
 def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                        name="Perceptual Grade", diagnostics=False,
@@ -543,6 +501,13 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             tree.interface.new_socket(
                 name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat",
             ).default_value = 1.
+        clipped_input = tree.interface.new_socket(
+            name="Clipped Only", in_out="INPUT", socket_type="NodeSocketFloat",
+        )
+        clipped_input.default_value = 0.
+        clipped_input.min_value, clipped_input.max_value = 0., 1.
+        if hasattr(clipped_input, "hide_value"):
+            clipped_input.hide_value = True
         tree.interface.new_socket(
             name="Color", in_out="OUTPUT", socket_type="NodeSocketColor",
         )
@@ -572,10 +537,14 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("stage_4_adaptance")
         state = graph.appearance6(state)
         record_nodes("stage_5_appearance")
-        state = graph.export6(state)
+        state = graph.close_chart(state)
         record_nodes("stage_6_export")
-        guarded = output_guard(graph, state)
-        decoded = retain_legal_reset(graph, guarded, source_color, cones)
+        limit, space_index, _, _ = graph._parameter_lanes(OUTPUT_FLAGS_SLOT)
+        identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
+        decoded = output_guard(
+            graph, state, limit, space_index, source_color, identity,
+            source.outputs[clipped_input.name],
+        )
         record_nodes("decode_aux")
         color, output_valid = finite_color(
             graph,

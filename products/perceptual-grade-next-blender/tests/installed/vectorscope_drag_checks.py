@@ -232,7 +232,7 @@ class ScopePointer:
             index = int(control.rsplit("_", 1)[1])
             x, y, width, height = box["warp_tones"][index]
             return x + width / 2, y + height / 2
-        if control in {"warp_radial", "warp_perpendicular", "warp_center"}:
+        if control in {"warp_radial", "warp_perpendicular", "warp_center", "warp_bend"}:
             settings = self.settings(node)
             key = self.ui.editor.key(self.window, self.area)
             preferences = self.ui._editors[key]
@@ -247,6 +247,8 @@ class ScopePointer:
                 point = view.centers[tone_index]
             elif control == "warp_perpendicular":
                 point = view.perpendicular_segments[index, (side + 1) // 2]
+            elif control == "warp_bend":
+                point = self.ui.display.warp_geometry.bend_point(settings.warp, index)
             else:
                 point = view.corners[index]
             x, y, width, height = box["scope"]

@@ -2,23 +2,54 @@
 
 ## Current parameter contract
 
-Next uses parameter schema 18. Processing follows Linear → Warp → Tone →
-Adaptance → Appearance → Export. Each of the two Grade banks contains one
-512 × 1 RGBA32F parameter image. It packs the Tone table, Linear and Export
+Next uses parameter schema 19. Processing follows Linear → Warp → Tone →
+Adaptance → Appearance → Output. Each of the two Grade banks contains one
+512 × 1 RGBA32F parameter image. It packs the Tone table, Linear and Output
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
 six Warp anchor records. Each image is 8,192 bytes.
 
 The Tone stage includes Black Compression up to 10 nits. Appearance stores
 Saturation Contrast, Saturation Pivot, Shadow and Highlight Chroma,
-Tone Crossover, and its 0.25×–2× width. Output stores density and
-optional saturation compression. The Warp records contain exposure, radial
-spread, radial hue offset, perpendicular spread, and perpendicular hue offset.
-The green channel of the first anchor's second texel stores the shared
-exposure half-influence saturation.
-The reference model certifies every active Warp before evaluation.
+Tone Crossover, and its 0.25×–2× width. The Output flags hold Limit to Gamut
+and the index of the scene working space.
 
-See [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py)
-for the current one-image bank contract.
+Each Warp anchor uses two texels. The first holds exposure stops, radial
+spread, radial hue offset, and perpendicular spread. The second holds
+perpendicular hue offset and Exposure Bend in its red and green channels.
+The red channel of `OUTPUT_SCALARS_SLOT` holds Warp's shared Half-Influence
+Saturation. The reference model certifies every active Warp before evaluation.
+
+### Parameter slots
+
+| Slots | Contents |
+| --- | --- |
+| 0–256 | 257 Tone jets |
+| 257–259 | Linear-to-cone matrix red column, blue column, and neutral row sums |
+| 260–261 | Tone scalars and four Tone domain targets |
+| 262–264 | Three Output matrix rows, with neutral gains in alpha |
+| 265 | Grade flags |
+| 266–270 | Adaptance scalars and four target texels |
+| 271–272 | Appearance scalars, shadow and highlight chroma, crossover width and active flag |
+| 273–274 | Warp Half-Influence Saturation and Output limiter/working-space flags |
+| 275–286 | Six Warp records, two texels each |
+| 287–511 | Reserved |
+
+Every bank uses the same fixed layout. Texels in reserved slots have zero in
+RGB and one in alpha. The slot constants and packing checks live in
+[`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+
+### Exposure Bend
+
+For modCAM16 input saturation `s = C / |J_A|`, define `f(p) = s² / (s² + p²)`. Warp
+interpolates exposure stops and the bend value `b` independently by input hue.
+With shared Half-Influence Saturation `h`, the effective exposure in stops is
+`exposure × (f(h) + 8 × (0.5 − b) × f(b) × (1 − f(b)))`. This leaves neutrals
+unchanged, including black, and approaches full exposure at high saturation.
+The default bend of 0.5 leaves only the original fade. Within the allowed
+range of 0.35 to 1, moving the bend inward increases the influence and moving
+it outward decreases it. The change peaks at `s = b` and can make the
+midrange weight exceed one or fall below zero. The gain scales both
+lightness and the transformed opponent coordinates.
 
 ## Historical field layout schema 11 and parameter schema 7
 
@@ -329,7 +360,7 @@ The earlier schema-4 implementation used Tone 512, Color 16,384 and Compact
 remains linked from [EVIDENCE.md](EVIDENCE.md); it does not certify schema 5.
 Its complete preparation and prepared-edit times are historical.
 
-## Packing and coordinate maps
+## Historical packing and coordinate maps
 
 Each immutable `ColorTable` has RGBA32F pixels, named field locations and a logical
 cell count. Runtime tables leave audit errors unset and probe counts zero;
@@ -417,7 +448,7 @@ but reports retain the original `<1000` requirement as a separate failed gate.
 Optimizing the remaining 1D graph is pending. Generic 2D sampling stays available
 for the independent fixed output-boundary seed.
 
-## Internal accuracy contract
+## Historical internal accuracy contract
 
 The table gate is `1e-5` for each channel:
 

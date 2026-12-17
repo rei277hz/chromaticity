@@ -1,6 +1,6 @@
 """Shared Grade field inventories for UI, animation, capture and bake state."""
 
-from .settings import APPEARANCE_LIMITS, OUTPUT_LIMITS
+from .settings import APPEARANCE_LIMITS
 from .settings import AppearanceSettings, OutputSettings
 from .warp6 import FIELD_RANGES, Warp6Settings
 
@@ -17,10 +17,12 @@ ADAPTANCE_FIELDS = ("adaptance_half_influence_saturation",) + tuple(
 )
 STAGE2_FIELDS = ADAPTANCE_FIELDS + ("warp_half_influence_saturation",) + WARP_ANCHOR_FIELDS
 APPEARANCE_FIELDS = tuple(APPEARANCE_LIMITS)
-OUTPUT_FIELDS = tuple(OUTPUT_LIMITS) + ("saturation_compression",)
+OUTPUT_FIELDS = ("limit_to_gamut",)
 GRADE_FIELDS = STAGE2_FIELDS + APPEARANCE_FIELDS + OUTPUT_FIELDS
 STAGE2_DEFAULTS = {
-    **{name: 0.0 for name in WARP_ANCHOR_FIELDS},
+    **{f"warp_{field}_{anchor}": value
+       for field in FIELD_RANGES
+       for anchor, value in enumerate(getattr(Warp6Settings(), field))},
     "warp_half_influence_saturation": Warp6Settings.half_influence_saturation,
     **{name: 0.0 for name in ADAPTANCE_FIELDS if name != "adaptance_half_influence_saturation"},
     "adaptance_half_influence_saturation": 0.25,

@@ -30,6 +30,7 @@ GRADE_SETTINGS = {
     },
     "warp": {
         "exposure_stops": [0.] * 6, "radial_spread": [0.] * 6,
+        "exposure_bend": [.5] * 6, "half_influence_saturation": .25,
         "radial_hue_offset": [0.] * 6, "perpendicular_spread": [0.] * 6,
         "perpendicular_hue_offset": [0.] * 6,
     },
@@ -41,10 +42,7 @@ GRADE_SETTINGS = {
         "shadow_chroma": 0., "highlight_chroma": 0.,
         "tone_crossover": .45, "tone_crossover_width": 1.,
     },
-    "output": {
-        "density": .05, "density_pivot": .7, "saturation_compression": False,
-        "saturation_knee": .7, "saturation_ceiling": .9,
-    },
+    "output": {"limit_to_gamut": True},
     "space": SPACE,
 }
 
@@ -80,6 +78,7 @@ def _bank_settings_sample(index):
         },
         "warp": {
             "exposure_stops": [offset / 10.] * 6,
+            "exposure_bend": [.5 + offset / 10.] * 6,
             "half_influence_saturation": .25,
             "radial_spread": [offset] * 6,
             "radial_hue_offset": [offset] * 6,
@@ -95,11 +94,7 @@ def _bank_settings_sample(index):
             "saturation_pivot": .5, "shadow_chroma": 0., "highlight_chroma": 0.,
             "tone_crossover": .45, "tone_crossover_width": 1.,
         },
-        "output": {
-            "density": .05 + index * .05, "density_pivot": .7,
-            "saturation_compression": False, "saturation_knee": .7,
-            "saturation_ceiling": .9,
-        },
+        "output": {"limit_to_gamut": index % 2 == 0},
         "space": SPACE,
     }
 
@@ -282,6 +277,8 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
             lambda data: data["bank_preparation"]["sample_settings"][0]["tone"].pop("fit"),
             lambda data: data["bank_preparation"]["sample_settings"][0]["warp"][
                 "exposure_stops"].pop(),
+            lambda data: data["bank_preparation"]["sample_settings"][0]["warp"].pop("exposure_bend"),
+            lambda data: data["bank_preparation"]["sample_settings"][0]["output"].update(limit_to_gamut=1),
             lambda data: data["bank_preparation"].update(sample_signatures=["a" * 64] * 5),
             lambda data: data["bank_preparation"].update(samples_seconds=[0.]),
             lambda data: data["bank_preparation"].update(samples_seconds=[-0.1]),

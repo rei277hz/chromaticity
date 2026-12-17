@@ -18,7 +18,7 @@ def build_example(tree_type='ShaderNodeTree'):
             targets=((2., -1.), (-1., 2.), (3., 1.), (-2., -1.)),
         ),
         appearance=AppearanceSettings(saturation_contrast=1.1),
-        output=OutputSettings(density=.05),
+        output=OutputSettings(limit_to_gamut=True),
     )
     prepared = prepare(settings, full_fields=True)
     built = build_group(prepared, tree_type, name='Full native Grade example')

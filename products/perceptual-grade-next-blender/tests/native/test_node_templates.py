@@ -45,6 +45,11 @@ class NodeTemplateTests(unittest.TestCase):
         self.assertTrue(all(image.packed_file is not None and not image.is_dirty
                             for image in instance.images))
 
+    @staticmethod
+    def input_names(tree):
+        return tuple(item.name for item in tree.interface.items_tree
+                     if item.item_type == "SOCKET" and item.in_out == "INPUT")
+
     def assert_parameter_bindings(self, instance, prepared, active, generation):
         tree = instance.tree
         banks = tuple(tree[key] for key in PARAMETER_BANK_BINDINGS)
@@ -157,6 +162,16 @@ class NodeTemplateTests(unittest.TestCase):
                                 tree_type, grade[tree_type].tree,
                             )
                         )
+                        common = ("Color", "Alpha", "Clipped Only") if tree_type == "ShaderNodeTree" else (
+                            "Color", "Clipped Only")
+                        self.assertEqual(self.input_names(grade[tree_type].tree), common)
+                        self.assertEqual(self.input_names(stack[tree_type].tree), common)
+                        wrapper_inputs = (
+                            ("Color", "Alpha", "Vector", "Clipped Only")
+                            if tree_type == "ShaderNodeTree"
+                            else ("Color", "Clipped Only")
+                        )
+                        self.assertEqual(self.input_names(wrappers[tree_type].tree), wrapper_inputs)
                 finally:
                     for instance in wrappers.values():
                         instance.dispose()
@@ -195,6 +210,22 @@ class NodeTemplateTests(unittest.TestCase):
                             inputs = {item.name for item in tree.interface.items_tree
                                       if item.item_type == "SOCKET" and item.in_out == "INPUT"}
                             self.assertEqual("Vector" in inputs, vector)
+                            self.assertIn("Clipped Only", inputs)
+                            expected_inputs = ("Color", "Alpha", "Vector", "Clipped Only") if vector else (
+                                ("Color", "Alpha", "Clipped Only")
+                                if tree_type == "ShaderNodeTree"
+                                else ("Color", "Clipped Only")
+                            )
+                            self.assertEqual(self.input_names(tree), expected_inputs)
+                            clipped, = (item for item in tree.interface.items_tree
+                                        if item.item_type == "SOCKET"
+                                        and item.in_out == "INPUT"
+                                        and item.name == "Clipped Only")
+                            self.assertEqual(clipped.socket_type, "NodeSocketFloat")
+                            self.assertEqual(clipped.default_value, 0.)
+                            self.assertEqual((clipped.min_value, clipped.max_value), (0., 1.))
+                            if hasattr(clipped, "hide_value"):
+                                self.assertTrue(clipped.hide_value)
                             output = next(item for item in tree.nodes
                                           if item.bl_idname == "NodeGroupOutput")
                             self.assertTrue(output.inputs["Color"].is_linked)
@@ -365,8 +396,8 @@ class NodeTemplateTests(unittest.TestCase):
         files = {name: source.joinpath(name).read_bytes()
                  for name in ("node_templates.json", "node_templates.blend")}
         for failure in ("missing_blend", "corrupt_blend", "invalid_manifest",
-                        "missing_variant", "wrong_structure", "missing_boundary_slot",
-                        "missing_boundary_receipt"):
+                        "missing_variant", "wrong_structure", "missing_capacity_slot",
+                        "missing_capacity_receipt"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory(
                     prefix="pg-invalid-template-") as directory:
                 root = Path(directory)
@@ -382,12 +413,12 @@ class NodeTemplateTests(unittest.TestCase):
                         manifest["schema"] = -1
                     elif failure == "missing_variant":
                         del manifest["variants"]["grade:ShaderNodeTree"]
-                    elif failure == "missing_boundary_slot":
+                    elif failure == "missing_capacity_slot":
                         del manifest["variants"]["grade:ShaderNodeTree"]["slots"][
-                            node_templates.TEMPLATE_IMAGE_ROLE_BOUNDARY
+                            node_templates.TEMPLATE_IMAGE_ROLE_CAPACITY
                         ]
-                    elif failure == "missing_boundary_receipt":
-                        del manifest["variants"]["grade:ShaderNodeTree"]["boundary_sha256"]
+                    elif failure == "missing_capacity_receipt":
+                        del manifest["variants"]["grade:ShaderNodeTree"]["capacity_sha256"]
                     else:
                         manifest["variants"]["grade:ShaderNodeTree"][
                             "structure_sha256"] = "0" * 64
@@ -504,13 +535,14 @@ class NodeTemplateTests(unittest.TestCase):
                 for tree_type in TREE_TYPES:
                     with self.subTest(space=space, size=size, tree_type=tree_type):
                         first = node_templates.instantiate_stack(prepared, tree_type)
-                        second = node_templates.instantiate_stack(changed, tree_type)
+                        second = node_templates.instantiate_stack(changed, tree_type, limit_to_gamut=False)
                         try:
                             self.assert_local(first)
                             self.assert_local(second)
                             self.assertNotEqual(first.tree, second.tree)
-                            first_lut, first_basis, first_config = first.images
-                            second_lut, second_basis, second_config = second.images
+                            first_lut, first_basis, first_config, first_capacity = first.images
+                            second_lut, second_basis, second_config, second_capacity = second.images
+                            self.assertNotEqual(first_capacity, second_capacity)
                             self.assertNotEqual(first_lut, second_lut)
                             self.assertNotEqual(first_basis, second_basis)
                             self.assertNotEqual(first_config, second_config)
@@ -520,11 +552,17 @@ class NodeTemplateTests(unittest.TestCase):
                             np.testing.assert_array_equal(image_pixels(first_lut), expected)
                             expected_basis = basis_pixels(*basis(space))
                             np.testing.assert_array_equal(image_pixels(first_basis), expected_basis)
-                            expected_config = stack_config_pixels(size)
+                            expected_config = stack_config_pixels(size, space)
                             np.testing.assert_array_equal(image_pixels(first_config), expected_config)
+                            np.testing.assert_array_equal(
+                                image_pixels(second_config), stack_config_pixels(size, space, False),
+                            )
+                            self.assertTrue(node_templates.validate_stack_instance(second.tree))
                             record = node_templates._STORE.record(
                                 node_templates.TemplateVariant("stack", tree_type),
                             )
+                            self.assertEqual(first_capacity,
+                                             node_templates.capacity_image(first.tree, record.slots))
                             lut_readers = [first.tree.nodes[name] for name in
                                            record.slots[node_templates.SLOT_LUT]]
                             basis_readers = [first.tree.nodes[name] for name in
@@ -575,7 +613,7 @@ class NodeTemplateTests(unittest.TestCase):
                     self.assertNotIn("adaptance_inverse", record.slots)
                     boundary_nodes = tuple(
                         tree.nodes[name] for name in
-                        record.slots[node_templates.TEMPLATE_IMAGE_ROLE_BOUNDARY]
+                        record.slots[node_templates.TEMPLATE_IMAGE_ROLE_CAPACITY]
                     )
                     self.assertTrue(boundary_nodes)
                     boundary_image = boundary_nodes[0].image
@@ -644,6 +682,22 @@ class NodeTemplateTests(unittest.TestCase):
                     second_live, = (node for node in second.tree.nodes if node.get("_pg_next_bake_live"))
                     self.assertEqual(first_live.node_tree, live.tree)
                     self.assertEqual(second_live.node_tree, live.tree)
+                    source, = (node for node in first.tree.nodes
+                               if node.bl_idname == "NodeGroupInput")
+                    clipped_links = tuple(
+                        link for link in first.tree.links
+                        if link.from_socket == source.outputs["Clipped Only"]
+                        and link.to_socket == first_live.inputs["Clipped Only"]
+                    )
+                    self.assertEqual(len(clipped_links), 1)
+                    clipped, = (item for item in first.tree.interface.items_tree
+                                if item.item_type == "SOCKET"
+                                and item.in_out == "INPUT"
+                                and item.name == "Clipped Only")
+                    self.assertEqual(clipped.default_value, 0.)
+                    self.assertEqual((clipped.min_value, clipped.max_value), (0., 1.))
+                    if hasattr(clipped, "hide_value"):
+                        self.assertTrue(clipped.hide_value)
                     first_reader, = (node for node in first.tree.nodes if node.get("_pg_next_bake_reader"))
                     second_reader, = (node for node in second.tree.nodes if node.get("_pg_next_bake_reader"))
                     first_reader.image = live.images[0]

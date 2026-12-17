@@ -35,7 +35,9 @@ def generate(packages, output_dir):
     from color_tools.kernel import lut
     from color_tools.kernel.prepare import prepare, prepare_tone
     from color_tools.kernel.settings import SPACES, Settings, ToneSettings
-    from color_tools.kernel.stage2_bindings import PARAMETER_BANK_BINDINGS
+    from color_tools.kernel.stage2_bindings import (
+        PARAMETER_BANK_BINDINGS, TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_CAPACITY,
+    )
     from color_tools.kernel.stage2_bindings import PARAMETER_ROLE_BINDING
     from color_tools.kernel.stage2_parameters import PARAMETER_ROLES, parameter_bank_images
     from color_tools.kernel.node_templates import SCHEMA as TEMPLATE_MANIFEST_SCHEMA
@@ -114,6 +116,8 @@ def generate(packages, output_dir):
             for name in record["slots"].get(role, ()):
                 tree.nodes[name].image = None
         for image in images:
+            if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_CAPACITY:
+                continue
             if image.users != 0:
                 raise RuntimeError("Stack template retained a placeholder Image")
             bpy.data.images.remove(image)

@@ -18,7 +18,7 @@ from ...kernel.prepare import prepare
 from ...kernel.settings import D65, Settings
 from ...policy.scheduler import admitted as task_admitted
 from ...runtime.publication import PublicationDeferred
-from . import analysis, appearance_scope, routes, tone_scope, warp_scope
+from . import analysis, appearance_scope, output_scope, routes, tone_scope, warp_scope
 from .capture import capture_loaded_image
 from .policy import scope as policy
 from .white_target import WhiteTarget
@@ -36,6 +36,7 @@ class _InputAnalysis:
     appearance: appearance_scope.AppearanceScope
     white_target: WhiteTarget | None = None
     warp: tuple[np.ndarray, ...] | None = None
+    output: output_scope.OutputScope | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,8 @@ class _Payload:
     source_epoch: int
     final_pixels: bool
     include_warp: bool = False
+    include_output: bool = False
+    clipped_only: bool = False
 
     @property
     def space(self):
@@ -63,7 +66,10 @@ class _Payload:
 
     def evaluate(self, rgba):
         return _analyze_pixels(self.settings, rgba, final_pixels=self.final_pixels,
-                               include_warp=self.include_warp)
+                               include_warp=self.include_warp,
+                               include_output=self.include_output,
+                               clipped_only=self.clipped_only,
+                               muted=bool(self.route.get("muted")))
 
 
 @dataclass(frozen=True)
@@ -103,13 +109,15 @@ class _PlaybackCapture:
     samples: np.ndarray | None
 
 
-def _capture_domain(route, space):
+def _capture_domain(route, space, clipped_only=False):
     view = route.get("view", {})
     return (route.get("source_signature"), route.get("scene_key"), route.get("object_key"),
-            view.get("viewport"), view.get("view_layer"), view.get("engine"), space)
+            view.get("viewport"), view.get("view_layer"), view.get("engine"), space,
+            bool(clipped_only) if route.get("stack") else False)
 
 
-def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False):
+def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False,
+                    include_output=False, clipped_only=False, muted=False):
     """Apply the complete prepared Grade before deriving scope plots."""
     started = time.perf_counter_ns()
     grade = prepare(settings)
@@ -118,9 +126,18 @@ def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False):
     pixels = np.asarray(rgba, dtype=np.float64)
     visible = np.isfinite(pixels).all(axis=-1) & (pixels[..., 3] > 0.)
     pixels = np.where(visible[..., None], pixels, 0.)
+    affected = None
     if final_pixels:
+        # A Stack capture already carries its own inspection selector.
+        # Unaffected black pixels have undefined xy and drop out naturally.
         final_rgb = pixels
         final_appearance = grade.appearance_from_rgb(pixels)
+        if clipped_only and muted:
+            affected = np.zeros(visible.shape, dtype=bool)
+    elif include_output and clipped_only:
+        opened, limited, affected = grade.inspect_rgb(pixels)
+        final_rgb = limited if settings.output.limit_to_gamut else opened
+        final_appearance = grade.appearance_from_rgb(final_rgb)
     else:
         final_rgb, final_appearance = grade.analyze_rgb(pixels)
     transform_finished = time.perf_counter_ns()
@@ -152,8 +169,14 @@ def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False):
                                   grade.tone.target, settings.space)
         finished = time.perf_counter_ns()
         timings.append(("warp_density", distribution_finished, finished))
+    output = None
+    if include_output:
+        output = output_scope.analyze(final_rgb, settings.space, affected)
+        output_finished = time.perf_counter_ns()
+        timings.append(("output_chromaticity", finished, output_finished))
+        finished = output_finished
     return _PixelAnalysis(
-        _InputAnalysis(trace, histogram, distribution, white_target, warp),
+        _InputAnalysis(trace, histogram, distribution, white_target, warp, output),
         tuple(timings),
         started, finished,
     )
@@ -185,6 +208,7 @@ class DisplayState:
     appearance_status: str | None = None
     appearance_error: str | None = None
     warp: tuple[np.ndarray, ...] | None = None
+    output: output_scope.OutputScope | None = None
 
     @property
     def brightness(self):
@@ -389,7 +413,8 @@ class ScopeRuntime:
                 if payload is not None and demand is not None and (
                         demand.capture_signature == capture.capture_signature):
                     self.last_captures[key] = (
-                        capture.capture_signature, _capture_domain(payload.route, payload.space),
+                        capture.capture_signature,
+                        _capture_domain(payload.route, payload.space, payload.clipped_only),
                     )
         if effects.publish:
             started = self._clock()
@@ -684,7 +709,7 @@ class ScopeRuntime:
             payload = self.payloads.get(key)
             if ticket is None or payload is None:
                 continue
-            domain = _capture_domain(payload.route, payload.space)
+            domain = _capture_domain(payload.route, payload.space, payload.clipped_only)
             active = self.active
             analysis = self.analysis_active
             signature = ticket.capture_signature
@@ -748,7 +773,7 @@ class ScopeRuntime:
             return key in self.editors
 
     def observe_editor(self, key, context, node, viewport=None, *, frame, stage,
-                       dragging, viewport_for=None):
+                       dragging, viewport_for=None, clipped_only=False):
         """Reconcile one editor's input and appearance demands on the host timer."""
         if self._shutting_down or (self.coordinator is not None
                                   and not task_admitted("plot", self.coordinator.phase)):
@@ -774,7 +799,7 @@ class ScopeRuntime:
             if appearance_enabled:
                 self._unavailable(appearance, error, appearance_revision)
             return self.display_state(key, node, frame=frame, stage=stage)
-        source = self._observe(key, context, node, viewport)
+        source = self._observe(key, context, node, viewport, clipped_only)
 
         if not appearance_enabled:
             appearance_state = self._scope_state(appearance)
@@ -880,7 +905,7 @@ class ScopeRuntime:
             return None
         return self._cached_samples(demand.capture_signature)
 
-    def _observe(self, key, context, node, viewport):
+    def _observe(self, key, context, node, viewport, clipped_only):
         if threading.current_thread() is not self._main_thread:
             raise RuntimeError("Vectorscope observation must run on Blender's main thread")
         revision = self._revision(key)
@@ -896,13 +921,23 @@ class ScopeRuntime:
             watch = {}
             route_options = {"dependencies": dependencies,
                              "upstream_grades": upstream, "watch": watch}
-            route = routes.describe_vectorscope(node, context, viewport, **route_options)
-            settings = self.grade_settings(node, frame=frame, context=context)
+            route = routes.describe_vectorscope(
+                node, context, viewport,
+                inspect_output=bool(self.editors[key].stage == "OUTPUT"
+                                    and clipped_only),
+                **route_options,
+            )
+            settings = self.grade_settings(
+                node, frame=frame, context=context,
+                inspect_output=bool(self.editors[key].stage == "OUTPUT"
+                                    and clipped_only
+                                    and not getattr(node, "mute", False)),
+            )
             if not isinstance(settings, Settings):
                 raise TypeError("Vectorscope Grade callback must return complete Settings")
             space = settings.space
             selection = self._selection(node), self._target(node)
-            if frozen is not None and _capture_domain(route, space) != frozen.domain:
+            if frozen is not None and _capture_domain(route, space, clipped_only) != frozen.domain:
                 self._release_playback_demand(key)
                 return None
             pointers = frozenset(
@@ -958,13 +993,16 @@ class ScopeRuntime:
             with self._observations:
                 self.watches[key] = scope_watch
             source_signature = self._digest((selection, route["source_signature"]))
-            capture_identity = (route["capture_signature"], selection, epoch)
+            capture_identity = (route["capture_signature"], selection, epoch,
+                                bool(clipped_only) if route.get("stack") else False)
             capture_signature = (frozen.signature if frozen is not None
                                  else self._digest(capture_identity))
             final_pixels = bool(getattr(node, "mute", False) or route.get("capture_output"))
             include_warp = self.editors[key].stage == "WARP"
+            include_output = self.editors[key].stage == "OUTPUT"
             analysis_signature = self._analysis_signature(
                 capture_signature, settings, final_pixels, include_warp,
+                include_output, clipped_only,
             )
             route_finished = self._clock()
             previous = self.demands.get(key)
@@ -978,7 +1016,8 @@ class ScopeRuntime:
                      or self.upstream_ready is None or self.upstream_ready(grades))
             if changed:
                 capture_started = self._clock()
-                payload = _Payload(route, settings, epoch, final_pixels, include_warp)
+                payload = _Payload(route, settings, epoch, final_pixels, include_warp,
+                                   include_output, clipped_only)
                 capture_finished = self._clock()
                 lookup_finished = self._clock()
                 timings = ()
@@ -1010,8 +1049,9 @@ class ScopeRuntime:
             self._unavailable(key, error, revision)
 
     def _analysis_signature(self, capture_signature, settings, final_pixels=False,
-                            include_warp=False):
-        return self._digest((capture_signature, settings, final_pixels, include_warp))
+                            include_warp=False, include_output=False, clipped_only=False):
+        return self._digest((capture_signature, settings, final_pixels, include_warp,
+                             include_output, clipped_only))
 
     def _white_drag_receipt(self, key, node, frame):
         demand = self.demands.get(key)
@@ -1093,6 +1133,12 @@ class ScopeRuntime:
                     if plot is not None and cached_analysis is not None else None)
             return DisplayState(
                 None, readout.input_status, readout.input_error, warp=warp,
+            )
+        if stage == "OUTPUT":
+            output = (cached_analysis[1].output
+                      if plot is not None and cached_analysis is not None else None)
+            return DisplayState(
+                None, readout.input_status, readout.input_error, output=output,
             )
         if readout.appearance_status == "none":
             return DisplayState(plot, readout.input_status, readout.input_error)

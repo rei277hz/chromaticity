@@ -11,11 +11,14 @@ from .settings import (LinearSettings, ToneSettings, Settings,
                        AdaptanceSettings, AppearanceSettings, OutputSettings,
                        Warp6Settings)
 from ..color_core.modcam16 import (encode_cones, eccentricity, INVERSE,
-                                   signed_hk, signed_power, HK)
+                                   signed_power, HK)
+from ..color_core.output_capacity import (
+    BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, lookup_capacity,
+)
 from .warp6 import apply_state as apply_warp
 from .tables import TEXTURE_WIDTH, kernel, readonly, build_runtime_table
 from .layouts import TONE_CELLS
-from .boundary import (MAXIMUM as BOUNDARY_MAXIMUM, P as BOUNDARY_POWER,
+from .boundary import (MAXIMUM as BOUNDARY_MAXIMUM,
                        PreparedBoundary, prepare_boundary)
 
 if TYPE_CHECKING:
@@ -48,14 +51,6 @@ def _native_array(value, description):
     if np.any((array != 0) & (native == 0)):
         raise ValueError(f'{description} underflows float32')
     return readonly(array)
-
-
-def _boundary_rgb(cones, matrix):
-    """Apply the guard's neutral-preserving three-channel matrix form."""
-    red, green, blue = np.moveaxis(cones, -1, 0)
-    return (green[..., None]
-            + (red - green)[..., None] * matrix[:, 0]
-            + (blue - green)[..., None] * matrix[:, 2])
 
 
 def project_source_white(point):
@@ -462,9 +457,7 @@ class PreparedGrade:
         return (np.array_equal(self.linear.xyz_matrix, np.eye(3))
                 and not (self.tone.active or self.warp.active
                          or any(any(row) for row in self.adaptance.targets)
-                         or self.appearance != AppearanceSettings()
-                         or self.output.density != 0.
-                         or self.output.saturation_compression))
+                         or self.appearance != AppearanceSettings()))
 
     @property
     def to_cones(self): return self.linear.to_cones
@@ -483,7 +476,7 @@ class PreparedGrade:
 
     @property
     def boundary(self) -> PreparedBoundary:
-        """Packaged AP1 cube geometry shared with the native Grade guard."""
+        """Packaged working-space capacity tables shared with the native guard."""
         return _prepared_grade_boundary(self.fl, self.aw, self.gamma)
 
     @staticmethod
@@ -539,191 +532,57 @@ class PreparedGrade:
     def _decode(self, q):
         return self._decode_cones(q) @ self.linear.from_cones.T
 
-    def _boundary_export(self, q, energy, source_rgb):
-        """Apply the native AP1 cube projection and return scene RGB."""
-        if not np.isfinite(q).all() or not np.isfinite(energy).all():
-            raise ValueError('Appearance output is nonfinite before boundary mapping')
+    def _limit(self, chart, opened):
+        """Limit radius at fixed J_A and hue, with one secant face correction."""
         data = self.boundary
-        endpoint = np.asarray(energy, dtype=np.float64).reshape(-1)
-        chart = np.asarray(q, dtype=np.float64).reshape(-1, 3)
-        source = np.asarray(source_rgb, dtype=np.float64).reshape(-1, 3)
-        output = np.empty_like(source)
-        white_energy = data.white * data.white
-        black = endpoint <= 0.
-        white = endpoint >= white_energy
-        output[black] = 0.
-        output[white] = 1024.
-
-        active = ~(black | white)
+        q = chart.reshape(-1, 3)
+        rgb = opened[..., :3].reshape(-1, 3)
+        limited = rgb.copy()
+        ja = q[:, 0]
+        black = ja <= 0.
+        white = ja >= data.white
+        limited[black] = 0.
+        limited[white] = BOUNDARY_MAXIMUM
+        chroma = np.hypot(q[:, 1], q[:, 2])
+        active = ~(black | white) & (chroma > 0.)
         if np.any(active):
-            active_chart = chart[active]
-            active_energy = endpoint[active]
-            with np.errstate(over='ignore', invalid='ignore'):
-                responses = self._responses(active_chart)
-            response_max = np.max(np.abs(responses), axis=-1)
-            directly_decodable = response_max < 400.
-            ap1_direct = np.zeros((len(active_chart), 3), dtype=np.float64)
-            if np.any(directly_decodable):
-                cones = self._decode_cones(active_chart[directly_decodable])
-                ap1_direct[directly_decodable] = _boundary_rgb(cones, data.matrix)
-            legal = (directly_decodable
-                     & np.all((ap1_direct >= 0.) & (ap1_direct <= BOUNDARY_MAXIMUM), axis=-1))
-            mapped = np.empty_like(ap1_direct)
-            mapped[legal] = ap1_direct[legal]
+            height = ja[active]
+            opponents = q[active, 1:]
+            hue = np.arctan2(opponents[:, 1], opponents[:, 0])
+            capacity = height * lookup_capacity(
+                data.tables[SPACES.index(self.space)], height, hue, data.white)
+            radius = np.minimum(chroma[active], capacity)
+            candidate = q[active].copy()
+            candidate[:, 1:] *= (radius / chroma[active])[:, None]
+            trial = self._decode(candidate)
+            neutral = self._decode(np.column_stack((height, np.zeros_like(opponents))))
+            delta = trial - neutral
+            low = (trial < 0.) & (delta < 0.)
+            high = (trial > BOUNDARY_MAXIMUM) & (delta > 0.)
+            target = np.where(low, BOUNDARY_MARGIN, BOUNDARY_MAXIMUM - BOUNDARY_MARGIN)
+            ratios = np.divide(target - neutral, delta,
+                               out=np.ones_like(trial), where=low | high)
+            scale = np.clip(np.min(ratios, axis=-1), 0., 1.)
+            repair = scale < 1.
+            if np.any(repair):
+                corrected = candidate[repair]
+                corrected[:, 1:] *= (scale[repair] * LOOKUP_SAFETY_SCALE)[:, None]
+                trial[repair] = self._decode(corrected)
+            reduced = repair | (radius < chroma[active])
+            limited[active] = np.where(reduced[:, None], trial, rgb[active])
 
-            project = ~legal
-            if np.any(project):
-                height = active_energy[project]
-                exponent = 1. / (2. * self.gamma)
-                t = np.power(height / white_energy, exponent)
-                deficit = np.clip((white_energy - height) / white_energy, 0., 1.)
-                near_white = deficit < .1
-                stable_deficit = np.minimum(deficit, 1. - np.finfo(np.float64).eps)
-                stable_delta = -np.expm1(np.log1p(-stable_deficit) * exponent)
-                physical_delta = np.where(near_white, stable_delta, 1. - t)
-                t = np.where(near_white, 1. - stable_delta, t)
-                requested = active_chart[project]
-                a, b = requested[:, 1], requested[:, 2]
-                chroma = np.hypot(a, b)
-                hue = np.arctan2(b, a)
-                direction = data.direction(hue)
-                neutral = data.response_white * t
-                response_low = np.asarray(data.response_low)
-                response_high = np.asarray(data.response_high)
-                response_bounds = np.full_like(direction, np.inf)
-                positive = direction > 0.
-                negative = direction < 0.
-                np.divide(response_high - neutral[:, None], direction,
-                          out=response_bounds, where=positive)
-                np.divide(response_low - neutral[:, None], direction,
-                          out=response_bounds, where=negative)
-                upper = np.minimum(chroma, np.maximum(0., np.min(response_bounds, axis=-1)))
-
-                def decode_candidate(radius):
-                    candidate_response = neutral[:, None] + radius[:, None] * direction
-                    finite = np.all(np.isfinite(candidate_response), axis=-1)
-                    sub_pole = np.all(np.abs(candidate_response) < 400., axis=-1)
-                    decodable = finite & sub_pole
-                    safe_response = np.where(decodable[:, None], candidate_response, 0.)
-                    response_power = (27.13 * np.abs(safe_response)
-                                      / (400. - np.abs(safe_response)))
-                    candidate_cones = (np.sign(safe_response) * response_power ** BOUNDARY_POWER
-                                       / self.tone.fl)
-                    candidate_native = _boundary_rgb(candidate_cones, data.matrix)
-                    candidate_legal = (decodable
-                                       & np.all(np.isfinite(candidate_native), axis=-1)
-                                       & np.all((candidate_native >= 0.)
-                                                & (candidate_native <= BOUNDARY_MAXIMUM), axis=-1))
-                    return candidate_native, candidate_legal
-
-                # Decode relative to white so rounding near the tip keeps the
-                # neutral fallback inside the cube.
-                fraction = t * (400. - data.response_white) / (400. - neutral)
-                neutral_native = np.minimum(BOUNDARY_MAXIMUM,
-                                            BOUNDARY_MAXIMUM * fraction ** BOUNDARY_POWER)
-                saved_native = np.broadcast_to(neutral_native[:, None], direction.shape)
-
-                seed_radius = np.minimum(
-                    upper, data.seed(t, hue) * data.response_white * t * physical_delta)
-                seed_native, seed_legal = decode_candidate(seed_radius)
-                lower = np.where(seed_legal, seed_radius, 0.)
-                upper = np.where(seed_legal, upper, seed_radius)
-                saved_native = np.where(seed_legal[:, None], seed_native, saved_native)
-
-                upper_native, upper_legal = decode_candidate(upper)
-                lower = np.where(upper_legal, upper, lower)
-                saved_native = np.where(upper_legal[:, None], upper_native, saved_native)
-
-                for _ in range(np.finfo(lower.dtype).nmant + 1):
-                    middle = lower + (upper - lower) * .5
-                    if not np.any((middle > lower) & (middle < upper)):
-                        break
-                    middle_native, middle_legal = decode_candidate(middle)
-                    lower = np.where(middle_legal, middle, lower)
-                    upper = np.where(middle_legal, upper, middle)
-                    saved_native = np.where(middle_legal[:, None], middle_native,
-                                            saved_native)
-
-                mapped[project] = saved_native
-
-            if self.space == 'ACEScg':
-                output[active] = mapped
-            else:
-                from .lut import basis
-                output[active] = _boundary_rgb(mapped, basis(self.space)[1])
-
+        # A float32 face can round outward after conversion to scene RGB.
+        np.clip(limited, 0., BOUNDARY_MAXIMUM, out=limited)
+        result = opened.copy()
+        result[..., :3] = limited.reshape(opened[..., :3].shape)
+        source_rgb = opened[..., :3].reshape(-1, 3)
         if self.identity_grade:
-            source_ap1 = source
-            if self.space != 'ACEScg':
-                source_cones = source @ self.linear.linear_to_cones.T
-                source_ap1 = _boundary_rgb(source_cones, data.matrix)
-            preserve = np.all((source_ap1 >= 0.) & (source_ap1 <= BOUNDARY_MAXIMUM), axis=-1)
-            output[preserve] = source[preserve]
-
-        return output.reshape((*np.asarray(energy).shape, 3))
-
-    @staticmethod
-    def _export(q, energy, settings):
-        ja = np.sign(energy) * np.sqrt(np.abs(energy))
-        chroma = np.hypot(q[..., 1], q[..., 2])
-        height = signed_hk(ja, chroma)
-
-        base = np.sqrt(66. * chroma)
-        denominator = np.hypot(ja, base) + base
-        u = np.divide(energy, denominator, out=np.zeros_like(energy), where=denominator > 0.)
-        deficit = np.where(energy < 0., energy + 2. * u * u, energy)
-        square = height * height
-        reference = np.maximum(0., energy)
-        low = np.minimum(square, reference)
-        high = np.maximum(square, reference)
-        knee = np.divide(low, 1. + np.divide(low, high, out=np.zeros_like(low), where=high > 0.))
-        repair = (height >= 0.) & (deficit < knee)
-        v = np.divide(knee, 2. * knee - deficit,
-                      out=np.ones_like(knee), where=(2. * knee - deficit) > 0.)
-        w = 1. - v
-        repaired = np.divide(knee * np.sqrt(np.maximum(v, 0.)),
-                             np.sqrt(np.sqrt(v * v + 4. * v * w + 10. * w * w)),
-                             out=np.zeros_like(knee), where=(v >= 0.))
-        missing = np.maximum(0., repaired - deficit)
-        allocation = .44 * square
-        lift = np.divide(allocation * missing, np.hypot(2. * allocation, missing),
-                         out=np.zeros_like(allocation),
-                         where=np.hypot(2. * allocation, missing) > 0.)
-        repaired_chroma = np.minimum(chroma, np.maximum(0., (square + lift - repaired) / 66.))
-        chroma_scale = np.divide(repaired_chroma, chroma, out=np.ones_like(chroma), where=chroma > 0.)
-        ab = np.where(repair[..., None], q[..., 1:] * chroma_scale[..., None], q[..., 1:])
-        energy = np.where(repair, repaired, energy)
-        ja = np.sign(energy) * np.sqrt(np.abs(energy))
-
-        if settings.density:
-            chroma = np.hypot(ab[..., 0], ab[..., 1])
-            threshold = settings.density_pivot * np.abs(ja)
-            scale = np.maximum(chroma, threshold)
-            c = np.divide(chroma, scale, out=np.zeros_like(chroma), where=scale > 0.)
-            t = np.divide(threshold, scale, out=np.zeros_like(threshold), where=scale > 0.)
-            weight = np.divide(c * c, c * c + t * t,
-                               out=np.zeros_like(c), where=(c * c + t * t) > 0.)
-            gain = np.power(10., -settings.density * weight)
-            energy = energy * gain * gain
-            ja = np.sign(energy) * np.sqrt(np.abs(energy))
-
-        if settings.saturation_compression:
-            chroma = np.hypot(ab[..., 0], ab[..., 1])
-            start = np.abs(ja) * settings.saturation_knee
-            width = np.abs(ja) * (settings.saturation_ceiling - settings.saturation_knee)
-            active = chroma > start
-            if np.any(active):
-                excess = chroma[active] - start[active]
-                span = width[active]
-                mapped = start[active] + np.divide(
-                    span * excess, span + excess,
-                    out=np.zeros_like(excess), where=(span + excess) > 0.,
-                )
-                gain = mapped / chroma[active]
-                ab = ab.copy()
-                ab[active] *= gain[..., None]
-
-        return np.concatenate((ja[..., None], ab), axis=-1), energy
+            source_legal = np.all((source_rgb >= 0.) & (source_rgb <= BOUNDARY_MAXIMUM), axis=-1)
+            result_rgb = result[..., :3].reshape(-1, 3)
+            result_rgb[source_legal] = source_rgb[source_legal]
+            result[..., :3] = result_rgb.reshape(opened[..., :3].shape)
+        affected = np.any(result[..., :3] != opened[..., :3], axis=-1)
+        return opened, result, affected
 
     def _adaptance(self, q, *, inverse=False):
         settings = self.adaptance
@@ -754,9 +613,7 @@ class PreparedGrade:
         q = self.tone.forward(q)
         q = self._adaptance(q)
         q = self._appearance_gain(q, self.appearance)
-        q = self._physical_chart(q)
-        q, energy = self._export(q, q[..., 0] * np.abs(q[..., 0]), self.output)
-        return q, energy, pixels
+        return self._physical_chart(q), pixels
 
     def appearance_rgb(self, rgba):
         _rgb, appearance = self.analyze_rgb(rgba)
@@ -776,16 +633,30 @@ class PreparedGrade:
         output = self.forward_rgb(rgba)
         return output, self.appearance_from_rgb(output)
 
+    def _open_result(self, rgba):
+        q, pixels = self._process(rgba)
+        if self.identity_grade:
+            return q, pixels.copy()
+        return q, np.concatenate((self._decode(q), pixels[..., 3:]), axis=-1)
+
+    def inspect_rgb(self, rgba):
+        """Return open and limited RGBA plus the would-be-clipped pixel mask."""
+        return self._limit(*self._open_result(rgba))
+
+    def inspect_output_rgb(self, rgba):
+        """Inspect already-graded working RGB without applying Grade stages."""
+        pixels = self._validate_rgba(rgba)
+        appearance = self.appearance_from_rgb(pixels)[..., :3]
+        return self._limit(appearance, pixels.copy())
+
     def forward_rgb(self, rgba):
-        q, energy, pixels = self._process(rgba)
-        rgb = self._boundary_export(q, energy, pixels[..., :3])
-        return np.concatenate((rgb, pixels[..., 3:]), axis=-1)
+        if self.output.limit_to_gamut:
+            return self.inspect_rgb(rgba)[1]
+        return self.forward_rgb_open(rgba)
 
     def forward_rgb_open(self, rgba):
         """Decode the signed open-range Grade used by CPU Stack baking."""
-        q, _energy, pixels = self._process(rgba)
-        rgb = self._decode(q)
-        return np.concatenate((rgb, pixels[..., 3:]), axis=-1)
+        return self._open_result(rgba)[1]
 
 
 def prepare(settings: Settings = Settings(), *, full_fields=False, previous=None):

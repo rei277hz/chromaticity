@@ -2,19 +2,24 @@
 
 ## Current six-stage Grade parameter bank
 
-Parameter schema 18 stores the complete Grade in one 512 × 1 RGBA32F image
-per bank. The two banks each contain the Tone table, Linear and Export
+Parameter schema 19 stores the complete Grade in one 512 × 1 RGBA32F image
+per bank. The two banks each contain the Tone table, Linear and Output
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
 six Warp anchor records with a shared exposure half-influence saturation.
 Each bank image is 8,192 bytes.
 
 Processing runs in the order Linear → Warp → Tone → Adaptance → Appearance →
-Export. Warp is a six-anchor transform accepted only when the per-grade
+Output. Warp shapes exposure by input hue and saturation using
+[Exposure Bend](COLOR_TABLES.md#exposure-bend). Output closes the appearance chart and
+optionally applies the [horizontal working-space gamut limiter](BOUNDARY.md).
+Warp is a six-anchor transform accepted only when the per-grade
 certificate proves its radial winding and sector maps invertible. The
 reference model also exposes an analytic conservative range with a formal
 arithmetic witness.
 
-The current bank layout is defined in
+The [parameter slots](COLOR_TABLES.md#parameter-slots) occupy texels 0–286.
+The remaining 225 texels are reserved. The native graphs sample the shared
+capacity atlas separately from the Grade banks. The bank layout is defined in
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
 
 ## Historical Unified Chroma and chart-space Warp
@@ -349,7 +354,7 @@ rebuilt Blender product composes portable settings/preparation from this
 component and owns native graph installation, publication, persistence, and its
 state-machine policies.
 
-## Numerical path
+## Historical numerical path
 
 Linear supports exposure, source white, reference-convention balance, spread,
 heading and an authoritative XYZ matrix override. The context is D65/203 nits,
@@ -399,7 +404,7 @@ internal parity. NaNs remain failures. Conservative preparation bounds select
 precision routes; persistent graphs retain every alternative. Those bounds do
 not reject authored controls.
 
-## API and ownership
+## Historical API and ownership
 
 Importing `color_tools.kernel`, including preparation, does not
 import Blender. Construct graphs only inside the supported Blender host:
@@ -542,7 +547,7 @@ See [the complete example](examples/full_grade.py) and the explicit
 [raw Linear/Tone example](examples/linear_tone.py). Both create detached groups
 without replacing the active scene/material.
 
-## Accuracy and cost gates
+## Historical accuracy and cost gates
 
 The final requirement is **below 1000 expanded nodes** per complete graph,
 counting nested occurrences, group interfaces, samplers, adapters, alpha and
@@ -586,7 +591,7 @@ alpha preservation, fail-closed behavior, and exact native AP1 cube bounds
 remain mandatory in isolated native guard checks. Scene-output AP1
 reconstruction and corrected radius are diagnostics.
 
-## Build and evidence
+## Historical build and evidence
 
 From the repository root:
 

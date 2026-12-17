@@ -7,32 +7,16 @@ Viewer acceptance separately checks actual half-image materialization.
 import os
 import unittest
 from functools import partial
-from unittest.mock import patch
 
 import bpy
 import numpy as np
 
-from color_tools.kernel import OutputSettings, Settings, prepare
-from color_tools.perceptual_grade_reference import cube, cube_guard, model
+from color_tools.kernel import Settings, prepare
+from color_tools.perceptual_grade_reference import model
 from color_tools.template_build.compositor_output import finite_color
 from color_tools.template_build.graph import BuiltGrade, Graph, count_nodes
 from color_tools.template_build.stage2_graph import build_stage2_group
 from tools.perceptual_grade.reports.native import NativeFixture
-
-
-def packaged_shader_with_zero_seed(grade, tree_type):
-    from color_tools.kernel.node_templates import instantiate_grade
-    from color_tools.kernel.stage2_bindings import TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_BOUNDARY
-
-    instance = instantiate_grade(grade, tree_type)
-    # An ineffective estimate forces this disposable shader to search the ray.
-    seed, = [image for image in instance.images
-             if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_BOUNDARY]
-    pixels = np.zeros((len(seed.pixels) // 4, 4), dtype=np.float32)
-    pixels[:, 3] = 1.
-    seed.pixels.foreach_set(pixels.ravel())
-    seed.update()
-    return instance
 
 
 def finite_selector_builder(prepared, tree_type, *, observe_state=False):
@@ -136,22 +120,20 @@ class CompositorValidityTests(unittest.TestCase):
         ), dtype=np.float32)
         values = np.tile(np.asarray((.25, .5, .75, .75), dtype=np.float32), (64, 1))
         values[:len(probes)] = probes
-        prepared = prepare(Settings(space="ACEScg", output=OutputSettings(density=0.)),
-                           full_fields=True)
-        reference = model.Model(model.Settings(output_density=dict(amount=0.)), "ACEScg")
-        unbounded = reference.forward_native(probes[6:, :3])
+        prepared = prepare(Settings(space="ACEScg"), full_fields=True)
+        reference = model.Model(model.Settings(gamut="ap1"), "ACEScg")
+        unbounded = reference.forward_native(probes[6:, :3], export=False)
+        expected = reference.forward_native(probes[6:, :3])
         physical = reference.encode_cones(unbounded @ np.linalg.inv(reference.native_matrix).T)
         white = reference.encode_cones(np.full((1, 3), 1024.)).ja.item()
-        boundary = cube.Context(white, reference.fl, reference.aw, reference.native_matrix, {})
-        with patch.object(cube.Context, "capacity", return_value=0.):
-            _, _, expected = cube_guard.guard(boundary, physical.q, physical.ja * np.abs(physical.ja))
 
         emitted = partial(build_stage2_group, diagnostics=True)
         routes = [("compositor", "CYCLES", emitted)]
         if os.environ.get("PG_COMPOSITOR_VALIDITY_GPU") == "1":
+            from color_tools.kernel.node_templates import instantiate_grade
             from .template_support import production_fixture_builder
             routes.append(("shader", "BLENDER_EEVEE",
-                           production_fixture_builder(packaged_shader_with_zero_seed)))
+                           production_fixture_builder(instantiate_grade)))
         else:
             routes.insert(0, ("shader", "CYCLES", emitted))
         for context, engine, builder in routes:

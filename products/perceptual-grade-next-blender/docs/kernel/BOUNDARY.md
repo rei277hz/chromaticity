@@ -1,27 +1,63 @@
-# Native export guards
+# Horizontal working-space gamut limiter
 
-Standalone Grade closes the appearance chart after the Appearance stage and
-applies H–K repair using the signed energy of that state. Output density and
-optional saturation compression run before projection at the resulting J_A
-and hue. The appearance ray is centered at D65. The boundary decoder includes
-Bradford adaptation to ACES white and tests the native ACEScg/AP1
-`[0, 1024]³` cube.
-Shader and Compositor Grades return the tested AP1 value directly in ACEScg
-and convert it to other scene spaces without clipping signed RGB channels.
-Grade Stack keeps its open-range forward and inverse behavior. Input RGB repair
-is absent. Both guards remain separate from raw appearance handoffs and can be
-exercised independently.
+Grade closes the appearance chart after Appearance. **Limit to Gamut** reduces
+chroma at fixed `J_A` and hue to fit the scene working space's `[0, 1024]³`
+RGB cube. The target follows Linear Rec.709, Linear Rec.2020 or ACEScg.
+The limiter maps lightness at or below black to black and lightness at or
+above the white endpoint to white. Disabling it retains signed and over-range
+RGB. Grade Stack keeps its entries open-range and applies the optional limit
+once, after LUT interpolation and conversion to the working space.
 
-H–K repair retains carried energy rather than recovering it by subtracting
-rounded lightness and chroma. Its requested square is rationalized on the
-negative-energy branch. The reference knee, energy repair, bounded lightness
-lift and hue-preserving chroma reduction are unchanged. Negative H keeps the
-raw state for the boundary guard. The graph reuses known chroma and offset
-sockets; static magnitude bounds permit ordinary arithmetic where squared
-operands are provably representable, otherwise scaled norms and explicit
-representational saturation remain active.
+## Capacity resource
 
-## Boundary geometry and native correction
+The `//products/perceptual-grade-next-blender:boundary_resource` target builds
+`output_boundary.npz` (schema 4). It stores one table per working space in
+the order Linear Rec.709, Linear Rec.2020, ACEScg. Each table samples 1,024
+lightness rows centered between black and the white endpoint, and 256 evenly
+spaced hue columns around the full turn. For each sample the build brackets
+the RGB cube intersection and performs 48 bisection steps along the chroma
+ray. A uint16 code stores `log₂(C_max / |J_A|)` over the range −16 to 16.
+
+The loader checks the schema, viewing conditions, white endpoint, dimensions
+and data type. Runtime never regenerates a missing or invalid table. Native
+graphs use a single immutable 256 × 3,072 RGBA32F atlas with the three
+tables stacked vertically. The red channel holds the log saturation.
+
+## Horizontal limit
+
+1. Interpolate log saturation across lightness and wrapped hue, subtract two
+   quantization codes and convert back to saturation. Where adjacent hue
+   samples form a local minimum, smooth the crease between nearby cube faces.
+2. Multiply saturation by `|J_A|` to obtain the chroma limit. Reduce chroma
+   to that value if needed and decode the trial color in the working space.
+3. If the trial falls outside the cube, take one secant step toward the
+   neutral at the same lightness. The first limiting RGB face determines the
+   scale applied to both opponent coordinates. The target sits 0.001 linear
+   units inside that face.
+
+An identity Grade preserves legal source RGB exactly, including samples on
+the cube faces.
+
+## Clipped Only inspection
+
+The Output page plots the scene working space's primaries and white point
+over a CIE 1931 xy diagram. The colored density uses the final pixel
+chromaticities in that space, weighted by alpha. Black has undefined xy
+and contributes no density.
+
+**Clipped Only** isolates the pixels the horizontal limit would change in
+both the diagram and the selected Grade's result preview. With **Limit to
+Gamut** off, these pixels show their original open-range colors. With it on,
+they show the limited colors. Other pixels appear black in the preview.
+The original alpha is preserved throughout.
+
+## Historical sampled-boundary and H–K export implementation
+
+The material below records an earlier implementation. Its sampled AP1
+geometry, H–K export repair, root searches, and acceptance receipts are
+historical and do not describe the current capacity tables or Grade output.
+
+### Historical boundary geometry and native correction
 
 The boundary is parameterized by normalized neutral response `t`, hue `h`,
 and normalized radius `u`, with `C = r_white * t * (1-t) * u`. A fixed
@@ -78,7 +114,7 @@ energy limit it returns AP1 white. Radius and pole-margin diagnostics describe
 the returned value. Scene-space conversion uses that native AP1 value and can
 produce negative Rec.709 channels.
 
-## Independent acceptance
+### Historical independent acceptance
 
 The boundary accuracy limit is **`0.001` absolute error in a limiting native
 AP1 channel**, in linear units on the `[0, 1024]` cube. The independent

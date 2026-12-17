@@ -1,10 +1,11 @@
 # Perceptual Grade Gizmo design
 
-The Gizmo opens on the Linear vectorscope. The Warp tab sits between Linear
-and Tone. Tone contains the Tone Curve and Appearance Distribution.
+For Grade nodes, the Gizmo opens on the Linear vectorscope and has Linear,
+Warp, Tone, and Output tabs. Tone contains the Tone Curve and Appearance
+Distribution. A Grade Stack opens directly on Output, its only tab.
 The Appearance sidebar and the distribution share the same Grade
 settings. The Warp panel has six hue anchors and rebalances neighboring
-controls when a move would fold a sector.
+shape controls when a move would fold a sector.
 
 The Tone Curve plots the prepared Tone mapping with three editable anchors.
 The square marks the fixed 203-nit White knot. Midtones is selected initially. Its maximum is the neutral lightness of the selected peak. Input
@@ -25,8 +26,9 @@ Escape or right-click restores its pre-drag value.
 Undo and redo preserve the open stage, position, size, and selected Tone
 anchor. The scopes refresh for the restored Grade after recovery. Drag an
 edge or corner to resize the panel within the Node Editor. Linear opens with
-a 300-logical-pixel square vectorscope, and Tone opens at 500 by 340 logical
-pixels. Each editor remembers the size of each stage while the Gizmo is open.
+a 300-logical-pixel square vectorscope, Tone opens at 500 by 340 logical
+pixels, and Output opens at 396 by 500 logical pixels. Each editor remembers
+the size of each stage while the Gizmo is open.
 The panel consumes pointer events within its bounds. Keyboard shortcuts and
 drags that began outside the panel still reach Blender.
 
@@ -124,10 +126,28 @@ that distance grows to 30%. When the radial guide turns, the midpoint
 follows it. The line's direction follows the anchor's perpendicular hue
 offset, so the angle between the line and the guide can change.
 
-Selecting a circle or diamond exposes the five numeric controls for that
-hue anchor, including exposure in stops. Perpendicular diamonds and numeric
-controls change only the selected anchor's perpendicular spread and hue
-offset. A diamond follows the pointer from its press-time position. At a
+The short cyan mark on each spoke controls **Exposure Bend**. Drag it along
+the spoke to change the raw input modCAM16 saturation `C / |J_A|` where the
+bend is strongest. The default value 0.50 keeps the base exposure curve.
+Moving inward strengthens the response at middle saturations. Moving
+outward weakens it and can reverse its sign. The bend has no effect on
+neutral colors, and its effect fades at high saturation. Exposure and Bend
+interpolate independently between adjacent input hues.
+
+At zero spread, the default mark sits at raw saturation 0.50, about 74% of
+the chart radius. Changing radial spread or hue offset moves the mark with
+the spoke and leaves the stored Bend value unchanged. Its chart radius is
+`compress(Bend × (1 + radial spread / 100))`.
+
+The mark can move past the radial circle. Where they overlap, drag either
+cyan end to adjust Bend or the circle itself to adjust Warp. If the spoke is
+too short to show a mark, use the anchor's numeric slider.
+
+Selecting a circle, diamond, or Bend mark exposes the six numeric controls
+for that hue anchor, including Exposure in stops and Exposure Bend. A Bend
+drag changes only that anchor's Bend value. Perpendicular diamonds and their
+spread and hue-offset sliders change only the selected anchor's perpendicular
+settings. A diamond follows the pointer from its press-time position. At a
 control or certification limit, it slides along the reachable boundary while
 that brings it closer to the pointer. At minimum spread (−95%), dragging
 across the midpoint guides the diamond around the minimum-length arc. At the
@@ -153,8 +173,8 @@ colors. Larger tints broaden the falloff to preserve invertibility.
 ## Tone Appearance Distribution
 
 The plot fills the left column and shares the Tone Curve's height. It
-measures the selected Grade's final appearance, including Output density and
-saturation compression. It uses the same Compositor input or Shader viewport
+measures the selected Grade's final appearance, including gamut limiting
+when enabled. It uses the same Compositor input or Shader viewport
 context as the other Gizmo scopes. With **Use Bake** active it samples the
 displayed baked RGB output directly.
 
@@ -200,6 +220,39 @@ Opposing hues produce a visible gray trace. Edits to the Grade reuse the
 captured input and recalculate the scopes from the same Grade result.
 Reduced captures include coverage-averaged pixels, particularly at edges.
 Capture failures show an error.
+
+## Output chromaticity diagram
+
+The CIE 1931 xy diagram shows the spectral locus, the line of purples, the
+working-space RGB triangle in orange, and a ring at the white point. Both
+axes use the same scale even when the panel is resized. The plot spans
+0–0.8 in x and 0–0.9 in y. Linear Rec.709 and Linear Rec.2020 use D65.
+ACEScg uses its native AP1 primaries and ACES white. The target and diagram
+follow the active working space automatically.
+
+The colored trace uses the same alpha-weighted density and measured tint as
+Linear and Warp. The plot computes xy from the native working-space XYZ.
+Fully transparent samples, nonfinite samples, and undefined chromaticities
+such as black contribute no trace. A count reports defined samples outside
+the plotted rectangle. This count measures plot coverage. A color inside the
+triangle can still exceed the RGB cube's upper limit.
+
+**Limit to Gamut** starts on. It is the Output page's only grading control.
+It reduces chroma horizontally at fixed hue and achromatic lightness to fit
+the working-space RGB cube from 0 to 1024 per channel. There are no slope
+controls or target selector. Grade Stack applies its own setting once, after
+LUT interpolation and conversion from ACEScg to the working space. Its
+entries remain open-range.
+
+**Clipped Only** starts off. Enable it to isolate pixels the limiter would
+affect, using the unrestricted result to decide which pixels to show.
+With limiting off, inspect their original colors. With limiting on, inspect
+their limited colors. The diagram omits all other samples and the selected
+node's live preview shows black at those pixels, preserving alpha. Other
+nodes sharing the same Grade keep their own output. Inspection temporarily
+uses the live result even when **Use Bake** is active. Leaving Output,
+closing the Gizmo, or changing selection ends inspection. Saving, baking,
+and rendering also end it.
 
 ## Linear scope latency report
 

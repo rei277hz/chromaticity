@@ -30,7 +30,7 @@ runtime = application._runtime
 
 def identity_grade():
     grade = nodes._make_grade()
-    grade.pg_settings.density = 0.
+    grade.pg_settings.limit_to_gamut = False
     return grade
 
 
@@ -197,6 +197,20 @@ def assert_compositor_branch(node, *, use_bake):
     assert selector.inputs[selected_name].links and len(selector.inputs[selected_name].links) == 1
     assert selector.inputs[selected_name].links[0].from_socket == selected_source
     assert not selector.inputs[inactive_name].links
+
+
+def check_baked_inspection(node, branch):
+    key = (2, 3)
+    image = node.pg_bake_image
+    assert node.inputs["Clipped Only"].hide
+    nodes._toggle_output(key, node, "clipped_only")
+    assert node.pg_use_bake and node.pg_bake_image == image
+    branch(node, use_bake=False)
+    assert node.inputs["Clipped Only"].default_value == 1.
+    nodes._end_inspection(key)
+    assert node.pg_use_bake and node.pg_bake_image == image
+    branch(node, use_bake=True)
+    assert node.inputs["Clipped Only"].default_value == 0.
 
 
 def foreground_cycles_settings(scene):
@@ -698,6 +712,7 @@ nodes._bake.write_receipt(shader, old_fingerprint,
                           nodes.bake_routes.backend_signature(
                               nodes.bake_routes.preview(shader, image_context)))
 assert shader.pg_use_bake and nodes._bake.toggle_available(shader)
+check_baked_inspection(shader, assert_shader_branch)
 assert_bake_controls(shader, image_context, "status.bake_stale_inputs", can_bake=True)
 current_shader_signature = nodes._bake.observed_signature(shader, image_context)
 nodes._bake.write_receipt(
@@ -747,6 +762,15 @@ assert nodes._bake.receipt_signature(shader) == nodes._bake.observed_signature(
 assert_bake_controls(shader, image_context)
 assert_shader_branch(shader, use_bake=False)
 shader_wrapper = shader.node_tree
+shader_inputs = tuple(item.name for item in shader_wrapper.interface.items_tree
+                      if item.item_type == "SOCKET" and item.in_out == "INPUT")
+assert shader_inputs == ("Color", "Alpha", "Vector", "Clipped Only"), shader_inputs
+shader_source = next(item for item in shader_wrapper.nodes
+                     if item.bl_idname == "NodeGroupInput")
+shader_live = nodes.bake_graph.marked(shader_wrapper, nodes.bake_graph.LIVE)
+assert any(link.from_socket == shader_source.outputs["Clipped Only"]
+           and link.to_socket == shader_live.inputs["Clipped Only"]
+           for link in shader_wrapper.links)
 shader_selectors = tuple(item for item in shader_wrapper.nodes
                          if item.get(nodes.bake_graph.SELECTOR))
 assert shader_selectors and all(float(item.inputs[0].default_value) == 0.0
@@ -877,16 +901,23 @@ finally:
 shader_values = bake(shader, image_context)
 assert_bake_controls(shader, image_context)
 
-# Blender passes an initially shared node_tree to the copy callback.  Exercise
-# that callback directly in the background fixture before changing the copy.
+# Copying while inspecting must select the bake only on the new wrapper.
+# Blender initially shares the tree and copies the outer socket values.
 copied = nodes.create_node(shader_tree)
 copied.pg_grade = grade_data
-copied.node_tree = shader.node_tree
-nodes.PGShaderGrade.copy(copied, shader)
-link_source(shader_tree, copied, source)
 copied.pg_bake_image = shader.pg_bake_image
 copied.pg_use_bake = True
 assert copied.pg_use_bake, copied.get(nodes.bake_controller.BAKE_ERROR)
+nodes._toggle_output((2, 3), shader, "clipped_only")
+copied.node_tree = shader.node_tree
+copied.inputs["Clipped Only"].default_value = shader.inputs["Clipped Only"].default_value
+nodes.PGShaderGrade.copy(copied, shader)
+assert copied.inputs["Clipped Only"].hide and copied.inputs["Clipped Only"].default_value == 0.
+assert_shader_branch(copied, use_bake=True)
+assert shader.inputs["Clipped Only"].default_value == 1.
+assert_shader_branch(shader, use_bake=False)
+nodes._end_inspection((2, 3))
+link_source(shader_tree, copied, source)
 assert_wrapper_independent(shader, copied)
 
 # Converting a baked Shader Grade drops only its baked Vector input. A failed
@@ -1132,9 +1163,18 @@ comp_grade.pg_use_bake = False
 comp_grade.pg_bake_image = shader.pg_bake_image
 comp_grade.pg_use_bake = True
 assert comp_grade.pg_use_bake, comp_grade.get(nodes.bake_controller.BAKE_ERROR)
+check_baked_inspection(comp_grade, assert_compositor_branch)
 assert_compositor_branch(comp_grade, use_bake=True)
 comp_selector = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.SELECTOR)
 comp_live = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.LIVE)
+comp_inputs = tuple(item.name for item in comp_grade.node_tree.interface.items_tree
+                    if item.item_type == "SOCKET" and item.in_out == "INPUT")
+assert comp_inputs == ("Color", "Clipped Only"), comp_inputs
+comp_source = next(item for item in comp_grade.node_tree.nodes
+                   if item.bl_idname == "NodeGroupInput")
+assert any(link.from_socket == comp_source.outputs["Clipped Only"]
+           and link.to_socket == comp_live.inputs["Clipped Only"]
+           for link in comp_grade.node_tree.links)
 comp_grade.node_tree.links.new(comp_live.outputs["Color"], comp_selector.inputs["Off"])
 assert nodes.bake_graph.structure_valid(comp_grade.node_tree)
 nodes._bake.reconcile((comp_grade,))
@@ -1293,6 +1333,7 @@ stack_source_image = image("Stack Bake Source", source_rgba, 2, 2)
 expected_stack_rgba = source_rgba.copy()
 expected_stack_rgba[:, :3] *= 2.0
 image_stack = nodes.create_stack_node(shader_tree)
+assert image_stack.limit_to_gamut
 image_stack_context = shader_context(material, scene, node=image_stack)
 inverse_entry = image_stack.pg_stack_entries.add()
 inverse_entry.direction = "INVERSE"
@@ -1342,6 +1383,15 @@ inverse_entry.enabled = True
 scene.render.engine = "BLENDER_EEVEE"
 scene.cycles.device = "GPU"
 bpy.context.view_layer.update()
+limited_values = bake(image_stack, image_stack_context)
+boundary = importlib.import_module(extension.__name__ + ".kernel.boundary")
+_, expected_limited, affected = boundary.inspect_rgb(
+    expected_stack_rgba.astype(np.float64), nodes._working_space())
+assert affected[0]
+np.testing.assert_allclose(limited_values.reshape(4, 4), expected_limited,
+                           rtol=0, atol=0.002)
+check_baked_inspection(image_stack, assert_shader_branch)
+image_stack.limit_to_gamut = False
 stack_eevee_values = bake(image_stack, image_stack_context)
 stack_image = image_stack.pg_bake_image
 stack_receipt = nodes._bake.receipt_signature(image_stack)

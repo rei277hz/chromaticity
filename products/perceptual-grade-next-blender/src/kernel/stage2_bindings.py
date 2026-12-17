@@ -25,11 +25,11 @@ PARAMETER_READER_ROLE = "_perceptual_grade_parameter_reader_role"
 PARAMETER_ROLE = "_perceptual_grade_parameter_role"
 PARAMETER_ROLE_BINDING = "_perceptual_grade_parameter_role_"
 
-TEMPLATE_SCHEMA = "perceptual-grade-node-template-v13"
+TEMPLATE_SCHEMA = "perceptual-grade-node-template-v14"
 TEMPLATE_KIND = "_perceptual_grade_template_kind"
 TEMPLATE_VARIANT = "_perceptual_grade_template_variant"
 TEMPLATE_IMAGE_ROLE = "_perceptual_grade_template_image_role"
-TEMPLATE_IMAGE_ROLE_BOUNDARY = "boundary"
+TEMPLATE_IMAGE_ROLE_CAPACITY = "capacity"
 TEMPLATE_IMAGE_ROLE_PARAMETER = "parameter"
 TEMPLATE_IMAGE_ROLE_STACK = "stack_lut"
 

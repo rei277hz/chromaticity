@@ -89,6 +89,7 @@ def _bank_settings(settings, sample_index, anchor_limits):
     )
     warp = replace(
         settings.warp,
+        exposure_bend=((.35, .45, .5, .75, 1.)[sample_index],) * 6,
         radial_hue_offset=_clamped_handle_row(
             settings.warp.radial_hue_offset, variation.warp_hue_offset, 90.),
         perpendicular_hue_offset=_clamped_handle_row(
@@ -103,15 +104,7 @@ def _bank_settings(settings, sample_index, anchor_limits):
         saturation_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
         tone_crossover_width=(0.5, 0.75, 1.0, 1.25, 1.5)[sample_index],
     )
-    knee = (0.45, 0.5, 0.55, 0.6, 0.65)[sample_index]
-    ceiling = (0.9, 1.0, 1.1, 1.2, 1.3)[sample_index]
-    output = replace(
-        settings.output,
-        density=(0.1, 0.2, 0.3, 0.4, 0.5)[sample_index],
-        saturation_compression=True,
-        saturation_knee=knee,
-        saturation_ceiling=ceiling,
-    )
+    output = replace(settings.output, limit_to_gamut=sample_index % 2 == 0)
     return replace(settings, linear=linear, tone=tone, warp=warp, adaptance=adaptance,
                    appearance=appearance, output=output)
 
