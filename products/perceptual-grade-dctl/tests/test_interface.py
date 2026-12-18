@@ -6,6 +6,15 @@ from tests.support import oracle
 from tests.support.dctl import LOCALES, STAGES, body, controls, entry, filename
 
 CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
+OUTPUT_SLIDERS = {
+    "magentaThreshold": ("Magenta Threshold", "品红色阈值", (.8, 0, 1, .001)),
+    "magentaLimit": ("Magenta Limit", "品红色上限", (1, 1, 2, .001)),
+    "yellowThreshold": ("Yellow Threshold", "黄色阈值", (.8, 0, 1, .001)),
+    "yellowLimit": ("Yellow Limit", "黄色上限", (1, 1, 2, .001)),
+    "cyanThreshold": ("Cyan Threshold", "青色阈值", (.8, 0, 1, .001)),
+    "cyanLimit": ("Cyan Limit", "青色上限", (1, 1, 2, .001)),
+    "rollOff": ("Roll-off", "滚降", (1.2, .5, 4, .01)),
+}
 
 
 class InterfaceTests(unittest.TestCase):
@@ -93,6 +102,25 @@ class InterfaceTests(unittest.TestCase):
                 if stage == "output":
                     self.assertNotIn("PG_FOCUS_", english)
 
+    def test_output_controls(self):
+        for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
+            ui = {item["name"]: item for item in controls(oracle.source("output", locale))}
+            self.assertEqual(list(ui), ["limitToGamut", "outputGamut", *OUTPUT_SLIDERS, "direction"])
+            switch = ui["limitToGamut"]
+            self.assertEqual((switch["type"], switch["default"]), ("DCTLUI_CHECK_BOX", 1))
+            self.assertEqual(switch["label"], "Limit to Gamut" if locale == "en" else "限制到色域")
+            selector = ui["outputGamut"]
+            self.assertEqual((selector["label"], selector["type"], selector["default"]),
+                             (selector_label, "DCTLUI_COMBO_BOX", 0))
+            self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
+            self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
+            for name, (english, chinese, limits) in OUTPUT_SLIDERS.items():
+                with self.subTest(locale=locale, slider=name):
+                    slider = ui[name]
+                    self.assertEqual(slider["type"], "DCTLUI_SLIDER_FLOAT")
+                    self.assertEqual(slider["label"], english if locale == "en" else chinese)
+                    self.assertEqual(tuple(slider[key] for key in ("default", "min", "max", "step")), limits)
+
     def test_public_transform_signature_and_return(self):
         expected = "intp_Width,intp_Height,intp_X,intp_Y,floatp_R,floatp_G,floatp_B"
         for stage in STAGES:
@@ -123,26 +151,12 @@ class InterfaceTests(unittest.TestCase):
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
-            "output": {"limitToGamut", "outputGamut", "direction"},
+            "output": {"limitToGamut", "outputGamut", *OUTPUT_SLIDERS, "direction"},
         }
         for stage in STAGES:
             with self.subTest(stage=stage):
                 records = {item["name"]: item for item in oracle.ui(stage)}
                 self.assertEqual(records.keys(), expected[stage])
-                if stage == "output":
-                    self.assertEqual(list(records), ["limitToGamut", "outputGamut", "direction"])
-                    self.assertEqual((records["limitToGamut"]["type"], records["limitToGamut"]["default"]),
-                                     ("DCTLUI_CHECK_BOX", 1))
-                    for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
-                        ui = {item["name"]: item for item in controls(oracle.source(stage, locale))}
-                        selector = ui["outputGamut"]
-                        self.assertEqual((selector["label"], selector["type"], selector["default"]),
-                                         (selector_label, "DCTLUI_COMBO_BOX", 0))
-                        self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
-                        self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
-                    translated = {item["name"]: item["label"]
-                                  for item in controls(oracle.source(stage, "zh_HANS"))}
-                    self.assertEqual(translated["limitToGamut"], "限制到色域")
                 self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
                 if "peakNits" in records:
                     self.assertEqual(records["peakNits"]["default"], 1)

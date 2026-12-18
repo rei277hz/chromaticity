@@ -121,10 +121,13 @@ def apply(stage, values, controls):
     if stage == "input_new":
         return cone_reference.from_xyz(values)
     if stage == "output":
+        secondaries = ("cyan", "magenta", "yellow")
         return cone_reference.output(
             values, gamut=controls.get("outputGamut", 0),
-            limit=bool(controls.get("limitToGamut", 1)),
-            inverse=bool(controls.get("direction", 0)))
+            limit=controls.get("limitToGamut", 1), inverse=controls.get("direction", 0),
+            thresholds=tuple(controls.get(color + "Threshold", .8) for color in secondaries),
+            limits=tuple(controls.get(color + "Limit", 1.) for color in secondaries),
+            roll_off=controls.get("rollOff", 1.2))
     if stage == "warp6":
         return warp6(values, controls)
 

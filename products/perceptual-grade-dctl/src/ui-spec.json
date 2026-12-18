@@ -547,6 +547,83 @@
     "tooltip_id": "output.tooltip.gamut"
   },
   {
+    "stages": ["output"],
+    "name": "magentaThreshold",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.8,
+    "min": 0,
+    "max": 1,
+    "step": 0.001,
+    "label_id": "output.magentaThreshold",
+    "tooltip_id": "output.tooltip.threshold"
+  },
+  {
+    "stages": ["output"],
+    "name": "magentaLimit",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 1,
+    "max": 2,
+    "step": 0.001,
+    "label_id": "output.magentaLimit",
+    "tooltip_id": "output.tooltip.limit"
+  },
+  {
+    "stages": ["output"],
+    "name": "yellowThreshold",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.8,
+    "min": 0,
+    "max": 1,
+    "step": 0.001,
+    "label_id": "output.yellowThreshold",
+    "tooltip_id": "output.tooltip.threshold"
+  },
+  {
+    "stages": ["output"],
+    "name": "yellowLimit",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 1,
+    "max": 2,
+    "step": 0.001,
+    "label_id": "output.yellowLimit",
+    "tooltip_id": "output.tooltip.limit"
+  },
+  {
+    "stages": ["output"],
+    "name": "cyanThreshold",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.8,
+    "min": 0,
+    "max": 1,
+    "step": 0.001,
+    "label_id": "output.cyanThreshold",
+    "tooltip_id": "output.tooltip.threshold"
+  },
+  {
+    "stages": ["output"],
+    "name": "cyanLimit",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 1,
+    "max": 2,
+    "step": 0.001,
+    "label_id": "output.cyanLimit",
+    "tooltip_id": "output.tooltip.limit"
+  },
+  {
+    "stages": ["output"],
+    "name": "rollOff",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1.2,
+    "min": 0.5,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "output.rollOff",
+    "tooltip_id": "output.tooltip.rollOff"
+  },
+  {
     "stages": [
       "output"
     ],
@@ -567,6 +644,6 @@
       ]
     ],
     "label_id": "cone.direction",
-    "tooltip_id": "cone.tooltip.direction"
+    "tooltip_id": "output.tooltip.direction"
   }
 ]

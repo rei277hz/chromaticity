@@ -230,6 +230,9 @@ class NumericalTests(unittest.TestCase):
         wire = np.vstack((cone.from_xyz(SAMPLES), cone.from_xyz(cone.WHITE * 2048.), ray)).astype("f4")
         results = [self.compare("output", wire, dict(outputGamut=gamut)) for gamut in range(3)]
         np.testing.assert_array_equal(results[0], oracle.run("output", wire))
+        for settings in (dict(cyanThreshold=.1, magentaThreshold=1., yellowThreshold=0., rollOff=4.),
+                         dict(cyanThreshold=1., magentaThreshold=1., yellowThreshold=1., cyanLimit=2.)):
+            np.testing.assert_array_equal(results[0], oracle.run("output", wire, settings))
         for gamut, result in enumerate(results):
             rgb = result @ cone.output_gamut_matrix(gamut).T
             self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)), (gamut, rgb))
@@ -257,6 +260,62 @@ class NumericalTests(unittest.TestCase):
             np.testing.assert_allclose(result.q[:, 1] / ja, -expected, atol=2.e-5, rtol=2.e-4)
             np.testing.assert_allclose(result.q[:, 2] / ja, 0., atol=2.e-5)
 
+    def test_output_uses_aces_shoulder_up_to_limit(self):
+        ja = 100.
+        capacity = ja * cone.capacity_saturation(ja, -1., 0., 0)
+        x = np.unique(np.r_[np.linspace(0., 2., 81), .799, .8, .801, 1.25])
+        wire = cone.response(ja, -x * capacity, 0.).astype("f4")
+        for threshold, limit, power in ((.8, 1.25, 1.2), (.8, 1.25, 1.), (0., 2., .5),
+                                        (.8, 1.25, 4.), (.999, 2., 4.), (.8, 1.001, 1.2)):
+            with self.subTest(threshold=threshold, limit=limit, power=power):
+                settings = dict(cyanThreshold=threshold, magentaThreshold=threshold,
+                                yellowThreshold=threshold, cyanLimit=limit, magentaLimit=limit,
+                                yellowLimit=limit, rollOff=power)
+                xyz = self.compare("output", wire, settings)
+                result = cone.appearance(cone.from_xyz(xyz))
+                # ACES 1.3 Reference Gamut Compression, Eq. 4, capped at finite reach.
+                span = limit - threshold
+                scale = span / ((span / (1. - threshold)) ** power - 1.) ** (1. / power)
+                excess = np.maximum(x - threshold, 0.)
+                expected = np.minimum(x, threshold) + excess / (1. + (excess / scale) ** power) ** (1. / power)
+                measured = -result.q[:, 1] / capacity
+                np.testing.assert_allclose(result.ja, ja, atol=1.e-3)
+                np.testing.assert_allclose(result.q[:, 2] / capacity, 0., atol=2.e-5)
+                np.testing.assert_allclose(measured, np.minimum(expected, 1.), atol=2.e-4)
+                self.assertTrue(np.all(np.diff(measured) >= -2.e-5))
+                self.assertTrue(np.all(measured <= np.minimum(x, 1.) + 2.e-5))
+
+    def test_output_blends_boundary_deficits_before_compression(self):
+        np.testing.assert_allclose(cone.output_weights([1., .5, 0.]), [0., 1. / 17., 16. / 17.])
+        np.testing.assert_allclose(cone.output_weights([1., 0., 0.]), [0., .5, .5])
+        rgb = np.array([[0., 1., 1.], [1., 0., 1.], [1., 1., 0.], [1., .5, 0.], [1., 0., 0.]])
+        for gamut in range(3):
+            with self.subTest(gamut=gamut):
+                to_rgb = cone.output_gamut_matrix(gamut)
+                state = cone.appearance(cone.from_xyz(rgb @ np.linalg.inv(to_rgb).T))
+                units = state.q[:, 1:] / np.linalg.norm(state.q[:, 1:], axis=1)[:, None]
+                radii = np.array([j * cone.capacity_saturation(j, *unit, gamut)
+                                  for j, unit in zip(state.ja, units)])
+                wire = cone.response(state.ja, *(units * radii[:, None] * 1.06).T).astype("f4")
+                settings = dict(outputGamut=gamut, cyanThreshold=.45, magentaThreshold=.65,
+                                yellowThreshold=.8, cyanLimit=1.8, magentaLimit=1.4, yellowLimit=1.2)
+                xyz = self.compare("output", wire, settings)
+                result = cone.appearance(cone.from_xyz(xyz))
+                np.testing.assert_allclose(result.ja, state.ja, atol=2.e-3)
+                np.testing.assert_allclose(result.q[:, 1:] / np.linalg.norm(result.q[:, 1:], axis=1)[:, None],
+                                           units, atol=5.e-5)
+                mapped_rgb = xyz @ to_rgb.T
+                self.assertTrue(np.all((mapped_rgb > 0.) & (mapped_rgb < 1024.)))
+                restored = self.compare("output", xyz, dict(settings, direction=1))
+                self.assert_stage_close(restored, wire)
+
+                # Both M and Y clip individually. Around red the blended T < 1 and L > 1.
+                crossed = dict(outputGamut=gamut, magentaThreshold=1., magentaLimit=1.5,
+                               yellowThreshold=.5, yellowLimit=1.)
+                red = self.compare("output", wire[-1:], crossed)
+                self.assertLess(np.linalg.norm(cone.appearance(cone.from_xyz(red)).q[0, 1:]),
+                                .98 * radii[-1])
+
     def test_inverse_rejects_horizontally_clipped_colors(self):
         angles = np.deg2rad(np.arange(0., 360., 15.))
         heights = [40., 100., .8 * cone.CUBE_WHITE_J, .98 * cone.CUBE_WHITE_J]
@@ -269,14 +328,21 @@ class NumericalTests(unittest.TestCase):
                 radius = np.array([j * cone.capacity_saturation(j, *unit, gamut)
                                    for j, unit in zip(ja, directions)])
                 wire = cone.response(ja, *(1.5 * radius[:, None] * directions).T).astype("f4")
-                xyz = oracle.run("output", wire, dict(outputGamut=gamut))
-                restored = oracle.run("output", xyz, dict(outputGamut=gamut, direction=1), x=60)
-                np.testing.assert_allclose(restored, np.tile(magenta, (len(xyz), 1)), rtol=1.e-6)
+                default = oracle.run("output", wire, dict(outputGamut=gamut))
+                for reach in (1., 1.25):
+                    controls = dict(outputGamut=gamut, cyanLimit=reach, magentaLimit=reach, yellowLimit=reach)
+                    xyz = oracle.run("output", wire, controls)
+                    np.testing.assert_array_equal(xyz, default)
+                    restored = oracle.run("output", xyz, dict(controls, direction=1), x=60)
+                    np.testing.assert_allclose(restored, np.tile(magenta, (len(xyz), 1)), rtol=1.e-6)
 
     def test_output_diagnoses_invalid_controls(self):
         wire = cone.from_xyz(SAMPLES[:1])
         magenta = rgb_matrix("Linear Rec.709") @ [1., 0., 1.]
-        for settings in ({"outputGamut": -1}, {"outputGamut": 3}, {"limitToGamut": 2}, {"direction": 2}):
+        for settings in ({"outputGamut": -1}, {"outputGamut": 3}, {"limitToGamut": 2}, {"direction": 2},
+                         {"cyanThreshold": -.001}, {"magentaThreshold": 1.001}, {"yellowThreshold": np.nan},
+                         {"magentaLimit": .999}, {"cyanLimit": 2.001}, {"yellowLimit": np.inf},
+                         {"rollOff": .49}, {"rollOff": 4.01}):
             with self.subTest(settings=settings):
                 np.testing.assert_allclose(oracle.run("output", wire, settings, x=60),
                                            magenta[None, :], rtol=1.e-6)
@@ -287,6 +353,11 @@ class NumericalTests(unittest.TestCase):
         open_result = self.compare("output", wire, settings)
         rec709 = oracle.run("output", wire, dict(settings, outputGamut=2))
         np.testing.assert_array_equal(open_result.view("u4"), rec709.view("u4"))
+        for edit in (dict(cyanLimit=2., magentaLimit=1.8, yellowLimit=1.4), dict(rollOff=np.nan)):
+            bypass = self.compare("output", wire, settings | edit)
+            np.testing.assert_array_equal(open_result, bypass)
+            inverse = self.compare("output", bypass, dict(settings | edit, direction=1))
+            self.assert_stage_close(inverse, wire)
         limited = oracle.run("output", wire, dict(settings, limitToGamut=1))
         self.assertGreater(np.max(np.abs(limited - open_result)), 1.e-4)
 

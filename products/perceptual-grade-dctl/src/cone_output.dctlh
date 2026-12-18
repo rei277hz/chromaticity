@@ -97,6 +97,92 @@ __DEVICE__ float pg_output_capacity_saturation(float ja, float a, float b, int g
     return saturation;
 }
 
+typedef struct { float threshold; float limit; int valid; } PGOutputCurve;
+
+__DEVICE__ int pg_output_controls_valid(float3 thresholds, float3 limits, float rolloff_value) {
+    return color_finite3(thresholds) && thresholds.x >= 0.0f && thresholds.x <= 1.0f &&
+           thresholds.y >= 0.0f && thresholds.y <= 1.0f &&
+           thresholds.z >= 0.0f && thresholds.z <= 1.0f &&
+           color_finite3(limits) && limits.x >= 1.0f && limits.x <= 2.0f &&
+           limits.y >= 1.0f && limits.y <= 2.0f && limits.z >= 1.0f && limits.z <= 2.0f &&
+           color_finite(rolloff_value) && rolloff_value >= 0.5f && rolloff_value <= 4.0f;
+}
+
+/*
+ * Derive the CMY control weights from normalized channel deficits at the
+ * atlas boundary. Raising deficits relative to the largest to the fourth
+ * power keeps an RGB secondary local to its corresponding control while
+ * allowing smooth overlap as the active cube face changes.
+ */
+__DEVICE__ PGOutputCurve pg_output_curve_at_boundary(float ja, float a, float b,
+                                                      float capacity, int gamut,
+                                                      float3 thresholds, float3 limits) {
+    float chroma = pg_hypot(a, b);
+    float3 unit = make_float3(a / chroma, b / chroma, 0.0f);
+    PGValue decoded = pg_xyz_from_response(pg_response_from_ja_ab(
+        ja, unit.x * capacity, unit.y * capacity));
+    PGOutputCurve curve;
+    curve.valid = 0;
+    if (!decoded.valid) return curve;
+    PGOutputGamut selected = pg_output_gamut(gamut);
+    float3 rgb = color_mv(selected.high, decoded.v) + color_mv(selected.low, decoded.v);
+    if (!color_finite3(rgb)) return curve;
+    float achromatic = _fmaxf(rgb.x, _fmaxf(rgb.y, rgb.z));
+    float3 deficit = make_float3(_fmaxf(achromatic - rgb.x, 0.0f),
+                                 _fmaxf(achromatic - rgb.y, 0.0f),
+                                 _fmaxf(achromatic - rgb.z, 0.0f));
+    float largest = _fmaxf(deficit.x, _fmaxf(deficit.y, deficit.z));
+    float3 weights;
+    if (largest > 0.0f && color_finite(largest)) {
+        float3 relative = deficit / largest;
+        weights = relative * relative;
+        weights = weights * weights;
+        float total = weights.x + weights.y + weights.z;
+        weights = total > 0.0f ? weights / total : make_float3(1.0f / 3.0f,
+                                                               1.0f / 3.0f,
+                                                               1.0f / 3.0f);
+    } else {
+        weights = make_float3(1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f);
+    }
+    curve.threshold = color_dot(weights, thresholds);
+    curve.limit = color_dot(weights, limits);
+    curve.valid = color_finite(curve.threshold) && color_finite(curve.limit);
+    return curve;
+}
+
+/* ACES 1.3's parametric shoulder, expressed against local boundary capacity. */
+__DEVICE__ float pg_output_compress(float input, float threshold, float limit, float rolloff_value) {
+    if (limit <= 1.0f || threshold >= 1.0f) return _fminf(input, 1.0f);
+    if (input <= threshold) return input;
+    if (input >= limit) return 1.0f;
+    float width = 1.0f - threshold;
+    float ratio = width / (limit - threshold);
+    float curve = 1.0f - _powf(ratio, rolloff_value);
+    float excess = (input - threshold) / width;
+    float shoulder = (input - threshold) /
+                     _powf(1.0f + curve * _powf(excess, rolloff_value), 1.0f / rolloff_value);
+    return _fminf(1.0f, threshold + shoulder);
+}
+
+/* Exact inverse over the open interval between threshold and the boundary. */
+__DEVICE__ PGValue pg_output_uncompress(float output, float threshold, float limit,
+                                         float rolloff_value) {
+    if (!color_finite(output) || output < 0.0f || output >= 1.0f)
+        return pg_value(color_zero3(), 0);
+    if (limit <= 1.0f || threshold >= 1.0f || output <= threshold)
+        return pg_value(make_float3(output, 0.0f, 0.0f), 1);
+    float width = 1.0f - threshold;
+    float ratio = width / (limit - threshold);
+    float curve = 1.0f - _powf(ratio, rolloff_value);
+    float relative = (output - threshold) / width;
+    float denominator = 1.0f - curve * _powf(relative, rolloff_value);
+    if (!color_finite(denominator) || denominator <= 0.0f)
+        return pg_value(color_zero3(), 0);
+    float input = threshold + (output - threshold) /
+                  _powf(denominator, 1.0f / rolloff_value);
+    return pg_value(make_float3(input, 0.0f, 0.0f), color_finite(input));
+}
+
 __DEVICE__ int pg_output_inside_cube(float3 xyz, int gamut) {
     // The shared representable white is also the image of every clipped
     // over-white neutral, so it has no unique inverse.
@@ -122,9 +208,12 @@ __DEVICE__ int pg_output_inside_limit(float ja, float chroma, float a, float b, 
     return chroma < repaired - roundoff;
 }
 
-__DEVICE__ PGValue pg_cone_output(float3 wire, int limit, int gamut, int inverseMode) {
+__DEVICE__ PGValue pg_cone_output(float3 wire, int limit, int gamut, float3 thresholds,
+                                  float3 limits, float rolloff_value, int inverseMode) {
     if (!color_finite3(wire) || (inverseMode != 0 && inverseMode != 1) ||
         gamut < 0 || gamut > 2 || (limit != 0 && limit != 1))
+        return pg_value(color_zero3(), 0);
+    if (limit && !pg_output_controls_valid(thresholds, limits, rolloff_value))
         return pg_value(color_zero3(), 0);
     if (inverseMode) {
         if (limit && !pg_output_inside_cube(wire, gamut)) return pg_value(color_zero3(), 0);
@@ -141,13 +230,47 @@ __DEVICE__ PGValue pg_cone_output(float3 wire, int limit, int gamut, int inverse
     float ja = pg_ja(state.e);
     float a = state.q.y, b = state.q.z;
     float chroma = pg_hypot(a, b);
-    if (inverseMode) return pg_value(wire, pg_output_inside_limit(ja, chroma, a, b, gamut));
+    if (inverseMode) {
+        if (!pg_output_inside_limit(ja, chroma, a, b, gamut))
+            return pg_value(color_zero3(), 0);
+        if (limits.x == 1.0f && limits.y == 1.0f && limits.z == 1.0f)
+            return pg_value(wire, 1);
+        if (chroma == 0.0f) return pg_value(wire, 1);
+        float capacity = ja * pg_output_capacity_saturation(ja, a, b, gamut);
+        if (capacity <= 0.0f) return pg_value(color_zero3(), 0);
+        PGOutputCurve curve = pg_output_curve_at_boundary(ja, a, b, capacity, gamut,
+                                                          thresholds, limits);
+        if (!curve.valid) return pg_value(color_zero3(), 0);
+        if (curve.limit <= 1.0f || curve.threshold >= 1.0f)
+            return pg_value(wire, 1);
+        if (chroma / capacity <= curve.threshold)
+            return pg_value(wire, 1);
+        PGValue sourceRatio = pg_output_uncompress(chroma / capacity, curve.threshold,
+                                                  curve.limit, rolloff_value);
+        if (!sourceRatio.valid) return pg_value(color_zero3(), 0);
+        float scale = sourceRatio.v.x * capacity / chroma;
+        float3 restored = pg_response_from_ja_ab(ja, a * scale, b * scale);
+        return pg_value(restored, color_finite3(restored) && pg_cone_valid(restored));
+    }
 
     if (ja <= 0.0f) return pg_value(color_zero3(), 1);
     if (ja >= PG_CUBE_WHITE_J) return pg_value(PG_CUBE_WHITE_XYZ, 1);
     if (chroma == 0.0f) return pg_xyz_from_response(wire);
     float capacity = ja * pg_output_capacity_saturation(ja, a, b, gamut);
     float mapped = _fminf(chroma, capacity);
+    if (capacity > 0.0f && (limits.x > 1.0f || limits.y > 1.0f || limits.z > 1.0f)) {
+        PGOutputCurve curve = pg_output_curve_at_boundary(ja, a, b, capacity, gamut,
+                                                          thresholds, limits);
+        if (!curve.valid) return pg_value(color_zero3(), 0);
+        if (curve.limit > 1.0f && curve.threshold < 1.0f) {
+            float ratio = chroma / capacity;
+            if (ratio > curve.threshold) {
+                float compressed = pg_output_compress(ratio, curve.threshold,
+                                                      curve.limit, rolloff_value);
+                mapped = capacity * compressed;
+            }
+        }
+    }
     mapped = pg_output_lookup_fix(ja, mapped, a * mapped / chroma, b * mapped / chroma, gamut);
     float scale = mapped / chroma;
     return pg_xyz_from_response(pg_response_from_ja_ab(ja, a * scale, b * scale));

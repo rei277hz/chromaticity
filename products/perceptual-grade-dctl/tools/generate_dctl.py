@@ -178,7 +178,9 @@ def stage_call(stage):
     if stage == "input":
         return "", "pg_cone_input(pixel)"
     if stage == "output":
-        return "", "pg_cone_output(pixel, limitToGamut, outputGamut, direction)"
+        return "", ("pg_cone_output(pixel, limitToGamut, outputGamut, "
+                    "make_float3(cyanThreshold, magentaThreshold, yellowThreshold), "
+                    "make_float3(cyanLimit, magentaLimit, yellowLimit), rollOff, direction)")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 

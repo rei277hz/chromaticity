@@ -12,7 +12,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and tonal chroma |
-| `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional horizontal gamut limiting |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional J–C gamut compression and limiting |
 
 ## Install and use
 
@@ -27,10 +27,11 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    the LUT folder and install the seven English files or the seven Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
-   For existing grades, keep a copy of the previous DCTLs. The four previous
-   Output variants have been retired. Their compression, slope, focus and
-   density settings have no exact translation. Recreate the look with Warp
-   Exposure and Exposure Bend, then review it with the new XYZ Output.
+   For existing grades, keep a copy of the previous DCTLs. Older Output
+   compression, slope, focus and density settings have no exact translation.
+   Recreate output behavior with the new Threshold, Limit and Roll-off
+   controls. Use Warp Exposure and Exposure Bend for grading changes, then
+   review the result with XYZ Output.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
@@ -115,20 +116,60 @@ near neutral before converting stops to a multiplier.
 ## XYZ Output
 
 XYZ Output converts physical cone responses to linear XYZ D65. **Output
-Gamut** selects the RGB cube used for limiting. **Limit to Gamut** defaults
-on and uses a separate **[0,1024]³** boundary in the selected gamut. ACEScg
-AP1 (default) uses Bradford adaptation from D65 to ACES white. Rec.2020 and
-Rec.709 use D65 directly. Nonpositive lightness maps to black. Lightness
-at or above cube white maps to cube white. Between these endpoints, the
-limiter caps chroma along each hue ray at fixed lightness. Turning off
-limiting preserves signed colors.
+Gamut** selects the RGB cube and its J–C boundary atlas. **Limit to Gamut**
+defaults on. The selected boundary is a separate **[0,1024]³** RGB cube.
+ACEScg AP1 (default) uses Bradford adaptation from D65 to ACES white. Rec.2020
+and Rec.709 use D65 directly. Nonpositive lightness maps to black. Lightness
+at or above cube white maps to cube white. Between these endpoints, output
+preserves J and hue while it maps chroma against the local atlas capacity.
+Turning **Limit to Gamut** off bypasses both compression and clipping and
+preserves signed colors.
 
-With limiting on, **Inverse** accepts only colors strictly inside the RGB
-cube, above black and below cube white. Chromatic colors must also lie
-below the capacity atlas boundary after RGB face correction. A small
-float32 safety margin rejects colors too close to that boundary to
-distinguish from clipped colors. An invalid inverse produces magenta, as do
-invalid cone data and uncertifiable Warp sectors.
+The six hue controls are **Magenta Threshold** and **Magenta Limit**,
+**Yellow Threshold** and **Yellow Limit**, and **Cyan Threshold** and **Cyan
+Limit**. Their influence follows the selected gamut's RGB boundary. At each J
+and hue, the boundary's red, green and blue deficits determine normalized
+weights for cyan, magenta and yellow, respectively. Each deficit is divided
+by the largest deficit, raised to the fourth power, then normalized. A tie
+between two largest deficits gives those controls equal weight. The weights
+are nonnegative and sum to one, so their blend stays within the slider values
+and cannot overshoot them.
+
+Each **Threshold** defaults to 0.80 and marks where compression starts as a
+fraction of local boundary chroma. Each **Limit** defaults to 1.00. At 1.00,
+the existing hard boundary limiter is retained. Raising a Limit enables the
+shoulder. The blended Limit is the finite input reach, measured in multiples
+of boundary chroma, that maps to the boundary. For example, 1.25 maps 125%
+of local boundary chroma to the boundary. Inputs beyond the reach clip there.
+The shared **Roll-off** defaults to 1.20 and shapes the transition from
+Threshold to Limit using the [ACES 1.3 parametric shoulder](https://docs.acescentral.com/rgc/specification/).
+If `x` is input chroma divided by local boundary capacity, `t` is the blended
+Threshold, `l` is the blended Limit and `p` is Roll-off, then within the
+shoulder the output ratio is
+
+```text
+w = 1 − t
+k = 1 − (w / (l − t))^p
+f(x) = t + (x − t) / (1 + k ((x − t) / w)^p)^(1/p)
+```
+
+Below `t`, chroma is unchanged. At and beyond `l`, the output reaches the
+boundary and clips there. The expression maps `t` to itself and `l` exactly
+to one boundary capacity.
+
+This ACES-inspired adaptation uses the J–C atlas to measure capacity and
+derive the secondary-hue controls. It preserves J and hue, and the existing
+RGB face correction keeps the mapped color inside the selected cube. The
+ACES reference performs channel-wise compression, which can change hue and
+lightness. Here compression and clipping form one horizontal J–C mapping.
+
+With gamut limiting on, **Inverse** accepts only colors strictly inside the
+RGB cube, above black and below cube white. Chromatic colors must also lie
+below the atlas boundary after RGB face correction. A small float32 safety
+margin rejects colors too close to that boundary to distinguish from clipped
+colors. Interior colors compressed before their Limit remain invertible.
+Colors clipped at the boundary have no unique inverse and produce magenta,
+as do invalid cone data and uncertifiable Warp sectors.
 
 ## Tone curve overlay
 
