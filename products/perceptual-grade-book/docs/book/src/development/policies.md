@@ -124,8 +124,8 @@ compensation, control-family isolation, and forward/inverse round trips. The
 reference model also records a conservative analytic box and its
 invertibility witness. All six anchors in this box can simultaneously use
 independent radial and perpendicular spreads in [-10%, 10%], hue offsets in
-[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp half-influence
-saturation range [0.05, 1] preserves this guarantee. Exposure scales each
+[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp Neutral Protection
+range [0.05, 1] preserves this guarantee. Exposure scales each
 source ray by a positive factor and leaves the hue compensation decision
 independent of the six stops and the saturation setting. The local matrix's
 squared Frobenius distance from identity is at most
@@ -436,8 +436,8 @@ Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
 The first 257 texels hold the Tone residual's value, slope, and curvature at
 the endpoints of its 256 lookup cells.
 The remaining used texels hold conversion matrices, Tone anchors and scalars,
-stage flags, the six Warp anchors and their exposure midpoint, the four
-Adaptance targets and their range, and the Appearance controls. Output edits leave both banks untouched.
+stage flags, the six Warp anchors and Neutral Protection, the four
+Adaptance targets, and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
 Before selection, the consumer checks the parameter schema, the
@@ -613,8 +613,8 @@ fingerprint version makes older receipts stale while keeping their valid baked
 Images selectable.
 
 The bake settings digest uses the same Linear, Tone, and Grade field lists as
-the host. It records Warp anchors and exposure midpoint, Tone controls,
-Adaptance targets and range, Appearance controls, and Output settings. The
+the host. It records Warp anchors and Neutral Protection, Tone controls,
+Adaptance targets, Appearance controls, and Output settings. The
 target, its enabled Stack entries, and live upstream Grades or Stacks
 therefore contribute their numerical settings to the receipt.
 

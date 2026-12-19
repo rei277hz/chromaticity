@@ -23,7 +23,8 @@ class GeneratorsTest(unittest.TestCase):
         self.assertEqual(data['lut_minimum'], 0.0)
         self.assertEqual(data['lut_maximum'], 1024.0)
         self.assertEqual(data['warp_exposure_effectiveness'], {
-            'half_influence_saturation': 0.25})
+            'neutral_protection': 0.25})
+        self.assertEqual(set(data['adaptance']), {'targets'})
         self.assertEqual(data['output_rgb_compression'], {
             'channel': 'red', 'peak': 1.0, 'gamut': 'ap1',
             'thresholds': [0.4, 0.6, 0.8], 'limit': 1.25,

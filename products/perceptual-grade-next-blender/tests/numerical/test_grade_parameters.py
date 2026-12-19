@@ -16,7 +16,6 @@ from color_tools.kernel import (
     prepare,
 )
 from color_tools.kernel.grade_parameters import (
-    ADAPTANCE_SCALARS_SLOT,
     ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT,
     APPEARANCE_SLOPE_SLOT,
@@ -53,7 +52,7 @@ def _settings():
         tone=ToneSettings(black_compression_nits=2.),
         warp=Warp6Settings(
             exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
-            half_influence_saturation=.625,
+            neutral_protection=.625,
             radial_spread=(2., -3., 4., -5., 6., -7.),
             radial_hue_offset=(1., -2., 3., -4., 5., -6.),
             perpendicular_spread=(7., -8., 9., -10., 11., -12.),
@@ -61,7 +60,6 @@ def _settings():
         ),
         adaptance=AdaptanceSettings(
             targets=((1., -2.), (3., -4.), (5., -6.), (7., -8.)),
-            half_influence_saturation=.4,
         ),
         appearance=AppearanceSettings(
             saturation_contrast=.8, saturation_pivot=.7,
@@ -130,15 +128,12 @@ class GradeParameterTests(unittest.TestCase):
             (appearance.shadow_chroma, appearance.highlight_chroma,
              appearance.tone_crossover_width, 1.),
         )
-        np.testing.assert_allclose(
-            pixels[ADAPTANCE_SCALARS_SLOT, :2],
-            (self.settings.adaptance.half_influence_saturation, 1.),
-        )
+        self.assertEqual(ADAPTANCE_TARGET_SLOTS[0], GRADE_FLAGS_SLOT + 1)
         np.testing.assert_allclose(
             pixels[ADAPTANCE_TARGET_SLOTS, :2], self.settings.adaptance.targets,
         )
         self.assertEqual(pixels[WARP_SCALARS_SLOT, 0],
-                         self.settings.warp.half_influence_saturation)
+                         self.settings.warp.neutral_protection)
         for index in range(6):
             slot = WARP_ANCHOR_SLOTS[2 * index]
             warp = self.settings.warp

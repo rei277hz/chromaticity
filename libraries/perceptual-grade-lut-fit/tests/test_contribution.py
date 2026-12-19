@@ -22,12 +22,12 @@ class ContributionTests(unittest.TestCase):
         stages_, omitted, studies = design.experiments()
         self.assertEqual(len(stages_), 64)
         self.assertEqual(stages_[32].degrees, 7)
-        self.assertEqual(stages_[63].degrees, 72)
-        self.assertEqual(omitted[design.OUTPUT].degrees, 65)
-        self.assertEqual(omitted[design.NITS].degrees, 69)
+        self.assertEqual(stages_[63].degrees, 71)
+        self.assertEqual(omitted[design.OUTPUT].degrees, 64)
+        self.assertEqual(omitted[design.NITS].degrees, 68)
         self.assertEqual(len(studies["Saturation"][1]), 4)
         configs = design.configurations()
-        self.assertEqual(len(configs), 93)  # 64 subsets, 21 extra knockouts, 8 extra comparisons.
+        self.assertEqual(len(configs), 89)  # 64 subsets, 20 extra knockouts, 5 extra comparisons.
         self.assertEqual(len(configs), len({c.key for c in configs}))
         tasks = list(search.jobs(configs))
         self.assertEqual(len(tasks), 4 * (len(configs) - 1) + 1)
@@ -35,11 +35,10 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual([label for c, label in tasks if c == stages_[63]], list(design.STARTS))
         self.assertEqual(studies["Exposure and tone (common scale)"][1][0].degrees,
                          omitted[design.EXPOSURE].degrees - 1)
-        self.assertEqual(studies["Saturation"][1][3].degrees, 72)
-        self.assertEqual(studies["Source white and Adaptance (gate 1)"][1][0],
-                         studies["Source white and Adaptance"][1][0])
-        self.assertFalse(studies["Source white and Adaptance (gate 1)"][1][3].contains(
-            studies["Source white and Adaptance (gate 0.25)"][1][3]))
+        self.assertEqual(studies["Saturation"][1][3].degrees, 71)
+        rows = studies["Source white and Adaptance"][1]
+        self.assertEqual(rows[3].degrees - rows[1].degrees, 8)
+        self.assertTrue(rows[3].contains(rows[0]))
 
     def test_feasible_starts_native_freezes_and_derivatives(self):
         sequence = full_search.initial_points()
@@ -47,7 +46,7 @@ class ContributionTests(unittest.TestCase):
         for config in (stage_rows[1], stage_rows[2], stage_rows[16], stage_rows[32],
                        omitted[design.RADIAL], omitted[design.SPREAD], studies["Saturation"][1][3],
                        studies["Exposure and tone (common scale)"][1][0],
-                       studies["Source white and Adaptance (gate 1)"][1][3]):
+                       studies["Source white and Adaptance"][1][2]):
             params = model.policy(config)
             starts = model.projected_starts(config, sequence)
             self.assertEqual(len({tuple(z) for _, z in starts.values()}), 4)

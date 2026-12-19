@@ -46,11 +46,11 @@ def warp6(wire, controls):
     radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
-    half_saturation = controls.get("halfInfluenceSaturation", .25)
+    neutral_protection = controls.get("neutralProtection", .25)
     for values, low, high in ((exposure, -.5, .5),
                               (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
                               (radial_offset, -180., 180.), (tangent_offset, -90., 90.),
-                              (half_saturation, .05, 1.)):
+                              (neutral_protection, .05, 1.)):
         if not np.all((low <= values) & (values <= high)):
             return marker
     radial_output = (1. + radial_spread / 100.)[:, None] * rays(angles + radial_offset)
@@ -99,7 +99,7 @@ def warp6(wire, controls):
     # After undoing the chroma matrix, the common exposure gain cancels in saturation.
     chroma_squared = np.linalg.norm(transformed if invert else ab, axis=-1) ** 2
 
-    total = chroma_squared + (half_saturation * point.ja) ** 2
+    total = chroma_squared + (neutral_protection * point.ja) ** 2
     weight = np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
     hue_stops = np.interp(angle, angles, exposure, period=360.)
     stops = weight * hue_stops
@@ -154,7 +154,6 @@ def apply(stage, values, controls):
             settings = AdaptanceSettings(
                 targets=tuple(tuple(controls.get(f"tone{row}Adaptance{axis}", 0.) for axis in "AB")
                               for row in "SMWH"),
-                half_influence_saturation=controls.get("halfInfluenceSaturation", .25),
             )
             result = AdaptanceStage(settings, tone).apply_state(state, inverse=inverse)
     else:

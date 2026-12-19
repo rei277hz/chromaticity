@@ -16,17 +16,16 @@ SHOULDER_NAMES = tuple(chroma_slope.LIMITS)
 NAMES = (
     *(f"adaptance_{level}_{axis}" for level in ("shadows", "midtones", "white", "highlights")
       for axis in ("a", "b")),
-    "adaptance_half_influence_saturation",
     "saturation_contrast", "saturation_pivot",
     "shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width",
     *SHOULDER_NAMES,
 )
 FIXED_SETTINGS = {"saturation_gain": 1.}
-DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1.,
+DEFAULTS = np.array([*([0.] * 8), 1., .5, 0., 0., .45, 1.,
                      *(getattr(AppearanceSettings, name) for name in SHOULDER_NAMES)])
-LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25,
+LOWER = np.array([*([-100.] * 8), .1, .01, -4., -4., .1, .25,
                   *(lo for lo, _ in chroma_slope.LIMITS.values())])
-UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2.,
+UPPER = np.array([*([100.] * 8), 4., .99, 4., 4., 1.4, 2.,
                   *(hi for _, hi in chroma_slope.LIMITS.values())])
 OUTPUT_NAMES = (
     "output_cyan_threshold", "output_magenta_threshold", "output_yellow_threshold",
@@ -35,7 +34,7 @@ OUTPUT_NAMES = (
 OUTPUT_DEFAULTS = np.array([.8, .8, .8, 1., 1., 1., 1.2])
 OUTPUT_LOWER = np.array([0., 0., 0., 1., 1., 1., .5])
 OUTPUT_UPPER = np.array([1., 1., 1., 2., 2., 2., 4.])
-_ADAPTANCE = slice(0, 9)
+_ADAPTANCE = slice(0, 8)
 _APPEARANCE = slice(_ADAPTANCE.stop, len(NAMES))
 
 _TONE = ToneStage(ToneStageSettings(peak_nits=1000))
@@ -91,16 +90,8 @@ def _chroma(ab):
 def _adapt(height, ab, settings):
     anchors = jnp.asarray(_ANCHORS)
     fraction = jnp.clip((height[..., None] - anchors[:-1]) / jnp.diff(anchors), 0., 1.)
-    targets = jnp.concatenate((jnp.zeros((1, 2)), settings[:8].reshape(4, 2)))
-    target = fraction @ jnp.diff(targets, axis=0)
-    reach = settings[8] * height
-    # Translation at a zero tint still has a derivative for each target slider.
-    # The product's zero-tint fast path would suppress it during fitting.
-    target_sq = jnp.sum(target * target, axis=-1)
-    middle = ab + .5 * target
-    denominator = reach**2 + target_sq + jnp.sum(middle * middle, axis=-1)
-    weight = (reach**2 + 1.25 * target_sq) / _denominator(denominator)
-    return ab + target * weight[..., None]
+    targets = jnp.concatenate((jnp.zeros((1, 2)), settings.reshape(4, 2)))
+    return ab + fraction @ jnp.diff(targets, axis=0)
 
 
 def _appearance(height, ab, settings):
@@ -174,7 +165,7 @@ def apply(open_chart, theta):
 def reference_apply(open_chart, theta):
     """Independent replay using the reference model's prepared stage classes."""
     theta = np.asarray(theta, dtype=np.float64)
-    adapted = AdaptanceStage(AdaptanceSettings(theta[:8].reshape(4, 2), theta[8]), _TONE)
+    adapted = AdaptanceStage(AdaptanceSettings(theta[_ADAPTANCE].reshape(4, 2)), _TONE)
     appearance_fields = dict(zip(NAMES[_APPEARANCE], theta[_APPEARANCE], strict=True))
     appearance = AppearanceStage(AppearanceSettings(**appearance_fields))
     state = chart.reference_state(np.asarray(open_chart, dtype=np.float64))

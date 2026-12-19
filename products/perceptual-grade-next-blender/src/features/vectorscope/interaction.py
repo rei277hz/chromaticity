@@ -12,7 +12,7 @@ import bpy
 from ...kernel.prepare import nits_to_j
 from ...kernel.settings import AppearanceSettings, D65, OUTPUT_LIMITS, OutputSettings
 from ...kernel.tone_ui import TONE_DEFAULTS, TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS, TONE_LIMITS, _j_to_nits
-from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES
+from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES, Warp6Settings
 from ...runtime import timing_recording
 from . import editor, geometry, output_geometry, warp_geometry
 from .geometry import (
@@ -110,7 +110,7 @@ def _control_cursor(stage, mode):
     if (mode in _BUTTONS
             or mode.startswith("warp_tone_")):
         return "HAND_POINT"
-    if mode in {"warp_field", "adaptance_half_influence_saturation", "roll_off"}:
+    if mode in {"warp_field", "warp_neutral_protection", "roll_off"}:
         return "SCROLL_X"
     if (mode in {"header", "scope", "warp_center", "warp_radial", "warp_perpendicular"}
             or mode in HANDLE_AXES or mode in OUTPUT_LIMITS):
@@ -331,8 +331,8 @@ class Interaction:
         if mode == "warp_center":
             index = int(fields[0].rsplit("_", 1)[1])
             return self.callbacks.adaptance_settings(node).targets[index]
-        if mode == "adaptance_half_influence_saturation":
-            return (self.callbacks.adaptance_settings(node).half_influence_saturation,)
+        if mode == "warp_neutral_protection":
+            return (self.callbacks.warp_settings(node).neutral_protection,)
         if mode.startswith("warp_"):
             settings = self.callbacks.warp_settings(node)
             index = int(fields[0].rsplit("_", 1)[1])
@@ -370,9 +370,8 @@ class Interaction:
                 for field, rect in box["warp_sliders"].items():
                     if geometry.contains(rect, point):
                         return _ControlHit("warp_field", (f"warp_{field}_{preferences.warp_anchor}",))
-            if (preferences.warp_tone != 4
-                    and geometry.contains(box["adaptance_half_influence_saturation"], point)):
-                return _ControlHit("adaptance_half_influence_saturation", ("adaptance_half_influence_saturation",))
+            if geometry.contains(box["warp_neutral_protection"], point):
+                return _ControlHit("warp_neutral_protection", ("warp_neutral_protection",))
             if geometry.contains(box["scope"], point):
                 hit = warp_geometry.handle_at(
                     box["scope"], self.callbacks.warp_settings(node),
@@ -592,7 +591,7 @@ class Interaction:
                     tone=self.callbacks.tone_settings(node),
                 )
             return point
-        if drag.mode in {"warp_field", "adaptance_half_influence_saturation"}:
+        if drag.mode in {"warp_field", "warp_neutral_protection"}:
             low, high = (.05, 1.)
             if drag.mode == "warp_field":
                 field = drag.fields[0].removeprefix("warp_").rsplit("_", 1)[0]
@@ -683,8 +682,8 @@ class Interaction:
                 values = (TONE_DEFAULTS[drag.mode],)
             elif drag.mode in OUTPUT_LIMITS:
                 values = (getattr(OutputSettings(), drag.mode),)
-            elif drag.mode == "adaptance_half_influence_saturation":
-                values = (.25,)
+            elif drag.mode == "warp_neutral_protection":
+                values = (Warp6Settings.neutral_protection,)
             elif drag.white is not None:
                 values = D65
             elif drag.mode == "linear_spreads":

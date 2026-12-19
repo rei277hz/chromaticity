@@ -14,7 +14,6 @@ SPREAD = "Linear Spread"
 OUTPUT = "Output compression"
 RADIAL = "Warp Radial Spread"
 NITS = "Tone Input Landmarks"
-GATE = "Adaptance Half-Influence"
 STAGES = {
     "Linear": {
         EXPOSURE: ("exposure",), WHITE: ("source_x", "source_y"),
@@ -22,7 +21,7 @@ STAGES = {
         "Linear Heading": ("cr_heading", "yb_heading"),
     },
     "Warp": {
-        "Warp Exposure": (*_warp("exposure_stops"), "warp_half_influence_saturation"),
+        "Warp Exposure": (*_warp("exposure_stops"), "warp_neutral_protection"),
         RADIAL: _warp("radial_spread"), "Warp Radial Offset": _warp("radial_hue_offset"),
         "Warp Perpendicular Spread": _warp("perpendicular_spread"),
         "Warp Perpendicular Offset": _warp("perpendicular_hue_offset"),
@@ -32,9 +31,8 @@ STAGES = {
         "Black Compression": ("black_compression_nits",), "Remap Fit": ("remap_fit",),
     },
     "Adaptance": {
-        **{f"Adaptance {level.title()}": (f"adaptance_{level}_a", f"adaptance_{level}_b")
-           for level in ("shadows", "midtones", "white", "highlights")},
-        GATE: ("adaptance_half_influence_saturation",),
+        f"Adaptance {level.title()}": (f"adaptance_{level}_a", f"adaptance_{level}_b")
+        for level in ("shadows", "midtones", "white", "highlights")
     },
     "Appearance": {
         "Saturation Contrast": ("saturation_contrast", "saturation_pivot"),
@@ -45,7 +43,6 @@ STAGES = {
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}
 ALL = frozenset(FAMILIES)
-TINTS = frozenset(STAGES["Adaptance"]) - {GATE}
 STARTS = ("reset", "warm", "local", "broad")
 
 
@@ -53,12 +50,11 @@ STARTS = ("reset", "warm", "local", "broad")
 class Configuration:
     families: frozenset = ALL
     fixed_tone_scale: bool = False
-    high_gate: bool = False
 
     @property
     def key(self):
         bits = sum(1 << i for i, name in enumerate(FAMILIES) if name in self.families)
-        return f"{bits:06x}" + ("-scale" if self.fixed_tone_scale else "") + ("-high" if self.high_gate else "")
+        return f"{bits:06x}" + ("-scale" if self.fixed_tone_scale else "")
 
     @property
     def degrees(self):
@@ -68,9 +64,7 @@ class Configuration:
         """Whether every mapping in the other configuration is available here."""
         if not self.families.issuperset(other.families):
             return False
-        if self.fixed_tone_scale and NITS in other.families and not other.fixed_tone_scale:
-            return False
-        return GATE in self.families or self.high_gate == other.high_gate or not (other.families & TINTS)
+        return not (self.fixed_tone_scale and NITS in other.families and not other.fixed_tone_scale)
 
 
 def coalitions(groups):
@@ -84,7 +78,7 @@ def experiments():
     knockouts = {family: Configuration(ALL - {family}) for family in FAMILIES}
     comparisons = {}
 
-    def compare(name, labels, groups, *, scale=False, gate=None):
+    def compare(name, labels, groups, *, scale=False):
         rows = {}
         for bits, enabled in coalitions(groups):
             families = (ALL - frozenset().union(*groups)) | enabled
@@ -92,18 +86,15 @@ def experiments():
             fix_scale = scale and NITS not in enabled
             if fix_scale:
                 families |= {NITS}
-            if gate is not None:
-                families -= {GATE}
-            rows[bits] = Configuration(families, fix_scale, gate == 1.0 and bool(TINTS & enabled))
+            rows[bits] = Configuration(families, fix_scale)
         comparisons[name] = (labels, rows)
 
     compare("Saturation", (SPREAD, RADIAL), [{SPREAD}, {RADIAL}])
     for scale in (False, True):
         compare("Exposure and tone" + (" (common scale)" if scale else ""),
                 (EXPOSURE, "Non-White landmark scale" if scale else NITS), [{EXPOSURE}, {NITS}], scale=scale)
-    for gate in (None, .25, 1.0):
-        compare("Source white and Adaptance" + ("" if gate is None else f" (gate {gate:g})"),
-                (WHITE, "Adaptance"), [{WHITE}, frozenset(STAGES["Adaptance"])], gate=gate)
+    compare("Source white and Adaptance", (WHITE, "Adaptance"),
+            [{WHITE}, frozenset(STAGES["Adaptance"])])
     return stages, knockouts, comparisons
 
 

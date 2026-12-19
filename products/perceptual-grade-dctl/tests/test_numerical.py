@@ -32,27 +32,19 @@ class NumericalTests(unittest.TestCase):
         actual = oracle.run("linear_new", pixels)
         np.testing.assert_array_equal(actual.view("u4"), pixels.view("u4"))
 
-    def test_adaptance_direct_rational_half_influence(self):
-        height = 40.
+    def test_adaptance_translates_all_saturations_by_the_same_target(self):
         target = np.array([12., -9.])
-        half = .25
-        wire = cone.pack(height, np.array([0., half * height, 4. * half * height]) * .6,
-                         np.array([0., half * height, 4. * half * height]) * .8).astype("f4")
-        settings = dict(toneSAdaptanceA=target[0], toneSAdaptanceB=target[1],
-                        toneMAdaptanceA=target[0], toneMAdaptanceB=target[1],
-                        toneWAdaptanceA=target[0], toneWAdaptanceB=target[1],
-                        toneHAdaptanceA=target[0], toneHAdaptanceB=target[1],
-                        halfInfluenceSaturation=half)
-        result = self.compare("adaptation", wire, settings)
-        before = cone.enter(wire).q[:, 1:]
-        after = cone.enter(result).q[:, 1:]
-        np.testing.assert_allclose(after[0], target, atol=3.e-4)
-        # W = (R² + 1.25 |T|²) / (R² + |T|² + |p + T/2|²).
-        p = before[1]
-        reach = half * height
-        expected_weight = (reach**2 + 1.25 * np.dot(target, target)) / (
-            reach**2 + np.dot(target, target) + np.dot(p + target / 2., p + target / 2.))
-        np.testing.assert_allclose(after[1], p + expected_weight * target, atol=5.e-4)
+        settings = {f"tone{row}Adaptance{axis}": value
+                    for row in "SMWH" for axis, value in zip("AB", target)}
+        for height in (-40., 40.):
+            wire = cone.pack(height, np.array([0., 6., -12., 24.]),
+                             np.array([0., 8., 9., 32.])).astype("f4")
+            result = self.compare("adaptation", wire, settings)
+            before = cone.enter(wire).q[:, 1:]
+            after = cone.enter(result).q[:, 1:]
+            np.testing.assert_allclose(after, before + target, atol=5.e-4)
+            restored = self.compare("adaptation", result, dict(settings, direction=1))
+            self.assert_stage_close(restored, wire)
 
     def test_active_linear_grade_preserves_signed_hdr(self):
         signed_hdr = np.array([-13., 2048.])[:, None] * reference.WHITE * [1.02, 1., .98]

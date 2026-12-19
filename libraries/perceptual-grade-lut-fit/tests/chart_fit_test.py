@@ -150,7 +150,7 @@ class ChartFitTests(unittest.TestCase):
         for count in (0, 129):
             with self.assertRaises(ValueError):
                 full_search.initial_points(chart_mode="aces", count=count)
-        for mode, width in (("xyz", 65), ("aces", 72)):
+        for mode, width in (("xyz", 64), ("aces", 71)):
             with self.subTest(mode=mode):
                 starts = full_search.initial_points(chart_mode=mode)
                 self.assertEqual(starts.shape, (128, width))
@@ -241,7 +241,7 @@ class ChartFitTests(unittest.TestCase):
                 report = json.loads((output / "report.json").read_text())
                 best = report["best"]
                 self.assertEqual(best["start"], 0)
-                self.assertEqual(len(best["settings"]), 65 if mode == "xyz" else 72)
+                self.assertEqual(len(best["settings"]), 64 if mode == "xyz" else 71)
                 self.assertEqual("ocio" in report, mode == "aces")
                 if mode == "aces":
                     self.assertEqual(report["ocio"]["applied_to"], "candidate only")

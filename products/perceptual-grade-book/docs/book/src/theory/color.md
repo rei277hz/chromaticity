@@ -19,7 +19,7 @@ w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.
 $$
 
 Here \(e\) is the interpolated Exposure in stops and \(h\) is the shared
-Half-Influence Saturation, which defaults to 0.25. At \(S=h\), half the
+Neutral Protection setting, which defaults to 0.25. At \(S=h\), half the
 selected exposure applies. The curve starts at zero for neutral colors and
 approaches one as saturation increases. At zero lightness, chromatic colors
 receive the full exposure. Exact neutrals receive unit gain. The common scale
@@ -34,7 +34,7 @@ derivative and one turn around the hue circle. Blender projects edits onto
 its certified reachable region. The DCTL checks admissibility and propagates
 an invalid result for settings that fail. A conservative exact-real witness
 covers all anchors simultaneously with spreads within ±10%, hue offsets
-within ±12°, and the full allowed Exposure and half-influence ranges. The
+within ±12°, and the full Exposure and Neutral Protection ranges. The
 wider runtime checks use sector-specific bounds. See the
 [Warp projection policy](../development/policies.md#warp-projection-certify-each-complete-grade)
 and [forward and inverse mathematics](../development/forward-inverse-math.md).
@@ -44,23 +44,17 @@ and [forward and inverse mathematics](../development/forward-inverse-math.md).
 After Tone, Adaptance interpolates four a/b destinations at the output
 Shadows, Midtones, White and Highlights anchors using \(|J_A|\). Below the
 first anchor the destination fades linearly to zero at black. Above the last
-anchor it remains constant. A bounded scalar displacement moves neutral
-colors to the selected destination and limits its reach into chromatic colors.
-Write \(p=(a,b)\), let \(T\) be the interpolated target, and set
-\(R=h|J_A|\) using Adaptance's own Half-Influence Saturation. The forward
-step for a nonzero target is
+anchor it remains constant. For opponent coordinates \(p=(a,b)\) and
+interpolated target \(T(|J_A|)\), the forward and inverse steps are
 
 $$
-W(p)=\frac{R^2+\tfrac54\|T\|^2}
-{R^2+\|T\|^2+\|p+T/2\|^2},\qquad p'=p+T\,W(p).
+p'=p+T(|J_A|),\qquad p=p'-T(|J_A|).
 $$
 
-A zero target gives the identity. A nonzero target maps \(0\) to \(T\)
-and \(-T\) to \(0\), keeping the perpendicular coordinate and signed energy.
-In the small-tint limit the weight approaches \(R^2/(R^2+C^2)\), the
-complement of Warp's base exposure weight for the same slider value. A finite
-target broadens and recenters this profile. Forward evaluation uses only
-arithmetic. The inverse solves for one scalar in \([0,5/4]\).
+Signed achromatic lightness and energy stay fixed, so the inverse uses the
+same target. A neutral moves to \(T\) and \(-T\) moves to neutral.
+At a given lightness, the distance between any two opponent vectors stays
+constant even when their individual hues and chromas change.
 
 ![Adaptance destinations across tone](../assets/figures/adaptance-targets.svg)
 

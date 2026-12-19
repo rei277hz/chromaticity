@@ -70,11 +70,10 @@ class Layout:
 
 def check_stage_panels(nodes, tree):
     panels = (
-        (nodes.PG_PT_warp, ("warp_half_influence_saturation",
+        (nodes.PG_PT_warp, ("warp_neutral_protection",
                             *(f"warp_{field}_{index}" for field in nodes.FIELD_RANGES
                               for index in range(6)))),
-        (nodes.PG_PT_adaptance, ("adaptance_half_influence_saturation",
-                                 *(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab"))),
+        (nodes.PG_PT_adaptance, tuple(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab")),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
         (nodes.PG_PT_output, ("limit_to_gamut", "magenta_threshold", "magenta_limit",
                               "yellow_threshold", "yellow_limit", "cyan_threshold",

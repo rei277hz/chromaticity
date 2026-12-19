@@ -17,7 +17,7 @@ from .grade_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 23
+PARAMETER_SCHEMA = 24
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -31,9 +31,7 @@ OUTPUT_MATRIX_ROW_0_SLOT = TONE_DOMAIN_SLOT + 1
 OUTPUT_MATRIX_ROW_SLOTS = tuple(range(OUTPUT_MATRIX_ROW_0_SLOT,
                                        OUTPUT_MATRIX_ROW_0_SLOT + 3))
 GRADE_FLAGS_SLOT = OUTPUT_MATRIX_ROW_SLOTS[-1] + 1
-ADAPTANCE_SCALARS_SLOT = GRADE_FLAGS_SLOT + 1
-ADAPTANCE_TARGET_SLOTS = tuple(range(ADAPTANCE_SCALARS_SLOT + 1,
-                                     ADAPTANCE_SCALARS_SLOT + 5))
+ADAPTANCE_TARGET_SLOTS = tuple(range(GRADE_FLAGS_SLOT + 1, GRADE_FLAGS_SLOT + 5))
 APPEARANCE_SCALARS_SLOT = ADAPTANCE_TARGET_SLOTS[-1] + 1
 APPEARANCE_TONE_SLOT = APPEARANCE_SCALARS_SLOT + 1
 WARP_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
@@ -82,8 +80,7 @@ class PreparedParameters:
                 or flags[0] not in (0., 1.) or flags[1] <= 0.
                 or flags[2] not in (0., 1.) or flags[3] not in (0., 1.)):
             raise ValueError("Grade Tone parameters are outside their valid domain")
-        if (data[0, ADAPTANCE_SCALARS_SLOT, 1] not in (0., 1.)
-                or data[0, APPEARANCE_TONE_SLOT, 3] not in (0., 1.)
+        if (data[0, APPEARANCE_TONE_SLOT, 3] not in (0., 1.)
                 or not np.float32(.05) <= data[0, WARP_SCALARS_SLOT, 0] <= 1.):
             raise ValueError("Grade parameter flags are invalid")
         strength = data[0, APPEARANCE_SCALARS_SLOT, 3]
@@ -271,11 +268,7 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 math.fsum(float(value) for value in row) for row in output_matrix
             ) / 3.
             pixels[0, OUTPUT_MATRIX_ROW_SLOTS, 3] = neutral_gain
-            adaptance = settings.adaptance
-            targets = np.asarray(adaptance.targets, dtype=np.float64)
-            pixels[0, ADAPTANCE_SCALARS_SLOT] = (
-                adaptance.half_influence_saturation, float(np.any(targets)), 0., 0.
-            )
+            targets = np.asarray(settings.adaptance.targets, dtype=np.float64)
             target_pixels = np.zeros((4, 4), dtype=np.float64)
             target_pixels[:, :2] = targets
             target_pixels[:, 3] = 1.
@@ -297,7 +290,7 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
 
             warp = settings.warp
             pixels[0, WARP_SCALARS_SLOT] = (
-                warp.half_influence_saturation, 0., 0., 1.,
+                warp.neutral_protection, 0., 0., 1.,
             )
             for index, slot in enumerate(WARP_ANCHOR_SLOTS[::2]):
                 # Both directions interpolate the same certified transform.

@@ -10,7 +10,7 @@ from .output_graph import add_output_inputs, apply_output
 from ..kernel.grade_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
-    ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
+    ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, APPEARANCE_SLOPE_SLOT,
     WARP_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
@@ -126,29 +126,10 @@ class ParameterGraph(Graph):
         return self.vselect(self.lt(height, self.mul(100., anchors[0])), low_target, target)
 
     def adaptance6(self, state):
-        half_influence, active, _, _ = self._parameter_lanes(ADAPTANCE_SCALARS_SLOT)
-        height = self.abs(state.J_A)
-        target = self._adaptance_target(height)
+        target = self._adaptance_target(self.abs(state.J_A))
         target_a, target_b, _ = self.split(target)
-        reach = self.mul(half_influence, height)
-        normalizer = self.maximum(reach, self.maximum(
-            self.maximum(self.abs(state.a), self.abs(state.b)),
-            self.maximum(self.abs(target_a), self.abs(target_b)),
-        ))
-        normalizer = self.select(self.lt(0., normalizer), normalizer, 1.)
-        opponent = self.vector((state.a, state.b, 0.))
-        scale = self.vector((normalizer,) * 3)
-        tint = self.vdiv(target, scale)
-        midpoint = self.vadd(self.vdiv(opponent, scale), self.vscale(tint, .5))
-        tint_squared = self.dot(tint, tint)
-        reach_scaled = self.div(reach, normalizer)
-        base = self.madd(reach_scaled, reach_scaled, tint_squared)
-        denominator = self.add(base, self.dot(midpoint, midpoint))
-        denominator = self.select(self.lt(0., denominator), denominator, 1.)
-        weight = self.div(self.madd(.25, tint_squared, base), denominator)
-        displaced = self.vadd(opponent, self.vscale(target, weight))
-        a, b, _ = self.split(self.vselect(active, displaced, opponent))
-        return self._state(self, state.J_A, a, b, achromatic=state.achromatic)
+        return self._state(self, state.J_A, self.add(state.a, target_a),
+                           self.add(state.b, target_b), achromatic=state.achromatic)
 
     def appearance6(self, state):
         shaped = self.appearance_radial(state)

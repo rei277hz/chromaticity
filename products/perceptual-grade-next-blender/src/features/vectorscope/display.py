@@ -606,10 +606,8 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
         for field, rail in box["warp_sliders"].items():
             _warp_slider(rail, localization.tr("property.warp_" + field),
                          warp.field(field)[anchor], FIELD_RANGES[field], scale)
-    if tone_index is not None:
-        _warp_slider(box["adaptance_half_influence_saturation"],
-                     localization.tr("property.adaptance_half_influence_saturation"),
-                     adaptance.half_influence_saturation, (.05, 1.), scale)
+    _warp_slider(box["warp_neutral_protection"], localization.tr("property.warp_neutral_protection"),
+                 warp.neutral_protection, (.05, 1.), scale)
 
 
 def _dashed_line(start, end, color, width, scale):

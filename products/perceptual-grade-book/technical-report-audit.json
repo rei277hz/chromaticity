@@ -50,7 +50,7 @@
     {
       "path": "theory/color.md",
       "scope": "shared",
-      "review": "Defines six-anchor Warp with shared half-influence saturation, Adaptance destinations, Appearance chroma mapping, certified per-grade projection, and the analytic conservative invertibility witness.",
+      "review": "Defines six-anchor Warp with shared Neutral Protection, full-strength Adaptance translation, Appearance chroma mapping, certified per-grade projection, and the analytic conservative invertibility witness.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "libraries/perceptual-grade-reference/src/warp6.py",

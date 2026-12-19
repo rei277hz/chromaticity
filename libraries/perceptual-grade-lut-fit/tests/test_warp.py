@@ -25,7 +25,7 @@ class WarpTests(unittest.TestCase):
         model = Warp6(Warp6Settings(
             exposure_stops=fields[0], radial_spread=fields[1], radial_hue_offset=fields[2],
             perpendicular_spread=fields[3], perpendicular_hue_offset=fields[4],
-            half_influence_saturation=.42))
+            neutral_protection=.42))
         self.assertTrue(warp.certified(sliders))
         np.testing.assert_allclose(warp.reference_apply(self.samples, sliders), model.forward(self.samples))
         np.testing.assert_allclose(warp.apply(self.samples, sliders), model.forward(self.samples),

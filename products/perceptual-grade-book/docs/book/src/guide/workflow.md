@@ -2,7 +2,7 @@
 
 A Grade processes colors in six ordered stages. **Linear** sets exposure and
 white balance. **Warp** changes selected hue families. **Tone** adjusts the
-lightness curve. **Adaptance** tints colors around neutral. **Appearance**
+lightness curve. **Adaptance** adds a tint based on lightness. **Appearance**
 shapes chroma. **Output** limits negative RGB channels and can lift weak channels
 before they reach zero.
 

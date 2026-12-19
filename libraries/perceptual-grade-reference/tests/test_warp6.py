@@ -44,16 +44,16 @@ class Warp6Tests(unittest.TestCase):
         np.testing.assert_allclose(mapped, [10. * expected, 7.7 * expected, 0.], atol=1.e-14)
         np.testing.assert_allclose(warp.inverse(mapped), point, atol=1.e-12)
 
-    def test_default_and_valid_half_influence_saturation(self):
+    def test_default_and_valid_neutral_protection(self):
         stops = (.5,) * 6
         omitted = Settings(warp={"exposure_stops": stops})
-        explicit = Settings(warp={"exposure_stops": stops, "half_influence_saturation": .25})
+        explicit = Settings(warp={"exposure_stops": stops, "neutral_protection": .25})
         self.assertEqual(omitted.warp, explicit.warp)
         for half in (.05, .25, 1.):
-            self.assertFalse(Warp6Settings(half_influence_saturation=half).active)
+            self.assertFalse(Warp6Settings(neutral_protection=half).active)
         for half in (.049, 1.001, np.nan, np.inf):
             with self.subTest(half=half), self.assertRaises(ValueError):
-                Warp6Settings(half_influence_saturation=half)
+                Warp6Settings(neutral_protection=half)
 
     def test_neutral_is_fixed_in_both_directions(self):
         points = np.array([[0., 0., 0.], [-23., 0., 0.], [90., 0., 0.]])
@@ -103,7 +103,7 @@ class Warp6Tests(unittest.TestCase):
             np.testing.assert_allclose(mapped, points, rtol=2.e-15, atol=1.e-14)
 
     def test_float64_gain_at_extreme_chart_scales(self):
-        warp = Warp6(Warp6Settings(exposure_stops=(-.5,) * 6, half_influence_saturation=1.))
+        warp = Warp6(Warp6Settings(exposure_stops=(-.5,) * 6, neutral_protection=1.))
         points = np.array([[1.4e308] * 3, [1e-300] * 3])
         with np.errstate(over="raise", invalid="raise"):
             mapped, gains = warp.map(points)
@@ -125,7 +125,7 @@ class Warp6Tests(unittest.TestCase):
 
     def test_stack_uses_each_entrys_exposure_pivot_in_both_directions(self):
         stops = (.5, -.125, .5, -.25, -.5, .125)
-        settings = [Settings(warp=dict(exposure_stops=stops, half_influence_saturation=half)) for half in (.05, 1.)]
+        settings = [Settings(warp=dict(exposure_stops=stops, neutral_protection=half)) for half in (.05, 1.)]
         points = np.array([[.22, .18, .17], [.18, .22, .2], [.21, .21, .21]])
         directions = ("FORWARD", "INVERSE")
         first = Stack(settings, directions).apply_native(points)
@@ -145,7 +145,7 @@ class Warp6Tests(unittest.TestCase):
             for stops in (-.5, .5):
                 with self.subTest(half=half, stops=stops):
                     # The anchor at 90 degrees doubles C after exposure is set.
-                    settings = Warp6Settings(half_influence_saturation=half,
+                    settings = Warp6Settings(neutral_protection=half,
                                              exposure_stops=(0., stops, 0., 0., 0., 0.),
                                              radial_spread=(0., 100., 0., 0., 0., 0.))
                     warp = Warp6(settings)
@@ -185,7 +185,7 @@ class Warp6Tests(unittest.TestCase):
                         "radialHueOffset30": 7., "radialSpread330": 30.}
             fields = {}
             if half is not None:
-                fields["half_influence_saturation"] = controls["halfInfluenceSaturation"] = half
+                fields["neutral_protection"] = controls["neutralProtection"] = half
             warp = Warp6(Warp6Settings(exposure_stops=(.5, 0., 0., 0., 0., -.5),
                                         radial_hue_offset=(7., 0., 0., 0., 0., 0.),
                                         radial_spread=(0., 0., 0., 0., 0., 30.), **fields))

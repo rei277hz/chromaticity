@@ -20,9 +20,7 @@ from color_tools.kernel import (
     prepare_tone,
     prepare_update,
 )
-from color_tools.kernel.prepare import (
-    _appearance_radius, adaptance_displacement, linear_matrix,
-)
+from color_tools.kernel.prepare import _appearance_radius, linear_matrix
 from color_tools.kernel.settings import D65
 from color_tools.perceptual_grade_reference import (
     BakeStack,
@@ -45,33 +43,26 @@ from color_tools.perceptual_grade_reference.stack_bake import BakeStack as Refer
 
 
 class PreparationTests(unittest.TestCase):
-    def test_adaptance_direct_weight_and_inverse_at_strong_tint(self):
+    def test_adaptance_translates_all_colors_and_preserves_signed_lightness(self):
         target = np.array((90., -100.))
-        reach = .05
-        samples = np.array(((0., 0.), -target, -.5 * target, target, (40., 80.)))
-        before = np.sum((samples + .5 * target) ** 2, axis=-1)
-        base = reach ** 2 + target @ target
-        weight = (base + .25 * (target @ target)) / (base + before)
-        displaced = adaptance_displacement(samples, target, reach)
-        np.testing.assert_allclose(displaced, samples + weight[:, None] * target, atol=1.e-13)
-        np.testing.assert_array_equal(displaced[:2], (target, (0., 0.)))
-        restored = adaptance_displacement(displaced, target, reach, inverse=True)
-        np.testing.assert_allclose(restored, samples, atol=2.e-12)
-        np.testing.assert_array_equal(restored[:2], samples[:2])
+        grade = prepare(Settings(adaptance=AdaptanceSettings(targets=(target,) * 4)))
+        samples = np.array(((0., 0.), -target, -.5 * target, target, (40., 80.), (1.e30, 0.)))
+        for height in (100., -100., 0.):
+            chart = np.column_stack((np.full(len(samples), height), samples))
+            displaced = grade._adaptance(chart)
+            np.testing.assert_array_equal(displaced[:, 0], chart[:, 0])
+            np.testing.assert_array_equal(displaced[:, 1:], samples + target if height else samples)
+            np.testing.assert_array_equal(grade._adaptance(displaced, inverse=True), chart)
 
-    def test_adaptance_inverse_resolves_a_shift_below_bisection_precision(self):
-        source = np.array((1.e30, 0.))
-        target = np.array((0., 1.))
-        displaced = adaptance_displacement(source, target, 1.)
-        np.testing.assert_allclose(displaced[1], 2.25e-60, atol=0., rtol=2.e-15)
-        restored = adaptance_displacement(displaced, target, 1., inverse=True)
-        np.testing.assert_allclose(restored, source, atol=1.e-74)
-
-    def test_small_tint_reaches_half_influence_at_authored_saturation(self):
-        for reach in (.05, .25, 1.):
-            source = np.array((0., reach))
-            target = np.array((1.e-7 * reach, 0.))
-            self.assertAlmostEqual(adaptance_displacement(source, target, reach)[0] / target[0], .5)
+    def test_adaptance_interpolates_from_black_and_holds_the_final_target(self):
+        targets = ((2., -1.), (4., 6.), (7., -3.), (0., 1.))
+        grade = prepare(Settings(adaptance=AdaptanceSettings(targets=targets)))
+        s, m, w, h = 100. * np.asarray(grade.tone.target[1:])
+        chart = np.array(((s / 2., 0., 0.), (-(m + w) / 2., 1., 0.), (2. * h, 5., 5.)))
+        expected = np.array(((1., -.5), (6.5, 1.5), (5., 6.)))
+        displaced = grade._adaptance(chart)
+        np.testing.assert_allclose(displaced[:, 1:], expected)
+        np.testing.assert_allclose(grade._adaptance(displaced, inverse=True), chart, atol=1.e-14)
 
     def test_appearance_half_weight_interpolates_both_directions_in_stops(self):
         height = np.array([10., 39.375, 45., 50.625, 100.])

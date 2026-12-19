@@ -1860,7 +1860,6 @@ class VectorscopeTests(unittest.TestCase):
             tone=tone,
             adaptance=self.kernel.AdaptanceSettings(
                 targets=((12., -8.), (-10., 9.), (8., 11.), (-9., -7.)),
-                half_influence_saturation=.3,
             ),
             appearance=self.kernel.AppearanceSettings(
                 saturation_contrast=2.8,

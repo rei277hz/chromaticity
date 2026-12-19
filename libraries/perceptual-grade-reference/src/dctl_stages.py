@@ -48,7 +48,6 @@ class ToneStageSettings:
 @dataclass(frozen=True)
 class AdaptanceSettings:
     targets: tuple = ((0.0, 0.0),) * 4
-    half_influence_saturation: float = 0.25
 
     def __post_init__(self):
         targets = np.asarray(self.targets, dtype=np.float64)
@@ -56,8 +55,6 @@ class AdaptanceSettings:
             raise ValueError("Adaptance targets must be four finite a/b pairs")
         if np.any(np.abs(targets) > 100.0):
             raise ValueError("Adaptance targets must be between -100 and 100")
-        if not math.isfinite(self.half_influence_saturation) or not 0.05 <= self.half_influence_saturation <= 1.0:
-            raise ValueError("Adaptance half-influence saturation must be between 0.05 and 1")
         object.__setattr__(self, "targets", tuple(tuple(float(v) for v in row) for row in targets))
 
 
@@ -153,44 +150,6 @@ def _bisect_multiplier(low, high, below_root):
     return low + 0.5 * (high - low)
 
 
-def _adaptance_step(a, b, target_a, target_b, reach, inverse):
-    """Signed multiple of the tint using normalized opponent coordinates."""
-    target_squared = target_a * target_a + target_b * target_b
-    reach_squared = reach * reach
-    base = reach_squared + target_squared
-    strength = reach_squared + 1.25 * target_squared
-
-    def weight(multiplier):
-        # For inverse, the source is the destination minus multiplier * target.
-        middle_a = a + target_a * (0.5 - multiplier)
-        middle_b = b + target_b * (0.5 - multiplier)
-        return strength / (base + middle_a * middle_a + middle_b * middle_b)
-
-    if inverse:
-        multiplier = _bisect_multiplier(0.0, 1.25, lambda m: weight(m) > m)
-        # Evaluate at the recovered source. This also resolves very small
-        # displacements accurately when a radius dwarfs the tint and reach.
-        return -weight(multiplier)
-    return weight(0.0)
-
-
-def _displace_chroma(ab, targets, reach, inverse=False):
-    """Direct rational Adaptance, with scalar bisection only in the inverse."""
-    scale = np.maximum.reduce((np.max(np.abs(ab), axis=-1),
-                               np.max(np.abs(targets), axis=-1), reach))
-    scale = np.where(scale > 0.0, scale, 1.0)
-    a, b = np.moveaxis(ab / scale[..., None], -1, 0)
-    target_a, target_b = np.moveaxis(targets / scale[..., None], -1, 0)
-    active = np.any(targets != 0.0, axis=-1)
-    # Supply a nonzero denominator at black. A zero target is identity.
-    normalized_reach = np.where(active, reach / scale, 1.0)
-    step = _adaptance_step(a, b, target_a, target_b, normalized_reach, inverse)
-    result = ab + targets * step[..., None]
-    destination = -targets if inverse else targets
-    result = np.where(np.all(ab == 0.0, axis=-1)[..., None], destination, result)
-    return np.where(np.all(ab == -destination, axis=-1)[..., None], 0.0, result)
-
-
 class AdaptanceStage:
     """Four DCTL neutral destinations with piecewise-linear tone targeting."""
 
@@ -210,8 +169,7 @@ class AdaptanceStage:
             return state
         height = np.abs(state.ja)
         targets = _adaptance_targets_at(self.anchors, np.asarray(self.settings.targets), height)
-        reach = self.settings.half_influence_saturation * height
-        ab = _displace_chroma(state.q[..., 1:], targets, reach, inverse)
+        ab = state.q[..., 1:] - targets if inverse else state.q[..., 1:] + targets
         chroma = np.hypot(ab[..., 0], ab[..., 1])
         q = np.concatenate((signed_hk(state.ja, chroma)[..., None], ab), axis=-1)
         return State(q, state.energy)
@@ -237,17 +195,9 @@ class AdaptanceStage:
         a, b = q[1], q[2]
         if not any(target):
             return q, ja, energy
-        destination = [-value for value in target] if inverse else target
-        if a == 0 and b == 0:
-            return [signed_hk(ja, norm(destination)), *destination], ja, energy
-        if a == -destination[0] and b == -destination[1]:
-            return [signed_hk(ja, S()), S(), S()], ja, energy
-
-        reach = S(self.settings.half_influence_saturation) * abs(ja)
-        scale = max(abs(a), abs(b), abs(target[0]), abs(target[1]), reach)
-        step = _adaptance_step(a / scale, b / scale, target[0] / scale,
-                               target[1] / scale, reach / scale, inverse)
-        out_a, out_b = a + target[0] * step, b + target[1] * step
+        if inverse:
+            target = [-value for value in target]
+        out_a, out_b = a + target[0], b + target[1]
         return [signed_hk(ja, norm((out_a, out_b))), out_a, out_b], ja, energy
 
 

@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import full, full_search, objective, tone
-from .contribution_design import FAMILIES, GATE, NITS, STARTS
+from .contribution_design import FAMILIES, NITS, STARTS
 
 
 def _indices(names):
@@ -12,7 +12,6 @@ def _indices(names):
 
 
 LANDMARKS = _indices(FAMILIES[NITS])
-GATE_INDEX = full.NAMES.index(FAMILIES[GATE][0])
 REFERENCE = full.DEFAULTS.copy()
 
 # Separate shadow and midtone values at unit-box faces, even after exponentiation.
@@ -54,10 +53,7 @@ def _shape_unit(nits):
 def policy(config):
     names = {name for family in config.families for name in FAMILIES[family]}
     active = np.array([name in names for name in full.NAMES])
-    fixed = REFERENCE.copy()
-    if config.high_gate:
-        fixed[GATE_INDEX] = 1.
-    return active, fixed, config.fixed_tone_scale
+    return active, REFERENCE.copy(), config.fixed_tone_scale
 
 
 def warp_from_unit(z, active, fixed):

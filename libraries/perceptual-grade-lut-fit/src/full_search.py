@@ -17,7 +17,7 @@ TONE_WARM_SETTINGS = (
     .01, 15.275842688510771, 10000., 10., -.07867398408241333,
 )
 # Only the four geometric sliders at each anchor enter the sector certificate.
-# Exposure and the shared saturation gate can still move at a sector boundary.
+# Exposure and Neutral Protection can still move at a sector boundary.
 _ANCHOR_GEOMETRY = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, -1)[:, 1:]
 _GEOMETRY = _ANCHOR_GEOMETRY.ravel()
 
@@ -59,8 +59,15 @@ def initial_points(*, chart_mode=None, count=START_COUNT):
         compression[full.OUTPUT][3:6] = 1.25
         points.append(full.to_unit(compression))
 
-    near = qmc.Sobol(width, scramble=True, seed=SEED).random_base2(6)
-    wide = qmc.Sobol(width, scramble=True, seed=SEED + 1).random_base2(6)
+    # Preserve the scrambled coordinates of every surviving slider. Sobol's
+    # scramble depends on the dimension, so skip the former ninth Adaptance
+    # column only after generating each sequence.
+    def samples(seed):
+        points = qmc.Sobol(width + 1, scramble=True, seed=seed).random_base2(6)
+        return np.delete(points, full.NAMES.index("saturation_contrast"), axis=1)
+
+    near = samples(SEED)
+    wide = samples(SEED + 1)
     base_shapes = qmc.Sobol(2, scramble=True, seed=SEED + 2).random_base2(6)
     centers = points[:2]
     local_count = max(len(points), (count + 1) // 2)

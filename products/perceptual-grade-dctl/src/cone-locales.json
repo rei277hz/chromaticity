@@ -36,8 +36,8 @@
     "warp6.tooltip.radialHueOffset": "Rotate the axis pointing toward this hue by the specified number of degrees. The two-axis transforms blend linearly between anchors.",
     "warp6.tooltip.perpendicularSpread": "Stretch or shrink the axis 90 degrees counterclockwise from this hue by a percentage. This changes colors on either side of the anchor.",
     "warp6.tooltip.perpendicularHueOffset": "Rotate the axis 90 degrees counterclockwise from this hue by the specified number of degrees. This changes colors on either side of the anchor.",
-    "tooltip.warp.center_a": "Set the a destination of this tone’s neutral. Adaptance preserves signed lightness and slows as chroma increases.",
-    "tooltip.warp.center_b": "Set the b destination of this tone’s neutral. Adaptance preserves signed lightness and slows as chroma increases.",
+    "tooltip.warp.center_a": "Set the a destination of this tone’s neutral. Adaptance shifts all colors at this lightness equally, preserving signed lightness.",
+    "tooltip.warp.center_b": "Set the b destination of this tone’s neutral. Adaptance shifts all colors at this lightness equally, preserving signed lightness.",
     "appearance.saturationContrast": "Saturation Contrast",
     "appearance.tooltip.saturationContrast": "Set the chroma contrast multiplier around Saturation Pivot. Values above 1 reduce chroma below the pivot and increase it above.",
     "appearance.saturationPivot": "Saturation Pivot",
@@ -60,9 +60,8 @@
     "appearance.tooltip.shadowSlopeTransition": "Below this absolute J_A the slope eases to horizontal at black. Keep below Highlight Slope Transition.",
     "appearance.highlightSlopeTransition": "Highlight Slope Transition",
     "appearance.tooltip.highlightSlopeTransition": "Above this absolute J_A the slope eases to horizontal near 1095. Keep above Shadow Slope Transition.",
-    "control.halfInfluenceSaturation": "Half-Influence Saturation",
-    "warp6.tooltip.halfInfluenceSaturation": "Set the input saturation C/|J_A| where Warp applies half the interpolated exposure in stops.",
-    "adaptation.tooltip.halfInfluenceSaturation": "Set the saturation C/|J_A| where a small tint has half its neutral influence. Larger tints broaden the falloff and shift its center opposite the tint direction."
+    "control.neutralProtection": "Neutral Protection",
+    "warp6.tooltip.neutralProtection": "Raise this to protect more low-saturation colors from Warp Exposure. At this input saturation C/|J_A|, half the interpolated stops apply."
   },
   "zh_HANS": {
     "cone.tooltip.peak": "请在色调和适应节点中选择相同的峰值亮度。选择不同峰值会导致 DCTL 行为未定义。",
@@ -101,8 +100,8 @@
     "warp6.tooltip.radialHueOffset": "将指向此色相的颜色轴旋转指定的角度。两轴形成的变换在相邻锚点之间线性插值。",
     "warp6.tooltip.perpendicularSpread": "按百分比拉伸或压缩从此色相逆时针转过 90 度的颜色轴。此调整影响锚点两侧的颜色。",
     "warp6.tooltip.perpendicularHueOffset": "将与此色相呈逆时针 90 度的颜色轴再旋转指定的角度。此调整影响锚点两侧的颜色。",
-    "tooltip.warp.center_a": "设置此调域中性色的 a 目标值。白偏调整保持有符号明度，彩度越高，调整速度越慢。",
-    "tooltip.warp.center_b": "设置此调域中性色的 b 目标值。白偏调整保持有符号明度，彩度越高，调整速度越慢。",
+    "tooltip.warp.center_a": "设置此调域中性色的 a 目标值。白偏保持有符号明度，对同一明度的所有颜色施加相同的位移。",
+    "tooltip.warp.center_b": "设置此调域中性色的 b 目标值。白偏保持有符号明度，对同一明度的所有颜色施加相同的位移。",
     "appearance.saturationContrast": "饱和度对比度",
     "appearance.tooltip.saturationContrast": "设置围绕饱和度枢轴的彩度对比倍率。大于 1 的值会降低枢轴以下的彩度并提高其以上的彩度。",
     "appearance.saturationPivot": "饱和度枢轴",
@@ -125,8 +124,7 @@
     "appearance.tooltip.shadowSlopeTransition": "低于此 J_A 绝对值时，斜率向黑点逐渐趋于水平。须低于高光斜率过渡点。",
     "appearance.highlightSlopeTransition": "高光斜率过渡点",
     "appearance.tooltip.highlightSlopeTransition": "高于此 J_A 绝对值时，斜率在约 1095 处逐渐趋于水平。须高于阴影斜率过渡点。",
-    "control.halfInfluenceSaturation": "半影响饱和度",
-    "warp6.tooltip.halfInfluenceSaturation": "设置应用一半插值曝光档数时的输入饱和度 C/|J_A|。",
-    "adaptation.tooltip.halfInfluenceSaturation": "设置微小白偏的位移量降至中性色一半时的饱和度 C/|J_A|。白偏越强，衰减范围越宽，衰减中心也会向白偏的反方向移动。"
+    "control.neutralProtection": "中性色保护",
+    "warp6.tooltip.neutralProtection": "提高此值可保护更多低饱和度颜色，减小扭曲曝光对它们的影响。输入饱和度 C/|J_A| 等于此值时，应用一半的插值曝光档数。"
   }
 }

@@ -8,7 +8,7 @@ typedef struct {
     float radialHueOffset[6];
     float perpendicularSpread[6];
     float perpendicularHueOffset[6];
-    float halfInfluenceSaturation;
+    float neutralProtection;
 } PGWarp6Settings;
 
 // Columns in the common a,b frame. The unused z components are zero.
@@ -140,7 +140,7 @@ __DEVICE__ float pg_warp6_fade(float chroma, float halfChroma) {
 
 __DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int invert) {
     if (!pg_cone_valid(wire) || (invert != 0 && invert != 1) ||
-        !(settings.halfInfluenceSaturation >= 0.05f && settings.halfInfluenceSaturation <= 1.0f))
+        !(settings.neutralProtection >= 0.05f && settings.neutralProtection <= 1.0f))
         return pg_value(color_zero3(), 0);
 
     int shape = 0, exposure = 0;
@@ -221,7 +221,7 @@ __DEVICE__ PGValue pg_cone_warp6(float3 wire, PGWarp6Settings settings, int inve
         float3 source = invert ? adjusted : opponent;
         float chroma = pg_hypot(source.x, source.y);
         float height = _fabs(point.x);
-        float weight = pg_warp6_fade(chroma, settings.halfInfluenceSaturation * height);
+        float weight = pg_warp6_fade(chroma, settings.neutralProtection * height);
         float hueStops = settings.exposureStops[sector]
                        + t * (settings.exposureStops[next] - settings.exposureStops[sector]);
         float stops = weight * hueStops;

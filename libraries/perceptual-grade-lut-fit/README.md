@@ -17,8 +17,8 @@ buck2 build --remote-only '//libraries/grading-image-study:appearance_space_volu
 
 | Mode | Returned EXR and fitted EXR | Perceptual Grade candidate |
 | --- | --- | --- |
-| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Fit 65 sliders through Appearance. Leave Limit to Gamut off and skip the display transform. |
-| `aces` | Finished display-linear XYZ D65 with white Y = 1 | Fit all 72 sliders including CMY Output limited to AP1. Apply the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. |
+| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Fit 64 sliders through Appearance. Leave Limit to Gamut off and skip the display transform. |
+| `aces` | Finished display-linear XYZ D65 with white Y = 1 | Fit all 71 sliders including CMY Output limited to AP1. Apply the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. |
 
 The fitter reads the target XYZ values directly, with no gamut limiting, clipping or display transform. For a display look, include the intended display rendering in the grade. If starting with normalized BT.1886 codes, decode them to linear light and convert linear Rec.709 to XYZ D65 before writing the target. The candidate takes the source XYZ through Bradford adaptation to ACEScg and Perceptual Grade. In `aces` mode only, independent replay uses the pinned OCIO ACES view on that candidate, clamps the display codes to [0, 1], raises them to 2.4 and converts the resulting linear Rec.709 to XYZ D65. The exported EXR contains that final signal.
 
@@ -65,7 +65,9 @@ buck2 build --remote-only //libraries/perceptual-grade-lut-fit:dctl-2383-ev0 \
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:dctl-2383-ev0-test
 ```
 
-Install only the generated `.dctl` in Resolve’s LUT folder and update the LUT list. It takes and returns **scene-linear XYZ D65** with white Y = 1 at 203 nits. It bakes all 72 fitted controls, including fractional Remap Fit and the CMY Output shoulder in AP1. There are no sliders or external includes.
+Install only the generated `.dctl` in Resolve’s LUT folder and update the LUT list. It takes and returns **scene-linear XYZ D65** with white Y = 1 at 203 nits. It bakes all 71 fitted controls, including fractional Remap Fit and the CMY Output shoulder in AP1. There are no sliders or external includes.
+
+The exporter checks Warp invertibility at full precision and after rounding to float32. If rounding crosses a sector boundary, it scales only Warp spreads and hue offsets toward identity by about 3.8 parts per million and checks again. The DCTL records the scale used. Export fails if the rounded controls still fail the check. The report and fitted EXR retain the original fit.
 
 For the display match, follow this DCTL with the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. If the next node expects ACEScg, convert XYZ D65 to ACEScg with Bradford white adaptation first. The test checks the compiled DCTL against scene replay and applies the view separately to compare all 65,536 pixels with the fitted display EXR.
 
@@ -86,9 +88,9 @@ buck2 test --remote-only //libraries/grading-image-study:cube_chart_tests \
 
 ## Full Grade controls
 
-Both modes optimize 14 Linear and Tone controls, 31 Warp controls, and 20 Adaptance and Appearance controls. The display fit adds seven Output controls. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
+Both modes optimize 14 Linear and Tone controls, 31 Warp controls, and 19 Adaptance and Appearance controls. The display fit adds seven Output controls. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
 
-Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16 opponent plane. Hue interpolation wraps between 330° and 30°. The Warp fit includes Exposure, radial Spread and Hue Offset, perpendicular Spread and Hue Offset at every anchor, plus a shared Half-Influence Saturation for Exposure.
+Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16 opponent plane. Hue interpolation wraps between 330° and 30°. The Warp fit includes Exposure, radial Spread and Hue Offset, perpendicular Spread and Hue Offset at every anchor, plus a shared Neutral Protection for Exposure.
 
 | Warp control | Count | Range | Default |
 | --- | ---: | --- | ---: |
@@ -97,15 +99,17 @@ Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16
 | Radial Hue Offset | 6 | −180° to +180° | 0° |
 | Perpendicular Spread | 6 | −95% to +150% | 0% |
 | Perpendicular Hue Offset | 6 | −90° to +90° | 0° |
-| Half-Influence Saturation | 1 | 0.05 to 1.00 | 0.25 |
+| Neutral Protection | 1 | 0.05 to 1.00 | 0.25 |
 
-For incoming saturation S = C / |J_A| and shared half-influence saturation h, the exposure weight follows these equations.
+For incoming saturation S = C / |J_A| and shared Neutral Protection h, the exposure weight follows these equations.
 
     F(x) = S² / (S² + x²)
     w    = F(h)
     gain = 2^(Exposure × w)
 
 At zero lightness, chromatic colors receive full exposure effectiveness. At exact neutral, the gain is one. The curve approaches one as saturation increases.
+
+The report stores Neutral Protection as `warp_neutral_protection`. Raising it protects more low-saturation colors from Warp Exposure. Adaptance fits eight controls, the a/b pairs for Shadows, Midtones, White and Highlights. It adds the same interpolated offset at every saturation for a given absolute post-Tone lightness.
 
 The solver uses JAX float64 gradients and projected limited-memory BFGS with backtracking. It admits only Warp settings that pass the reference model's six-sector invertibility certificate. Tone landmarks remain strictly increasing. The selected RGB space and the Limit to Gamut switch stay fixed throughout each fit.
 

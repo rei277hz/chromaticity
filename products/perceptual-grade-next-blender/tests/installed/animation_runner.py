@@ -336,12 +336,15 @@ for frame, exposure in ((1, 0.0), (3, 2.0)):
     compositor_node.exposure = exposure
     shader_node.fit = -1 if frame == 1 else 1
     shader_node.warp_radial_hue_offset_1 = -15.0 if frame == 1 else 15.0
+    shader_node.warp_neutral_protection = .25 if frame == 1 else .75
     compositor_node.adaptance_a_1 = 0.0 if frame == 1 else 0.125
     assert material.node_tree.keyframe_insert(data_path=exposure_path, frame=frame)
     fit_path = shader_node.path_from_id() + ".fit"
     assert material.node_tree.keyframe_insert(data_path=fit_path, frame=frame)
     warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
     assert material.node_tree.keyframe_insert(data_path=warp_path, frame=frame)
+    protection_path = shader_node.path_from_id("warp_neutral_protection")
+    assert material.node_tree.keyframe_insert(data_path=protection_path, frame=frame)
     compositor_path = compositor_node.path_from_id() + ".exposure"
     assert compositor_tree.keyframe_insert(data_path=compositor_path, frame=frame)
     adaptance_path = compositor_node.path_from_id() + ".adaptance_a_1"
@@ -358,6 +361,7 @@ def action_curve(owner, data_path):
 for curve in (action_curve(material.node_tree, exposure_path),
               action_curve(material.node_tree, fit_path),
               action_curve(material.node_tree, warp_path),
+              action_curve(material.node_tree, protection_path),
               action_curve(compositor_tree, compositor_path),
               action_curve(compositor_tree, adaptance_path)):
     for point in curve.keyframe_points:
@@ -374,6 +378,7 @@ for frame, expected in ((1, 0.0), (2, 1.0), (3, 2.0)):
         frame, compositor_node.exposure, expected,
     )
     assert abs(shader_node.warp_radial_hue_offset_1 - (expected * 15.0 - 15.0)) < 1e-6
+    assert abs(shader_node.warp_neutral_protection - (.25 + .25 * expected)) < 1e-6
     assert abs(compositor_node.adaptance_a_1 - expected * .0625) < 1e-6
 animated_nodes, _, _ = nodes._animation_snapshot(scene)
 assert shader_node in animated_nodes and compositor_node in animated_nodes
@@ -421,6 +426,7 @@ assert abs(shader_node.exposure - 1.25) < 1e-6
 assert shader_node.fit == 0
 assert abs(compositor_node.exposure - 1.25) < 1e-6
 assert abs(shader_node.warp_radial_hue_offset_1 - 3.75) < 1e-6
+assert abs(shader_node.warp_neutral_protection - .5625) < 1e-6
 assert abs(compositor_node.adaptance_a_1 - 0.078125) < 1e-6
 failures = nodes._refresh_nodes((shader_node, compositor_node))
 assert not failures, failures

@@ -166,7 +166,7 @@ def numeric_figures(author):
             panel(r"xlabel={$|J_A|$},ylabel={Target $b$},title={Piecewise-linear target path}," + LEGEND_BELOW),
             line(adaptation, "b", "$b$ target", "bookorange"), GROUP_END]
     author.plot("adaptance-targets", "Adaptance targets across Tone anchors",
-                "Adaptance interpolates four a/b neutral destinations at the current Tone output anchors, scales the first segment from black, and holds the final target above Highlights.", body)
+                "Adaptance adds the same a/b shift to every color at a given lightness. The shift starts at zero at black and stays constant above Highlights.", body)
 
     chroma = np.linspace(0, 150, 400)
     appearance_settings = ds.AppearanceSettings(saturation_contrast=.7,
@@ -196,11 +196,11 @@ def numeric_figures(author):
                               effectiveness=effectiveness)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $C/|J_A|$},"
             r"ylabel={Exposure effectiveness},title={Warp Exposure Effectiveness},xmin=0,xmax=2,ymin=0,ymax=1.05]",
-            line(warp_table, "effectiveness", "Half-Influence Saturation = 0.25", "bookblue", x="saturation"),
+            line(warp_table, "effectiveness", "Neutral Protection = 0.25", "bookblue", x="saturation"),
             coordinates(((0.25, 0), (0.25, 0.5)), "bookgray,dashed,no marks"),
             r"\end{axis}"]
     author.plot("warp-exposure-effectiveness", "Warp exposure effectiveness across saturation",
-                "Warp uses one per-hue saturation-to-exposure curve. It fades to zero at neutral, reaches half influence at the shared 0.25 saturation default, and approaches one at high saturation.", body)
+                "Neutral Protection sets the input saturation at which half the interpolated Warp Exposure applies. All six anchors share the default of 0.25.", body)
 
     input_ratio = np.linspace(0., 2., 301)
     rgb = np.column_stack((1. - input_ratio, np.ones_like(input_ratio), np.ones_like(input_ratio)))
@@ -271,12 +271,11 @@ def numeric_figures(author):
             "tone_fit_values": list(FIT_VALUES), "tone_targets": tone.target.tolist(),
             "adaptance_target_anchors": anchors.tolist(),
             "tone_example_input_nits": list(tone_example_settings.input_nits),
-            "adaptance": {"targets": [list(row) for row in adaptance_settings.targets],
-                          "half_influence_saturation": adaptance_settings.half_influence_saturation},
+            "adaptance": {"targets": [list(row) for row in adaptance_settings.targets]},
             "appearance_example": {"saturation_contrast": .7,
                                    "shadow_chroma": .5, "highlight_chroma": -.35},
             "warp_exposure_effectiveness": {
-                "half_influence_saturation": settings.half_influence_saturation},
+                "neutral_protection": settings.neutral_protection},
             "output_rgb_compression": {
                 "channel": "red", "peak": 1., "gamut": "ap1",
                 "thresholds": [.4, .6, .8], "limit": 1.25, "roll_off": 1.2,

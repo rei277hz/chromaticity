@@ -201,41 +201,6 @@ def _adaptance_targets_at(anchors, targets, height):
     return result
 
 
-def adaptance_displacement(ab, targets, reach, *, inverse=False):
-    """Translate along the tonal tint, with an explicit rational forward weight."""
-    normalizer = np.maximum(np.maximum(np.max(np.abs(ab), axis=-1),
-                                       np.max(np.abs(targets), axis=-1)), reach)
-    normalizer = np.where(normalizer > 0., normalizer, 1.)
-    opponent = ab / normalizer[..., None]
-    tint = targets / normalizer[..., None]
-    tint_squared = np.sum(tint * tint, axis=-1)
-    base = (reach / normalizer) ** 2 + tint_squared
-    numerator = base + .25 * tint_squared
-
-    def weight(midpoint):
-        denominator = base + np.sum(midpoint * midpoint, axis=-1)
-        return np.divide(numerator, denominator, out=np.zeros_like(denominator),
-                         where=denominator > 0.)
-
-    if inverse:
-        # Recover p = q - m*T from the monotone residual m - W(q - m*T).
-        low = np.zeros_like(base)
-        high = np.full_like(base, 1.25)
-        for _ in range(50):
-            middle = low + .5 * (high - low)
-            below = middle < weight(opponent + (.5 - middle)[..., None] * tint)
-            low = np.where(below, middle, low)
-            high = np.where(below, high, middle)
-        multiplier = .5 * (low + high)
-        # Evaluate the final weight directly to recover shifts below a bisection step.
-        shift = weight(opponent + (.5 - multiplier)[..., None] * tint)
-        source = np.where(np.all(ab == 0., axis=-1)[..., None], -targets,
-                          ab - shift[..., None] * targets)
-        return np.where(np.all(ab == targets, axis=-1)[..., None], 0., source)
-
-    return ab + weight(opponent + .5 * tint)[..., None] * targets
-
-
 def saturation_position(s):
     """Compress raw C/|J_A| into picker coordinates, including infinity."""
     saturation = np.clip(np.asarray(s, dtype=np.float64), 0., np.finfo(np.float64).max)
@@ -522,8 +487,7 @@ class PreparedGrade:
         height = np.abs(q[..., 0])
         anchors = 100. * np.asarray(self.tone.target[1:], dtype=np.float64)
         target = _adaptance_targets_at(anchors, targets, height)
-        reach = settings.half_influence_saturation * height
-        ab = adaptance_displacement(q[..., 1:], target, reach, inverse=inverse)
+        ab = q[..., 1:] - target if inverse else q[..., 1:] + target
         return np.concatenate((q[..., :1], ab), axis=-1)
 
     @staticmethod

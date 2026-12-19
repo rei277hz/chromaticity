@@ -29,7 +29,7 @@ STAGE_HEADERS = {
     "warp6": ("cone_chart", "warp6"),
     "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
                    "cone_tone_stage", "jc_tone_overlay"),
-    "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
+    "adaptation": ("cone_chart", "adaptation"),
     "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "chroma_slope", "appearance"),
     "output": ("cone_output",),
 }
@@ -152,7 +152,7 @@ def stage_call(stage):
     if stage == "warp6":
         arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
                   for field in WARP_FIELDS]
-        fields = ",\n        ".join([*arrays, "halfInfluenceSaturation"])
+        fields = ",\n        ".join([*arrays, "neutralProtection"])
         setup = "    PGWarp6Settings settings = {\n        " + fields + "\n    };\n"
         return setup, "pg_cone_warp6(pixel, settings, direction)"
     if stage == "tone_stage":
@@ -160,7 +160,7 @@ def stage_call(stage):
                     "inputHighlights), remapFit, peakNits, direction)")
     if stage == "adaptation":
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
-        setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
+        setup = "    PGAdaptationSettings settings = {{" + centers + "}};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
         setup = ("    PGChromaSlope shoulder = {chromaCompressionStrength, saturationKnee, compressionSlope, "

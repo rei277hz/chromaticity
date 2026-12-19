@@ -34,7 +34,7 @@ def cases():
                       exposureStops330=-.35),
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
-                           toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
+                           toneHAdaptanceA=-.75),
         "appearance": dict(saturationContrast=1.4, saturationPivot=.4,
                             shadowChroma=.3, highlightChroma=-.2),
         "output": {},

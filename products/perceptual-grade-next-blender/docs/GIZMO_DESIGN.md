@@ -148,9 +148,13 @@ share these rules. Retracing unwinds the adjustments, including across the
 330°–30° seam. Release keeps the result and Escape restores the press-time
 settings.
 
-The Adaptance center sets the selected tone's raw a/b target.
-Half-Influence Saturation controls how far a small tint reaches into saturated
-colors. Larger tints broaden the falloff to preserve invertibility.
+**Neutral Protection** is available below the Warp sliders in All, S, M, W
+and H, including when no anchor is selected. It edits the same global value
+as the Warp sidebar. Raising it reduces Warp Exposure near neutral.
+The range is 0.05 to 1.00. Press R to reset to 0.25 or Escape to cancel.
+
+The Adaptance center sets the selected tone's raw a/b target. At any given
+absolute lightness, the interpolated offset applies equally to every color.
 
 ## Tone Appearance Distribution
 

@@ -49,7 +49,7 @@ class _BankSettingsVariation(NamedTuple):
     adaptance_offset: float
     warp_hue_offset: float
     warp_spread_offset: float
-    half_influence_saturation: float
+    neutral_protection: float
 
 
 _BANK_SETTINGS_VARIATIONS = (
@@ -85,10 +85,10 @@ def _bank_settings(settings, sample_index, anchor_limits):
     adaptance = replace(
         settings.adaptance,
         targets=_clamped_rows(settings.adaptance.targets, variation.adaptance_offset, 100.),
-        half_influence_saturation=variation.half_influence_saturation,
     )
     warp = replace(
         settings.warp,
+        neutral_protection=variation.neutral_protection,
         radial_hue_offset=_clamped_handle_row(
             settings.warp.radial_hue_offset, variation.warp_hue_offset, 90.),
         perpendicular_hue_offset=_clamped_handle_row(

@@ -34,7 +34,7 @@ rounded H–K lightness and chroma.
 
 For an input hue, Warp interpolates two adjacent anchor matrices \(A(h)\)
 and Exposure stops \(e(h)\). With raw modCAM16 saturation
-\(S=C/|J_A|\) and shared half-influence saturation \(s\), the exposure gain
+\(S=C/|J_A|\) and shared Neutral Protection setting \(s\), the exposure gain
 is \(2^{e(h)S^2/(S^2+s^2)}\). The matrix acts on the opponent plane. The
 gain scales that result and \(J_A\) together. Exact neutrals retain unit gain.
 
@@ -50,11 +50,10 @@ They concern Warp's map, not global uniqueness of the complete grade.
 
 Tone's monotone scalar curve and rational Black Compression have scalar
 inverses. Tone recovers the ray scale from the mapped magnitude while
-preserving the ratio of chroma to signed achromatic lightness. Adaptance keeps
-the coordinate perpendicular to its target \(T\). For output \(q\) and
-nonzero \(T\), bisect \(m=W(q-mT)\) on \([0,5/4]\) and recover the input
-as \(q-mT\). The forward coordinate along \(T\) is strictly increasing, so
-the bracket contains exactly one root.
+preserving the ratio of chroma to signed achromatic lightness. Adaptance
+preserves signed achromatic lightness. For output \(q\), recover the input
+opponent vector by subtracting the same interpolated target \(T(|J_A|)\)
+that the forward step added.
 
 Appearance first expands the [rational chroma shoulder](../theory/color.md#rational-chroma-slope)
 along its hue-preserving path. A nonpositive inverse denominator marks an
@@ -62,8 +61,8 @@ unreachable target. At the recovered lightness, invert the faded stop gain
 on chroma radius, then undo Saturation Contrast. The radial derivative of
 the faded gain is positive throughout the full ±4-stop range.
 The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
-establish the monotonicity of the Adaptance displacement and the faded
-chroma gain in exact arithmetic.
+establish exact inversion of Adaptance and monotonicity of the faded
+chroma gain in real arithmetic.
 
 ## Forward-only Output
 

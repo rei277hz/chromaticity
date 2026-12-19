@@ -21,9 +21,12 @@ behavior.
 
 Warp has six hue anchors. **Exposure** ranges from −0.5 to +0.5 stop.
 Exact neutrals receive zero stops. At high saturation the response approaches
-the full hue-interpolated exposure. **Half-Influence Saturation** sets the
+the full hue-interpolated exposure. **Neutral Protection** sets the
 input modCAM16 saturation `C / |J_A|` where half the exposure applies.
 This shared setting defaults to 0.25 and ranges from 0.05 to 1.
+Raise it to protect more low-saturation colors. All five Warp Gizmo views
+and the sidebar edit the same value, `warp_neutral_protection`. Existing
+animation paths for the previous slider need to be updated manually.
 
 The Warp panel exposes these controls for selected Stack entries as well.
 Older files with exposure stops beyond ±0.5 evaluate at the nearest limit,
@@ -52,9 +55,12 @@ are accepted when all six sectors pass the grade-specific certificate.
 
 Tone requires strictly increasing input anchors. Shadows range from 0.01 to 50 nits,
 Midtones from 0.1 to 202.4, and Highlights from 203.6 to 10000. White is fixed at 203 nits.
-Fit ranges from −2 to +2, and Black Compression from 0 to 10 nits. Adaptance’s **Half-Influence Saturation** measures
-where the displacement from a small tint falls to half its neutral value.
-For larger tints, its direct rational falloff broadens to preserve invertibility.
+Fit ranges from −2 to +2, and Black Compression from 0 to 10 nits.
+
+Adaptance adds a tint to every color at a given absolute achromatic lightness.
+It interpolates the a/b offsets between Shadows, Midtones, White and Highlights.
+The offset fades to zero at black and stays constant above Highlights.
+
 Appearance applies Saturation Contrast around Saturation Pivot. Shadow Chroma and Highlight Chroma then apply their
 adjustments in stops, weighted by lightness and saturation. Tone Crossover
 Width ranges from 0.25× to 2× and defaults to 1×.

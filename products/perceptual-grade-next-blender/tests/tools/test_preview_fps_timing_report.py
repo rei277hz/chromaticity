@@ -30,12 +30,12 @@ GRADE_SETTINGS = {
     },
     "warp": {
         "exposure_stops": [0.] * 6, "radial_spread": [0.] * 6,
-"half_influence_saturation": .25,
+        "neutral_protection": .25,
         "radial_hue_offset": [0.] * 6, "perpendicular_spread": [0.] * 6,
         "perpendicular_hue_offset": [0.] * 6,
     },
     "adaptance": {
-        "targets": [[0., 0.]] * 4, "half_influence_saturation": .25,
+        "targets": [[0., 0.]] * 4,
     },
     "appearance": {
         "saturation_contrast": 1., "saturation_pivot": .5,
@@ -79,7 +79,7 @@ def _bank_settings_sample(index):
         },
         "warp": {
             "exposure_stops": [offset / 10.] * 6,
-            "half_influence_saturation": .25,
+            "neutral_protection": 0.1 + index * 0.1,
             "radial_spread": [offset] * 6,
             "radial_hue_offset": [offset] * 6,
             "perpendicular_spread": [offset] * 6,
@@ -87,7 +87,6 @@ def _bank_settings_sample(index):
         },
         "adaptance": {
             "targets": [[offset, -offset] for _ in range(4)],
-            "half_influence_saturation": 0.1 + index * 0.1,
         },
         "appearance": {
             "saturation_contrast": .8 + index * .1,

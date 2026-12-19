@@ -15,27 +15,17 @@ The selected bank and kernel are checked on file load and before rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Manifest schema 16, marker v18, kernel schema 24
-and parameter schema 23 identify the current graphs. Private Output inputs
+topology and owned resources. Manifest schema 17, marker v19, kernel schema 25
+and parameter schema 24 identify the current graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups.
 
 ## Adaptance
 
-Forward Adaptance evaluates the rational displacement at the midpoint
-directly. Keep bisection out of forward pixel evaluation. Only inverse
-Adaptance solves for the unknown displacement, with 50 iterations in
-the CPU Stack baker and 32 in the GPU shader.
-
-The [older inverse fit](../../tools/adaptance_fit/fit_adaptance.py) and
-its coefficients remain available for investigation. The extension
-includes the coefficients, but the active Grade and Stack paths do not
-read them. The fit certificate covers the older equation only.
-
-Before considering an approximation, compare inverse baking with neutral
-and active Adaptance on 33³ and 65³ CPU and GPU LUTs, holding the other
-settings fixed. Record elapsed time, residuals, approximate vertex counts
-and forward round-trip error. Any replacement needs an accuracy check
-against the current displacement equation.
+At absolute post-Tone lightness `|J_A|`, interpolate four a/b targets at
+the Tone output anchors. Fade linearly from zero at black to the first
+target and hold the last target above Highlights. Forward adds this vector
+to the opponent pair. Because signed lightness stays unchanged, the CPU
+and GPU Stack inverses recover the input by subtracting the same vector.
 
 ## Verification
 

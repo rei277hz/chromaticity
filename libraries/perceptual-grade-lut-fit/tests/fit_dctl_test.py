@@ -8,10 +8,30 @@ import unittest
 import numpy as np
 from tests.support.compiler import compile_dctl
 
-from color_tools.perceptual_grade_lut_fit import full, linear, oracle, xyz
+from color_tools.perceptual_grade_lut_fit import full, linear, oracle, warp, xyz
+from fit_dctl import export_warp, transform
 
 
 class FitDctlTest(unittest.TestCase):
+    def test_warp_rounding_preserves_exposure_and_neutral_protection(self):
+        fit = json.loads(Path(os.environ["FIT_REPORT"]).read_text())["best"]["settings"]
+        fitted = np.array([fit[name] for name in warp.NAMES])
+        for values in (warp.DEFAULTS.copy(), fitted):
+            original = values.copy()
+            rounded, scale = export_warp(values)
+            np.testing.assert_array_equal(values, original)
+            self.assertTrue(warp.certified(rounded))
+            if warp.certified(original.astype(np.float32)):
+                self.assertEqual(scale, 1.)
+            self.assertLessEqual(abs(1. - scale), 4.e-6)
+            for name, value, actual in zip(warp.NAMES, original, rounded, strict=True):
+                geometric = "spread" in name or "hue_offset" in name
+                self.assertEqual(actual, np.float32(value * scale if geometric else value), name)
+
+        # Float32 rounding must never repair an invalid source fit.
+        with self.assertRaisesRegex(ValueError, "invertibility certificate"):
+            transform({**fit, "warp_radial_spread_30": -100.})
+
     def test_resolve_transform_declaration(self):
         # Resolve parses the entry point before handing the source to the GPU compiler.
         source = Path(os.environ["DCTL_SOURCE"]).read_text()

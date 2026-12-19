@@ -13,13 +13,31 @@ def vector(values):
     return "make_float3(" + ", ".join(map(number, values)) + ")"
 
 
+def export_warp(controls):
+    """Round a certified fit for the float32 Warp used by Resolve."""
+    rounded = controls.astype(np.float32)
+    if warp.certified(rounded):
+        return rounded, 1.
+    # A constrained optimum can lie within a rounding error of a sector
+    # boundary. Leave room for float32 matrix arithmetic by moving only
+    # spreads and hue offsets a few parts per million toward identity.
+    scale = 1. - 32 * float(np.finfo(np.float32).eps)
+    adjusted = controls.copy()
+    anchors = adjusted[:-1].reshape(len(ANCHOR_DEGREES), -1)
+    anchors[:, 1:] *= scale
+    rounded = adjusted.astype(np.float32)
+    if not warp.certified(rounded):
+        raise ValueError("Fitted Warp no longer passes its certificate at float32 precision")
+    return rounded, scale
+
+
 def transform(settings):
     if set(settings) != set(full.NAMES):
-        raise ValueError("Expected all 72 native Grade controls")
+        raise ValueError(f"Expected all {len(full.NAMES)} native Grade controls")
     theta = np.array([settings[key] for key in full.NAMES], dtype=np.float64)
     full.to_unit(theta)
-    if not warp.certified(theta[full.WARP].astype(np.float32)):
-        raise ValueError("Fitted Warp no longer passes its certificate at float32 precision")
+    exported, scale = export_warp(theta[full.WARP])
+    settings = {**settings, **dict(zip(warp.NAMES, exported, strict=True))}
     matrix = linear.reference_matrix(theta[:len(linear.NAMES)])
     rows = ",\n        ".join(vector(row) for row in matrix)
 
@@ -38,13 +56,14 @@ def transform(settings):
         {rows});
     float3 xyz = color_mv(grade, make_float3(p_R, p_G, p_B));
     PGValue result = pg_cone_input(xyz);
+    // Warp spreads and hue offsets use a float32 export scale of {scale:.12g}.
     PGWarp6Settings warp = {{
         {anchors("exposure_stops")},
         {anchors("radial_spread")},
         {anchors("radial_hue_offset")},
         {anchors("perpendicular_spread")},
         {anchors("perpendicular_hue_offset")},
-        {values("warp_half_influence_saturation")}
+        {values("warp_neutral_protection")}
     }};
     if (result.valid) result = pg_cone_warp6(result.v, warp, 0);
 
@@ -54,7 +73,7 @@ def transform(settings):
         {values("remap_fit")}, 1, 0);
     PGAdaptationSettings adapt = {{{{
         {targets}
-    }}, {values("adaptance_half_influence_saturation")}}};
+    }}}};
     if (result.valid) result = pg_cone_adaptation(result.v, adapt, 1, 0);
     PGChromaSlope shoulder = {{{values(*stages.SHOULDER_NAMES)}}};
     if (result.valid) result = pg_cone_appearance(result.v,

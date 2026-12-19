@@ -698,10 +698,13 @@ class GizmoGeometryTests(unittest.TestCase):
                 display._draw_warp(box, state, "grade", settings.warp, adaptance,
                                    settings.tone, selection, None, "radial")
             draw.trace.assert_called_once_with(box["scope"], state.warp[selection], ("grade", "warp"))
+            draw.slider.assert_called_once_with(
+                box["warp_neutral_protection"], "Neutral Protection", settings.warp.neutral_protection,
+                (.05, 1.), box["scale"],
+            )
             return draw
 
         all_view = render(4)
-        all_view.slider.assert_not_called()
         x, y, side, _ = box["scope"]
         radius = side / 2
         view = display.warp_geometry.web(settings.warp, adaptance, settings.tone)
@@ -712,8 +715,6 @@ class GizmoGeometryTests(unittest.TestCase):
                 self.assertEqual(selected.circle.call_count, all_view.circle.call_count + 1)
                 center = x + radius + radius * cx, y + radius + radius * cy
                 selected.circle.assert_any_call(center, 5., display._PALETTE["C"], 2.)
-                selected.slider.assert_called_once()
-                self.assertEqual(selected.slider.call_args.args[0], box["adaptance_half_influence_saturation"])
 
     def test_linear_guides_use_half_opacity_orange_and_neutral_skin_line(self):
         rect = self.geometry.layout("LINEAR", 1200, 900)["scope"]

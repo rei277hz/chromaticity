@@ -392,7 +392,36 @@ def exercise_warp_controls():
     assert pointer.settings(grade) == before
     report["warp_tone_filters"] = True
 
+    control = "warp_neutral_protection"
+    was_set = grade.is_property_set(control)
+    selected_anchor = preferences.warp_anchor
+    assert before.warp.neutral_protection == .25
+    yield from pointer.hover_control(control, grade, cursor="SCROLL_X")
+    start = pointer.control_point(control, grade)
+    yield from pointer.press_at(start, control, grade)
+    rail_width = box[control][2]
+    end = (start[0] + rail_width, start[1])
+    pointer.event_at("MOUSEMOVE", "NOTHING", end)
+    assert grade.warp_neutral_protection == 1.
+    assert pointer.settings(grade) == replace(before, warp=replace(before.warp, neutral_protection=1.))
+    pointer.reset_drag_at(end)
+    assert pointer.settings(grade) == before
+    pointer.event_at("MOUSEMOVE", "NOTHING", start)
+    assert pointer.settings(grade).warp.neutral_protection == .05
+    pointer.event_at("ESC", "PRESS", start)
+    pointer.event_at("ESC", "RELEASE", start)
+    pointer.event_at("LEFTMOUSE", "RELEASE", start)
+    assert pointer.settings(grade) == before and grade.is_property_set(control) == was_set
+
     yield from pointer.click_control("warp_tone_1", grade)
+    adjusted = yield from pointer.drag_control(control, grade, (15, 0), cancel=True)
+    assert adjusted.warp.neutral_protection > before.warp.neutral_protection
+    assert adjusted == replace(before, warp=replace(
+        before.warp, neutral_protection=adjusted.warp.neutral_protection,
+    ))
+    assert preferences.warp_anchor == selected_anchor
+    report["warp_neutral_protection"] = True
+
     _, _, width, height = pointer.box()["scope"]
     dx, dy = 15, 11
     adjusted = yield from pointer.drag_control("warp_center", grade, (dx, dy), cancel=True)
@@ -1296,6 +1325,24 @@ def exercise_drags():
     warp_node = restored_tree.nodes[NODE_NAME]
     yield from pointer.click_control("warp_tab", warp_node)
     before = pointer.settings(warp_node)
+    field = "warp_neutral_protection"
+    press_frame = window.scene.frame_current + window.scene.frame_subframe
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.ed.undo_push(message="Before Neutral Protection drag") == {"FINISHED"}
+    edited = yield from pointer.drag_control(field, warp_node, (15, 0))
+    assert edited.warp.neutral_protection > before.warp.neutral_protection
+    assert keyframes(restored_tree) == {
+        warp_node.path_from_id(field): ((press_frame, edited.warp.neutral_protection),),
+    }
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+    restored_tree = bpy.data.node_groups[TREE_NAME]
+    warp_node = restored_tree.nodes[NODE_NAME]
+    assert pointer.settings(warp_node) == before
+    assert not keyframes(restored_tree)
+    assert vectorscope_ui._editors[gizmo_key].stage == "WARP"
+    report["warp_neutral_protection_autokey_undo"] = True
+
     negative = np.array(pointer.control_point("warp_perpendicular", warp_node, side=-1))
     positive = np.array(pointer.control_point("warp_perpendicular", warp_node, side=1))
     # A different anchor may change after selection but before the first

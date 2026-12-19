@@ -7,7 +7,7 @@ from .grade_graph import ParameterBindings, ParameterGraph
 from .stack_inverse_shader import INVERSE_SOURCE
 from ..kernel.prepare import GAMMA, prepare_linear, viewing
 from ..kernel.grade_parameters import (
-    ADAPTANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
+    APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
     TONE_JET_COUNT, TONE_SCALARS_SLOT,
     WARP_ANCHOR_SLOTS,
 )
@@ -235,7 +235,6 @@ def grade_source():
     sections.extend((
         f"const int warp_base = {WARP_ANCHOR_SLOTS[0]};",
         f"const int appearance_tone = {APPEARANCE_TONE_SLOT};",
-        f"const int adaptance_scalars = {ADAPTANCE_SCALARS_SLOT};",
         f"const int grade_flags = {GRADE_FLAGS_SLOT};",
         INVERSE_SOURCE, "#endif",
     ))

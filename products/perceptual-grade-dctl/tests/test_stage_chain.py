@@ -87,7 +87,7 @@ class StageChainTests(unittest.TestCase):
             for stops in (-.5, .5):
                 with self.subTest(half=half, stops=stops):
                     # Doubling source C at 30 degrees must preserve the weight above.
-                    settings = dict(exposureStops30=stops, radialSpread30=100., halfInfluenceSaturation=half)
+                    settings = dict(exposureStops30=stops, radialSpread30=100., neutralProtection=half)
                     gain = np.exp2(stops * weights)
                     expected = polar(heights * gain, 2. * chroma * gain, 30.)
                     result = oracle.run("warp6", wire, settings)
@@ -175,7 +175,7 @@ class StageChainTests(unittest.TestCase):
         for half in (.049, 1.001, float("nan")):
             for direction in (0, 1):
                 with self.subTest(half=half, direction=direction):
-                    result = oracle.run("warp6", wire, dict(halfInfluenceSaturation=half, direction=direction))
+                    result = oracle.run("warp6", wire, dict(neutralProtection=half, direction=direction))
                     np.testing.assert_array_equal(result, marker)
 
     def test_tone_matches_signed_reference_in_both_directions(self):
@@ -213,14 +213,12 @@ class StageChainTests(unittest.TestCase):
             np.testing.assert_allclose(chart(result), np.column_stack((heights, *expected_ab)), atol=3e-4)
             self.assert_wire_close(oracle.run("adaptation", result, dict(settings, direction=1)), wire)
 
-        # Include chromatic samples at both half-influence limits.
         knots = 100. * Tone(ToneSettings()).target[1:]
         wire = cone.pack(knots, 20., 15.)
-        for half in (.05, 1.):
-            for direction in (0, 1):
-                settings = dict(controls, halfInfluenceSaturation=half, direction=direction)
-                self.assert_wire_close(oracle.run("adaptation", wire, settings),
-                                       reference.apply("adaptation", wire, settings))
+        for direction in (0, 1):
+            settings = dict(controls, direction=direction)
+            self.assert_wire_close(oracle.run("adaptation", wire, settings),
+                                   reference.apply("adaptation", wire, settings))
 
     def test_appearance_contrast_preserves_pivot(self):
         pivot = .5

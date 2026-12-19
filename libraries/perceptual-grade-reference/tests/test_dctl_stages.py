@@ -49,12 +49,11 @@ class DctlToneStageTests(unittest.TestCase):
 class DctlAdaptanceStageTests(unittest.TestCase):
     def setUp(self):
         target = (18.0, -12.0)
-        settings = AdaptanceSettings(targets=(target,) * 4,
-                                     half_influence_saturation=0.35)
+        settings = AdaptanceSettings(targets=(target,) * 4)
         self.stage = AdaptanceStage(settings, ToneStage())
         self.target = np.asarray(target)
 
-    def test_forward_uses_direct_rational_weight_for_signed_tones(self):
+    def test_forward_translates_signed_tones_at_every_saturation(self):
         points = np.array([
             [0.0, 0.0],
             [-18.0, 12.0],
@@ -65,15 +64,7 @@ class DctlAdaptanceStageTests(unittest.TestCase):
         for height in (-100.0, 100.0):
             state = _state(np.full(len(points), height), points)
             result = self.stage.apply_state(state)
-            reach = self.stage.settings.half_influence_saturation * abs(height)
-            target_squared = np.dot(self.target, self.target)
-            expected = []
-            for point in points:
-                middle = point + self.target / 2.0
-                weight = ((reach**2 + 1.25 * target_squared)
-                          / (reach**2 + target_squared + np.dot(middle, middle)))
-                expected.append(point + weight * self.target)
-            np.testing.assert_allclose(result.q[:, 1:], expected, rtol=2e-14, atol=2e-14)
+            np.testing.assert_allclose(result.q[:, 1:], points + self.target, rtol=2e-14, atol=2e-14)
             np.testing.assert_array_equal(result.energy, state.energy)
             np.testing.assert_array_equal(result.q[0, 1:], self.target)
             np.testing.assert_array_equal(result.q[1, 1:], 0.0)
@@ -81,22 +72,17 @@ class DctlAdaptanceStageTests(unittest.TestCase):
             restored = self.stage.apply_state(result, inverse=True)
             np.testing.assert_allclose(restored.q[:, 1:], points, rtol=2e-13, atol=3e-13)
 
-    def test_weak_tint_recovers_half_influence_and_strong_tint_stays_invertible(self):
-        for half in (0.05, 0.25, 1.0):
-            height = 100.0
-            reach = half * height
-            for tint in (1.0e-5, 100.0):
-                with self.subTest(half=half, tint=tint):
-                    settings = AdaptanceSettings(targets=((tint, 0.0),) * 4,
-                                                 half_influence_saturation=half)
-                    stage = AdaptanceStage(settings, ToneStage())
-                    points = np.array([[0.0, reach], [-0.5 * tint, 0.0], [300.0, -10.0]])
-                    source = _state(np.full(len(points), height), points)
-                    result = stage.apply_state(source)
-                    if tint < 1.0:
-                        self.assertAlmostEqual(result.q[0, 1] / tint, 0.5, places=10)
-                    restored = stage.apply_state(result, inverse=True)
-                    np.testing.assert_allclose(restored.q[:, 1:], points, atol=2e-12, rtol=2e-13)
+    def test_black_ramp_and_highlight_plateau_for_weak_and_strong_tints(self):
+        points = np.array([[0., 0.], [20., 40.], [-55., 25.], [300., -10.]])
+        for tint in (1.e-5, 100.):
+            settings = AdaptanceSettings(targets=((tint, -tint),) * 4)
+            stage = AdaptanceStage(settings, ToneStage())
+            source = _state([0., 0., -stage.anchors[0] / 2., 2. * stage.anchors[-1]], points)
+            result = stage.apply_state(source)
+            expected = points + np.outer([0., 0., .5, 1.], [tint, -tint])
+            np.testing.assert_allclose(result.q[:, 1:], expected, atol=2e-13)
+            restored = stage.apply_state(result, inverse=True)
+            np.testing.assert_allclose(restored.q, source.q, atol=2e-12, rtol=2e-13)
 
     def test_scaled_forward_and_inverse_match_at_extended_exponents(self):
         for exponent in (-1800, 0, 1800):

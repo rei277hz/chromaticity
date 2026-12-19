@@ -24,7 +24,7 @@ class CLITests(unittest.TestCase):
         values = [[.18, .18, .18], [.22, .19, .17]]
         warp = {
             "exposure_stops": [.5, .25, 0., 0., -.25, -.5],
-            "half_influence_saturation": .25,
+            "neutral_protection": .25,
         }
         output = {"limit_to_gamut": False, "gamut": "rec2020"}
         settings = Settings(warp=warp)

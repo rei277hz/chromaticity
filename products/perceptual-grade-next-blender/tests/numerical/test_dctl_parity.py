@@ -28,7 +28,7 @@ def warp_controls(warp):
             ("perpendicularHueOffset", warp.perpendicular_hue_offset),
         )
         for angle, value in zip(range(30, 360, 60), values)
-    } | {"halfInfluenceSaturation": warp.half_influence_saturation}
+    } | {"neutralProtection": warp.neutral_protection}
 
 
 def active_grade(width):
@@ -36,7 +36,7 @@ def active_grade(width):
                             balance=(.08, -.12), spread=(5., -4.), heading=(3., -2.))
     warp = Warp6Settings(
         exposure_stops=(-.3, .2, -.1, .35, -.2, .1),
-        half_influence_saturation=.4,
+        neutral_protection=.4,
         radial_spread=(-15., 10., 5., -8., 12., -4.),
         radial_hue_offset=(4., -3., 2., -4., 3., -2.),
         perpendicular_spread=(8., -12., 6., 10., -5., 4.),
@@ -44,8 +44,7 @@ def active_grade(width):
     )
     tone = ToneSettings(input_nits=(2., 32., 1400.), peak_nits=2000,
                         black_compression_nits=10., fit=1)
-    adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)),
-                                  half_influence_saturation=.37)
+    adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)))
     appearance = AppearanceSettings(saturation_contrast=1.4, saturation_pivot=.35,
                                     shadow_chroma=.85, highlight_chroma=-.6,
                                     tone_crossover=.55, tone_crossover_width=width)
@@ -59,7 +58,7 @@ def active_grade(width):
         "adaptation": {
             **{f"tone{row}Adaptance{axis}": value for row, target in zip("SMWH", adaptance.targets)
                for axis, value in zip("AB", target)},
-            "peakNits": 2, "halfInfluenceSaturation": .37,
+            "peakNits": 2,
         },
         "appearance": dict(saturationContrast=1.4, saturationPivot=.35,
                            shadowChroma=.85, highlightChroma=-.6, toneCrossover=.55,
@@ -123,18 +122,14 @@ class DctlParityTests(unittest.TestCase):
     def test_adaptance_uses_the_tone_peak(self):
         adaptance = reference.AdaptanceSettings(
             targets=((0., 0.), (8., -3.), (-4., 7.), (5., 2.)),
-            half_influence_saturation=.4,
         )
         heights = np.array([-700., -240., -90., -25., 25., 90., 240., 700.])
         wire = cone_reference.pack(
             heights, np.full_like(heights, 18.), np.full_like(heights, -11.),
         ).astype(np.float32)
-        controls = {
-            "halfInfluenceSaturation": adaptance.half_influence_saturation,
-            **{f"tone{row}Adaptance{axis}": value
-               for row, target in zip("SMWH", adaptance.targets)
-               for axis, value in zip("AB", target)},
-        }
+        controls = {f"tone{row}Adaptance{axis}": value
+                    for row, target in zip("SMWH", adaptance.targets)
+                    for axis, value in zip("AB", target)}
 
         state = cone_reference.enter(wire)
         source = State(state.q, state.ja * abs(state.ja))
@@ -193,16 +188,11 @@ class DctlParityTests(unittest.TestCase):
         target = np.array((30., -40.))
         p = np.array(((0., 0.), -target, -.5 * target, target, (30., 70.)))
         height = np.array((100., -100., 100., -100., 100.))
-        reach = .05 * abs(height)
-        tint_squared = target @ target
-        weight = ((reach**2 + 1.25 * tint_squared)
-                  / (reach**2 + tint_squared + np.sum((p + .5 * target)**2, axis=1)))
-        mapped = p + weight[:, None] * target
+        mapped = p + target
         source_wire = cone_reference.pack(height, *p.T)
         mapped_wire = cone_reference.pack(height, *mapped.T)
         controls = {f"tone{row}Adaptance{axis}": value
                     for row in "SMWH" for axis, value in zip("AB", target)}
-        controls["halfInfluenceSaturation"] = .05
         np.testing.assert_allclose(oracle.run("adaptation", source_wire, controls),
                                    mapped_wire, atol=2.e-5, rtol=2.e-5)
         np.testing.assert_allclose(oracle.run("adaptation", mapped_wire, dict(controls, direction=1)),

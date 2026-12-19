@@ -374,31 +374,17 @@
   },
   {
     "stages": [
-      "adaptation"
-    ],
-    "name": "halfInfluenceSaturation",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0.25,
-    "min": 0.05,
-    "max": 1,
-    "step": 0.01,
-    "options": null,
-    "label_id": "control.halfInfluenceSaturation",
-    "tooltip_id": "adaptation.tooltip.halfInfluenceSaturation"
-  },
-  {
-    "stages": [
       "warp6"
     ],
-    "name": "halfInfluenceSaturation",
+    "name": "neutralProtection",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0.25,
     "min": 0.05,
     "max": 1,
     "step": 0.01,
     "options": null,
-    "label_id": "control.halfInfluenceSaturation",
-    "tooltip_id": "warp6.tooltip.halfInfluenceSaturation"
+    "label_id": "control.neutralProtection",
+    "tooltip_id": "warp6.tooltip.neutralProtection"
   },
   {
     "stages": [

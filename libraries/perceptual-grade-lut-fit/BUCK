@@ -239,7 +239,7 @@ _EV0 = "ev0-rgc-5219-ev0-rgc-2383fix"
         "DCTL_SOURCE": "$(location :dctl-2383-ev0)",
         "OPENBLAS_NUM_THREADS": "1",
     },
-    deps = [":model", "//products/perceptual-grade-dctl/tests:compiler"],
+    deps = [":fit_dctl_generator_sources", ":model", "//products/perceptual-grade-dctl/tests:compiler"],
 ) for _ in [None] if _EV0 in _GRADES]
 
 _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])

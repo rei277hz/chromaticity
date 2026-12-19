@@ -162,7 +162,7 @@ def report(cube_path, fits, historical=None):
                                        err_msg=f"Differentiable and independent replay disagree for {c.key}")
         configurations_out[c.key] = {
             "families": sorted(c.families), "degrees": c.degrees,
-            "fixed_tone_scale": c.fixed_tone_scale, "fixed_high_gate": c.high_gate,
+            "fixed_tone_scale": c.fixed_tone_scale,
             "winner": record["start"], "loss": loss, "change_percent": 100 * (loss - reference) / reference,
             "scores": evaluate(record["settings"]), "starts": records[c.key],
         }
@@ -313,21 +313,20 @@ def markdown(data):
 
     gray = []
     chromatic = []
-    for gate in ("0.25", "1"):
-        for row in data["substitutions"][f"Source white and Adaptance (gate {gate})"]["rows"]:
-            if "Adaptance" in row["enabled"]:
-                score = configs[row["configuration"]]["scores"]
-                bands = score["gray_by_lightness"]
-                lightness = ("J<25", "25<=J<50", "50<=J<75", "J>=75")
-                for label, band in zip(lightness, bands, strict=True):
-                    gray.append([gate, ", ".join(row["enabled"]), label, *region_values(band)])
-                for label in (*(f"{level}, C<5" for level in lightness), "C>=25"):
-                    region = score["regions"][label]
-                    chromatic.append([gate, ", ".join(row["enabled"]), label, *region_values(region)])
-    table("Source white and Adaptance on the gray ramp", ["Gate", "Adjustable", "Target J′", "Count",
-                                                          "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], gray)
-    table("Source white and Adaptance by lightness and chroma", ["Gate", "Adjustable", "Target region", "Count",
-                                                               "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], chromatic)
+    for row in data["substitutions"]["Source white and Adaptance"]["rows"]:
+        if "Adaptance" in row["enabled"]:
+            score = configs[row["configuration"]]["scores"]
+            bands = score["gray_by_lightness"]
+            lightness = ("J<25", "25<=J<50", "50<=J<75", "J>=75")
+            for label, band in zip(lightness, bands, strict=True):
+                gray.append([", ".join(row["enabled"]), label, *region_values(band)])
+            for label in (*(f"{level}, C<5" for level in lightness), "C>=25"):
+                region = score["regions"][label]
+                chromatic.append([", ".join(row["enabled"]), label, *region_values(region)])
+    table("Source white and Adaptance on the gray ramp", ["Adjustable", "Target J′", "Count",
+                                                        "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], gray)
+    table("Source white and Adaptance by lightness and chroma", ["Adjustable", "Target region", "Count",
+                                                                "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], chromatic)
 
     lines.extend(["## Scoring and search limits", "",
                   f"The uniform diagnostic covers {data['off_grid']['cell_interiors']:,} interior points, "

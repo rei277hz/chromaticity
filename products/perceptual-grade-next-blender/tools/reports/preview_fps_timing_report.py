@@ -35,7 +35,7 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
-REPORT_SCHEMA = 6
+REPORT_SCHEMA = 7
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
@@ -55,7 +55,7 @@ WARP_ANCHOR_FIELDS = {
     "exposure_stops", "radial_spread", "radial_hue_offset",
     "perpendicular_spread", "perpendicular_hue_offset",
 }
-ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_influence_saturation"}
+ADAPTANCE_SETTINGS_FIELDS = {"targets"}
 APPEARANCE_SETTINGS_FIELDS = {
     "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
@@ -285,13 +285,12 @@ def _complete_grade_snapshot(settings):
             or tone["fit"] not in (-2, -1, 0, 1, 2)):
         return False
     if (not isinstance(warp, dict)
-            or set(warp) != WARP_ANCHOR_FIELDS | {"half_influence_saturation"}
+            or set(warp) != WARP_ANCHOR_FIELDS | {"neutral_protection"}
             or any(not _finite_vector(warp.get(field), 6) for field in WARP_ANCHOR_FIELDS)
-            or not _finite_number(warp.get("half_influence_saturation"))):
+            or not _finite_number(warp.get("neutral_protection"))):
         return False
     if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
-            or not _finite_rows(adaptance.get("targets"), 4, 2)
-            or not _finite_number(adaptance.get("half_influence_saturation"))):
+            or not _finite_rows(adaptance.get("targets"), 4, 2)):
         return False
     if (not isinstance(appearance, dict) or set(appearance) != APPEARANCE_SETTINGS_FIELDS
             or not all(_finite_number(appearance.get(field))

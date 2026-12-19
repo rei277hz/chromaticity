@@ -10,10 +10,10 @@ from color_tools.perceptual_grade_reference.warp6 import (
 _FIELDS = ("exposure_stops", "radial_spread", "radial_hue_offset",
            "perpendicular_spread", "perpendicular_hue_offset")
 NAMES = tuple(f"warp_{field}_{int(degrees)}" for degrees in ANCHOR_DEGREES for field in _FIELDS) + (
-    "warp_half_influence_saturation",)
+    "warp_neutral_protection",)
 LOWER = np.r_[np.tile([-.5, -100., -180., -95., -90.], 6), .05]
 UPPER = np.r_[np.tile([.5, 150., 180., 150., 90.], 6), 1.]
-DEFAULTS = np.r_[np.tile([0., 0., 0., 0., 0.], 6), Warp6Settings().half_influence_saturation]
+DEFAULTS = np.r_[np.tile([0., 0., 0., 0., 0.], 6), Warp6Settings().neutral_protection]
 
 _ANGLES = np.radians(ANCHOR_DEGREES)
 _RADIAL = np.stack((np.cos(_ANGLES), np.sin(_ANGLES)), axis=-1)
@@ -26,7 +26,7 @@ def _settings(theta):
     if theta.shape != (len(NAMES),):
         raise ValueError(f"Expected {len(NAMES)} native Warp sliders")
     fields = dict(zip(_FIELDS, theta[:-1].reshape(6, len(_FIELDS)).T, strict=True))
-    return Warp6Settings(**fields, half_influence_saturation=float(theta[-1]))
+    return Warp6Settings(**fields, neutral_protection=float(theta[-1]))
 
 
 def certified(theta):

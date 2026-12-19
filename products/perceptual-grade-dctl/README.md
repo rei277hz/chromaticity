@@ -8,9 +8,9 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | --- | --- |
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
-| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
+| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Neutral Protection control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
-| `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
+| `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast, tonal chroma and rational chroma compression |
 | `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional per-channel RGB gamut compression |
 
@@ -65,7 +65,7 @@ transforms linearly by incoming hue. At 0°, the 330° and 30° anchors contribu
 equally.
 
 **Exposure** (−0.5 to +0.5 stop) scales signed lightness and both opponent
-coordinates together. **Half-Influence Saturation** sets the saturation
+coordinates together. **Neutral Protection** sets the saturation
 `h` where exposure reaches half its selected stop amount. It ranges from
 0.05 to 1.00 and defaults to 0.25. Warp measures modCAM16 saturation
 `S = C / |J_A|` before Spread and Hue Offset. It interpolates Exposure stops by input hue, including
@@ -83,16 +83,12 @@ Cone Tone requires strictly increasing input levels. The ranges in nits are
 0.01–50 for Shadows, 0.1–202.4 for Midtones, and 203.6–10000 for Highlights.
 The White landmark is fixed at 203 nits. Remap Fit ranges from −2 to +2.
 
-Adaptation uses its own **Half-Influence Saturation** setting. At signed
-achromatic lightness `J_A`, let `R = h |J_A|` and let `T` be the interpolated
-a/b tint target. An opponent vector `p` receives the displacement `W T` with
-`W = (R² + 1.25 |T|²) / (R² + |T|² + |p + T/2|²)`. Neutral moves exactly
-to the target and `−T` moves exactly to neutral. As the tint approaches zero,
-its weight approaches `R² / (R² + C²)`, the complement of Warp Exposure’s
-weight at the same slider value. Both reach half influence at `C / |J_A| = h`
-in that limit. Larger tints broaden the Adaptation falloff and move its
-center to `−T/2`. Forward grading evaluates the fraction directly.
-Inverse grading recovers its source displacement with a bounded scalar solve.
+Adaptation interpolates the four a/b targets at the Tone output anchors
+using absolute achromatic lightness `|J_A|`. The shift rises linearly from
+zero at black to the Shadows target and stays constant above Highlights.
+It applies in full at every saturation. For a target `T` and opponent
+coordinates `p`, forward returns `p + T` and inverse returns `p − T`.
+Both directions preserve signed achromatic lightness.
 
 In Appearance, **Tone Crossover** sets the lightness where Shadow Chroma and
 Highlight Chroma both reach zero. **Tone Crossover Width** scales the fade

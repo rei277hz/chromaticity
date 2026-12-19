@@ -34,7 +34,7 @@ class InterfaceTests(unittest.TestCase):
                                             ("radialHueOffset", (0, -180, 180, .1)),
                                             ("perpendicularSpread", (0, -95, 150, .1)),
                                             ("perpendicularHueOffset", (0, -90, 90, .1)))}
-                     | {"halfInfluenceSaturation": (.25, .05, 1., .01)},
+                     | {"neutralProtection": (.25, .05, 1., .01)},
             "appearance": {"saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
@@ -60,16 +60,15 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual((tone[name]["min"], tone[name]["max"]), (minimum, maximum))
         self.assertEqual(tuple(tone["blackCompression"][key] for key in ("default", "min", "max")),
                          (0, 0, 10))
-        for locale, half_label, appearance_labels in (
-            ("en", "Half-Influence Saturation",
+        for locale, protection_label, appearance_labels in (
+            ("en", "Neutral Protection",
              ("Saturation Contrast", "Saturation Pivot", "Tone Crossover", "Tone Crossover Width")),
-            ("zh_HANS", "半影响饱和度", ("饱和度对比度", "饱和度枢轴", "影调交叉点", "影调交叉宽度")),
+            ("zh_HANS", "中性色保护", ("饱和度对比度", "饱和度枢轴", "影调交叉点", "影调交叉宽度")),
         ):
-            for stage in ("warp6", "adaptation"):
-                row = next(item for item in controls(oracle.source(stage, locale))
-                           if item["name"] == "halfInfluenceSaturation")
-                self.assertEqual(row["label"], half_label)
-                self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")), (.25, .05, 1., .01))
+            row = next(item for item in controls(oracle.source("warp6", locale))
+                       if item["name"] == "neutralProtection")
+            self.assertEqual(row["label"], protection_label)
+            self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")), (.25, .05, 1., .01))
             labels = {row["name"]: row["label"]
                       for row in controls(oracle.source("appearance", locale))}
             self.assertEqual(tuple(labels[key] for key in ("saturationContrast", "saturationPivot",
@@ -149,10 +148,10 @@ class InterfaceTests(unittest.TestCase):
             "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
                       for control in ("exposureStops", "radialSpread", "radialHueOffset",
                                       "perpendicularSpread", "perpendicularHueOffset")}
-                     | {"halfInfluenceSaturation", "direction"},
+                     | {"neutralProtection", "direction"},
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
-            "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
+            "adaptation": CENTER | {"peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "chromaCompressionStrength",
                            "saturationKnee", "compressionSlope", "shadowSlopeTransition",

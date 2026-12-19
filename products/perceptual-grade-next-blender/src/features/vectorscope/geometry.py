@@ -355,8 +355,8 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
                                  controls_width, row_height)
                     for index, field in enumerate(FIELD_RANGES)
                 },
-                "adaptance_half_influence_saturation": _rect(controls_x, row_top - rows * row_height,
-                                                  controls_width, row_height),
+                "warp_neutral_protection": _rect(controls_x, row_top - rows * row_height,
+                                                 controls_width, row_height),
             })
     elif stage == "OUTPUT":
         # Reserve a permanent control column and keep the chromaticity axes

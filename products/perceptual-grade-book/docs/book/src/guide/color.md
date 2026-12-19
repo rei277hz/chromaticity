@@ -1,7 +1,7 @@
 # Warp, Adaptance, Appearance, and Output
 
 Use **Warp** to change a family of hues before [Tone](tone.md). After Tone,
-**Adaptance** places neutrals, **Appearance** shapes chroma, and **Output**
+**Adaptance** adds tonal tints, **Appearance** shapes chroma, and **Output**
 controls how saturated colors leave the Grade.
 
 ## Warp a hue before Tone
@@ -18,12 +18,13 @@ on either side. A hue of 0°, for example, receives equal contributions from
   neighboring colors while keeping a color on the anchor axis in place.
 - **Exposure** (±0.5 stop) scales signed achromatic lightness and both
   opponent coordinates together. Exact neutrals receive zero stops.
-  **Half-Influence Saturation** sets the input modCAM16 saturation at which
+  **Neutral Protection** sets the input modCAM16 saturation at which
   half the interpolated Exposure applies. Warp measures raw saturation as
   chroma divided by absolute achromatic lightness, `C / |J_A|`, before either
   axis is edited. The exposure response fades from zero at neutral toward the
-  full hue-interpolated value at high saturation. Its half-influence
-  saturation defaults to 0.25.
+  full hue-interpolated value at high saturation. Raise Neutral Protection to
+  protect more low-saturation colors. It defaults to 0.25 and ranges from
+  0.05 to 1.00. All five Warp Gizmo views share this slider.
 
 In Blender's **Warp** Gizmo, drag a circle for radial edits or one of its
 paired diamonds for perpendicular edits. Selecting a handle also exposes
@@ -40,17 +41,14 @@ If a hue sector folds, collapses, or fails that check, XYZ Output shows a
 magenta diagnostic across the frame. Reduce the last Spread or Hue Offset
 edit, or reset Cone Warp to recover the image.
 
-## Tint neutrals with Adaptance
+## Tint colors with Adaptance
 
 Set an a/b destination for **Shadows**, **Midtones**, **White**, or
 **Highlights**. Adaptance blends these destinations according to the
 pixel's current absolute achromatic lightness, fading the displacement to
-zero at black. To tint neutral shadows, for example, move the Shadows
-target and leave the other three at zero. Adaptance has its own
-**Half-Influence Saturation** slider. Both stages accept 0.05 to 1.00 and
-default to 0.25. For a small tint, a pixel at this
-saturation receives about half the neutral displacement. A stronger tint
-broadens the transition so the neutral still reaches the selected target.
+zero at black. Moving only the Shadows target, for example, shifts every
+shadow color by the same amount at a given lightness. Check saturated
+shadows as well as grays. Above Highlights the offset stays constant.
 
 In the Warp Gizmo, choose S, M, W, or H to see that tone's pixels and drag
 its Adaptance center. The trace shows the selected Grade's final output.

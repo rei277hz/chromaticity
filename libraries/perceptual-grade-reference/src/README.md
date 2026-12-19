@@ -48,9 +48,9 @@ does not prove global reachability or enumerate every root.
 | Stage | Settings | Defaults and ranges |
 | --- | --- | --- |
 | Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform and directional controls precede cone encoding. |
-| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and shared `half_influence_saturation` | Stops range from −0.5 to 0.5. Half-influence saturation defaults to 0.25 in [0.05, 1]. |
+| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and shared `neutral_protection` | Stops range from −0.5 to 0.5. Neutral Protection defaults to 0.25 in [0.05, 1]. |
 | Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | The three adjustable tone landmarks are strictly increasing. White remains fixed at 203 nits. |
-| Adaptance | Four `targets` a/b pairs and `half_influence_saturation` | Targets default to zero in [−100, 100]. Half-influence saturation defaults to 0.25 in [0.05, 1]. |
+| Adaptance | Four `targets` a/b pairs | Targets default to zero and range from −100 to 100 per coordinate. |
 | Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1. Other defaults and ranges follow the corresponding dataclass fields. |
 | Appearance, final shoulder | `chroma_compression_strength`, `saturation_knee`, `compression_slope`, `shadow_slope_transition`, `highlight_slope_transition` | Defaults are 0, 0.65, 0, 10 and 985. Ranges are [0, 4], [0, 0.95], [−1, 1], [1, 1093] and [2, 1094]. |
 | Output | `limit_to_gamut`, `gamut`, `cyan_threshold`, `magenta_threshold`, `yellow_threshold`, `cyan_limit`, `magenta_limit`, `yellow_limit`, `roll_off` | Limiting defaults to true. Gamut defaults to `ap1` and accepts `rec2020` or `rec709`. Thresholds default to 0.8 in [0, 1], limits to 1 in [1, 2], and Roll-off to 1.2 in [0.5, 4]. |
@@ -62,7 +62,7 @@ dataclass fields. In a CLI request, place all Output fields under `output`.
 
 Warp linearly interpolates Exposure stops across its six hue anchors,
 including the 330° to 30° seam. For incoming raw modCAM16
-saturation `S = C / |J_A|`, shared half-influence value `h`, and interpolated
+saturation `S = C / |J_A|`, shared Neutral Protection value `h`, and interpolated
 exposure stops `e`, the weight and gain are
 
 ```text
@@ -74,6 +74,14 @@ Exposure scales `J_A` and both opponent coordinates together. Neutral inputs,
 including black, receive no exposure. Chromatic inputs at `J_A = 0` receive
 the full interpolated stops. The inverse first undoes the hue and spread
 transform, then uses the recovered incoming saturation to reverse exposure.
+
+## Adaptance
+
+The four a/b pairs are offsets for Shadows, Midtones, White and Highlights.
+At each absolute post-Tone lightness, linearly interpolate between the Tone
+output anchors, starting at zero at black and holding the last target above
+Highlights. Add that offset at every saturation, preserving signed achromatic
+lightness. Inverse evaluation subtracts the same offset.
 
 ## Appearance shoulder
 
