@@ -101,13 +101,36 @@ class AppearanceSettings:
             object.__setattr__(self, name, value)
 
 
+OUTPUT_LIMITS = {
+    'magenta_threshold': (0., 1.), 'magenta_limit': (1., 2.),
+    'yellow_threshold': (0., 1.), 'yellow_limit': (1., 2.),
+    'cyan_threshold': (0., 1.), 'cyan_limit': (1., 2.),
+    'roll_off': (.5, 4.),
+}
+
+
 @dataclass(frozen=True)
 class OutputSettings:
     limit_to_gamut: bool = True
+    magenta_threshold: float = .8
+    magenta_limit: float = 1.
+    yellow_threshold: float = .8
+    yellow_limit: float = 1.
+    cyan_threshold: float = .8
+    cyan_limit: float = 1.
+    roll_off: float = 1.2
 
     def __post_init__(self):
         if not isinstance(self.limit_to_gamut, bool):
             raise ValueError('Limit to Gamut must be boolean')
+        for name, (low, high) in OUTPUT_LIMITS.items():
+            value = getattr(self, name)
+            if not math.isfinite(value) or not low <= value <= high:
+                raise ValueError(f'{name} must be finite and between {low} and {high}')
+
+    def parameter_pixels(self):
+        return ((self.magenta_threshold, self.magenta_limit, self.yellow_threshold, self.yellow_limit),
+                (self.cyan_threshold, self.cyan_limit, self.roll_off, 1.))
 
 
 @dataclass(frozen=True)

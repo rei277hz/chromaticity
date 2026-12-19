@@ -12,6 +12,7 @@ from ..kernel.stage2_parameters import (
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
     OUTPUT_FLAGS_SLOT, OUTPUT_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
+    OUTPUT_MAGENTA_YELLOW_SLOT, OUTPUT_CYAN_ROLLOFF_SLOT,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -80,22 +81,17 @@ class ParameterGraph(Graph):
                 self.sub(self.mul(ry, axis_x), self.mul(tx, axis_y)),
                 self.add(self.mul(ry, axis_y), self.mul(tx, axis_x)))
 
-    def warp_exposure_weight(self, ja, a, b, bend):
-        """Evaluate both fades in the source chart, before moving the hue axes."""
+    def warp_exposure_weight(self, ja, a, b):
+        """Evaluate the exposure fade in the source chart, before moving the hue axes."""
         half = self._parameter_lanes(OUTPUT_SCALARS_SLOT)[0]
         scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
         x, y = self.div(a, scale), self.div(b, scale)
         height = self.div(ja, scale)
         chroma2 = self.madd(x, x, self.mul(y, y))
 
-        def fade(pivot):
-            threshold = self.mul(pivot, height)
-            # Native Math nodes and the compute emitter both define 0/0 as zero.
-            return self.div(chroma2, self.madd(threshold, threshold, chroma2))
-
-        middle = fade(bend)
-        lift = self.mul(self.mul(8., self.sub(.5, bend)), self.mul(middle, self.sub(1., middle)))
-        return self.add(fade(half), lift)
+        threshold = self.mul(half, height)
+        # Native Math nodes and the compute emitter both define 0/0 as zero.
+        return self.div(chroma2, self.madd(threshold, threshold, chroma2))
 
     def warp6(self, state):
         """Apply the six-anchor cone Warp to an AppearanceSockets state."""
@@ -129,19 +125,14 @@ class ParameterGraph(Graph):
         out_a = self.add(self.mul(m00, a), self.mul(m01, b))
         out_b = self.add(self.mul(m10, a), self.mul(m11, b))
 
-        def interpolate(offset, lane):
-            row = tuple(self._parameter_lanes(WARP_ANCHOR_SLOTS[2*i + offset])[lane]
-                        for i in range(6))
-            left, right = row[:2]
-            for index in range(1, 6):
-                match = self.op('COMPARE', sector, float(index), .25)
-                left = self.select(match, row[index], left)
-                right = self.select(match, row[(index + 1) % 6], right)
-            return self.madd(fraction, self.sub(right, left), left)
-
-        hue_stops = interpolate(0, 0)
-        bend = interpolate(1, 1)
-        weight = self.warp_exposure_weight(ja, a, b, bend)
+        stops = tuple(self._parameter_lanes(slot)[0] for slot in WARP_ANCHOR_SLOTS[::2])
+        left, right = stops[:2]
+        for index in range(1, 6):
+            match = self.op('COMPARE', sector, float(index), .25)
+            left = self.select(match, stops[index], left)
+            right = self.select(match, stops[(index + 1) % 6], right)
+        hue_stops = self.madd(fraction, self.sub(right, left), left)
+        weight = self.warp_exposure_weight(ja, a, b)
         gain = self.power(2., self.mul(weight, hue_stops))
         ja = self.mul(ja, gain)
         a = self.mul(out_a, gain)
@@ -501,13 +492,13 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             tree.interface.new_socket(
                 name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat",
             ).default_value = 1.
-        clipped_input = tree.interface.new_socket(
-            name="Clipped Only", in_out="INPUT", socket_type="NodeSocketFloat",
+        affected_input = tree.interface.new_socket(
+            name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
         )
-        clipped_input.default_value = 0.
-        clipped_input.min_value, clipped_input.max_value = 0., 1.
-        if hasattr(clipped_input, "hide_value"):
-            clipped_input.hide_value = True
+        affected_input.default_value = 0.
+        affected_input.min_value, affected_input.max_value = 0., 1.
+        if hasattr(affected_input, "hide_value"):
+            affected_input.hide_value = True
         tree.interface.new_socket(
             name="Color", in_out="OUTPUT", socket_type="NodeSocketColor",
         )
@@ -542,8 +533,10 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         limit, space_index, _, _ = graph._parameter_lanes(OUTPUT_FLAGS_SLOT)
         identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
         decoded = output_guard(
-            graph, state, limit, space_index, source_color, identity,
-            source.outputs[clipped_input.name],
+            graph, state, limit, space_index,
+            graph._parameter_lanes(OUTPUT_MAGENTA_YELLOW_SLOT),
+            graph._parameter_lanes(OUTPUT_CYAN_ROLLOFF_SLOT),
+            source_color, identity, source.outputs[affected_input.name],
         )
         record_nodes("decode_aux")
         color, output_valid = finite_color(

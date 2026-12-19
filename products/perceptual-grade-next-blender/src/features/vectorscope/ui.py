@@ -175,7 +175,7 @@ def _observe(key, window, area, region, node):
         _runtime.observe_editor(
             key, context, node, frame=editor.frame_key(context.scene),
             stage=stage, dragging=_interaction.dragging(key),
-            clipped_only=output is not None and bool(output[2]),
+            affected_only=output is not None and bool(output[2]),
             viewport_for=(lambda: _viewport_descriptor(window, context)
                           if node.id_data.bl_idname == "ShaderNodeTree" else None),
         )
@@ -278,8 +278,11 @@ def _draw():
     warp = callbacks.warp_settings(node) if not output_only and preferences.stage == "WARP" else None
     adaptance = callbacks.adaptance_settings(node) if not output_only and preferences.stage == "WARP" else None
     output = callbacks.output_settings(node) if preferences.stage == "OUTPUT" else None
-    active_control = (None if appearance is None else
-                      _interaction.active_appearance_control(key, box, tone, appearance))
+    active_control = None
+    if output is not None:
+        active_control = _interaction.active_output_control(key, box, output[0], output[1])
+    elif appearance is not None:
+        active_control = _interaction.active_appearance_control(key, box, tone, appearance)
     display.draw(region, box, state, key, preferences.stage, linear, tone, appearance,
                  preferences.tone_anchor, active_control, warp, adaptance,
                  preferences.warp_tone, preferences.warp_anchor,

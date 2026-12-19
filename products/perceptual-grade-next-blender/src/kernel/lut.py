@@ -9,8 +9,8 @@ from ..color_core import linear as color_linear
 
 
 # Version the Stack math in generated LUTs, installed kernels, and image Bakes.
-STACK_COMPOSITION_SCHEMA = 11
-STACK_INVERSE_SCHEMA = 8
+STACK_COMPOSITION_SCHEMA = 12
+STACK_INVERSE_SCHEMA = 9
 SIZE = 65
 PREVIEW_SIZE = 33
 CELLS = SIZE - 1
@@ -75,15 +75,17 @@ def atlas_height(size=SIZE):
     return (4 * size**3 + ATLAS_WIDTH - 1) // ATLAS_WIDTH
 
 
-def stack_config_pixels(size, space="Linear Rec.709", limit_to_gamut=True):
-    """Pack lookup and final working-space Output parameters."""
-    from .settings import SPACES
-    if space not in SPACES or type(limit_to_gamut) is not bool:
+def stack_config_pixels(size, space="Linear Rec.709", output=None):
+    """Pack lookup, working-space, and final Output settings."""
+    from .settings import OutputSettings, SPACES
+    output = OutputSettings() if output is None else output
+    if space not in SPACES or not isinstance(output, OutputSettings):
         raise ValueError("Invalid Stack output configuration")
     if type(size) is not int or size not in (PREVIEW_SIZE, SIZE):
         raise ValueError("Stack lookup configuration requires a supported cube size")
-    pixels = np.empty((1, 2, 4), dtype=np.float32)
-    pixels[0, 1] = float(limit_to_gamut), SPACES.index(space), 0., 1.
+    pixels = np.empty((1, 4, 4), dtype=np.float32)
+    pixels[0, 1] = float(output.limit_to_gamut), SPACES.index(space), 0., 1.
+    pixels[0, 2:4] = output.parameter_pixels()
     pixels[0, 0] = size, size**2, size**3, 1.0 / atlas_height(size)
     if not np.isfinite(pixels).all():
         raise ValueError("Stack lookup configuration is not representable as float32")

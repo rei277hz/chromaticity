@@ -25,7 +25,6 @@ class Warp6Tests(unittest.TestCase):
         for _ in range(64):
             settings = Warp6Settings(
                 exposure_stops=tuple(rng.uniform(-.5, .5, 6)),
-                exposure_bend=tuple(rng.uniform(.35, 1., 6)),
                 radial_spread=tuple(rng.uniform(-10., 10., 6)),
                 radial_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
                 perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
@@ -48,7 +47,6 @@ class Warp6Tests(unittest.TestCase):
     def test_animation_projection_preserves_independent_exposure(self):
         settings = Warp6Settings(
             exposure_stops=(.5, -.375, .25, -.125, .0625, -.25),
-            exposure_bend=(.35, .4, .5, .6, .8, 1.),
             radial_spread=(150., -100., 150., -100., 150., -100.),
             radial_hue_offset=(180., -180., 180., -180., 180., -180.),
             perpendicular_spread=(150., -95., 150., -95., 150., -95.),
@@ -57,7 +55,6 @@ class Warp6Tests(unittest.TestCase):
         projected = project(settings)
         self.assertTrue(certificate(projected))
         self.assertEqual(projected.exposure_stops, settings.exposure_stops)
-        self.assertEqual(projected.exposure_bend, settings.exposure_bend)
 
     def test_inverse_round_trip_in_the_analytic_box(self):
         rng = np.random.default_rng(20261207)
@@ -70,7 +67,6 @@ class Warp6Tests(unittest.TestCase):
         for _ in range(24):
             settings = Warp6Settings(
                 exposure_stops=tuple(rng.uniform(-.5, .5, 6)),
-                exposure_bend=tuple(rng.uniform(.35, 1., 6)),
                 radial_spread=tuple(rng.uniform(-10., 10., 6)),
                 radial_hue_offset=tuple(rng.uniform(-12.0, 12.0, 6)),
                 perpendicular_spread=tuple(rng.uniform(-10., 10., 6)),
@@ -127,56 +123,14 @@ class Warp6Tests(unittest.TestCase):
 
     def test_exposure_and_pivot_bounds(self):
         self.assertEqual(Warp6Settings().half_influence_saturation, .25)
-        self.assertEqual(Warp6Settings().exposure_bend, (.5,) * 6)
         for half in (.05, .25, 1.):
             self.assertFalse(Warp6Settings(half_influence_saturation=half).active)
-        for bend in (.35, .5, 1.):
-            settings = Warp6Settings(exposure_bend=(bend,) * 6)
-            self.assertFalse(settings.active)
-            self.assertEqual(settings.exposure_bend, (bend,) * 6)
-        minimum = Warp6Settings(exposure_bend=(float(np.float32(.35)),) * 6)
-        self.assertEqual(minimum.exposure_bend, (.35,) * 6)
-        self.assertEqual(replace(minimum), minimum)
-        for bend in (.349, 1.001, np.nan, np.inf):
-            with self.assertRaises(ValueError):
-                Warp6Settings(exposure_bend=(bend,) * 6)
         for stops in (-.5001, .5001):
             with self.assertRaises(ValueError):
                 Warp6Settings(exposure_stops=(stops,) * 6)
         for half in (.049, 1.001, np.nan, np.inf):
             with self.assertRaises(ValueError):
                 Warp6Settings(half_influence_saturation=half)
-
-    def test_bend_preserves_neutrals_and_high_saturation(self):
-        neutral = np.array(((100., 0., 0.), (-1., 0., 0.), (0., 0., 0.)))
-        saturated = np.array(((0., -2., 1.), (1.e-12, 1., 0.)))
-        for radius in (.35, .5, 1.):
-            settings = Warp6Settings(exposure_stops=(.5,) * 6, exposure_bend=(radius,) * 6)
-            np.testing.assert_array_equal(apply_state(neutral, settings), neutral)
-            np.testing.assert_allclose(apply_state(saturated, settings), saturated * 2.**.5,
-                                       rtol=1.e-14, atol=1.e-14)
-
-    def test_bend_overshoot_and_reversal_on_input_saturation_before_spread(self):
-        geometry = Warp6Settings(radial_spread=(75.,) * 6, perpendicular_spread=(75.,) * 6)
-        for radius, saturation, weight in (
-                (.35, .5, .8 + 1.2 * 100. * 49. / 149.**2),
-                (.5, .5, .8),
-                (1., .5, .16),
-                (1., 1., -1. / 17.)):
-            settings = replace(geometry, exposure_stops=(.5,) * 6, exposure_bend=(radius,) * 6)
-            states = np.array(((1., saturation, 0.), (-1., saturation, 0.)))
-            expected = apply_state(states, geometry) * 2.**(.5 * weight)
-            np.testing.assert_allclose(apply_state(states, settings), expected, rtol=1.e-14)
-            np.testing.assert_allclose(apply_state(expected, settings, invert=True), states,
-                                       rtol=2.e-6, atol=2.e-6)
-
-    def test_bend_and_stops_interpolate_independently_across_the_seam(self):
-        settings = Warp6Settings(exposure_stops=(.5,) * 5 + (-.25,),
-                                 exposure_bend=(1.,) * 5 + (.5,))
-        # At 0 degrees the interpolated radius is .75 and exposure is .125 stops.
-        state = np.array((1., .75, 0.))
-        expected = state * 2.**(.125 * (.9 - .5))
-        np.testing.assert_allclose(apply_state(state, settings), expected, rtol=1.e-14)
 
     def test_spread_endpoints_and_certificate(self):
         for field, values in (("radial_spread", (-100., 150.)),

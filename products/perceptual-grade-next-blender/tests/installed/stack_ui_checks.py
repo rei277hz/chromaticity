@@ -76,7 +76,9 @@ def check_stage_panels(nodes, tree):
         (nodes.PG_PT_adaptance, ("adaptance_half_influence_saturation",
                                  *(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab"))),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
-        (nodes.PG_PT_output, ("limit_to_gamut",)),
+        (nodes.PG_PT_output, ("limit_to_gamut", "magenta_threshold", "magenta_limit",
+                              "yellow_threshold", "yellow_limit", "cyan_threshold",
+                              "cyan_limit", "roll_off")),
     )
 
     def assert_settings(node, owner, enabled=True):
@@ -90,9 +92,14 @@ def check_stage_panels(nodes, tree):
                 (owner.as_pointer(), field, enabled) for field in fields
             ]
             if panel == nodes.PG_PT_output:
-                if nodes._is_stack_node(node):
-                    expected = [(node.as_pointer(), "limit_to_gamut", True)]
-                if expected:
+                stack = nodes._is_stack_node(node)
+                output = node if stack else owner
+                if output is not None:
+                    expected = [
+                        (output.as_pointer(), field, (stack or enabled)
+                         and (field == "limit_to_gamut" or output.limit_to_gamut))
+                        for field in fields
+                    ]
                     assert nodes._working_space() in layout.labels
             assert layout.property_states == expected, (panel.bl_idname, layout.property_states)
 
@@ -123,6 +130,11 @@ def check_stage_panels(nodes, tree):
         second.grade = other
         assert_settings(stack, grade.pg_settings)
         assert stack.limit_to_gamut
+        original = nodes._settings_signature_for(stack)
+        stack.yellow_limit = 1.75
+        assert nodes._settings_signature_for(stack) != original
+        assert nodes._output_settings(stack).yellow_limit == 1.75
+        assert grade.pg_settings.yellow_limit == other.pg_settings.yellow_limit == 1.
         stack.limit_to_gamut = False
         stack.pg_active_index = 1
         assert_settings(stack, other.pg_settings)

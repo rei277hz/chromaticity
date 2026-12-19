@@ -205,6 +205,15 @@ class ScopePointer:
         if control.startswith("resize_"):
             x, y, width, height = box["resize_grips"][control.removeprefix("resize_")]
             return x + width / 2, y + height / 2
+        if control in self.nodes.OUTPUT_LIMITS:
+            output = self.ui.display.output_geometry
+            space, settings, _ = self.nodes._scope_output_settings(node)
+            if control == "roll_off":
+                x, y, width, height = box["roll_off"]
+                return x + width * output.roll_off_position(settings.roll_off), y + height / 2
+            guides = output.guides(box["output"], space, settings, box["scale"])
+            return next(tick.center for guide in guides for tick in (guide.threshold, guide.limit)
+                        if tick.field == control)
         if control == "curve":
             settings = self.settings(node).tone
             tone = geometry.tone_model(settings)
@@ -232,7 +241,7 @@ class ScopePointer:
             index = int(control.rsplit("_", 1)[1])
             x, y, width, height = box["warp_tones"][index]
             return x + width / 2, y + height / 2
-        if control in {"warp_radial", "warp_perpendicular", "warp_center", "warp_bend"}:
+        if control in {"warp_radial", "warp_perpendicular", "warp_center"}:
             settings = self.settings(node)
             key = self.ui.editor.key(self.window, self.area)
             preferences = self.ui._editors[key]
@@ -247,8 +256,6 @@ class ScopePointer:
                 point = view.centers[tone_index]
             elif control == "warp_perpendicular":
                 point = view.perpendicular_segments[index, (side + 1) // 2]
-            elif control == "warp_bend":
-                point = self.ui.display.warp_geometry.bend_point(settings.warp, index)
             else:
                 point = view.corners[index]
             x, y, width, height = box["scope"]

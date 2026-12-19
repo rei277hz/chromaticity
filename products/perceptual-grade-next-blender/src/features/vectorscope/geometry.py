@@ -10,7 +10,7 @@ import math
 from ...kernel.prepare import prepare_tone
 from ...kernel.settings import APPEARANCE_LIMITS
 from ...kernel.warp6 import FIELD_RANGES
-from . import appearance_scope, output_scope
+from . import appearance_scope, output_geometry, output_scope
 from .tone_scope import peak_j as tone_peak_j
 from .analysis import CHROMA_LIMIT, color_bar_targets
 
@@ -23,7 +23,7 @@ BALANCE_RANGE = (-2., 2.)
 DEFAULT_LINEAR_SIZE = 300.
 DEFAULT_WARP_SIZE = 340.
 DEFAULT_TONE_SIZE = (500., 340.)
-DEFAULT_OUTPUT_SIZE = (396., 500.)
+DEFAULT_OUTPUT_SIZE = (560., 500.)
 MIN_LINEAR_SIZE = 160.
 MAX_LINEAR_SIZE = 900.
 MIN_TONE_SIZE = (280., 232.)
@@ -297,7 +297,9 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
     header_height = 32.0 * scale
     inner_x = px + 12 * scale
     inner_width = panel_width - 24 * scale
-    tab_x = px + min(112 * scale, panel_width - 210 * scale)
+    # Reserve the full wordmark when it fits. On narrow panels keep all
+    # four tabs clear of the close button and let the wordmark shorten.
+    tab_x = px + min(132 * scale, panel_width - 210 * scale)
     result = {
         "rect": _rect(px, py, panel_width, panel_height),
         "bounds": _rect(12 * scale, 12 * scale, available_width, available_height),
@@ -357,21 +359,59 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
                                                   controls_width, row_height),
             })
     elif stage == "OUTPUT":
-        # One scale for x and y keeps gamut geometry independent of panel shape.
-        width = inner_width - 36 * scale
-        height = panel_height - 138 * scale
-        unit = min(width / output_scope.X_MAX, height / output_scope.Y_MAX)
+        # Reserve a permanent control column and keep the chromaticity axes
+        # at one physical scale. The same layout contracts down to the panel
+        # minimum without letting the table cover the diagram.
+        column_width = min(210 * scale, max(122 * scale, inner_width * .38))
+        column_gap = 12 * scale
+        left_width = inner_width - column_width - column_gap
+        chart_left = inner_x + 24 * scale
+        chart_width = max(0., left_width - 26 * scale)
+        chart_bottom = py + 72 * scale
+        chart_top = py + panel_height - 74 * scale
+        chart_height = max(0., chart_top - chart_bottom)
+        unit = min(chart_width / output_scope.X_MAX,
+                   chart_height / output_scope.Y_MAX)
         plot_width = unit * output_scope.X_MAX
         plot_height = unit * output_scope.Y_MAX
         button_width = (inner_width - 6 * scale) * .5
+        column_x = inner_x + inner_width - column_width
+        header_y = py + panel_height - 84 * scale
+        row_step = min(30 * scale, max(17 * scale, (panel_height - 180 * scale) / 3))
+        threshold_x = column_x + 16 * scale
+        value_width = max(0., (column_width - 19 * scale) * .5)
+        limit_x = threshold_x + value_width + 3 * scale
+        output_values = {}
+        output_labels = {}
+        for index, name in enumerate(output_geometry.HUES):
+            baseline = header_y - (17 * scale + index * row_step)
+            output_labels[name] = _rect(column_x, baseline - 5 * scale,
+                                        13 * scale, 14 * scale)
+            for field, field_x in ((name + "_threshold", threshold_x),
+                                   (name + "_limit", limit_x)):
+                output_values[field] = _rect(field_x, baseline - 5 * scale,
+                                             value_width, 14 * scale)
+        roll_off_track = _rect(column_x, output_labels["yellow"][1] - 33 * scale,
+                               column_width, 14 * scale)
         result.update({
-            "output": _rect(inner_x + 24 * scale + (width - plot_width) * .5,
-                            py + 76 * scale + (height - plot_height) * .5,
+            "output": _rect(chart_left + (chart_width - plot_width) * .5,
+                            chart_bottom + (chart_height - plot_height) * .5,
                             plot_width, plot_height),
             "output_title": _rect(inner_x, py + panel_height - 53 * scale,
                                   inner_width, 18 * scale),
+            "output_headers": {
+                "threshold": _rect(threshold_x, header_y - 4 * scale,
+                                   value_width, 12 * scale),
+                "limit": _rect(limit_x, header_y - 4 * scale,
+                               value_width, 12 * scale),
+            },
+            "output_labels": output_labels,
+            "output_values": output_values,
+            "roll_off_title": _rect(column_x, roll_off_track[1] + 14 * scale,
+                                     column_width, 12 * scale),
+            "roll_off": roll_off_track,
             "limit_to_gamut": _rect(inner_x, py + 28 * scale, button_width, 22 * scale),
-            "clipped_only": _rect(inner_x + button_width + 6 * scale,
+            "affected_only": _rect(inner_x + button_width + 6 * scale,
                                   py + 28 * scale, button_width, 22 * scale),
         })
     else:

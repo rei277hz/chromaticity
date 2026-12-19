@@ -58,7 +58,6 @@ class LUTGPUComputeTests(unittest.TestCase):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),
-                               exposure_bend=(.35, .45, .5, .7, .8, 1.),
                                half_influence_saturation=.4,
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
@@ -85,7 +84,6 @@ class LUTGPUComputeTests(unittest.TestCase):
             linear=LinearSettings(exposure=.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .375, -.5, .125, .25),
-                               exposure_bend=(.9, .7, .45, 1., .35, .5),
                                half_influence_saturation=.125),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.)),

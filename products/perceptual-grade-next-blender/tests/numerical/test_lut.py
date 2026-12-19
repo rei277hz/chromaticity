@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 
+from color_tools.kernel.settings import OutputSettings
 from color_tools.kernel.lut import (
     ATLAS_HEIGHT,
     ATLAS_WIDTH,
@@ -50,11 +51,12 @@ class LinearStackLUTTests(unittest.TestCase):
         for size in (PREVIEW_SIZE, SIZE):
             with self.subTest(size=size):
                 expected = np.array(
-                    [[[size, size**2, size**3, 1.0 / atlas_height(size)], [1., 0., 0., 1.]]],
+                    [[[size, size**2, size**3, 1.0 / atlas_height(size)], [1., 0., 0., 1.],
+                      [.8, 1., .8, 1.], [.8, 1., 1.2, 1.]]],
                     dtype=np.float32,
                 )
                 actual = stack_config_pixels(size)
-                self.assertEqual(actual.shape, (1, 2, 4))
+                self.assertEqual(actual.shape, (1, 4, 4))
                 self.assertEqual(actual.dtype, np.float32)
                 np.testing.assert_array_equal(actual, expected)
         with self.assertRaises(ValueError):
@@ -64,12 +66,12 @@ class LinearStackLUTTests(unittest.TestCase):
         for index, space in enumerate(("Linear Rec.709", "Linear Rec.2020", "ACEScg")):
             for limit in (True, False):
                 with self.subTest(space=space, limit=limit):
-                    pixels = stack_config_pixels(SIZE, space, limit_to_gamut=limit)
+                    pixels = stack_config_pixels(SIZE, space, OutputSettings(limit))
                     np.testing.assert_array_equal(pixels[0, 1], [float(limit), index, 0., 1.])
         with self.assertRaises(ValueError):
             stack_config_pixels(SIZE, "display-sRGB")
         with self.assertRaises(ValueError):
-            stack_config_pixels(SIZE, limit_to_gamut=1)
+            stack_config_pixels(SIZE, output=1)
 
     def test_empty_and_ordered_stacks_preserve_the_linear_transform(self):
         first = np.array(((1.0, .2, 0.0), (0.0, .9, .1), (.1, 0.0, 1.0)))

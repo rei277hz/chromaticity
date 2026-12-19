@@ -171,7 +171,6 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_settings.highlight_chroma = -0.125
         original_grade.pg_settings.tone_crossover_width = 1.75
         original_grade.pg_settings.limit_to_gamut = False
-        original_grade.pg_settings.warp_exposure_bend_0 = 0.75
         original_grade.pg_settings.adaptance_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
     controls = original_grade.pg_settings

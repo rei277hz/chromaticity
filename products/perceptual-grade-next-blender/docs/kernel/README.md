@@ -2,25 +2,28 @@
 
 ## Current six-stage Grade parameter bank
 
-Parameter schema 19 stores the complete Grade in one 512 × 1 RGBA32F image
+Parameter schema 21 stores the complete Grade in one 512 × 1 RGBA32F image
 per bank. The two banks each contain the Tone table, Linear and Output
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
 six Warp anchor records with a shared exposure half-influence saturation.
 Each bank image is 8,192 bytes.
 
 Processing runs in the order Linear → Warp → Tone → Adaptance → Appearance →
-Output. Warp shapes exposure by input hue and saturation using
-[Exposure Bend](COLOR_TABLES.md#exposure-bend). Output closes the appearance chart and
-optionally applies the [horizontal working-space gamut limiter](BOUNDARY.md).
+Output. Warp shapes [exposure](COLOR_TABLES.md#warp-exposure) by input hue
+and modCAM16 saturation. Output closes the appearance chart and optionally
+applies the [working-space gamut limiter](BOUNDARY.md).
 Warp is a six-anchor transform accepted only when the per-grade
 certificate proves its radial winding and sector maps invertible. The
 reference model also exposes an analytic conservative range with a formal
 arithmetic witness.
 
-The [parameter slots](COLOR_TABLES.md#parameter-slots) occupy texels 0–286.
-The remaining 225 texels are reserved. The native graphs sample the shared
+The [parameter slots](COLOR_TABLES.md#parameter-slots) occupy texels 0–288.
+The remaining 223 texels are reserved. The native graphs sample the shared
 capacity atlas separately from the Grade banks. The bank layout is defined in
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+The native templates use manifest schema 15, template marker v16 and
+kernel schema 22. [Grade Stack](COLOR_TABLES.md#stack-output) packs its
+own Output controls separately from the LUT.
 
 ## Historical Unified Chroma and chart-space Warp
 

@@ -20,7 +20,9 @@ from color_tools.kernel import (
     prepare_tone,
     prepare_update,
 )
-from color_tools.kernel.prepare import _appearance_radius, adaptance_displacement, linear_matrix
+from color_tools.kernel.prepare import (
+    _appearance_radius, _output_compress, adaptance_displacement, linear_matrix,
+)
 from color_tools.kernel.settings import D65
 from color_tools.perceptual_grade_reference import (
     BakeStack,
@@ -105,7 +107,7 @@ class PreparationTests(unittest.TestCase):
             adaptance=dict(
                 targets=((1., -1.), (2., .5), (-1., 1.), (0., -2.)),
             ),
-            limit_to_gamut=True,
+            output=dict(limit_to_gamut=True),
             appearance=dict(
                 saturation_contrast=1.1,
                 shadow_chroma=.4, highlight_chroma=-.25,
@@ -193,7 +195,7 @@ class PreparationTests(unittest.TestCase):
                 np.testing.assert_allclose(restored, values, rtol=2.e-10, atol=2.e-9)
 
     def test_reference_signed_identity_keeps_negative_and_hdr_neutrals(self):
-        grade = reference.Model(reference.Settings(limit_to_gamut=False))
+        grade = reference.Model(reference.Settings(output=dict(limit_to_gamut=False)))
         rgb = np.broadcast_to(np.array([-.5, 0., 1., 2048., 1.e5])[:, None], (5, 3))
         np.testing.assert_allclose(grade.forward(rgb), rgb, rtol=2.e-12, atol=1.e-14)
         np.testing.assert_allclose(grade.forward_xyz(rgb * grade.white), rgb * grade.white,
@@ -202,7 +204,6 @@ class PreparationTests(unittest.TestCase):
     def test_reference_signed_hdr_full_grade_and_stack(self):
         linear = LinearSettings(exposure=.25, heading=(3., -2.), spread=(5., -4.))
         warp = Warp6Settings(radial_spread=(3., -2., 1., 0., -1., 2.),
-                             exposure_bend=(.35, .5, .75, .95, 1., .4),
                              perpendicular_hue_offset=(2., 1., -2., -1., 2., 0.),
                              exposure_stops=(.25, 0., -.125, 0., .125, 0.))
         tone = ToneSettings(input_nits=(2., 30., 1300.), peak_nits=2000.,
@@ -217,7 +218,7 @@ class PreparationTests(unittest.TestCase):
         oracle_settings = reference.Settings(
             linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp),
             tone=asdict(tone), adaptance=asdict(adaptance), appearance=asdict(appearance),
-            limit_to_gamut=output.limit_to_gamut,
+            output=asdict(output),
         )
         rgb = np.array(((.2, .08, .04), (-.1, .2, .55), (-.3, -.3, -.3),
                         (2050., 1800., 2600.), (-12000., -10000., -9000.)))
@@ -361,6 +362,55 @@ class PreparationTests(unittest.TestCase):
                 bypass = prepare(Settings(space=space, output=OutputSettings(limit_to_gamut=False)))
                 np.testing.assert_array_equal(bypass.forward_rgb(rgba),
                                               bypass.forward_rgb_open(rgba))
+
+    def test_output_shoulder_matches_the_aces_parametric_curve(self):
+        samples = np.array((.2, .35, .7, 1., 1.25, 1.6, 1.9))
+        threshold, limit, rolloff = .35, 1.6, 1.2
+        expected = np.minimum(samples, 1.)
+        active = samples > threshold
+        shoulder_input = np.minimum(samples[active], limit)
+        scale = ((limit - threshold)
+                 / (((limit - threshold) / (1. - threshold)) ** rolloff - 1.) ** (1. / rolloff))
+        shoulder = (threshold + (shoulder_input - threshold)
+                    / (1. + ((shoulder_input - threshold) / scale) ** rolloff)
+                    ** (1. / rolloff))
+        expected[active] = np.where(samples[active] >= limit, 1., np.minimum(1., shoulder))
+        np.testing.assert_allclose(_output_compress(samples, threshold, limit, rolloff),
+                                   expected, rtol=1.e-14, atol=1.e-14)
+        with np.errstate(over='raise', divide='raise', invalid='raise'):
+            dormant_shoulder = _output_compress(
+                np.array((.5, 1., 1.5, 2.)), 1., 2., rolloff)
+        np.testing.assert_array_equal(dormant_shoulder, (.5, 1., 1., 1.))
+
+    def test_each_cmy_output_control_applies_the_soft_shoulder(self):
+        cases = (
+            ((.05, 1., 1.), 'cyan'),
+            ((1., .05, 1.), 'magenta'),
+            ((1., 1., .05), 'yellow'),
+        )
+        for secondary, hue in cases:
+            with self.subTest(hue=hue):
+                controls = {
+                    'cyan_threshold': 1., 'cyan_limit': 1.,
+                    'magenta_threshold': 1., 'magenta_limit': 1.,
+                    'yellow_threshold': 1., 'yellow_limit': 1.,
+                    f'{hue}_threshold': .35, f'{hue}_limit': 1.7,
+                    'roll_off': 1.2,
+                }
+                rgba = np.array((*secondary, .625))
+                neutral = np.array((.45, .45, .45, .375))
+                pixels = np.stack((rgba, neutral))
+                grade = prepare(Settings(output=OutputSettings(**controls)))
+                opened, compressed, affected = grade.inspect_rgb(pixels)
+                np.testing.assert_array_equal(opened, pixels)
+                self.assertTrue(affected[0])
+                self.assertFalse(affected[1])
+                np.testing.assert_array_equal(compressed[:, 3], pixels[:, 3])
+                np.testing.assert_array_equal(compressed, grade.forward_rgb(pixels))
+                self.assertGreater(np.linalg.norm(compressed[0, :3] - secondary), 1.e-8)
+                bypass = prepare(Settings(output=OutputSettings(
+                    limit_to_gamut=False, **controls)))
+                np.testing.assert_array_equal(bypass.forward_rgb(pixels), pixels)
 
     def test_legal_acescg_colors_can_have_signed_scene_channels(self):
         for space in ("Linear Rec.709", "Linear Rec.2020"):

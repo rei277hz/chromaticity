@@ -320,27 +320,27 @@ class KernelReadinessTests(unittest.TestCase):
             with self.subTest(state=state):
                 disposed, effects = step(state, Event("dispose"))
                 self.assertEqual(disposed, new())
-                self.assertEqual(effects, Effects(dispose=True, clipped_only=False))
+                self.assertEqual(effects, Effects(dispose=True, affected_only=False))
                 self.assertFalse(output_allowed(disposed))
                 repeated, repeated_effects = step(disposed, Event("dispose"))
                 self.assertEqual(repeated, disposed)
                 self.assertEqual(repeated_effects, effects)
 
     def test_inspection_follows_live_output_and_reconciles_on_repeat(self):
-        inspect = Event("inspection", clipped_only=True)
-        self.assertFalse(step(new(), inspect)[0].clipped_only)
+        inspect = Event("inspection", affected_only=True)
+        self.assertFalse(step(new(), inspect)[0].affected_only)
         state, effects = step(self.installed(), inspect)
-        self.assertTrue(effects.clipped_only)
+        self.assertTrue(effects.affected_only)
         self.assertEqual(step(state, inspect), (state, effects))
         state, effects = step(state, Event("request", "grade-b"))
-        self.assertTrue(effects.clipped_only)
+        self.assertTrue(effects.affected_only)
         state, effects = step(state, Event("installation_result", "grade-b"))
-        self.assertTrue(effects.clipped_only)
+        self.assertTrue(effects.affected_only)
         for event in (Event("inspection"), Event("request"), Event("dispose"),
                       Event("installation_result", error="broken")):
             cleared, effects = step(state, event)
-            self.assertFalse(cleared.clipped_only)
-            self.assertIs(effects.clipped_only, False)
+            self.assertFalse(cleared.affected_only)
+            self.assertIs(effects.affected_only, False)
 
     def test_correlated_late_receipts_cannot_restore_disposed_demand(self):
         state, _ = step(

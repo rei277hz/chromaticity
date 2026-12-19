@@ -35,6 +35,26 @@ def _prepared_grade_boundary(fl, aw, gamma):
     return prepare_boundary(fl, aw, gamma)
 
 
+def _output_compress(input_ratio, threshold, limit, rolloff):
+    """Apply the ACES parametric shoulder to a local normalized chroma radius."""
+    input_ratio, threshold, limit, rolloff = np.broadcast_arrays(
+        np.asarray(input_ratio, dtype=np.float64), np.asarray(threshold, dtype=np.float64),
+        np.asarray(limit, dtype=np.float64), np.asarray(rolloff, dtype=np.float64))
+    clipped = np.minimum(input_ratio, 1.)
+    active = (limit > 1.) & (threshold < 1.) & (input_ratio > threshold)
+    safe_threshold = np.where(active, threshold, 0.)
+    safe_limit = np.where(active, limit, 2.)
+    shoulder_input = np.where(active, np.minimum(input_ratio, limit), 0.)
+    width = 1. - safe_threshold
+    span = safe_limit - safe_threshold
+    coefficient = 1. - ((width / span) ** rolloff)
+    excess = np.maximum(shoulder_input - safe_threshold, 0.) / width
+    shoulder = (shoulder_input - safe_threshold) / np.power(
+        1. + coefficient * np.power(excess, rolloff), 1. / rolloff)
+    mapped = np.where(input_ratio >= limit, 1., np.minimum(1., safe_threshold + shoulder))
+    return np.where(active, mapped, clipped)
+
+
 def _finite(value, shape, description):
     array = np.asarray(value, dtype=np.float64)
     if array.shape != shape or not np.isfinite(array).all():
@@ -532,6 +552,34 @@ class PreparedGrade:
     def _decode(self, q):
         return self._decode_cones(q) @ self.linear.from_cones.T
 
+    def _output_curve(self, height, opponents, capacity):
+        """Blend controls by fourth-power normalized RGB deficits at the boundary."""
+        thresholds = self.output
+        if not np.any(np.asarray((thresholds.magenta_limit, thresholds.yellow_limit,
+                                  thresholds.cyan_limit)) > 1.):
+            return (np.ones_like(height), np.ones_like(height),
+                    np.full_like(height, thresholds.roll_off))
+        chroma = np.hypot(opponents[:, 0], opponents[:, 1])
+        direction = np.divide(opponents, chroma[:, None], out=np.zeros_like(opponents),
+                              where=chroma[:, None] > 0.)
+        boundary_rgb = self._decode(np.column_stack((height, direction * capacity[:, None])))
+        deficit = np.maximum(np.max(boundary_rgb, axis=-1, keepdims=True) - boundary_rgb, 0.)
+        largest = np.max(deficit, axis=-1, keepdims=True)
+        weights = np.divide(deficit, largest, out=np.full_like(deficit, 1. / 3.),
+                            where=largest > 0.) ** 4
+        weights /= np.sum(weights, axis=-1, keepdims=True)
+        # R/G/B deficits correspond to cyan/magenta/yellow controls.
+        threshold_values = np.asarray((thresholds.cyan_threshold,
+                                       thresholds.magenta_threshold,
+                                       thresholds.yellow_threshold))
+        limit_values = np.asarray((thresholds.cyan_limit,
+                                   thresholds.magenta_limit,
+                                   thresholds.yellow_limit))
+        threshold = 1. - weights @ (1. - threshold_values)
+        limit = 1. + weights @ (limit_values - 1.)
+        return (threshold, limit,
+                np.full_like(height, thresholds.roll_off))
+
     def _limit(self, chart, opened):
         """Limit radius at fixed J_A and hue, with one secant face correction."""
         data = self.boundary
@@ -543,6 +591,10 @@ class PreparedGrade:
         white = ja >= data.white
         limited[black] = 0.
         limited[white] = BOUNDARY_MAXIMUM
+        source_rgb = opened[..., :3].reshape(-1, 3)
+        preserve = np.zeros(len(source_rgb), dtype=bool)
+        if self.identity_grade:
+            preserve = np.all((source_rgb >= 0.) & (source_rgb <= BOUNDARY_MAXIMUM), axis=-1)
         chroma = np.hypot(q[:, 1], q[:, 2])
         active = ~(black | white) & (chroma > 0.)
         if np.any(active):
@@ -551,7 +603,14 @@ class PreparedGrade:
             hue = np.arctan2(opponents[:, 1], opponents[:, 0])
             capacity = height * lookup_capacity(
                 data.tables[SPACES.index(self.space)], height, hue, data.white)
-            radius = np.minimum(chroma[active], capacity)
+            ratio = np.divide(chroma[active], capacity, out=np.zeros_like(capacity),
+                              where=capacity > 0.)
+            threshold, limit, rolloff = self._output_curve(height, opponents, capacity)
+            compressed = _output_compress(ratio, threshold, limit, rolloff)
+            soft = (limit > 1.) & (threshold < 1.) & (ratio > threshold)
+            preserve[active] &= ~soft
+            radius = np.where(soft, capacity * compressed,
+                              np.minimum(chroma[active], capacity))
             candidate = q[active].copy()
             candidate[:, 1:] *= (radius / chroma[active])[:, None]
             trial = self._decode(candidate)
@@ -573,14 +632,9 @@ class PreparedGrade:
 
         # A float32 face can round outward after conversion to scene RGB.
         np.clip(limited, 0., BOUNDARY_MAXIMUM, out=limited)
+        limited[preserve] = source_rgb[preserve]
         result = opened.copy()
         result[..., :3] = limited.reshape(opened[..., :3].shape)
-        source_rgb = opened[..., :3].reshape(-1, 3)
-        if self.identity_grade:
-            source_legal = np.all((source_rgb >= 0.) & (source_rgb <= BOUNDARY_MAXIMUM), axis=-1)
-            result_rgb = result[..., :3].reshape(-1, 3)
-            result_rgb[source_legal] = source_rgb[source_legal]
-            result[..., :3] = result_rgb.reshape(opened[..., :3].shape)
         affected = np.any(result[..., :3] != opened[..., :3], axis=-1)
         return opened, result, affected
 
@@ -640,7 +694,7 @@ class PreparedGrade:
         return q, np.concatenate((self._decode(q), pixels[..., 3:]), axis=-1)
 
     def inspect_rgb(self, rgba):
-        """Return open and limited RGBA plus the would-be-clipped pixel mask."""
+        """Return open and limited RGBA plus the affected-pixel mask."""
         return self._limit(*self._open_result(rgba))
 
     def inspect_output_rgb(self, rgba):

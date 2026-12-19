@@ -95,8 +95,10 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("gizmo_hover_and_resize"), details)
         for check in ("warp_page_switch", "warp_tone_filters", "warp_center_drag_offset_cancel",
                       "warp_radial_drag_offset_cancel", "warp_perpendicular_mirrored_drag_reset_cancel",
-                      "warp_perpendicular_rebalance_undo", "warp_bend_drag_cancel",
-                      "output_gizmo_controls"):
+                      "warp_perpendicular_rebalance_undo",
+                      "output_gizmo_controls", "output_panel_pixels", "output_seven_drags", "output_sidebar_reset_cancel",
+                      "output_stale_cancel", "output_disabled", "output_soft_inspection",
+                      "output_autokey_undo_redo", "output_stack_drag"):
             self.assertTrue(data.get(check), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
         self.assertTrue(data.get("fixed_white_marker_is_read_only"), details)

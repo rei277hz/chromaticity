@@ -6,8 +6,9 @@ import numpy as np
 
 from ... import localization
 from ...color_core import linear as color_linear
+from ...kernel.settings import OutputSettings
 from ...kernel.warp6 import ANCHOR_DEGREES, FIELD_RANGES
-from . import appearance_scope, geometry, output_scope, warp_geometry
+from . import appearance_scope, geometry, output_geometry, output_scope, warp_geometry
 from .geometry import SLIDER_RANGES as _SLIDER_RANGES
 from .geometry import curve_point as _curve_point
 from .geometry import tone_anchor_levels as _tone_anchor_levels
@@ -27,7 +28,8 @@ _PALETTE = {
         "outline": "575757", "grid": "404040", "text": "e6e6e6",
         "muted": "aaaaaa", "blue": "265787", "orange": "e87d0d",
         "reference": "9b9b9b", "hdr": "87a3bd",
-        "R": "ff3352", "C": "4bc9cc", "B": "2890ff", "Y": "f0cf5a",
+        "R": "ff3352", "C": "4bc9cc", "M": "d66bd1",
+        "B": "2890ff", "Y": "f0cf5a",
     }.items()
 }
 
@@ -585,11 +587,6 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
     for index, corner in enumerate(view.corners):
         radial_color = _PALETTE["text" if index == anchor and family == "radial" else "orange"]
         _circle(screen(corner), 4 * scale, radial_color, 2 * scale)
-    for index, marker, half in warp_geometry.bend_handles(warp, radius, scale):
-        color = _PALETTE["text" if index == anchor and family == "bend" else "C"]
-        ends = (screen(marker - half), screen(marker + half))
-        _lines(ends, _PALETTE["plot"], 4 * scale)
-        _lines(ends, color, 2 * scale)
     if tone_index is not None:
         _circle(screen(view.centers[tone_index]), 5 * scale, _PALETTE["C"], 2 * scale)
     for label, px, py in (("+a", center[0] + 4 * scale, y + side - 11 * scale),
@@ -618,8 +615,104 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
                      adaptance.half_influence_saturation, (.05, 1.), scale)
 
 
-def _draw_output(box, state, key, controls):
-    space, limited, inspecting = controls
+def _dashed_line(start, end, color, width, scale):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = math.hypot(dx, dy)
+    if length <= 0.:
+        return
+    ux, uy = dx / length, dy / length
+    positions = []
+    offset = 0.
+    while offset < length:
+        stop = min(length, offset + 5 * scale)
+        positions.extend(((start[0] + ux * offset, start[1] + uy * offset),
+                          (start[0] + ux * stop, start[1] + uy * stop)))
+        offset = stop + 3 * scale
+    _lines(positions, color, width * scale)
+
+
+def _output_color(name, alpha=1.):
+    return (*_PALETTE[name[0].upper()][:3], alpha)
+
+
+def _draw_output_guides(rect, space, settings, scale, active_control):
+    alpha = 1. if settings.limit_to_gamut else .32
+    guides = output_geometry.guides(rect, space, settings, scale)
+    for guide in guides:
+        guide_active = active_control in (guide.threshold.field, guide.limit.field)
+        guide_color = _output_color(guide.name, (.9 if guide_active else .5) * alpha)
+        guide_width = 1.8 if guide_active else 1.
+        _lines((guide.origin, guide.boundary), guide_color, guide_width * scale)
+        _dashed_line(guide.boundary, guide.end, guide_color, guide_width, scale)
+        for tick in (guide.threshold, guide.limit):
+            if math.dist(tick.anchor, tick.center) > .5 * scale:
+                _lines((tick.anchor, tick.center), _output_color(guide.name, .5 * alpha),
+                       scale)
+    # A fanned tick can lie directly over another hue's guide near white.
+    for guide in guides:
+        for tick in (guide.threshold, guide.limit):
+            highlighted = tick.field == active_control
+            color = _output_color(guide.name, (1. if highlighted else .9) * alpha)
+            # The dark outer stroke separates each tick from the density.
+            _lines((tick.start, tick.end), (0., 0., 0., .95 * alpha), 4.5 * scale)
+            _lines((tick.start, tick.end), color, (3. if highlighted else 1.8) * scale)
+
+
+def _draw_output_values(box, settings, active_control, scale):
+    enabled = settings.limit_to_gamut
+    foreground = _PALETTE["text"] if enabled else _PALETTE["muted"]
+    alpha = 1. if enabled else .4
+    for field, label in box["output_headers"].items():
+        x, y, width, height = label
+        _text(localization.tr("scope.output." + field), x, y + 2 * scale,
+              8 * scale, (*foreground[:3], alpha), width)
+    for name in output_geometry.HUES:
+        label = box["output_labels"][name]
+        x, y, width, height = label
+        color = _output_color(name, alpha)
+        _text(name[0].upper(), x + 1 * scale, y + 2 * scale,
+              10 * scale, color, width)
+        for suffix in ("threshold", "limit"):
+            field = name + "_" + suffix
+            readout = box["output_values"][field]
+            x, y, width, height = readout
+            highlighted = active_control == field
+            if highlighted:
+                _fill((x - 2 * scale, y, width + 3 * scale, height),
+                      (*color[:3], .2 if enabled else .08))
+            value = getattr(settings, field)
+            _text(f"{value:.3f}", x, y + 2 * scale, 9 * scale,
+                  color if highlighted else (*foreground[:3], alpha), width)
+
+
+def _draw_roll_off(box, settings, active_control, scale):
+    rect = box["roll_off"]
+    x, y, width, height = rect
+    enabled = settings.limit_to_gamut
+    alpha = 1. if enabled else .4
+    color = _PALETTE["C"] if active_control == "roll_off" else _PALETTE["orange"]
+    title = box["roll_off_title"]
+    tx, ty, tw, _ = title
+    _text(localization.tr("property.roll_off"), tx, ty + 2 * scale,
+          9 * scale, (*_PALETTE["text"][:3], alpha), tw * .68)
+    _text(f"{settings.roll_off:.3f}", tx + tw, ty + 2 * scale,
+          9 * scale, (*color[:3], alpha), tw * .32, align=1.)
+    track_y = y + height * .5
+    start, end = (x, track_y), (x + width, track_y)
+    thumb_x = x + width * output_geometry.roll_off_position(settings.roll_off)
+    default_x = x + width * output_geometry.roll_off_position(OutputSettings.roll_off)
+    _lines((start, end), (*_PALETTE["outline"][:3], alpha), 3 * scale)
+    _lines(((x, track_y), (thumb_x, track_y)), (*color[:3], .9 * alpha), 2. * scale)
+    # The short white notch marks the default 1.2 roll-off value.
+    _lines(((default_x, y + 1 * scale), (default_x, y + height - 1 * scale)),
+           (*_PALETTE["text"][:3], .8 * alpha), 1. * scale)
+    thumb = 4 * scale if active_control == "roll_off" else 3 * scale
+    _circle((thumb_x, track_y), thumb, (0., 0., 0., alpha), 2. * scale)
+    _circle((thumb_x, track_y), thumb - .9 * scale, (*color[:3], alpha), scale)
+
+
+def _draw_output(box, state, key, controls, active_control):
+    space, settings, inspecting = controls
     scale = box["scale"]
     rect = box["output"]
     x, y, width, height = rect
@@ -627,7 +720,7 @@ def _draw_output(box, state, key, controls):
     tx, ty, tw, _ = box["output_title"]
     _text(localization.tr("scope.output.title"), tx, ty + 4 * scale,
           11 * scale, _PALETTE["text"], tw * .45)
-    _text(space, tx + tw * .48, ty + 4 * scale, 11 * scale,
+    _text(space, tx + tw, ty + 4 * scale, 11 * scale,
           _PALETTE["text"], tw * .52, align=1.)
     _fill(rect, _PALETTE["output_plot"])
     grid = []
@@ -668,8 +761,12 @@ def _draw_output(box, state, key, controls):
                   sx, sy + 3 * scale, 9 * scale, _PALETTE["orange"], sw)
     primaries, white = color_linear.SPACES[space]
     outline(primaries, "orange", 1.5, ("xy gamut", rect, space))
-    _circle(screen(white), 4 * scale, _PALETTE["text"], 1.5 * scale)
-    for name, active in (("limit_to_gamut", limited), ("clipped_only", inspecting)):
+    _draw_output_guides(rect, space, settings, scale, active_control)
+    marker = output_geometry.marker_scale(rect, scale)
+    _circle(screen(white), 4 * marker, _PALETTE["text"], 1.5 * scale)
+    _draw_output_values(box, settings, active_control, scale)
+    _draw_roll_off(box, settings, active_control, scale)
+    for name, active in (("limit_to_gamut", settings.limit_to_gamut), ("affected_only", inspecting)):
         bx, by, bw, bh = box[name]
         _fill(box[name], _PALETTE["blue" if active else "header"])
         _text(localization.tr("property." + name), bx + bw * .5, by + bh * .3,
@@ -715,7 +812,7 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
                 _draw_warp(box, state, key, warp, adaptance, tone, warp_tone, warp_anchor,
                            warp_family)
             elif stage == "OUTPUT":
-                _draw_output(box, state, key, output)
+                _draw_output(box, state, key, output, active_control)
             else:
                 _draw_tone(box, state, key, linear, tone, appearance, selected, active_control)
             _draw_status(box, state)

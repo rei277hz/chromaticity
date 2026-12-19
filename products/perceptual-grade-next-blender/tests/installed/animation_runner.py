@@ -223,10 +223,34 @@ shader_node.property_unset("adaptance_a_0")
 scene.tool_settings.use_keyframe_insert_auto = False
 
 stack = nodes.create_stack_node(material.node_tree)
+# Output belongs to the Stack, even with no entry selected.
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("yellow_limit",))
+assert output_token is not None
+assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (2.5,))
+assert stack.yellow_limit == 2.
+nodes._cancel_color_gesture(window_key, output_token)
+assert stack.yellow_limit == 1.
+stack.limit_to_gamut = False
+assert nodes._begin_gizmo_gesture(window_key, stack, ("roll_off",)) is None
+stack.limit_to_gamut = True
 first_grade = nodes._make_grade()
 second_grade = nodes._make_grade()
 for grade in (first_grade, first_grade, second_grade):
     stack.pg_stack_entries.add().grade = grade
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("cyan_limit",))
+assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (1.5,))
+stack.pg_active_index = 2
+assert nodes._end_color_gesture(window_key, output_token, stack)
+assert nodes._scope_output_settings(stack)[1].cyan_limit == 1.5
+assert first_grade.pg_settings.cyan_limit == second_grade.pg_settings.cyan_limit == 1.
+shared = nodes.create_node(material.node_tree)
+shared.pg_grade = first_grade
+output_token = nodes._begin_gizmo_gesture(window_key, shared, ("cyan_limit",))
+assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (1.25,))
+assert first_grade.pg_settings.cyan_limit == 1.25 and stack.cyan_limit == 1.5
+nodes._cancel_color_gesture(window_key, output_token)
+assert first_grade.pg_settings.cyan_limit == 1.
+material.node_tree.nodes.remove(shared)
 first_grade.pg_settings.adaptance_a_0 = -1.0
 for next_index in (1, 2):
     stack.pg_active_index = 0

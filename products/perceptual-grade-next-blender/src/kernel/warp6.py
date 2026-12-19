@@ -12,7 +12,6 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
 import struct
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -20,14 +19,11 @@ import numpy as np
 ANCHOR_DEGREES = (30., 90., 150., 210., 270., 330.)
 FIELD_RANGES = {
     "exposure_stops": (-.5, .5),
-    "exposure_bend": (.35, 1.),
     "radial_spread": (-100., 150.),
     "radial_hue_offset": (-180., 180.),
     "perpendicular_spread": (-95., 150.),
     "perpendicular_hue_offset": (-90., 90.),
 }
-_SHAPE_FIELDS = tuple(name for name in FIELD_RANGES if name not in ("exposure_stops", "exposure_bend"))
-_BEND_MIN_RNA = float(np.float32(FIELD_RANGES["exposure_bend"][0]))
 _DEG = math.pi / 180.
 _SECTOR = 60. * _DEG
 _ORIGIN = 30. * _DEG
@@ -41,17 +37,11 @@ def _array(values, name):
     if len(values) != 6:
         raise ValueError(f"{name} must contain six values")
     low, high = FIELD_RANGES[name]
-    # Blender's float32 representation of 0.35 lies just below the lower bound.
-    if name == "exposure_bend":
-        values = tuple(low if value == _BEND_MIN_RNA else value for value in values)
     if not all(math.isfinite(value) and low <= value <= high for value in values):
         raise ValueError(f"{name} must contain finite values between {low} and {high}")
     # Project the exact values read back from Blender RNA and packed in the
     # parameter texture. Rounding a boundary solution after the check can fold it.
-    row = _RNA_ROW.unpack(_RNA_ROW.pack(*values))
-    if name == "exposure_bend":
-        return tuple(max(low, value) for value in row)
-    return row
+    return _RNA_ROW.unpack(_RNA_ROW.pack(*values))
 
 
 @dataclass(frozen=True)
@@ -64,7 +54,6 @@ class Warp6Settings:
     perpendicular_spread: tuple = (0.,) * 6
     perpendicular_hue_offset: tuple = (0.,) * 6
     half_influence_saturation: float = .25
-    exposure_bend: tuple = (.5,) * 6
 
     def __post_init__(self):
         for name in FIELD_RANGES:
@@ -74,7 +63,8 @@ class Warp6Settings:
 
     @property
     def active(self):
-        return any(self.exposure_stops) or any(any(self.field(name)) for name in _SHAPE_FIELDS)
+        return any(value != 0. for name in FIELD_RANGES
+                   for value in getattr(self, name))
 
     def field(self, name):
         if name not in FIELD_RANGES:
@@ -206,24 +196,9 @@ def _radial_gaps(settings):
     return tuple(gaps) if winding == 1 else None
 
 
+@lru_cache(maxsize=256)
 def certificate(settings):
     """Return whether all sectors and the cyclic radial winding are valid."""
-    return _shape_certificate(
-        settings.radial_spread, settings.radial_hue_offset,
-        settings.perpendicular_spread, settings.perpendicular_hue_offset,
-    )
-
-
-@lru_cache(maxsize=256)
-def _shape_certificate(radial_spread, radial_hue_offset,
-                       perpendicular_spread, perpendicular_hue_offset):
-    # Exposure and its Bend do not change the angular Warp certificate.
-    settings = SimpleNamespace(
-        radial_spread=radial_spread,
-        radial_hue_offset=radial_hue_offset,
-        perpendicular_spread=perpendicular_spread,
-        perpendicular_hue_offset=perpendicular_hue_offset,
-    )
     if _radial_gaps(settings) is None:
         return False
     return all(_certified_sector(settings, i) for i in range(6))
@@ -308,31 +283,19 @@ def _mix(start, end, amount):
     return tuple(a + amount * (b - a) for a, b in zip(start, end))
 
 
-def _weighted_stops(ja, opponent, settings, sector, following, fraction):
+def _exposure_weight(ja, opponent, half_influence_saturation):
     # Scale before taking the norm so the weight is independent of chart units
     # even when the unscaled chroma would overflow.
     a, b = opponent[..., 0], opponent[..., 1]
     scale = np.maximum(np.abs(ja), np.maximum(np.abs(a), np.abs(b)))
     scale = np.where(scale > 0., scale, 1.)
     chroma_squared = np.square(a / scale) + np.square(b / scale)
-    height = ja / scale
-
-    def fade(pivot):
-        total = chroma_squared + np.square(pivot * height)
-        return np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
-
-    def interpolate(row):
-        anchors = np.asarray(row)
-        return anchors[sector] + fraction * (anchors[following] - anchors[sector])
-
-    radius = interpolate(settings.exposure_bend)
-    bend = fade(radius)
-    # The influence can overshoot or reverse in the middle of the curve.
-    weight = fade(settings.half_influence_saturation) + 8. * (.5 - radius) * bend * (1. - bend)
-    return weight * interpolate(settings.exposure_stops)
+    half_squared = np.square(half_influence_saturation * (ja / scale))
+    total = chroma_squared + half_squared
+    return np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
 
 
-def _forward_state(values, matrices, settings):
+def _forward_state(values, matrices, stops, half_influence_saturation):
     opponent = values[..., 1:]
     angle = np.arctan2(opponent[..., 1], opponent[..., 0])
     position = np.remainder(np.rad2deg(angle) - 30., 360.) / 60.
@@ -347,14 +310,15 @@ def _forward_state(values, matrices, settings):
         left = x[sector] * opponent[..., 0] + y[sector] * opponent[..., 1]
         right = x[following] * opponent[..., 0] + y[following] * opponent[..., 1]
         output[..., axis + 1] = left + fraction * (right - left)
-    if any(settings.exposure_stops):
-        stops = _weighted_stops(values[..., 0], opponent, settings, sector, following, fraction)
-        output *= np.exp2(stops)[..., None]
+    if np.any(stops):
+        weight = _exposure_weight(values[..., 0], opponent, half_influence_saturation)
+        hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
+        output *= np.exp2(weight * hue_stops)[..., None]
     neutral = (opponent[..., 0] == 0.) & (opponent[..., 1] == 0.)
     return np.where(neutral[..., None], values, output)
 
 
-def _inverse_state_batch(values, settings, matrices):
+def _inverse_state_batch(values, settings, matrices, stops):
     """Invert a batch of Warp samples without a Python loop per pixel."""
     shape = values.shape
     flat = values.reshape(-1, 3)
@@ -402,8 +366,9 @@ def _inverse_state_batch(values, settings, matrices):
     adjusted[:, 1] = (-matrix[:, 1, 0] * opponent[:, 0]
                       + matrix[:, 0, 0] * opponent[:, 1]) / determinant
     # Undoing the matrix recovers source a/b up to the same gain as J_A.
-    stops = _weighted_stops(flat[:, 0], adjusted, settings, sector, following, fraction)
-    gain = np.exp2(-stops)
+    weight = _exposure_weight(flat[:, 0], adjusted, settings.half_influence_saturation)
+    hue_stops = stops[sector] + fraction * (stops[following] - stops[sector])
+    gain = np.exp2(-weight * hue_stops)
     output = np.empty_like(flat)
     output[:, 0] = flat[:, 0] * gain
     output[:, 1:] = adjusted * gain[:, None]
@@ -423,10 +388,11 @@ def apply_state(state, settings, *, invert=False):
     if not certificate(settings):
         raise ValueError("Warp6 settings must define a certified invertible transform")
     matrices = np.stack([anchor_matrix(settings, index) for index in range(6)])
+    stops = np.asarray(settings.exposure_stops)
     if not invert:
-        return _forward_state(values, matrices, settings)
+        return _forward_state(values, matrices, stops, settings.half_influence_saturation)
 
-    return _inverse_state_batch(values, settings, matrices)
+    return _inverse_state_batch(values, settings, matrices, stops)
 
 
 def project(settings, *, active_field=None, active_index=None, requested=None):
@@ -440,7 +406,7 @@ def project(settings, *, active_field=None, active_index=None, requested=None):
         def toward_identity(amount):
             return replace(settings, **{
                 name: _mix(settings.field(name), (0.,) * 6, amount)
-                for name in _SHAPE_FIELDS
+                for name in FIELD_RANGES if name != "exposure_stops"
             })
 
         # Identity shape and any allowed exposure row always pass.
@@ -669,7 +635,7 @@ def _author_edit(settings, index, fields, values, target_for_spoke=None):
                 base.radial_spread[index], base.radial_hue_offset[index]))
         return _perpendicular_numeric(base, index, fields, start, wanted)
     direct = _set_anchor(base, index, dict(zip(fields, wanted)))
-    if not any(field in _SHAPE_FIELDS for field in fields) or certificate(direct):
+    if certificate(direct):
         return direct
     radial_hue = base.radial_hue_offset[index]
     gaps = _radial_gaps(base)

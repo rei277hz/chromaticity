@@ -27,7 +27,7 @@ Undo and redo preserve the open stage, position, size, and selected Tone
 anchor. The scopes refresh for the restored Grade after recovery. Drag an
 edge or corner to resize the panel within the Node Editor. Linear opens with
 a 300-logical-pixel square vectorscope, Tone opens at 500 by 340 logical
-pixels, and Output opens at 396 by 500 logical pixels. Each editor remembers
+pixels, and Output opens at 560 by 500 logical pixels. Each editor remembers
 the size of each stage while the Gizmo is open.
 The panel consumes pointer events within its bounds. Keyboard shortcuts and
 drags that began outside the panel still reach Blender.
@@ -126,30 +126,13 @@ that distance grows to 30%. When the radial guide turns, the midpoint
 follows it. The line's direction follows the anchor's perpendicular hue
 offset, so the angle between the line and the guide can change.
 
-The short cyan mark on each spoke controls **Exposure Bend**. Drag it along
-the spoke to change the raw input modCAM16 saturation `C / |J_A|` where the
-bend is strongest. The default value 0.50 keeps the base exposure curve.
-Moving inward strengthens the response at middle saturations. Moving
-outward weakens it and can reverse its sign. The bend has no effect on
-neutral colors, and its effect fades at high saturation. Exposure and Bend
-interpolate independently between adjacent input hues.
-
-At zero spread, the default mark sits at raw saturation 0.50, about 74% of
-the chart radius. Changing radial spread or hue offset moves the mark with
-the spoke and leaves the stored Bend value unchanged. Its chart radius is
-`compress(Bend × (1 + radial spread / 100))`.
-
-The mark can move past the radial circle. Where they overlap, drag either
-cyan end to adjust Bend or the circle itself to adjust Warp. If the spoke is
-too short to show a mark, use the anchor's numeric slider.
-
-Selecting a circle, diamond, or Bend mark exposes the six numeric controls
-for that hue anchor, including Exposure in stops and Exposure Bend. A Bend
-drag changes only that anchor's Bend value. Perpendicular diamonds and their
-spread and hue-offset sliders change only the selected anchor's perpendicular
-settings. A diamond follows the pointer from its press-time position. At a
-control or certification limit, it slides along the reachable boundary while
-that brings it closer to the pointer. At minimum spread (−95%), dragging
+Selecting a circle or diamond exposes five numeric controls for that hue
+anchor. These include Exposure in stops and two pairs of spread and hue
+offset controls. The diamonds and their sliders change only the selected
+anchor's perpendicular settings. A diamond follows the pointer from its
+press-time position. At a control or certification limit, it slides along the
+reachable boundary while that brings it closer to the pointer.
+At minimum spread (−95%), dragging
 across the midpoint guides the diamond around the minimum-length arc. At the
 midpoint itself, the press-time hue resolves the direction. A perpendicular
 slider adjusts a single value until it reaches its first limit.
@@ -237,22 +220,63 @@ such as black contribute no trace. A count reports defined samples outside
 the plotted rectangle. This count measures plot coverage. A color inside the
 triangle can still exceed the RGB cube's upper limit.
 
-**Limit to Gamut** starts on. It is the Output page's only grading control.
-It reduces chroma horizontally at fixed hue and achromatic lightness to fit
-the working-space RGB cube from 0 to 1024 per channel. There are no slope
-controls or target selector. Grade Stack applies its own setting once, after
-LUT interpolation and conversion from ACEScg to the working space. Its
-entries remain open-range.
+**Limit to Gamut** starts on. It reduces chroma at fixed hue and achromatic
+lightness to fit the working-space RGB cube from 0 to 1024 per channel.
+With all three Limits at 1, Output clips at the boundary. Raise a Limit
+above 1 to soften the transition where the effective Threshold is below 1.
+Turning limiting off dims and disables all seven controls and bypasses
+compression and clipping.
 
-**Clipped Only** starts off. Enable it to isolate pixels the limiter would
-affect, using the unrestricted result to decide which pixels to show.
-With limiting off, inspect their original colors. With limiting on, inspect
-their limited colors. The diagram omits all other samples and the selected
-node's live preview shows black at those pixels, preserving alpha. Other
-nodes sharing the same Grade keep their own output. Inspection temporarily
-uses the live result even when **Use Bake** is active. Leaving Output,
-closing the Gizmo, or changing selection ends inspection. Saving, baking,
-and rendering also end it.
+### Editing the guides
+
+The cyan, magenta and yellow guides run from the white ring to the xy
+positions of RGB (0, 1, 1), (1, 0, 1) and (1, 1, 0) respectively. Each
+secondary lies on an edge of the orange triangle. The guides show the
+authored ratios. The [limiter](kernel/BOUNDARY.md) computes the boundary
+and blends the three pairs separately for each pixel's hue and lightness.
+
+- Drag the shorter **Threshold** tick along the solid segment. White is 0
+  and the triangle edge is 1. The default of 0.8 starts compression at
+  80% of the local boundary chroma when the shoulder is active.
+- Drag the longer **Limit** tick along the dashed segment. The triangle
+  edge is 1 and the outer stop is 2. The segment normally matches the
+  solid segment's length. It shortens at the plot margin so 2 stays
+  reachable. A Limit of 1.25 sits one quarter of the way along it.
+- Drag **Roll-off** horizontally to adjust the shared shoulder. The slider
+  doubles the value every third of its length, from 0.5 to 4. The white
+  notch marks the default of 1.2.
+
+Crowded ticks move sideways with connectors to their true positions.
+Thresholds at 0 fan out around white. Grab the visible stroke and drag
+parallel to the guide. Sideways motion leaves the value unchanged.
+Hovering highlights the guide, tick and matching number. The right column
+keeps the C, M and Y readouts and Roll-off slider beside the plot down to
+280 by 232 logical pixels. All seven numbers show three decimals. Use
+the sidebar to type a value.
+
+Press **R** to reset just the held control and continue dragging. Escape
+or right-click restores the original setting, even after a reset. Release
+records one undo step. Per-node Auto Key uses the press frame. A change of
+owner, frame, working space or stage cancels the drag, as does switching
+limiting off. **Updating** identifies a pending refresh of the trace.
+
+The Gizmo and sidebar edit the same per-node or shared Grade. A Stack
+owns its Output settings independently of the active entry, even when it
+is empty. It applies them once after LUT interpolation and conversion to
+the working space. Entries remain open-range.
+
+### Inspecting affected pixels
+
+**Affected Only** starts off. Enable it to isolate pixels the Output
+operation would change, using the open-range result to decide which pixels
+to show. With limiting off, affected pixels show their original colors. With
+limiting on, they show their limited colors, including pixels moved by the
+soft shoulder. The diagram omits all other samples and the selected node's
+live preview shows black at those pixels, preserving alpha. Other nodes
+sharing the same Grade keep their own output. Inspection temporarily uses the
+live result even when **Use Bake** is active. Leaving Output, closing the
+Gizmo, or changing selection ends inspection. Saving, baking, and rendering
+also end it.
 
 ## Linear scope latency report
 

@@ -55,7 +55,7 @@ class _Payload:
     final_pixels: bool
     include_warp: bool = False
     include_output: bool = False
-    clipped_only: bool = False
+    affected_only: bool = False
 
     @property
     def space(self):
@@ -68,7 +68,7 @@ class _Payload:
         return _analyze_pixels(self.settings, rgba, final_pixels=self.final_pixels,
                                include_warp=self.include_warp,
                                include_output=self.include_output,
-                               clipped_only=self.clipped_only,
+                               affected_only=self.affected_only,
                                muted=bool(self.route.get("muted")))
 
 
@@ -109,15 +109,15 @@ class _PlaybackCapture:
     samples: np.ndarray | None
 
 
-def _capture_domain(route, space, clipped_only=False):
+def _capture_domain(route, space, affected_only=False):
     view = route.get("view", {})
     return (route.get("source_signature"), route.get("scene_key"), route.get("object_key"),
             view.get("viewport"), view.get("view_layer"), view.get("engine"), space,
-            bool(clipped_only) if route.get("stack") else False)
+            bool(affected_only) if route.get("stack") else False)
 
 
 def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False,
-                    include_output=False, clipped_only=False, muted=False):
+                    include_output=False, affected_only=False, muted=False):
     """Apply the complete prepared Grade before deriving scope plots."""
     started = time.perf_counter_ns()
     grade = prepare(settings)
@@ -132,9 +132,9 @@ def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False,
         # Unaffected black pixels have undefined xy and drop out naturally.
         final_rgb = pixels
         final_appearance = grade.appearance_from_rgb(pixels)
-        if clipped_only and muted:
+        if affected_only and muted:
             affected = np.zeros(visible.shape, dtype=bool)
-    elif include_output and clipped_only:
+    elif include_output and affected_only:
         opened, limited, affected = grade.inspect_rgb(pixels)
         final_rgb = limited if settings.output.limit_to_gamut else opened
         final_appearance = grade.appearance_from_rgb(final_rgb)
@@ -414,7 +414,7 @@ class ScopeRuntime:
                         demand.capture_signature == capture.capture_signature):
                     self.last_captures[key] = (
                         capture.capture_signature,
-                        _capture_domain(payload.route, payload.space, payload.clipped_only),
+                        _capture_domain(payload.route, payload.space, payload.affected_only),
                     )
         if effects.publish:
             started = self._clock()
@@ -709,7 +709,7 @@ class ScopeRuntime:
             payload = self.payloads.get(key)
             if ticket is None or payload is None:
                 continue
-            domain = _capture_domain(payload.route, payload.space, payload.clipped_only)
+            domain = _capture_domain(payload.route, payload.space, payload.affected_only)
             active = self.active
             analysis = self.analysis_active
             signature = ticket.capture_signature
@@ -773,7 +773,7 @@ class ScopeRuntime:
             return key in self.editors
 
     def observe_editor(self, key, context, node, viewport=None, *, frame, stage,
-                       dragging, viewport_for=None, clipped_only=False):
+                       dragging, viewport_for=None, affected_only=False):
         """Reconcile one editor's input and appearance demands on the host timer."""
         if self._shutting_down or (self.coordinator is not None
                                   and not task_admitted("plot", self.coordinator.phase)):
@@ -799,7 +799,7 @@ class ScopeRuntime:
             if appearance_enabled:
                 self._unavailable(appearance, error, appearance_revision)
             return self.display_state(key, node, frame=frame, stage=stage)
-        source = self._observe(key, context, node, viewport, clipped_only)
+        source = self._observe(key, context, node, viewport, affected_only)
 
         if not appearance_enabled:
             appearance_state = self._scope_state(appearance)
@@ -905,7 +905,7 @@ class ScopeRuntime:
             return None
         return self._cached_samples(demand.capture_signature)
 
-    def _observe(self, key, context, node, viewport, clipped_only):
+    def _observe(self, key, context, node, viewport, affected_only):
         if threading.current_thread() is not self._main_thread:
             raise RuntimeError("Vectorscope observation must run on Blender's main thread")
         revision = self._revision(key)
@@ -924,20 +924,20 @@ class ScopeRuntime:
             route = routes.describe_vectorscope(
                 node, context, viewport,
                 inspect_output=bool(self.editors[key].stage == "OUTPUT"
-                                    and clipped_only),
+                                    and affected_only),
                 **route_options,
             )
             settings = self.grade_settings(
                 node, frame=frame, context=context,
                 inspect_output=bool(self.editors[key].stage == "OUTPUT"
-                                    and clipped_only
+                                    and affected_only
                                     and not getattr(node, "mute", False)),
             )
             if not isinstance(settings, Settings):
                 raise TypeError("Vectorscope Grade callback must return complete Settings")
             space = settings.space
             selection = self._selection(node), self._target(node)
-            if frozen is not None and _capture_domain(route, space, clipped_only) != frozen.domain:
+            if frozen is not None and _capture_domain(route, space, affected_only) != frozen.domain:
                 self._release_playback_demand(key)
                 return None
             pointers = frozenset(
@@ -994,7 +994,7 @@ class ScopeRuntime:
                 self.watches[key] = scope_watch
             source_signature = self._digest((selection, route["source_signature"]))
             capture_identity = (route["capture_signature"], selection, epoch,
-                                bool(clipped_only) if route.get("stack") else False)
+                                bool(affected_only) if route.get("stack") else False)
             capture_signature = (frozen.signature if frozen is not None
                                  else self._digest(capture_identity))
             final_pixels = bool(getattr(node, "mute", False) or route.get("capture_output"))
@@ -1002,7 +1002,7 @@ class ScopeRuntime:
             include_output = self.editors[key].stage == "OUTPUT"
             analysis_signature = self._analysis_signature(
                 capture_signature, settings, final_pixels, include_warp,
-                include_output, clipped_only,
+                include_output, affected_only,
             )
             route_finished = self._clock()
             previous = self.demands.get(key)
@@ -1017,7 +1017,7 @@ class ScopeRuntime:
             if changed:
                 capture_started = self._clock()
                 payload = _Payload(route, settings, epoch, final_pixels, include_warp,
-                                   include_output, clipped_only)
+                                   include_output, affected_only)
                 capture_finished = self._clock()
                 lookup_finished = self._clock()
                 timings = ()
@@ -1049,9 +1049,9 @@ class ScopeRuntime:
             self._unavailable(key, error, revision)
 
     def _analysis_signature(self, capture_signature, settings, final_pixels=False,
-                            include_warp=False, include_output=False, clipped_only=False):
+                            include_warp=False, include_output=False, affected_only=False):
         return self._digest((capture_signature, settings, final_pixels, include_warp,
-                             include_output, clipped_only))
+                             include_output, affected_only))
 
     def _white_drag_receipt(self, key, node, frame):
         demand = self.demands.get(key)

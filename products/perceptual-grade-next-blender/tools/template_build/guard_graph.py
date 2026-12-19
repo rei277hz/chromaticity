@@ -153,7 +153,7 @@ def _repair(g, trial, neutral):
     return g.clamp(g.select(g.lt(scale, 1.), g.mul(scale, LOOKUP_SAFETY_SCALE), scale))
 
 
-def output_guard(g, state, limit, space_index, source, identity, clipped_only=0.):
+def output_guard(g, state, limit, space_index, magenta_yellow, cyan_rolloff, source, identity, affected_only=0.):
     """Limit final chroma horizontally and expose its pixels over black on demand."""
     if state.graph is not g:
         raise ValueError('Guard sockets belong to another graph')
@@ -164,13 +164,53 @@ def output_guard(g, state, limit, space_index, source, identity, clipped_only=0.
     chromatic = g.lt(0., chroma)
     hue = g.op('ARCTAN2', b, g.select(chromatic, a, 1.))
     capacity = _capacity(g, j, hue, space_index, data)
-    radius = g.minimum(chroma, capacity)
-    gain = g.div(radius, chroma)
+    safe_chroma = g.maximum(chroma, 1e-8)
+    boundary = g.decode_coordinates(
+        j, g.div(g.mul(a, capacity), safe_chroma),
+        g.div(g.mul(b, capacity), safe_chroma))
+    boundary_rgb = g.split(boundary.color)
+    brightest = g.maximum(boundary_rgb[0], g.maximum(boundary_rgb[1], boundary_rgb[2]))
+    deficits = tuple(g.maximum(0., g.sub(brightest, channel)) for channel in boundary_rgb)
+    largest = g.maximum(deficits[0], g.maximum(deficits[1], deficits[2]))
+    normalized = tuple(g.div(value, g.maximum(largest, 1e-8)) for value in deficits)
+    fourth = tuple(g.power(value, 4.) for value in normalized)
+    total_weight = g.maximum(1e-8, g.add(fourth[0], g.add(fourth[1], fourth[2])))
+    equal = g.lt(largest, 1e-8)
+    weights = tuple(g.select(equal, 1. / 3., g.div(value, total_weight)) for value in fourth)
+    mt, ml, yt, yl = magenta_yellow
+    ct, cl, rolloff = cyan_rolloff[:3]
+    threshold_offset = g.add(
+        g.add(g.mul(weights[0], g.sub(1., ct)), g.mul(weights[1], g.sub(1., mt))),
+        g.mul(weights[2], g.sub(1., yt)),
+    )
+    limit_offset = g.add(
+        g.add(g.mul(weights[0], g.sub(cl, 1.)), g.mul(weights[1], g.sub(ml, 1.))),
+        g.mul(weights[2], g.sub(yl, 1.)),
+    )
+    threshold = g.sub(1., threshold_offset)
+    output_limit = g.add(1., limit_offset)
+    ratio = g.div(chroma, g.maximum(capacity, 1e-8))
+    soft_active = g.mul(g.lt(1., output_limit),
+                        g.mul(g.lt(threshold, 1.), g.lt(threshold, ratio)))
+    width = g.maximum(g.sub(1., threshold), 1e-8)
+    span = g.maximum(g.sub(output_limit, threshold), 1e-8)
+    coefficient = g.sub(1., g.power(g.div(width, span), rolloff))
+    shoulder_input = g.minimum(ratio, output_limit)
+    excess = g.div(g.maximum(g.sub(shoulder_input, threshold), 0.), width)
+    shoulder = g.div(g.sub(shoulder_input, threshold),
+                     g.power(g.add(1., g.mul(coefficient, g.power(excess, rolloff))),
+                             g.div(1., rolloff)))
+    soft_ratio = g.select(g.lt(output_limit, ratio), 1.,
+                          g.minimum(1., g.add(threshold, shoulder)))
+    soft_radius = g.minimum(chroma, g.mul(capacity, soft_ratio))
+    hard_radius = g.minimum(chroma, capacity)
+    radius = g.select(soft_active, soft_radius, hard_radius)
+    gain = g.div(radius, safe_chroma)
     trial = g.decode_coordinates(j, g.mul(a, gain), g.mul(b, gain))
     neutral = g.decode_coordinates(j, 0., 0.)
     repaired = g.mul(radius, _repair(g, trial, neutral.color))
     reduce = g.lt(repaired, chroma)
-    limited_gain = g.div(repaired, chroma)
+    limited_gain = g.div(repaired, safe_chroma)
     raw = g.decode_coordinates(j, a, b)
     limited = g.decode_coordinates(j, g.mul(a, limited_gain), g.mul(b, limited_gain))
     # Stack LUT output and identity Grades already have exact working RGB.
@@ -195,14 +235,14 @@ def output_guard(g, state, limit, space_index, source, identity, clipped_only=0.
             g.lt(OUTPUT_MAXIMUM, source_rgb[2]),
         )),
     ))
-    preserve = g.mul(identity, source_legal)
+    preserve = g.mul(g.mul(identity, source_legal), g.sub(1., soft_active))
     limited_color = g.vselect(preserve, source, limited_color)
     # Use the same mask as PreparedGrade._limit, regardless of the switch.
     dr, dg, db = g.split(g.vsub(limited_color, opened))
     affected = g.lt(0., g.maximum(g.abs(dr), g.maximum(g.abs(dg), g.abs(db))))
     color = g.vselect(limit, limited_color, opened)
     clipped_view = g.vscale(color, affected)
-    selected = g.vselect(clipped_only, clipped_view, color)
+    selected = g.vselect(affected_only, clipped_view, color)
     enabled = g.mul(limit, g.maximum(reduce, endpoint))
     limited_valid = g.select(endpoint, 1., limited.valid)
     limited_margin = g.select(endpoint, 400., limited.pole_margin)

@@ -22,13 +22,13 @@ def build_wrapper_group(tree_type):
         kernel.interface.new_socket(name="Color", in_out=direction, socket_type="NodeSocketColor")
         if tree_type == "ShaderNodeTree":
             kernel.interface.new_socket(name="Alpha", in_out=direction, socket_type="NodeSocketFloat")
-    clipped_input = kernel.interface.new_socket(
-        name="Clipped Only", in_out="INPUT", socket_type="NodeSocketFloat",
+    affected_input = kernel.interface.new_socket(
+        name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
     )
-    clipped_input.default_value = 0.
-    clipped_input.min_value, clipped_input.max_value = 0., 1.
-    if hasattr(clipped_input, "hide_value"):
-        clipped_input.hide_value = True
+    affected_input.default_value = 0.
+    affected_input.min_value, affected_input.max_value = 0., 1.
+    if hasattr(affected_input, "hide_value"):
+        affected_input.hide_value = True
     shader = tree_type == "ShaderNodeTree"
     tree = bpy.data.node_groups.new("Perceptual Grade Bake Wrapper", tree_type)
     try:
@@ -37,13 +37,13 @@ def build_wrapper_group(tree_type):
         if shader:
             tree.interface.new_socket(name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat").default_value = 1.0
             tree.interface.new_socket(name="Vector", in_out="INPUT", socket_type="NodeSocketVector")
-        clipped_input = tree.interface.new_socket(
-            name="Clipped Only", in_out="INPUT", socket_type="NodeSocketFloat",
+        affected_input = tree.interface.new_socket(
+            name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
         )
-        clipped_input.default_value = 0.
-        clipped_input.min_value, clipped_input.max_value = 0., 1.
-        if hasattr(clipped_input, "hide_value"):
-            clipped_input.hide_value = True
+        affected_input.default_value = 0.
+        affected_input.min_value, affected_input.max_value = 0., 1.
+        if hasattr(affected_input, "hide_value"):
+            affected_input.hide_value = True
         tree.interface.new_socket(name="Color", in_out="OUTPUT", socket_type="NodeSocketColor")
         if shader:
             tree.interface.new_socket(name="Alpha", in_out="OUTPUT", socket_type="NodeSocketFloat")
@@ -54,7 +54,7 @@ def build_wrapper_group(tree_type):
         live[LIVE] = True
         live.node_tree = kernel
         tree.links.new(source.outputs["Color"], live.inputs["Color"])
-        tree.links.new(source.outputs["Clipped Only"], live.inputs["Clipped Only"])
+        tree.links.new(source.outputs["Affected Only"], live.inputs["Affected Only"])
         reader = tree.nodes.new("ShaderNodeTexImage" if shader else "CompositorNodeImage")
         reader[READER] = True
         if shader:

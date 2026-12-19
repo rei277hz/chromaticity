@@ -14,7 +14,7 @@ class State:
     gesture_active: bool
     error: Optional[str] = None
     desired_preparation_signature: Optional[str] = None
-    clipped_only: bool = False
+    affected_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ class Event:
     stack_changed: bool = False
     grade_referenced: bool = False
     playback_preview: bool = False  # Adapter correlated this receipt with active playback.
-    clipped_only: bool = False
+    affected_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class Effects:
     error: Optional[str] = None
     rebuild: bool = False
     dispose: bool = False
-    clipped_only: Optional[bool] = None
+    affected_only: Optional[bool] = None
 
 
 def new(
@@ -63,7 +63,7 @@ def new(
     gesture_active: bool = False,
     error: Optional[str] = None,
     desired_preparation_signature: Optional[str] = None,
-    clipped_only: bool = False,
+    affected_only: bool = False,
 ) -> State:
     if applied_signature is None:
         if applied_quality is not None:
@@ -83,7 +83,7 @@ def new(
         gesture_active,
         error,
         desired_preparation_signature,
-        clipped_only,
+        affected_only,
     )
 
 
@@ -113,7 +113,7 @@ def _effects(
     build: Optional[str] = None,
     build_quality: Optional[str] = None,
     rebuild: bool = False,
-    clipped_only: Optional[bool] = None,
+    affected_only: Optional[bool] = None,
 ) -> Effects:
     return Effects(
         prepare_signature=prepare,
@@ -121,20 +121,20 @@ def _effects(
         build_quality=build_quality,
         error=state.error,
         rebuild=rebuild,
-        clipped_only=clipped_only,
+        affected_only=affected_only,
     )
 
 
 def _transition(state: State, event: Event) -> tuple[State, Effects]:
     """Reduce node lifecycle and scalar Grade Stack observations."""
     if event.kind == "dispose":
-        return new(), Effects(dispose=True, clipped_only=False)
+        return new(), Effects(dispose=True, affected_only=False)
 
     if event.kind == "inspection":
         next_state = replace(
-            state, clipped_only=event.clipped_only and state.applied_signature is not None,
+            state, affected_only=event.affected_only and state.applied_signature is not None,
         )
-        return next_state, _effects(next_state, clipped_only=next_state.clipped_only)
+        return next_state, _effects(next_state, affected_only=next_state.affected_only)
 
     if event.kind == "presentation":
         return state, _effects(state)
@@ -153,7 +153,7 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
             True,
             state.error,
             state.desired_preparation_signature,
-            state.clipped_only,
+            state.affected_only,
         )
         return next_state, _effects(next_state)
 
@@ -165,7 +165,7 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
             False,
             state.error,
             state.desired_preparation_signature,
-            state.clipped_only,
+            state.affected_only,
         )
         return next_state, _effects(next_state)
 
@@ -185,7 +185,7 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
             state.gesture_active,
             state.error if event.signature is not None else None,
             desired_preparation_signature=preparation_signature,
-            clipped_only=keep_applied and state.clipped_only,
+            affected_only=keep_applied and state.affected_only,
         )
         prepare = (
             preparation_signature
@@ -193,7 +193,7 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
             and (event.signature != state.desired_signature or not output_allowed(next_state))
             else None
         )
-        return next_state, _effects(next_state, prepare=prepare, clipped_only=next_state.clipped_only)
+        return next_state, _effects(next_state, prepare=prepare, affected_only=next_state.affected_only)
 
     if event.error is not None:
         if event.kind == "preparation_result":
@@ -217,7 +217,7 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
                 event.error,
                 state.desired_preparation_signature,
             )
-            return next_state, _effects(next_state, clipped_only=False)
+            return next_state, _effects(next_state, affected_only=False)
         return state, _effects(state)
 
     if event.kind == "recovery_result":
@@ -233,7 +233,7 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
             state.gesture_active,
             desired_preparation_signature=state.desired_preparation_signature,
         )
-        return next_state, _effects(next_state, clipped_only=False)
+        return next_state, _effects(next_state, affected_only=False)
 
     if event.signature is None or state.desired_signature is None:
         return state, _effects(state)
@@ -280,9 +280,9 @@ def _transition(state: State, event: Event) -> tuple[State, Effects]:
             event.quality,
             state.gesture_active,
             desired_preparation_signature=state.desired_preparation_signature,
-            clipped_only=state.clipped_only,
+            affected_only=state.affected_only,
         )
-        return next_state, _effects(next_state, clipped_only=next_state.clipped_only)
+        return next_state, _effects(next_state, affected_only=next_state.affected_only)
 
     return state, _effects(state)
 

@@ -387,7 +387,7 @@ class BakeRouteTests(unittest.TestCase):
 
     def test_upstream_and_stack_grade_edits_change_bake_identity(self):
         names = ("adaptance_half_influence_saturation", "adaptance_b_3",
-                 "warp_radial_hue_offset_2", "warp_exposure_bend_2", "saturation_contrast")
+                 "warp_radial_hue_offset_2", "saturation_contrast")
         for kind in ("PGShaderGrade", "PGShaderGradePerNode", "PGShaderGradeStack"):
             with self.subTest(upstream=kind):
                 self.grade.inputs.get("Color").links.clear()

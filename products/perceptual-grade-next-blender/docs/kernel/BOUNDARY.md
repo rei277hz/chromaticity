@@ -25,31 +25,61 @@ tables stacked vertically. The red channel holds the log saturation.
 
 ## Horizontal limit
 
-1. Interpolate log saturation across lightness and wrapped hue, subtract two
-   quantization codes and convert back to saturation. Where adjacent hue
-   samples form a local minimum, smooth the crease between nearby cube faces.
-2. Multiply saturation by `|J_A|` to obtain the chroma limit. Reduce chroma
-   to that value if needed and decode the trial color in the working space.
-3. If the trial falls outside the cube, take one secant step toward the
-   neutral at the same lightness. The first limiting RGB face determines the
-   scale applied to both opponent coordinates. The target sits 0.001 linear
-   units inside that face.
+The atlas supplies local chroma capacity `B` at the pixel's lightness and
+hue. Interpolate log saturation across lightness and wrapped hue, subtract
+two quantization codes and convert back to saturation. Where adjacent hue
+samples form a local minimum, smooth the crease between nearby cube faces.
+Multiply the resulting saturation by `|J_A|` to get `B`.
 
-An identity Grade preserves legal source RGB exactly, including samples on
-the cube faces.
+Decode the point at chroma `B` in the working space. Its red, green and blue
+deficits from the brightest channel give the contributions of cyan, magenta
+and yellow, respectively. Divide each deficit by the largest deficit, raise
+it to the fourth power and normalize the three weights to sum to one. Tied
+deficits receive equal weight. If all deficits vanish, use thirds. The
+weights blend the three Threshold values into `T` and the three Limit values
+into `L`. This convex blend keeps both controls within their authored ranges
+as the working space, hue and lightness change.
 
-## Clipped Only inspection
+The limiter maps the input ratio `x = C / B` directly to an output ratio
+`y`. At the defaults of Threshold 0.8, Limit 1 and Roll-off 1.2, the mapping
+is hard clipping, `y = min(x, 1)`. That rule applies whenever `L = 1` or
+`T = 1`. For `L > 1` and `T < 1`, the mapping leaves ratios through `T`
+unchanged and maps ratios at or above `L` to 1. Between those points it
+uses the ACES parametric shoulder with shared Roll-off `p`.
+
+```text
+k = 1 − ((1 − T) / (L − T))^p
+y = T + (x − T) / (1 + k × ((x − T) / (1 − T))^p)^(1/p)
+```
+
+[ACES 1.3 Reference Gamut Compression](https://docs.acescentral.com/rgc/specification/)
+applies the shoulder to each channel's normalized distance from the brightest
+RGB channel. Here it acts once on the J–C radius. A pixel whose weakest RGB
+channel is near zero can already be above the ACES threshold while its J–C
+radius is still below the local threshold. In that case ACES changes the
+pixel and this limiter leaves it alone.
+
+Decode the trial color at chroma `B × y`. If it falls outside the cube,
+take one secant step toward the neutral at the same lightness. The first
+limiting RGB face determines the scale applied to both opponent coordinates.
+The target sits 0.001 linear units inside that face. A final channel clamp
+handles outward rounding. An otherwise neutral Grade preserves legal source
+RGB exactly unless the soft shoulder applies to that pixel.
+
+## Affected Only inspection
 
 The Output page plots the scene working space's primaries and white point
 over a CIE 1931 xy diagram. The colored density uses the final pixel
 chromaticities in that space, weighted by alpha. Black has undefined xy
 and contributes no density.
 
-**Clipped Only** isolates the pixels the horizontal limit would change in
-both the diagram and the selected Grade's result preview. With **Limit to
-Gamut** off, these pixels show their original open-range colors. With it on,
-they show the limited colors. Other pixels appear black in the preview.
-The original alpha is preserved throughout.
+**Affected Only** compares open-range and limited RGB to isolate every pixel
+changed by compression or clipping. This includes colors already inside the
+working gamut. The mask applies to the diagram and the selected node's
+result preview. With **Limit to Gamut** off, these pixels show their
+original open-range colors. With it on, they show the limited colors.
+Other pixels appear black in the preview. The original alpha is preserved
+throughout.
 
 ## Historical sampled-boundary and H–K export implementation
 

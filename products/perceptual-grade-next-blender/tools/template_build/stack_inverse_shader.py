@@ -51,9 +51,7 @@ vec3 inverse_warp(vec3 chart) {
     float fraction = .5 * (lo + hi);
     chart.yz = inverse(left + fraction*delta) * chart.yz;
     // Undoing the matrix recovers source saturation up to a common gain.
-    float bend = mix(parameter_at(warp_base + 2*sector + 1).y,
-                     parameter_at(warp_base + 2*((sector + 1)%6) + 1).y, fraction);
-    return chart * exp2(-warp_exposure_weight(chart, bend) * mix(a.x, b.x, fraction));
+    return chart * exp2(-warp_exposure_weight(chart) * mix(a.x, b.x, fraction));
 }
 
 vec3 inverse_tone(vec3 chart) {

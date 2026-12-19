@@ -101,11 +101,11 @@ class VectorscopeTests(unittest.TestCase):
             stage="WARP", dragging=False,
         )
 
-    def observe_output(self, runtime, node, *, key=1, frame=None, clipped_only=False):
+    def observe_output(self, runtime, node, *, key=1, frame=None, affected_only=False):
         runtime.grade_settings = self.grade_settings
         return runtime.observe_editor(
             key, None, node, frame=self.FRAME if frame is None else frame,
-            stage="OUTPUT", dragging=False, clipped_only=clipped_only,
+            stage="OUTPUT", dragging=False, affected_only=affected_only,
         )
 
     @staticmethod
@@ -1924,7 +1924,7 @@ class VectorscopeTests(unittest.TestCase):
             with self.subTest(limit=limit):
                 result = self.runtime._analyze_pixels(
                     replace(settings, output=self.kernel.OutputSettings(limit)),
-                    pixels, include_output=True, clipped_only=True,
+                    pixels, include_output=True, affected_only=True,
                 ).value.output
                 wanted = self.output_scope.analyze(expected, settings.space, affected)
                 np.testing.assert_array_equal(result.rgba, wanted.rgba)
@@ -1932,20 +1932,20 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertFalse(np.array_equal(result.rgba, full.rgba))
                 self.assertEqual(result.outside, wanted.outside)
 
-    def test_output_scope_mute_is_empty_for_clipped_only_and_stack_capture_is_final(self):
+    def test_output_scope_mute_is_empty_for_affected_only_and_stack_capture_is_final(self):
         settings = self.kernel.Settings()
         pixels = np.array([[[.3, .1, .05, 1.], [0., 0., 0., .6]]],
                           dtype=np.float64)
         muted = self.runtime._analyze_pixels(
             settings, pixels, final_pixels=True, include_output=True,
-            clipped_only=True, muted=True,
+            affected_only=True, muted=True,
         ).value.output
         self.assertFalse(muted.rgba[..., 3].any())
 
         # A Stack's output selector has already blacked out non-affected pixels.
         stack = self.runtime._analyze_pixels(
             settings, pixels, final_pixels=True, include_output=True,
-            clipped_only=True,
+            affected_only=True,
         ).value.output
         expected = self.output_scope.analyze(pixels, settings.space)
         np.testing.assert_array_equal(stack.rgba, expected.rgba)
@@ -1966,9 +1966,9 @@ class VectorscopeTests(unittest.TestCase):
             }
 
         with patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe):
-            self.observe_output(runtime, node, clipped_only=False)
+            self.observe_output(runtime, node, affected_only=False)
             baked = runtime.demands[1].capture_signature
-            self.observe_output(runtime, node, clipped_only=True)
+            self.observe_output(runtime, node, affected_only=True)
             inspected = runtime.demands[1].capture_signature
 
         self.assertEqual(observations, [False, True])
@@ -1982,20 +1982,20 @@ class VectorscopeTests(unittest.TestCase):
         route = {"owner_kind": "compositor", "capture_signature": "stack",
                  "source_signature": "stack", "capture_output": True, "stack": True}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
-            self.observe_output(runtime, node, clipped_only=False)
+            self.observe_output(runtime, node, affected_only=False)
             complete = runtime.demands[1].capture_signature
-            self.observe_output(runtime, node, clipped_only=True)
+            self.observe_output(runtime, node, affected_only=True)
             clipped = runtime.demands[1].capture_signature
         self.assertNotEqual(complete, clipped)
 
-    def test_stack_clipped_only_does_not_reuse_full_playback_capture(self):
+    def test_stack_affected_only_does_not_reuse_full_playback_capture(self):
         runtime = self.make_runtime(Mock(), lambda: "Linear Rec.709", create_job=Mock())
         route = {"source_signature": "stack", "scene_key": "scene",
                  "object_key": "object", "view": {}, "stack": True}
         settings = self.kernel.Settings(space="Linear Rec.709")
         runtime.editors[1] = self.runtime._Editor((1, None), self.FRAME, "OUTPUT")
         runtime.payloads[1] = self.runtime._Payload(
-            route, settings, 1, final_pixels=True, include_output=True, clipped_only=True,
+            route, settings, 1, final_pixels=True, include_output=True, affected_only=True,
         )
         runtime.demands[1] = self.runtime._CaptureTicket(
             1, 1, "stack-clipped", "source", "analysis", 1, 0,
@@ -2247,7 +2247,7 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertAlmostEqual(nearby.perpendicular_hue_offset[index],
                                        aligned.perpendicular_hue_offset[index], delta=.001)
 
-    def test_warp_picks_diamonds_bend_and_spoke_tip_independently(self):
+    def test_warp_picks_diamonds_and_spoke_tip_independently(self):
         geometry = self.warp_geometry
         settings = self._grade_settings
         rect = (18., 41., 400., 400.)
@@ -2263,62 +2263,9 @@ class VectorscopeTests(unittest.TestCase):
         for index, (minus, plus) in enumerate(view.perpendicular_segments):
             self.assertEqual(hit(minus), ("perpendicular", index, -1))
             self.assertEqual(hit(plus), ("perpendicular", index, 1))
-            self.assertEqual(hit(geometry.bend_point(settings.warp, index)),
-                             ("bend", index, None))
             self.assertIsNone(hit(.5 * (minus + plus)))
             self.assertIsNone(hit(.25 * minus + .75 * plus))
             self.assertEqual(hit(view.corners[index]), ("radial", index, None))
-
-    def test_exposure_bend_tracks_raw_saturation_through_warp_and_projects_radially(self):
-        geometry = self.warp_geometry
-        prepare = importlib.import_module(self.kernel.__name__ + ".prepare")
-        for index in range(6):
-            for spread, hue in ((0., 0.), (20., -8.), (-45., 9.), (150., 25.)):
-                for bend in (.35, .5, .75, 1.):
-                    warp = self.kernel.Warp6Settings(
-                        radial_spread=(spread,) * 6,
-                        radial_hue_offset=(hue,) * 6,
-                        exposure_bend=(bend,) * 6,
-                    )
-                    spoke = geometry.radial_point(warp, index)
-                    point = geometry.bend_point(warp, index)
-                    gain = 1. + .01 * warp.radial_spread[index]
-                    expected_radius = prepare.saturation_position(
-                        warp.exposure_bend[index] * gain,
-                    )
-                    np.testing.assert_allclose(np.linalg.norm(point), expected_radius)
-                    np.testing.assert_allclose(
-                        point / np.linalg.norm(point), spoke / np.linalg.norm(spoke),
-                    )
-                    tangent = np.array((-spoke[1], spoke[0]))
-                    self.assertAlmostEqual(geometry.bend_value(warp, index, point + tangent), bend)
-                    self.assertAlmostEqual(geometry.bend_value(warp, index, point), bend)
-                    self.assertEqual(geometry.bend_value(warp, index, -spoke), .35)
-                    self.assertEqual(geometry.bend_value(warp, index, 2. * spoke), 1.)
-
-        collapsed = self.kernel.Warp6Settings(radial_spread=(-100.,) * 6)
-        self.assertEqual(geometry.bend_value(collapsed, 0, (1., 0.)), .5)
-        self.assertFalse(tuple(geometry.bend_handles(collapsed, 200., 1.)))
-        self.assertFalse(tuple(geometry.bend_handles(self._grade_settings.warp, 24., 1.)))
-
-    def test_bend_strokes_can_be_picked_on_both_sides_of_the_radial_tip(self):
-        geometry = self.warp_geometry
-        near_tip = self.kernel.Warp6Settings(exposure_bend=(.75,) * 6)
-        rect = (18., 41., 400., 400.)
-
-        def hit(point):
-            mouse = np.array(rect[:2]) + .5 * np.array(rect[2:]) * (1. + point)
-            return geometry.handle_at(
-                rect, near_tip, None, mouse, 1.,
-                adaptance=self._grade_settings.adaptance, tone=self._grade_settings.tone,
-            )
-
-        bend_marks = tuple(geometry.bend_handles(near_tip, rect[2] / 2., 1.))
-        self.assertEqual(len(bend_marks), 12)
-        for index, marker, _half in bend_marks:
-            self.assertEqual(hit(marker), ("bend", index, None))
-            self.assertAlmostEqual(geometry.bend_value(near_tip, index, marker), .75)
-            self.assertEqual(hit(geometry.radial_point(near_tip, index)), ("radial", index, None))
 
     def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
         size = 65

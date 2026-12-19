@@ -24,6 +24,8 @@ from color_tools.kernel.stage2_parameters import (
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
     OUTPUT_FLAGS_SLOT,
+    OUTPUT_MAGENTA_YELLOW_SLOT,
+    OUTPUT_CYAN_ROLLOFF_SLOT,
     OUTPUT_MATRIX_ROW_SLOTS,
     OUTPUT_SCALARS_SLOT,
     PARAMETER_BUNDLE_SIGNATURE,
@@ -53,7 +55,6 @@ def _settings():
         tone=ToneSettings(black_compression_nits=2.),
         warp=Warp6Settings(
             exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
-            exposure_bend=(.35, .45, .5, .7, .9, 1.),
             half_influence_saturation=.625,
             radial_spread=(2., -3., 4., -5., 6., -7.),
             radial_hue_offset=(1., -2., 3., -4., 5., -6.),
@@ -69,7 +70,7 @@ def _settings():
             shadow_chroma=-.3, highlight_chroma=.4,
             tone_crossover=.55, tone_crossover_width=1.6,
         ),
-        output=OutputSettings(limit_to_gamut=False),
+        output=OutputSettings(False, .3, 1.8, .6, 1.5, .7, 1.1, 2.3),
     )
 
 
@@ -126,6 +127,8 @@ class Stage2ParameterTests(unittest.TestCase):
              appearance.tone_crossover_width, 1.),
         )
         self.assertEqual(pixels[OUTPUT_FLAGS_SLOT, 0], 0.)
+        np.testing.assert_allclose(pixels[OUTPUT_MAGENTA_YELLOW_SLOT], (.3, 1.8, .6, 1.5))
+        np.testing.assert_allclose(pixels[OUTPUT_CYAN_ROLLOFF_SLOT], (.7, 1.1, 2.3, 1.))
         np.testing.assert_allclose(
             pixels[ADAPTANCE_SCALARS_SLOT, :2],
             (self.settings.adaptance.half_influence_saturation, 1.),
@@ -135,8 +138,6 @@ class Stage2ParameterTests(unittest.TestCase):
         )
         self.assertEqual(pixels[OUTPUT_SCALARS_SLOT, 0],
                          self.settings.warp.half_influence_saturation)
-        np.testing.assert_allclose(pixels[WARP_ANCHOR_SLOTS[1::2], 1],
-                                   self.settings.warp.exposure_bend)
         for index in range(6):
             self.assertEqual(
                 pixels[WARP_ANCHOR_SLOTS[2 * index], 0],
@@ -164,9 +165,9 @@ class Stage2ParameterTests(unittest.TestCase):
                     pixels[GRADE_FLAGS_SLOT, 3], float(space == "ACEScg"),
                 )
 
-    def test_reject_invalid_bend_and_output_flags(self):
-        for slot, channel, value in ((WARP_ANCHOR_SLOTS[1], 1, .34),
-                                     (WARP_ANCHOR_SLOTS[-1], 1, 1.01),
+    def test_reject_invalid_output_controls_and_flags(self):
+        for slot, channel, value in ((OUTPUT_MAGENTA_YELLOW_SLOT, 0, -0.1),
+                                     (OUTPUT_CYAN_ROLLOFF_SLOT, 2, 4.1),
                                      (OUTPUT_FLAGS_SLOT, 0, .5),
                                      (OUTPUT_FLAGS_SLOT, 1, 3.)):
             with self.subTest(slot=slot, channel=channel, value=value):

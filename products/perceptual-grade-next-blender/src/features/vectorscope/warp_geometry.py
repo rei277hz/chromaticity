@@ -53,9 +53,9 @@ def radial_point(warp, index):
     return np.array(_spoke_point(index, warp.radial_spread[index], warp.radial_hue_offset[index]))
 
 
-def _spoke_point(index, spread, hue, raw_saturation=_REFERENCE_RAW_SATURATION):
+def _spoke_point(index, spread, hue):
     angle = math.radians(ANCHOR_DEGREES[index] + hue)
-    saturation = raw_saturation * (1. + .01 * spread)
+    saturation = _REFERENCE_RAW_SATURATION * (1. + .01 * spread)
     radius = saturation / math.hypot(SATURATION_AXIS_SCALE, saturation)
     return -radius * math.sin(angle), radius * math.cos(angle)
 
@@ -69,38 +69,6 @@ def _perpendicular_offset(warp, index):
 def perpendicular_point(warp, index, side):
     """Return the diamond on the negative or positive side (-1 or +1)."""
     return .5 * radial_point(warp, index) + side * _perpendicular_offset(warp, index)
-
-
-def bend_point(warp, index):
-    """Apply the spoke's rotation and spread to raw Bend before chart compression."""
-    return np.array(_spoke_point(index, warp.radial_spread[index],
-                                 warp.radial_hue_offset[index], warp.exposure_bend[index]))
-
-
-def bend_value(warp, index, point):
-    spoke = radial_point(warp, index)
-    gain = 1. + .01 * warp.radial_spread[index]
-    if gain == 0.:
-        return warp.exposure_bend[index]
-    position = (spoke @ point) / math.hypot(*spoke)
-    return float(np.clip(saturation_value(position) / gain, *FIELD_RANGES["exposure_bend"]))
-
-
-def bend_handles(warp, radius, scale):
-    """Yield each pickable stroke's center and half vector in chart coordinates."""
-    for index in range(6):
-        spoke = radial_point(warp, index)
-        length = math.hypot(*spoke)
-        if length * radius < 50. * scale:
-            continue
-        point = bend_point(warp, index)
-        tangent = np.array((-spoke[1], spoke[0])) * (scale / (length * radius))
-        # Bend can pass the radial tip. Leave the circle itself free to grab.
-        if math.dist(point, spoke) * radius < 8. * scale:
-            for side in (-1, 1):
-                yield index, point + side * 10. * tangent, 3. * tangent
-        else:
-            yield index, point, 5. * tangent
 
 
 @lru_cache(maxsize=16)
@@ -216,8 +184,6 @@ def handle_at(rect, warp, tone_index, point, scale, *, adaptance, tone):
     if tone_index is not None:
         handles.append(("center", tone_index, None, geometry.centers[tone_index]))
     handles.extend(("radial", index, None, value) for index, value in enumerate(geometry.corners))
-    handles.extend(("bend", index, None, value)
-                   for index, value, _ in bend_handles(warp, width / 2., scale))
     for index, segment in enumerate(geometry.perpendicular_segments):
         handles.extend(("perpendicular", index, side, value)
                        for side, value in zip((-1, 1), segment, strict=True))

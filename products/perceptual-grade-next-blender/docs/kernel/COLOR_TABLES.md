@@ -2,7 +2,7 @@
 
 ## Current parameter contract
 
-Next uses parameter schema 19. Processing follows Linear → Warp → Tone →
+Next uses parameter schema 21. Processing follows Linear → Warp → Tone →
 Adaptance → Appearance → Output. Each of the two Grade banks contains one
 512 × 1 RGBA32F parameter image. It packs the Tone table, Linear and Output
 matrices, stage flags, Adaptance targets, Appearance and Output controls, and
@@ -15,7 +15,7 @@ and the index of the scene working space.
 
 Each Warp anchor uses two texels. The first holds exposure stops, radial
 spread, radial hue offset, and perpendicular spread. The second holds
-perpendicular hue offset and Exposure Bend in its red and green channels.
+perpendicular hue offset in its red channel.
 The red channel of `OUTPUT_SCALARS_SLOT` holds Warp's shared Half-Influence
 Saturation. The reference model certifies every active Warp before evaluation.
 
@@ -31,25 +31,33 @@ Saturation. The reference model certifies every active Warp before evaluation.
 | 266–270 | Adaptance scalars and four target texels |
 | 271–272 | Appearance scalars, shadow and highlight chroma, crossover width and active flag |
 | 273–274 | Warp Half-Influence Saturation and Output limiter/working-space flags |
-| 275–286 | Six Warp records, two texels each |
-| 287–511 | Reserved |
+| 275 | Magenta Threshold, Magenta Limit, Yellow Threshold, Yellow Limit |
+| 276 | Cyan Threshold, Cyan Limit, Roll-off, 1 |
+| 277–288 | Six Warp records, two texels each |
+| 289–511 | Reserved |
 
 Every bank uses the same fixed layout. Texels in reserved slots have zero in
 RGB and one in alpha. The slot constants and packing checks live in
 [`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
 
-### Exposure Bend
+### Warp exposure
 
-For modCAM16 input saturation `s = C / |J_A|`, define `f(p) = s² / (s² + p²)`. Warp
-interpolates exposure stops and the bend value `b` independently by input hue.
-With shared Half-Influence Saturation `h`, the effective exposure in stops is
-`exposure × (f(h) + 8 × (0.5 − b) × f(b) × (1 − f(b)))`. This leaves neutrals
-unchanged, including black, and approaches full exposure at high saturation.
-The default bend of 0.5 leaves only the original fade. Within the allowed
-range of 0.35 to 1, moving the bend inward increases the influence and moving
-it outward decreases it. The change peaks at `s = b` and can make the
-midrange weight exceed one or fall below zero. The gain scales both
-lightness and the transformed opponent coordinates.
+Warp interpolates exposure stops between adjacent input hues. For input
+chroma `C`, lightness `J_A` and shared Half-Influence Saturation `h`, the
+effective exposure in stops is `exposure × C² / (C² + (h × J_A)²)`.
+Neutral colors, including black, always receive zero stops. At modCAM16
+saturation `C / |J_A| = h`, half the interpolated exposure applies. The gain
+approaches full strength at high saturation and scales both lightness and
+the transformed opponent coordinates.
+
+### Stack Output
+
+Grade Stack uses composition schema 12 and inverse schema 9. Its 4 × 1
+RGBA32F configuration image holds lookup dimensions in the first texel and
+the Output switch and working-space index in the second. The last two
+texels use the same layout as Grade slots 275–276. This lets the Stack
+apply [Output](BOUNDARY.md) once in the working space after sampling the
+open-range LUT. See [`stack_config_pixels`](../../src/kernel/lut.py).
 
 ## Historical field layout schema 11 and parameter schema 7
 

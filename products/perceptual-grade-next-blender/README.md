@@ -14,9 +14,7 @@ model. Regular Grade controls remain disabled until a Grade datablock is selecte
 
 This is an alpha extension. Saved-file compatibility between alpha releases is
 not guaranteed, and controls may change or be removed without migration. Back
-up projects before upgrading. This release retires Output Density and
-Saturation Compression. Their previous values are not migrated to the new
-working-space gamut limiter. Review older looks after upgrading.
+up projects before upgrading and review older looks afterward.
 
 The [Perceptual Grade handbook](../perceptual-grade-book/README.md) follows the
 latest mathematical reference in English and Simplified Chinese, with HTML,
@@ -26,18 +24,12 @@ behavior.
 Warp has six hue anchors. **Exposure** ranges from −0.5 to +0.5 stop.
 Exact neutrals receive zero stops. At high saturation the response approaches
 the full hue-interpolated exposure. **Half-Influence Saturation** sets the
-input modCAM16 saturation `C / |J_A|` where half the base exposure applies.
+input modCAM16 saturation `C / |J_A|` where half the exposure applies.
 This shared setting defaults to 0.25 and ranges from 0.05 to 1.
 
-Each anchor's **Exposure Bend** ranges from 0.35 to 1.00 and shapes the
-response at middle saturations. The default of 0.50 keeps the base curve.
-Drag the short mark on a Warp spoke inward toward 0.35 to strengthen the
-response or outward toward 1.00 to weaken or even reverse it. At the default,
-each mark indicates raw input modCAM16 saturation 0.5. It follows the spoke's
-rotation and length. Use the anchor's slider when the spoke is too short to
-show a mark. The Warp panel also provides these controls for selected Stack
-entries. Older files with exposure stops beyond ±0.5 evaluate at the nearest
-limit, including animated frames.
+The Warp panel exposes these controls for selected Stack entries as well.
+Older files with exposure stops beyond ±0.5 evaluate at the nearest limit,
+including animated frames.
 
 Radial spread ranges from −100% to +150%, and perpendicular spread from −95% to +150%.
 Radial hue offset ranges from −180° to +180°, and perpendicular hue offset from
@@ -71,18 +63,44 @@ Width ranges from 0.25× to 2× and defaults to 1×.
 
 **Limit to Gamut** is on by default. It reduces chroma at fixed hue and
 achromatic lightness to fit the scene working space's `[0, 1024]³` RGB cube.
-This is horizontal limiting with no slope control or target selector. The
-target always follows Linear Rec.709, Linear Rec.2020, or ACEScg. Turn
-limiting off to retain signed and over-range colors. Grade Stack keeps
-forward and inverse entries open-range and applies its own limiter once,
-after LUT interpolation and conversion back to the working space.
+The target follows Linear Rec.709, Linear Rec.2020, or ACEScg. Turn limiting
+off to bypass both compression and clipping and retain signed and over-range
+colors. Grade Stack keeps forward and inverse entries open-range and applies
+its own Output settings once after LUT interpolation and conversion back to
+the working space.
+
+The Output panel provides a **Threshold** and **Limit** for each of
+Magenta, Yellow and Cyan. Their influence follows the local gamut boundary
+at the pixel's hue and lightness. All three Limits start at 1 for hard
+clipping. Raise a Limit to begin compressing colors inside the gamut.
+
+| Control | Default | Range | Effect |
+| --- | --- | --- | --- |
+| Threshold | 0.8 | 0–1 | Fraction of boundary chroma where compression begins |
+| Limit | 1 | 1–2 | Multiple of boundary chroma that maps to the boundary |
+| Roll-off | 1.2 | 0.5–4 | Shared curve shape. Higher values sharpen the transition. |
+
+For example, set all three Limits to 1.25 and leave Thresholds at 0.8.
+If boundary chroma is 100, compression begins above 80 and inputs of 125
+or more map to 100.
 
 The [Output Gizmo](docs/GIZMO_DESIGN.md#output-chromaticity-diagram) plots
-colored density on a CIE 1931 xy diagram with the working-space triangle
-and white point. Enable **Clipped Only** to isolate the pixels the limiter
-would affect in both the diagram and the selected node's live preview.
-Other pixels appear black with their original alpha. This temporary view
-starts off.
+colored density on a CIE 1931 xy diagram. Drag the short cyan, magenta or
+yellow tick from the working-space white point (Threshold 0) to the triangle
+edge (1). Drag the long tick from the edge (Limit 1) to the dashed track's
+end (2). The outer track shortens to fit. Crowded ticks separate sideways,
+with lines pointing back to their true positions.
+
+The right column shows read-only values. Drag the logarithmic **Roll-off**
+slider to the right to increase it. The notch marks 1.2. The sidebar and
+Gizmo edit the same settings. During a drag, **R** resets the held control
+and lets you continue. Release to confirm, or press Escape or right-click
+to restore the original value.
+
+**Affected Only** isolates compressed and clipped pixels in the diagram and
+the selected node's live preview. With limiting off it shows the original
+colors of pixels the stored settings would change. Other preview pixels
+appear black with their original alpha. This temporary view starts off.
 
 In Appearance Distribution, dragging across the left region scales the Cyan–Red and
 Yellow–Blue Linear axis lengths together. One region width doubles or halves both
@@ -91,7 +109,7 @@ final Grade result, including the Linear vectorscope.
 
 Preparation uses one frozen settings snapshot to produce the complete Grade.
 Each Grade has two parameter banks, each containing one 512×1 RGBA32F image for
-the Tone table, Linear and Export matrices, stage flags, Adaptance targets,
+the Tone table, Linear and Output matrices, stage flags, Adaptance targets,
 Appearance and Output controls, and Warp anchors. Shader and Compositor nodes
 that share a Grade use the same banks. Publication validates the inactive bank
 before switching the selector. File-load reconciliation checks the bank

@@ -89,7 +89,6 @@ def _bank_settings(settings, sample_index, anchor_limits):
     )
     warp = replace(
         settings.warp,
-        exposure_bend=((.35, .45, .5, .75, 1.)[sample_index],) * 6,
         radial_hue_offset=_clamped_handle_row(
             settings.warp.radial_hue_offset, variation.warp_hue_offset, 90.),
         perpendicular_hue_offset=_clamped_handle_row(

@@ -7,13 +7,14 @@ caller publishes it.  No graph topology is emitted here.
 """
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 from importlib import resources
 from pathlib import Path
 from typing import Mapping, Optional
 
+from .settings import OutputSettings
 from .stage2_bindings import (
     PARAMETER_ACTIVE_BANK, PARAMETER_BANK_BINDINGS, PARAMETER_GENERATION,
     PARAMETER_IMAGE, PARAMETER_READER, PARAMETER_READER_BANK,
@@ -34,7 +35,7 @@ from .stage2_parameters import (
 
 
 # Both native outputs include the immutable three-space capacity atlas.
-SCHEMA = 14
+SCHEMA = 15
 MANIFEST_NAME = "node_templates.json"
 BLEND_NAME = "node_templates.blend"
 STACK_SHADER_NAME = "grade_stack.glsl"
@@ -66,7 +67,7 @@ STACK_LUT_CONTENT = "_perceptual_grade_lut_content_sha256"
 STACK_IMAGE = "_perceptual_grade_stack_image"
 STACK_BASIS_IMAGE = "_perceptual_grade_stack_basis_signature"
 STACK_CONFIG_IMAGE = "_perceptual_grade_stack_config_signature"
-STACK_LIMIT_TO_GAMUT = "_perceptual_grade_stack_limit_to_gamut"
+STACK_OUTPUT_SETTINGS = "_perceptual_grade_stack_output_settings"
 KERNEL_QUALITY = "_perceptual_grade_quality"
 KERNEL_TREE_TYPE = "_perceptual_grade_tree_type"
 KERNEL_WORKING_SPACE = "_perceptual_grade_working_space"
@@ -597,15 +598,15 @@ def _validate_tree(tree, record, *, source=False):
             sockets = [
                 item for item in tree.interface.items_tree
                 if item.item_type == "SOCKET" and item.in_out == "INPUT"
-                and item.name == "Clipped Only"
+                and item.name == "Affected Only"
             ]
             if (len(sockets) != 1 or sockets[0].socket_type != "NodeSocketFloat"
                     or sockets[0].default_value != 0.
                     or sockets[0].min_value != 0. or sockets[0].max_value != 1.):
-                raise TemplateAssetError(f"Template {record.key} has an invalid clipped-only input")
+                raise TemplateAssetError(f"Template {record.key} has an invalid affected-only input")
             if (hasattr(sockets[0], "hide_value")
                     and not sockets[0].hide_value):
-                raise TemplateAssetError(f"Template {record.key} exposes its clipped-only input")
+                raise TemplateAssetError(f"Template {record.key} exposes its affected-only input")
         if record.kind in {"grade", "stack"}:
             image = capacity_image(tree, record.slots)
             if _image_content_sha256(image) != record.capacity_sha256:
@@ -864,13 +865,13 @@ def instantiate_grade(prepared, tree_type, parameter_images=None, active_bank=0,
         raise
 
 
-def instantiate_stack(prepared, tree_type, quality=None, *, limit_to_gamut=True,
+def instantiate_stack(prepared, tree_type, quality=None, *, output=OutputSettings(),
                       store=None, retire=None):
     if tree_type not in TREE_TYPES:
         raise TemplateAssetError(f"Unsupported Stack tree type: {tree_type}")
     cube, space = getattr(prepared, "cube", None), getattr(prepared, "space", None)
     if (cube is None or cube.size not in STACK_SIZES or not isinstance(space, str)
-            or type(limit_to_gamut) is not bool):
+            or not isinstance(output, OutputSettings)):
         raise TemplateAssetError("Stack template context is invalid")
     from .lut import (ATLAS_WIDTH, atlas_height, basis, basis_pixels,
                       stack_config_pixels)
@@ -910,7 +911,7 @@ def instantiate_stack(prepared, tree_type, quality=None, *, limit_to_gamut=True,
                     "_perceptual_grade_image": True}, retire=retire,
         )
         images.append(basis_image)
-        config_data = stack_config_pixels(int(cube.size), space, limit_to_gamut)
+        config_data = stack_config_pixels(int(cube.size), space, output)
         config_signature = _digest(np.ascontiguousarray(config_data).tobytes())
         config_image = _make_image(
             f"Perceptual Grade Stack lookup config {int(cube.size)}", config_data,
@@ -925,7 +926,10 @@ def instantiate_stack(prepared, tree_type, quality=None, *, limit_to_gamut=True,
         # the immutable capacity image retained from the validated template.
         images = [image, basis_image, config_image, capacity_image(tree, record.slots)]
         tree[STACK_KERNEL] = True
-        tree[STACK_LIMIT_TO_GAMUT] = limit_to_gamut
+        tree[STACK_OUTPUT_SETTINGS] = json.dumps(
+            asdict(output),
+            sort_keys=True, separators=(",", ":"),
+        )
         tree[KERNEL_TREE_TYPE] = tree_type
         tree[KERNEL_WORKING_SPACE] = space
         tree[STACK_LUT_SIGNATURE] = cube.signature
@@ -1080,7 +1084,11 @@ def validate_stack_instance(tree, *, deep=True, store=None):
             actual_basis = np.empty(expected_basis.shape, dtype=np.float32)
             basis_image.pixels.foreach_get(actual_basis.ravel())
         capacity = capacity_image(tree, record.slots)
-        expected_config = stack_config_pixels(size, space, tree.get(STACK_LIMIT_TO_GAMUT))
+        stored = json.loads(tree[STACK_OUTPUT_SETTINGS])
+        if stored.keys() != OutputSettings.__dataclass_fields__.keys():
+            return False
+        output = OutputSettings(**stored)
+        expected_config = stack_config_pixels(size, space, output)
         expected_config_signature = _digest(
             np.ascontiguousarray(expected_config).tobytes())
         config_readers = tuple(tree.nodes[name]
@@ -1093,7 +1101,7 @@ def validate_stack_instance(tree, *, deep=True, store=None):
                 or config_image.colorspace_settings.name != "Non-Color"
                 or config_image.alpha_mode != "CHANNEL_PACKED"
                 or config_image.use_half_precision
-                or tuple(config_image.size) != (2, 1)
+                or tuple(config_image.size) != (4, 1)
                 or config_image.get(STACK_CONFIG_IMAGE) != expected_config_signature):
             return False
         if deep:

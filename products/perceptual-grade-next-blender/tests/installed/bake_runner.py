@@ -202,15 +202,15 @@ def assert_compositor_branch(node, *, use_bake):
 def check_baked_inspection(node, branch):
     key = (2, 3)
     image = node.pg_bake_image
-    assert node.inputs["Clipped Only"].hide
-    nodes._toggle_output(key, node, "clipped_only")
+    assert node.inputs["Affected Only"].hide
+    nodes._toggle_output(key, node, "affected_only")
     assert node.pg_use_bake and node.pg_bake_image == image
     branch(node, use_bake=False)
-    assert node.inputs["Clipped Only"].default_value == 1.
+    assert node.inputs["Affected Only"].default_value == 1.
     nodes._end_inspection(key)
     assert node.pg_use_bake and node.pg_bake_image == image
     branch(node, use_bake=True)
-    assert node.inputs["Clipped Only"].default_value == 0.
+    assert node.inputs["Affected Only"].default_value == 0.
 
 
 def foreground_cycles_settings(scene):
@@ -764,12 +764,12 @@ assert_shader_branch(shader, use_bake=False)
 shader_wrapper = shader.node_tree
 shader_inputs = tuple(item.name for item in shader_wrapper.interface.items_tree
                       if item.item_type == "SOCKET" and item.in_out == "INPUT")
-assert shader_inputs == ("Color", "Alpha", "Vector", "Clipped Only"), shader_inputs
+assert shader_inputs == ("Color", "Alpha", "Vector", "Affected Only"), shader_inputs
 shader_source = next(item for item in shader_wrapper.nodes
                      if item.bl_idname == "NodeGroupInput")
 shader_live = nodes.bake_graph.marked(shader_wrapper, nodes.bake_graph.LIVE)
-assert any(link.from_socket == shader_source.outputs["Clipped Only"]
-           and link.to_socket == shader_live.inputs["Clipped Only"]
+assert any(link.from_socket == shader_source.outputs["Affected Only"]
+           and link.to_socket == shader_live.inputs["Affected Only"]
            for link in shader_wrapper.links)
 shader_selectors = tuple(item for item in shader_wrapper.nodes
                          if item.get(nodes.bake_graph.SELECTOR))
@@ -908,13 +908,13 @@ copied.pg_grade = grade_data
 copied.pg_bake_image = shader.pg_bake_image
 copied.pg_use_bake = True
 assert copied.pg_use_bake, copied.get(nodes.bake_controller.BAKE_ERROR)
-nodes._toggle_output((2, 3), shader, "clipped_only")
+nodes._toggle_output((2, 3), shader, "affected_only")
 copied.node_tree = shader.node_tree
-copied.inputs["Clipped Only"].default_value = shader.inputs["Clipped Only"].default_value
+copied.inputs["Affected Only"].default_value = shader.inputs["Affected Only"].default_value
 nodes.PGShaderGrade.copy(copied, shader)
-assert copied.inputs["Clipped Only"].hide and copied.inputs["Clipped Only"].default_value == 0.
+assert copied.inputs["Affected Only"].hide and copied.inputs["Affected Only"].default_value == 0.
 assert_shader_branch(copied, use_bake=True)
-assert shader.inputs["Clipped Only"].default_value == 1.
+assert shader.inputs["Affected Only"].default_value == 1.
 assert_shader_branch(shader, use_bake=False)
 nodes._end_inspection((2, 3))
 link_source(shader_tree, copied, source)
@@ -1169,11 +1169,11 @@ comp_selector = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.S
 comp_live = nodes.bake_graph.marked(comp_grade.node_tree, nodes.bake_graph.LIVE)
 comp_inputs = tuple(item.name for item in comp_grade.node_tree.interface.items_tree
                     if item.item_type == "SOCKET" and item.in_out == "INPUT")
-assert comp_inputs == ("Color", "Clipped Only"), comp_inputs
+assert comp_inputs == ("Color", "Affected Only"), comp_inputs
 comp_source = next(item for item in comp_grade.node_tree.nodes
                    if item.bl_idname == "NodeGroupInput")
-assert any(link.from_socket == comp_source.outputs["Clipped Only"]
-           and link.to_socket == comp_live.inputs["Clipped Only"]
+assert any(link.from_socket == comp_source.outputs["Affected Only"]
+           and link.to_socket == comp_live.inputs["Affected Only"]
            for link in comp_grade.node_tree.links)
 comp_grade.node_tree.links.new(comp_live.outputs["Color"], comp_selector.inputs["Off"])
 assert nodes.bake_graph.structure_valid(comp_grade.node_tree)

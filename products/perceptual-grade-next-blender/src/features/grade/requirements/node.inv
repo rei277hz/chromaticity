@@ -32,7 +32,7 @@
         "result.applied_quality == (None if applied_signature is None else ('full' if applied_quality is None else applied_quality))",
         "result.gesture_active == gesture_active and result.error == error",
         "result.desired_preparation_signature == desired_preparation_signature",
-        "result.clipped_only == clipped_only"
+        "result.affected_only == affected_only"
       ]
     },
     "output_allowed": {
@@ -70,10 +70,10 @@
         "result[0].desired_signature is not None or result[0].desired_preparation_signature is None",
         "result[1].output_mode is None",
         "result[1].error == result[0].error",
-        "result[1].clipped_only is None or result[1].clipped_only == result[0].clipped_only",
-        "event.kind != 'inspection' or (result[1].clipped_only == (event.clipped_only and state.applied_signature is not None) and result[0].applied_signature == state.applied_signature)",
+        "result[1].affected_only is None or result[1].affected_only == result[0].affected_only",
+        "event.kind != 'inspection' or (result[1].affected_only == (event.affected_only and state.applied_signature is not None) and result[0].applied_signature == state.applied_signature)",
         "result[1].dispose == (event.kind == 'dispose')",
-        "event.kind != 'dispose' or (result[0] == new() and result[1] == Effects(dispose=True, clipped_only=False))",
+        "event.kind != 'dispose' or (result[0] == new() and result[1] == Effects(dispose=True, affected_only=False))",
         "result[1].prepare_signature is None or result[1].prepare_signature == result[0].desired_preparation_signature",
         "(result[1].build_signature is None) == (result[1].build_quality is None)",
         "result[0].desired_preparation_signature == (None if event.kind == 'dispose' else ((event.preparation_signature if event.preparation_signature is not None else event.signature) if event.kind == 'request' else state.desired_preparation_signature))",
@@ -104,10 +104,10 @@
         "result[0].desired_signature is not None or result[0].desired_preparation_signature is None",
         "result[1].output_mode == (None if event.kind == 'dispose' else output_mode(result[0]))",
         "result[1].error == result[0].error",
-        "result[1].clipped_only is None or result[1].clipped_only == result[0].clipped_only",
-        "event.kind != 'inspection' or (result[1].clipped_only == (event.clipped_only and state.applied_signature is not None) and result[0].applied_signature == state.applied_signature)",
+        "result[1].affected_only is None or result[1].affected_only == result[0].affected_only",
+        "event.kind != 'inspection' or (result[1].affected_only == (event.affected_only and state.applied_signature is not None) and result[0].applied_signature == state.applied_signature)",
         "result[1].dispose == (event.kind == 'dispose')",
-        "event.kind != 'dispose' or (result[0] == new() and result[1] == Effects(dispose=True, clipped_only=False))",
+        "event.kind != 'dispose' or (result[0] == new() and result[1] == Effects(dispose=True, affected_only=False))",
         "result[1].prepare_signature is None or result[1].prepare_signature == result[0].desired_preparation_signature",
         "(result[1].build_signature is None) == (result[1].build_quality is None)",
         "result[0].desired_preparation_signature == (None if event.kind == 'dispose' else ((event.preparation_signature if event.preparation_signature is not None else event.signature) if event.kind == 'request' else state.desired_preparation_signature))",
@@ -120,11 +120,11 @@
       "name": "inspection_reconciles_and_clears_on_lost_demand",
       "variables": {},
       "lets": {
-        "enabled": "step(new('a', 'a'), Event('inspection', clipped_only=True))",
-        "repeated": "step(enabled[0], Event('inspection', clipped_only=True))",
+        "enabled": "step(new('a', 'a'), Event('inspection', affected_only=True))",
+        "repeated": "step(enabled[0], Event('inspection', affected_only=True))",
         "cleared": "step(repeated[0], Event('request'))"
       },
-      "assert": "enabled[0].clipped_only and repeated[1].clipped_only == True and cleared[1].clipped_only == False and not cleared[0].clipped_only"
+      "assert": "enabled[0].affected_only and repeated[1].affected_only == True and cleared[1].affected_only == False and not cleared[0].affected_only"
     },
     {
       "name": "full_quality_is_required_for_current_output",
@@ -333,7 +333,7 @@
       "lets": {
         "disposed": "step(new('a', error='failed', desired_preparation_signature='prep-a'), Event('dispose'))"
       },
-      "assert": "disposed[1] == Effects(dispose=True, clipped_only=False)"
+      "assert": "disposed[1] == Effects(dispose=True, affected_only=False)"
     },
     {
       "name": "disposal_is_idempotent",

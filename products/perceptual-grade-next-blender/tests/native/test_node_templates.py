@@ -21,6 +21,7 @@ from color_tools.kernel.stage2_bindings import (
 from color_tools.kernel.stage2_parameters import (
     PARAMETER_ROLES, parameter_bank_images, prepare_parameters,
 )
+from color_tools.kernel.settings import OutputSettings
 from color_tools.kernel.lut import basis, basis_pixels, stack_config_pixels
 
 from .template_support import SPACES, TREE_TYPES, complete_prepared, stack_prepared
@@ -162,14 +163,14 @@ class NodeTemplateTests(unittest.TestCase):
                                 tree_type, grade[tree_type].tree,
                             )
                         )
-                        common = ("Color", "Alpha", "Clipped Only") if tree_type == "ShaderNodeTree" else (
-                            "Color", "Clipped Only")
+                        common = ("Color", "Alpha", "Affected Only") if tree_type == "ShaderNodeTree" else (
+                            "Color", "Affected Only")
                         self.assertEqual(self.input_names(grade[tree_type].tree), common)
                         self.assertEqual(self.input_names(stack[tree_type].tree), common)
                         wrapper_inputs = (
-                            ("Color", "Alpha", "Vector", "Clipped Only")
+                            ("Color", "Alpha", "Vector", "Affected Only")
                             if tree_type == "ShaderNodeTree"
-                            else ("Color", "Clipped Only")
+                            else ("Color", "Affected Only")
                         )
                         self.assertEqual(self.input_names(wrappers[tree_type].tree), wrapper_inputs)
                 finally:
@@ -210,17 +211,17 @@ class NodeTemplateTests(unittest.TestCase):
                             inputs = {item.name for item in tree.interface.items_tree
                                       if item.item_type == "SOCKET" and item.in_out == "INPUT"}
                             self.assertEqual("Vector" in inputs, vector)
-                            self.assertIn("Clipped Only", inputs)
-                            expected_inputs = ("Color", "Alpha", "Vector", "Clipped Only") if vector else (
-                                ("Color", "Alpha", "Clipped Only")
+                            self.assertIn("Affected Only", inputs)
+                            expected_inputs = ("Color", "Alpha", "Vector", "Affected Only") if vector else (
+                                ("Color", "Alpha", "Affected Only")
                                 if tree_type == "ShaderNodeTree"
-                                else ("Color", "Clipped Only")
+                                else ("Color", "Affected Only")
                             )
                             self.assertEqual(self.input_names(tree), expected_inputs)
                             clipped, = (item for item in tree.interface.items_tree
                                         if item.item_type == "SOCKET"
                                         and item.in_out == "INPUT"
-                                        and item.name == "Clipped Only")
+                                        and item.name == "Affected Only")
                             self.assertEqual(clipped.socket_type, "NodeSocketFloat")
                             self.assertEqual(clipped.default_value, 0.)
                             self.assertEqual((clipped.min_value, clipped.max_value), (0., 1.))
@@ -535,7 +536,7 @@ class NodeTemplateTests(unittest.TestCase):
                 for tree_type in TREE_TYPES:
                     with self.subTest(space=space, size=size, tree_type=tree_type):
                         first = node_templates.instantiate_stack(prepared, tree_type)
-                        second = node_templates.instantiate_stack(changed, tree_type, limit_to_gamut=False)
+                        second = node_templates.instantiate_stack(changed, tree_type, output=OutputSettings(False, yellow_limit=1.7))
                         try:
                             self.assert_local(first)
                             self.assert_local(second)
@@ -555,7 +556,7 @@ class NodeTemplateTests(unittest.TestCase):
                             expected_config = stack_config_pixels(size, space)
                             np.testing.assert_array_equal(image_pixels(first_config), expected_config)
                             np.testing.assert_array_equal(
-                                image_pixels(second_config), stack_config_pixels(size, space, False),
+                                image_pixels(second_config), stack_config_pixels(size, space, OutputSettings(False, yellow_limit=1.7)),
                             )
                             self.assertTrue(node_templates.validate_stack_instance(second.tree))
                             record = node_templates._STORE.record(
@@ -686,14 +687,14 @@ class NodeTemplateTests(unittest.TestCase):
                                if node.bl_idname == "NodeGroupInput")
                     clipped_links = tuple(
                         link for link in first.tree.links
-                        if link.from_socket == source.outputs["Clipped Only"]
-                        and link.to_socket == first_live.inputs["Clipped Only"]
+                        if link.from_socket == source.outputs["Affected Only"]
+                        and link.to_socket == first_live.inputs["Affected Only"]
                     )
                     self.assertEqual(len(clipped_links), 1)
                     clipped, = (item for item in first.tree.interface.items_tree
                                 if item.item_type == "SOCKET"
                                 and item.in_out == "INPUT"
-                                and item.name == "Clipped Only")
+                                and item.name == "Affected Only")
                     self.assertEqual(clipped.default_value, 0.)
                     self.assertEqual((clipped.min_value, clipped.max_value), (0., 1.))
                     if hasattr(clipped, "hide_value"):
