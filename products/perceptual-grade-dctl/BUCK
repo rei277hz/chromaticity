@@ -23,14 +23,21 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
-python_tool(
-    name = "generator",
+python_library(
+    name = "generator_sources",
     srcs = {
         "pg_dctl_tools/generate_dctl.py": "tools/generate_dctl.py",
         "pg_dctl_tools/stages.py": ":stage_manifest",
     },
-    main_module = "pg_dctl_tools.generate_dctl",
+    base_module = "",
+    visibility = ["//libraries/perceptual-grade-lut-fit:fit_dctl_generator_sources"],
     deps = ["//libraries/perceptual-grade-reference:model_code", "//libraries/color-core:runtime"],
+)
+
+python_binary(
+    name = "generator",
+    main_module = "pg_dctl_tools.generate_dctl",
+    deps = [":generator_sources"],
 )
 
 GENERATOR_ARGS = [

@@ -1,42 +1,8 @@
-"""Distribute independent, full-lattice fits across CPU-pinned Linux processes."""
-import argparse
+"""Process management for chart fitting and the Kodak research tools."""
 from concurrent.futures import as_completed, ProcessPoolExecutor
-from functools import partial
 from multiprocessing import get_context
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
-
-from .cpu import partitions as full_partitions
-
-
-def _cpu_partitions(starts, requested_workers):
-    # Keep sibling threads and nearby cores together on a multi-socket worker.
-    allowed = os.sched_getaffinity(0)
-    cpu_order = []
-    node_root = Path("/sys/devices/system/node")
-    for node in sorted(node_root.glob("node[0-9]*"), key=lambda path: int(path.name[4:])):
-        local_ids = (int(path.name[3:]) for path in node.glob("cpu[0-9]*"))
-        cpu_order.extend(sorted(allowed.intersection(local_ids)))
-    cpu_order.extend(sorted(allowed.difference(cpu_order)))
-
-    budget = len(cpu_order)
-    limit_file = Path("/sys/fs/cgroup/cpu.max")
-    if limit_file.exists():
-        quota, period = limit_file.read_text().split()
-        if quota != "max":
-            budget = min(budget, max(1, int(quota) // int(period)))
-    default_workers = max(1, min(16, budget // 8))
-    workers = min(requested_workers or default_workers, starts, budget)
-
-    partitions = []
-    for i in range(workers):
-        # Spreading slices over the worker avoids competing for one NUMA node.
-        start = i * len(cpu_order) // workers
-        width = (i + 1) * budget // workers - i * budget // workers
-        partitions.append(cpu_order[start:start + min(width, 16)])
-    return partitions
 
 
 def _pin(cpus):
@@ -51,16 +17,6 @@ def load_worker_profile(selection):
     from .weights import load_profile
 
     return load_profile(selection)
-
-
-def _run(cube, indices, cpus, variant, weights, start_count, limit_to_gamut, gamut):
-    _pin(cpus)
-    from .optimizer import run_starts
-
-    result = run_starts(cube, indices, variant, weights, start_count,
-                        limit_to_gamut, gamut)
-    result["cpus"] = list(cpus)
-    return result
 
 
 def _init_full_worker(prepare, partitions, counter, warm_cache):
@@ -115,68 +71,3 @@ def run_full(prepare, starts, partitions):
 def add_profile_option(parser):
     parser.add_argument("--profile", metavar="NPZ|uniform",
                         help="Use a weight profile file or 'uniform' (default: packaged photo profile)")
-
-
-def main():
-    os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-    from . import ap1_guard
-    from .optimizer import VARIANTS, prepare_worker
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cube", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--workers", type=int, help="Override the parallel process count")
-    parser.add_argument("--starts", type=int, help="Use a prefix of the variant's deterministic starts")
-    parser.add_argument("--variant", choices=VARIANTS, default="linear")
-    parser.add_argument("--limit-to-gamut", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--gamut", choices=ap1_guard.GAMUTS, default="ap1")
-    add_profile_option(parser)
-    args = parser.parse_args()
-    limit = 128 if args.variant == "full" else 64
-    if args.starts is None:
-        args.starts = limit
-    if not 1 <= args.starts <= limit:
-        parser.error(f"--starts must be between 1 and {limit} for {args.variant}")
-    if args.workers is not None and args.workers < 1:
-        parser.error("--workers must be positive")
-
-    full_search = args.variant == "full"
-    if not full_search and (not args.limit_to_gamut or args.gamut != "ap1"):
-        parser.error("Output settings require --variant full")
-    if full_search:
-        partitions = full_partitions(args.starts, args.workers, cpus_per_worker=2)
-    else:
-        partitions = _cpu_partitions(args.starts, args.workers)
-    count = len(partitions)
-    weights, weight_metadata = load_worker_profile(args.profile)
-    # The cache is private to a remote action. Each process keeps its compiled
-    # functions warm across starts, and final replay may reuse cached binaries.
-    with TemporaryDirectory(prefix="grade-lut-fit-jax-") as cache:
-        os.environ["JAX_COMPILATION_CACHE_DIR"] = cache
-        utilization = None
-        if full_search:
-            prepare = partial(prepare_worker, args.cube, args.variant, weights, args.starts,
-                              args.limit_to_gamut, args.gamut)
-            results, utilization = run_full(prepare, args.starts, partitions)
-        elif count == 1:
-                results = [_run(args.cube, list(range(args.starts)), partitions[0], args.variant,
-                                weights, args.starts, args.limit_to_gamut, args.gamut)]
-        else:
-            # Fork keeps the Buck Python import paths intact and starts before any XLA pools.
-            with ProcessPoolExecutor(max_workers=count, mp_context=get_context("fork")) as pool:
-                jobs = [
-                    pool.submit(_run, args.cube, list(range(i, args.starts, count)), cpus,
-                                args.variant, weights, args.starts,
-                                args.limit_to_gamut, args.gamut)
-                    for i, cpus in enumerate(partitions)
-                ]
-                results = [job.result() for job in jobs]
-        _pin(partitions[0])
-        from .optimizer import finish
-
-        finish(args.cube, args.output_dir, results, args.variant, weights, weight_metadata,
-               utilization=utilization, limit_to_gamut=args.limit_to_gamut, gamut=args.gamut)
-
-
-if __name__ == "__main__":
-    main()

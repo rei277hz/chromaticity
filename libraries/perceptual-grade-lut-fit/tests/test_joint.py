@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from color_tools.perceptual_grade_lut_fit import cube, joint, linear, metric, objective, optimizer, oracle
+from color_tools.perceptual_grade_lut_fit import cube, joint, linear, metric, objective, oracle
 
 
 class JointFitTests(unittest.TestCase):
@@ -27,11 +27,10 @@ class JointFitTests(unittest.TestCase):
                   for d in np.diag(steps)]
         np.testing.assert_allclose(list(gradients.values()), finite / (2 * steps), rtol=4e-4, atol=3e-5)
 
-    def test_joint_starts_and_previous_linear_seed(self):
-        starts = optimizer.initial_points("linear-tone")
-        self.assertEqual(starts.shape, (32, 14))
-        self.assertTrue(np.all((0 <= starts) & (starts <= 1)))
-        np.testing.assert_allclose(joint.from_unit(starts[0]), joint.DEFAULTS, atol=1e-10)
-        seed = np.asarray(joint.from_unit(starts[1]))
-        np.testing.assert_allclose(seed[:9], optimizer.BASELINE_LINEAR, atol=1e-10)
-        np.testing.assert_allclose(seed[9:], joint.DEFAULTS[9:], atol=1e-10)
+    def test_joint_unit_coordinates(self):
+        offset = np.array([-.4, .005, -.003, .02, -.04, 10., -1., 2., -1., 2., 5., 180., .1, .45])
+        for settings in (joint.DEFAULTS, joint.DEFAULTS + offset):
+            point = joint.to_unit(settings)
+            self.assertEqual(point.shape, (14,))
+            self.assertTrue(np.all((0 <= point) & (point <= 1)))
+            np.testing.assert_allclose(joint.from_unit(point), settings, atol=1e-10)

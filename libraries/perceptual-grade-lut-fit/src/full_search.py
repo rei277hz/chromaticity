@@ -9,7 +9,6 @@ SEED = 2383
 START_COUNT = 128
 MAX_ITERATIONS = 1500
 MEMORY = 25
-TONE_BASELINE_LOSS = 242.83251602811552
 # The historical Linear + Tone warm recipe with the free White coordinate removed.
 TONE_WARM_SETTINGS = (
     1.3249917256901131, .3111536466119901, .31965874029185065,
@@ -42,18 +41,20 @@ def admit_start(point, origin, decode_warp=full.warp_from_unit):
     raise ValueError("The Warp start and its contraction origin are uncertified")
 
 
-def initial_points(*, chart_mode=None):
-    """Keep the historical Kodak sequence and use target-independent EXR starts."""
+def initial_points(*, chart_mode=None, count=START_COUNT):
+    """Take balanced prefixes of local and wide starts, preserving the Kodak sequence."""
     if chart_mode not in (None, "xyz", "aces"):
         raise ValueError(f"Unknown EXR scoring mode {chart_mode}")
+    if not 1 <= count <= START_COUNT:
+        raise ValueError(f"Expected between 1 and {START_COUNT} starts")
     width = full.OUTPUT.start if chart_mode == "xyz" else len(full.NAMES)
     reset = full.to_unit(full.DEFAULTS)[:width]
     points = [reset]
-    if chart_mode is None:
+    if chart_mode is None and count > 1:
         points.append(full.to_unit(warm_settings()))
     # A finite-limit seed avoids starting the Output search on the flat
     # hard-clipping branch where every Limit is exactly 1.0.
-    if chart_mode != "xyz":
+    if chart_mode != "xyz" and count > len(points):
         compression = full.DEFAULTS.copy()
         compression[full.OUTPUT][3:6] = 1.25
         points.append(full.to_unit(compression))
@@ -62,10 +63,12 @@ def initial_points(*, chart_mode=None):
     wide = qmc.Sobol(width, scramble=True, seed=SEED + 1).random_base2(6)
     base_shapes = qmc.Sobol(2, scramble=True, seed=SEED + 2).random_base2(6)
     centers = points[:2]
-    for i, sample in enumerate(near[:64 - len(points)]):
+    local_count = max(len(points), (count + 1) // 2)
+    wide_count = count - local_count
+    for i, sample in enumerate(near[:local_count - len(points)]):
         center = centers[i % len(centers)]
         points.append(admit_start(np.clip(center + .24 * (sample - .5), 0., 1.), center))
-    for i, (sample, base_shape) in enumerate(zip(wide, base_shapes, strict=True)):
+    for i, (sample, base_shape) in enumerate(zip(wide[:wide_count], base_shapes[:wide_count], strict=True)):
         origin = reset
         if i % 2:
             # A common rotation and isotropic positive gain have a valid

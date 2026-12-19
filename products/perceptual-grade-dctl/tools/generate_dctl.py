@@ -11,6 +11,10 @@ from color_tools.perceptual_grade_reference.responses import GAMMA
 from .stages import DCTL_STAGES
 
 
+# Resolve expects the complete entry-point declaration on one physical line.
+TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,"
+                         "float p_R,float p_G,float p_B) {")
+
 CONE_DOMAINS = {
     "input": "Linear XYZ D65 to modCAM16 cone responses",
     "warp6": "modCAM16 cone responses",
@@ -187,14 +191,36 @@ def entry_point(stage):
     diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and
                   stage != "output" else
                   "pg_diagnostic(p_Width, p_Height, p_X, p_Y)")
-    return """__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B) {
+    return f"""{TRANSFORM_DECLARATION}
     float3 pixel = make_float3(p_R, p_G, p_B);
-""" + setup + f"""    PGValue result = pg_value(color_zero3(), 0);
+{setup}    PGValue result = pg_value(color_zero3(), 0);
     if (color_finite3(pixel)) result = {call};
     float3 output = result.valid ? result.v : {diagnostic};
 {overlay}    return make_float3(output.x,output.y,output.z);
 }}
 """
+
+
+def numerical_source(source_dir, color_source, stages, *, overlay=False):
+    """Share the numeric kernels across Resolve nodes and single-file grades."""
+    def header(name):
+        return (source_dir / (name + ".dctlh")).read_text(encoding="utf-8")
+
+    common = color_source.read_text() + header("common")
+    if "linear" in stages:
+        common += white_guard_source()
+    if any(stage in CONE_DOMAINS for stage in stages):
+        fl, aw = response_constants(203.0)
+        common += f"#define PG_FL {number(fl)}\n#define PG_AW {number(aw)}\n#define PG_GAMMA {number(GAMMA)}\n"
+        common += header("foundation") + header("core")
+    if "appearance" in stages:
+        common += f"#define PG_SLOPE_WHITE_J {number(WHITE_J)}\n"
+    if "output" in stages:
+        common += output_gamut_source()
+    headers = dict.fromkeys(name for stage in stages for name in STAGE_HEADERS[stage])
+    if not overlay:
+        headers.pop("jc_tone_overlay", None)
+    return common + "".join(header(name) for name in headers)
 
 
 def main():
@@ -214,25 +240,12 @@ def main():
                 messages[f"warp6.{field}.{angle}"] = f"{angle}° {messages[f'warp6.{field}']}"
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def header(name):
-        return (args.source_dir / (name + ".dctlh")).read_text(encoding="utf-8")
-
-    common = args.color_source.read_text() + header("common")
-    fl, aw = response_constants(203.0)
-    viewing = f"#define PG_FL {number(fl)}\n#define PG_AW {number(aw)}\n#define PG_GAMMA {number(GAMMA)}\n"
-    appearance = viewing + header("foundation") + header("core")
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
         controls = [control for control in spec if stage in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
-        helpers = white_guard_source() if stage == "linear" else appearance
-        if stage == "appearance":
-            helpers += f"#define PG_SLOPE_WHITE_J {number(WHITE_J)}\n"
-        if stage == "output":
-            helpers += output_gamut_source()
-        headers = STAGE_HEADERS[stage]
-        numerical = common + helpers + "".join(header(name) for name in headers)
+        numerical = numerical_source(args.source_dir, args.color_source, [stage], overlay=True)
         body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)
         for locale, messages in catalogs.items():
             suffix = "" if locale == "en" else "-" + locale.replace("_", "-")

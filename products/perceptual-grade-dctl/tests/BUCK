@@ -91,13 +91,20 @@ python_test(
     deps = [":support"],
 )
 
-python_test(
-    name = "portability",
-    srcs = ["test_portability.py"],
-    base_module = "tests.dctl",
+python_library(
+    name = "compiler",
+    srcs = {"compiler.py": "support/compiler.py"},
+    base_module = "tests.support",
     resources = {
         "float3.h": "//tools/dctl-testing:float3_shim",
         "compilers.json": ":compilers",
     },
-    deps = [":support"],
+    visibility = ["//libraries/perceptual-grade-lut-fit:dctl-2383-ev0-test"],
+)
+
+python_test(
+    name = "portability",
+    srcs = ["test_portability.py"],
+    base_module = "tests.dctl",
+    deps = [":compiler", ":support"],
 )

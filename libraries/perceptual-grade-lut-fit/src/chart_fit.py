@@ -16,19 +16,17 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.grading_image_study.chart_io import write_xyz
-from . import chart_weights, cli, cpu, full, full_search, linear, metric, objective
+from . import chart_weights, cli, color_regions, cpu, full, full_search, linear, metric, objective
 from . import optimizer, oracle, tone, xyz
 
 MODES = ("xyz", "aces")
 
 
 def target_coordinates(pixels, mode):
-    """Both targets arrive as unbounded XYZ. Only ACES scores the display result."""
-    if mode == "xyz":
-        return xyz.reference_ucs(pixels)
-    if mode == "aces":
-        return oracle.display(pixels @ linear.XYZ_D65_TO_AP1.T)[1]
-    raise ValueError(f"Unknown EXR scoring mode {mode}")
+    """The EXR is already in the comparison domain, scene or display linear XYZ."""
+    if mode not in MODES:
+        raise ValueError(f"Unknown EXR scoring mode {mode}")
+    return xyz.reference_ucs(pixels)
 
 
 def training_inputs(chart, target, weights, mode):
@@ -40,11 +38,13 @@ def training_inputs(chart, target, weights, mode):
 
 
 def replay(theta, scene, mode):
+    """Return the exact linear XYZ signal to export and its UCS coordinates."""
     graded = oracle.scene(theta, scene, variant="full", limit_to_gamut=mode == "aces")
-    pixels = graded @ linear.AP1_TO_XYZ_D65.T
-    if mode == "xyz":
-        return pixels, xyz.reference_ucs(pixels)
-    return pixels, oracle.display(graded)[1]
+    if mode == "aces":
+        pixels = oracle.display_linear(graded) @ linear.REC709_TO_XYZ_D65.T
+    else:
+        pixels = graded @ linear.AP1_TO_XYZ_D65.T
+    return pixels, target_coordinates(pixels, mode)
 
 
 _RESET_OUTPUT = full.to_unit(full.DEFAULTS)[full.OUTPUT]
@@ -67,7 +67,7 @@ _open_gradient = jax.jit(jax.value_and_grad(_open_loss))
 
 def prepare_worker(scene, targets, weights, mode, starts, *, max_iterations=None):
     """Compile once per pinned worker and replay each fit on the same training rows."""
-    points = full_search.initial_points(chart_mode=mode)[:starts]
+    points = full_search.initial_points(chart_mode=mode, count=starts)
     inputs, reference, mass = map(jnp.asarray, (scene, targets, weights))
     before = perf_counter()
     if mode == "xyz":
@@ -106,9 +106,11 @@ def _statistics(residual, mask, size, weights=None):
     return stats
 
 
-def scores(chart, residual, weights):
+def scores(chart, targets, candidate, weights):
+    residual = candidate - targets
     result = {"all_unweighted": _statistics(residual, np.ones_like(chart.holdout), chart.size)}
     for name, mask in zip(("fit", "holdout"), chart.halves(), strict=True):
+        target = targets[mask]
         result[name] = {
             "weighted": _statistics(residual, mask, chart.size, weights),
             "unweighted": _statistics(residual, mask, chart.size),
@@ -116,6 +118,8 @@ def scores(chart, residual, weights):
                 region: _statistics(residual, mask & (chart.region == i), chart.size)
                 for i, region in enumerate(chart.regions)
             },
+            "unweighted_by_target_region": color_regions.summarize_regions(
+                target, candidate[mask], color_regions.regions(target)),
         }
     return result
 
@@ -154,7 +158,8 @@ def verify_replay(theta, scene, pixels, mode, chart, targets, weights, reference
         difference = {"max_xyz_difference": float(np.max(np.abs(actual - pixels)))}
     else:
         actual = np.asarray(objective.compiled_shape(theta, scene))
-        reference = oracle.display(pixels @ linear.XYZ_D65_TO_AP1.T)[0]**2.4
+        # Replay pixels are already display-linear XYZ. Undo only the RGB matrix.
+        reference = pixels @ np.linalg.inv(linear.REC709_TO_XYZ_D65).T
         np.testing.assert_allclose(actual, reference, rtol=0., atol=5e-4)
         coords = np.asarray(metric.ucs(actual))
         difference = {"max_display_linear_difference": float(np.max(np.abs(actual - reference)))}
@@ -174,7 +179,7 @@ def finish(chart, grade, target, mode, weights, profile, workers, utilization, o
     _, reset = replay(full.DEFAULTS, scene, mode)
     pixels, coords = replay(theta, scene, mode)
     residual = coords - targets
-    stats = scores(chart, residual, weights)
+    stats = scores(chart, targets, coords, weights)
     np.testing.assert_allclose(stats["fit"]["weighted"]["loss"], best["reference_loss"],
                                rtol=1e-10, atol=1e-11)
     parity = verify_replay(theta, scene, pixels, mode, chart, targets, weights, best["reference_loss"])
@@ -197,7 +202,8 @@ def finish(chart, grade, target, mode, weights, profile, workers, utilization, o
                    "reference_nits": xyz.VIEWING_REFERENCE, "white": "D65", "L_A": 20.3,
                    "Y_b": 10, "surround": "Dark", "discount_illuminant": True,
                    "residuals": "candidate minus target J', a', b' in EXR pixel order"},
-        "output": {"limit_to_gamut": mode == "aces", "gamut": "ap1" if mode == "aces" else None},
+        "output": {"limit_to_gamut": mode == "aces", "gamut": "ap1" if mode == "aces" else None,
+                   "target_and_export": "display-linear XYZ D65" if mode == "aces" else "scene-linear XYZ D65"},
         "fixed_settings": {**full.FIXED_SETTINGS, "peak_nits": 1000, "direction": "forward"},
         "search": {"solver": "Projected limited-memory BFGS with certified backtracking",
                    "selection": "Lowest photo-weighted fit loss from independent replay or reset",
@@ -206,7 +212,7 @@ def finish(chart, grade, target, mode, weights, profile, workers, utilization, o
                    "start_count": len(records), "cpu_usage": utilization,
                    "starts": [{**r, "settings": r["settings"][:len(names)]} for r in records],
                    "workers": [{k: v for k, v in w.items() if k != "records"} for w in workers]},
-        "reset": scores(chart, reset - targets, weights),
+        "reset": scores(chart, targets, reset, weights),
         "best": {**stats, "start": best["start"], **parity,
                  "settings": dict(zip(names, theta[:len(names)].tolist(), strict=True))},
         "exported_exr": {
@@ -216,7 +222,8 @@ def finish(chart, grade, target, mode, weights, profile, workers, utilization, o
         },
     }
     if mode == "aces":
-        report["ocio"] = {"config": oracle.CONFIG, "version": oracle.ocio.__version__,
+        report["ocio"] = {"applied_to": "candidate only", "config": oracle.CONFIG,
+                          "version": oracle.ocio.__version__,
                           "display": oracle.DISPLAY, "view": oracle.VIEW, "processor_input": "ACEScg"}
     (output_dir / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
@@ -229,7 +236,7 @@ def main():
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--mode", choices=MODES, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--starts", type=int, default=full_search.START_COUNT)
+    parser.add_argument("--starts", type=int, default=32)
     parser.add_argument("--workers", type=int)
     args = parser.parse_args()
     if not 1 <= args.starts <= full_search.START_COUNT:

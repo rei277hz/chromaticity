@@ -26,7 +26,7 @@ def reference_ucs(xyz):
 
 
 def read_image(path, size):
-    """R=X, G=Y, B=Z. Treat the values as scene XYZ even if a tool strips tags."""
+    """R=X, G=Y, B=Z. Treat the values as linear XYZ even if a tool strips tags."""
     rgb, header = read_rgb(Path(path))
     if rgb[0].shape != (size, size):
         raise ValueError(f"{path}: expected a {size}×{size} chart, got {rgb[0].shape}")

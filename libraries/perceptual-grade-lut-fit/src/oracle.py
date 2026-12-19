@@ -37,14 +37,18 @@ def scene(theta, input_ap1, *, variant=None, limit_to_gamut=True, gamut="ap1"):
     return graded
 
 
-def display(graded):
-    codes = display_encoded(graded)
+def _display_codes(graded):
     # OCIO's XYZ/display matrix round-trip can leave float noise at a
     # nominally zero Rec.709 channel. Apply the physical SDR display range.
-    codes = np.clip(codes, 0.0, 1.0)
-    return codes, reference_ucs(codes**2.4)
+    return np.clip(display_encoded(graded), 0.0, 1.0)
+
+
+def display_linear(graded):
+    """Decode the ACES 2.0 view's BT.1886 codes to relative linear Rec.709."""
+    return _display_codes(graded)**2.4
 
 
 def replay(theta, input_ap1, *, variant=None, limit_to_gamut=True, gamut="ap1"):
-    return display(scene(theta, input_ap1, variant=variant,
-                         limit_to_gamut=limit_to_gamut, gamut=gamut))
+    codes = _display_codes(scene(theta, input_ap1, variant=variant,
+                                 limit_to_gamut=limit_to_gamut, gamut=gamut))
+    return codes, reference_ucs(codes**2.4)

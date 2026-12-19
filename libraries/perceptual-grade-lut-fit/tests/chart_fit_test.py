@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 
 from color_tools.grading_image_study.chart_io import write_xyz
 from color_tools.perceptual_grade_lut_fit import (
-    chart_fit, chart_weights, full, full_search, generate_photo_weights as generator,
+    chart_fit, chart_weights, color_regions, full, full_search, generate_photo_weights as generator,
     linear, metric, objective, optimizer, oracle, xyz,
 )
 
@@ -54,6 +54,9 @@ class ExchangeTests(unittest.TestCase):
         signals = np.vstack((neutrals, [[.3, -.14, .01], [-10., -5., -7.], [700., 30., -5.]]))
         coords = np.asarray(metric.xyz_ucs(signals))
         np.testing.assert_allclose(coords, xyz.reference_ucs(signals), atol=2e-11, rtol=2e-12)
+        for mode in chart_fit.MODES:
+            np.testing.assert_array_equal(chart_fit.target_coordinates(signals, mode),
+                                          xyz.reference_ucs(signals))
         np.testing.assert_array_equal(coords[:len(neutrals), 1:], 0.)
         np.testing.assert_allclose(coords[1:7:2, 0], -coords[2:7:2, 0], atol=1e-11)
         self.assertAlmostEqual(coords[3, 0], 100.)
@@ -62,6 +65,22 @@ class ExchangeTests(unittest.TestCase):
         rgb = np.random.default_rng(31).random((128, 3))
         np.testing.assert_allclose(xyz.reference_ucs(rgb @ linear.REC709_TO_XYZ_D65.T),
                                    metric.reference_ucs(rgb), atol=2e-11, rtol=2e-12)
+
+    def test_target_region_boundaries_and_signed_errors(self):
+        target = np.array([[24., 0., 0.], [25., 5., 0.], [50., -25., 0.], [75., 8., -1.]])
+        candidate = target.copy()
+        candidate[1] += [-3., 4., 0.]
+        regions = color_regions.summarize_regions(target, candidate, color_regions.regions(target))
+        self.assertEqual(regions["J<25, C<5"]["count"], 1)
+        self.assertEqual(regions["0<=h<60"]["count"], 1)
+        self.assertEqual(regions["0<=h<60, 25<=J<50, 5<=C<25"], {
+            "count": 1, "mean_delta_e": 5., "p95_delta_e": 5.,
+            "mean_signed_lightness": -3., "mean_signed_chroma": 4.,
+        })
+        self.assertEqual(regions["180<=h<240, 50<=J<75, C>=25"]["count"], 1)
+        self.assertEqual(regions["300<=h<360, J>=75, 5<=C<25"]["count"], 1)
+        self.assertEqual(regions["60<=h<120"]["count"], 0)
+        self.assertIsNone(regions["60<=h<120"]["mean_delta_e"])
 
 
 class ChartWeightTests(unittest.TestCase):
@@ -128,10 +147,21 @@ class ChartFitTests(unittest.TestCase):
             self.assertLess(half["effective_samples"], half["supported_pixels"])
 
     def test_multistart_controls(self):
+        for count in (0, 129):
+            with self.assertRaises(ValueError):
+                full_search.initial_points(chart_mode="aces", count=count)
         for mode, width in (("xyz", 65), ("aces", 72)):
             with self.subTest(mode=mode):
                 starts = full_search.initial_points(chart_mode=mode)
                 self.assertEqual(starts.shape, (128, width))
+                standard = full_search.initial_points(chart_mode=mode, count=32)
+                np.testing.assert_array_equal(standard, np.vstack((starts[:16], starts[64:80])))
+                np.testing.assert_array_equal(standard[0], full.to_unit(full.DEFAULTS)[:width])
+                np.testing.assert_array_equal(full_search.initial_points(chart_mode=mode, count=1),
+                                              standard[:1])
+                if mode == "aces":
+                    limits = np.asarray(full.from_unit(standard[1]))[full.OUTPUT][3:6]
+                    np.testing.assert_allclose(limits, 1.25)
                 self.assertEqual(len(np.unique(starts, axis=0)), 128)
                 self.assertTrue(all(full.warp_certified_unit(z) for z in starts))
                 kodak = full.to_unit(full_search.warm_settings())[:width]
@@ -162,23 +192,29 @@ class ChartFitTests(unittest.TestCase):
         theta[full.NAMES.index("saturation_contrast")] = 1.05
         theta[full.OUTPUT][3:6] = 1.3
         opened, direct = chart_fit.replay(theta, scene, "xyz")
-        limited, displayed = chart_fit.replay(theta, scene, "aces")
-        self.assertGreater(np.max(np.abs(opened - limited)), .1)
-        ap1 = limited @ linear.XYZ_D65_TO_AP1.T
+        pixels, displayed = chart_fit.replay(theta, scene, "aces")
+        self.assertGreater(np.max(np.abs(opened - pixels)), .1)
+        ap1 = oracle.scene(theta, scene, variant="full", limit_to_gamut=True, gamut="ap1")
         self.assertGreaterEqual(np.min(ap1), -1e-10)
+        linear_rgb = np.clip(oracle.display_encoded(ap1), 0., 1.)**2.4
+        np.testing.assert_array_equal(pixels, linear_rgb @ linear.REC709_TO_XYZ_D65.T)
         np.testing.assert_allclose(oracle.replay(theta, scene)[1], displayed, atol=1e-10)
         np.testing.assert_allclose(chart_fit.target_coordinates(opened, "xyz"), direct)
-        np.testing.assert_allclose(chart_fit.target_coordinates(limited, "aces"), displayed,
-                                   atol=5e-4)
-        np.testing.assert_allclose(objective.compiled_shape(theta, scene),
-                                   np.clip(oracle.display_encoded(ap1), 0., 1.)**2.4,
+        np.testing.assert_allclose(chart_fit.target_coordinates(pixels, "aces"), displayed)
+        np.testing.assert_allclose(objective.compiled_shape(theta, scene), linear_rgb,
                                    atol=5e-4, rtol=0.)
 
     def test_exposure_fit_and_frozen_holdout_export(self):
         for mode in chart_fit.MODES:
             with self.subTest(mode=mode), TemporaryDirectory() as tmp:
                 grade = Path(tmp) / "exposure.exr"
-                write_xyz(grade, self.chart.pixels * np.exp2(.25), self.chart.size)
+                exposed = self.chart.pixels * np.exp2(.25)
+                if mode == "aces":
+                    ap1 = oracle.scene(full.DEFAULTS, exposed @ linear.XYZ_D65_TO_AP1.T,
+                                       variant="full", limit_to_gamut=True, gamut="ap1")
+                    rgb = np.clip(oracle.display_encoded(ap1), 0., 1.)**2.4
+                    exposed = rgb @ linear.REC709_TO_XYZ_D65.T
+                write_xyz(grade, exposed, self.chart.size)
                 target = xyz.read_image(grade, self.chart.size)
                 changed = target.copy()
                 changed[self.chart.holdout | (self.weights == 0.)] = 0.
@@ -207,6 +243,12 @@ class ChartFitTests(unittest.TestCase):
                 self.assertEqual(best["start"], 0)
                 self.assertEqual(len(best["settings"]), 65 if mode == "xyz" else 72)
                 self.assertEqual("ocio" in report, mode == "aces")
+                if mode == "aces":
+                    self.assertEqual(report["ocio"]["applied_to"], "candidate only")
+                domain = "display" if mode == "aces" else "scene"
+                self.assertEqual(report["output"]["target_and_export"], f"{domain}-linear XYZ D65")
+                self.assertEqual(report["output"]["limit_to_gamut"], mode == "aces")
+                self.assertEqual(report["output"]["gamut"], "ap1" if mode == "aces" else None)
                 residuals = np.load(output / "residuals.npy", allow_pickle=False)
                 self.assertEqual(residuals.shape, (256, 256, 3))
                 residuals = residuals.reshape(-1, 3)
@@ -224,3 +266,11 @@ class ChartFitTests(unittest.TestCase):
                     self.assertAlmostEqual(best[name]["unweighted"]["loss"],
                                            optimizer.replay_loss(residuals[mask], None))
                     self.assertEqual(set(best[name]["unweighted_by_region"]), set(self.chart.regions))
+                    for score in (report["reset"], best):
+                        regions = score[name]["unweighted_by_target_region"]
+                        counts = {key: row["count"] for key, row in regions.items()}
+                        self.assertEqual(sum(n for key, n in counts.items() if "," in key), 32768)
+                        self.assertEqual(sum(counts[key] for key in ("C<5", "5<=C<25", "C>=25")), 32768)
+                    neutral = mask & (np.linalg.norm(reference[:, 1:], axis=1) < 5.)
+                    self.assertEqual(best[name]["unweighted_by_target_region"]["C<5"],
+                                     color_regions.summarize(reference[neutral], coords[neutral]))

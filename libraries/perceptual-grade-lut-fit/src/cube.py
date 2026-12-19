@@ -38,13 +38,3 @@ def load_cube(path, expected_size=33):
     if not np.isfinite(codes).all() or np.any((codes < 0) | (codes > 1)):
         raise ValueError("Expected finite normalized Rec.709 gamma 2.4 output")
     return coordinates(size), codes
-
-
-def write_cube(path, display_codes):
-    size = round(len(display_codes) ** (1.0 / 3.0))
-    if np.shape(display_codes) != (size**3, 3):
-        raise ValueError("Expected a complete cubic RGB lattice")
-    header = (f"# Input: Cineon Log, Rec.709 primaries, normalized [0,1]\n"
-              f"# Output: ACES 2.0 SDR 100 nits, Rec.709 D65, gamma 2.4\n"
-              f"LUT_3D_SIZE {size}\nLUT_3D_INPUT_RANGE 0.0 1.0")
-    np.savetxt(path, display_codes, fmt="%.12f", header=header, comments="")
