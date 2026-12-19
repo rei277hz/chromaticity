@@ -252,10 +252,7 @@ class ScopePointer:
             key = self.ui.editor.key(self.window, self.area)
             preferences = self.ui._editors[key]
             tone_index = None if preferences.warp_tone == 4 else preferences.warp_tone
-            view = self.ui.display.warp_geometry.web(
-                settings.warp, settings.adaptance, settings.tone,
-                tone_index,
-            )
+            view = self.ui.display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone)
             index = (preferences.warp_anchor if preferences.warp_anchor is not None else 0)
             if control == "warp_center":
                 assert tone_index is not None, "All view must not expose an editable Adaptance center"

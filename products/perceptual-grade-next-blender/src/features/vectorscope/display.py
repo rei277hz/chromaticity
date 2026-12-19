@@ -110,17 +110,18 @@ _PLOT_TITLE_SIZE = 10.
 def _text(label, x, y, size, color, width, *, align=0.):
     import blf
     blf.size(0, max(1, round(size)))
-    if blf.dimensions(0, label)[0] > width:
+    text_width = blf.dimensions(0, label)[0]
+    if text_width > width:
         suffix = "..."
         label = label[:128]
         while label and blf.dimensions(0, label + suffix)[0] > width:
             label = label[:-1]
         label += suffix
-    if align:
-        x -= align * blf.dimensions(0, label)[0]
-    blf.position(0, x, y, 0)
+        text_width = blf.dimensions(0, label)[0]
+    blf.position(0, x - align * text_width, y, 0)
     blf.color(0, *color)
     blf.draw(0, label)
+    return text_width
 
 
 def _lines(points, color, width=1., *, cache=None):
@@ -551,16 +552,13 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
     radius = side * .5
     center = (x + radius, y + radius)
     tone_index = None if selection == 4 else selection
-    view = warp_geometry.web(warp, adaptance, tone, tone_index)
+    view = warp_geometry.web(warp, adaptance, tone)
 
     def screen(point):
         return center[0] + radius * point[0], center[1] + radius * point[1]
 
-    def paths(curves, color, width):
-        segments = [screen(point) for curve in curves
-                    for segment in zip(curve, curve[1:]) for point in segment]
-        if segments:
-            _lines(segments, color, width * scale)
+    def segments(pairs):
+        return [screen(point) for pair in pairs for point in pair]
 
     _fill(rect, _PALETTE["plot"])
     _circle(center, radius, _PALETTE["outline"], scale, cache=("warp rim", rect))
@@ -568,9 +566,8 @@ def _draw_warp(box, state, key, warp, adaptance, tone, selection, anchor, family
            _PALETTE["grid"], scale, cache=("warp axes", rect))
     if state is not None and state.warp is not None:
         _draw_trace(rect, state.warp[selection], (key, "warp"))
-    paths(view.contours, (*_PALETTE["orange"][:3], .48), .8)
-    paths(view.spokes, (*_PALETTE["reference"][:3], .43), .8)
-    paths(view.edges, _PALETTE["orange"], 1.)
+    _lines(segments(view.spokes), (*_PALETTE["reference"][:3], .43), .8 * scale)
+    _lines(segments(view.edges), _PALETTE["orange"], scale)
     for point in view.reference:
         _lines(_target_corners(screen(point), 6 * scale, 2.5 * scale),
                _PALETTE["reference"], scale)
@@ -674,15 +671,14 @@ def _draw_output_values(box, settings, active_control, scale):
               10 * scale, color, width)
         for suffix in ("threshold", "limit"):
             field = name + "_" + suffix
-            readout = box["output_values"][field]
-            x, y, width, height = readout
-            highlighted = active_control == field
-            if highlighted:
-                _fill((x - 2 * scale, y, width + 3 * scale, height),
-                      (*color[:3], .2 if enabled else .08))
+            x, y, width, _ = box["output_values"][field]
+            highlighted = enabled and active_control == field
             value = getattr(settings, field)
-            _text(f"{value:.3f}", x, y + 2 * scale, 9 * scale,
-                  color if highlighted else (*foreground[:3], alpha), width)
+            text_width = _text(f"{value:.3f}", x, y + 2 * scale, 9 * scale,
+                               color if highlighted else (*foreground[:3], alpha), width)
+            if highlighted:
+                underline_y = y + .5 * scale
+                _lines(((x, underline_y), (x + text_width, underline_y)), color, scale)
 
 
 def _draw_roll_off(box, settings, active_control, scale):

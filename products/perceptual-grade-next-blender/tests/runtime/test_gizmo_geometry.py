@@ -261,6 +261,7 @@ class GizmoGeometryTests(unittest.TestCase):
 
         def render(active=None, enabled=True):
             draw = Mock()
+            draw.text.return_value = 22.
             with (patch.multiple(display, _fill=draw.fill, _lines=draw.lines, _circle=draw.circle,
                                  _text=draw.text, _dashed_line=draw.dashes),
                   patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
@@ -307,6 +308,35 @@ class GizmoGeometryTests(unittest.TestCase):
                             for a, b in [call.args[0]]))
         self.assertGreater(render("roll_off").circle.call_args.args[1], normal.circle.call_args.args[1])
         self.assertLess(disabled.circle.call_args.args[2][3], normal.circle.call_args.args[2][3])
+
+    def test_output_underlines_only_the_active_number_at_its_rendered_width(self):
+        display = self.display
+        settings = self.settings.OutputSettings(cyan_threshold=1., magenta_threshold=1., yellow_threshold=1.)
+        for box in self.output_boxes():
+            scale = box["scale"]
+            text_width = 22.5 * scale
+            font = Mock()
+            font.dimensions.return_value = (text_width, 9 * scale)
+
+            def render(active, enabled=True):
+                lines, fill = Mock(), Mock()
+                with (patch.dict(sys.modules, blf=font),
+                      patch.multiple(display, _lines=lines, _fill=fill),
+                      patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                    display._draw_output_values(box, replace(settings, limit_to_gamut=enabled), active, scale)
+                fill.assert_not_called()
+                return lines
+
+            for field, (x, y, _, _) in box["output_values"].items():
+                with self.subTest(size=box["size"], scale=scale, field=field):
+                    color = display._PALETTE[field[0].upper()]
+                    underline_y = y + .5 * scale
+                    render(field).assert_called_once_with(
+                        ((x, underline_y), (x + text_width, underline_y)), color, scale,
+                    )
+            render(None).assert_not_called()
+            render("roll_off").assert_not_called()
+            render("cyan_limit", enabled=False).assert_not_called()
 
     def test_tone_curve_uses_selected_peak_as_both_axis_maxima(self):
         rect = (10., 20., 400., 240.)
@@ -639,7 +669,7 @@ class GizmoGeometryTests(unittest.TestCase):
             display._draw_warp(box, None, "grade", settings.warp, settings.adaptance,
                                settings.tone, selection=4, anchor=2, family="perpendicular")
 
-        view = display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone, None)
+        view = display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone)
         for index, pair in enumerate(view.perpendicular_segments):
             color = display._PALETTE["text" if index == 2 else "orange"]
             endpoints = np.array((x, y)) + (pair + 1.) * (width / 2., height / 2.)
@@ -648,6 +678,42 @@ class GizmoGeometryTests(unittest.TestCase):
                 corners = ((px, py + 3.5), (px + 3.5, py), (px, py - 3.5), (px - 3.5, py))
                 for start, end in zip(corners, corners[1:] + corners[:1]):
                     self.assertEqual(strokes[edge(start, end)], color)
+
+    def test_warp_views_share_web_strokes_and_select_trace_and_center(self):
+        display = self.display
+        settings = self.kernel.Settings()
+        adaptance = self.kernel.AdaptanceSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.)))
+        box = self.geometry.layout("WARP", 1200, 900)
+        state = SimpleNamespace(warp=tuple(object() for _ in range(5)))
+
+        def render(selection):
+            draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock())
+
+            def record_lines(points, color, width, **_kwargs):
+                draw.strokes.append((tuple(points), color, width))
+
+            with (patch.multiple(display, _lines=record_lines, _circle=draw.circle, _fill=Mock(),
+                                 _text=Mock(), _warp_slider=draw.slider, _draw_trace=draw.trace),
+                  patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                display._draw_warp(box, state, "grade", settings.warp, adaptance,
+                                   settings.tone, selection, None, "radial")
+            draw.trace.assert_called_once_with(box["scope"], state.warp[selection], ("grade", "warp"))
+            return draw
+
+        all_view = render(4)
+        all_view.slider.assert_not_called()
+        x, y, side, _ = box["scope"]
+        radius = side / 2
+        view = display.warp_geometry.web(settings.warp, adaptance, settings.tone)
+        for index, (cx, cy) in enumerate(view.centers):
+            with self.subTest(selection=index):
+                selected = render(index)
+                self.assertEqual(selected.strokes, all_view.strokes)
+                self.assertEqual(selected.circle.call_count, all_view.circle.call_count + 1)
+                center = x + radius + radius * cx, y + radius + radius * cy
+                selected.circle.assert_any_call(center, 5., display._PALETTE["C"], 2.)
+                selected.slider.assert_called_once()
+                self.assertEqual(selected.slider.call_args.args[0], box["adaptance_half_influence_saturation"])
 
     def test_linear_guides_use_half_opacity_orange_and_neutral_skin_line(self):
         rect = self.geometry.layout("LINEAR", 1200, 900)["scope"]

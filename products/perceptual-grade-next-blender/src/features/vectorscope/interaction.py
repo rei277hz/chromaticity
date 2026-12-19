@@ -484,7 +484,7 @@ class Interaction:
             if mode != "warp_center":
                 self.editors[key].warp_anchor = index
                 self.editors[key].warp_family = mode.removeprefix("warp_")
-            chart_origin = self._chart_origin(key, node, mode, index, hit.perpendicular_side)
+            chart_origin = self._chart_origin(node, mode, index, hit.perpendicular_side)
         return _Drag(key, editor.binding(node), frame, mode, rect, origin, box["scale"],
                      fields, values, white, chart_origin=chart_origin,
                      output_space=output_space,
@@ -550,13 +550,11 @@ class Interaction:
             self._set_control_hover(key[0])
         return True
 
-    def _chart_origin(self, key, node, mode, index, perpendicular_side):
+    def _chart_origin(self, node, mode, index, perpendicular_side):
         warp = self.callbacks.warp_settings(node)
         if mode == "warp_center":
-            preferences = self.editors[key]
             view = warp_geometry.web(warp, self.callbacks.adaptance_settings(node),
-                                     self.callbacks.tone_settings(node),
-                                     preferences.warp_tone)
+                                     self.callbacks.tone_settings(node))
             return view.centers[index]
         if mode == "warp_perpendicular":
             return warp_geometry.perpendicular_point(warp, index, perpendicular_side)
@@ -701,8 +699,7 @@ class Interaction:
             drag.values = self._control_values(drag.mode, node, drag.fields)
             if drag.chart_origin is not None:
                 index = int(drag.fields[0].rsplit("_", 1)[1])
-                drag.chart_origin = self._chart_origin(drag.key, node, drag.mode, index,
-                                                       drag.perpendicular_side)
+                drag.chart_origin = self._chart_origin(node, drag.mode, index, drag.perpendicular_side)
             if drag.white is not None:
                 drag.white = replace(drag.white, source_xy=drag.values)
         drag.origin = mouse

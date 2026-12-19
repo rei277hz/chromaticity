@@ -107,11 +107,10 @@ so the neutral Warp forms a regular hexagon.
 The colored trace bins the selected Grade's final output pixels. Color
 comes from measured RGB, and intensity shows alpha-weighted pixel density.
 All opens with the full trace. Choose S (Shadows), M (Midtones), W (White)
-or H (Highlights) to show a tone's pixels, its editable Adaptance center,
-and saturation contours at that tone's output lightness. Each pixel goes
-to the nearest of the four Tone output anchors by final `|J_A|`. A pixel
-exactly halfway between two anchors goes to the higher one. Changing the
-tone selection reuses the captured pixels.
+or H (Highlights) to show a tone's pixels and its editable Adaptance center.
+Each pixel goes to the nearest of the four Tone output anchors by final
+`|J_A|`. A pixel exactly halfway between two anchors goes to the higher
+one. Changing the tone selection reuses the captured pixels.
 
 Drag a circular handle to change its anchor's radial spread and hue offset.
 A pair of diamonds straddles the midpoint of each radial guide in all five
@@ -254,7 +253,8 @@ r(d)=\frac{d(1-s)}{1-sd},\qquad d(r)=\frac{r}{1-s+rs}.
 Crowded ticks move sideways with connectors to their true positions.
 Thresholds at 0 fan out around white. Grab the visible stroke and drag
 parallel to the guide. Sideways motion leaves the value unchanged.
-Hovering highlights the guide, tick and matching number. The right column
+When you hover over or drag a tick, the tick and its guide brighten.
+The matching number is underlined in the same hue. The right column
 keeps the C, M and Y readouts and Roll-off slider beside the plot down to
 280 by 232 logical pixels. All seven numbers show three decimals. Use
 the sidebar to type a value.

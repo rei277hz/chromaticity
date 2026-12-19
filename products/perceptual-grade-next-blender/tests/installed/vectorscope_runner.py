@@ -459,8 +459,11 @@ def check_output_pixels():
     space, defaults, _ = nodes._scope_output_settings(grade)
     border = replace(defaults, cyan_threshold=1., magenta_threshold=1., yellow_threshold=1.)
     mixed = replace(defaults, cyan_threshold=0., magenta_threshold=.15, yellow_threshold=0.)
-    for width, height, settings in ((584, 524, defaults), (304, 256, defaults),
-                                    (304, 256, border), (584, 524, mixed)):
+    for width, height, settings, active in (
+        (584, 524, defaults, None), (304, 256, defaults, None),
+        (304, 256, border, None), (304, 256, border, "magenta_threshold"),
+        (584, 524, mixed, None),
+    ):
         box = vectorscope_ui.editor.geometry.layout("OUTPUT", width, height)
         if box["size"] == vectorscope_ui.editor.geometry.DEFAULT_OUTPUT_SIZE:
             blf.size(0, 10)
@@ -468,7 +471,7 @@ def check_output_pixels():
             assert wordmark <= box["linear_tab"][0] - box["header"][0] - 16
         with offscreen_plot(width, height) as (surface, framebuffer, key):
             framebuffer.clear(color=(0., 0., 0., 1.))
-            display.draw(surface, box, state(), key, "OUTPUT", None, None, None, None, None,
+            display.draw(surface, box, state(), key, "OUTPUT", None, None, None, None, active,
                          output=(space, settings, False))
             pixels = np.asarray(framebuffer.read_color(0, 0, width, height, 4, 0, "FLOAT"))
             rgb = pixels.reshape(height, width, 4)[..., :3].copy()
@@ -484,7 +487,14 @@ def check_output_pixels():
             for tick in (guide.threshold, guide.limit):
                 check_color(tick.center, guide.name[0].upper())
                 x, y, w, h = map(round, box["output_values"][tick.field])
-                assert rgb[y:y + h, x:x + w].max() > .55, (box["size"], tick.field)
+                cell = rgb[y:y + h, x:x + w]
+                assert cell[2:].max() > .55, (box["size"], tick.field)
+                if tick.field == active:
+                    blf.size(0, 9)
+                    length = round(blf.dimensions(0, f"{getattr(settings, active):.3f}")[0])
+                    # The underline spans the digits and leaves the rest of the cell clear.
+                    assert cell[:2, 1:length - 1].max(axis=(0, 2)).min() > .4
+                    assert np.allclose(cell[:, length + 2:], display._PALETTE["panel"][:3], atol=.01)
         x, y, w, h = box["roll_off"]
         check_color((x + w * .2, y + h / 2), "orange")
     report["output_panel_pixels"] = True

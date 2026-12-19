@@ -2007,7 +2007,7 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertNotIn(1, runtime.playback_inputs)
 
-    def test_warp_geometry_handles_reference_and_selected_tone_contours(self):
+    def test_warp_geometry_handles_reference_and_tone_centers(self):
         geometry = self.warp_geometry
         prepare = importlib.import_module(self.kernel.__name__ + ".prepare")
         expected_radius = prepare.saturation_position(.75 * prepare.saturation_value(.9))
@@ -2025,73 +2025,33 @@ class VectorscopeTests(unittest.TestCase):
 
         tone = self.kernel.ToneSettings(fit=1, peak_nits=2000.)
         prepared_tone = prepare.prepare_tone(tone)
-        empty_adaptance = self.kernel.AdaptanceSettings()
-        all_view = geometry.web(warp, empty_adaptance, tone, None)
-        self.assertEqual(all_view.contours, ())
+        adaptance = self.kernel.AdaptanceSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.)))
+        view = geometry.web(warp, adaptance, tone)
         np.testing.assert_allclose(
-            [np.linalg.norm(point) for point in all_view.reference],
+            [np.linalg.norm(point) for point in view.reference],
             expected_radius, atol=1.e-14,
         )
-        neutral = geometry.web(self.kernel.Warp6Settings(), empty_adaptance, tone, None)
+        neutral = geometry.web(self.kernel.Warp6Settings(), adaptance, tone)
         np.testing.assert_allclose(neutral.corners, neutral.reference, atol=1.e-14)
-        for index, point in enumerate(all_view.centers):
-            output_height = 100. * prepared_tone.target[index + 1]
-            np.testing.assert_allclose(
-                point,
-                self.appearance_scope.saturation_coordinates(
-                    output_height, empty_adaptance.targets[index],
-                ),
-                atol=1.e-14,
-            )
-
-        contour_levels = (.2, .4, .6, .8, .95)
-        for tone_index in range(4):
+        np.testing.assert_array_equal(view.centers, neutral.centers)
+        self.assertFalse(view.centers.flags.writeable)
+        for tone_index, target in enumerate(adaptance.targets):
             with self.subTest(tone_index=tone_index):
-                view = geometry.web(
-                    self.kernel.Warp6Settings(), empty_adaptance, tone, tone_index,
-                )
-                np.testing.assert_array_equal(
-                    view.perpendicular_segments, neutral.perpendicular_segments,
-                )
-                self.assertEqual(len(view.contours), 5)
-                for contour, level in zip(view.contours, contour_levels, strict=True):
-                    np.testing.assert_allclose(
-                        np.linalg.norm(contour, axis=-1), level, atol=1.e-12,
-                    )
                 output_height = 100. * prepared_tone.target[tone_index + 1]
+                point = view.centers[tone_index]
                 np.testing.assert_allclose(
-                    view.centers[tone_index],
-                    self.appearance_scope.saturation_coordinates(
-                        output_height, empty_adaptance.targets[tone_index],
-                    ),
+                    point, self.appearance_scope.saturation_coordinates(output_height, target),
                     atol=1.e-14,
                 )
                 np.testing.assert_allclose(
-                    geometry.center_values(
-                        tone_index, view.centers[tone_index], tone=tone,
-                    ),
-                    empty_adaptance.targets[tone_index],
-                    atol=1.e-12,
+                    geometry.center_values(tone_index, point, tone=tone), target, atol=1.e-12,
                 )
-
-        first_targets = ((2., -1.), (3., 4.), (-5., 2.), (1., 6.))
-        other_targets_changed = ((90., 90.), (3., 4.), (-90., -90.), (80., -80.))
-        original = geometry.web(
-            self.kernel.Warp6Settings(),
-            self.kernel.AdaptanceSettings(targets=first_targets), tone, 1,
-        )
-        changed = geometry.web(
-            self.kernel.Warp6Settings(),
-            self.kernel.AdaptanceSettings(targets=other_targets_changed), tone, 1,
-        )
-        for before, after in zip(original.contours, changed.contours, strict=True):
-            np.testing.assert_allclose(after, before, rtol=0., atol=1.e-12)
 
     def test_warp_perpendicular_pairs_follow_midpoints_and_independent_axis(self):
         geometry = self.warp_geometry
         settings = self._grade_settings
         warp = settings.warp
-        neutral = geometry.web(warp, settings.adaptance, settings.tone, None)
+        neutral = geometry.web(warp, settings.adaptance, settings.tone)
         pairs = neutral.perpendicular_segments
         self.assertEqual(pairs.shape, (6, 2, 2))
         self.assertFalse(pairs.flags.writeable)
@@ -2102,13 +2062,13 @@ class VectorscopeTests(unittest.TestCase):
             np.testing.assert_allclose(points, .5 * neutral.corners + side * tangent, atol=1e-14)
 
         radial_edit = replace(warp, radial_spread=(-45.,) * 6, radial_hue_offset=(20.,) * 6)
-        turned = geometry.web(radial_edit, settings.adaptance, settings.tone, None)
+        turned = geometry.web(radial_edit, settings.adaptance, settings.tone)
         midpoints = .5 * turned.corners
         np.testing.assert_allclose(turned.perpendicular_segments.mean(axis=1), midpoints, atol=1e-14)
         np.testing.assert_allclose(turned.perpendicular_segments[:, 1] - midpoints, tangent, atol=1e-14)
         edited = replace(radial_edit, perpendicular_spread=(50.,) * 6,
                          perpendicular_hue_offset=(-15.,) * 6)
-        view = geometry.web(edited, settings.adaptance, settings.tone, None)
+        view = geometry.web(edited, settings.adaptance, settings.tone)
         angle = np.deg2rad(-15.)
         rotation = np.array(((np.cos(angle), -np.sin(angle)), (np.sin(angle), np.cos(angle))))
         offsets = 1.5 * (tangent @ rotation.T)
@@ -2248,15 +2208,18 @@ class VectorscopeTests(unittest.TestCase):
         geometry = self.warp_geometry
         settings = self._grade_settings
         rect = (18., 41., 400., 400.)
-        view = geometry.web(settings.warp, settings.adaptance, settings.tone, None)
+        view = geometry.web(settings.warp, settings.adaptance, settings.tone)
 
-        def hit(point):
+        def hit(point, tone_index=None):
             mouse = np.array(rect[:2]) + .5 * np.array(rect[2:]) * (1. + point)
             return geometry.handle_at(
-                rect, settings.warp, None, mouse, 1.,
+                rect, settings.warp, tone_index, mouse, 1.,
                 adaptance=settings.adaptance, tone=settings.tone,
             )
 
+        for index, center in enumerate(view.centers):
+            self.assertIsNone(hit(center))
+            self.assertEqual(hit(center, index), ("center", index, None))
         for index, (minus, plus) in enumerate(view.perpendicular_segments):
             self.assertEqual(hit(minus), ("perpendicular", index, -1))
             self.assertEqual(hit(plus), ("perpendicular", index, 1))
