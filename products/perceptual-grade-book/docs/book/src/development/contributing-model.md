@@ -8,10 +8,10 @@ corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.
 With neutral controls, check identity on signed inputs with gamut limiting
-disabled. With limiting enabled, test unchanged interior colors and clipping
-at the selected RGB boundary. Inverse tests should distinguish the strict
-interior from clipped colors. For a standalone Blender Grade, check identity
-inside its AP1 output cube on inputs that pass through H–K repair unchanged.
+disabled. With limiting enabled, check the identity range below Threshold,
+the shoulder through its finite Limit, and hard clipping when Limit is 1.
+Test the inverse below Threshold and on the shoulder, then check that it
+rejects the clipped boundary. Exercise Blender in each scene working space.
 Preserve other invariants where applicable, including finite results for signed and HDR
 inputs, hue or saturation preservation, stage order, and inverse round trips.
 Update the reference's numerical tests and proof requirements when a model

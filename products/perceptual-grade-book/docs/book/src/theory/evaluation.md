@@ -8,23 +8,13 @@ and samples complete ordered Grade Stacks into a cube.
 ## From appearance to RGB
 
 The shared order is Linear, cone encoding and chart opening, Warp, Tone,
-Adaptance, Appearance and chart closing. Resolve converts the physical chart
-to XYZ D65 and optionally applies the horizontal limiter for the selected RGB
-gamut. The reference has the same selectable limiter, enabled for AP1 by
-default. Blender converts through its selected working RGB space and retains
-its own Output behavior. The reference accepts signed input.
-
-After the Output effects, Blender's standalone Shader and Compositor
-Grades apply a boundary in linear ACEScg/AP1. With an identity Grade, a source
-already inside \([0,1024]^3\) in AP1 passes through
-exactly. Otherwise, nonpositive energy maps to black and energy at or above
-the cube-white endpoint maps to white. At intermediate energies, an in-cube
-decode passes through. For an out-of-range decode the guard projects toward a
-cube face, with a neutral fallback at that energy. The result is converted to
-scene RGB, where Linear Rec.709
-components, for example, can still be negative. Blender Stack entries use
-the open-range decode and can pass signed or above-range ACEScg to the next
-entry.
+Adaptance, Appearance and chart closing. The shared Output mapping works
+at fixed achromatic lightness and hue. It measures chroma relative to the
+local capacity in the target RGB cube. Resolve and the reference default to
+AP1 and also support Rec.2020 and Rec.709. Blender uses the scene working
+space. The default mapping clips at the boundary. Raising a Limit allows
+compression to start inside the gamut. Turning Limit to Gamut off preserves
+the signed open-range decode.
 
 Between XYZ Input and XYZ Output, the DCTLs pass three signed cone responses
 with magnitudes strictly below 400. Warp, Tone, Adaptation and Appearance
@@ -33,11 +23,11 @@ a pixel, then close the result for the next node. The reference opens the
 chart once for the four operations and closes it afterward. The DCTL node
 boundaries introduce additional float32 rounding.
 
-Blender and the reference compose a Stack by evaluating each complete entry to
-RGB and passing that result to the next entry. Each entry therefore includes
-its own Output settings and decode. Blender samples the complete sequence once
-in a fixed ACEScg Stack grid. The reference `BakeStack` evaluates on CPU and
-rejects GPU requests. Blender provides its own CPU and GPU Stack baking paths.
+Blender Stack entries pass open-range ACEScg RGB to the next entry. Blender
+samples that sequence on a fixed ACEScg grid using CPU or GPU, then applies
+the Stack's Output settings once in the scene working space. The reference
+Stack passes the RGB result of each configured model to the next. Its
+`BakeStack` evaluates on CPU and rejects GPU requests.
 
 ## Approximate the complete function
 

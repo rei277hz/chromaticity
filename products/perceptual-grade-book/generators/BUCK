@@ -66,8 +66,8 @@ FIGURES = [
     "tone-saturation",
     "adaptance-targets",
     "appearance-chroma",
-    "warp-exposure-bend",
-    "output-gamut-limit",
+    "warp-exposure-effectiveness",
+    "output-jc-compression",
     "lut-input-grid",
     "lut-interpolation",
 ]

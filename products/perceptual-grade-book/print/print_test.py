@@ -31,7 +31,7 @@ CHART_PATHS = {
     name: f"assets/{directory}/{name}.svg"
     for directory, names in (
         ("figures", ("linear-basis", "tone-curves", "tone-saturation", "adaptance-targets",
-                     "appearance-chroma", "warp-exposure-bend", "output-gamut-limit", "lut-input-grid",
+                     "appearance-chroma", "warp-exposure-effectiveness", "output-jc-compression", "lut-input-grid",
                      "lut-interpolation")),
     )
     for name in names

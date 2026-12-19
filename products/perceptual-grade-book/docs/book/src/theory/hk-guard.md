@@ -1,67 +1,68 @@
-# H–K repair and Output
+# J–C gamut compression at Output
 
 After Appearance, the grading chart closes to physical cone responses.
-Resolve, the reference model and the full LUT fit use
-[horizontal gamut limiting](#resolve-xyz-output) by default.
+Resolve, the reference model, the LUT fitter and Blender share one Output
+mapping. Turning Limit to Gamut off bypasses both compression and clipping
+and preserves the signed open-range decode.
 
-Blender encodes those responses as signed
-achromatic energy \(E=J_A|J_A|\), H–K lightness \(H\), and an opponent pair
-of radius \(C\). It uses this final energy for H–K repair before decoding.
+## Boundary capacity
 
-## Repair in physical coordinates
+With limiting on, Output changes chroma \(C\) along a ray of constant
+achromatic lightness \(J_A\) and hue. The atlas supplies boundary chroma
+\(C_b\) for this ray in the target RGB cube \([0,1024]^3\). At or below
+black, Output returns black. At or above cube white, it returns cube white.
+A neutral between those endpoints retains its lightness.
 
-For a nonnegative requested \(H\), let \(X=H^2\), \(D=X-66C\), and
-\(E_0=\max(E,0)\). The knee is \(\delta=E_0X/(E_0+X)\), with value zero
-when both arguments are zero. The implementation avoids subtracting two nearly
-equal squared values by using the carried energy. With \(B=\sqrt{66C}\) and
-\(u=E/(\sqrt{|E|+66C}+B)\), the deficit is \(E\) on the nonnegative-energy
-branch and \(E+2u^2\) on the negative branch. At black use \(u=0\).
-
-Negative requested \(H\) bypasses repair. When \(D\ge\delta\), the
-appearance and its energy pass through. When \(D<\delta\) and \(\delta>0\),
-the general guard computes
+The curve's controls follow the selected gamut. Decode the boundary color to
+RGB, let \(A=\max(R,G,B)\), and define the deficits
+\(d=(A-R,A-G,A-B)\). The weights for Cyan, Magenta and Yellow are
 
 $$
-t=(\delta-D)/\delta,\qquad E_g=\delta(1+4t+10t^2)^{-1/4}.
+w_C=\frac{d_R^4}{D},\qquad
+w_M=\frac{d_G^4}{D},\qquad
+w_Y=\frac{d_B^4}{D},\qquad
+D=d_R^4+d_G^4+d_B^4.
 $$
 
-The zero-knee limit is \(E_g=\max(D,0)\). In the current chain, the final
-energy itself supplies the knee reference. Positive energy already meets the
-knee. An active repair therefore occurs on the negative-energy branch with
-nonnegative \(H\), negative deficit and a zero knee. This yields \(E_g=0\).
+If \(D=0\), use equal thirds. Two equal largest deficits have equal weights.
+Each weight is nonnegative and the weights sum to one. The
+weighted Threshold \(T\) and Limit \(L\) therefore stay within the ranges
+of the respective slider values. For example, at a magenta secondary the
+green deficit dominates and selects the Magenta pair.
 
-The guard allocates part of the missing energy to a lightness lift. Write
-\(Z=\max(E_g-D,0)\), \(L=0.44X\) and
-\(G=LZ/\sqrt{4L^2+Z^2}\), with \(G=0\) at a zero denominator. Then
+## Parametric shoulder
+
+Write \(x=C/C_b\) for input chroma relative to local capacity, \(y\) for
+the output ratio and \(p\) for Roll-off. At the default \(L=1\), or at
+\(T=1\), Output clips at the boundary, \(y=\min(x,1)\). Otherwise, \(y=x\)
+up to \(T\), and \(y=1\) at or above \(L\). Between those points,
 
 $$
-H_g=\sqrt{X+G},\qquad C_g=(X+G-E_g)/66.
+k=1-\left(\frac{1-T}{L-T}\right)^p,\qquad
+y=T+\frac{x-T}{\left(1+k\left(\frac{x-T}{1-T}\right)^p\right)^{1/p}}.
 $$
 
-Opponent coordinates scale by \(C_g/C\) when chroma is nonzero. On an
-active repair, \(H\le H_g\le1.2H\) and \(0\le C_g\le C\). The bounds
-apply to the repair itself.
+The result has chroma \(yC_b\). A final check corrects a radius that would
+cross an RGB cube face because of atlas interpolation. The
+[inverse](../development/forward-inverse-math.md#output-inverse) recovers
+unclipped colors on both the identity segment and the shoulder.
 
-Blender Stack entries use an open-range decode. An
-ordinary Blender Grade checks the decoded value in ACEScg (AP1). It projects
-out-of-range colors into the cube from 0 to 1024 per channel before converting
-to scene RGB.
+The shoulder uses the ACES 1.3 parametric equation. ACES applies it to each
+AP1 channel's distance below the largest channel, normalized by the magnitude
+of that largest channel. Here a single ratio \(C/C_b\) sets the distance for
+the whole color. A color can exceed an ACES channel threshold while its J–C
+ratio is still below that same number. Even above the threshold, the two
+measures can put that color at different points on the shoulder. The same
+slider values can therefore produce less compression here, depending on
+the color and the target gamut.
 
 ## Resolve XYZ Output
 
-Resolve shapes exposure by hue in [Warp](color.md#six-anchor-warp).
-XYZ Output converts physical cone responses to XYZ D65 and can limit
-colors to a selected RGB cube.
+XYZ Output returns scene-linear XYZ D65. Resolve and the reference default
+to ACEScg (AP1) and also support linear Rec.2020 and linear Rec.709. Blender
+uses the scene working space for the boundary. Stack entries exchange
+open-range RGB and Blender applies Output once to the final result.
 
-Limit to Gamut acts at constant \(J_A\) and hue. A fitted capacity atlas caps
-chroma along each hue ray for the \([0,1024]^3\) cube in ACEScg (AP1), linear
-Rec.2020 or linear Rec.709. The candidate is checked against the cube faces
-and chroma is reduced if needed. Lightness at or below black maps to black,
-and lightness at or above cube white maps to cube white. The limiter defaults
-to enabled with AP1 selected.
-Turning it off preserves signed values. The [inverse contract](../development/forward-inverse-math.md)
-describes the strict interior required for an unchanged limited inverse.
+![J–C Output compression at fixed lightness and hue](../assets/figures/output-jc-compression.svg)
 
-![Chroma limits for AP1, Rec.2020 and Rec.709](../assets/figures/output-gamut-limit.svg)
-
-<p class="figure-caption">At achromatic lightness 80 and hue 0°, the three curves follow the input until they reach the selected gamut boundary. Lightness and hue stay fixed.</p>
+<p class="figure-caption">Input and output chroma are shown as multiples of local boundary capacity. At Limit 1.25 and Roll-off 1.2, lowering Threshold starts the shoulder sooner. All three curves reach the boundary at 1.25. Limit 1.0 gives hard clipping.</p>

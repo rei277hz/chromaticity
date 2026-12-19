@@ -317,12 +317,10 @@ also checks the sampler wiring and reads the active bank's pixels. A fresh
 socket-to-link index supports wiring checks without repeated scans of the
 tree for each socket.
 
-Both standalone Grade templates apply the six stages in order. After Output
-they test the decoded color against the AP1 cube, project out-of-range colors,
-and convert the result to the scene working space. A Grade with every stage
-set to identity returns the original sample
-exactly when it is already legal in AP1.
-See [Output and the H–K guard](../theory/hk-guard.md).
+Both standalone Grade templates apply the six stages in order.
+[Output](../theory/hk-guard.md) uses the scene working space to look up the
+available chroma at fixed lightness and hue. The default hard limit and the
+optional shoulder share one Limit to Gamut switch.
 
 The graph checks the original source RGB and final `J_A`, `a`, and `b` against
 the strict bound `abs(x) < FLOAT_MAX`. It also requires each output component
@@ -439,10 +437,10 @@ the endpoints of its 256 lookup cells.
 The remaining used texels hold conversion matrices, Tone anchors and scalars,
 stage flags, the six Warp anchors and their exposure midpoint, the four
 Adaptance targets and their range, and the Appearance and Output controls.
-The fixed AP1 boundary seed belongs to the template and is validated separately.
+The working-space capacity atlas belongs to the template and is validated separately.
 
 Publication stages the inactive image while readers use the active one.
-Before selection, the consumer checks the parameter schema (16), the
+Before selection, the consumer checks the parameter schema, the
 `parameter` role, the dimensions, the packed state, and the content receipt.
 If an inactive image has the expected receipt and its packed pixels match the
 new payload, staging can reuse it. Otherwise the consumer rewrites, packs,
@@ -906,7 +904,7 @@ its own render lease when other activity permits it.
 <a id="grade-policy.vectorscope"></a>
 
 `src/features/vectorscope/` owns the Linear vectorscope, Warp density, Tone
-histogram, and Appearance Distribution. The runtime reads a small, loaded
+histogram, Appearance Distribution and Output chromaticity diagram. The runtime reads a small, loaded
 Compositor Image directly when its buffer preserves the evaluated values.
 Native captures use an isolated Compositor tree or Shader AOVs with the active
 viewport projection. Bake and the scopes share a native capture helper and
@@ -924,7 +922,10 @@ pixels and re-encodes the resulting working RGB in the appearance chart. For
 already-final output or a muted node, the captured RGB goes directly to
 analysis. The Linear vectorscope uses the final RGB. The Tone histogram and
 Appearance Distribution use the appearance of that same result. The Warp
-panel also requests a density plot from both representations. Fully transparent
+panel also requests a density plot from both representations. Output plots
+colored density on CIE 1931 xy with the scene working-space triangle. Affected
+Only filters the plot and live preview to pixels changed by the candidate
+mapping. Fully transparent
 and nonfinite input samples contribute no density.
 
 Blender's main thread polls the worker and publishes complete results. During

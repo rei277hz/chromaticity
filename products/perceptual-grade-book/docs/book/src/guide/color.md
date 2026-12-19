@@ -18,16 +18,12 @@ on either side. A hue of 0°, for example, receives equal contributions from
   neighboring colors while keeping a color on the anchor axis in place.
 - **Exposure** (±0.5 stop) scales signed achromatic lightness and both
   opponent coordinates together. Exact neutrals receive zero stops.
-  **Half-Influence Saturation** sets the input saturation at which
-  half the base-curve stops apply. **Exposure Bend** (0.35 to 1.00, default
-  0.50) sets where the bend has its strongest effect. Warp measures raw
-  modCAM16 saturation as chroma divided by absolute achromatic lightness,
-  `C / |J_A|`, before either axis is edited. Lowering Bend boosts the
-  mid-saturation exposure response. Raising it delays the response and can
-  reverse it. The bend fades away at high saturation, where Exposure reaches
-  its full interpolated value. At the default Half-Influence Saturation of
-  0.25 and Bend of 0.50, a color at saturation 0.50 on a +0.5-stop anchor
-  receives +0.4 stop.
+  **Half-Influence Saturation** sets the input modCAM16 saturation at which
+  half the interpolated Exposure applies. Warp measures raw saturation as
+  chroma divided by absolute achromatic lightness, `C / |J_A|`, before either
+  axis is edited. The exposure response fades from zero at neutral toward the
+  full hue-interpolated value at high saturation. Its half-influence
+  saturation defaults to 0.25.
 
 In Blender's **Warp** Gizmo, drag a circle for radial edits or one of its
 paired diamonds for perpendicular edits. Selecting a handle also exposes
@@ -77,14 +73,50 @@ of the guide to scale both Linear axis lengths together, or to its right to adju
 Saturation Contrast. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
 gives +1 stop (2× chroma).
 
-## Limit colors at Resolve Output
+## Compress colors at Output
 
-The Resolve Output stage only provides horizontal gamut limiting. It reduces
-chroma at fixed lightness and hue to fit the selected ACEScg AP1, Rec.2020 or
-Rec.709 cube. Limiting defaults on with AP1 selected. Turn it off to preserve
-signed and over-white colors. Hue-selective exposure shaping belongs in Warp.
-The reference model and LUT fitter use the same limiter. The Blender Output
-controls remain a separate implementation and are outside this update.
+Output applies one J–C mapping at fixed lightness and hue. The boundary atlas
+sets the available chroma for the selected output gamut. **Limit to Gamut**
+defaults on. With all three **Limit** sliders at 1.0, Output clips chroma at
+the boundary. Raise a Limit to start compressing colors before they reach the
+boundary. For example, setting all three Limits to 1.25 lets the shoulder
+compress inputs up to 125% of the available chroma. More saturated inputs
+clip at the boundary. Turning Limit to Gamut off bypasses both compression
+and clipping.
+
+**Magenta Threshold**, **Yellow Threshold**, and **Cyan Threshold** each
+default to 0.8 and range from 0 to 1. A threshold marks where compression
+starts as a fraction of local boundary chroma. Their matching **Limit** sliders
+default to 1.0 and range from 1 to 2. The shared **Roll-off** defaults to 1.2
+and ranges from 0.5 to 4. Higher Roll-off values retain more chroma near the
+threshold. Output blends the three pairs according to the RGB color at the
+boundary. For example, where green falls furthest below the strongest channel,
+the Magenta pair has the greatest influence.
+
+The reference model and LUT fitter use the same controls. In Blender, open
+**Output** in the Gizmo for a Grade or Grade Stack. A Stack edits its own
+final Output regardless of the selected entry. The CIE 1931 xy diagram shows
+pixel density and the working-space triangle. The white ring follows D65 in
+Rec.709 and Rec.2020, and ACES white in ACEScg.
+
+Follow the cyan, magenta or yellow guide from white to the triangle edge.
+Drag its short **Threshold** tick along the solid line from 0 to 1. Drag
+its long **Limit** tick along the dashed line from 1 to 2. For a Limit of
+1.25, move a quarter of the way along the dashed line, even where the plot
+edge shortens it. When ticks crowd together, they separate sideways and
+thin lines connect them to their positions. Grab the visible tick and drag
+parallel to the guide.
+
+Read the values in the right column or type precise values in the sidebar.
+The **Roll-off** slider below the readouts uses a logarithmic scale. Drag
+right to increase it. The notch marks 1.2. During a drag, press **R** to
+reset the held control and keep adjusting. Release to confirm, or press
+Escape or right-click to restore the value from before the drag.
+
+Enable **Affected Only** to see compressed and clipped pixels in the diagram
+and live preview. Turn **Limit to Gamut** off to see their original colors
+with the controls dimmed. Other pixels appear black in the selected node's
+preview and keep their alpha.
 
 Resolve XYZ Output returns scene-linear XYZ D65. When converting back to RGB,
 the chosen RGB space may still contain negative channels even if XYZ Output

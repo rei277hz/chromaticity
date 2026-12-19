@@ -3,8 +3,8 @@
 A Grade processes colors in six ordered stages. **Linear** sets exposure and
 white balance. **Warp** changes selected hue families. **Tone** adjusts the
 lightness curve. **Adaptance** tints colors around neutral. **Appearance**
-shapes chroma. **Output** repairs lightness and applies density and optional
-saturation compression.
+shapes chroma. **Output** applies the shared gamut-boundary compression and
+limiting controls.
 
 Start with correctly decoded input and set exposure and white balance in
 Linear. Use Warp for hue-specific changes before setting Tone landmarks.

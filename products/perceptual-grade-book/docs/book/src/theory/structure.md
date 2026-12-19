@@ -10,7 +10,7 @@ modCAM16 is a revised color appearance model in the CAM16 family. It describes h
 
 <p class="figure-caption">Reference illustration: Agahian and Stolitzka, “Modeling Perceived Brightness in HDR Displays” (2025), Figure 2. XYZ and viewing conditions lead to relative lightness/chroma/hue or absolute brightness/colorfulness/hue. The figure describes their model framework, not this tool's node graph. <a href="https://doi.org/10.2352/CIC.2025.33.1.7">Source</a>.</p>
 
-The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters both the saturation calculation and the horizontal gamut limit.
+The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters both the saturation calculation and the J–C Output boundary mapping.
 
 Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Appearance changes the radius, Warp transforms the plane, and Adaptance uses signed \(a\) and \(b\) destinations.
 
@@ -43,4 +43,4 @@ The complete analytic `Model` accepts Grade white D65 with Reference Nits 203, m
 
 The distinction matters on the negative branch. Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Adaptance and Appearance select their tonal controls using post-Tone \(|J_A|\).
 
-The [Tone model](tone.md) describes the saturation-preserving curve. [Warp, Adaptance and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains horizontal gamut limiting and Blender's H–K repair, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.
+The [Tone model](tone.md) describes the saturation-preserving curve. [Warp, Adaptance and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains J–C gamut compression, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.

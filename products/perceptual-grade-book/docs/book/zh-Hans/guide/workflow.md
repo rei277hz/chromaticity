@@ -2,8 +2,7 @@
 
 Grade 按 **Linear → Warp → Tone → Adaptance → Appearance → Output** 的顺序处理颜色。
 **Linear** 设置曝光和白平衡；**Warp** 调整选择性色相；**Tone** 设置明度曲线；
-**Adaptance** 为近中性色着色；**Appearance** 塑造彩度；**Output** 修复明度并控制
-高饱和颜色的最终呈现。
+**Adaptance** 为近中性色着色；**Appearance** 塑造彩度；**Output** 根据色域边界压缩和限制彩度。
 
 先确认输入已正确解码，再设置 Linear 中的曝光与白平衡。在 Warp 中调整需要的色相，
 随后依据图像动态范围设置 Tone 锚点。最后调整 Adaptance、Appearance 和 Output，

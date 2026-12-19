@@ -18,10 +18,9 @@ to the AP1 cube and can select Rec.2020, Rec.709, or no limiting. The
 [Tone](../theory/tone.md), [color operations](../theory/color.md), and
 [Output](../theory/hk-guard.md) chapters give the stage equations.
 
-In Blender, standalone Grade also tests decoded output against the
-ACEScg/AP1 cube \([0,1024]^3\) before scene-space conversion. The
-complete-Grade inverse contracts below apply to the reference or to the
-open-range Blender Stack.
+Blender applies the same Output mapping in its scene working space, once
+at the end of a Stack. Each Stack entry uses open-range RGB for its
+forward and inverse operations.
 
 At magnitudes up to 200, opening and closing preserve the cone response.
 For a bounded response \(q\) with \(200<|q|<400\), the opened response is
@@ -33,13 +32,11 @@ rounded H–K lightness and chroma.
 
 ## Warp inverse and admissibility
 
-For an input hue, Warp interpolates two adjacent anchor matrices \(A(h)\),
-Exposure stops \(e(h)\), and Exposure Bend radius \(r(h)\). With raw
-modCAM16 saturation \(S=C/|J_A|\) and shared base half-influence \(s\),
-define \(F(x)=S^2/(S^2+x^2)\). The exposure gain is
-\(2^{e(h)[F(s)+2(0.5-r(h))4F(r(h))(1-F(r(h)))]}\). Stops and bend radius
-interpolate separately. The matrix and common gain act on the opponent
-plane, and the same gain acts on \(J_A\). Exact neutrals retain unit gain.
+For an input hue, Warp interpolates two adjacent anchor matrices \(A(h)\)
+and Exposure stops \(e(h)\). With raw modCAM16 saturation
+\(S=C/|J_A|\) and shared half-influence saturation \(s\), the exposure gain
+is \(2^{e(h)S^2/(S^2+s^2)}\). The matrix acts on the opponent plane. The
+gain scales that result and \(J_A\) together. Exact neutrals retain unit gain.
 
 The local inverse first finds the source hue whose interpolated matrix maps
 onto the destination hue, then undoes that matrix. The common exposure gain
@@ -61,15 +58,27 @@ the bracket contains exactly one root.
 Appearance first inverts the faded stop gain on chroma radius, then undoes
 Saturation Contrast. The radial derivative is positive throughout the full
 ±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
-establish both monotonicity results in exact arithmetic. The horizontal
-gamut limiter leaves strict interior colors unchanged. Boundary-limited
-colors lose information and are outside the inverse domain.
+establish both monotonicity results in exact arithmetic.
+
+## Output inverse
 
 In Resolve, reverse XYZ Output first, then Appearance, Adaptation, Tone
 and Warp. Inverse XYZ Output converts XYZ D65 to cone responses. With
-limiting enabled, a valid inverse must be strictly inside the selected RGB
-cube and the repaired capacity boundary. The limiter leaves those interior
-colors unchanged. A clipped boundary point has no unique inverse.
+limiting enabled, the target must be strictly inside both the selected RGB
+cube and the repaired capacity boundary. A clipped boundary point has no
+unique inverse.
+
+Let \(y\) denote output chroma divided by local boundary capacity. The same
+lightness and hue determine the [forward curve](../theory/hk-guard.md)
+and its inverse. For a hard limit or \(y\le T\), the input ratio is \(y\).
+For a shoulder with \(T<1\) and \(L>1\), let \(p\) be the Roll-off and
+\(k=1-((1-T)/(L-T))^p\). On the open interval \(T<y<1\), the input ratio is
+
+$$
+x=T+\frac{y-T}{\left(1-k\left(\frac{y-T}{1-T}\right)^p\right)^{1/p}}.
+$$
+
+Multiply the recovered ratio by the capacity to obtain input chroma.
 
 ## Reference full-grade inverse
 

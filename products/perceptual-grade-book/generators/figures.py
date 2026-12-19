@@ -188,43 +188,52 @@ def numeric_figures(author):
 
     saturation = np.linspace(0., 2., 401)
     chart = np.column_stack((np.ones_like(saturation), saturation, np.zeros_like(saturation)))
-    bend_columns = {"saturation": saturation}
-    radii = [.35, .5, 1.]
-    for radius in radii:
-        settings = warp6.Warp6Settings(exposure_stops=(.5,) * 6, exposure_bend=(radius,) * 6)
-        _, gain = warp6.Warp6(settings).map(chart)
-        bend_columns[f"bend{round(radius * 100)}"] = np.log2(gain) / .5
-    bend_table = author.table("warp-exposure-bend", **bend_columns)
+    settings = warp6.Warp6Settings(exposure_stops=(.5,) * 6)
+    _, gain = warp6.Warp6(settings).map(chart)
+    effectiveness = np.log2(gain) / .5
+    warp_table = author.table("warp-exposure-effectiveness", saturation=saturation,
+                              effectiveness=effectiveness)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $C/|J_A|$},"
-            r"ylabel={Exposure effectiveness},title={Warp Exposure Bend},xmin=0,xmax=2,ymin=-0.15,ymax=1.25,"
-            r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]",
-            line(bend_table, "bend35", "$r=0.35$", "bookblue", x="saturation"),
-            line(bend_table, "bend50", "Reset, $r=0.50$", "bookgray,dashed", x="saturation"),
-            line(bend_table, "bend100", "$r=1.00$", "bookgreen", x="saturation"), r"\end{axis}"]
-    author.plot("warp-exposure-bend", "Warp Exposure Bend across saturation",
-                "At the default half-influence saturation of 0.25, the per-hue Bend radius changes the middle-saturation exposure effectiveness. All curves fade at neutral and approach one at high saturation.", body)
+            r"ylabel={Exposure effectiveness},title={Warp Exposure Effectiveness},xmin=0,xmax=2,ymin=0,ymax=1.05]",
+            line(warp_table, "effectiveness", "Half-Influence Saturation = 0.25", "bookblue", x="saturation"),
+            coordinates(((0.25, 0), (0.25, 0.5)), "bookgray,dashed,no marks"),
+            r"\end{axis}"]
+    author.plot("warp-exposure-effectiveness", "Warp exposure effectiveness across saturation",
+                "Warp uses one per-hue saturation-to-exposure curve. It fades to zero at neutral, reaches half influence at the shared 0.25 saturation default, and approaches one at high saturation.", body)
 
     _, aw = ra.response_constants(203.)
     ja = 80.
-    chroma = np.linspace(0., 160., 301)
-    output_columns = {"input_chroma": chroma}
+    input_ratio = np.linspace(0., 2., 301)
+    direction = np.tile((1., 0.), (len(input_ratio), 1))
+    capacity = ja * ro.lookup_capacity(
+        ro._atlas("ap1"), np.full_like(input_ratio, ja), np.zeros_like(input_ratio), ro._WHITE_J)
+    chroma = input_ratio * capacity
     wire = ra.response_from_ja_ab(
-        np.full_like(chroma, ja), np.column_stack((chroma, np.zeros_like(chroma))), aw)
-    for gamut in ("ap1", "rec2020", "rec709"):
-        xyz = ro.output_xyz(wire, gamut, True)
-        decoded = ro.output_xyz(xyz, limit_to_gamut=False, inverse=True)
+        np.full_like(chroma, ja), direction * chroma[:, None], aw)
+    def output_ratio(controls):
+        output_xyz = ro.output_xyz(wire, controls)
+        decoded = ro.output_xyz(
+            output_xyz, ro.OutputSettings(limit_to_gamut=False), inverse=True)
         output_state = ra.state_from_response(decoded, aw)
-        output_columns[gamut] = np.hypot(output_state.q[:, 1], output_state.q[:, 2])
-    output_table = author.table("output-gamut-limit", **output_columns)
-    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma $C$},"
-            r"ylabel={Output chroma $C$},title={Horizontal limiting at fixed lightness and hue},"
-            r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=4}]",
-            line(output_table, "input_chroma", "Input", "bookgray,dashed", x="input_chroma"),
-            line(output_table, "ap1", "ACEScg AP1", "bookblue", x="input_chroma"),
-            line(output_table, "rec2020", "Rec.2020", "bookorange", x="input_chroma"),
-            line(output_table, "rec709", "Rec.709", "bookgreen", x="input_chroma"), r"\end{axis}"]
-    author.plot("output-gamut-limit", "Horizontal Output gamut limiting",
-                "At fixed modCAM16 lightness and hue, Output preserves chroma inside the selected RGB cube and caps chroma along the same hue ray after its boundary.", body)
+        return np.hypot(output_state.q[:, 1], output_state.q[:, 2]) / capacity
+
+    output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio(ro.OutputSettings())}
+    for threshold in (.4, .6, .8):
+        controls = ro.OutputSettings(
+            gamut="ap1", cyan_threshold=threshold, magenta_threshold=threshold,
+            yellow_threshold=threshold, cyan_limit=1.25, magenta_limit=1.25,
+            yellow_limit=1.25, roll_off=1.2)
+        output_columns[f"threshold{int(threshold * 100)}"] = output_ratio(controls)
+    output_table = author.table("output-jc-compression", **output_columns)
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma / boundary capacity},"
+            r"ylabel={Output chroma / boundary capacity},title={J--C Output compression},xmin=0,xmax=2,ymin=0,ymax=1.05,"
+            r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=2}]",
+            line(output_table, "hard_limit", "Limit = 1, hard clip", "bookgray,dashed", x="input_ratio"),
+            line(output_table, "threshold40", "Threshold = 0.4", "bookorange", x="input_ratio"),
+            line(output_table, "threshold60", "Threshold = 0.6", "bookgreen", x="input_ratio"),
+            line(output_table, "threshold80", "Default Threshold = 0.8", "bookblue", x="input_ratio"), r"\end{axis}"]
+    author.plot("output-jc-compression", "J–C output compression controls",
+                "Reference-model curves hold Limit at 1.25 and Roll-off at 1.2 while varying all three thresholds together. The hard-limit curve shows Limit 1.0. Chroma is measured against the local AP1 boundary capacity at fixed J and hue.", body)
 
     grid_values = lut.axis()
     preview_values = lut.axis(lut.PREVIEW_SIZE)
@@ -277,10 +286,12 @@ def numeric_figures(author):
                           "half_influence_saturation": adaptance_settings.half_influence_saturation},
             "appearance_example": {"saturation_contrast": .7,
                                    "shadow_chroma": .5, "highlight_chroma": -.35},
-            "warp_exposure_bend": {"half_influence_saturation": settings.half_influence_saturation,
-                                   "radii": radii},
-            "output_gamut_limit": {"lightness": ja, "input_hue_degrees": 0.,
-                                   "gamuts": ["ap1", "rec2020", "rec709"]},
+            "warp_exposure_effectiveness": {
+                "half_influence_saturation": settings.half_influence_saturation},
+            "output_jc_compression": {
+                "lightness": ja, "input_hue_degrees": 0., "gamut": "ap1",
+                "thresholds": [.4, .6, .8], "limit": 1.25, "roll_off": 1.2,
+                "hard_limit": 1.0},
             "lut_size": lut.SIZE, "lut_preview_size": lut.PREVIEW_SIZE,
             "lut_minimum": lut.MINIMUM, "lut_maximum": lut.MAXIMUM, "lut_kappa": lut.KAPPA}
 

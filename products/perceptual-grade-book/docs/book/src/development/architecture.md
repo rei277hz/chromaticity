@@ -24,11 +24,10 @@ Appearance and Output in that order. Blender uses a native Grade graph or a
 complete Stack LUT. Resolve converts scene-linear XYZ D65 to signed cone
 responses and returns XYZ D65 after XYZ Output.
 
-Standalone Blender Grades project out-of-range results into the linear ACEScg
-(AP1) cube from 0 to 1024 per channel before converting to the scene working
-space. Blender Stack entries use an open-range decode. Resolve and the
-reference model default to AP1 limiting and decode open-range values when
-Limit to Gamut is off.
+Blender applies Output in the scene working space. Stack entries exchange
+open-range RGB and apply the Stack's Output settings once to the final result.
+Resolve and the reference default to AP1. Turning Limit to Gamut off bypasses
+compression and clipping.
 
 ## Blender runtime
 
@@ -95,11 +94,11 @@ includes both English and Simplified Chinese.
 |---|---|---|
 | 1 | Linear | Scene-linear XYZ D65 adjustments |
 | 1B | XYZ Input | XYZ D65 to signed cone responses |
-| 2 | Cone Warp | Six fixed hue anchors with Exposure Bend, linearly interpolated Exposure and two-axis opponent transforms |
+| 2 | Cone Warp | Six fixed hue anchors with linearly interpolated Exposure and two-axis opponent transforms |
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
 | 5 | Cone Appearance | Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
-| 6 | XYZ Output | Optional horizontal gamut limiting and decode to scene-linear XYZ D65 |
+| 6 | XYZ Output | Optional J–C gamut compression and decode to scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL

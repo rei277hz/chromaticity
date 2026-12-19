@@ -10,28 +10,24 @@ achromatic lightness \(J_A\) and opponent coordinates \((a,b)\).
 Warp uses six fixed input hue anchors at 30°, 90°, 150°, 210°, 270° and
 330°. At each anchor, radial and perpendicular Spread and Hue Offset form a
 2×2 matrix. Neighboring matrices and Exposure stops interpolate linearly by
-input hue, including across the 330°–30° boundary. Resolve, the LUT fitter
-and the reference also interpolate Exposure Bend radii independently by
-the same hue. The matrix acts on the opponent pair. Exposure scales
-\(J_A\), \(a\), and \(b\) together using pre-matrix saturation \(S=C/|J_A|\).
+input hue, including across the 330°–30° boundary. The matrix acts on the
+opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together using
+pre-matrix saturation \(S=C/|J_A|\).
 
 $$
-F(x)=\frac{S^2}{S^2+x^2},\qquad
-w=F(h)+2(0.5-r)\,4F(r)(1-F(r)),\qquad g=2^{ew}.
+w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.
 $$
 
-Here \(e\) is the interpolated Exposure in stops, \(h\) is the shared
-Half-Influence Saturation for the base curve, and \(r\) is the interpolated
-Exposure Bend radius. The base curve defaults to \(h=0.25\). Bend defaults to
-\(r=0.50\) at all six anchors and ranges from 0.35 to 1.00. The added term
-peaks at \(S=r\), fades quadratically toward neutral, and tends to zero at
-high saturation. The weight can exceed one or turn negative. With zero
-lightness and positive chroma, the weight is one. Exact neutrals receive
-unit gain. The common scale preserves the post-matrix chroma-to-lightness ratio.
+Here \(e\) is the interpolated Exposure in stops and \(h\) is the shared
+Half-Influence Saturation, which defaults to 0.25. At \(S=h\), half the
+selected exposure applies. The curve starts at zero for neutral colors and
+approaches one as saturation increases. At zero lightness, chromatic colors
+receive the full exposure. Exact neutrals receive unit gain. The common scale
+preserves the post-matrix chroma-to-lightness ratio.
 
-![Warp Exposure effectiveness for three Bend radii](../assets/figures/warp-exposure-bend.svg)
+![Warp Exposure effectiveness across saturation](../assets/figures/warp-exposure-effectiveness.svg)
 
-<p class="figure-caption">At a shared half-influence saturation of 0.25, moving Bend inward to 0.35 can amplify the chosen stops. Moving it outward to 1.00 can reverse their sign at middle saturations.</p>
+<p class="figure-caption">Exposure effectiveness fades from zero at neutral to one at high saturation, with half influence at the selected saturation.</p>
 
 Every accepted Warp must have positive sector determinants, positive angular
 derivative and one turn around the hue circle. Blender projects edits onto
@@ -119,5 +115,5 @@ adjustments default to zero.
 
 <p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
 
-After the chart closes, Resolve, the fitter and the reference model share
-the [horizontal gamut limiter](hk-guard.md#resolve-xyz-output).
+After the chart closes, Resolve, Blender, the fitter and the reference model
+share the same [J–C Output compression](hk-guard.md).

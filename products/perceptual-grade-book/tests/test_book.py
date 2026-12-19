@@ -17,7 +17,7 @@ from pg_book_build import assemble, languages, parts, site, zip_utils
 
 NUMERICAL_CHARTS = {
     'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
-    'appearance-chroma', 'warp-exposure-bend', 'output-gamut-limit', 'lut-input-grid',
+    'appearance-chroma', 'warp-exposure-effectiveness', 'output-jc-compression', 'lut-input-grid',
     'lut-interpolation',
 }
 CHART_PATHS = {
@@ -174,7 +174,8 @@ class BookTests(unittest.TestCase):
             'tone': ('Black', 'Shadows', 'Midtones', 'White', 'Highlights',
                      'Peak', 'Node-Owned Grade'),
             'color': ('扭曲', '白偏', '外观', '输出', '饱和度对比度',
-                      '影调交叉宽度', '曝光弯曲', '水平色域限制'),
+                      '影调交叉宽度', '限制到色域', '仅显示受影响的像素', 'C / |J_A|',
+                      '品红阈值', '黄色阈值', '青色阈值', '滚降'),
         }
         for name, required in controls.items():
             with self.subTest(chapter=name):
@@ -357,7 +358,8 @@ class BookTests(unittest.TestCase):
         self.assertIn('## Six-anchor Warp', color)
         self.assertIn('## Adaptance', color)
         self.assertIn('## Appearance', color)
-        self.assertIn('## Repair in physical coordinates', guard)
+        self.assertIn('## Boundary capacity', guard)
+        self.assertIn('## Parametric shoulder', guard)
         self.assertIn('## Resolve XYZ Output', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
