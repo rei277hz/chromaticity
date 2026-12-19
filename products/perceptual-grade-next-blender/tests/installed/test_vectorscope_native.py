@@ -98,7 +98,7 @@ class VectorscopeNativeTests(unittest.TestCase):
                       "warp_perpendicular_rebalance_undo",
                       "output_gizmo_controls", "output_panel_pixels", "output_seven_drags", "output_sidebar_reset_cancel",
                       "output_stale_cancel", "output_disabled", "output_soft_inspection",
-                      "output_autokey_undo_redo", "output_stack_drag"):
+                      "output_static_undo_redo", "output_stack_drag"):
             self.assertTrue(data.get(check), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
         self.assertTrue(data.get("fixed_white_marker_is_read_only"), details)

@@ -56,10 +56,6 @@ WARP_ANCHOR_FIELDS = {
     "perpendicular_spread", "perpendicular_hue_offset",
 }
 ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_influence_saturation"}
-OUTPUT_SETTINGS_FIELDS = {
-    "limit_to_gamut", "magenta_threshold", "magenta_limit", "yellow_threshold",
-    "yellow_limit", "cyan_threshold", "cyan_limit", "roll_off",
-}
 APPEARANCE_SETTINGS_FIELDS = {
     "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
@@ -261,7 +257,7 @@ def _finite_rows(value, rows, columns):
 
 def _complete_grade_snapshot(settings):
     if (not isinstance(settings, dict) or set(settings) != {
-            "linear", "tone", "warp", "adaptance", "appearance", "output", "space",
+            "linear", "tone", "warp", "adaptance", "appearance", "space",
     }
             or settings.get("space") != SPACE):
         return False
@@ -270,7 +266,6 @@ def _complete_grade_snapshot(settings):
     warp = settings["warp"]
     adaptance = settings["adaptance"]
     appearance = settings["appearance"]
-    output = settings["output"]
     if (not isinstance(linear, dict) or set(linear) != LINEAR_SETTINGS_FIELDS
             or not _finite_number(linear.get("exposure"))
             or not _finite_vector(linear.get("source_xy"), 2)
@@ -300,17 +295,6 @@ def _complete_grade_snapshot(settings):
             or not all(_finite_number(appearance.get(field))
                        for field in APPEARANCE_SETTINGS_FIELDS)):
         return False
-    if (not isinstance(output, dict) or set(output) != OUTPUT_SETTINGS_FIELDS
-            or type(output["limit_to_gamut"]) is not bool
-            or not all(_finite_number(output.get(field)) for field in OUTPUT_SETTINGS_FIELDS - {"limit_to_gamut"})):
-        return False
-    for field, low, high in (
-        ("magenta_threshold", 0., 1.), ("yellow_threshold", 0., 1.),
-        ("cyan_threshold", 0., 1.), ("magenta_limit", 1., 2.),
-        ("yellow_limit", 1., 2.), ("cyan_limit", 1., 2.), ("roll_off", .5, 4.),
-    ):
-        if not low <= output[field] <= high:
-            return False
     return True
 
 

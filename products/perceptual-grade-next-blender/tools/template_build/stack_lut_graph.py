@@ -1,16 +1,10 @@
 """Build-only native Stack lookup emission."""
 import math
-from types import SimpleNamespace
 
 from ..kernel.lut import (
     MINIMUM, MAXIMUM, KAPPA, LOG_RANGE, ATLAS_WIDTH,
     basis_pixels, stack_config_pixels,
 )
-from ..kernel.prepare import prepare_linear
-from ..kernel.settings import OutputSettings
-from .guard_graph import output_guard
-from .compositor_output import finite_color
-
 
 def _axis_socket(graph, value, cells, axis_step):
     bounded = graph.clamp(value, MINIMUM, MAXIMUM)
@@ -29,7 +23,7 @@ def _axis_socket(graph, value, cells, axis_step):
     return index, fraction
 
 
-def append_lut_lookup(graph, cube, rgb, *, output=OutputSettings(), affected_only=0.):
+def append_lut_lookup(graph, cube, rgb):
     """Convert scene RGB, sample the fixed AP1 lattice, and return scene RGB."""
     basis = basis_pixels(cube.to_lut, cube.from_lut)
     basis_key = ("linear_stack_basis", graph.tree.bl_idname)
@@ -53,7 +47,7 @@ def append_lut_lookup(graph, cube, rgb, *, output=OutputSettings(), affected_onl
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
     rgb = apply_basis(rgb, 0)
-    config_pixels = stack_config_pixels(int(cube.size), cube.space, output)
+    config_pixels = stack_config_pixels(int(cube.size))
     config_key = ("linear_stack_config", graph.tree.bl_idname)
     config_image = graph._packed_image(
         config_pixels, key=config_key, label="Perceptual Grade stack lookup config",
@@ -143,36 +137,4 @@ def append_lut_lookup(graph, cube, rgb, *, output=OutputSettings(), affected_onl
         graph.vadd(graph.vscale(sampled[2], middle_fraction),
                    graph.vscale(sampled[3], low_fraction)),
     )
-    # The LUT stores open-range ACEScg. Encode that result directly, while
-    # decoding the limiter's face candidates in the actual scene RGB basis.
-    scene_rgb = apply_basis(result, 3)
-    output_config, _ = graph.sample_texture(
-        config_pixels, pixel_coordinates=(1, 0), key=config_key,
-        interpolation="Closest", label="Perceptual Grade stack output settings",
-    )
-    limit, space_index = graph.split(output_config)[:2]
-    output_magenta_yellow, yellow_limit = graph.sample_texture(
-        config_pixels, pixel_coordinates=(2, 0), key=config_key,
-        interpolation="Closest", label="Perceptual Grade stack CMY thresholds",
-    )
-    output_cyan_rolloff, _ = graph.sample_texture(
-        config_pixels, pixel_coordinates=(3, 0), key=config_key,
-        interpolation="Closest", label="Perceptual Grade stack CMY limits and roll-off",
-    )
-    linear = prepare_linear(space="ACEScg")
-    cones = graph.matrix(result, linear.to_cones)
-    state = graph.encode_cones(cones)
-    graph.parameters = SimpleNamespace(
-        output_matrix=lambda value: apply_basis(
-            graph.matrix(value, linear.from_cones), 3,
-        ),
-    )
-    decoded = output_guard(
-        graph, state, limit, space_index,
-        (*graph.split(output_magenta_yellow), yellow_limit), graph.split(output_cyan_rolloff),
-        scene_rgb, 1., affected_only,
-    )
-    return finite_color(graph, decoded.color, observed=graph.split(scene_rgb),
-                        valid=decoded.valid)[0]
-
-
+    return apply_basis(result, 3)

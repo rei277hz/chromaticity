@@ -432,9 +432,9 @@ python_test(
     name = "preparation",
     srcs = [
         "numerical/test_dctl_parity.py",
+        "numerical/test_grade_parameters.py",
         "numerical/test_preparation.py",
         "numerical/test_reference.py",
-        "numerical/test_stage2_parameters.py",
         "numerical/test_tone_ui.py",
     ],
     base_module = "tests.perceptual_grade_blender",
@@ -497,14 +497,10 @@ python_test(
 )
 
 python_test(
-    name = "boundary_resource",
-    srcs = ["numerical/test_boundary_resource.py"],
+    name = "output",
+    srcs = ["numerical/test_output.py"],
     base_module = "tests.perceptual_grade_blender",
-    resources = {
-        "numerical/boundary_build_report.json": "//products/perceptual-grade-next-blender:boundary_resource[report]",
-    },
     deps = [
-        "//products/perceptual-grade-next-blender:boundary_support_sources",
         "//products/perceptual-grade-next-blender:kernel_runtime",
         "//third_party:numpy",
     ],

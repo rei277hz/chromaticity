@@ -11,12 +11,12 @@ from typing import Optional
 import numpy as np
 
 from .prepare import PreparedGrade
-from .settings import OUTPUT_LIMITS, SPACES
-from .stage2_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
+from .warp6 import anchor_matrix
+from .grade_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 21
+PARAMETER_SCHEMA = 22
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -35,12 +35,9 @@ ADAPTANCE_TARGET_SLOTS = tuple(range(ADAPTANCE_SCALARS_SLOT + 1,
                                      ADAPTANCE_SCALARS_SLOT + 5))
 APPEARANCE_SCALARS_SLOT = ADAPTANCE_TARGET_SLOTS[-1] + 1
 APPEARANCE_TONE_SLOT = APPEARANCE_SCALARS_SLOT + 1
-OUTPUT_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
-OUTPUT_FLAGS_SLOT = OUTPUT_SCALARS_SLOT + 1
-OUTPUT_MAGENTA_YELLOW_SLOT = OUTPUT_FLAGS_SLOT + 1
-OUTPUT_CYAN_ROLLOFF_SLOT = OUTPUT_MAGENTA_YELLOW_SLOT + 1
-WARP_ANCHOR_SLOTS = tuple(range(OUTPUT_CYAN_ROLLOFF_SLOT + 1,
-                                OUTPUT_CYAN_ROLLOFF_SLOT + 1 + 12))
+WARP_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
+WARP_ANCHOR_SLOTS = tuple(range(WARP_SCALARS_SLOT + 1,
+                                WARP_SCALARS_SLOT + 1 + 12))
 LAST_PARAMETER_SLOT = WARP_ANCHOR_SLOTS[-1]
 PARAMETER_ROLES = ("parameter",)
 PARAMETER_ROLE_SHAPES = MappingProxyType({"parameter": PARAMETER_SHAPE})
@@ -85,17 +82,8 @@ class PreparedParameters:
             raise ValueError("Grade Tone parameters are outside their valid domain")
         if (data[0, ADAPTANCE_SCALARS_SLOT, 1] not in (0., 1.)
                 or data[0, APPEARANCE_TONE_SLOT, 3] not in (0., 1.)
-                or not np.float32(.05) <= data[0, OUTPUT_SCALARS_SLOT, 0] <= 1.
-                or data[0, OUTPUT_FLAGS_SLOT, 0] not in (0., 1.)
-                or data[0, OUTPUT_FLAGS_SLOT, 1] not in (0., 1., 2.)):
+                or not np.float32(.05) <= data[0, WARP_SCALARS_SLOT, 0] <= 1.):
             raise ValueError("Grade parameter flags are invalid")
-        controls = np.concatenate((
-            data[0, OUTPUT_MAGENTA_YELLOW_SLOT, :],
-            data[0, OUTPUT_CYAN_ROLLOFF_SLOT, :3],
-        ))
-        if any(not np.isfinite(value) or not low <= value <= high
-               for value, (low, high) in zip(controls, OUTPUT_LIMITS.values())):
-            raise ValueError("Grade Output controls are outside their valid domain")
         output_rows = data[0, OUTPUT_MATRIX_ROW_SLOTS, :3].astype(np.float64)
         neutral_gain = data[0, OUTPUT_MATRIX_ROW_SLOTS, 3].astype(np.float64)
         row_sum = np.sum(output_rows, axis=1)
@@ -297,24 +285,14 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
             )
 
             warp = settings.warp
-            output = settings.output
-            pixels[0, OUTPUT_SCALARS_SLOT] = (
+            pixels[0, WARP_SCALARS_SLOT] = (
                 warp.half_influence_saturation, 0., 0., 1.,
             )
-            pixels[0, OUTPUT_FLAGS_SLOT] = (
-                float(output.limit_to_gamut), float(SPACES.index(prepared.space)), 0., 1.,
-            )
-
-            pixels[0, OUTPUT_MAGENTA_YELLOW_SLOT:OUTPUT_CYAN_ROLLOFF_SLOT + 1] = output.parameter_pixels()
             for index, slot in enumerate(WARP_ANCHOR_SLOTS[::2]):
-                next_slot = WARP_ANCHOR_SLOTS[2 * index + 1]
-                pixels[0, slot] = (
-                    warp.exposure_stops[index], warp.radial_spread[index],
-                    warp.radial_hue_offset[index], warp.perpendicular_spread[index],
-                )
-                pixels[0, next_slot] = (
-                    warp.perpendicular_hue_offset[index], 0., 0., 1.
-                )
+                # Both directions interpolate the same certified transform.
+                # The inverse also needs each sector's destination hue.
+                pixels[0, slot] = (warp.exposure_stops[index], warp.radial_hue_offset[index], 0., 1.)
+                pixels[0, slot + 1] = anchor_matrix(warp, index).ravel()
     except (FloatingPointError, OverflowError) as error:
         raise ValueError("Grade parameters are not representable as float32") from error
     return PreparedParameters(pixels)

@@ -163,7 +163,7 @@ class Graph:
         self.cache = {}
         self.images = []
         self.helper_groups = []
-        # Composed by the product's fixed Stage 2 builder. Generic immutable
+        # Composed by the product's fixed Grade builder. Generic immutable
         # graphs retain their existing constants and numerical optimizations.
         self.parameters = None
 
@@ -836,6 +836,6 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
 
 def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
     """Build the complete current six-stage Grade node group."""
-    from .stage2_graph import build_stage2_group
+    from .grade_graph import build_grade_group
 
-    return build_stage2_group(prepared, tree_type, name=name)
+    return build_grade_group(prepared, tree_type, name=name)

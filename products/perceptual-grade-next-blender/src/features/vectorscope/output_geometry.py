@@ -47,13 +47,22 @@ def marker_scale(rect, scale):
     return min(scale, rect[2] / 128.)
 
 
+def _radius(deficit, share):
+    # Project RGB = white - deficit * primary onto the native xy ray.
+    # Radius one is the actual secondary. Share is the primary's fraction
+    # of the tristimulus sum of white, not its relative luminance.
+    return deficit * (1. - share) / (1. - share * deficit)
+
+
 @lru_cache(maxsize=24)
 def _ray(rect, space, name, scale):
     """Map 0, 1 and 2 to native white, the RGB secondary and the outer stop."""
     x, y, width, height = rect
     unit = width / output_scope.X_MAX
     rgb = tuple(float(i != HUES.index(name)) for i in range(3))
-    secondary = linear.xy(linear.mv(linear.rgb_to_xyz(space), rgb))
+    matrix = linear.rgb_to_xyz(space)
+    share = sum(row[HUES.index(name)] for row in matrix) / sum(map(sum, matrix))
+    secondary = linear.xy(linear.mv(matrix, rgb))
     origin = _move((x, y), linear.SPACES[space][1], unit)
     boundary = _move((x, y), secondary, unit)
     length = math.dist(origin, boundary)
@@ -61,20 +70,20 @@ def _ray(rect, space, name, scale):
     # Shorten only the outer segment where a full second radius would
     # leave the chart. Keep room for both ends of the limit cross-tick.
     size = marker_scale(rect, scale)
-    outer = length
+    outer = length * (_radius(2., share) - 1.)
     for b, d, low, high in zip(boundary, direction, (x, y), (x + width, y + height)):
         if d:
             edge = high - 9 * size if d > 0 else low + 9 * size
             outer = min(outer, (edge - b) / d)
-    return origin, boundary, direction, length, outer, size
+    return origin, boundary, direction, length, outer, size, share
 
 
 def _guide(rect, space, name, settings, scale):
-    origin, boundary, direction, inner, outer, size = _ray(rect, space, name, scale)
+    origin, boundary, direction, inner, outer, size, share = _ray(rect, space, name, scale)
     normal = -direction[1], direction[0]
     threshold, limit = name + "_threshold", name + "_limit"
-    inside = (1. - getattr(settings, threshold)) * inner
-    outside = (getattr(settings, limit) - 1.) * outer
+    inside = (1. - _radius(getattr(settings, threshold), share)) * inner
+    outside = (_radius(getattr(settings, limit), share) - 1.) * outer / (_radius(2., share) - 1.)
     # Separate the strokes along their own normals while keeping the
     # authored points on the ray. At zero, fan around the white marker.
     split = max(0., 1. - (inside + outside) / (8 * size))
@@ -153,7 +162,14 @@ def drag_value(rect, space, field, value, dx, dy, scale):
         position = roll_off_position(value) + dx / rect[2]
         return low * (high / low) ** min(1., max(0., position))
     name, control = field.split("_")
-    _, _, direction, inner, outer, _ = _ray(rect, space, name, scale)
+    _, _, direction, inner, outer, _, share = _ray(rect, space, name, scale)
     delta = dx * direction[0] + dy * direction[1]
-    length = inner if control == "threshold" else outer
-    return min(high, max(low, value + delta / length))
+    if delta == 0.:
+        return value
+    length = inner if control == "threshold" else outer / (_radius(2., share) - 1.)
+    radius = _radius(value, share) + delta / length
+    if radius <= _radius(low, share):
+        return low
+    if radius >= _radius(high, share):
+        return high
+    return radius / (1. - share + share * radius)

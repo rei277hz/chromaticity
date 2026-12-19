@@ -20,9 +20,15 @@ class ExpectedGrade:
     def __init__(self, extension):
         prepare = importlib.import_module(extension.__name__ + ".kernel.prepare").prepare
         self.prepare = lru_cache(maxsize=8)(prepare)
+        self.output = importlib.import_module(extension.__name__ + ".kernel.output")
+
+    def analyze(self, settings, pixels):
+        grade = self.prepare(settings)
+        rgb = self.output.output_rgb(grade.forward_rgb(pixels))
+        return rgb, grade.appearance_from_rgb(rgb)
 
     def pixel(self, settings, color):
-        return self.prepare(settings).forward_rgb(np.asarray(color).reshape(1, 1, 4))[0, 0]
+        return self.analyze(settings, np.asarray(color).reshape(1, 1, 4))[0][0, 0]
 
 
 def encoded_rgb(color, exposure=0.0):
@@ -379,7 +385,8 @@ class ScopePointer:
     def drag_control(self, control, node, delta, *, cancel=False):
         start = self.control_point(control, node)
         end = tuple(value + change for value, change in zip(start, delta))
-        before = self.settings(node)
+        snapshot = self.nodes._output_settings if control in self.nodes.OUTPUT_LIMITS else self.settings
+        before = snapshot(node)
         window_key = self.window.as_pointer()
         yield from self.press_at(start, control, node)
         self.event_at("MOUSEMOVE", "NOTHING", end)
@@ -387,7 +394,7 @@ class ScopePointer:
         while self.nodes._gesture_token(window_key) is None:
             assert self.clock.now() < deadline, ("Gizmo control did not begin", control)
             yield .05
-        after = self.settings(node)
+        after = snapshot(node)
         assert before != after, ("Gizmo control did not edit settings", control)
         if cancel:
             self.event_at("ESC", "PRESS", end)
@@ -397,7 +404,7 @@ class ScopePointer:
         while self.nodes._gesture_token(window_key) is not None:
             assert self.clock.now() < deadline, ("Gizmo control did not finish", control)
             yield .05
-        assert self.settings(node) == (before if cancel else after), control
+        assert snapshot(node) == (before if cancel else after), control
         return after
 
     def settings(self, node):

@@ -170,9 +170,10 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_settings.saturation_contrast = 0.5
         original_grade.pg_settings.highlight_chroma = -0.125
         original_grade.pg_settings.tone_crossover_width = 1.75
-        original_grade.pg_settings.limit_to_gamut = False
         original_grade.pg_settings.adaptance_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
+    shared.limit_to_gamut = False
+    shared.yellow_limit = 1.75
     controls = original_grade.pg_settings
     projected = nodes.project_warp(nodes._warp_settings(controls), active_field="radial_hue_offset",
                                    active_index=0, requested=75.0)
@@ -185,6 +186,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     expected = _settings(nodes, original_grade)
     other = nodes.create_node(tree)
     other.pg_grade = original_grade
+    assert other.limit_to_gamut and other.yellow_limit == 1.
     parent = tree.nodes.new("NodeFrame")
     shared.parent = parent
     shared.location = (25.0, -75.0)
@@ -226,6 +228,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert nodes.PG_OT_convert_grade.execute(operator, context) == {"FINISHED"}, errors
     local = tree.nodes[original_name]
     assert nodes._is_per_node_grade_node(local)
+    assert not local.limit_to_gamut and local.yellow_limit == 1.75
     assert_subtract_inputs(local)
     assert _edges(tree) == original_edges
     _assert_values(_settings(nodes, local), expected)
@@ -458,7 +461,9 @@ def prepare_persistence(nodes, trees):
         shared.pg_grade.pg_linear.exposure = 0.4375
         shared.pg_grade.pg_tone.fit = -1
         shared.pg_grade.pg_settings.saturation_contrast = 0.625
+        shared.magenta_limit = 1.625
         local = nodes.convert_grade_node(shared, "NODE")
+        assert local.magenta_limit == 1.625
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)
         local.exposure = 1.4375
@@ -467,16 +472,21 @@ def prepare_persistence(nodes, trees):
         fixtures.append({
             "tree": tree.name, "node": local.name, "type": local.bl_idname,
             "values": _settings(nodes, local), "keyed": True,
+            "output": nodes._output_settings(local),
             "frames": ((frame, 0.4375), (frame + 2, 1.4375)),
         })
         local = nodes.create_per_node_node(tree)
         local.exposure = -0.625
         local.fit = 2
+        local.cyan_threshold = .375
+        local.limit_to_gamut = False
         shared = nodes.convert_grade_node(local, "DATABLOCK")
+        assert not shared.limit_to_gamut and shared.cyan_threshold == .375
         shared.name = "Saved converted static Grade"
         fixtures.append({
             "tree": tree.name, "node": shared.name, "type": shared.bl_idname,
             "values": _settings(nodes, shared.pg_grade), "keyed": False,
+            "output": nodes._output_settings(shared),
         })
     assert not nodes._drain_preparations()
     return fixtures
@@ -489,6 +499,8 @@ def check_persistence(nodes, fixtures, assert_grade_current):
         assert node.bl_idname == fixture["type"]
         owner = node if fixture["keyed"] else node.pg_grade
         _assert_values(_settings(nodes, owner), fixture["values"])
+        assert nodes._output_settings(node) == fixture["output"]
+        assert nodes._output_bound(node)
         assert_grade_current(node)
         if fixture["keyed"]:
             animation = tree.animation_data

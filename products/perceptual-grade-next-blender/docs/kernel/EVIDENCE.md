@@ -1,5 +1,9 @@
 # Audit follow-up and fixed-field cost rerun — 2026-10-30
 
+These measurements describe retired implementations. For the current contract
+and remote verification commands see [Native nodes](README.md) and
+[RGB Output](OUTPUT.md). Names and paths below refer to historical artifacts.
+
 ## Historical schema-6 contract and acceptance — 2026-11-17
 
 Next uses **field layout schema 6** and **parameter schema 4**. Adaptance has
@@ -10,7 +14,7 @@ excluding the shared output-boundary image. Runtime never chooses a smaller
 Adaptance layout from the authored settings. The other fixed role dimensions
 remain scalar/Tone 512 × 1, Color 8193 × 2, Web 4097 × 32 and toes 1537 × 1.
 
-The Stage 3 implementation preserves exact-zero Adaptance support, stable
+The Color implementation preserves exact-zero Adaptance support, stable
 reflected-H response differences, and reference H–K repair **before** the final
 Web Scale. It carries J_A explicitly through disabled stages and inactive
 repair; positive Scale multiplies J_A directly and energy by its square.
@@ -33,7 +37,7 @@ all 18 source-carrier live evaluations in 226.453 s, and five transport checks,
 with four remote commands and zero local commands. Auto retains 0.01 and Full
 `1e-4` acceptance. These are correctness-workload timings, not edit latency.
 
-The parameterized static suite splits the current Stage 3 methods across
+The parameterized static suite splits the Color methods across
 interface, Shader, Compositor, and extreme targets; publication/save-load keeps
 its separate two-method target. Basic guarded parity retains 3 ppm with an
 independent `1e-4` RGB gate. The extended active-Color extreme test retains
@@ -60,17 +64,17 @@ speed.
 The authoritative layouts are in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py); the four-role bank
 contract is in
-[`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+[`src/kernel/grade_parameters.py`](../../src/kernel/grade_parameters.py).
 See the [product README](../../README.md) and
 [Technical Report](../../../perceptual-grade-book/docs/book/src/development/next-policies.md)
 for current publication and output behavior.
 
-## Stage 2/3 contract at schema-6 acceptance
+## Tone and Color contract at schema-6 acceptance
 
-Next uses field layout schema 7 and parameter schema 6. Stage 2 applies the
+Next uses field layout schema 7 and parameter schema 6. Grade applies the
 full H–K Tone curve and then Unified Chroma. Saturation Crossover uses the
 compressed HDR Color Picker coordinate. C Tone Crossover uses normalized
-output-neutral J, with `1` representing `J=100`. Stage 3 retains Warp and
+output-neutral J, with `1` representing `J=100`. Color retains Warp and
 Adaptance.
 
 The 512 x 1 scalar/Tone image packs two texels of Unified Chroma controls. The
@@ -85,9 +89,9 @@ Compression.
 The authoritative layouts are in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py); the four-role bank
 contract is in
-[`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+[`src/kernel/grade_parameters.py`](../../src/kernel/grade_parameters.py).
 The records below retain their original source identities and certify schema 6.
-They do not certify the current schema-10 Stage 3B implementation.
+They do not certify the historical schema-10 chart-space Color implementation.
 
 All studies below retain their original source identities, numeric results,
 failure witnesses and receipt paths. References to “current” within those
@@ -206,7 +210,7 @@ Candidate generation is the fresh all-active pure-generation median.
 
 All current CPU baseline rows pass final RGB. Toe 768 introduces **four** failed rows at alternating Web extremes in Rec.2020 and ACEScg, both contexts. Boundary 257 × 161 introduces **two** failed rows at `adaptance_half_1.0` in ACEScg, both contexts. Boundary 129 × 81 introduces **six** failed rows: that case in both ACEScg and Rec.2020, plus `exposure_0_6` in ACEScg, both contexts. All candidate rows remain finite and pass containment/alpha checks, with exactly zero validity/saturation flag changes.
 
-The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries failed the `2e-5` corrected-radius limit in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. Current boundary acceptance is described in [BOUNDARY.md](BOUNDARY.md#independent-acceptance). These scalar values precede Color/view/PQ and are not HDR code errors.
+The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries failed the `2e-5` corrected-radius limit in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. These scalar values precede Color/view/PQ and are not HDR code errors.
 
 The **0.05-code value is a diagnostic comparison in this study**. Tone, Web parameters and boundary retain their own scalar/local requirements. Existing Color, toe and Compact admission policies—including their explicitly frozen historical baselines—remain unchanged. This report promotes no candidate; runtime sizes stay fixed. Reduced Color-field scalar/local audits are not rerun by this HDR sweep, so absent scalar failures there do not certify scalar accuracy.
 
@@ -1355,47 +1359,6 @@ pass two architecture and four timing-summary tests. All three new tool targets
 build; changed Python files pass syntax and whitespace checks. These scoped
 checks do not replace the historical full lifecycle/local-stage acceptance.
 
-## Buck2 native dependencies and reproduction
-
-[third_party/BUCK](../../third_party/BUCK) now pins 17 Debian 13 amd64 packages by
-URL/SHA-256 and exposes their X11/GL loader libraries through the Linux `bpy`
-dependency. [The extractor](../../tools/blender-build/unpack_native_libraries.py)
-validates the required sonames and writes hashes for the actual shared-library
-payloads. Native CPU evaluation runs through Buck without a manually supplied
-library path. The ABI manifest SHA-256 is
-`946f54ec512f73ea42fa31fe104b80fac4068849102b80c3ae7acd838c979495`.
-The pinned closure requires glibc 2.38 or newer (verified ELF symbol versions);
-this run uses glibc 2.41. Libc and graphics drivers remain platform dependencies.
-This is Debian 13 CPU coverage, not physical GPU/Metal or older Linux acceptance.
-
-Run the accuracy work separately from timing:
-
-```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:audit_fields -- \
-  --output-dir buck-out/persistent-grade-evidence/field-audit-rerun
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 0-7 \
-  buck2 run //products/perceptual-grade-next-blender/tools/reports:field_effects -- \
-  --output-dir buck-out/persistent-grade-evidence/field-effects-web-final \
-  --audit-report buck-out/persistent-grade-evidence/field-audit-rerun/report.json \
-  --samples 1024 --fields 'Web parameters' 'Web toes' --coarse
-buck2 run //products/perceptual-grade-next-blender/tools/reports:gate_sensitivity -- \
-  --output-dir buck-out/persistent-grade-evidence/gate-sensitivity-accepted \
-  --samples 1024 --spaces 'Linear Rec.709' 'Linear Rec.2020' ACEScg
-buck2 run //products/perceptual-grade-next-blender/tools/reports:full_evaluate -- \
-  --output-dir buck-out/persistent-grade-evidence/full-cpu-rerun --jobs 3
-# Run after the above commands finish; full_evaluate exits nonzero on node budget.
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 0-7 \
-  buck2 run //products/perceptual-grade-next-blender/tools/reports:preparation_costs -- \
-  --output-dir buck-out/persistent-grade-evidence/preparation-costs-final --repeats 5
-```
-
-Choose eight available CPUs on a host with a different affinity mask and retain
-that mask in the timing report. Native fixture construction timings in the
-correctness reports are diagnostic. The affinity smoke found large host
-scheduling overhead with unrestricted CPUs; it is not an interactive benchmark.
-
----
-
 # Historical persistent grading and fixed layouts — 2026-10-29
 
 This section preserves the original 32,768-parameter / 524,288-toe source scope.
@@ -1585,124 +1548,7 @@ fixture.
 
 ---
 
-# Previous build-time boundary and 1D-only Web handoff — 2026-10-29
-
-The following handoff receipts are historical. Their references to current
-sources, acceptance and layouts describe that 2026-10-29 revision.
-
-**The two-change handoff is ready: all 57 tests and all six numerical reports
-pass, and the updated benchmark is recorded. The original full-grade node budget
-remains unmet. The earlier 2D-enabled successful delivery below is historical.** This handoff moves
-fixed boundary generation into Buck2 and deletes the optional 2D Web path. It
-does not change the reference equations, native correction, H–K guard, numerical
-gates or input domain. The user explicitly authorized oversized complete graphs
-temporarily so the 1D implementation remains evaluable for the next developer.
-
-## Resource and API changes
-
-`//products/perceptual-grade-next-blender:boundary_resource` produces
-`output_boundary.npz` and its generation/validation report. Portable `:code`
-feeds `:boundary_generator`; packaged `:runtime` depends on the resulting asset.
-Runtime `prepare_boundary(fl, aw, gamma)` loads immutable geometry and validates
-its resource contract. It never regenerates a missing/incompatible asset or runs
-the dense generation gate. The generated asset's checksum is part of current
-numerical evidence. Geometry remains 513 × 321 RGBA32F, **2,634,768 pixel bytes**;
-resource file size, native image allocation and pixel payload are distinct.
-
-`prepare(..., web_atlas=...)`, `prepare_web_map`, prepared Web maps and the native
-2D branches/retry have been removed. All active Web evaluation uses the retained
-1D coefficient/toe fields. Generic 2D sampling remains necessary for the fixed
-output-boundary seed. Host geometry can be reused across grades, but each native
-group still owns its independently packed image.
-
-## Acceptance and reproduction
-
-Current full reports expose `numerical_passed`, `node_budget_passed` and combined
-`passed`. The node gate remains `<1000`; excess is `max(0, expanded_nodes - 999)`.
-The builder temporarily permits oversized graphs, and every such case still
-receives full numerical evaluation. Combined acceptance and the full-report CLI
-remain unsuccessful if either numerical or cost requirements fail. The explicit
-raw Stage 1–2 budget is unchanged.
-
-Use the packaged runtime and preserve report output even when the budget gate
-fails:
-
-```sh
-buck2 build //products/perceptual-grade-next-blender:boundary_resource --show-output
-buck2 test //products/perceptual-grade-next-blender/tests:preparation //products/perceptual-grade-next-blender/tests:color_preparation //products/perceptual-grade-next-blender/tests:boundary_resource //products/perceptual-grade-next-blender/tests:architecture
-buck2 test //products/perceptual-grade-next-blender/tests:color_stages //products/perceptual-grade-next-blender/tests:guards //products/perceptual-grade-next-blender/tests:saturation //products/perceptual-grade-next-blender/tests:full -- --timeout 1800
-buck2 run //products/perceptual-grade-next-blender/tools/reports:full_evaluate -- --output-dir buck-out/nodes-1d-handoff/full-cpu --jobs 3
-buck2 run //products/perceptual-grade-next-blender/tools/reports:full_evaluate -- --output-dir buck-out/nodes-1d-handoff/full-ui --ui-boundaries --warm-runs 0 --jobs 3
-buck2 build //third_party:xvfb_linux --show-output
-buck2 build //products/perceptual-grade-next-blender/tools/reports:benchmark_report --show-output
-```
-
-On Linux, replace `/path/to/built/xvfb` below with the directory printed by the
-Xvfb build above, then run the GPU evaluator directly:
-
-```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:gpu_evaluate -- --full --output-dir buck-out/nodes-1d-handoff/full-gpu --xvfb /path/to/built/xvfb
-```
-
-The `:full_report`, `:full_ui_report` and `:full_gpu_report` generation targets
-currently fail by design because combined acceptance includes the unmet node
-budget; Buck may not publish their declared outputs. Direct evaluator commands
-also return nonzero on that budget failure, but their explicit output directories
-retain the complete receipts. Current exact launcher commands, including the
-resolved Xvfb path, are recorded in the report-run artifacts.
-
-Current artifacts belong under `buck-out/nodes-1d-handoff/`. This checkout used
-`buck2 --isolation-dir nodes-handoff ...` after the existing default daemon
-stalled while initializing its materializer; no repository configuration was
-changed. The commands above use the normal default isolation directory; add that
-option to reproduce that build cache. The final portable resource/architecture
-checks used the independent `nodes-boundary-portable` isolation directory.
-The numerical/native checks and benchmark below are complete. Do not substitute the historical
-53-test/six-report result or 998-node maximum below for current receipts.
-
-The boundary generation report **passed** for the source revision recorded
-below. The current cube-boundary accuracy gate supersedes the corrected-radius
-limit in this receipt. See [Independent acceptance](BOUNDARY.md#independent-acceptance).
-The seven producer-source identities were stable throughout generation. Build
-`3d695fd7-9268-4ce1-af0a-d10a441c3587` produced this report while running the five
-portable resource tests, which pass in 9.687 seconds. The exact producer command
-and source/stable artifact mapping are in the [provenance receipt](../../../../buck-out/nodes-1d-handoff/boundary/provenance.json).
-
-| Generated resource measurement | Value |
-| --- | ---: |
-| Archive bytes | 1,632,257 |
-| RGBA32F pixel bytes | 2,634,768 |
-| Build-time geometry generation and gate | 8.04786 s |
-| Validation probes | 183,680 |
-| Corrected-radius maximum / historical limit | `1.06238660e-5` / `2e-5` |
-| Seed maximum error | `5.82131852e-8` |
-
-Asset SHA256:
-`40b78e6864e8b5bab92dad3dd12ab886ff22c9064b8f1a8b4b503a01b66df04c`.
-See the [generated asset](../../../../buck-out/nodes-1d-handoff/boundary/output_boundary.npz),
-[generation report](../../../../buck-out/nodes-1d-handoff/boundary/report.json) and
-[portable resource test log](../../../../buck-out/nodes-1d-handoff/boundary-portable-tests.log).
-The 8.05-second generation ran alongside other build work and is not an isolated
-performance benchmark. An earlier source-current report measured 5.58748 seconds
-and is archived separately; both generated identical asset bytes. The
-[initial build log](../../../../buck-out/nodes-1d-handoff/boundary-build-isolated.log)
-records an earlier generator revision with identical asset bytes and no generation
-timer; it is not the producer receipt for either timed report.
-
-The **seven portable tests pass**: five `tests:boundary_resource` checks in the
-producer build above and two `tests:architecture` checks in build
-`7ca4cf36-6556-4bfd-8fc3-0a182378a9c3`. They cover deterministic generation,
-invalid-resource rejection, immutable data, package ownership, private relocation
-and loading without Blender. The [portable test receipt](../../../../buck-out/nodes-1d-handoff/portable-tests.json)
-records exact test/log/source hashes and the separate earlier visibility failure
-and queued cancellation; neither earlier attempt is counted as the final pass.
-
-Native checks encountered cold-start filesystem waits and host I/O contention;
-these delays do not measure node evaluation cost. The
-[I/O observation receipt](../../../../buck-out/nodes-1d-handoff/io-observations.json)
-records observed worker progress, device activity and diagnostic limits. Run the
-image-sized benchmark after owned correctness jobs finish, and do not infer that
-external host activity was absent merely because those jobs have stopped.
+## Historical 1D Web measurements — 2026-10-29
 
 ## Current unit and internal acceptance
 
@@ -1741,7 +1587,7 @@ current evaluation timings are reported separately.
 All six reports **pass numerically**, preserving the full historical case corpus,
 authored settings and input-pixel identities. The three complete-grade reports
 **fail combined acceptance solely on the original node budget**; their numerical
-work is complete. The raw Stage 1–2 reports pass both numerical and cost gates.
+work is complete. The raw Linear and Tone reports pass both numerical and cost gates.
 
 | Report | Cases × samples | Worst normalized RGB error | Numerical | Original node budget |
 | --- | ---: | ---: | --- | --- |
@@ -1919,7 +1765,7 @@ The full RGB metric is `max(abs(actual-reference))/(1+max(abs(reference)))`.
 Every sample remains subject to `1e-4`, including saturation and boundary
 projection; there is no near-pole exclusion. The unchanged float64 oracle composes
 Linear, signed appearance, Tone, Color, H–K repair and cube projection explicitly,
-without the reference input repair. The raw Stage 1–2 regression retains its
+without the reference input repair. The raw Linear and Tone regression retains its
 separate response-magnitude ≤300 contract and reports pole stress separately.
 
 The worst full UI result is `web_log_scale_+1`, Linear Rec.709, Shader, pixel 865.
@@ -1981,7 +1827,7 @@ Accumulated unsaturated raw errors are informational, as explicitly agreed:
 Strong scale and near-pole response transforms amplify earlier rounding; these
 are neither final RGB errors nor additional `1e-5` local gates. Absolute and
 relative energy errors, worst inputs and every local/raw comparison are retained
-in [color-metrics.json](../../../../buck-out/nodes-stage3-final/color-metrics.json).
+in color-metrics.json (`color-metrics.json`).
 Saturated raw states deliberately differ from the unchanged float64 reference:
 four constructed cases have energies near `1.63e40`, `2.27e39`, `−2.87e40` and
 `−1.23e40`; native energy is signed `FLT_MAX` with explicit flags. They still
@@ -1989,7 +1835,6 @@ pass the full guarded RGB gate.
 
 All five CPU guard tests and 14 GPU guard cases passed at this revision. The
 current face accuracy gate supersedes the historical radius limit below.
-See [Independent acceptance](BOUNDARY.md#independent-acceptance).
 
 | Guard check | Historical gate | CPU maximum | Available GPU maximum |
 | --- | ---: | ---: | ---: |
@@ -2000,8 +1845,8 @@ See [Independent acceptance](BOUNDARY.md#independent-acceptance).
 
 The geometry field passes 183,680 independent preparation probes with radius
 error `1.06239e-5`. Native radius and Pole Margin describe the returned result,
-including neutral fallback. See [BOUNDARY.md](BOUNDARY.md) and the GPU
-[guard receipt](../../../../buck-out/nodes-stage3-final/full-gpu/guard-internal.json).
+including neutral fallback. See the historical GPU
+guard receipt (`full-gpu/guard-internal.json`).
 
 ## Node and resource costs
 
@@ -2047,8 +1892,8 @@ architecture (2). The concurrent Color target hit the external runner's default
 seven-test direct rerun against the same pinned Buck-built dependencies passed
 in 619.584 seconds, with matching start/end runtime, oracle and test-source
 hashes. This completes **53 tests**; no numerical gate changed. The
-[direct log](../../../../buck-out/nodes-stage3-final/color-tests-direct.log) and
-[color metrics](../../../../buck-out/nodes-stage3-final/color-metrics.json) retain the
+direct log (`color-tests-direct.log`) and
+color metrics (`color-metrics.json`) retain the
 exact command, interpreter/launcher identities and archive hashes. This rerun
 does not claim a new Buck build ID. Future Buck reproduction can use
 `buck2 test //products/perceptual-grade-next-blender/tests:color_stages -- --timeout 1800`.
@@ -2063,22 +1908,22 @@ All six reports are from build `56e0c120-2ec1-4409-b8ba-220a642e5462`. They shar
 21 runtime/evaluator source hashes and 10 oracle hashes, all matching the checkout.
 Oracle hashes also match the initial development baseline. All recorded identities match the checkout.
 Full reports and GPU guard receipts also pass start/end source checks. The
-[report summary](../../../../buck-out/nodes-stage3-final/reports-summary.json) records
+report summary (`reports-summary.json`) records
 canonical paths, stable copies, complete identities, errors, resource costs and
 individual report SHA256 digests. Stable reports are:
 
-- [Full CPU](../../../../buck-out/nodes-stage3-final/full-cpu/report.json),
-  [full UI](../../../../buck-out/nodes-stage3-final/full-ui/report.json), and
-  [full GPU](../../../../buck-out/nodes-stage3-final/full-gpu/report.json).
-- [Raw CPU](../../../../buck-out/nodes-stage3-final/raw-cpu/report.json),
-  [raw UI](../../../../buck-out/nodes-stage3-final/raw-ui/report.json), and
-  [raw GPU](../../../../buck-out/nodes-stage3-final/raw-gpu/report.json).
-- [GPU sampling checks](../../../../buck-out/nodes-stage3-final/full-gpu/sampling.json)
-  and [GPU internal guards](../../../../buck-out/nodes-stage3-final/full-gpu/guard-internal.json).
+- Full CPU (`full-cpu/report.json`),
+  full UI (`full-ui/report.json`), and
+  full GPU (`full-gpu/report.json`).
+- Raw CPU (`raw-cpu/report.json`),
+  raw UI (`raw-ui/report.json`), and
+  raw GPU (`raw-gpu/report.json`).
+- GPU sampling checks (`full-gpu/sampling.json`)
+  and GPU internal guards (`full-gpu/guard-internal.json`).
 
 Earlier failed/interrupted runs are retained under the development directory and
 `pre-json-fix/`, `full-ui-json-failure/`, and earlier sampler archives. They do not
-replace the final source-bound receipts above. Historical Stage 1–2 evidence
+replace the final source-bound receipts above. Historical Linear and Tone evidence
 below retains its original source scope.
 
 ## Image-sized evaluation cost
@@ -2140,10 +1985,10 @@ baseline subtraction, isolated-shader timing, hardware-GPU timing or product
 latency claim is made. The earlier ZIP run is archived as a partial diagnostic
 and is not mixed into these results.
 
-[Benchmark JSON](../../../../buck-out/nodes-stage3-final/benchmark/report.json),
-[summary](../../../../buck-out/nodes-stage3-final/benchmark-summary.json),
-[host/provenance](../../../../buck-out/nodes-stage3-final/benchmark-host.json), and
-[individual processes](../../../../buck-out/nodes-stage3-final/benchmark/processes/)
+Benchmark JSON (`benchmark/report.json`),
+summary (`benchmark-summary.json`),
+host/provenance (`benchmark-host.json`), and
+individual processes (`benchmark/processes/`)
 contain the complete receipts. The final benchmark JSON SHA256 is
 `20deba473bda998e4762d83774beca936b77f9dfaa5ff7aa6d24b7c5d7754309`.
 
@@ -2188,7 +2033,7 @@ including interface nodes, texture sampling, adapters, alpha and diagnostics.
 Reset wrappers use 31/33 nodes; linear-only wrappers use 39/41. A packed active
 Tone texture occupies 16 KiB. The 300-node cap passes; the aspirational 200-node
 target is not reached. The worst wrapper leaves 735 additional nodes while
-keeping a future complete graph below 1000. At that delivery, Stage 3's actual
+keeping a future complete graph below 1000. At that delivery, Color's actual
 fit was untested; the current complete-stage evidence above supersedes that scope.
 
 The UI report's largest preparation scalar error is `7.1370e-6`. Independent

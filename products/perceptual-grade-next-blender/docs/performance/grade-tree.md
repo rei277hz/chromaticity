@@ -1,8 +1,9 @@
 # Grade node tree benchmark
 
 The benchmark runs the packaged extension in separate background Blender sessions
-for Shader and Compositor. Each shared Grade starts from a fixed, non-neutral
-Linear Rec.709 reference with Tone and Color controls active. Each case changes
+for Shader and Compositor. Each shared Grade starts from a fixed
+Linear Rec.709 reference. Output remains at its node defaults because
+these measurements require an edit that prepares and publishes a Grade. Each case changes
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
@@ -10,20 +11,11 @@ report includes the reference settings and edit values.
 
 - **Node counts.** Every surviving kernel node counts once, under the first
   construction phase that emitted it. Linear includes the appearance encoding,
-  Tone includes Unified Chroma, and the Stage 3 Color aggregate includes Warp,
-  Adaptance, Scale, chart-state conversion, and H-K repair. A separate detail
-  table splits that aggregate into Web, Adaptance, Scale, chart state, H-K
-  repair, and remaining Color nodes. Separate counts cover parameter binding
-  setup, group endpoints, output projection and guarding, alpha restoration,
-  and scope support. The Gizmo captures the Grade input and computes the
-  vectorscope, Tone histogram, and appearance distribution from that capture.
-  Opening it adds zero nodes to the resident Grade kernel. Its temporary
-  capture graph belongs to the isolated capture worker.
-- **Helper bytes.** Each row gives the role, bank, dimensions, format, and raw
-  pixel bytes. The two mutable banks each hold parameter, Web, Web toe, and
-  Adaptance images. The fixed output boundary and Adaptance inverse lookup
-  each have one image per Grade kernel, shared by both banks. The inverse
-  lookup comes from the generated template and needs no preparation on edits.
+  followed by Warp, Tone, Adaptance and Appearance. Separate counts
+  cover parameter binding, group endpoints, decode, RGB Output and alpha
+  restoration. Scope capture adds no nodes to the resident Grade kernel.
+- **Helper bytes.** Each of the two banks holds one 512 × 1 RGBA32F
+  parameter image. Each image occupies 8,192 bytes of raw pixel storage.
   An edit can change
   the active payload by writing into an existing image. The report distinguishes
   payload changes, bytes written, time spent writing and packing, and replacement

@@ -61,7 +61,7 @@ class WarpRnaTests(unittest.TestCase):
         self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
         for value in (.05, .5, 1.):
             setattr(settings, name, value)
-            warp, adaptance, _, _ = self.host._stage2_settings(settings)
+            warp, adaptance, _ = self.host._nonlinear_settings(settings)
             self.assertEqual(warp.half_influence_saturation, value)
             self.assertFalse(warp.active)
             self.assertEqual(adaptance.half_influence_saturation, .25)
@@ -158,7 +158,7 @@ class WarpRnaTests(unittest.TestCase):
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
         settings.warp_exposure_stops_0 = -.5
         settings.warp_half_influence_saturation = .75
-        projected = self.host._stage2_settings(settings)[0]
+        projected = self.host._nonlinear_settings(settings)[0]
         self.assertTrue(self.kernel.certificate(projected))
         self.assertEqual(projected.exposure_stops, (-.5, 0., 0., 0., 0., 0.))
         self.assertEqual(projected.half_influence_saturation, .75)

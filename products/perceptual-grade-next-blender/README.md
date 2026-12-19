@@ -1,16 +1,14 @@
 # Perceptual Grade for Blender
 
 Grade and Grade Stack nodes appear in the Shader and Compositor Color Add
-menus. Regular Grade nodes apply the six-stage pipeline through the product's
-`kernel` package. Processing runs in the order Linear, Warp, Tone, Adaptance,
-Appearance, and Output. Stack entries use the same order with open-range
-intermediate results. Their optional limiter runs once after LUT interpolation
-and conversion back to the working space. Both node types use shared static
-Grade datablocks.
+menus. Regular Grade nodes apply Linear, Warp, Tone, Adaptance and
+Appearance, then decode to signed working RGB. Stack entries operate on
+open-range color in either direction. A Grade or Stack node applies its
+own Output once, after conversion back to the scene working space.
 The Add menus provide one Grade entry. Right-click a Grade node and choose
 **Convert to Node-Owned Grade** to give it independent settings and numeric keyframes
 in Blender's native animation editors. All variants use the same Grade controls and preparation
-model. Regular Grade controls remain disabled until a Grade datablock is selected.
+model. Output stays editable even without a linked Grade or any Stack entries.
 
 This is an alpha extension. Saved-file compatibility between alpha releases is
 not guaranteed, and controls may change or be removed without migration. Back
@@ -61,34 +59,35 @@ Appearance applies Saturation Contrast around Saturation Pivot. Shadow Chroma an
 adjustments in stops, weighted by lightness and saturation. Tone Crossover
 Width ranges from 0.25× to 2× and defaults to 1×.
 
-**Limit to Gamut** is on by default. It reduces chroma at fixed hue and
-achromatic lightness to fit the scene working space's `[0, 1024]³` RGB cube.
-The target follows Linear Rec.709, Linear Rec.2020, or ACEScg. Turn limiting
-off to bypass both compression and clipping and retain signed and over-range
-colors. Grade Stack keeps forward and inverse entries open-range and applies
-its own Output settings once after LUT interpolation and conversion back to
-the working space.
+**Limit to Gamut** is on by default. In Linear Rec.709, Linear Rec.2020 or
+ACEScg, it keeps the largest positive channel and clips negative channels to
+zero. A nonpositive peak gives black. Disable it to keep signed RGB.
 
-The Output panel provides a **Threshold** and **Limit** for each of
-Magenta, Yellow and Cyan. Their influence follows the local gamut boundary
-at the pixel's hue and lightness. All three Limits start at 1 for hard
-clipping. Raise a Limit to begin compressing colors inside the gamut.
+Raise **Cyan Limit** to soften the red channel as it approaches zero.
+**Magenta** controls green and **Yellow** controls blue. Each uses the deficit
+`1 − channel / peak`. The three channels can change independently, so hue
+and lightness can shift. There is no upper gamut clamp.
 
 | Control | Default | Range | Effect |
 | --- | --- | --- | --- |
-| Threshold | 0.8 | 0–1 | Fraction of boundary chroma where compression begins |
-| Limit | 1 | 1–2 | Multiple of boundary chroma that maps to the boundary |
+| Threshold | 0.8 | 0–1 | Deficit where the channel starts to lift |
+| Limit | 1 | 1–2 | Deficit where the channel reaches zero |
 | Roll-off | 1.2 | 0.5–4 | Shared curve shape. Higher values sharpen the transition. |
 
-For example, set all three Limits to 1.25 and leave Thresholds at 0.8.
-If boundary chroma is 100, compression begins above 80 and inputs of 125
-or more map to 100.
+With Cyan Limit at 1.25, Cyan Threshold at 0.8 and a peak of 1, red starts
+to lift below 0.2 and reaches zero at −0.25. Setting either control to 1
+restores hard clipping for that channel.
+
+Output stays on the individual node through Grade selection, unlinking and
+ownership conversion. The controls are static even with Auto Key enabled.
+Edits leave the shared Grade and Stack LUT unchanged. A bake records the
+node's Output settings along with its other dependencies.
 
 The [Output Gizmo](docs/GIZMO_DESIGN.md#output-chromaticity-diagram) plots
 colored density on a CIE 1931 xy diagram. Drag the short cyan, magenta or
 yellow tick from the working-space white point (Threshold 0) to the triangle
 edge (1). Drag the long tick from the edge (Limit 1) to the dashed track's
-end (2). The outer track shortens to fit. Crowded ticks separate sideways,
+end (2). The spacing follows the RGB mixture in xy. The outer track shortens to fit. Crowded ticks separate sideways,
 with lines pointing back to their true positions.
 
 The right column shows read-only values. Drag the logarithmic **Roll-off**
@@ -109,8 +108,8 @@ final Grade result, including the Linear vectorscope.
 
 Preparation uses one frozen settings snapshot to produce the complete Grade.
 Each Grade has two parameter banks, each containing one 512×1 RGBA32F image for
-the Tone table, Linear and Output matrices, stage flags, Adaptance targets,
-Appearance and Output controls, and Warp anchors. Shader and Compositor nodes
+the Tone table, Linear and decode matrices, stage flags, Adaptance targets,
+Appearance controls and Warp anchors. Shader and Compositor nodes
 that share a Grade use the same banks. Publication validates the inactive bank
 before switching the selector. File-load reconciliation checks the bank
 bindings, reader markers, selector, and kernel schema. Failed updates revoke the

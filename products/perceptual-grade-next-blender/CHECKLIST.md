@@ -4,14 +4,14 @@ Read [GOAL.md](GOAL.md) for the confirmed design. Paths here are relative to
 `products/perceptual-grade-next-blender/` unless stated otherwise. Run commands
 from the repository root.
 
-## Current working copy
+## Output and ownership
 
-- [x] Work remains uncommitted on local Sapling `main`, parent `b06fef2929dd`.
-  The working copy also contains the earlier compression port, Warp Bend
-  removal and handbook changes. Preserve these changes.
-- [x] Buck includes `src/features/vectorscope/output_geometry.py` in the
-  extension ZIP. **This source file is still untracked** and needs to be
-  included if a commit is requested later.
+- [x] Decode to signed RGB and apply the independent CMY shoulders once at
+  the consuming node. Grade parameters and Stack lookup data stay open.
+- [x] Store the switch and seven controls on each node. Reconcile private
+  inputs on publication, file load and render preflight. Track Output in
+  bake and capture dependencies.
+- [x] Include `src/features/vectorscope/output_geometry.py` in the extension.
 - [x] That module implements native secondary rays, shortened outer segments,
   offset ticks, hit testing, projected drag values and logarithmic Roll-off.
   `guides(rect, space, settings, scale)` returns C, M, Y in order. Each Guide
@@ -24,10 +24,10 @@ from the repository root.
   gestures. English and Simplified Chinese column headers are in `src/locales`.
 - [x] `src/features/grade/host.py` now returns
   `(working_space, OutputSettings, inspecting)` from `_scope_output_settings`.
-  The gesture path accepts one field from `OUTPUT_LIMITS`, selects the Grade
-  or Stack owner, and suppresses duplicate Stack refreshes during writes.
+  The gesture path accepts one field from `OUTPUT_LIMITS`, selects the consuming
+  node and updates its reader without requesting a new Grade or LUT.
   Installed tests in `runner.py` and `animation_runner.py` cover the tuple,
-  shared ownership, empty Stack, changed active entry, cancellation and bounds.
+  shared-reader isolation, empty Stack, changed active entry, cancellation and bounds.
 
 ## Interaction and verification
 
@@ -51,29 +51,14 @@ from the repository root.
   Affected Only shows soft compression, the original color during bypass
   and hard clipping after reset. Stack edits and inspection changes mark
   the trace as updating until the replacement is ready.
-- [x] The native Blender test verifies press-frame Auto Key, undo, redo and
-  the open Output page with fresh node wrappers. Reviewed GPU framebuffer
-  views at 560 × 500 and 280 × 232. The title and working-space label no
-  longer overlap. The shared header fits the full wordmark at default size.
-  Ticks draw above all guides and connectors.
-  `tests/installed/test_vectorscope_native.py` requires the new results.
+- [x] The native Blender test verifies static Output with Auto Key enabled, undo, redo and
+  the open Output page with fresh node wrappers.
 - [x] Updated `docs/GIZMO_DESIGN.md`, `README.md` and both handbook color
   guides in English and Simplified Chinese. They explain the guide ratios,
   shorter exterior tracks, tick separation, readouts, logarithmic slider,
   reset, cancellation and inspection.
-- [x] Checked the final package, test and policy results, formatting and `sl status`.
 
-## Validation record and commands
-
-The final run passed **17 targets** with no failures or skips. The log is
-`/tmp/pg-output-gizmo-header.log`. Coverage includes 136 vectorscope tests,
-native Blender interaction, installed and LTS coverage, localization and
-all four Shader and Compositor template parity checks. The formatting check
-and all 11 policy proof targets passed. Handbook edits are outside the
-next-Blender validation scope.
-
-The extension ZIP was built at
-`buck-out/v2/art/root/a8ac7ec86a6bee54/products/perceptual-grade-next-blender/__extension__/output/perceptual_grade.zip`.
+## Verification commands
 
 Read root `AGENTS.md`. Use only Buck2 remote execution for build, tests and
 proofs. Keep validation scoped to next-Blender. The fixed formatter runner
@@ -82,7 +67,7 @@ validators directly.
 
 ```sh
 buck2 test --remote-only --keep-going \
-  //products/perceptual-grade-next-blender/tests:{vectorscope,installed,installed_lts,installed_animation,installed_animation_lts,localization,architecture,policy_gesture,policy_coverage,package} \
+  //products/perceptual-grade-next-blender/tests:{output,preparation,stack_cpu,stack_gpu,vectorscope,installed,installed_lts,installed_animation,installed_animation_lts,localization,architecture,policy_gesture,policy_coverage,package} \
   //products/perceptual-grade-next-blender/tests:{vectorscope_native,localization_installed,localization_installed_lts} \
   //products/perceptual-grade-next-blender/tests:template_parity_{shader,compositor}_{grade,stack}
 buck2 run //tools/ci:format --

@@ -28,8 +28,8 @@ bpy.context.preferences.extensions.repos.new(
 )
 extension = importlib.import_module("bl_ext.pg_compositor.perceptual_grade")
 nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
-stage2_bindings = importlib.import_module(extension.__name__ + ".kernel.stage2_bindings")
-parameter_layout = importlib.import_module(extension.__name__ + ".kernel.stage2_parameters")
+grade_bindings = importlib.import_module(extension.__name__ + ".kernel.grade_bindings")
+parameter_layout = importlib.import_module(extension.__name__ + ".kernel.grade_parameters")
 grade_publisher = importlib.import_module(extension.__name__ + ".features.grade.publisher")
 errors = []
 assert addon_utils.enable(
@@ -80,7 +80,7 @@ PALETTE = np.asarray([
     (.125, .25, .5, 1), (-1e-8, 1e-8, 0, .5),
     (np.inf, .3, .4, .5), (.2, np.nan, .4, .75), (.2, .3, -np.inf, 1.),
 ], dtype=np.float32)
-CONFIGS = ("reset", "exposure", "tone", "anchors", "color")
+CONFIGS = ("reset", "exposure", "tone", "anchors", "steep", "color")
 SCENE_TREE = "Interactive Grade Root"
 NESTED_TREE = "Nested Grade Consumer"
 MATERIAL = "Shared Shader Consumer"
@@ -120,9 +120,9 @@ def parameter_image(node):
     else:
         selected = int(round(float(selector.inputs[0].default_value)))
     assert selected == active
-    readers = [item for item in tree.nodes if item.get(stage2_bindings.PARAMETER_READER)]
-    observed = {(item.get(stage2_bindings.PARAMETER_READER_BANK),
-                 item.get(stage2_bindings.PARAMETER_READER_ROLE)): item.image
+    readers = [item for item in tree.nodes if item.get(grade_bindings.PARAMETER_READER)]
+    observed = {(item.get(grade_bindings.PARAMETER_READER_BANK),
+                 item.get(grade_bindings.PARAMETER_READER_ROLE)): item.image
                 for item in readers}
     assert {(bank, role) for bank in (0, 1) for role in nodes.PARAMETER_ROLES} <= set(observed)
     assert all(observed[bank, role] == nodes.parameter_bank_images(banks[bank])[role]
@@ -157,13 +157,15 @@ def configure(name):
         grade.pg_linear.exposure = .5 if name == "exposure" else 1.
     if name == "tone":
         grade.pg_tone.fit = -1
-    elif name == "anchors":
-        for field, value in zip(nodes.TONE_LEVEL_FIELDS, (8., 40., 235., 1150.)):
+    elif name in ("anchors", "steep"):
+        # Input white is fixed at 203 nits. Keep the three editable landmarks
+        # in sync with the native Grade fixture and reject a changed layout.
+        highlights = 235. if name == "steep" else 1150.
+        for field, value in zip(nodes.TONE_LEVEL_FIELDS, (8., 40., highlights), strict=True):
             setattr(grade.pg_tone, field, value)
         grade.pg_tone.fit = 2
     elif name == "color":
         grade.pg_tone.fit = 1
-        grade.pg_settings.saturation_contrast = 1.125
         grade.pg_settings.highlight_chroma = -.0625
         grade.pg_settings.saturation_contrast = .875
         grade.pg_settings.adaptance_a_1 = .0625
@@ -313,7 +315,7 @@ def check_pixels(pixels, device, precision):
 def check_truth(pixels, name, device, precision):
     if name not in ("reset", "exposure"):
         return
-    # These in-gamut neutrals do not invoke boundary repair. They independently
+    # These neutrals pass unchanged through Output. They independently
     # anchor the CPU references and catch the old AUTO near-white collapse.
     expected = PALETTE[3:9].copy()
     expected[:, :3] *= 2.**(.5 if name == "exposure" else 0.)
@@ -606,11 +608,14 @@ def complete():
     baseline = reference_rows["rows"] if reference_rows else rows
     references = {row["config"]: np.asarray(row["pixels"], dtype=np.float32)
                   for row in baseline if (row["device"], row["precision"]) == ("CPU", "FULL")}
+    failures = []
     for row in rows:
         error = pixel_error(np.asarray(row["pixels"], dtype=np.float32), references[row["config"]])
         limit = .01 if (row["device"], row["precision"]) == ("GPU", "AUTO") else 1e-4
         row["normalized_rgb_error"] = error
-        assert error <= limit, (row["config"], row["device"], row["precision"], error)
+        if error > limit:
+            failures.append((row["config"], row["device"], row["precision"], error))
+    assert not failures, failures
     if phase == "exercise":
         result["automatic_updates"] = automatic_updates
         result["saved_settings"] = list(grade_settings())

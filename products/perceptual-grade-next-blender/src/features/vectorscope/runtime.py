@@ -15,7 +15,8 @@ import time
 import numpy as np
 
 from ...kernel.prepare import prepare
-from ...kernel.settings import D65, Settings
+from ...kernel.settings import D65, Settings, OutputSettings
+from ...kernel.output import inspect_output_rgb, output_rgb
 from ...policy.scheduler import admitted as task_admitted
 from ...runtime.publication import PublicationDeferred
 from . import analysis, appearance_scope, output_scope, routes, tone_scope, warp_scope
@@ -56,6 +57,7 @@ class _Payload:
     include_warp: bool = False
     include_output: bool = False
     affected_only: bool = False
+    output_settings: OutputSettings = OutputSettings()
 
     @property
     def space(self):
@@ -68,7 +70,7 @@ class _Payload:
         return _analyze_pixels(self.settings, rgba, final_pixels=self.final_pixels,
                                include_warp=self.include_warp,
                                include_output=self.include_output,
-                               affected_only=self.affected_only,
+                               affected_only=self.affected_only, output_settings=self.output_settings,
                                muted=bool(self.route.get("muted")))
 
 
@@ -117,7 +119,7 @@ def _capture_domain(route, space, affected_only=False):
 
 
 def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False,
-                    include_output=False, affected_only=False, muted=False):
+                    include_output=False, affected_only=False, muted=False, output_settings=OutputSettings()):
     """Apply the complete prepared Grade before deriving scope plots."""
     started = time.perf_counter_ns()
     grade = prepare(settings)
@@ -135,11 +137,12 @@ def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False,
         if affected_only and muted:
             affected = np.zeros(visible.shape, dtype=bool)
     elif include_output and affected_only:
-        opened, limited, affected = grade.inspect_rgb(pixels)
-        final_rgb = limited if settings.output.limit_to_gamut else opened
+        opened, limited, affected = inspect_output_rgb(grade.forward_rgb(pixels), output_settings)
+        final_rgb = limited if output_settings.limit_to_gamut else opened
         final_appearance = grade.appearance_from_rgb(final_rgb)
     else:
-        final_rgb, final_appearance = grade.analyze_rgb(pixels)
+        final_rgb = output_rgb(grade.forward_rgb(pixels), output_settings)
+        final_appearance = grade.appearance_from_rgb(final_rgb)
     transform_finished = time.perf_counter_ns()
     if final_pixels:
         trace = analysis.analyze(final_rgb, np.eye(3), settings.space)
@@ -257,10 +260,11 @@ class ScopeRuntime:
     def __init__(self, snapshot_scope, working_space, *, grade_settings, create_job,
                  gate=None, upstream_ready=None, clock=time.monotonic,
                  scheduler=None, consistency_keys=None, resource_ready=None,
-                 analysis_executor=None):
+                 analysis_executor=None, output_settings=None):
         self.snapshot_scope = snapshot_scope
         self.create_job = create_job
         self.grade_settings = grade_settings
+        self.output_settings = output_settings or (lambda node: OutputSettings())
         self.working_space = working_space
         self.gate = gate
         self.upstream_ready = upstream_ready
@@ -1000,9 +1004,10 @@ class ScopeRuntime:
             final_pixels = bool(getattr(node, "mute", False) or route.get("capture_output"))
             include_warp = self.editors[key].stage == "WARP"
             include_output = self.editors[key].stage == "OUTPUT"
+            output_settings = self.output_settings(node)
             analysis_signature = self._analysis_signature(
                 capture_signature, settings, final_pixels, include_warp,
-                include_output, affected_only,
+                include_output, affected_only, output_settings,
             )
             route_finished = self._clock()
             previous = self.demands.get(key)
@@ -1017,7 +1022,7 @@ class ScopeRuntime:
             if changed:
                 capture_started = self._clock()
                 payload = _Payload(route, settings, epoch, final_pixels, include_warp,
-                                   include_output, affected_only)
+                                   include_output, affected_only, output_settings)
                 capture_finished = self._clock()
                 lookup_finished = self._clock()
                 timings = ()
@@ -1049,9 +1054,10 @@ class ScopeRuntime:
             self._unavailable(key, error, revision)
 
     def _analysis_signature(self, capture_signature, settings, final_pixels=False,
-                            include_warp=False, include_output=False, affected_only=False):
+                            include_warp=False, include_output=False, affected_only=False,
+                            output_settings=OutputSettings()):
         return self._digest((capture_signature, settings, final_pixels, include_warp,
-                             include_output, affected_only))
+                             include_output, affected_only, output_settings))
 
     def _white_drag_receipt(self, key, node, frame):
         demand = self.demands.get(key)
@@ -1069,7 +1075,8 @@ class ScopeRuntime:
                     or self.source_epochs.get(key) != payload.source_epoch):
                 return None
         settings = self.grade_settings(node, frame=frame)
-        witness = self._digest(replace(settings, linear=replace(settings.linear, source_xy=D65)))
+        witness = self._digest((replace(settings, linear=replace(settings.linear, source_xy=D65)),
+                                self.output_settings(node)))
         return WhiteDragReceipt(key, self._target(node), frame, demand.capture_signature,
                                 demand.source_generation, payload.source_epoch, witness)
 
@@ -1084,7 +1091,7 @@ class ScopeRuntime:
         settings = self.grade_settings(node, frame=frame)
         if (demand is None
                 or demand.analysis_signature != self._analysis_signature(
-                    demand.capture_signature, settings,
+                    demand.capture_signature, settings, output_settings=self.output_settings(node),
                 )):
             return None
         cached = self._input_analyses.get(key)

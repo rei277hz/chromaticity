@@ -12,8 +12,8 @@ from tools.perceptual_grade.reports.grade_tree_benchmark_report import (
 
 
 BUCKETS = (
-    "stage_1_linear", "stage_2_warp", "stage_3_tone", "stage_4_adaptance",
-    "stage_5_appearance", "stage_6_export", "parameter_binding_aux",
+    "linear", "warp", "tone", "adaptance",
+    "appearance", "output", "parameter_binding_aux",
     "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 )
 ROLE_SIZES = {
@@ -128,7 +128,7 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
     def test_node_and_parameter_bank_budgets_are_strict(self):
         report = make_report()
         tree = report["trees"]["ShaderNodeTree"]
-        tree["node_counts"]["stage_5_appearance"] = 1000
+        tree["node_counts"]["appearance"] = 1000
         tree["node_total"] = sum(tree["node_counts"].values())
         limit = 10 * 1024 * 1024
         set_parameter_bank_width(tree, limit // 16)
@@ -202,7 +202,7 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
 
         candidate = make_report()
         tree = candidate["trees"]["ShaderNodeTree"]
-        tree["node_counts"]["stage_3_tone"] += 1
+        tree["node_counts"]["tone"] += 1
         tree["node_total"] += 1
         set_parameter_bank_width(tree, ROLE_SIZES["parameter"][0] + 1)
         tree["cases"][0]["samples"][0]["total_seconds"] += .01
@@ -220,14 +220,14 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
         candidate = make_report()
         candidate["environment"]["cpu"] = "different"
         old_tree = baseline["trees"]["ShaderNodeTree"]
-        added_count = old_tree["node_counts"].pop("stage_3_tone")
+        added_count = old_tree["node_counts"].pop("tone")
         old_tree["node_total"] -= added_count
         comparison = compare_reports(candidate, baseline)
         self.assertFalse(comparison["compatible"])
         self.assertEqual(comparison["reasons"], ["Benchmark environment differs"])
         shader = comparison["trees"]["ShaderNodeTree"]
-        self.assertEqual(shader["new_node_buckets"], ["stage_3_tone"])
-        self.assertEqual(shader["node_counts"]["stage_3_tone"], added_count)
+        self.assertEqual(shader["new_node_buckets"], ["tone"])
+        self.assertEqual(shader["node_counts"]["tone"], added_count)
         role = shader["cases"]["linear.exposure"]["roles"]["parameter"]
         self.assertEqual(role["writes"], 0)
         self.assertNotIn("write_seconds", role)

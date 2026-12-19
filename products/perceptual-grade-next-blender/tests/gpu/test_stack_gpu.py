@@ -64,7 +64,6 @@ class LUTGPUComputeTests(unittest.TestCase):
             adaptance=AdaptanceSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15))),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=.2, tone_crossover_width=1.5),
-            output=OutputSettings(limit_to_gamut=False),
         )
         prepared, receipts = self.bake((grade, Settings()), space="Linear Rec.2020")
         cube = receipts["full"].cube
@@ -73,7 +72,7 @@ class LUTGPUComputeTests(unittest.TestCase):
         values = lut.axis()[ids] @ cube.from_lut.T
         rgba = np.column_stack((values, np.ones(len(values))))
         for item in prepared:
-            rgba = item.forward_rgb_open(rgba)
+            rgba = item.forward_rgb(rgba)
         expected = rgba[:, :3] @ cube.to_lut.T
         actual = cube.values[tuple(ids.T)]
         error = np.max(abs(actual - expected), axis=-1) / (1. + np.max(abs(expected), axis=-1))
@@ -90,7 +89,6 @@ class LUTGPUComputeTests(unittest.TestCase):
                                         half_influence_saturation=.12),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=-1., highlight_chroma=1.),
-            output=OutputSettings(limit_to_gamut=False),
         )
         second = replace(grade, warp=replace(grade.warp, half_influence_saturation=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))
@@ -99,8 +97,8 @@ class LUTGPUComputeTests(unittest.TestCase):
         source = lut.axis()[ids]
         recovered = result.cube.values[tuple(ids.T)]
         alpha = np.ones(len(ids))
-        expected = grades[0].forward_rgb_open(np.column_stack((source, alpha)))[:, :3]
-        reconstructed = grades[1].forward_rgb_open(np.column_stack((recovered, alpha)))[:, :3]
+        expected = grades[0].forward_rgb(np.column_stack((source, alpha)))[:, :3]
+        reconstructed = grades[1].forward_rgb(np.column_stack((recovered, alpha)))[:, :3]
         self.assertGreater(np.max(abs(source - recovered) / (1. + abs(source))), .01)
         error = np.max(abs(expected - reconstructed), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 3e-4,

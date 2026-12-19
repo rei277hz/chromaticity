@@ -10,24 +10,20 @@ from color_tools.kernel import (
     AppearanceSettings,
     AdaptanceSettings,
     LinearSettings,
-    OutputSettings,
     Settings,
     ToneSettings,
     Warp6Settings,
     prepare,
 )
-from color_tools.kernel.stage2_parameters import (
+from color_tools.kernel.grade_parameters import (
     ADAPTANCE_SCALARS_SLOT,
     ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT,
     APPEARANCE_TONE_SLOT,
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
-    OUTPUT_FLAGS_SLOT,
-    OUTPUT_MAGENTA_YELLOW_SLOT,
-    OUTPUT_CYAN_ROLLOFF_SLOT,
     OUTPUT_MATRIX_ROW_SLOTS,
-    OUTPUT_SCALARS_SLOT,
+    WARP_SCALARS_SLOT,
     PARAMETER_BUNDLE_SIGNATURE,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_IMAGE,
@@ -47,6 +43,7 @@ from color_tools.kernel.stage2_parameters import (
     prepare_parameters,
 )
 from color_tools.kernel.settings import SPACES
+from color_tools.kernel.warp6 import anchor_matrix
 
 
 def _settings():
@@ -70,7 +67,6 @@ def _settings():
             shadow_chroma=-.3, highlight_chroma=.4,
             tone_crossover=.55, tone_crossover_width=1.6,
         ),
-        output=OutputSettings(False, .3, 1.8, .6, 1.5, .7, 1.1, 2.3),
     )
 
 
@@ -99,7 +95,7 @@ class _Image(dict):
         return self.pointer
 
 
-class Stage2ParameterTests(unittest.TestCase):
+class GradeParameterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.settings = _settings()
@@ -126,9 +122,6 @@ class Stage2ParameterTests(unittest.TestCase):
             (appearance.shadow_chroma, appearance.highlight_chroma,
              appearance.tone_crossover_width, 1.),
         )
-        self.assertEqual(pixels[OUTPUT_FLAGS_SLOT, 0], 0.)
-        np.testing.assert_allclose(pixels[OUTPUT_MAGENTA_YELLOW_SLOT], (.3, 1.8, .6, 1.5))
-        np.testing.assert_allclose(pixels[OUTPUT_CYAN_ROLLOFF_SLOT], (.7, 1.1, 2.3, 1.))
         np.testing.assert_allclose(
             pixels[ADAPTANCE_SCALARS_SLOT, :2],
             (self.settings.adaptance.half_influence_saturation, 1.),
@@ -136,40 +129,35 @@ class Stage2ParameterTests(unittest.TestCase):
         np.testing.assert_allclose(
             pixels[ADAPTANCE_TARGET_SLOTS, :2], self.settings.adaptance.targets,
         )
-        self.assertEqual(pixels[OUTPUT_SCALARS_SLOT, 0],
+        self.assertEqual(pixels[WARP_SCALARS_SLOT, 0],
                          self.settings.warp.half_influence_saturation)
         for index in range(6):
-            self.assertEqual(
-                pixels[WARP_ANCHOR_SLOTS[2 * index], 0],
-                self.settings.warp.exposure_stops[index],
-            )
-            self.assertEqual(
-                pixels[WARP_ANCHOR_SLOTS[2 * index + 1], 0],
-                self.settings.warp.perpendicular_hue_offset[index],
+            slot = WARP_ANCHOR_SLOTS[2 * index]
+            warp = self.settings.warp
+            self.assertEqual(pixels[slot, 0], warp.exposure_stops[index])
+            self.assertEqual(pixels[slot, 1], warp.radial_hue_offset[index])
+            np.testing.assert_array_equal(
+                pixels[slot + 1], anchor_matrix(warp, index).astype(np.float32).ravel(),
             )
         self.assertEqual(pixels[GRADE_FLAGS_SLOT, 0], 1.)
         self.assertEqual(pixels[LAST_PARAMETER_SLOT + 1, 0], 0.)
 
-    def test_limiter_and_output_matrix_are_packed_for_each_working_space(self):
+    def test_decode_matrix_is_packed_for_each_working_space(self):
         for index, space in enumerate(SPACES):
             with self.subTest(space=space):
-                prepared = prepare(replace(self.settings, space=space, output=OutputSettings()),
+                prepared = prepare(replace(self.settings, space=space),
                                    full_fields=True)
                 parameters = prepare_parameters(prepared)
                 pixels = parameters.pixels[0]
                 np.testing.assert_allclose(
                     pixels[OUTPUT_MATRIX_ROW_SLOTS, :3], prepared.linear.from_cones,
                 )
-                np.testing.assert_array_equal(pixels[OUTPUT_FLAGS_SLOT, :2], (1., index))
                 self.assertEqual(
                     pixels[GRADE_FLAGS_SLOT, 3], float(space == "ACEScg"),
                 )
 
-    def test_reject_invalid_output_controls_and_flags(self):
-        for slot, channel, value in ((OUTPUT_MAGENTA_YELLOW_SLOT, 0, -0.1),
-                                     (OUTPUT_CYAN_ROLLOFF_SLOT, 2, 4.1),
-                                     (OUTPUT_FLAGS_SLOT, 0, .5),
-                                     (OUTPUT_FLAGS_SLOT, 1, 3.)):
+    def test_reject_invalid_warp_and_grade_flags(self):
+        for slot, channel, value in ((WARP_SCALARS_SLOT, 0, -.1), (GRADE_FLAGS_SLOT, 0, .5)):
             with self.subTest(slot=slot, channel=channel, value=value):
                 values = self.parameters.pixels.copy()
                 values[0, slot, channel] = value

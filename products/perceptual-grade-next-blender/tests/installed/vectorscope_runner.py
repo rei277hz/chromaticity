@@ -299,7 +299,7 @@ def exercise_mixed_trace(previous):
     yield from wait_for(lambda: changed(previous), "Mixed RGBA input did not refresh the scope")
     trace = complete_trace(state())
     active = trace[..., 3] > 0
-    processed = expected_grade.prepare(pointer.settings(grade)).forward_rgb(pixels[None])
+    processed = expected_grade.analyze(pointer.settings(grade), pixels[None])[0]
     expected = vectorscope.analyze(processed, np.eye(3), pointer.settings(grade).space)
     assert np.count_nonzero(active) > 1, "Mixed trace is missing its Gaussian density"
     np.testing.assert_allclose(trace, expected, rtol=0, atol=1e-5)
@@ -506,30 +506,35 @@ def output_delta(node, field, fraction):
     guides = vectorscope_ui.display.output_geometry.guides(box["output"], space, settings, box["scale"])
     name, kind = field.split("_")
     guide = next(g for g in guides if g.name == name)
-    axis = (np.subtract(guide.boundary, guide.origin) if kind == "threshold"
-            else np.subtract(guide.end, guide.boundary))
-    return tuple(axis * fraction)
+    value = getattr(settings, field)
+    target = replace(settings, **{field: min(2. if kind == "limit" else 1.,
+                                            max(1. if kind == "limit" else 0., value + fraction))})
+    guides = vectorscope_ui.display.output_geometry.guides(box["output"], space, target, box["scale"])
+    other = next(g for g in guides if g.name == name)
+    return tuple(np.subtract(getattr(other, kind).anchor, getattr(guide, kind).anchor))
 
 
 def exercise_output_ticks():
     interaction = vectorscope_ui._interaction
     key = vectorscope_ui.editor.key(window, area)
     baseline = pointer.settings(grade)
-    assert baseline.output == nodes.OutputSettings()
+    initial = nodes._output_settings(grade)
+    assert initial == nodes.OutputSettings()
     original = nodes._property_values(grade, nodes.OUTPUT_LIMITS)
     for field in nodes.OUTPUT_LIMITS:
         start = pointer.control_point(field, grade)
         yield from pointer.move_to(start)
-        assert interaction.active_output_control(key, pointer.box(), baseline.space, baseline.output) == field
+        assert interaction.active_output_control(key, pointer.box(), baseline.space, initial) == field
         cursor = "SCROLL_X" if field == "roll_off" else "SCROLL_XY"
         assert interaction.hover_cursors[key[0]][1] == cursor
         fraction = -.35 if field.endswith("_threshold") else .35
         edited = yield from pointer.drag_control(field, grade, output_delta(grade, field, fraction), cancel=True)
-        value = getattr(edited.output, field)
-        expected = 1.2 * 8 ** fraction if field == "roll_off" else getattr(baseline.output, field) + fraction
+        value = getattr(edited, field)
+        expected = 1.2 * 8 ** fraction if field == "roll_off" else getattr(initial, field) + fraction
         # Both ends of the stroke are dispatched at integer window coordinates.
         assert abs(value - expected) < .05, (field, value, expected)
-        assert edited == replace(baseline, output=replace(baseline.output, **{field: value}))
+        assert edited == replace(initial, **{field: value})
+        assert pointer.settings(grade) == baseline
         assert nodes._property_values(grade, nodes.OUTPUT_LIMITS) == original
     report["output_seven_drags"] = True
 
@@ -547,7 +552,7 @@ def exercise_output_ticks():
     assert np.isclose(grade.cyan_threshold, .75, atol=.03)
     pointer.reset_drag_at(moved)
     assert np.isclose(grade.cyan_threshold, .8)
-    end = tuple(np.add(moved, delta))
+    end = tuple(np.add(moved, output_delta(grade, "cyan_threshold", -.25)))
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     assert np.isclose(grade.cyan_threshold, .55, atol=.03)
     current = nodes._scope_output_settings(grade)
@@ -557,7 +562,7 @@ def exercise_output_ticks():
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     assert grade.cyan_threshold == 1. and grade.is_property_set("cyan_threshold")
     assert nodes._gesture_token(key[0]) is None
-    grade.cyan_threshold = baseline.output.cyan_threshold
+    grade.cyan_threshold = initial.cyan_threshold
     if dict(original)["cyan_threshold"] is None:
         grade.property_unset("cyan_threshold")
     assert pointer.settings(grade) == baseline
@@ -565,6 +570,7 @@ def exercise_output_ticks():
 
 
 def exercise_stale_output_drags():
+    initial = nodes._output_settings(grade)
     baseline = pointer.settings(grade)
     key = vectorscope_ui.editor.key(window, area)
     window_key = key[0]
@@ -592,7 +598,7 @@ def exercise_stale_output_drags():
                             f"Output drag survived a change of {change}", 5.)
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         assert nodes._gesture_token(window_key) is None
-        assert np.isclose(grade.roll_off, baseline.output.roll_off)
+        assert np.isclose(grade.roll_off, initial.roll_off)
         if change == "limiting":
             assert not grade.limit_to_gamut
             grade.limit_to_gamut = True
@@ -648,12 +654,12 @@ def exercise_output_controls():
     yield from wait_for(lambda: drawn_with_density(False), "Affected Only retained an in-gamut color")
     for field, fraction in (("cyan_threshold", -.45), ("cyan_limit", .7)):
         edited = yield from pointer.drag_control(field, grade, output_delta(grade, field, fraction))
-    opened, limited, affected = expected_grade.prepare(edited).inspect_rgb(samples)
+    opened, limited, affected = expected_grade.output.inspect_output_rgb(samples, edited)
     np.testing.assert_array_equal(affected, [[True, False]])
     np.testing.assert_allclose(opened, samples, rtol=0., atol=1e-7)
     np.testing.assert_array_equal(limited[..., 3], samples[..., 3])
-    compressed = scope.analyze(limited, edited.space, affected)
-    uncompressed = scope.analyze(opened, edited.space, affected)
+    compressed = scope.analyze(limited, baseline.space, affected)
+    uncompressed = scope.analyze(opened, baseline.space, affected)
     assert not np.allclose(compressed.rgba, uncompressed.rgba)
     yield from wait_for_trace(compressed.rgba, "Affected Only did not show compressed cyan")
     yield from pointer.click_control("limit_to_gamut", grade)
@@ -680,7 +686,7 @@ def exercise_output_controls():
     report["output_soft_inspection"] = True
     # With the original settings, only out-of-gamut cyan should appear.
     samples = paint_samples(-.2)
-    _, clipped, affected = expected_grade.prepare(baseline).inspect_rgb(samples)
+    _, clipped, affected = expected_grade.output.inspect_output_rgb(samples, nodes._output_settings(grade))
     np.testing.assert_array_equal(affected, [[True, False]])
     yield from wait_for_trace(scope.analyze(clipped, baseline.space, affected).rgba,
                               "Affected Only did not show hard-clipped cyan")
@@ -801,7 +807,7 @@ def exercise_gizmo_controls():
     settings = pointer.settings(grade)
     peak_j = tone_scope.peak_j(settings.tone)
     pixels = np.broadcast_to(np.asarray(RED, dtype=np.float32), (HEIGHT, WIDTH, 4))
-    chart = expected_grade.prepare(settings).appearance_rgb(pixels)
+    chart = expected_grade.analyze(settings, pixels)[1]
     expected_appearance = appearance_scope.analyze(chart, peak_j)
     yield from wait_for(
         lambda: (value := state()) is not None
@@ -818,7 +824,7 @@ def exercise_gizmo_controls():
     appearance_jobs = report.get("appearance_jobs", 0)
     grade.warp_exposure_stops_0 = -.5
     settings = pointer.settings(grade)
-    processed, chart = expected_grade.prepare(settings).analyze_rgb(pixels)
+    processed, chart = expected_grade.analyze(settings, pixels)
     expected_histogram = tone_scope.histogram(chart, settings.tone)
     expected_trace = vectorscope.analyze(processed, np.eye(3), settings.space)
     yield from wait_for(lambda: appearance_current(tone_appearance),
@@ -858,7 +864,7 @@ def exercise_gizmo_controls():
         previous = state().appearance.rgba
         paint(endpoint)
         pixels = np.asarray(endpoint).reshape(1, 1, 4)
-        chart = prepared.appearance_rgb(pixels)
+        chart = expected_grade.analyze(settings, pixels)[1]
         expected = appearance_scope.analyze(chart, tone_scope.peak_j(settings.tone))
         yield from wait_for(
             lambda: (value := state()) is not None and value.appearance_status == "current"
@@ -1259,25 +1265,23 @@ def exercise_drags():
     checkpoint("native Output Auto Key, undo and redo")
     output_node = restored_tree.nodes[NODE_NAME]
     yield from pointer.click_control("output_tab", output_node)
-    before = pointer.settings(output_node)
-    press_frame = window.scene.frame_current + window.scene.frame_subframe
+    before = nodes._output_settings(output_node)
     assert window.scene.tool_settings.use_keyframe_insert_auto
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.ed.undo_push(message="Before Output Auto Key") == {"FINISHED"}
     field = "yellow_limit"
     edited = yield from pointer.drag_control(field, output_node, output_delta(output_node, field, .5))
-    assert edited.output.yellow_limit > before.output.yellow_limit
-    keys = {output_node.path_from_id(field): ((press_frame, edited.output.yellow_limit),)}
-    assert keyframes(restored_tree) == keys
-    for action, expected, expected_keys in (("undo", before, {}), ("redo", edited, keys), ("undo", before, {})):
+    assert edited.yellow_limit > before.yellow_limit
+    assert not keyframes(restored_tree)
+    for action, expected in (("undo", before), ("redo", edited), ("undo", before)):
         with bpy.context.temp_override(window=window, area=area, region=region):
             assert getattr(bpy.ops.ed, action)() == {"FINISHED"}
         restored_tree = bpy.data.node_groups[TREE_NAME]
-        assert pointer.settings(restored_tree.nodes[NODE_NAME]) == expected
-        assert keyframes(restored_tree) == expected_keys
+        assert nodes._output_settings(restored_tree.nodes[NODE_NAME]) == expected
+        assert not keyframes(restored_tree)
         assert vectorscope_ui._editors[gizmo_key].stage == "OUTPUT"
         yield from wait_for(lambda: drawn_output() is not None, f"Output did not redraw after {action}")
-    report["output_autokey_undo_redo"] = True
+    report["output_static_undo_redo"] = True
 
     warp_node = restored_tree.nodes[NODE_NAME]
     yield from pointer.click_control("warp_tab", warp_node)

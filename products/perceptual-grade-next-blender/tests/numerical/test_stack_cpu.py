@@ -49,7 +49,7 @@ class CPUStackLUTTests(unittest.TestCase):
 
         ids = np.array(((0, 0, 0), (18, 18, 18), (12, 13, 12), (13, 10, 15), (26, 25, 24)))
         source = axis()[::2][ids]
-        reference = Stack([ReferenceSettings(warp=asdict(item.warp), output=dict(limit_to_gamut=False))
+        reference = Stack([ReferenceSettings(warp=asdict(item.warp))
                            for item in settings],
                           directions)
         expected = reference.apply_native(source)
@@ -108,7 +108,7 @@ class CPUStackLUTTests(unittest.TestCase):
                 source = np.asarray(axis(), dtype=np.float32)[list(index)]
                 working = source @ cube.from_lut.T
                 rgba = np.append(working, 1.)[None, :]
-                expected = grade.forward_rgb_open(rgba)[0, :3] @ cube.to_lut.T
+                expected = grade.forward_rgb(rgba)[0, :3] @ cube.to_lut.T
                 np.testing.assert_allclose(cube.values[index], expected,
                                            atol=5e-4, rtol=1e-5)
 
@@ -125,7 +125,6 @@ class CPUStackLUTTests(unittest.TestCase):
                 half_influence_saturation=.5,
             ),
             appearance=AppearanceSettings(saturation_contrast=0.9),
-            output=OutputSettings(limit_to_gamut=False),
         )
         grade = prepare(settings, full_fields=True)
         backend = StackCPUBackend()

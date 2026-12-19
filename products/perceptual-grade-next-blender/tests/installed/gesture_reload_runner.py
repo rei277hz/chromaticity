@@ -30,7 +30,7 @@ bpy.context.preferences.extensions.repos.new(
 )
 extension = importlib.import_module("bl_ext.pg_gesture_reload.perceptual_grade")
 nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
-stage2_bindings = importlib.import_module(extension.__name__ + ".kernel.stage2_bindings")
+grade_bindings = importlib.import_module(extension.__name__ + ".kernel.grade_bindings")
 errors = []
 assert addon_utils.enable(extension.__name__, default_set=True,
                          handle_error=errors.append) is extension
@@ -246,13 +246,13 @@ def drag():
                 assert int(round(float(selected))) == active
                 parameter = banks[active]
                 readers = [node for node in kernel.nodes
-                           if node.get(stage2_bindings.PARAMETER_READER)]
+                           if node.get(grade_bindings.PARAMETER_READER)]
                 expected = {(bank, role): image for bank, primary in enumerate(banks)
                             for role, image in nodes.parameter_bank_images(primary).items()}
                 reader_roles = set()
                 for reader in readers:
-                    key = (reader[stage2_bindings.PARAMETER_READER_BANK],
-                           reader[stage2_bindings.PARAMETER_READER_ROLE])
+                    key = (reader[grade_bindings.PARAMETER_READER_BANK],
+                           reader[grade_bindings.PARAMETER_READER_ROLE])
                     assert key in expected and reader.image == expected[key], key
                     reader_roles.add(key)
                 assert reader_roles == expected.keys()

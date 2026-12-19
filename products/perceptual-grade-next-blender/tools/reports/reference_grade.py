@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 import numpy as np
 
-from color_tools.perceptual_grade_reference import model
+from color_tools.perceptual_grade_reference import model, output_rgb
 
 
 def reference_rgb(settings, rgb):
@@ -12,10 +12,8 @@ def reference_rgb(settings, rgb):
         linear=model.LinearSettings(**asdict(settings.linear)),
         warp=asdict(settings.warp), tone=asdict(settings.tone),
         adaptance=asdict(settings.adaptance), appearance=asdict(settings.appearance),
-        output=dict(**asdict(settings.output), gamut={"Linear Rec.709": "rec709", "Linear Rec.2020": "rec2020",
-               "ACEScg": "ap1"}[settings.space]),
     )
-    return model.Model(reference, space=settings.space).forward(rgb)
+    return output_rgb(model.Model(reference, space=settings.space).forward(rgb))
 
 
 def reference_palette(settings, inputs):

@@ -1,18 +1,16 @@
 """Production template outputs agree with their build-time graph emitters."""
 
-from dataclasses import replace
-from functools import partial
 import os
 import unittest
 
 import numpy as np
 
-from color_tools.kernel import OutputSettings, Settings, prepare
-from color_tools.kernel.boundary import inspect_rgb
+from color_tools.kernel import OutputSettings, inspect_output_rgb, output_rgb
+from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.node_templates import (
     instantiate_grade, instantiate_stack, structure_digest,
 )
-from color_tools.template_build.stage2_graph import build_stage2_group
+from color_tools.template_build.grade_graph import build_grade_group
 from color_tools.template_build.stack_graph import build_stack_group
 from tools.perceptual_grade.reports import cases
 from tools.perceptual_grade.reports.native import NativeFixture
@@ -53,7 +51,7 @@ def in_gamut_samples():
 
 
 class TemplateParityTests(unittest.TestCase):
-    def assert_affected_only(self, prepared, values, context, instantiate, expected, mask):
+    def assert_affected_only(self, prepared, values, context, instantiate, expected, mask, output):
         self.assertTrue(np.any(mask), "fixture must include affected pixels")
         self.assertTrue(np.any(~mask), "fixture must include unaffected pixels")
         fixture = NativeFixture(
@@ -61,7 +59,6 @@ class TemplateParityTests(unittest.TestCase):
             builder=production_fixture_builder(instantiate),
         )
         try:
-            normal = fixture.render()
             if context == "compositor":
                 tree = fixture.comp
             else:
@@ -69,6 +66,9 @@ class TemplateParityTests(unittest.TestCase):
                 tree = obj.active_material.node_tree
             instance = next(node for node in tree.nodes
                             if getattr(node, "node_tree", None) == fixture.built.tree)
+            for field, name in OUTPUT_INPUTS.items():
+                instance.inputs[name].default_value = float(getattr(output, field))
+            normal = fixture.render()
             instance.inputs["Affected Only"].default_value = 1.
             affected = fixture.render()
         finally:
@@ -107,29 +107,23 @@ class TemplateParityTests(unittest.TestCase):
             for adjusted in (False, True):
                 prepared = complete_prepared(space, adjusted=adjusted)
                 with self.subTest(space=space, adjusted=adjusted, context=context):
-                    rgb = self.assert_parity(prepared, context, build_stage2_group,
+                    rgb = self.assert_parity(prepared, context, build_grade_group,
                                              instantiate_grade, values)
-                    expected = prepared.forward_rgb(values)[:, :3]
+                    expected = output_rgb(prepared.forward_rgb(values))[:, :3]
                     np.testing.assert_allclose(rgb, expected, rtol=.05, atol=1e-4)
-                    on_face = np.isclose(expected, 0., rtol=0., atol=1e-10) | np.isclose(
-                        expected, 1024., rtol=0., atol=1e-10)
-                    np.testing.assert_allclose(rgb[on_face], expected[on_face],
-                                               rtol=0., atol=.001)
-                    self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
+                    self.assertTrue(np.all(rgb >= 0.))
                     if space == "Linear Rec.709" and not adjusted:
                         probes = clipped_samples()
-                        opened, limited, mask = prepared.inspect_rgb(probes)
+                        opened, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes))
                         for limit in (True, False):
-                            grade = replace(prepared, output=OutputSettings(limit))
-                            self.assert_affected_only(grade, probes, context, instantiate_grade,
-                                                     limited if limit else opened, mask)
+                            self.assert_affected_only(prepared, probes, context, instantiate_grade,
+                                                     limited if limit else opened, mask, OutputSettings(limit))
                         probes = in_gamut_samples()
-                        grade = replace(prepared, output=SOFT_OUTPUT)
-                        opened, limited, mask = grade.inspect_rgb(probes)
+                        opened, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes), SOFT_OUTPUT)
                         np.testing.assert_array_equal(opened, probes)
                         np.testing.assert_array_equal(mask, np.arange(len(probes)) < 3)
-                        self.assert_affected_only(grade, probes, context, instantiate_grade,
-                                                  limited, mask)
+                        self.assert_affected_only(prepared, probes, context, instantiate_grade,
+                                                  limited, mask, SOFT_OUTPUT)
 
     def test_stack_production_rgb_and_alpha_match_emitter(self):
         values = samples()
@@ -145,25 +139,22 @@ class TemplateParityTests(unittest.TestCase):
                         clip_prepared = stack_prepared(space, size, scale=1.4)
                         probes = np.tile(np.array((.18, .18, .18, .5), dtype=np.float32),
                                          (64, 1))
-                        probes[:4] = ((.18, .18, .18, .1), (1., 0., 0., .3),
-                                      (0., 1., 0., .7), (1024., 1024., 1024., 1.))
+                        probes[:4] = ((.18, .18, .18, .1), (1., -.15, .35, .3),
+                                      (.4, 1., -.1, .7), (1024., 1024., 1024., 1.))
                         stacked = clip_prepared.cube.apply(probes[:, :3])
                         stacked_rgba = np.column_stack((stacked, probes[:, 3]))
-                        opened, limited, mask = inspect_rgb(stacked_rgba, space)
+                        opened, limited, mask = inspect_output_rgb(stacked_rgba)
                         for limit in (True, False):
-                            builder = partial(instantiate_stack, output=OutputSettings(limit))
-                            self.assert_affected_only(clip_prepared, probes, context, builder,
-                                                     limited if limit else opened, mask)
+                            self.assert_affected_only(clip_prepared, probes, context, instantiate_stack,
+                                                     limited if limit else opened, mask, OutputSettings(limit))
                         probes = in_gamut_samples()
                         stacked = prepared.cube.apply(probes[:, :3])
                         self.assertTrue(np.all((stacked > 0.) & (stacked < 1024.)))
-                        inspector = prepare(Settings(space=space, output=SOFT_OUTPUT))
-                        _, limited, mask = inspector.inspect_output_rgb(
-                            np.column_stack((stacked, probes[:, 3])))
+                        _, limited, mask = inspect_output_rgb(
+                            np.column_stack((stacked, probes[:, 3])), SOFT_OUTPUT)
                         np.testing.assert_array_equal(mask, np.arange(len(probes)) < 3)
-                        builder = partial(instantiate_stack, output=SOFT_OUTPUT)
-                        self.assert_affected_only(prepared, probes, context, builder,
-                                                  limited, mask)
+                        self.assert_affected_only(prepared, probes, context, instantiate_stack,
+                                                  limited, mask, SOFT_OUTPUT)
                     instance = instantiate_stack(prepared, {
                         "shader": "ShaderNodeTree",
                         "compositor": "CompositorNodeTree",

@@ -11,7 +11,7 @@ MEASUREMENTS = (
 )
 
 BREAKDOWN_STAGES = (
-    "stage2_transform",
+    "grade_transform",
     "tone_histogram",
     "appearance_distribution",
     "snapshot",
@@ -125,7 +125,7 @@ def write_report(output_dir, report):
         "",
         "Each sample starts immediately before a Tone Fit value change and ends at "
         "the first completed draw of the current derived Appearance Distribution "
-        "trace for that value. It includes task scheduling, the Stage 1+2 transform "
+        "trace for that value. It includes task scheduling, the Grade transform "
         "of cached source pixels, both plot analyses, publication, and diagram "
         "drawing. Grade edits must "
         "reuse the input scope capture and must not start an appearance capture. "

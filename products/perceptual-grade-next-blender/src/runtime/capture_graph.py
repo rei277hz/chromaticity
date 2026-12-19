@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 
-from ..kernel.grade_ui import GRADE_DEFAULTS, GRADE_FIELDS, OUTPUT_FIELDS
+from ..kernel.grade_ui import OUTPUT_DEFAULTS, GRADE_FIELDS, OUTPUT_FIELDS
 from ..kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
 from ..kernel.tone_ui import TONE_FIELDS
 from . import effective_grade_graph
@@ -369,32 +369,29 @@ def owner_for_node(host, node, context):
 
 def grade_settings(node):
     kind = node.bl_idname
+    output = tuple((name, _plain(getattr(node, name, OUTPUT_DEFAULTS[name])))
+                   for name in OUTPUT_FIELDS)
     if kind in STACK_TYPES:
         active = tuple(entry for entry in node.pg_stack_entries
                        if entry.enabled and entry.grade is not None)
-        entries = tuple(_grade_values(entry.grade, stack=True) for entry in active)
-        output = tuple((name, _plain(getattr(node, name, GRADE_DEFAULTS[name])))
-                       for name in OUTPUT_FIELDS)
+        entries = tuple(_grade_values(entry.grade) for entry in active)
         directions = tuple(getattr(entry, "direction", "FORWARD") for entry in active)
         backend = getattr(node, "pg_stack_backend", "GPU")
         if "INVERSE" in directions:
             return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, output, entries,
                     STACK_INVERSE_SCHEMA, directions)
-        if len(entries) > 1:
-            return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, output, entries)
-        return ("stack_solver", backend, output, entries)
+        return ("stack_composition", STACK_COMPOSITION_SCHEMA, backend, output, entries)
     owner = getattr(node, "pg_grade", None) if kind in GRADE_TYPES else node
-    return _grade_values(owner if owner is not None else node)
+    return _grade_values(owner if owner is not None else node), output
 
 
-def _grade_values(owner, *, stack=False):
+def _grade_values(owner):
     linear = getattr(owner, "pg_linear", owner)
     tone = getattr(owner, "pg_tone", owner)
     grade = getattr(owner, "pg_settings", owner)
     return (tuple((name, _plain(getattr(linear, name))) for name in LINEAR_FIELDS),
             tuple((name, _plain(getattr(tone, name))) for name in TONE_FIELDS),
-            tuple((name, _plain(getattr(grade, name))) for name in GRADE_FIELDS
-                  if not stack or name not in OUTPUT_FIELDS))
+            tuple((name, _plain(getattr(grade, name))) for name in GRADE_FIELDS))
 
 
 def _absolute_path(host, path, library=None):

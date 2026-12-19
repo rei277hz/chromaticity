@@ -242,14 +242,14 @@ assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (1.5,))
 stack.pg_active_index = 2
 assert nodes._end_color_gesture(window_key, output_token, stack)
 assert nodes._scope_output_settings(stack)[1].cyan_limit == 1.5
-assert first_grade.pg_settings.cyan_limit == second_grade.pg_settings.cyan_limit == 1.
+assert not hasattr(first_grade.pg_settings, "cyan_limit")
 shared = nodes.create_node(material.node_tree)
 shared.pg_grade = first_grade
 output_token = nodes._begin_gizmo_gesture(window_key, shared, ("cyan_limit",))
 assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (1.25,))
-assert first_grade.pg_settings.cyan_limit == 1.25 and stack.cyan_limit == 1.5
+assert shared.cyan_limit == 1.25 and stack.cyan_limit == 1.5
 nodes._cancel_color_gesture(window_key, output_token)
-assert first_grade.pg_settings.cyan_limit == 1.
+assert shared.cyan_limit == 1.
 material.node_tree.nodes.remove(shared)
 first_grade.pg_settings.adaptance_a_0 = -1.0
 for next_index in (1, 2):

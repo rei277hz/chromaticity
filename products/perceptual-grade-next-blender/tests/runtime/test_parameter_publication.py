@@ -66,7 +66,7 @@ class Tree(dict):
         self["_perceptual_grade_parameter_owner"] = owner
         self["_perceptual_grade_parameter_owner_node_uuid"] = None
         self["_perceptual_grade_working_space"] = "linear"
-        self["_perceptual_grade_stage2_complete"] = True
+        self["_perceptual_grade_complete"] = True
         self["_perceptual_grade_parameter_bank_0"] = banks[0]
         self["_perceptual_grade_parameter_bank_1"] = banks[1]
         self["_perceptual_grade_parameter_active_bank"] = active
@@ -113,20 +113,20 @@ class BankedResourceTests(unittest.TestCase):
         cls.module = importlib.import_module(
             "grade_banked_resources_test.features.grade.resources"
         )
-        cls.stage2 = importlib.import_module(
-            "grade_banked_resources_test.kernel.stage2_bindings"
+        cls.grade = importlib.import_module(
+            "grade_banked_resources_test.kernel.grade_bindings"
         )
         cls.schema = importlib.import_module(
-            "grade_banked_resources_test.kernel.stage2_parameters"
+            "grade_banked_resources_test.kernel.grade_parameters"
         )
         cls.parameter_roles = cls.schema.PARAMETER_ROLES
         cls.role_shapes = cls.schema.PARAMETER_ROLE_SHAPES
-        stage2_parameters = importlib.import_module(
-            "grade_banked_resources_test.kernel.stage2_parameters"
+        grade_parameters = importlib.import_module(
+            "grade_banked_resources_test.kernel.grade_parameters"
         )
-        cls.content_key = stage2_parameters.PARAMETER_CONTENT_SIGNATURE
-        cls.content_signature = staticmethod(stage2_parameters.parameter_content_signature)
-        cls.bind_parameter_bank = staticmethod(stage2_parameters.bind_parameter_bank)
+        cls.content_key = grade_parameters.PARAMETER_CONTENT_SIGNATURE
+        cls.content_signature = staticmethod(grade_parameters.parameter_content_signature)
+        cls.bind_parameter_bank = staticmethod(grade_parameters.bind_parameter_bank)
 
     @classmethod
     def tearDownClass(cls):
@@ -170,7 +170,7 @@ class BankedResourceTests(unittest.TestCase):
             role: Image(
                 pointer + index, schema=self.schema.PARAMETER_SCHEMA,
                 content_key=self.content_key, content_signature=self.content_signature,
-                role_key=self.stage2.PARAMETER_ROLE, role=role,
+                role_key=self.grade.PARAMETER_ROLE, role=role,
                 shape=self.role_shapes[role], fill=fill,
             )
             for index, role in enumerate(self.parameter_roles)
@@ -236,10 +236,10 @@ class BankedResourceTests(unittest.TestCase):
 
     def test_mismatched_kernel_selector_or_bank_pair_is_not_adopted(self):
         other = self.alternate
-        self.compositor[self.stage2.PARAMETER_BANK_BINDINGS[1]] = other
+        self.compositor[self.grade.PARAMETER_BANK_BINDINGS[1]] = other
         for reader in self.compositor.nodes:
-            if (reader.get(self.stage2.PARAMETER_READER_BANK) == 1):
-                role = reader.get(self.stage2.PARAMETER_READER_ROLE)
+            if (reader.get(self.grade.PARAMETER_READER_BANK) == 1):
+                role = reader.get(self.grade.PARAMETER_READER_ROLE)
                 reader.image = self.alternate_images[role]
         with self.assertRaisesRegex(RuntimeError, "disagree"):
             self.cache.resource(self.node, "linear")
@@ -267,13 +267,13 @@ class BankedResourceTests(unittest.TestCase):
 
     def test_missing_bank_image_is_not_adopted(self):
         for tree in (self.shader, self.compositor):
-            del tree[self.stage2.PARAMETER_BANK_BINDINGS[0]]
+            del tree[self.grade.PARAMETER_BANK_BINDINGS[0]]
         self.assertIsNone(self.cache.resource(self.node, "linear").banks)
 
     def test_reader_pointing_to_the_wrong_bank_is_not_adopted(self):
         for tree in (self.shader, self.compositor):
             reader = next(item for item in tree.nodes
-                          if item.get(self.stage2.PARAMETER_READER_BANK) == 0)
+                          if item.get(self.grade.PARAMETER_READER_BANK) == 0)
             reader.image = self.second
         self.assertIsNone(self.cache.resource(self.node, "linear").banks)
 
@@ -290,9 +290,9 @@ class BankedResourceTests(unittest.TestCase):
             self.cache.set_banks(self.module.GradeResource(), banks, 0, 0)
 
         for tree in (self.shader, self.compositor):
-            tree[self.stage2.PARAMETER_BANK_BINDINGS[1]] = self.first
+            tree[self.grade.PARAMETER_BANK_BINDINGS[1]] = self.first
             for reader in tree.nodes:
-                if reader.get(self.stage2.PARAMETER_READER_BANK) == 1:
+                if reader.get(self.grade.PARAMETER_READER_BANK) == 1:
                     reader.image = self.first
         self.assertIsNone(self.cache.resource(self.node, "linear").banks)
 

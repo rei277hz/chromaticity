@@ -146,17 +146,21 @@ class GizmoGeometryTests(unittest.TestCase):
                         border = screen(rgb)
                         np.testing.assert_allclose(guide.origin, white, rtol=0., atol=1e-9)
                         np.testing.assert_allclose(guide.boundary, border, rtol=0., atol=1e-9)
-                        np.testing.assert_allclose(guide.threshold.anchor, white + .8 * (border - white))
-                        np.testing.assert_allclose(guide.limit.anchor, (border + guide.end) / 2)
+                        np.testing.assert_allclose(guide.threshold.anchor, screen(.2 + .8 * rgb))
+                        far = screen(2. * rgb - 1.)
+                        actual = screen(1.5 * rgb - .5)
+                        fraction = math.dist(actual, border) / math.dist(far, border)
+                        np.testing.assert_allclose(guide.limit.anchor,
+                                                   border + fraction * (guide.end - border))
                         radius = np.linalg.norm(border - white)
                         length = math.dist(border, guide.end)
                         self.assertGreater(length, 0.)
-                        self.assertLessEqual(length, radius + 1e-9)
+                        self.assertLessEqual(length, math.dist(far, border) + 1e-9)
                         np.testing.assert_allclose(guide.end, border + (border - white) * length / radius)
                         ex, ey = guide.end
                         margin = min(ex - x, ey - y, x + width - ex, y + height - ey)
                         self.assertGreaterEqual(margin, inset - 1e-9)
-                        if length < radius - 1e-9:
+                        if length < math.dist(far, border) - 1e-9:
                             self.assertAlmostEqual(margin, inset)
 
     def test_output_tick_projection_and_reachability(self):
@@ -198,7 +202,11 @@ class GizmoGeometryTests(unittest.TestCase):
                                 self.assertAlmostEqual(drag(-axis[1], axis[0]), value)
                                 low, high = self.settings.OUTPUT_LIMITS[tick.field]
                                 for target in (low, low + .375, high):
-                                    delta = start + (target - low) * axis - tick.anchor
+                                    target_settings = replace(settings, **{tick.field: target})
+                                    target_guide = next(item for item in geometry.guides(
+                                        rect, space, target_settings, scale) if item.name == guide.name)
+                                    anchor = (target_guide.threshold if low == 0. else target_guide.limit).anchor
+                                    delta = np.subtract(anchor, tick.anchor)
                                     self.assertAlmostEqual(drag(*delta), target)
                                 self.assertEqual(drag(*(-2 * axis)), low)
                                 self.assertEqual(drag(*(2 * axis)), high)

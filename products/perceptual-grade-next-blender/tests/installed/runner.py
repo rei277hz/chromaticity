@@ -65,6 +65,9 @@ def check_inspection(tree):
     try:
         selected.pg_grade = sibling.pg_grade = grade
         assert not nodes._drain_preparations()
+        assert nodes._grade_settings(grade, nodes._working_space()) == nodes.Settings(
+            space=nodes._working_space(),
+        )
         for item in (selected, sibling, local):
             assert nodes._scope_output_settings(item) == (
                 nodes._working_space(), nodes.OutputSettings(), False,
@@ -75,7 +78,16 @@ def check_inspection(tree):
         nodes._toggle_output(key, selected, "affected_only")
         assert selected.inputs["Affected Only"].default_value == 1.
         assert sibling.inputs["Affected Only"].default_value == 0.
-        grade.pg_settings.limit_to_gamut = False
+        assert not hasattr(grade.pg_settings, "limit_to_gamut")
+        original = nodes._live_kernel(selected)
+        for item in (selected, sibling, local):
+            for field in nodes._OUTPUT_FIELDS:
+                assert not item.bl_rna.properties[field].is_animatable
+        selected.limit_to_gamut = False
+        assert sibling.limit_to_gamut and nodes._live_kernel(selected) == original
+        assert nodes._output_bound(selected) and nodes._output_bound(sibling)
+        assert selected.inputs[nodes.OUTPUT_INPUTS["limit_to_gamut"]].default_value == 0.
+        assert sibling.inputs[nodes.OUTPUT_INPUTS["limit_to_gamut"]].default_value == 1.
         assert not nodes._drain_preparations()
         assert nodes._scope_output_settings(selected) == (
             nodes._working_space(), nodes.OutputSettings(limit_to_gamut=False), True,
@@ -122,7 +134,7 @@ with probe["collect_probes"](nodes, node, detailed=True) as timing:
         node.warp_radial_hue_offset_0 = 5.
         node.black_compression_nits = .25
         node.adaptance_a_0 = 1.
-        node.saturation_contrast = .85
+    node.saturation_contrast = .85
     node.limit_to_gamut = False
     assert not nodes._drain_preparations((node,))
     settings = nodes._settings_for_node(node)

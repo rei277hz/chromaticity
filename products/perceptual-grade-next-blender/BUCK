@@ -130,38 +130,10 @@ component_library(
     deps = ["//libraries/color-core:runtime"],
 )
 
-python_library(
-    name = "boundary_generator_sources",
-    srcs = {"boundary.py": "tools/build_boundary.py"},
-    base_module = "pg_nodes_build",
-    visibility = ["PUBLIC"],
-    deps = [
-        ":kernel_code",
-        "//third_party:colour-science",
-    ],
-)
-
-python_binary(
-    name = "boundary_generator",
-    main_module = "pg_nodes_build.boundary",
-    deps = [":boundary_generator_sources"],
-)
-
-generate(
-    name = "boundary_resource",
-    outputs = {
-        "npz": "output_boundary.npz",
-        "report": "report.json",
-    },
-    tool = ":boundary_generator",
-    visibility = ["PUBLIC"],
-)
-
 component_library(
     name = "kernel_preparation",
     srcs = {},
     package = "kernel",
-    resources = {"output_boundary.npz": ":boundary_resource[npz]"},
     visibility = ["PUBLIC"],
     deps = [":kernel_code"],
 )
@@ -251,14 +223,6 @@ python_library(
         "//third_party:bpy",
         "//third_party:numpy",
     ],
-)
-
-python_library(
-    name = "boundary_support_sources",
-    srcs = {"build_boundary.py": "tools/build_boundary.py"},
-    base_module = "tools",
-    visibility = ["PUBLIC"],
-    deps = [":kernel_runtime"],
 )
 
 python_library(

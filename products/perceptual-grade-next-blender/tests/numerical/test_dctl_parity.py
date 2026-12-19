@@ -10,8 +10,9 @@ from color_tools.kernel import (
     Settings, ToneSettings, Warp6Settings, prepare,
 )
 from color_tools.kernel.warp6 import project
-from color_tools.perceptual_grade_reference import model as reference
+from color_tools.perceptual_grade_reference import model as reference, output as ref_output
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
+from color_tools.kernel import output_rgb
 from tests.support import cone_reference, dctl_reference, oracle
 from tests.support.dctl import STAGES
 
@@ -89,8 +90,6 @@ class DctlParityTests(unittest.TestCase):
         ]).astype(np.float32)
 
     def assert_chain_matches(self, controls, ref, blender):
-        ref = replace(ref, output=replace(ref.output, limit_to_gamut=False))
-        blender = replace(blender, output=OutputSettings(limit_to_gamut=False))
         wire = self.xyz
         for stage in STAGES:
             if stage != "output":
@@ -268,28 +267,26 @@ class DctlParityTests(unittest.TestCase):
                 tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(wire), axis=1))
                 np.testing.assert_array_less(np.max(abs(restored - wire), axis=1), tolerance)
 
-    def test_horizontal_limiter_targets_the_working_space(self):
+    def test_rgb_limiter_targets_the_working_space(self):
         rgb = np.array(((.3, .15, .1), (-.1, .35, .15), (.1, -.025, .6), (.8, .5, -.1)))
         alpha = np.linspace(0., 1., len(rgb))
         for index, (space, gamut) in enumerate((
             ("ACEScg", "ap1"), ("Linear Rec.2020", "rec2020"), ("Linear Rec.709", "rec709"),
         )):
             with self.subTest(space=space):
-                model = reference.Model(reference.Settings(output=dict(gamut=gamut)), space)
+                model = reference.Model(reference.Settings(), space)
                 xyz = rgb @ model.rgb_to_xyz.T
                 wire = oracle.run("input_new", xyz)
-                expected = model.forward_xyz(xyz)
+                expected = ref_output.output_xyz(xyz, ref_output.OutputSettings(gamut=gamut))
                 self.assert_wire_close("output", oracle.run("output", wire, dict(outputGamut=index)), expected)
-                limited = prepare(Settings(space=space)).forward_rgb(np.column_stack((rgb, alpha)))
+                limited = output_rgb(np.column_stack((rgb, alpha)))
                 np.testing.assert_array_equal(limited[:, 3], alpha)
                 self.assertTrue(np.all(limited[:, :3] >= 0.))
                 self.assert_wire_close(space, limited[:, :3] @ model.rgb_to_xyz.T, expected)
 
     def test_output_cmy_shoulders_match_with_independent_controls(self):
-        heights = np.array((35., 45., 55., 65., 75., 85.))
-        angles = np.deg2rad(np.array((15., 75., 135., 195., 255., 315.)))
-        directions = np.column_stack((np.cos(angles), np.sin(angles)))
-        ratios = np.array((.8, 1.1, 1.4, 1.65, 1.85, 1.25))
+        rgb = np.array([[-.1, 1., .5], [1., -.2, .3], [1., 1., -.1], [.5, .1, 1.],
+                        [2000., 900., 600.], [-1., -.2, 0.]])
         output = OutputSettings(
             cyan_threshold=.25, magenta_threshold=.5, yellow_threshold=.65,
             cyan_limit=1.75, magenta_limit=1.4, yellow_limit=1.6, roll_off=1.7,
@@ -298,31 +295,20 @@ class DctlParityTests(unittest.TestCase):
             ("ACEScg", "ap1"), ("Linear Rec.2020", "rec2020"), ("Linear Rec.709", "rec709"),
         )):
             with self.subTest(space=space):
-                capacity = heights * np.array([
-                    cone_reference.capacity_saturation(height, *direction, index)
-                    for height, direction in zip(heights, directions)
-                ])
-                wire = cone_reference.response(
-                    heights, *(directions * (ratios * capacity)[:, None]).T,
-                ).astype(np.float32)
+                grade = prepare(Settings(space=space))
+                wire = cone_reference.from_xyz(rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)
                 controls = dict(outputGamut=index, cyanThreshold=.25, magentaThreshold=.5,
                                 yellowThreshold=.65, cyanLimit=1.75, magentaLimit=1.4,
                                 yellowLimit=1.6, rollOff=1.7)
-                ref = reference.OutputSettings(gamut=gamut, **asdict(output))
-                expected = reference.output_xyz(wire, ref)
+                ref = ref_output.OutputSettings(gamut=gamut, **asdict(output))
+                expected = ref_output.output_xyz(cone_reference.to_xyz(wire), ref)
                 actual = oracle.run("output", wire, controls)
                 self.assert_wire_close("output", actual, expected)
                 hard = oracle.run("output", wire, dict(outputGamut=index))
                 self.assertGreater(np.max(np.abs(actual - hard)), 1.e-6)
-                grade = prepare(Settings(space=space, output=output))
                 xyz = cone_reference.to_xyz(wire)
                 rgb = xyz @ grade.linear.xyz_to_rgb.T
                 pixels = np.column_stack((rgb, np.linspace(0., 1., len(rgb))))
-                limited = grade.forward_rgb(pixels)
+                limited = output_rgb(pixels, output)
                 np.testing.assert_array_equal(limited[:, 3], pixels[:, 3])
                 self.assert_wire_close(space, limited[:, :3] @ grade.linear.rgb_to_xyz.T, expected)
-                # Interior samples have a unique inverse, even beyond the input boundary.
-                restored = oracle.run("output", actual[:2], dict(controls, direction=1))
-                self.assert_wire_close("inverse", restored, wire[:2])
-                np.testing.assert_allclose(reference.output_xyz(expected[:2], ref, inverse=True),
-                                           wire[:2], atol=1.e-10, rtol=1.e-10)

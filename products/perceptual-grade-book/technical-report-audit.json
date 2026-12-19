@@ -67,7 +67,7 @@
     {
       "path": "theory/evaluation.md",
       "scope": "shared",
-      "review": "Describes the common grading stages, open-range Blender Stack handoffs, and shared J–C gamut compression.",
+      "review": "Describes the common grading stages, open-range Blender Stack handoffs, and shared RGB gamut compression.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
@@ -79,7 +79,7 @@
         "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
         "products/perceptual-grade-next-blender/src/policy/render_preflight.py",
         "products/perceptual-grade-next-blender/tests/policy/test_policy_render_preflight.py",
-        "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py",
+        "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py",
         "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
@@ -88,15 +88,15 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies J–C boundary capacity, secondary-color weights, the parametric shoulder, and the hard limit.",
+      "review": "Specifies RGB deficits, independent CMY controls, the parametric shoulder, and the hard limit.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
-        "libraries/perceptual-grade-reference/src/export.py",
         "libraries/perceptual-grade-reference/src/output.py",
+        "products/perceptual-grade-next-blender/src/kernel/output.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/cone_output.dctlh",
-        "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py",
-        "products/perceptual-grade-next-blender/tools/template_build/guard_graph.py",
+        "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py",
+        "products/perceptual-grade-next-blender/tools/template_build/output_graph.py",
         "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
       ]
@@ -110,8 +110,8 @@
         "products/perceptual-grade-next-blender/src/kernel/lut.py",
         "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
         "products/perceptual-grade-next-blender/src/kernel/layouts.py",
-        "products/perceptual-grade-next-blender/src/kernel/stage2_parameters.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_stage2_parameters.py",
+        "products/perceptual-grade-next-blender/src/kernel/grade_parameters.py",
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parameters.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_lut.py",
         "products/perceptual-grade-next-blender/tests/gpu/test_stack_gpu.py"
       ]
@@ -144,11 +144,11 @@
         "products/perceptual-grade-next-blender/src/features/bake/routes.py",
         "products/perceptual-grade-next-blender/src/features/bake/worker.py",
         "products/perceptual-grade-next-blender/src/kernel/layouts.py",
-        "products/perceptual-grade-next-blender/src/kernel/stage2_parameters.py",
+        "products/perceptual-grade-next-blender/src/kernel/grade_parameters.py",
         "products/perceptual-grade-next-blender/src/features/grade/resources.py",
         "products/perceptual-grade-next-blender/src/features/grade/bank_publication.py",
         "products/perceptual-grade-next-blender/tools/template_build/compositor_output.py",
-        "products/perceptual-grade-next-blender/tools/template_build/guard_graph.py",
+        "products/perceptual-grade-next-blender/tools/template_build/output_graph.py",
         "products/perceptual-grade-next-blender/tools/generate_node_templates.py",
         "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
         "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
@@ -225,7 +225,7 @@
     {
       "path": "development/testing.md",
       "scope": "shared",
-      "review": "Documents Resolve DCTL checks for the J–C Output shoulder and Warp exposure response, LUT fitter checks, and reference-model checks, alongside separate Blender test groups.",
+      "review": "Documents Resolve DCTL checks for the RGB Output shoulder and Warp exposure response, LUT fitter checks, and reference-model checks, alongside separate Blender test groups.",
       "evidence": [
         "products/perceptual-grade-next-blender/tests/BUCK",
         "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
@@ -258,12 +258,13 @@
     {
       "path": "development/forward-inverse-math.md",
       "scope": "shared",
-      "review": "Specifies the shared reference composition, Warp exposure gain, J–C Output inverse domain, and the distinct Blender, reference, and DCTL boundaries.",
+      "review": "Specifies the shared reference composition, Warp exposure gain, forward-only RGB Output, and the distinct Blender, reference, and DCTL boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/inverse.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "libraries/perceptual-grade-reference/src/output.py",
+        "products/perceptual-grade-next-blender/src/kernel/output.py",
         "libraries/perceptual-grade-reference/src/stack.py",
         "libraries/perceptual-grade-reference/src/unified_chroma.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
@@ -278,7 +279,7 @@
         "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py",
-        "products/perceptual-grade-next-blender/tools/template_build/stage2_graph.py"
+        "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py"
       ]
     },
     {

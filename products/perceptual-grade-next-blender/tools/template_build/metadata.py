@@ -21,16 +21,13 @@ from ..kernel.node_templates import (
     STACK_IMAGE,
     TemplateAssetError,
     TemplateVariant,
-    _image_content_sha256,
     _slots,
-    capacity_image,
     structure_digest,
 )
-from ..kernel.stage2_bindings import (
-    TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_CAPACITY,
+from ..kernel.grade_bindings import (
     TEMPLATE_SCHEMA as TEMPLATE_MARKER_SCHEMA,
 )
-from ..kernel.stage2_parameters import parameter_bank_images
+from ..kernel.grade_parameters import parameter_bank_images
 
 
 def _tag_node(node, role):
@@ -43,8 +40,6 @@ def _discover_slots(tree, kind):
         image = getattr(node, "image", None)
         role = node.get(TEMPLATE_SLOT)
         if role is None and image is not None:
-            if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_CAPACITY:
-                role = TEMPLATE_IMAGE_ROLE_CAPACITY
             for bank, key in enumerate(PARAMETER_BANK_BINDINGS):
                 primary = tree.get(key)
                 if primary is None:
@@ -122,8 +117,6 @@ def describe_template(tree, key, kind, space=None, size=None, *, mode=None,
         "structure_sha256": structure_digest(tree),
         "slots": {role: list(names) for role, names in slots.items()},
     }
-    if kind in {"grade", "stack"}:
-        record["capacity_sha256"] = _image_content_sha256(capacity_image(tree, slots))
     return record
 
 

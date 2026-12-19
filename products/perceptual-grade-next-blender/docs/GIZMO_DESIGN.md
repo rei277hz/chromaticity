@@ -217,31 +217,36 @@ The colored trace uses the same alpha-weighted density and measured tint as
 Linear and Warp. The plot computes xy from the native working-space XYZ.
 Fully transparent samples, nonfinite samples, and undefined chromaticities
 such as black contribute no trace. A count reports defined samples outside
-the plotted rectangle. This count measures plot coverage. A color inside the
-triangle can still exceed the RGB cube's upper limit.
+the plotted rectangle. The plot shows chromaticity and omits intensity.
 
-**Limit to Gamut** starts on. It reduces chroma at fixed hue and achromatic
-lightness to fit the working-space RGB cube from 0 to 1024 per channel.
-With all three Limits at 1, Output clips at the boundary. Raise a Limit
-above 1 to soften the transition where the effective Threshold is below 1.
-Turning limiting off dims and disables all seven controls and bypasses
-compression and clipping.
+**Limit to Gamut** starts on. At the defaults, negative channels clip to
+zero. Raising a Limit above 1 softens the transition when its Threshold
+is below 1. The [RGB limiter](kernel/OUTPUT.md) preserves a positive peak
+and allows hue and lightness to change. Disabling it preserves signed RGB
+and dims all seven controls.
 
 ### Editing the guides
 
 The cyan, magenta and yellow guides run from the white ring to the xy
 positions of RGB (0, 1, 1), (1, 0, 1) and (1, 1, 0) respectively. Each
-secondary lies on an edge of the orange triangle. The guides show the
-authored ratios. The [limiter](kernel/BOUNDARY.md) computes the boundary
-and blends the three pairs separately for each pixel's hue and lightness.
+secondary lies on an edge of the orange triangle. Each guide follows
+the xy projection of the RGB mixture \( (1,1,1)-d\,e_i \), where \(i\)
+selects red for cyan, green for magenta and blue for yellow. Let \(s\)
+be that primary's column sum in the native RGB-to-XYZ matrix divided by
+the sum of all nine coefficients. In units of the white-to-secondary
+distance, the position and its inverse are
+
+\[
+r(d)=\frac{d(1-s)}{1-sd},\qquad d(r)=\frac{r}{1-s+rs}.
+\]
 
 - Drag the shorter **Threshold** tick along the solid segment. White is 0
-  and the triangle edge is 1. The default of 0.8 starts compression at
-  80% of the local boundary chroma when the shoulder is active.
+  and the triangle edge is 1. At the default of 0.8 the channel starts to
+  lift below 20% of the peak when the shoulder is active.
 - Drag the longer **Limit** tick along the dashed segment. The triangle
-  edge is 1 and the outer stop is 2. The segment normally matches the
-  solid segment's length. It shortens at the plot margin so 2 stays
-  reachable. A Limit of 1.25 sits one quarter of the way along it.
+  edge is 1 and the outer stop is 2. If the projected endpoint would
+  leave the inset plot, scale only the outer segment. Undo that scaling
+  before converting drag position back to a deficit.
 - Drag **Roll-off** horizontally to adjust the shared shoulder. The slider
   doubles the value every third of its length, from 0.5 to 4. The white
   notch marks the default of 1.2.
@@ -256,11 +261,11 @@ the sidebar to type a value.
 
 Press **R** to reset just the held control and continue dragging. Escape
 or right-click restores the original setting, even after a reset. Release
-records one undo step. Per-node Auto Key uses the press frame. A change of
+records one undo step. Output stays static with Auto Key enabled. A change of
 owner, frame, working space or stage cancels the drag, as does switching
 limiting off. **Updating** identifies a pending refresh of the trace.
 
-The Gizmo and sidebar edit the same per-node or shared Grade. A Stack
+The Gizmo and sidebar edit the same node-local settings. A Stack
 owns its Output settings independently of the active entry, even when it
 is empty. It applies them once after LUT interpolation and conversion to
 the working space. Entries remain open-range.

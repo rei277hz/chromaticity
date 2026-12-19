@@ -1,9 +1,8 @@
-# Grading-stage gates and end-to-end error
+# Archived kernel accuracy gates
 
-The historical receipts below used a corrected-radius limit of `2e-5` and a
-reconstructed-containment allowance of `8e-6`. The current cube-boundary
-accuracy gate measures absolute error on the limiting native AP1 channel.
-See [Independent acceptance](BOUNDARY.md#independent-acceptance).
+These measurements describe retired implementations. For the current contract
+and remote verification commands see [Native nodes](README.md) and
+[RGB Output](OUTPUT.md). Names and paths below refer to historical artifacts.
 
 ## Historical schema-6 contract and acceptance — 2026-11-17
 
@@ -15,9 +14,9 @@ excluding the shared output-boundary image. Runtime never chooses a smaller
 Adaptance layout from the authored settings. The other fixed role dimensions
 remain scalar/Tone 512 × 1, Color 8193 × 2, Web 4097 × 32 and toes 1537 × 1.
 
-The historical Stage 3 implementation preserved exact-zero Adaptance support,
+The historical Color implementation preserved exact-zero Adaptance support,
 stable reflected-H response differences, and reference H–K repair before the
-final Web Scale. Current Stage 3B uses chart-space Web → Adaptance → integrated
+final Web Scale. The later chart model uses chart-space Web → Adaptance → integrated
 Scale, carries J_A explicitly, and applies H–K repair at export after the chart
 map. Positive Scale multiplies J_A and chroma by one common ray gain.
 The production Compositor can retain Tone's response basis only when Color is
@@ -39,7 +38,7 @@ all 18 source-carrier live evaluations in 226.453 s, and five transport checks,
 with four remote commands and zero local commands. Auto retains 0.01 and Full
 `1e-4` acceptance. These are correctness-workload timings, not edit latency.
 
-The parameterized static suite splits the current Stage 3 methods across
+The parameterized static suite splits the Color methods across
 interface, Shader, Compositor, and extreme targets; publication/save-load keeps
 its separate two-method target. Basic guarded parity retains 3 ppm with an
 independent `1e-4` RGB gate. The extended active-Color extreme test retains
@@ -66,17 +65,17 @@ speed.
 The authoritative layouts are in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py); the four-role bank
 contract is in
-[`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+[`src/kernel/grade_parameters.py`](../../src/kernel/grade_parameters.py).
 See the [product README](../../README.md) and
 [Technical Report](../../../perceptual-grade-book/docs/book/src/development/next-policies.md)
 for current publication and output behavior.
 
-## Stage 2/3 contract at schema-6 acceptance
+## Tone and Color contract at schema-6 acceptance
 
-Next uses field layout schema 7 and parameter schema 6. Stage 2 applies the
+Next uses field layout schema 7 and parameter schema 6. Grade applies the
 full H–K Tone curve and then Unified Chroma. Saturation Crossover uses the
 compressed HDR Color Picker coordinate. C Tone Crossover uses normalized
-output-neutral J, with `1` representing `J=100`. Stage 3 retains Warp and
+output-neutral J, with `1` representing `J=100`. Color retains Warp and
 Adaptance.
 
 The 512 x 1 scalar/Tone image packs two texels of Unified Chroma controls. The
@@ -91,9 +90,9 @@ Compression.
 The authoritative layouts are in
 [`src/kernel/layouts.py`](../../src/kernel/layouts.py); the four-role bank
 contract is in
-[`src/kernel/stage2_parameters.py`](../../src/kernel/stage2_parameters.py).
+[`src/kernel/grade_parameters.py`](../../src/kernel/grade_parameters.py).
 The records below retain their original source identities and certify schema 6.
-They do not certify the current schema-10 Stage 3B implementation.
+They do not certify the historical schema-10 chart-space Color implementation.
 
 All studies below retain their original source identities, numeric results,
 failure witnesses and receipt paths. References to “current” within those
@@ -198,7 +197,7 @@ the respective maxima are **0.0497332 / 0.0410127 / 0.0262500 / 0.0236280**.
 
 All current CPU baseline rows pass final RGB. Toe 768 introduces **four** failed rows at alternating Web extremes in Rec.2020 and ACEScg, both contexts. Boundary 257 × 161 introduces **two** failed rows at `adaptance_half_1.0` in ACEScg, both contexts. Boundary 129 × 81 introduces **six** failed rows: that case in both ACEScg and Rec.2020, plus `exposure_0_6` in ACEScg, both contexts. All candidate rows remain finite and pass containment/alpha checks, with exactly zero validity/saturation flag changes.
 
-The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries failed the `2e-5` corrected-radius limit in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. Current boundary acceptance is described in [BOUNDARY.md](BOUNDARY.md#independent-acceptance). These scalar values precede Color/view/PQ and are not HDR code errors.
+The reduced Tone tables retain required scalar failures despite passing CPU final RGB: **12 rows at 256 cells** (maximum conditioned field error `1.2040514515e-5`) and **48 rows at 128 cells** (`4.7585139199e-4`), against `1e-5`; both remain monotone. Under the superseded historical radius policy, both reduced boundaries failed the `2e-5` corrected-radius limit in all 894 CPU rows, with maxima `7.96938434e-5` and `3.46626417e-4`. These scalar values precede Color/view/PQ and are not HDR code errors.
 
 The **0.05-code value is a diagnostic comparison in this study**. Tone, Web parameters and boundary retain their own scalar/local requirements. Existing Color, toe and Compact admission policies—including their explicitly frozen historical baselines—remain unchanged. This report promotes no candidate; runtime sizes stay fixed. Reduced Color-field scalar/local audits are not rerun by this HDR sweep, so absent scalar failures there do not certify scalar accuracy.
 
@@ -549,7 +548,7 @@ pipeline and distinguishes them from a final-output-only policy. The original
 gates below remain the ordinary-control baseline; the case-specific Web sizing
 studies record the user's explicit scalar and native Web exception. The active
 source contract is in [GOAL.md](../../products/perceptual-grade-next-blender/GOAL.md), with field and boundary details
-in [COLOR_TABLES.md](COLOR_TABLES.md) and [BOUNDARY.md](BOUNDARY.md).
+in [COLOR_TABLES.md](COLOR_TABLES.md).
 
 This review considers allowing a large intermediate error when its measured
 effect on final output is small. That would change the current
@@ -561,7 +560,7 @@ an intermediate failure.
 
 The recorded comparison followed Linear → appearance encoding → Tone → Color
 terms → tonal Web → selective Adaptance → Web final Scale → H–K repair → AP1
-output-boundary projection and scene decode. Current Stage 3B applies the chart
+output-boundary projection and scene decode. The later chart model applies the chart
 map before H–K export repair. The following gate inventory belongs to the
 recorded study. Parameter textures approximate
 functions used inside the Color/Tone stages; their error gates are upstream of

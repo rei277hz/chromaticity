@@ -3,22 +3,21 @@
 from types import SimpleNamespace
 import math
 
-from .graph import Graph, AppearanceSockets, DecodeSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
+from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
-from .guard_graph import output_guard
-from ..kernel.stage2_parameters import (
+from .output_graph import add_output_inputs, apply_output
+from ..kernel.grade_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
-    OUTPUT_FLAGS_SLOT, OUTPUT_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
-    OUTPUT_MAGENTA_YELLOW_SLOT, OUTPUT_CYAN_ROLLOFF_SLOT,
+    WARP_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
     bind_parameter_bank, PARAMETER_ROLES,
 )
-from ..kernel.stage2_bindings import (
+from ..kernel.grade_bindings import (
     PARAMETER_IMAGE, PARAMETER_BANK_BINDINGS, PARAMETER_BINDING,
     PARAMETER_ACTIVE_BANK, PARAMETER_GENERATION, PARAMETER_SELECTOR,
     PARAMETER_SAMPLE_SELECTOR, PARAMETER_SAMPLE_ID, PARAMETER_SAMPLE_KIND,
@@ -54,36 +53,9 @@ class ParameterGraph(Graph):
         color, alpha = self.parameters.sample(slot)
         return (*self.split(color), alpha)
 
-    def _warp_anchor(self, index):
-        slots = WARP_ANCHOR_SLOTS
-        first_color, first_alpha = self.parameters.sample(slots[2 * index])
-        second_color, _second_alpha = self.parameters.sample(slots[2 * index + 1])
-        return (*self.split(first_color), first_alpha,
-                self.split(second_color)[0])
-
-    def _warp_matrix(self, index):
-        values = self._warp_anchor(index)
-        _exposure, radial_spread, radial_hue, perpendicular_spread, perpendicular_hue = values
-        angle = math.radians(30. + 60. * index)
-        axis_x, axis_y = math.cos(angle), math.sin(angle)
-        radial_angle = self.add(self.mul(math.radians(1.), radial_hue), angle)
-        tangent_angle = self.add(self.mul(math.radians(1.), perpendicular_hue), angle)
-        radial_gain = self.add(1., self.mul(.01, radial_spread))
-        tangent_gain = self.add(1., self.mul(.01, perpendicular_spread))
-        radial = self.vector((self.mul(radial_gain, self.op('COSINE', radial_angle)),
-                              self.mul(radial_gain, self.op('SINE', radial_angle)), 0.))
-        turned = self.vector((self.mul(tangent_gain, self.op('COSINE', tangent_angle)),
-                              self.mul(tangent_gain, self.op('SINE', tangent_angle)), 0.))
-        rx, ry, _ = self.split(radial)
-        tx, ty, _ = self.split(turned)
-        return (self.add(self.mul(rx, axis_x), self.mul(ty, axis_y)),
-                self.sub(self.mul(rx, axis_y), self.mul(ty, axis_x)),
-                self.sub(self.mul(ry, axis_x), self.mul(tx, axis_y)),
-                self.add(self.mul(ry, axis_y), self.mul(tx, axis_x)))
-
     def warp_exposure_weight(self, ja, a, b):
         """Evaluate the exposure fade in the source chart, before moving the hue axes."""
-        half = self._parameter_lanes(OUTPUT_SCALARS_SLOT)[0]
+        half = self._parameter_lanes(WARP_SCALARS_SLOT)[0]
         scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
         x, y = self.div(a, scale), self.div(b, scale)
         height = self.div(ja, scale)
@@ -104,34 +76,29 @@ class ParameterGraph(Graph):
         sector = self.minimum(5., self.op('FLOOR', position))
         fraction = self.sub(position, sector)
 
-        # Blender math nodes do not support dynamic array indexing. Emit all
-        # six matrices and select the sector's pair explicitly.
-        matrices = tuple(self._warp_matrix(i) for i in range(6))
-        matrix = matrices[0]
-        for index in range(1, 6):
-            matrix = tuple(self.select(self.op('COMPARE', sector, float(index), .25),
-                                        matrices[index][lane], matrix[lane])
-                           for lane in range(4))
-        next_matrices = tuple(matrices[(i + 1) % 6] for i in range(6))
-        next_matrix = next_matrices[0]
-        for index in range(1, 6):
-            next_matrix = tuple(self.select(self.op('COMPARE', sector, float(index), .25),
-                                             next_matrices[index][lane], next_matrix[lane])
-                                for lane in range(4))
-        m00 = self._texture_mix(fraction, matrix[0], next_matrix[0])
-        m01 = self._texture_mix(fraction, matrix[1], next_matrix[1])
-        m10 = self._texture_mix(fraction, matrix[2], next_matrix[2])
-        m11 = self._texture_mix(fraction, matrix[3], next_matrix[3])
+        # Select adjacent anchors from the prepared bank. Keep three
+        # matrix coefficients together until after interpolation.
+        matrices = tuple(self.parameters.sample(slot) for slot in WARP_ANCHOR_SLOTS[1::2])
+        stops = tuple(self._parameter_lanes(slot)[0] for slot in WARP_ANCHOR_SLOTS[::2])
+
+        def select_anchor(offset):
+            coefficients, last = matrices[offset]
+            exposure = stops[offset]
+            for index in range(1, 6):
+                match = self.op('COMPARE', sector, float(index), .25)
+                anchor = (index + offset) % 6
+                coefficients = self.vselect(match, matrices[anchor][0], coefficients)
+                last = self.select(match, matrices[anchor][1], last)
+                exposure = self.select(match, stops[anchor], exposure)
+            return coefficients, last, exposure
+
+        left, left_last, left_stops = select_anchor(0)
+        right, right_last, right_stops = select_anchor(1)
+        m00, m01, m10 = self.split(self._texture_mix(fraction, left, right, vector=True))
+        m11 = self._texture_mix(fraction, left_last, right_last)
         out_a = self.add(self.mul(m00, a), self.mul(m01, b))
         out_b = self.add(self.mul(m10, a), self.mul(m11, b))
-
-        stops = tuple(self._parameter_lanes(slot)[0] for slot in WARP_ANCHOR_SLOTS[::2])
-        left, right = stops[:2]
-        for index in range(1, 6):
-            match = self.op('COMPARE', sector, float(index), .25)
-            left = self.select(match, stops[index], left)
-            right = self.select(match, stops[(index + 1) % 6], right)
-        hue_stops = self.madd(fraction, self.sub(right, left), left)
+        hue_stops = self.madd(fraction, self.sub(right_stops, left_stops), left_stops)
         weight = self.warp_exposure_weight(ja, a, b)
         gain = self.power(2., self.mul(weight, hue_stops))
         ja = self.mul(ja, gain)
@@ -220,7 +187,7 @@ class ParameterBindings:
     def __init__(self, graph, parameters, images=None, *, active_bank=0):
         self.graph = graph
         if active_bank not in (0, 1):
-            raise ValueError("Stage 2 active bank must be 0 or 1")
+            raise ValueError("Grade active bank must be 0 or 1")
         if images is None:
             banks = []
             for bank in (0, 1):
@@ -239,21 +206,21 @@ class ParameterBindings:
         else:
             images = tuple(images)
             if len(images) != 2 or images[0] == images[1]:
-                raise ValueError("Stage 2 requires two distinct parameter images")
+                raise ValueError("Grade requires two distinct parameter images")
             for image in images:
                 if (image.get(PARAMETER_IMAGE) != PARAMETER_SCHEMA
                         or tuple(image.size) != (PARAMETER_SHAPE[1], PARAMETER_SHAPE[0])):
-                    raise ValueError("Invalid shared Stage 2 parameter image")
+                    raise ValueError("Invalid shared Grade parameter image")
                 for role_image in parameter_bank_images(image).values():
                     if role_image is not None and role_image not in graph.images:
                         graph.images.append(role_image)
         if len(images) != 2:
-            raise ValueError("Stage 2 requires exactly two parameter banks")
+            raise ValueError("Grade requires exactly two parameter banks")
         for image in images:
             if (image.get(PARAMETER_IMAGE) != PARAMETER_SCHEMA
                     or tuple(image.size) != (PARAMETER_SHAPE[1], PARAMETER_SHAPE[0])
                     or not parameter_image_matches(image)):
-                raise ValueError("Invalid Stage 2 parameter bank")
+                raise ValueError("Invalid Grade parameter bank")
         self.images = images
         self.bundles = tuple(parameter_bank_images(image) for image in images)
         self.active_bank = active_bank
@@ -440,7 +407,7 @@ class ParameterBindings:
         return graph.vadd(graph.vadd(red_delta, blue_delta), neutral)
 
 
-def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
+def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
                        name="Perceptual Grade", diagnostics=False,
                        parameter_images=None, parameter_image=None,
                        active_bank=0, generation=0, node_attribution=None,
@@ -454,7 +421,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
     if parameter_image is not None:
         if parameter_images is not None:
             raise ValueError("Pass parameter_images or parameter_image, not both")
-        raise ValueError("Grade requires two complete four-role parameter banks")
+        raise ValueError("Grade requires two complete parameter banks")
     elif parameter_images is not None:
         parameter_images = tuple(parameter_images)
     import bpy
@@ -492,6 +459,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             tree.interface.new_socket(
                 name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat",
             ).default_value = 1.
+        add_output_inputs(tree)
         affected_input = tree.interface.new_socket(
             name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
         )
@@ -519,32 +487,27 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
         source_color = source.outputs["Color"]
         cones = graph.parameters.matrix(source_color)
         state = graph.encode_cones(cones, open_chart=True)
-        record_nodes("stage_1_linear")
+        record_nodes("linear")
         state = graph.warp6(state)
-        record_nodes("stage_2_warp")
+        record_nodes("warp")
         state = graph.tone(state)
-        record_nodes("stage_3_tone")
+        record_nodes("tone")
         state = graph.adaptance6(state)
-        record_nodes("stage_4_adaptance")
+        record_nodes("adaptance")
         state = graph.appearance6(state)
-        record_nodes("stage_5_appearance")
+        record_nodes("appearance")
         state = graph.close_chart(state)
-        record_nodes("stage_6_export")
-        limit, space_index, _, _ = graph._parameter_lanes(OUTPUT_FLAGS_SLOT)
+        decoded = graph.decode_coordinates(state.J_A, state.a, state.b)
         identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
-        decoded = output_guard(
-            graph, state, limit, space_index,
-            graph._parameter_lanes(OUTPUT_MAGENTA_YELLOW_SLOT),
-            graph._parameter_lanes(OUTPUT_CYAN_ROLLOFF_SLOT),
-            source_color, identity, source.outputs[affected_input.name],
-        )
+        opened = graph.vselect(identity, source_color, decoded.color)
         record_nodes("decode_aux")
+        mapped = apply_output(graph, opened, source)
         color, output_valid = finite_color(
-            graph,
-            decoded.color,
-            observed=(state.J_A, state.a, state.b, *graph.split(source_color)),
-            valid=decoded.valid,
+            graph, mapped,
+            observed=(state.J_A, state.a, state.b, *graph.split(source_color), *graph.split(opened)),
+            valid=graph.select(identity, 1., decoded.valid),
         )
+        record_nodes("output")
         if tree_type == "ShaderNodeTree":
             alpha = source.outputs["Alpha"]
         else:
@@ -565,7 +528,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
             for value, socket_name in (
                 (output_valid, "Decode Valid"),
                 (decoded.pole_margin, "Pole Margin"),
-                (decoded.saturated, "Saturated"),
+                (getattr(state, "saturated", 0.), "Saturated"),
             ):
                 graph.connect(value, output.inputs[socket_name])
         for node in tree.nodes:
@@ -599,7 +562,7 @@ def build_stage2_group(prepared, tree_type="ShaderNodeTree", *,
                                if pointer in live_nodes)
                 for bucket, pointers in attribution.items()
             })
-        tree["_perceptual_grade_stage2_complete"] = True
+        tree["_perceptual_grade_complete"] = True
         return BuiltGrade(tree, tuple(graph.images), tuple(graph.helper_groups),
                           prepared, count_nodes(tree, graph.images),
                           borrowed_images)

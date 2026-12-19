@@ -15,11 +15,11 @@ ADAPTANCE_FIELDS = ("adaptance_half_influence_saturation",) + tuple(
     for tone in range(4)
     for axis in ("a", "b")
 )
-STAGE2_FIELDS = ADAPTANCE_FIELDS + ("warp_half_influence_saturation",) + WARP_ANCHOR_FIELDS
+WARP_ADAPTANCE_FIELDS = ADAPTANCE_FIELDS + ("warp_half_influence_saturation",) + WARP_ANCHOR_FIELDS
 APPEARANCE_FIELDS = tuple(APPEARANCE_LIMITS)
 OUTPUT_FIELDS = ("limit_to_gamut", *OUTPUT_LIMITS)
-GRADE_FIELDS = STAGE2_FIELDS + APPEARANCE_FIELDS + OUTPUT_FIELDS
-STAGE2_DEFAULTS = {
+GRADE_FIELDS = WARP_ADAPTANCE_FIELDS + APPEARANCE_FIELDS
+WARP_ADAPTANCE_DEFAULTS = {
     **{f"warp_{field}_{anchor}": value
        for field in FIELD_RANGES
        for anchor, value in enumerate(getattr(Warp6Settings(), field))},
@@ -28,7 +28,8 @@ STAGE2_DEFAULTS = {
     "adaptance_half_influence_saturation": 0.25,
 }
 GRADE_DEFAULTS = {
-    **STAGE2_DEFAULTS,
+    **WARP_ADAPTANCE_DEFAULTS,
     **{name: getattr(AppearanceSettings(), name) for name in APPEARANCE_FIELDS},
-    **{name: getattr(OutputSettings(), name) for name in OUTPUT_FIELDS},
 }
+OUTPUT_DEFAULTS = {name: getattr(OutputSettings(), name) for name in OUTPUT_FIELDS}
+OUTPUT_INPUTS = {name: "Output " + name.replace("_", " ").title() for name in OUTPUT_FIELDS}

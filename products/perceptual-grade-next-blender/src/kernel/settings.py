@@ -128,26 +128,21 @@ class OutputSettings:
             if not math.isfinite(value) or not low <= value <= high:
                 raise ValueError(f'{name} must be finite and between {low} and {high}')
 
-    def parameter_pixels(self):
-        return ((self.magenta_threshold, self.magenta_limit, self.yellow_threshold, self.yellow_limit),
-                (self.cyan_threshold, self.cyan_limit, self.roll_off, 1.))
-
 
 @dataclass(frozen=True)
 class Settings:
-    """Complete six-stage grade settings."""
+    """Open Grade settings, independent of the consuming node."""
     linear: LinearSettings = field(default_factory=LinearSettings)
     warp: Warp6Settings = field(default_factory=Warp6Settings)
     tone: ToneSettings = field(default_factory=ToneSettings)
     adaptance: AdaptanceSettings = field(default_factory=AdaptanceSettings)
     appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
-    output: OutputSettings = field(default_factory=OutputSettings)
     space: str = 'Linear Rec.709'
 
     def __post_init__(self):
         for name, kind in (('linear', LinearSettings), ('tone', ToneSettings),
                            ('warp', Warp6Settings), ('adaptance', AdaptanceSettings),
-                           ('appearance', AppearanceSettings), ('output', OutputSettings)):
+                           ('appearance', AppearanceSettings)):
             value = getattr(self, name)
             if isinstance(value, dict):
                 object.__setattr__(self, name, kind(**value))

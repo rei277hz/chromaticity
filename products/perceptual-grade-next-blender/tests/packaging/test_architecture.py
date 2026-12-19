@@ -16,13 +16,13 @@ FORBIDDEN = frozenset({'perceptual_grade_reference', 'perceptual_grade_core',
                       'invariant', 'template_build'})
 NATIVE = frozenset({'bpy', 'gpu', 'gpu_extras', 'blf', 'mathutils'})
 EMITTERS = frozenset({
-    'graph.py', 'color_graph.py', 'guard_graph.py', 'stage2_graph.py',
+    'graph.py', 'color_graph.py', 'output_graph.py', 'grade_graph.py',
     'persistent.py', 'stack_lut_graph.py', 'stack_graph.py', 'wrapper_graph.py',
     'stack_shader_emitter.py', 'stack_inverse_shader.py',
     'parameter_color.py', 'compositor_output.py',
 })
 KERNEL_RESOURCES = frozenset({
-    'output_boundary.npz', 'node_templates.blend', 'node_templates.json', 'grade_stack.glsl',
+    'node_templates.blend', 'node_templates.json', 'grade_stack.glsl',
 })
 
 
@@ -86,14 +86,12 @@ class ArchitectureTests(unittest.TestCase):
         try:
             api=importlib.import_module(namespace+'.kernel')
             templates=importlib.import_module(namespace+'.kernel.node_templates')
-            importlib.import_module(namespace+'.kernel.stage2_bindings')
+            importlib.import_module(namespace+'.kernel.grade_bindings')
             prepared=api.prepare(api.Settings(
                 tone=api.ToneSettings(input_nits=(8.,40.,1150.)),
             ))
-            boundary=importlib.import_module(namespace+'.kernel.boundary')
-            geometry=boundary.prepare_boundary(prepared.fl,prepared.aw,prepared.gamma)
-            self.assertEqual(geometry.tables.shape,(3,1024,256))
-            self.assertFalse(geometry.tables.flags.writeable)
+            self.assertFalse(hasattr(prepared, "boundary"))
+            self.assertTrue(callable(api.output_rgb))
             self.assertEqual(prepared.space,'Linear Rec.709')
             self.assertEqual(prepared.table.cells,256)
             self.assertTrue(callable(templates.instantiate_grade))

@@ -11,20 +11,14 @@ float peak_component(vec3 value) {
 }
 
 mat2 warp_matrix(int sector) {
-    vec4 p = parameter_at(warp_base + 2 * sector);
-    float phi = radians(30.0 + 60.0 * float(sector));
-    float radial = phi + radians(p.z);
-    float tangent = phi + radians(parameter_at(warp_base + 2 * sector + 1).x);
-    mat2 basis = mat2(cos(phi), sin(phi), -sin(phi), cos(phi));
-    mat2 destination = mat2((1.0 + .01*p.y) * vec2(cos(radial), sin(radial)),
-                            (1.0 + .01*p.w) * vec2(-sin(tangent), cos(tangent)));
-    return destination * transpose(basis);
+    vec4 rows = parameter_at(warp_base + 2 * sector + 1);
+    return mat2(rows.xz, rows.yw);
 }
 
 vec3 inverse_warp(vec3 chart) {
     if (all(equal(chart.yz, vec2(0.0)))) return chart;
     float hue = degrees(atan(chart.z, chart.y));
-    float wanted = mod(hue - 30.0 - parameter_at(warp_base).z, 360.0);
+    float wanted = mod(hue - 30.0 - parameter_at(warp_base).y, 360.0);
     int sector = 0;
     float gap = 0.0;
     vec4 a, b;
@@ -32,7 +26,7 @@ vec3 inverse_warp(vec3 chart) {
         sector = i;
         a = parameter_at(warp_base + 2*i);
         b = parameter_at(warp_base + 2*((i+1)%6));
-        gap = mod(60.0 + b.z - a.z, 360.0);
+        gap = mod(60.0 + b.y - a.y, 360.0);
         if (wanted < gap || i == 5) break;
         wanted -= gap;
     }
@@ -44,7 +38,7 @@ vec3 inverse_warp(vec3 chart) {
         float mid = (lo + hi) * .5;
         float angle = radians(origin + 60.0*mid);
         vec2 ray = (left + mid*delta) * vec2(cos(angle), sin(angle));
-        float relative = degrees(atan(ray.y, ray.x)) - (origin + a.z);
+        float relative = degrees(atan(ray.y, ray.x)) - (origin + a.y);
         relative = mod(relative - .5*gap + 180.0, 360.0) + .5*gap - 180.0;
         if (relative < wanted) lo = mid; else hi = mid;
     }

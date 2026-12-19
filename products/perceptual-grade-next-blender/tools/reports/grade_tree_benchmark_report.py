@@ -9,8 +9,8 @@ from statistics import median
 SCHEMA = 2
 TREE_TYPES = ("ShaderNodeTree", "CompositorNodeTree")
 NODE_BUCKETS = {
-    "stage_1_linear", "stage_2_warp", "stage_3_tone", "stage_4_adaptance",
-    "stage_5_appearance", "stage_6_export", "parameter_binding_aux",
+    "linear", "warp", "tone", "adaptance",
+    "appearance", "output", "parameter_binding_aux",
     "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 }
 ROLE_BANKS = {

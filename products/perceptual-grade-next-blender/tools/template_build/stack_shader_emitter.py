@@ -3,10 +3,10 @@
 from numbers import Real
 from types import SimpleNamespace
 
-from .stage2_graph import ParameterBindings, ParameterGraph
+from .grade_graph import ParameterBindings, ParameterGraph
 from .stack_inverse_shader import INVERSE_SOURCE
 from ..kernel.prepare import GAMMA, prepare_linear, viewing
-from ..kernel.stage2_parameters import (
+from ..kernel.grade_parameters import (
     ADAPTANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
     TONE_JET_COUNT, TONE_SCALARS_SLOT,
     WARP_ANCHOR_SLOTS,

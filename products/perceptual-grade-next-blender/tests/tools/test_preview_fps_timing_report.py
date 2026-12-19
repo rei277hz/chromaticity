@@ -42,7 +42,6 @@ GRADE_SETTINGS = {
         "shadow_chroma": 0., "highlight_chroma": 0.,
         "tone_crossover": .45, "tone_crossover_width": 1.,
     },
-    "output": {"limit_to_gamut": True, "magenta_threshold": .8, "magenta_limit": 1., "yellow_threshold": .8, "yellow_limit": 1., "cyan_threshold": .8, "cyan_limit": 1., "roll_off": 1.2},
     "space": SPACE,
 }
 
@@ -93,7 +92,6 @@ def _bank_settings_sample(index):
             "saturation_pivot": .5, "shadow_chroma": 0., "highlight_chroma": 0.,
             "tone_crossover": .45, "tone_crossover_width": 1.,
         },
-        "output": {"limit_to_gamut": index % 2 == 0, "magenta_threshold": .8, "magenta_limit": 1., "yellow_threshold": .8, "yellow_limit": 1., "cyan_threshold": .8, "cyan_limit": 1., "roll_off": 1.2},
         "space": SPACE,
     }
 
@@ -277,7 +275,7 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
             lambda data: data["bank_preparation"]["sample_settings"][0]["warp"][
                 "exposure_stops"].pop(),
             lambda data: data["bank_preparation"]["sample_settings"][0]["warp"].pop("exposure_stops"),
-            lambda data: data["bank_preparation"]["sample_settings"][0]["output"].update(limit_to_gamut=1),
+            lambda data: data["bank_preparation"]["sample_settings"][0].update(output={}),
             lambda data: data["bank_preparation"].update(sample_signatures=["a" * 64] * 5),
             lambda data: data["bank_preparation"].update(samples_seconds=[0.]),
             lambda data: data["bank_preparation"].update(samples_seconds=[-0.1]),

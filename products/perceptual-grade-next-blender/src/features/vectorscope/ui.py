@@ -270,7 +270,7 @@ def _draw():
         return
     state = _readout(key, node, context.scene)
     callbacks = _interaction.callbacks
-    output_only = editor.is_stack(node)
+    output_only = editor.output_only(node)
     linear = None if output_only else callbacks.linear_settings(node)
     tone = callbacks.tone_settings(node) if not output_only and preferences.stage in {"TONE", "WARP"} else None
     appearance = (callbacks.appearance_settings(node)

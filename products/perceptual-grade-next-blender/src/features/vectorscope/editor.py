@@ -35,14 +35,14 @@ def selected(space):
     node = getattr(getattr(tree, "nodes", None), "active", None)
     if node is None or not node.select:
         return None
-    if (node.bl_idname in _PER_NODE_TYPES | STACK_TYPES
-            or node.bl_idname in _SHARED_TYPES and node.pg_grade is not None):
+    if node.bl_idname in _PER_NODE_TYPES | STACK_TYPES | _SHARED_TYPES:
         return node
     return None
 
 
-def is_stack(node):
-    return node is not None and node.bl_idname in STACK_TYPES
+def output_only(node):
+    return node is not None and (node.bl_idname in STACK_TYPES
+                                 or node.bl_idname in _SHARED_TYPES and node.pg_grade is None)
 
 
 def binding(node):
@@ -61,8 +61,8 @@ def is_node_editor(context):
 
 
 def layout(area, region, preferences):
-    stack = getattr(selected(area.spaces.active), "bl_idname", None) in STACK_TYPES
-    if stack:
+    only = output_only(selected(area.spaces.active))
+    if only:
         preferences.stage = "OUTPUT"
     right = region.width
     if area.spaces.active.show_region_ui:
@@ -73,7 +73,7 @@ def layout(area, region, preferences):
                           bpy.context.preferences.system.ui_scale,
                           preferences.position,
                           preferences.sizes.get(preferences.stage))
-    if stack and box is not None:
+    if only and box is not None:
         for tab in ("linear_tab", "warp_tab", "tone_tab"):
             del box[tab]
     return box

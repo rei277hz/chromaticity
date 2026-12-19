@@ -272,6 +272,21 @@ class BakeRouteTests(unittest.TestCase):
         self.blocked("target")
         self.assertFalse(self.module.is_bake_target(self.grade))
 
+    def test_bake_tracks_output_on_each_live_reader_independently(self):
+        upstream = self.make_grade(self.tree, name="Upstream")
+        upstream.pg_grade = self.grade.pg_grade
+        link(upstream, "Color", self.grade, "Color")
+        original = self.module.describe(self.grade, self.context)
+        self.grade.cyan_limit = 1.5
+        target = self.module.describe(self.grade, self.context)
+        self.grade.cyan_limit = 1.
+        upstream.cyan_limit = 1.5
+        source = self.module.describe(self.grade, self.context)
+        for key in ("request_signature", "receipt_signature"):
+            self.assertEqual(len({route[key] for route in (original, target, source)}), 3)
+        upstream.cyan_limit = 1.
+        self.assertEqual(original, self.module.describe(self.grade, self.context))
+
     def test_stack_uses_semantic_entries(self):
         self.grade.bl_idname = "PGShaderGradeStack"
         self.grade.pg_stack_backend = "GPU"
@@ -286,7 +301,7 @@ class BakeRouteTests(unittest.TestCase):
         changed = self.module.describe(self.grade, self.context)
         self.assertNotEqual(first["request_signature"], changed["request_signature"])
 
-    def test_stack_composition_revision_applies_to_multiple_enabled_entries(self):
+    def test_stack_composition_revision_applies_to_every_stack(self):
         self.grade.bl_idname = "PGShaderGradeStack"
         self.grade.pg_stack_entries = [SimpleNamespace(grade=self.grade.pg_grade, enabled=True),
                                        SimpleNamespace(grade=self.grade.pg_grade, enabled=False)]
@@ -299,7 +314,7 @@ class BakeRouteTests(unittest.TestCase):
                                   self.graph.STACK_COMPOSITION_SCHEMA + 1):
                     revised = self.module.describe(self.grade, self.context)
                 for key in ("request_signature", "receipt_signature"):
-                    self.assertEqual(first[key] != revised[key], enabled, key)
+                    self.assertNotEqual(first[key], revised[key], key)
 
     def test_upstream_stack_composition_revision_changes_bake_identity(self):
         upstream = self.make_grade(self.tree, name="Upstream Stack",

@@ -20,7 +20,7 @@ bpy.context.preferences.extensions.repos.new(
 extension = importlib.import_module("bl_ext.pg_image_save.perceptual_grade")
 application = importlib.import_module(extension.__name__ + ".application")
 nodes = importlib.import_module("bl_ext.pg_image_save.perceptual_grade.features.grade.host")
-stage2_bindings = importlib.import_module(extension.__name__ + ".kernel.stage2_bindings")
+grade_bindings = importlib.import_module(extension.__name__ + ".kernel.grade_bindings")
 errors = []
 assert addon_utils.enable(
     extension.__name__, default_set=False, handle_error=errors.append
@@ -74,9 +74,9 @@ def parameter_banks(node):
                and image.get(nodes.PARAMETER_ROLE) == role
                and image.packed_file is not None and not image.is_dirty
                for bundle in bundles for role, image in bundle.items())
-    readers = [item for item in tree.nodes if item.get(stage2_bindings.PARAMETER_READER)]
-    observed = {(item.get(stage2_bindings.PARAMETER_READER_BANK),
-                 item.get(stage2_bindings.PARAMETER_READER_ROLE)): item.image
+    readers = [item for item in tree.nodes if item.get(grade_bindings.PARAMETER_READER)]
+    observed = {(item.get(grade_bindings.PARAMETER_READER_BANK),
+                 item.get(grade_bindings.PARAMETER_READER_ROLE)): item.image
                 for item in readers}
     assert {(bank, role) for bank in (0, 1) for role in nodes.PARAMETER_ROLES} <= set(observed)
     assert all(observed[bank, role] == bundles[bank][role]

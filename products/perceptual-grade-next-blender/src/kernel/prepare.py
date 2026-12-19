@@ -1,6 +1,5 @@
 """Host-independent preparation of static matrices and tone coefficients."""
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from typing import Optional, TYPE_CHECKING
 import math
 import numpy as np
@@ -8,51 +7,20 @@ import numpy as np
 from ..color_core import linear as color_linear
 from .settings import D65, LOW_Y, SATURATION_AXIS_SCALE, SPACES, TONE_INPUT_WHITE_NITS
 from .settings import (LinearSettings, ToneSettings, Settings,
-                       AdaptanceSettings, AppearanceSettings, OutputSettings,
+                       AdaptanceSettings, AppearanceSettings,
                        Warp6Settings)
 from ..color_core.modcam16 import (encode_cones, eccentricity, INVERSE,
                                    signed_power, HK)
-from ..color_core.output_capacity import (
-    BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, lookup_capacity,
-)
 from .warp6 import apply_state as apply_warp
 from .tables import TEXTURE_WIDTH, kernel, readonly, build_runtime_table
 from .layouts import TONE_CELLS
-from .boundary import (MAXIMUM as BOUNDARY_MAXIMUM,
-                       PreparedBoundary, prepare_boundary)
 
 if TYPE_CHECKING:
-    from .stage2_parameters import PreparedParameters
+    from .grade_parameters import PreparedParameters
 
 GAMMA = .525*(1.48+math.sqrt(.1))
 CAT16 = np.asarray(color_linear.CAT16, dtype=np.float64)
 WHITE_XYZ = np.asarray(color_linear.xyz(D65), dtype=np.float64)
-
-
-@lru_cache(maxsize=1)
-def _prepared_grade_boundary(fl, aw, gamma):
-    """Share the immutable packaged boundary across temporary Grade snapshots."""
-    return prepare_boundary(fl, aw, gamma)
-
-
-def _output_compress(input_ratio, threshold, limit, rolloff):
-    """Apply the ACES parametric shoulder to a local normalized chroma radius."""
-    input_ratio, threshold, limit, rolloff = np.broadcast_arrays(
-        np.asarray(input_ratio, dtype=np.float64), np.asarray(threshold, dtype=np.float64),
-        np.asarray(limit, dtype=np.float64), np.asarray(rolloff, dtype=np.float64))
-    clipped = np.minimum(input_ratio, 1.)
-    active = (limit > 1.) & (threshold < 1.) & (input_ratio > threshold)
-    safe_threshold = np.where(active, threshold, 0.)
-    safe_limit = np.where(active, limit, 2.)
-    shoulder_input = np.where(active, np.minimum(input_ratio, limit), 0.)
-    width = 1. - safe_threshold
-    span = safe_limit - safe_threshold
-    coefficient = 1. - ((width / span) ** rolloff)
-    excess = np.maximum(shoulder_input - safe_threshold, 0.) / width
-    shoulder = (shoulder_input - safe_threshold) / np.power(
-        1. + coefficient * np.power(excess, rolloff), 1. / rolloff)
-    mapped = np.where(input_ratio >= limit, 1., np.minimum(1., safe_threshold + shoulder))
-    return np.where(active, mapped, clipped)
 
 
 def _finite(value, shape, description):
@@ -465,7 +433,6 @@ class PreparedGrade:
     warp: Warp6Settings
     adaptance: AdaptanceSettings
     appearance: AppearanceSettings
-    output: OutputSettings
     full_fields: bool = False
     parameters: Optional['PreparedParameters'] = None
 
@@ -493,11 +460,6 @@ class PreparedGrade:
     def gamma(self): return self.tone.gamma
     @property
     def table(self): return self.tone.table
-
-    @property
-    def boundary(self) -> PreparedBoundary:
-        """Packaged working-space capacity tables shared with the native guard."""
-        return _prepared_grade_boundary(self.fl, self.aw, self.gamma)
 
     @staticmethod
     def _validate_rgba(rgba):
@@ -552,92 +514,6 @@ class PreparedGrade:
     def _decode(self, q):
         return self._decode_cones(q) @ self.linear.from_cones.T
 
-    def _output_curve(self, height, opponents, capacity):
-        """Blend controls by fourth-power normalized RGB deficits at the boundary."""
-        thresholds = self.output
-        if not np.any(np.asarray((thresholds.magenta_limit, thresholds.yellow_limit,
-                                  thresholds.cyan_limit)) > 1.):
-            return (np.ones_like(height), np.ones_like(height),
-                    np.full_like(height, thresholds.roll_off))
-        chroma = np.hypot(opponents[:, 0], opponents[:, 1])
-        direction = np.divide(opponents, chroma[:, None], out=np.zeros_like(opponents),
-                              where=chroma[:, None] > 0.)
-        boundary_rgb = self._decode(np.column_stack((height, direction * capacity[:, None])))
-        deficit = np.maximum(np.max(boundary_rgb, axis=-1, keepdims=True) - boundary_rgb, 0.)
-        largest = np.max(deficit, axis=-1, keepdims=True)
-        weights = np.divide(deficit, largest, out=np.full_like(deficit, 1. / 3.),
-                            where=largest > 0.) ** 4
-        weights /= np.sum(weights, axis=-1, keepdims=True)
-        # R/G/B deficits correspond to cyan/magenta/yellow controls.
-        threshold_values = np.asarray((thresholds.cyan_threshold,
-                                       thresholds.magenta_threshold,
-                                       thresholds.yellow_threshold))
-        limit_values = np.asarray((thresholds.cyan_limit,
-                                   thresholds.magenta_limit,
-                                   thresholds.yellow_limit))
-        threshold = 1. - weights @ (1. - threshold_values)
-        limit = 1. + weights @ (limit_values - 1.)
-        return (threshold, limit,
-                np.full_like(height, thresholds.roll_off))
-
-    def _limit(self, chart, opened):
-        """Limit radius at fixed J_A and hue, with one secant face correction."""
-        data = self.boundary
-        q = chart.reshape(-1, 3)
-        rgb = opened[..., :3].reshape(-1, 3)
-        limited = rgb.copy()
-        ja = q[:, 0]
-        black = ja <= 0.
-        white = ja >= data.white
-        limited[black] = 0.
-        limited[white] = BOUNDARY_MAXIMUM
-        source_rgb = opened[..., :3].reshape(-1, 3)
-        preserve = np.zeros(len(source_rgb), dtype=bool)
-        if self.identity_grade:
-            preserve = np.all((source_rgb >= 0.) & (source_rgb <= BOUNDARY_MAXIMUM), axis=-1)
-        chroma = np.hypot(q[:, 1], q[:, 2])
-        active = ~(black | white) & (chroma > 0.)
-        if np.any(active):
-            height = ja[active]
-            opponents = q[active, 1:]
-            hue = np.arctan2(opponents[:, 1], opponents[:, 0])
-            capacity = height * lookup_capacity(
-                data.tables[SPACES.index(self.space)], height, hue, data.white)
-            ratio = np.divide(chroma[active], capacity, out=np.zeros_like(capacity),
-                              where=capacity > 0.)
-            threshold, limit, rolloff = self._output_curve(height, opponents, capacity)
-            compressed = _output_compress(ratio, threshold, limit, rolloff)
-            soft = (limit > 1.) & (threshold < 1.) & (ratio > threshold)
-            preserve[active] &= ~soft
-            radius = np.where(soft, capacity * compressed,
-                              np.minimum(chroma[active], capacity))
-            candidate = q[active].copy()
-            candidate[:, 1:] *= (radius / chroma[active])[:, None]
-            trial = self._decode(candidate)
-            neutral = self._decode(np.column_stack((height, np.zeros_like(opponents))))
-            delta = trial - neutral
-            low = (trial < 0.) & (delta < 0.)
-            high = (trial > BOUNDARY_MAXIMUM) & (delta > 0.)
-            target = np.where(low, BOUNDARY_MARGIN, BOUNDARY_MAXIMUM - BOUNDARY_MARGIN)
-            ratios = np.divide(target - neutral, delta,
-                               out=np.ones_like(trial), where=low | high)
-            scale = np.clip(np.min(ratios, axis=-1), 0., 1.)
-            repair = scale < 1.
-            if np.any(repair):
-                corrected = candidate[repair]
-                corrected[:, 1:] *= (scale[repair] * LOOKUP_SAFETY_SCALE)[:, None]
-                trial[repair] = self._decode(corrected)
-            reduced = repair | (radius < chroma[active])
-            limited[active] = np.where(reduced[:, None], trial, rgb[active])
-
-        # A float32 face can round outward after conversion to scene RGB.
-        np.clip(limited, 0., BOUNDARY_MAXIMUM, out=limited)
-        limited[preserve] = source_rgb[preserve]
-        result = opened.copy()
-        result[..., :3] = limited.reshape(opened[..., :3].shape)
-        affected = np.any(result[..., :3] != opened[..., :3], axis=-1)
-        return opened, result, affected
-
     def _adaptance(self, q, *, inverse=False):
         settings = self.adaptance
         targets = np.asarray(settings.targets, dtype=np.float64)
@@ -687,30 +563,12 @@ class PreparedGrade:
         output = self.forward_rgb(rgba)
         return output, self.appearance_from_rgb(output)
 
-    def _open_result(self, rgba):
-        q, pixels = self._process(rgba)
-        if self.identity_grade:
-            return q, pixels.copy()
-        return q, np.concatenate((self._decode(q), pixels[..., 3:]), axis=-1)
-
-    def inspect_rgb(self, rgba):
-        """Return open and limited RGBA plus the affected-pixel mask."""
-        return self._limit(*self._open_result(rgba))
-
-    def inspect_output_rgb(self, rgba):
-        """Inspect already-graded working RGB without applying Grade stages."""
-        pixels = self._validate_rgba(rgba)
-        appearance = self.appearance_from_rgb(pixels)[..., :3]
-        return self._limit(appearance, pixels.copy())
-
     def forward_rgb(self, rgba):
-        if self.output.limit_to_gamut:
-            return self.inspect_rgb(rgba)[1]
-        return self.forward_rgb_open(rgba)
-
-    def forward_rgb_open(self, rgba):
-        """Decode the signed open-range Grade used by CPU Stack baking."""
-        return self._open_result(rgba)[1]
+        """Decode signed working RGB. Output belongs to the consuming node."""
+        if self.identity_grade:
+            return self._validate_rgba(rgba).copy()
+        q, pixels = self._process(rgba)
+        return np.concatenate((self._decode(q), pixels[..., 3:]), axis=-1)
 
 
 def prepare(settings: Settings = Settings(), *, full_fields=False, previous=None):
@@ -733,7 +591,7 @@ def prepare(settings: Settings = Settings(), *, full_fields=False, previous=None
               else prepare_tone(settings.tone, full_fields=full_fields))
     return PreparedGrade(first, second, settings.space, settings.warp,
                          settings.adaptance, settings.appearance,
-                         settings.output, full_fields)
+                         full_fields)
 
 
 def prepare_update(settings, previous):

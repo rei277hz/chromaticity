@@ -1867,7 +1867,6 @@ class VectorscopeTests(unittest.TestCase):
                 shadow_chroma=1.2, highlight_chroma=-.8,
                 tone_crossover_width=.5,
             ),
-            output=self.kernel.OutputSettings(limit_to_gamut=True),
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         np.testing.assert_array_equal(final_appearance[..., 3], pixels[..., 3])
@@ -1893,7 +1892,6 @@ class VectorscopeTests(unittest.TestCase):
         settings = self.kernel.Settings(
             tone=self.kernel.ToneSettings(fit=1),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=1.7),
-            output=self.kernel.OutputSettings(limit_to_gamut=False),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         histogram = self.tone_scope.histogram(appearance, settings.tone)
@@ -1912,7 +1910,7 @@ class VectorscopeTests(unittest.TestCase):
                             [0., 0., 0., 1.]]], dtype=np.float64)
         settings = self.kernel.Settings(space="Linear Rec.709")
         grade = self.kernel.prepare(settings)
-        opened, limited, affected = grade.inspect_rgb(pixels)
+        opened, limited, affected = self.kernel.inspect_output_rgb(grade.forward_rgb(pixels))
         self.assertTrue(affected[0, 0])
         self.assertFalse(affected[0, 1])
 
@@ -1923,8 +1921,7 @@ class VectorscopeTests(unittest.TestCase):
         for limit, expected in ((True, limited), (False, opened)):
             with self.subTest(limit=limit):
                 result = self.runtime._analyze_pixels(
-                    replace(settings, output=self.kernel.OutputSettings(limit)),
-                    pixels, include_output=True, affected_only=True,
+                    settings, pixels, output_settings=self.kernel.OutputSettings(limit), include_output=True, affected_only=True,
                 ).value.output
                 wanted = self.output_scope.analyze(expected, settings.space, affected)
                 np.testing.assert_array_equal(result.rgba, wanted.rgba)
@@ -2376,12 +2373,10 @@ class VectorscopeTests(unittest.TestCase):
             warp=self.kernel.Warp6Settings(radial_spread=(20., 0., 0., 0., 0., 0.)),
             tone=self.kernel.ToneSettings(fit=2, peak_nits=2000),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
-            output=self.kernel.OutputSettings(limit_to_gamut=True),
         )
         result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value
         identity = self.kernel.Settings(
             tone=self.kernel.ToneSettings(peak_nits=2000),
-            output=self.kernel.OutputSettings(limit_to_gamut=False),
         )
         expected_appearance = self.kernel.prepare(identity).appearance_from_rgb(pixels)
         np.testing.assert_array_equal(

@@ -1,5 +1,7 @@
 """Read-only Grade graph ABI shared by Bake and scope capture."""
 
+from ..kernel.grade_ui import OUTPUT_INPUTS
+
 WRAPPER = "_pg_next_bake_wrapper"
 LIVE = "_pg_next_bake_live"
 READER = "_pg_next_bake_reader"
@@ -46,6 +48,7 @@ def wrapper_structure_valid(tree):
                 or any(item.mute for item in tree.nodes)):
             return False
         expected_interface = [
+            *(("INPUT", name, "NodeSocketFloat") for name in OUTPUT_INPUTS.values()),
             ("INPUT", "Color", "NodeSocketColor"),
             ("INPUT", "Affected Only", "NodeSocketFloat"),
             ("OUTPUT", "Color", "NodeSocketColor"),
@@ -66,6 +69,7 @@ def wrapper_structure_valid(tree):
                 or (hasattr(clipped[0], "hide_value") and not clipped[0].hide_value)):
             return False
         expected = [
+            *((source.outputs[name], live.inputs[name]) for name in OUTPUT_INPUTS.values()),
             (source.outputs["Color"], live.inputs["Color"]),
             (source.outputs["Affected Only"], live.inputs["Affected Only"]),
         ]

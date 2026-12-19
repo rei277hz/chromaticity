@@ -60,22 +60,22 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
         ))
         release = threading.Event()
         self.addCleanup(release.set)
-        grade_started, atlas_started = threading.Event(), threading.Event()
-        atlas_release = threading.Event()
-        self.addCleanup(atlas_release.set)
+        grade_started, parameters_started = threading.Event(), threading.Event()
+        parameters_release = threading.Event()
+        self.addCleanup(parameters_release.set)
         with (
             patch.object(self.module, "prepare", self.blocked(
                 self.module.prepare, grade_started, release)),
             patch.object(self.module, "prepare_parameters", self.blocked(
-                self.module.prepare_parameters, atlas_started, atlas_release)),
+                self.module.prepare_parameters, parameters_started, parameters_release)),
         ):
             task = asyncio.create_task(preparer.prepare(self.settings.Settings()))
             await self.wait_started(grade_started)
             self.assertFalse(task.done())
             release.set()
-            await self.wait_started(atlas_started)
+            await self.wait_started(parameters_started)
             self.assertFalse(task.done())
-            atlas_release.set()
+            parameters_release.set()
             prepared = await task
 
         self.assertIsNotNone(prepared.tone.table)

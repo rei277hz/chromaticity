@@ -23,20 +23,20 @@ class AppearanceDistributionTimingReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summary((0.1, float("nan")))
 
-    def test_workloads_summarize_stage2_transform_and_both_plots(self):
+    def test_workloads_summarize_grade_transform_and_both_plots(self):
         report = {"workloads": [{
             "name": "typical_96x64",
             "dimensions": [96, 64],
             "cached_samples": 96 * 64,
             "samples": [
                 {
-                    "stage2_transform_seconds": 0.01,
+                    "grade_transform_seconds": 0.01,
                     "tone_histogram_seconds": 0.02,
                     "appearance_distribution_seconds": 0.04,
                     "combined_calculation_seconds": 0.07,
                 },
                 {
-                    "stage2_transform_seconds": 0.02,
+                    "grade_transform_seconds": 0.02,
                     "tone_histogram_seconds": 0.03,
                     "appearance_distribution_seconds": 0.06,
                     "combined_calculation_seconds": 0.11,
@@ -57,7 +57,7 @@ class AppearanceDistributionTimingReportTests(unittest.TestCase):
                 "dimensions": [96, 64],
                 "cached_samples": 96 * 64,
                 "samples": [{
-                    "stage2_transform_seconds": 0.01,
+                    "grade_transform_seconds": 0.01,
                     "tone_histogram_seconds": 0.02,
                     "appearance_distribution_seconds": 0.04,
                     "combined_calculation_seconds": 0.07,
@@ -72,7 +72,7 @@ class AppearanceDistributionTimingReportTests(unittest.TestCase):
         self.assertEqual(saved["summary"]["typical_96x64:combined_calculation_seconds"]["count"], 1)
         self.assertIn("excludes task scheduling", markdown)
         self.assertIn("deterministic synthetic", markdown)
-        self.assertIn("before Stage 3 Adaptance and Warp", markdown)
+        self.assertIn("after the complete Grade and RGB Output", markdown)
         self.assertIn("typical_96x64:appearance_distribution_seconds", saved["summary"])
 
     def test_profile_requires_positive_warmups(self):

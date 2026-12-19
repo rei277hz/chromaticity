@@ -1,4 +1,4 @@
-"""Measure warmed Stage 1+2 plots from cached source pixels."""
+"""Measure warmed Grade plots from cached source pixels."""
 
 import importlib
 import json
@@ -15,7 +15,7 @@ import numpy as np
 
 
 WORKLOADS = (("typical_96x64", 96, 64), ("maximum_512x512", 512, 512))
-FIT_VALUES = (-0.5, 0.5)
+FIT_VALUES = (-1, 1)
 
 
 def _cpu_model():
@@ -41,10 +41,11 @@ def _source_pixels(width, height):
     ), axis=-1), dtype=np.float32)
 
 
-def _measure(tone_scope, appearance_scope, source, linear, tone):
+def _measure(tone_scope, appearance_scope, source, kernel, tone):
     started = time.perf_counter()
-    appearance = tone_scope.stage2_appearance(source, linear, tone)
-    stage2_seconds = time.perf_counter() - started
+    grade = kernel.prepare(kernel.Settings(tone=tone))
+    appearance = grade.appearance_from_rgb(kernel.output_rgb(grade.forward_rgb(source)))
+    grade_seconds = time.perf_counter() - started
 
     started = time.perf_counter()
     histogram = tone_scope.histogram(appearance, tone)
@@ -56,13 +57,13 @@ def _measure(tone_scope, appearance_scope, source, linear, tone):
 
     if (appearance.shape != source.shape or histogram.shape != (128,)
             or trace.rgba.shape != (144, 288, 4)):
-        raise ArithmeticError("Stage 1+2 plot analysis returned an unexpected shape")
+        raise ArithmeticError("Grade plot analysis returned an unexpected shape")
     return {
-        "stage2_transform_seconds": stage2_seconds,
+        "grade_transform_seconds": grade_seconds,
         "tone_histogram_seconds": histogram_seconds,
         "appearance_distribution_seconds": distribution_seconds,
         "combined_calculation_seconds": (
-            stage2_seconds + histogram_seconds + distribution_seconds
+            grade_seconds + histogram_seconds + distribution_seconds
         ),
     }
 
@@ -109,17 +110,16 @@ def main():
             package + ".features.vectorscope.tone_scope"
         )
         kernel = importlib.import_module(package + ".kernel")
-        linear = kernel.prepare_linear(kernel.LinearSettings(), "Linear Rec.709")
         tones = tuple(kernel.ToneSettings(fit=fit) for fit in FIT_VALUES)
 
         for workload_name, width, height in WORKLOADS:
             print(f"Appearance timing: warming {workload_name}", flush=True)
             source = _source_pixels(width, height)
             for index in range(config["warmup"]):
-                _measure(tone_scope, appearance_scope, source, linear,
+                _measure(tone_scope, appearance_scope, source, kernel,
                          tones[index % len(tones)])
             samples = [
-                _measure(tone_scope, appearance_scope, source, linear,
+                _measure(tone_scope, appearance_scope, source, kernel,
                          tones[index % len(tones)])
                 for index in range(config["iterations"])
             ]

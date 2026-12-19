@@ -92,15 +92,11 @@ def check_stage_panels(nodes, tree):
                 (owner.as_pointer(), field, enabled) for field in fields
             ]
             if panel == nodes.PG_PT_output:
-                stack = nodes._is_stack_node(node)
-                output = node if stack else owner
-                if output is not None:
-                    expected = [
-                        (output.as_pointer(), field, (stack or enabled)
-                         and (field == "limit_to_gamut" or output.limit_to_gamut))
-                        for field in fields
-                    ]
-                    assert nodes._working_space() in layout.labels
+                expected = [
+                    (node.as_pointer(), field, field == "limit_to_gamut" or node.limit_to_gamut)
+                    for field in fields
+                ]
+                assert nodes._working_space() in layout.labels
             assert layout.property_states == expected, (panel.bl_idname, layout.property_states)
 
     shared = nodes.create_node(tree)
@@ -132,15 +128,15 @@ def check_stage_panels(nodes, tree):
         assert stack.limit_to_gamut
         original = nodes._settings_signature_for(stack)
         stack.yellow_limit = 1.75
-        assert nodes._settings_signature_for(stack) != original
+        assert nodes._settings_signature_for(stack) == original
         assert nodes._output_settings(stack).yellow_limit == 1.75
-        assert grade.pg_settings.yellow_limit == other.pg_settings.yellow_limit == 1.
+        assert not hasattr(grade.pg_settings, "yellow_limit")
         stack.limit_to_gamut = False
         stack.pg_active_index = 1
         assert_settings(stack, other.pg_settings)
         assert not stack.limit_to_gamut
-        assert grade.pg_settings.limit_to_gamut and other.pg_settings.limit_to_gamut
-        assert all(not entry.settings.output.limit_to_gamut
+        assert shared.limit_to_gamut
+        assert all(not hasattr(entry.settings, "output")
                    for entry in nodes._settings_for_node(stack))
         second.enabled = False
         assert_settings(stack, None)

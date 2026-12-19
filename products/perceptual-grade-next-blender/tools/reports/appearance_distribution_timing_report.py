@@ -6,7 +6,7 @@ import json
 
 
 MEASUREMENTS = (
-    "stage2_transform_seconds",
+    "grade_transform_seconds",
     "tone_histogram_seconds",
     "appearance_distribution_seconds",
     "combined_calculation_seconds",
@@ -59,10 +59,10 @@ def write_report(output_dir, report):
     lines = [
         "# Appearance Distribution calculation timing",
         "",
-        "The benchmark runs the cached-pixel Stage 1+2 transform and both plot analyses directly. "
+        "The benchmark runs the cached-pixel Grade transform and both plot analyses directly. "
         "It excludes task scheduling, source capture/render, policy checks, publication, "
         "and UI drawing. Both workloads use deterministic synthetic source RGBA fixtures, "
-        "and all cached pixels are analyzed before Stage 3 Adaptance and Warp.",
+        "and all cached pixels are analyzed after the complete Grade and RGB Output.",
         "",
         f"Blender `{report.get('blender', 'unknown')}`.",
         f"CPU `{environment.get('cpu_model') or 'unknown'}` with "
@@ -90,7 +90,7 @@ def write_report(output_dir, report):
             )
     lines.extend((
         "",
-        "Combined calculation is the per-run sum of the shared Stage 1+2 transform, "
+        "Combined calculation is the per-run sum of the shared Grade transform, "
         "Tone histogram, and Appearance Distribution analysis. No performance gate is applied.",
         "",
     ))
