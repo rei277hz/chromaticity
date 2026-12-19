@@ -30,6 +30,7 @@ from color_tools.perceptual_grade_reference import (
     Stack as PublicReferenceStack,
     Warp6Settings as PublicReferenceWarp6Settings,
 )
+from color_tools.perceptual_grade_reference import appearance as reference_appearance
 from color_tools.perceptual_grade_reference import model as reference
 from color_tools.perceptual_grade_reference.warp6 import (
     Warp6,
@@ -43,6 +44,29 @@ from color_tools.perceptual_grade_reference.stack_bake import BakeStack as Refer
 
 
 class PreparationTests(unittest.TestCase):
+    def test_decode_signed_responses_across_the_open_chart_join(self):
+        grade = prepare()
+        responses = np.array(((0., 0., 0.), (199.99, 200., 200.01),
+                              (-200.01, -200., -199.99), (650., -310., 15.),
+                              (-41., 82., 0.), (-800., 400., -1.e5)))
+        chart = grade._chart_from_response(responses)
+        wire = reference_appearance.close_chart(responses)
+        np.testing.assert_allclose(grade._closed_responses(chart), wire,
+                                   rtol=2.e-13, atol=1.e-12)
+        cones = reference_appearance.expand_wire(wire, grade.fl)
+        np.testing.assert_allclose(grade._decode_cones(chart), cones, rtol=1.e-10, atol=1.e-12)
+        np.testing.assert_allclose(grade._encode_open_cones(cones), chart,
+                                   rtol=1.e-10, atol=1.e-10)
+
+    def test_pole_failure_is_isolated_only_for_inverse_candidates(self):
+        grade = prepare()
+        chart = np.array(((0., 0., 0.), (1.e30, 0., 0.), (-100., 0., 0.)))
+        with self.assertRaisesRegex(ValueError, "response decoder domain"):
+            grade._decode_cones(chart)
+        cones = grade._decode_cones(chart, strict=False)
+        self.assertTrue(np.isnan(cones[1]).all())
+        np.testing.assert_allclose(cones[[0, 2]], ((0., 0., 0.), (-1., -1., -1.)))
+
     def test_adaptance_translates_all_colors_and_preserves_signed_lightness(self):
         target = np.array((90., -100.))
         grade = prepare(Settings(adaptance=AdaptanceSettings(targets=(target,) * 4)))

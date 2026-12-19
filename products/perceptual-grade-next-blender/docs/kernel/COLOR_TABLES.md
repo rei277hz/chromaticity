@@ -62,7 +62,7 @@ solving the earlier radial mapping.
 
 ### Stack Output
 
-Grade Stack uses composition schema 16 and inverse schema 12. Its single
+Grade Stack uses composition schema 17 and inverse schema 13. Its single
 RGBA32F configuration texel holds the LUT size, its square and cube, and
 the reciprocal atlas height. See [stack_config_pixels](../../src/kernel/lut.py).
 The packed LUT stores the base and three edge vectors for interpolation.

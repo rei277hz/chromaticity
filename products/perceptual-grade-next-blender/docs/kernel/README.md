@@ -5,6 +5,13 @@ native graph decodes it into the scene working space. Each node then applies
 [RGB Output](OUTPUT.md). Stack entries exchange open color in either
 direction, with a single final Output after interpolation.
 
+The native graphs, NumPy evaluator and Stack bakers work in the signed
+open chart `(J_A, a, b)`. At exit they reconstruct the three cone responses
+once. Each magnitude above 200 closes to `400 − 40000 / magnitude` with
+its original sign. The decoder checks each closed magnitude is below
+400 and expands those same responses to linear cones. Inverse Stack
+entries open the target cones directly and decode before undoing Linear.
+
 ## Prepared data and publication
 
 The portable [preparer](../../src/kernel/prepare.py) derives immutable
@@ -15,7 +22,7 @@ The selected bank and kernel are checked on file load and before rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Manifest schema 18, marker v20, kernel schema 26
+topology and owned resources. Manifest schema 19, marker v21, kernel schema 27
 and parameter schema 25 identify the current graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups.
 

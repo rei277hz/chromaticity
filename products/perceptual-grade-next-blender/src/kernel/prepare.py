@@ -443,6 +443,9 @@ class PreparedGrade:
 
     def _encode(self, rgb):
         cones = np.asarray(rgb, dtype=np.float64) @ self.linear.linear_to_cones.T
+        return self._encode_open_cones(cones)
+
+    def _encode_open_cones(self, cones):
         power = self.fl ** .42 * np.abs(cones) ** .42
         denominator = power + 27.13
         # The DCTL opens a response above 200 as 40000 / (400 - response).
@@ -457,24 +460,25 @@ class PreparedGrade:
         scale = self.aw / (1204. * eccentricity(np.arctan2(b, a)))
         return np.stack((achromatic, a * scale, b * scale), axis=-1) @ INVERSE.T
 
-    def _physical_chart(self, q):
+    def _closed_responses(self, q):
+        """Convert the open chart directly to physical cone responses."""
         response = self._responses(q)
         magnitude = np.abs(response)
         extended = magnitude > 200.
-        if not np.any(extended):
-            return q
         response[extended] = np.sign(response[extended]) * (400. - 40000. / magnitude[extended])
-        closed = self._chart_from_response(response)
-        return np.where(np.any(extended, axis=-1, keepdims=True), closed, q)
+        return response
 
-    def _decode_cones(self, q):
-        response = self._responses(q)
-        if np.any(np.abs(response) >= 400.) or not np.isfinite(response).all():
-            raise ValueError('Appearance output is outside the response decoder domain')
-        cone = (np.sign(response)
-                * (27.13 * np.abs(response) / (400. - np.abs(response))) ** (1. / .42)
-                / self.tone.fl)
-        return cone
+    def _decode_cones(self, q, *, strict=True):
+        """Expand closed responses, isolating failed inverse candidates by row."""
+        response = self._closed_responses(q)
+        magnitude = np.abs(response)
+        valid = np.all(magnitude < 400., axis=-1)
+        if not np.all(valid):
+            if strict:
+                raise ValueError('Appearance output is outside the response decoder domain')
+            magnitude[~valid] = np.nan
+        return (np.sign(response) * (27.13 * magnitude / (400. - magnitude)) ** (1. / .42)
+                / self.fl)
 
     def _decode(self, q):
         return self._decode_cones(q) @ self.linear.from_cones.T
@@ -508,7 +512,7 @@ class PreparedGrade:
         q = self.tone.forward(q)
         q = self._adaptance(q)
         q = self._appearance_gain(q, self.appearance)
-        return self._physical_chart(q), pixels
+        return q, pixels
 
     def appearance_rgb(self, rgba):
         _rgb, appearance = self.analyze_rgb(rgba)

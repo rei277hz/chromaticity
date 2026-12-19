@@ -7,6 +7,69 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
+## Direct cone decoding in Blender 5.2.6
+
+The generated Grade templates now pass the closed cone responses straight
+to the physical inverse. This saves 83 nodes per tree compared with
+`2f9cd3a16b20`. The decoder saves 79 nodes after checking all three
+response magnitudes independently. Reusing the cone signs saves four
+more at entry. The first use of the scaled opponent pair moved from Warp
+to Linear, shifting two nodes between those counts.
+
+| Production tree | Previous total | Direct total | Previous decode | Direct decode |
+| --- | ---: | ---: | ---: | ---: |
+| Shader | 917 | 834 | 211 | 132 |
+| Compositor | 862 | 779 | 205 | 126 |
+
+Rebuild `//products/perceptual-grade-next-blender:node_templates[report]`
+with `buck2 build --remote-only --show-output`. The lengths of the arrays
+in `grade_node_attribution` give the counts after pruning. Timing and FPS
+were outside this comparison.
+
+### Experimental reductions
+
+Each temporary variant used the same production interfaces, two parameter
+banks and pruning rules. Savings are relative to direct decoding. Only the
+direct decoder is in the extension.
+
+| Experiment | Shader | Saved | Compositor | Saved |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed Warp anchors | 761 | 73 | 722 | 57 |
+| Vector RGB Output | 770 | 64 | 715 | 64 |
+| Vector cone operations | 801 | 33 | 746 | 33 |
+| All three | 664 | 170 | 625 | 154 |
+
+- **Warp** sampled two adjacent records with nearest filtering and wrapped
+  the last sector to the first. The number of image samplers fell from 60
+  to 44 in Shader and from 30 to 22 in Compositor. Verify the seam and
+  texel addressing at reduced precision before adopting this change.
+- **Output** used vector powers and per-channel masks for the CMY shoulders.
+  Check rounding close to the activation boundaries, especially for Affected Only.
+- **Cone operations** used vector opening, closing and expansion. Keep the
+  independent domain checks and test both signs at the response join and pole.
+
+### Render comparison
+
+Each variant and the direct decoder rendered 1,024 Linear Rec.709 samples
+per tree with an active Grade. The samples covered signed HDR values, neutrals,
+both signs of lightness near all six Warp sector boundaries and stepped alpha.
+The five Output cases covered bypass, hard clipping, soft shoulders, extreme
+mixed thresholds and Affected Only. The Compositor also received NaN, infinity
+and a finite input large enough to round a closed response to the pole.
+
+Cycles CPU, EEVEE and the GPU Compositor matched the direct decoder's RGB
+exactly on these samples. The GPU paths used Mesa software rendering. In the
+CPU Compositor, only vector Output and the combined variant differed, both
+at the extreme thresholds. The peak per-pixel error was `1.85e-8`, measured
+as `max(abs(variant - direct)) / (1 + max(abs(direct)))` across RGB.
+All channels and decode margins agreed within absolute and relative
+tolerances of `2e-6`. No variant changed decode validity, visible pixels
+in Affected Only, alpha, or the magenta result for invalid inputs.
+
+Against the Blender NumPy path, the peak error by the same measure was
+`4.87e-6` on CPU and `7.19e-6` with Mesa for both production and prototypes.
+That comparison covered valid pixels and excluded Affected Only.
+
 ## Read a run
 
 - **Node counts.** Every surviving kernel node counts once, under the first

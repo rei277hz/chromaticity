@@ -1,4 +1,4 @@
-"""Exercise finite-result routing in final renders without Grade math.
+"""Exercise finite-result routing in isolated selectors and complete Grades.
 
 Blender promotes requested AUTO precision to Full for final renders. Live
 Viewer acceptance separately checks actual half-image materialization.
@@ -11,7 +11,8 @@ from functools import partial
 import bpy
 import numpy as np
 
-from color_tools.kernel import Settings, prepare
+from color_tools.kernel import LinearSettings, Settings, prepare
+from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.perceptual_grade_reference import output_rgb
 from color_tools.template_build.compositor_output import finite_color
 from color_tools.template_build.graph import BuiltGrade, Graph, count_nodes
@@ -50,12 +51,18 @@ def finite_selector_builder(prepared, tree_type, *, observe_state=False):
 
 
 class CompositorValidityTests(unittest.TestCase):
+    @staticmethod
+    def compositor_device():
+        if os.environ.get("PG_COMPOSITOR_VALIDITY_GPU") != "1":
+            return "CPU"
+        import gpu
+        bpy.context.preferences.system.gpu_backend = "OPENGL"
+        gpu.init()
+        return "GPU"
+
     def assert_outputs(self, values, expected, *, observe_state=False):
         modes = [("CPU", "FULL")]
-        if os.environ.get("PG_COMPOSITOR_VALIDITY_GPU") == "1":
-            import gpu
-            bpy.context.preferences.system.gpu_backend = "OPENGL"
-            gpu.init()
+        if self.compositor_device() == "GPU":
             # AUTO is a final-render request here; effective precision is Full.
             modes += [("GPU", "FULL"), ("GPU", "AUTO")]
         for device, precision in modes:
@@ -110,6 +117,36 @@ class CompositorValidityTests(unittest.TestCase):
                                       np.tile((1., 0., 1.), (3, 1)))
         np.testing.assert_array_equal(actual["valid"], (1., 0., 0., 0., 1.))
         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
+
+    def test_active_grade_reports_closed_pole_margin_and_rejects_a_rounded_pole(self):
+        grade = prepare(Settings(linear=LinearSettings(exposure=1.)), full_fields=True)
+        # An exposure-only edit exercises both sides of the response join without
+        # changing chroma. The last finite input closes to exactly 400 in float32.
+        join = 27.13 ** (1. / .42) / grade.fl
+        levels = np.array((0., .18, -.18, join * .99, join, join * 1.01, -2. * join))
+        neutral = np.repeat(levels[:, None], 3, axis=1)
+        mixed = join * np.array(((1.5, .8, -.5), (-.8, -1.5, 2.)))
+        cones = np.vstack((neutral, mixed, (1.e24,) * 3))
+        values = np.column_stack((cones @ grade.from_cones.T / 2.,
+                                  np.arange(1, len(cones) + 1) / 16.)).astype(np.float32)
+        fixture = NativeFixture(grade, values, "compositor", device=self.compositor_device(),
+                                builder=partial(build_grade_group, diagnostics=True))
+        try:
+            instance = next(node for node in fixture.comp.nodes
+                            if getattr(node, "node_tree", None) == fixture.built.tree)
+            instance.inputs[OUTPUT_INPUTS["limit_to_gamut"]].default_value = 0.
+            actual = fixture.render()
+        finally:
+            fixture.close()
+        power = (grade.fl * np.max(np.abs(cones[:-1]), axis=1)) ** .42
+        np.testing.assert_allclose(actual["margin"][:-1], 10852. / (27.13 + power), rtol=2.e-5)
+        np.testing.assert_allclose(actual["rgb"][:-1], values[:-1, :3] * 2., rtol=2.e-5)
+        np.testing.assert_array_equal(actual["valid"][:-1], 1.)
+        self.assertEqual(actual["margin"][-1], 0.)
+        self.assertEqual(actual["valid"][-1], 0.)
+        np.testing.assert_array_equal(actual["rgb"][-1], (1., 0., 1.))
+        np.testing.assert_array_equal(actual["alpha"], values[:, 3])
+        np.testing.assert_array_equal(actual["embedded_alpha"], values[:, 3])
 
     def test_standalone_grade_limits_acescg_deficits_and_preserves_peak(self):
         probes = np.asarray((

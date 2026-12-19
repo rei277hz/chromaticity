@@ -37,12 +37,8 @@ class ParameterGraph(Graph):
         y = self.div(second, safe_scale)
         return self.mul(scale, self.sqrt(self.madd(x, x, self.mul(y, y))))
 
-    @staticmethod
-    def _state(graph, ja, a, b, *, achromatic=None, factor=1.):
-        chroma = graph._safe_hypot(a, b)
-        if achromatic is None:
-            achromatic = 0.
-        return AppearanceSockets(graph, ja, a, b, achromatic, factor, chroma)
+    def _state(self, ja, a, b):
+        return AppearanceSockets(self, ja, a, b, self._safe_hypot(a, b))
 
     def tone(self, state, *, force=False):
         """Apply Tone's lightness curve in the opened response chart."""
@@ -105,8 +101,7 @@ class ParameterGraph(Graph):
         ja = self.mul(ja, gain)
         a = self.mul(out_a, gain)
         b = self.mul(out_b, gain)
-        return AppearanceSockets(self, ja, a, b, state.achromatic,
-                                 1., self._safe_hypot(a, b))
+        return self._state(ja, a, b)
 
     def _adaptance_target(self, height):
         # Domain's four lanes carry normalized Tone output anchors.
@@ -128,8 +123,7 @@ class ParameterGraph(Graph):
     def adaptance6(self, state):
         target = self._adaptance_target(self.abs(state.J_A))
         target_a, target_b, _ = self.split(target)
-        return self._state(self, state.J_A, self.add(state.a, target_a),
-                           self.add(state.b, target_b), achromatic=state.achromatic)
+        return self._state(state.J_A, self.add(state.a, target_a), self.add(state.b, target_b))
 
     def appearance6(self, state):
         shaped = self.appearance_radial(state)
@@ -161,7 +155,7 @@ class ParameterGraph(Graph):
         total = self.select(enabled, self.mul(total, tone_gain), 1.)
         # The radial gain is positive, so it also scales the existing chroma.
         return AppearanceSockets(self, state.J_A, self.mul(state.a, total), self.mul(state.b, total),
-                                 state.achromatic, 1., self.mul(chroma, total))
+                                 self.mul(chroma, total))
 
     def _slope_intersection(self, position, rate):
         """Solve F(j) - rate * j = position, using the stable root below the join."""
@@ -198,7 +192,7 @@ class ParameterGraph(Graph):
         low = self.div(SHADOW_J**2, self.add(SHADOW_J, self.maximum(0., self.sub(SHADOW_J, shifted))))
         mapped = self.select(self.lt(shifted, SHADOW_J), low, shifted)
         ja = self.select(self.mul(active, steer), self.mul(self.sign(state.J_A), mapped), state.J_A)
-        result = self._state(self, ja, self.mul(state.a, gain), self.mul(state.b, gain))
+        result = self._state(ja, self.mul(state.a, gain), self.mul(state.b, gain))
         return result, self.lt(0., denominator)
 
 
@@ -507,7 +501,7 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("group_endpoints_aux")
         source_color = source.outputs["Color"]
         cones = graph.parameters.matrix(source_color)
-        state = graph.encode_cones(cones, open_chart=True)
+        state = graph.encode_open_cones(cones)
         record_nodes("linear")
         state = graph.warp6(state)
         record_nodes("warp")
@@ -517,8 +511,7 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("adaptance")
         state = graph.appearance6(state)
         record_nodes("appearance")
-        state = graph.close_chart(state)
-        decoded = graph.decode_coordinates(state.J_A, state.a, state.b)
+        decoded = graph.decode_chart(state.J_A, state.a, state.b)
         identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
         opened = graph.vselect(identity, source_color, decoded.color)
         record_nodes("decode_aux")

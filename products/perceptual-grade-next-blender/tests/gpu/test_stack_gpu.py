@@ -96,7 +96,7 @@ class LUTGPUComputeTests(unittest.TestCase):
         radius = chroma / (1. + chroma / 100.)
         chart[:, 0] += .5 * (chroma - radius)
         chart[:, 1:] *= (radius / chroma)[:, None]
-        expected = prepared._decode(prepared._physical_chart(chart))
+        expected = prepared._decode(chart)
         actual = receipts["full"].cube.values[tuple(ids.T)]
         np.testing.assert_allclose(actual, expected, rtol=2e-4)
 
@@ -127,6 +127,21 @@ class LUTGPUComputeTests(unittest.TestCase):
         self.assertLess(float(np.max(error)), 3e-4,
                         (source.tolist(), recovered.tolist(), result.diagnostics))
         self.assertTrue(np.isfinite(result.diagnostics["inverse_max_residual"]))
+
+    def test_forward_then_inverse_crosses_the_cone_response_join(self):
+        grade = Settings(linear=LinearSettings(exposure=4.),
+                         adaptance=AdaptanceSettings(targets=((20., -10.),) * 4))
+        (forward, _), receipts = self.bake((grade, grade), directions=("FORWARD", "INVERSE"))
+        ids = np.array(((32, 32, 32), (64, 63, 60), (61, 64, 62), (64, 64, 64)))
+        source = lut.axis()[ids]
+        middle = forward.forward_rgb(np.column_stack((source, np.ones(len(ids)))))[:, :3]
+        cone_power = (forward.fl * np.abs(middle @ forward.to_cones.T)) ** .42
+        self.assertTrue(np.all(cone_power[0] < 27.13))
+        self.assertTrue(np.all(cone_power[1:].max(axis=1) > 27.13))
+        # Inverting only the exposure would leave the Adaptance tint in place.
+        self.assertGreater(np.max(np.abs(middle[-1] / 16. - source[-1])), 1.)
+        recovered = receipts["full"].cube.values[tuple(ids.T)]
+        np.testing.assert_allclose(recovered, source, rtol=3.e-4, atol=3.e-5)
 
     def test_unreachable_chroma_is_reported_as_approximate(self):
         grade = Settings(appearance=AppearanceSettings(

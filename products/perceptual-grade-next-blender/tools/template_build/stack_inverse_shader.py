@@ -95,7 +95,7 @@ vec3 inverse_linear(vec3 cones) {
 
 vec3 stack_inverse(vec3 target, out float residual) {
     vec3 cones = target_cones(target);
-    vec3 chart = open_chart(encode_cones(cones));
+    vec3 chart = encode_open_cones(cones);
     vec4 restored = undo_shoulder(chart);
     vec3 prior = inverse_linear(cones);
     float tolerance = max(3e-5, 1e-4*peak_component(target));
@@ -107,7 +107,6 @@ vec3 stack_inverse(vec3 target, out float residual) {
     chart = inverse_appearance(restored.xyz);
     chart = inverse_adaptance(chart);
     chart = inverse_warp(inverse_tone(chart));
-    chart = close_chart(chart);
     vec3 candidate = inverse_linear(decode_cones(chart));
     float error = peak_component(grade_value(candidate) - target);
     if (any(isnan(candidate)) || any(isinf(candidate)) || isnan(error) || isinf(error)

@@ -127,6 +127,22 @@ class CPUStackLUTTests(unittest.TestCase):
         self.assertGreater(prepared.diagnostics["inverse_approximate_vertices"], 0)
         self.assertGreater(prepared.diagnostics["inverse_max_residual"], 1.)
 
+    def test_inverse_opens_hdr_targets_without_reapplying_linear(self):
+        settings = Settings(space="ACEScg", linear=LinearSettings(exposure=4.),
+                            adaptance=AdaptanceSettings(targets=((20., -10.),) * 4))
+        grade = prepare(settings, full_fields=True)
+        source = np.array(((.18, .18, .18), (1024., 870., 700.), (820., 1024., 640.)))
+        targets = grade.forward_rgb(np.column_stack((source, np.ones(len(source)))))[:, :3]
+        job = StackCPUBackend().create_prepared(
+            (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
+        )
+        try:
+            recovered, residual = job._inverse(targets, 0)
+        finally:
+            job.close()
+        self.assertTrue(np.all(residual <= 1.))
+        np.testing.assert_allclose(recovered, source, rtol=3.e-6, atol=1.e-8)
+
     def test_forward_then_inverse_recovers_bright_chromatic_vertices(self):
         settings = Settings(
             space="Linear Rec.2020",
