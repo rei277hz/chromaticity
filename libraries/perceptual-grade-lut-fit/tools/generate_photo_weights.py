@@ -1,15 +1,22 @@
-"""Generate red-fastest 33-cubed lattice weights from linear Rec.2020 EXRs."""
+"""Project linear Rec.2020 photos onto the Kodak lattice or XYZ chart."""
 
 import argparse
-import mmap
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+import os
 from pathlib import Path
-from struct import unpack_from
 
-import OpenEXR
+if __name__ == "__main__":
+    os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+
 import numpy as np
 from colour.models import log_decoding_Cineon, log_encoding_Cineon
+from scipy.spatial import cKDTree
 
 from color_tools.color_core import linear as color
+from color_tools.grading_image_study.chart_io import read_rgb
+from color_tools.perceptual_grade_lut_fit import chart_weights, cpu, xyz
+from color_tools.perceptual_grade_lut_fit.chart_weights import EXPOSURES
 from color_tools.perceptual_grade_lut_fit.weights import (
     LATTICE_SIZE,
     VERTEX_COUNT,
@@ -17,11 +24,11 @@ from color_tools.perceptual_grade_lut_fit.weights import (
 )
 
 
-EXPOSURES = ((-2, .1), (-1, .2), (0, .4), (1, .2), (2, .1))
 CHUNK_PIXELS = 262_144
+REC2020_TO_XYZ = np.asarray(color.rgb_to_xyz("Linear Rec.2020"), dtype=np.float64)
 REC2020_TO_REC709 = (
     np.asarray(color.xyz_to_rgb("Linear Rec.709"), dtype=np.float64)
-    @ np.asarray(color.rgb_to_xyz("Linear Rec.2020"), dtype=np.float64)
+    @ REC2020_TO_XYZ
 )
 REC2020_CHROMATICITIES = tuple(
     component
@@ -71,85 +78,11 @@ def _validate_header(header, path):
         raise ValueError(f"{path}: ACES image containers are not Rec.2020-D65")
 
 
-def _read_cstring(data, offset):
-    end = data.find(b"\0", offset)
-    if end < 0:
-        raise ValueError("unterminated OpenEXR header string")
-    return data[offset:end], end + 1
-
-
-def _repair_adobe_xmp_prefix(data, path):
-    """Make Adobe's binary XMP length prefix safe for OpenEXR's UTF-8 binding."""
-    if len(data) < 8:
-        raise ValueError(f"{path}: truncated OpenEXR header")
-    if unpack_from("<I", data)[0] != 20000630:
-        raise ValueError(f"{path}: invalid OpenEXR magic number")
-
-    version = unpack_from("<I", data, 4)[0]
-    if version & 0x1000:
-        raise ValueError(f"{path}: expected a single-part image")
-    offset = 8
-    while True:
-        name, offset = _read_cstring(data, offset)
-        if not name:
-            return
-        attribute_type, offset = _read_cstring(data, offset)
-        if offset + 4 > len(data):
-            raise ValueError(f"{path}: truncated OpenEXR attribute size")
-        size = unpack_from("<I", data, offset)[0]
-        offset += 4
-        end = offset + size
-        if end > len(data):
-            raise ValueError(f"{path}: truncated OpenEXR attribute value")
-
-        if name == b"adobe:xmp" and attribute_type == b"string" and size >= 4:
-            value = data[offset:end]
-            try:
-                value.decode("utf-8")
-            except UnicodeDecodeError:
-                embedded_size = unpack_from("<I", value)[0]
-                if embedded_size != size - 4:
-                    raise ValueError(
-                        f"{path}: invalid UTF-8 in adobe:xmp without a valid length prefix"
-                    )
-                try:
-                    value[4:].decode("utf-8")
-                except UnicodeDecodeError as error:
-                    raise ValueError(
-                        f"{path}: invalid UTF-8 in adobe:xmp payload"
-                    ) from error
-                data[offset:offset + 4] = b"    "
-        offset = end
-
-
 def _read_rgb(path):
-    try:
-        with path.open("rb") as source:
-            with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY) as data:
-                _repair_adobe_xmp_prefix(data, path)
-                with OpenEXR.File(data, separate_channels=True) as exr:
-                    if len(exr.parts) != 1:
-                        raise ValueError(f"{path}: expected a single-part image")
-                    part = exr.parts[0]
-                    _validate_header(part.header, path)
-                    channels = part.channels
-                    if not all(name in channels for name in ("R", "G", "B")):
-                        raise ValueError(f"{path}: expected R, G, and B channels")
-                    if any((channels[name].xSampling, channels[name].ySampling) != (1, 1)
-                           for name in ("R", "G", "B")):
-                        raise ValueError(f"{path}: RGB channels must be sampled at every pixel")
-                    rgb = tuple(np.asarray(channels[name].pixels) for name in ("R", "G", "B"))
-    except (OSError, RuntimeError) as error:
-        raise ValueError(f"{path}: unable to read EXR image: {error}") from error
-
+    rgb, header = read_rgb(path)
+    _validate_header(header, path)
     if any(channel.dtype != np.float16 for channel in rgb):
         raise ValueError(f"{path}: expected 16-bit floating-point RGB channels")
-    if any(channel.ndim != 2 or channel.shape != rgb[0].shape for channel in rgb):
-        raise ValueError(f"{path}: RGB channels must be equally-sized 2D arrays")
-    if any(not np.isfinite(channel).all() for channel in rgb):
-        raise ValueError(f"{path}: RGB channels contain non-finite values")
-    if rgb[0].size == 0:
-        raise ValueError(f"{path}: image has no pixels")
     return rgb
 
 
@@ -218,6 +151,63 @@ def generate_weights(photo_paths, chunk_pixels=CHUNK_PIXELS):
     return weights / total
 
 
+def _add_chart_mass(weights, tree, samples, mass):
+    """Deposit all mass on exact hits, otherwise normalize inverse squared distances."""
+    distances, indices = tree.query(samples, k=4)
+    nearest = distances[:, 0]
+    # The relative form avoids overflow when the closest distance is tiny.
+    ratios = np.divide(nearest[:, None], distances, out=np.ones_like(distances),
+                       where=distances != 0.)
+    fractions = ratios * ratios
+    fractions *= mass / fractions.sum(axis=1, keepdims=True)
+    weights += np.bincount(indices.ravel(), fractions.ravel(), minlength=len(weights))
+    return float(nearest.sum() * mass)
+
+
+def _project_photo(path, halves, chunk_pixels):
+    trees = [cKDTree(points) for points in halves]
+    weights = [np.zeros(len(points)) for points in halves]
+    distances = np.zeros(2)
+    flat = tuple(plane.ravel() for plane in _read_rgb(path))
+    count = flat[0].size
+    for start in range(0, count, chunk_pixels):
+        source = np.stack([channel[start:start + chunk_pixels] for channel in flat], axis=1)
+        scene = source.astype(np.float64) @ REC2020_TO_XYZ.T
+        for exposure, mass in EXPOSURES:
+            samples = xyz.reference_ucs(scene * (2. ** exposure))
+            for i, tree in enumerate(trees):
+                distances[i] += _add_chart_mass(weights[i], tree, samples, mass / count)
+    return weights, distances
+
+
+def generate_chart_weights(paths, chart, *, workers=1, chunk_pixels=CHUNK_PIXELS):
+    """Project every exposure onto both halves separately in stable photo order."""
+    paths = sorted(paths, key=lambda path: path.name)
+    if not paths or chunk_pixels < 1:
+        raise ValueError("Expected photos and a positive chunk size")
+    masks = chart.halves()
+    coords = xyz.reference_ucs(chart.pixels)
+    halves = [coords[mask] for mask in masks]
+    if min(map(len, halves)) < 4:
+        raise ValueError("Each split needs at least four samples")
+    weights = np.zeros(len(coords))
+    distances = np.zeros(2)
+
+    def accumulate(results):
+        for projected, distance in results:
+            for mask, values in zip(masks, projected, strict=True):
+                weights[mask] += values / len(paths)
+            distances[:] += distance / len(paths)
+
+    if workers == 1:
+        accumulate(_project_photo(path, halves, chunk_pixels) for path in paths)
+    else:
+        with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("fork")) as pool:
+            jobs = [pool.submit(_project_photo, path, halves, chunk_pixels) for path in paths]
+            accumulate(job.result() for job in jobs)
+    return weights, distances
+
+
 def photo_paths(directory):
     """Select all direct EXR children in a directory in stable filename order."""
     directory = Path(directory)
@@ -236,12 +226,22 @@ def photo_paths(directory):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--photos", required=True, type=Path)
+    parser.add_argument("--chart", type=Path, help="Generated XYZ chart directory")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args(argv)
 
     selected = photo_paths(args.photos)
-    vector = generate_weights(selected)
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.chart is not None:
+        chart = xyz.load_chart(args.chart)
+        workers = len(cpu.partitions(len(selected), None, cpus_per_worker=1))
+        weights, distances = generate_chart_weights(selected, chart, workers=workers)
+        output = args.output_dir / chart_weights.PROFILE_NAME
+        chart_weights.write_profile(output, chart, weights, len(selected), distances)
+        chart_weights.load_profile(output, chart)
+        print(f"Generated {output} from {len(selected)} photos, mean distances {distances}")
+        return output
+    vector = generate_weights(selected)
     output = args.output_dir / "photo_weights.npz"
     write_profile(output, vector, len(selected))
     print(

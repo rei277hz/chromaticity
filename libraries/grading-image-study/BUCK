@@ -92,6 +92,14 @@ python_tool(
     ],
 )
 
+python_library(
+    name = "chart_io",
+    srcs = {"chart_io.py": "src/chart_io.py"},
+    base_module = "color_tools.grading_image_study",
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+    deps = ["//third_party/lut-fit:openexr", "//third_party:numpy"],
+)
+
 python_tool(
     name = "appearance_chart_tool",
     main_module = "generate_appearance_chart",
@@ -99,8 +107,8 @@ python_tool(
         "generate_appearance_chart.py": "src/generate_appearance_chart.py",
     },
     deps = [
+        ":chart_io",
         "//libraries/color-core:runtime",
-        "//third_party/lut-fit:openexr",
         "//third_party/lut-fit:scipy",
         "//third_party:numpy",
     ],
@@ -145,6 +153,18 @@ generate(
         "metadata": "metadata.json",
     },
     tool = ":appearance_chart_tool",
+)
+
+generate(
+    name = "appearance_space_volume_256",
+    args = ["--size", "256", "--sampling-profile", "cube-regions", "--fit-split"],
+    outputs = {
+        "image": "appearance-space-volume.exr",
+        "metadata": "metadata.json",
+        "split": "split.npz",
+    },
+    tool = ":appearance_chart_tool",
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
 )
 
 selected_dataset_targets(selected_dataset)

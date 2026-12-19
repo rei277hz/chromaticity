@@ -114,7 +114,7 @@ class Warp6Tests(unittest.TestCase):
         cosine, sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
         rotation = np.array(((1., 0., 0.), (0., cosine, -sine), (0., sine, cosine)))
         chroma_squared = states[..., 1] ** 2 + states[..., 2] ** 2
-        total = chroma_squared + (settings.half_influence_saturation * states[..., 0]) ** 2
+        total = chroma_squared + (settings.neutral_protection * states[..., 0]) ** 2
         weight = np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
         expected = (states @ rotation.T) * np.exp2(stops * weight)[..., None]
         np.testing.assert_allclose(apply_state(states, settings), expected, atol=1.e-14)
@@ -122,15 +122,15 @@ class Warp6Tests(unittest.TestCase):
         self.assertEqual(apply_state(states[:0], settings).shape, (0, 8, 3))
 
     def test_exposure_and_pivot_bounds(self):
-        self.assertEqual(Warp6Settings().half_influence_saturation, .25)
+        self.assertEqual(Warp6Settings().neutral_protection, .25)
         for half in (.05, .25, 1.):
-            self.assertFalse(Warp6Settings(half_influence_saturation=half).active)
+            self.assertFalse(Warp6Settings(neutral_protection=half).active)
         for stops in (-.5001, .5001):
             with self.assertRaises(ValueError):
                 Warp6Settings(exposure_stops=(stops,) * 6)
         for half in (.049, 1.001, np.nan, np.inf):
             with self.assertRaises(ValueError):
-                Warp6Settings(half_influence_saturation=half)
+                Warp6Settings(neutral_protection=half)
 
     def test_spread_endpoints_and_certificate(self):
         for field, values in (("radial_spread", (-100., 150.)),
@@ -157,12 +157,12 @@ class Warp6Tests(unittest.TestCase):
             for saturation in (.125, .25, 1.):
                 direction = np.deg2rad(angle)
                 state = np.array((1., saturation * np.cos(direction), saturation * np.sin(direction)))
-                weight = saturation ** 2 / (saturation ** 2 + settings.half_influence_saturation ** 2)
+                weight = saturation ** 2 / (saturation ** 2 + settings.neutral_protection ** 2)
                 expected = apply_state(state, geometry) * np.exp2(stops * weight)
                 np.testing.assert_allclose(apply_state(state, settings), expected, atol=2.e-15)
 
     def test_exposure_weight_at_extreme_chart_magnitudes(self):
-        settings = Warp6Settings(exposure_stops=(-.5,) * 6, half_influence_saturation=1.)
+        settings = Warp6Settings(exposure_stops=(-.5,) * 6, neutral_protection=1.)
         # C exceeds float64's maximum for the first sample. The coordinates
         # and the correct gain, 2 ** (-.5 * 2/3), are all representable.
         values = np.array([[1.4e308] * 3, [1.e-300] * 3])
@@ -187,7 +187,7 @@ class Warp6Tests(unittest.TestCase):
         for half in (.05, .25, 1.):
             for sign in (-1., 1.):
                 exposure = (sign * .5, -sign * .5) * 3
-                fields = dict(exposure_stops=exposure, half_influence_saturation=half)
+                fields = dict(exposure_stops=exposure, neutral_protection=half)
                 with self.subTest(half=half, sign=sign):
                     self.assertFalse(certificate(replace(singular, **fields)))
                     edited = replace(base, **fields)

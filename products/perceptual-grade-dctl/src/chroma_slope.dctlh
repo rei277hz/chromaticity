@@ -1,0 +1,46 @@
+typedef struct {
+    float strength;
+    float knee;
+    float slope;
+} PGChromaSlope;
+
+// Solve F(j) - rate*j = position. The straight segment extends without
+// a highlight limit. Below the join, take the stable quadratic root.
+__DEVICE__ float pg_slope_intersection(float position, float rate) {
+    float gain = 1.0f - rate;
+    if (position >= gain * PG_SLOPE_SHADOW_J) return position / gain;
+    float b = 2.0f - position / PG_SLOPE_SHADOW_J;
+    return (2.0f * PG_SLOPE_SHADOW_J / b) / (1.0f + _sqrtf(_fmaf(-4.0f * rate / b, 1.0f / b, 1.0f)));
+}
+
+__DEVICE__ PGValue pg_chroma_shoulder(float3 point, PGChromaSlope s, int invert) {
+    float height = _fabs(point.x);
+    float chroma = pg_hypot(point.y, point.z);
+    float start = s.knee * height;
+    if (s.strength == 0.0f || chroma <= start) return pg_value(point, 1);
+
+    int steer = s.slope != 0.0f && height > 0.0f;
+    float axis = height;
+    if (steer) {
+        if (height < PG_SLOPE_SHADOW_J)
+            axis = 2.0f * PG_SLOPE_SHADOW_J - PG_SLOPE_SHADOW_J * PG_SLOPE_SHADOW_J / height;
+        float position = _fmaf(-s.slope, chroma, axis);
+        start = s.knee * pg_slope_intersection(position, s.slope * s.knee);
+    }
+    float excess = chroma - start;
+    float denominator = 1.0f + (invert ? -s.strength : s.strength) * excess / 100.0f;
+    if (!(denominator > 0.0f)) return pg_value(color_zero3(), 0);
+    float radius = start + excess / denominator;
+    if (radius == chroma) return pg_value(point, 1);
+    float ja = point.x;
+    if (steer) {
+        float shifted = _fmaf(s.slope, radius - chroma, axis);
+        float mapped = shifted < PG_SLOPE_SHADOW_J
+            ? PG_SLOPE_SHADOW_J * PG_SLOPE_SHADOW_J / (2.0f * PG_SLOPE_SHADOW_J - shifted) : shifted;
+        if (!(mapped > 0.0f)) return pg_value(color_zero3(), 0);
+        ja = ja < 0.0f ? -mapped : mapped;
+    }
+    float gain = radius / chroma;
+    float3 result = make_float3(ja, point.y * gain, point.z * gain);
+    return pg_value(result, color_finite3(result));
+}

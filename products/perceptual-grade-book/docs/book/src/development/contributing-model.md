@@ -7,9 +7,12 @@ and Resolve DCTL layers. Keep host-independent equations in
 corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.
-With neutral grading controls, zero density, and saturation compression off,
-check identity on inputs that pass through H–K repair unchanged. For a
-standalone Blender Grade, also choose inputs inside its AP1 output cube.
+With neutral controls, check identity on signed inputs with gamut limiting
+disabled. With limiting enabled, check the identity range below Threshold,
+the shoulder through its finite Limit, and hard clipping when Limit is 1.
+Check that the positive peak is preserved at any exposure and that cyan,
+magenta and yellow act independently. Test inverses on the open Grade.
+Exercise Blender in each scene working space.
 Preserve other invariants where applicable, including finite results for signed and HDR
 inputs, hue or saturation preservation, stage order, and inverse round trips.
 Update the reference's numerical tests and proof requirements when a model

@@ -10,9 +10,10 @@ from color_tools.kernel import (
     Settings, ToneSettings, Warp6Settings, prepare,
 )
 from color_tools.kernel.warp6 import project
-from color_tools.perceptual_grade_reference import model as reference
+from color_tools.perceptual_grade_reference import model as reference, output as ref_output
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
-from tests.support import cone_reference, oracle
+from color_tools.kernel import output_rgb
+from tests.support import cone_reference, dctl_reference, oracle
 from tests.support.dctl import STAGES
 
 
@@ -20,13 +21,14 @@ def warp_controls(warp):
     return {
         f"{control}{angle}": value
         for control, values in (
-            ("exposureStops", warp.exposure_stops), ("radialSpread", warp.radial_spread),
+            ("exposureStops", warp.exposure_stops),
+            ("radialSpread", warp.radial_spread),
             ("radialHueOffset", warp.radial_hue_offset),
             ("perpendicularSpread", warp.perpendicular_spread),
             ("perpendicularHueOffset", warp.perpendicular_hue_offset),
         )
         for angle, value in zip(range(30, 360, 60), values)
-    } | {"halfInfluenceSaturation": warp.half_influence_saturation}
+    } | {"neutralProtection": warp.neutral_protection}
 
 
 def active_grade(width):
@@ -34,7 +36,7 @@ def active_grade(width):
                             balance=(.08, -.12), spread=(5., -4.), heading=(3., -2.))
     warp = Warp6Settings(
         exposure_stops=(-.3, .2, -.1, .35, -.2, .1),
-        half_influence_saturation=.4,
+        neutral_protection=.4,
         radial_spread=(-15., 10., 5., -8., 12., -4.),
         radial_hue_offset=(4., -3., 2., -4., 3., -2.),
         perpendicular_spread=(8., -12., 6., 10., -5., 4.),
@@ -42,12 +44,10 @@ def active_grade(width):
     )
     tone = ToneSettings(input_nits=(2., 32., 1400.), peak_nits=2000,
                         black_compression_nits=10., fit=1)
-    adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)),
-                                  half_influence_saturation=.37)
+    adaptance = AdaptanceSettings(targets=((1., -1.), (2., .5), (-1., 1.), (.7, -2.)))
     appearance = AppearanceSettings(saturation_contrast=1.4, saturation_pivot=.35,
                                     shadow_chroma=.85, highlight_chroma=-.6,
                                     tone_crossover=.55, tone_crossover_width=width)
-    output = OutputSettings(saturation_compression=True, saturation_knee=.3, saturation_ceiling=2.)
 
     controls = {
         "linear_new": dict(srcWhite=3, globalExposure=.3, le=.08, be=-.12,
@@ -58,19 +58,17 @@ def active_grade(width):
         "adaptation": {
             **{f"tone{row}Adaptance{axis}": value for row, target in zip("SMWH", adaptance.targets)
                for axis, value in zip("AB", target)},
-            "peakNits": 2, "halfInfluenceSaturation": .37,
+            "peakNits": 2,
         },
         "appearance": dict(saturationContrast=1.4, saturationPivot=.35,
                            shadowChroma=.85, highlightChroma=-.6, toneCrossover=.55,
                            toneCrossoverWidth=width),
     }
     blender = Settings(linear=linear, warp=warp, tone=tone, adaptance=adaptance,
-                       appearance=appearance, output=output)
+                       appearance=appearance)
     ref = reference.Settings(
         linear=reference.LinearSettings(**asdict(linear)), warp=asdict(warp), tone=asdict(tone),
         adaptance=asdict(adaptance), appearance=asdict(appearance),
-        output_compression=dict(enabled=output.saturation_compression, knee=output.saturation_knee,
-                                ceiling=output.saturation_ceiling),
     )
     return controls, ref, blender
 
@@ -86,50 +84,63 @@ class DctlParityTests(unittest.TestCase):
         cls.xyz = np.vstack([xyz * gain for gain in (.01, .12, .5, 1., 4., 10.)] + [
             ((0., 0., 0.), (-.1, .2, .05), (-.2, -.1, -.35),
              (.8, -.3, 1.1), (2500., 2000., 1700.), (-2000., -1450., -2400.)),
-            # Negative J_A with positive H exercises Blender's H–K repair.
+            # Negative J_A with positive H must remain signed with the limiter off.
             cone_reference.to_xyz(cone_reference.response(-10., 30., 0.)),
         ]).astype(np.float32)
 
     def assert_chain_matches(self, controls, ref, blender):
-        ref = replace(ref, output_density=replace(ref.output_density, amount=0.))
-        blender = replace(blender, output=replace(blender.output, density=0.))
         wire = self.xyz
         for stage in STAGES:
-            if not stage.startswith("output_"):
+            if stage != "output":
                 wire = oracle.run(stage, wire, controls.get(stage))
 
-        # The Rational shoulder approaches knee + 1 / strength.
-        compression = ref.output_compression
-        strength = 1. / (compression.ceiling - compression.knee) if compression.enabled else 0.
-        dctl_xyz = oracle.run("output_rational", wire, dict(
-            saturationCompressionStrength=strength, saturationKnee=compression.knee,
-            subtractiveDensity=0., limitToGamut=0,
-        ))
-
-        # Resolve preserves signed rays. Blender still repairs H–K before compression.
         with np.errstate(divide="raise", invalid="raise"):
-            resolve_reference = reference.Model(ref, hk_guard=False).forward_xyz(self.xyz)
-            blender_reference = reference.Model(ref).forward_xyz(self.xyz)
-        self.assert_xyz_close("Resolve", dctl_xyz, resolve_reference)
+            expected_xyz = reference.Model(ref).forward_xyz(self.xyz)
+        output_controls = dict(controls.get("output", {}), limitToGamut=0)
+        output_xyz = oracle.run("output", wire, output_controls)
+        self.assert_wire_close("output", output_xyz, expected_xyz)
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             working = reference.Model(ref, space)
             rgb = self.xyz @ working.xyz_to_rgb.T
             alpha = np.linspace(0., 1., len(rgb))
-            result = prepare(replace(blender, space=space)).forward_rgb_open(np.column_stack((rgb, alpha)))
+            result = prepare(replace(blender, space=space)).forward_rgb(np.column_stack((rgb, alpha)))
             np.testing.assert_array_equal(result[:, 3], alpha)
-            self.assert_xyz_close(space, result[:, :3] @ working.rgb_to_xyz.T, blender_reference)
-        return dctl_xyz
+            self.assert_wire_close(space, result[:, :3] @ working.rgb_to_xyz.T, expected_xyz)
+        return output_xyz
 
-    def assert_xyz_close(self, name, result, expected):
+    def assert_wire_close(self, name, result, expected):
         with self.subTest(model=name):
-            tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(expected), axis=1))
+            tolerance = dctl_reference.tolerance(expected)
             error = np.max(abs(result - expected), axis=1)
             worst = np.argmax(error / tolerance)
             self.assertTrue(np.all(error <= tolerance),
-                            (self.xyz[worst], expected[worst], result[worst], tolerance[worst]))
+                            (worst, expected[worst], result[worst], tolerance[worst]))
 
-    def test_default_chain_matches_signed_xyz_at_zero_density(self):
+    def test_default_chain_matches_signed_xyz(self):
         self.assert_chain_matches({}, reference.Settings(), Settings())
+
+    def test_adaptance_uses_the_tone_peak(self):
+        adaptance = reference.AdaptanceSettings(
+            targets=((0., 0.), (8., -3.), (-4., 7.), (5., 2.)),
+        )
+        heights = np.array([-700., -240., -90., -25., 25., 90., 240., 700.])
+        wire = cone_reference.pack(
+            heights, np.full_like(heights, 18.), np.full_like(heights, -11.),
+        ).astype(np.float32)
+        controls = {f"tone{row}Adaptance{axis}": value
+                    for row, target in zip("SMWH", adaptance.targets)
+                    for axis, value in zip("AB", target)}
+
+        state = cone_reference.enter(wire)
+        source = State(state.q, state.ja * abs(state.ja))
+        for index, peak in enumerate(dctl_reference.PEAKS):
+            with self.subTest(peak=peak):
+                tone = reference.ToneStageSettings(peak_nits=peak)
+                grade = reference.Model(reference.Settings(tone=tone, adaptance=adaptance))
+                mapped = grade.adaptance_stage.apply_state(source)
+                expected = cone_reference.pack(mapped.ja, mapped.q[:, 1], mapped.q[:, 2])
+                actual = oracle.run("adaptation", wire, dict(controls, peakNits=index))
+                self.assert_wire_close("adaptation", actual, expected)
 
     def test_full_grade_at_both_width_limits_and_default(self):
         previous = None
@@ -139,6 +150,16 @@ class DctlParityTests(unittest.TestCase):
                 if previous is not None:
                     self.assertGreater(np.max(abs(result - previous)), .01)
                 previous = result
+
+    def test_rational_chroma_slope_in_complete_grade(self):
+        for slope in (-.35, .4):
+            controls, ref, blender = active_grade(1.)
+            controls["appearance"].update(chromaCompressionStrength=.7, saturationKnee=.54,
+                                          compressionSlope=slope)
+            appearance = replace(blender.appearance, chroma_compression_strength=.7,
+                                 saturation_knee=.54, compression_slope=slope)
+            self.assert_chain_matches(controls, replace(ref, appearance=asdict(appearance)),
+                                      replace(blender, appearance=appearance))
 
     def test_full_hk_tone_on_signed_rays_at_fixed_white_limits(self):
         settings = ToneSettings(input_nits=(12., 202.4, 203.6), fit=1)
@@ -165,16 +186,11 @@ class DctlParityTests(unittest.TestCase):
         target = np.array((30., -40.))
         p = np.array(((0., 0.), -target, -.5 * target, target, (30., 70.)))
         height = np.array((100., -100., 100., -100., 100.))
-        reach = .05 * abs(height)
-        tint_squared = target @ target
-        weight = ((reach**2 + 1.25 * tint_squared)
-                  / (reach**2 + tint_squared + np.sum((p + .5 * target)**2, axis=1)))
-        mapped = p + weight[:, None] * target
+        mapped = p + target
         source_wire = cone_reference.pack(height, *p.T)
         mapped_wire = cone_reference.pack(height, *mapped.T)
         controls = {f"tone{row}Adaptance{axis}": value
                     for row in "SMWH" for axis, value in zip("AB", target)}
-        controls["halfInfluenceSaturation"] = .05
         np.testing.assert_allclose(oracle.run("adaptation", source_wire, controls),
                                    mapped_wire, atol=2.e-5, rtol=2.e-5)
         np.testing.assert_allclose(oracle.run("adaptation", mapped_wire, dict(controls, direction=1)),
@@ -251,22 +267,48 @@ class DctlParityTests(unittest.TestCase):
                 tolerance = np.maximum(1.e-7, 1.e-3 * np.max(abs(wire), axis=1))
                 np.testing.assert_array_less(np.max(abs(restored - wire), axis=1), tolerance)
 
-    def test_dctl_rational_output_rejects_invalid_knee_and_strength(self):
-        wire = oracle.run("input_new", ((.2, .4, .3),))
-        magenta_xyz = reference.rgb_matrix("Linear Rec.709") @ (1., 0., 1.)
-        for knee, strength in ((-.01, 0.), (2.01, 2.), (.3, -.01), (.3, 4.01)):
-            with self.subTest(knee=knee, strength=strength):
-                invalid = oracle.run("output_rational", wire, dict(
-                    saturationKnee=knee, saturationCompressionStrength=strength,
-                ), x=60)
-                np.testing.assert_allclose(invalid[0], magenta_xyz, rtol=1.e-6)
+    def test_rgb_limiter_targets_the_working_space(self):
+        rgb = np.array(((.3, .15, .1), (-.1, .35, .15), (.1, -.025, .6), (.8, .5, -.1)))
+        alpha = np.linspace(0., 1., len(rgb))
+        for index, (space, gamut) in enumerate((
+            ("ACEScg", "ap1"), ("Linear Rec.2020", "rec2020"), ("Linear Rec.709", "rec709"),
+        )):
+            with self.subTest(space=space):
+                model = reference.Model(reference.Settings(), space)
+                xyz = rgb @ model.rgb_to_xyz.T
+                wire = oracle.run("input_new", xyz)
+                expected = ref_output.output_xyz(xyz, ref_output.OutputSettings(gamut=gamut))
+                self.assert_wire_close("output", oracle.run("output", wire, dict(outputGamut=index)), expected)
+                limited = output_rgb(np.column_stack((rgb, alpha)))
+                np.testing.assert_array_equal(limited[:, 3], alpha)
+                self.assertTrue(np.all(limited[:, :3] >= 0.))
+                self.assert_wire_close(space, limited[:, :3] @ model.rgb_to_xyz.T, expected)
 
-    def test_output_rejects_unordered_knee_and_ceiling_even_when_disabled(self):
-        for enabled in (False, True):
-            for knee, ceiling in ((.8, .8), (1.1, .9)):
-                with self.subTest(enabled=enabled, knee=knee, ceiling=ceiling):
-                    with self.assertRaises(ValueError):
-                        reference.Settings(output_compression=dict(enabled=enabled, knee=knee, ceiling=ceiling))
-                    with self.assertRaises(ValueError):
-                        OutputSettings(saturation_compression=enabled,
-                                       saturation_knee=knee, saturation_ceiling=ceiling)
+    def test_output_cmy_shoulders_match_with_independent_controls(self):
+        rgb = np.array([[-.1, 1., .5], [1., -.2, .3], [1., 1., -.1], [.5, .1, 1.],
+                        [2000., 900., 600.], [-1., -.2, 0.]])
+        output = OutputSettings(
+            cyan_threshold=.25, magenta_threshold=.5, yellow_threshold=.65,
+            cyan_limit=1.75, magenta_limit=1.4, yellow_limit=1.6, roll_off=1.7,
+        )
+        for index, (space, gamut) in enumerate((
+            ("ACEScg", "ap1"), ("Linear Rec.2020", "rec2020"), ("Linear Rec.709", "rec709"),
+        )):
+            with self.subTest(space=space):
+                grade = prepare(Settings(space=space))
+                wire = cone_reference.from_xyz(rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)
+                controls = dict(outputGamut=index, cyanThreshold=.25, magentaThreshold=.5,
+                                yellowThreshold=.65, cyanLimit=1.75, magentaLimit=1.4,
+                                yellowLimit=1.6, rollOff=1.7)
+                ref = ref_output.OutputSettings(gamut=gamut, **asdict(output))
+                expected = ref_output.output_xyz(cone_reference.to_xyz(wire), ref)
+                actual = oracle.run("output", wire, controls)
+                self.assert_wire_close("output", actual, expected)
+                hard = oracle.run("output", wire, dict(outputGamut=index))
+                self.assertGreater(np.max(np.abs(actual - hard)), 1.e-6)
+                xyz = cone_reference.to_xyz(wire)
+                rgb = xyz @ grade.linear.xyz_to_rgb.T
+                pixels = np.column_stack((rgb, np.linspace(0., 1., len(rgb))))
+                limited = output_rgb(pixels, output)
+                np.testing.assert_array_equal(limited[:, 3], pixels[:, 3])
+                self.assert_wire_close(space, limited[:, :3] @ grade.linear.rgb_to_xyz.T, expected)

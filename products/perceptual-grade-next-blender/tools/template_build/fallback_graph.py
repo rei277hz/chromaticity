@@ -1,6 +1,7 @@
 """Build-only pending and fail-closed fallback node groups."""
 
 from ..kernel.node_templates import TREE_TYPES
+from .output_graph import add_output_inputs
 
 
 def build_fallback_group(mode, tree_type, *, vector=False, name=None):
@@ -35,6 +36,14 @@ def build_fallback_group(mode, tree_type, *, vector=False, name=None):
             tree.interface.new_socket(
                 name="Vector", in_out="INPUT", socket_type="NodeSocketVector",
             )
+    add_output_inputs(tree)
+    affected_input = tree.interface.new_socket(
+        name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
+    )
+    affected_input.default_value = 0.
+    affected_input.min_value, affected_input.max_value = 0., 1.
+    if hasattr(affected_input, "hide_value"):
+        affected_input.hide_value = True
 
     source = tree.nodes.new("NodeGroupInput")
     output = tree.nodes.new("NodeGroupOutput")

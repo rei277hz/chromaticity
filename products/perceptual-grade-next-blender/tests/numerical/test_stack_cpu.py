@@ -33,9 +33,9 @@ class CPUStackLUTTests(unittest.TestCase):
         first = Settings(space="ACEScg", warp=Warp6Settings(
             exposure_stops=(.5, -.25, .375, -.5, .125, .25),
             radial_hue_offset=(4., -3., 1., 0., -2., 3.),
-            half_influence_saturation=.125,
+            neutral_protection=.125,
         ))
-        second = replace(first, warp=replace(first.warp, half_influence_saturation=.75))
+        second = replace(first, warp=replace(first.warp, neutral_protection=.75))
         settings = (first, second)
         directions = ("FORWARD", "INVERSE")
         grades = tuple(prepare(item, full_fields=True) for item in settings)
@@ -49,7 +49,8 @@ class CPUStackLUTTests(unittest.TestCase):
 
         ids = np.array(((0, 0, 0), (18, 18, 18), (12, 13, 12), (13, 10, 15), (26, 25, 24)))
         source = axis()[::2][ids]
-        reference = Stack([ReferenceSettings(warp=asdict(item.warp)) for item in settings],
+        reference = Stack([ReferenceSettings(warp=asdict(item.warp))
+                           for item in settings],
                           directions)
         expected = reference.apply_native(source)
         self.assertGreater(np.max(np.abs(source - expected) / (1. + np.abs(source))), .01)
@@ -107,9 +108,40 @@ class CPUStackLUTTests(unittest.TestCase):
                 source = np.asarray(axis(), dtype=np.float32)[list(index)]
                 working = source @ cube.from_lut.T
                 rgba = np.append(working, 1.)[None, :]
-                expected = grade.forward_rgb_open(rgba)[0, :3] @ cube.to_lut.T
+                expected = grade.forward_rgb(rgba)[0, :3] @ cube.to_lut.T
                 np.testing.assert_allclose(cube.values[index], expected,
                                            atol=5e-4, rtol=1e-5)
+
+    def test_unreachable_chroma_is_reported_as_approximate(self):
+        settings = Settings(space="ACEScg", appearance=AppearanceSettings(
+            chroma_compression_strength=4., saturation_knee=0., compression_slope=.2))
+        grade = prepare(settings, full_fields=True)
+        job = StackCPUBackend().create_prepared(
+            (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
+        )
+        try:
+            prepared = bake_until_receipt(job, "preview")
+        finally:
+            job.close()
+        self.assertTrue(np.isfinite(prepared.cube.values).all())
+        self.assertGreater(prepared.diagnostics["inverse_approximate_vertices"], 0)
+        self.assertGreater(prepared.diagnostics["inverse_max_residual"], 1.)
+
+    def test_inverse_opens_hdr_targets_without_reapplying_linear(self):
+        settings = Settings(space="ACEScg", linear=LinearSettings(exposure=4.),
+                            adaptance=AdaptanceSettings(targets=((20., -10.),) * 4))
+        grade = prepare(settings, full_fields=True)
+        source = np.array(((.18, .18, .18), (1024., 870., 700.), (820., 1024., 640.)))
+        targets = grade.forward_rgb(np.column_stack((source, np.ones(len(source)))))[:, :3]
+        job = StackCPUBackend().create_prepared(
+            (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
+        )
+        try:
+            recovered, residual = job._inverse(targets, 0)
+        finally:
+            job.close()
+        self.assertTrue(np.all(residual <= 1.))
+        np.testing.assert_allclose(recovered, source, rtol=3.e-6, atol=1.e-8)
 
     def test_forward_then_inverse_recovers_bright_chromatic_vertices(self):
         settings = Settings(
@@ -117,17 +149,14 @@ class CPUStackLUTTests(unittest.TestCase):
             linear=LinearSettings(exposure=0.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .1, .3, -.5, .2),
-                               half_influence_saturation=.6),
+                               neutral_protection=.6),
             tone=ToneSettings(fit=1, black_compression_nits=0.15),
             adaptance=AdaptanceSettings(
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15)),
-                half_influence_saturation=.5,
             ),
-            appearance=AppearanceSettings(saturation_contrast=0.9),
-            output=OutputSettings(
-                density=0.06, saturation_compression=True,
-                saturation_knee=.45, saturation_ceiling=1.1,
-            ),
+            appearance=AppearanceSettings(saturation_contrast=.9, shadow_chroma=.2,
+                                          chroma_compression_strength=.35, saturation_knee=.35,
+                                          compression_slope=.3),
         )
         grade = prepare(settings, full_fields=True)
         backend = StackCPUBackend()

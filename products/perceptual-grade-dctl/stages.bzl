@@ -8,10 +8,5 @@ DCTL_STAGES = {
     "tone_stage": "3-Cone-Tone",
     "adaptation": "4-Cone-Adaptation",
     "appearance": "5-Cone-Appearance",
-    "output_rational": "6-XYZ-Output-Rational",
-    "output_exponential": "6-XYZ-Output-Exponential",
-    "output_slope_rational": "6-XYZ-Output-Slope-Rational",
-    "output_slope_exponential": "6-XYZ-Output-Slope-Exponential",
-    "output_slope_chroma_rational": "6-XYZ-Output-Slope-Chroma-Rational",
+    "output": "6-XYZ-Output",
 }
-

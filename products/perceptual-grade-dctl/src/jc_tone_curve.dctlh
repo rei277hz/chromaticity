@@ -4,7 +4,7 @@ typedef struct {
     float span;
 } PGJCToneCurve;
 
-__DEVICE__ PGJCToneCurve pg_jc_tone_curve(PGFour source, PGFour target, float black, int fit) {
+__DEVICE__ PGJCToneCurve pg_jc_tone_curve(PGFour source, PGFour target, float black, float fit) {
     PGJCToneCurve curve;
     curve.black = black;
     curve.span = pg_jc_tone_compress(source.h, black);

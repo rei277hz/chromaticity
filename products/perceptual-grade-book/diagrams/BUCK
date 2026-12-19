@@ -105,7 +105,9 @@ python_library(
         "native-runtime": ":native_runtime",
         "fonts": "//products/perceptual-grade-book/print:pdf_fonts",
     },
-    visibility = ["//products/perceptual-grade-next-blender/tests:handbook_audit"],
+    visibility = [
+        "//products/perceptual-grade-next-blender/tests:handbook_audit",
+    ],
 )
 
 python_test(

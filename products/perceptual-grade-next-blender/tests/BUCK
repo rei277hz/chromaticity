@@ -432,9 +432,9 @@ python_test(
     name = "preparation",
     srcs = [
         "numerical/test_dctl_parity.py",
+        "numerical/test_grade_parameters.py",
         "numerical/test_preparation.py",
         "numerical/test_reference.py",
-        "numerical/test_stage2_parameters.py",
         "numerical/test_tone_ui.py",
     ],
     base_module = "tests.perceptual_grade_blender",
@@ -497,14 +497,10 @@ python_test(
 )
 
 python_test(
-    name = "boundary_resource",
-    srcs = ["numerical/test_boundary_resource.py"],
+    name = "output",
+    srcs = ["numerical/test_output.py"],
     base_module = "tests.perceptual_grade_blender",
-    resources = {
-        "numerical/boundary_build_report.json": "//products/perceptual-grade-next-blender:boundary_resource[report]",
-    },
     deps = [
-        "//products/perceptual-grade-next-blender:boundary_support_sources",
         "//products/perceptual-grade-next-blender:kernel_runtime",
         "//third_party:numpy",
     ],
@@ -522,27 +518,6 @@ python_test(
         "//third_party:bpy",
         "//third_party:numpy",
     ],
-)
-
-python_test(
-    name = "saturation",
-    srcs = ["native/test_saturation.py"],
-    base_module = "tests.perceptual_grade_blender",
-    labels = ["native"],
-    deps = [
-        "//products/perceptual-grade-next-blender:kernel_runtime",
-        "//products/perceptual-grade-next-blender:template_build",
-        "//products/perceptual-grade-next-blender/tools/reports:native_fixture_sources",
-        "//third_party:bpy",
-        "//third_party:numpy",
-    ],
-)
-
-python_test(
-    name = "gui_drag_report",
-    srcs = ["tools/test_gui_drag_report.py"],
-    base_module = "tests.perceptual_grade_blender",
-    deps = ["//products/perceptual-grade-next-blender/tools/reports:gui_drag_report_sources"],
 )
 
 python_test(
@@ -1032,6 +1007,7 @@ python_test(
         "runtime/test_gizmo_geometry.py",
         "runtime/test_vectorscope.py",
         "runtime/test_vectorscope_capture.py",
+        "runtime/test_vectorscope_output_scope.py",
     ],
     base_module = "tests.perceptual_grade_blender",
     resources = {
@@ -1088,7 +1064,7 @@ python_test(
     ],
 )
 
-# Installed compatibility coverage on Blender 5.2.5.
+# Installed compatibility coverage on Blender 5.2.6.
 
 python_test(
     name = "localization_installed_lts",
@@ -1103,13 +1079,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "runner.py": "installed/localization_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "runner.py": "installed/localization_runner.py",
         },
@@ -1129,7 +1105,7 @@ python_test(
         "gpu",
     ],
     resources = {
-        "blender": "//third_party:blender_native_lts_525",
+        "blender": "//third_party:blender_native_lts_526",
         "xvfb": "//third_party:xvfb_software_linux",
         "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "motion_blur_conformance_runner.py": "installed/motion_blur_conformance_runner.py",
@@ -1154,14 +1130,14 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "gesture_drag_runner.py": "installed/gesture_drag_runner.py",
             "gesture_input.py": "installed/gesture_input.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "gesture_drag_runner.py": "installed/gesture_drag_runner.py",
             "gesture_input.py": "installed/gesture_input.py",
@@ -1183,13 +1159,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "keyframe_runner.py": "installed/keyframe_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "keyframe_runner.py": "installed/keyframe_runner.py",
         },
@@ -1210,13 +1186,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "stack_helper_runner.py": "installed/stack_helper_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "stack_helper_runner.py": "installed/stack_helper_runner.py",
         },
@@ -1292,13 +1268,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "render_layers_schedule_runner.py": "installed/render_layers_schedule_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "render_layers_schedule_runner.py": "installed/render_layers_schedule_runner.py",
         },
@@ -1347,12 +1323,12 @@ python_library(
         ],
         resources = select({
             "prelude//os:linux": {
-                "blender": "//third_party:blender_native_lts_525",
+                "blender": "//third_party:blender_native_lts_526",
                 "template_lts_runner.py": "native/template_lts_runner.py",
                 "xvfb": "//third_party:xvfb_software_linux",
             },
             "prelude//os:macos": {
-                "blender": "//third_party:blender_native_lts_525",
+                "blender": "//third_party:blender_native_lts_526",
                 "template_lts_runner.py": "native/template_lts_runner.py",
             },
         }),
@@ -1575,13 +1551,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "compositor_runner.py": "installed/compositor_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "compositor_runner.py": "installed/compositor_runner.py",
         },
@@ -1601,7 +1577,7 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "runner.py": "installed/runner.py",
             "stack_ui_checks.py": "installed/stack_ui_checks.py",
@@ -1610,7 +1586,7 @@ python_test(
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "runner.py": "installed/runner.py",
             "stack_ui_checks.py": "installed/stack_ui_checks.py",
@@ -1633,14 +1609,14 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "conversion_runner.py": "installed/conversion_runner.py",
             "conversion_checks.py": "installed/conversion_checks.py",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "conversion_runner.py": "installed/conversion_runner.py",
             "conversion_checks.py": "installed/conversion_checks.py",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
@@ -1660,7 +1636,7 @@ python_test(
         "blender",
     ],
     resources = {
-        "blender": "//third_party:blender_native_lts_525",
+        "blender": "//third_party:blender_native_lts_526",
         "xvfb": "//third_party:xvfb_software_linux",
         "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "animation_runner.py": "installed/animation_runner.py",
@@ -1681,13 +1657,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "gesture_undo_runner.py": "installed/gesture_undo_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "gesture_undo_runner.py": "installed/gesture_undo_runner.py",
         },
@@ -1708,13 +1684,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "gesture_reload_runner.py": "installed/gesture_reload_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "gesture_reload_runner.py": "installed/gesture_reload_runner.py",
         },
@@ -1735,13 +1711,13 @@ python_test(
     ],
     resources = select({
         "prelude//os:linux": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "image_save_runner.py": "installed/image_save_runner.py",
             "xvfb": "//third_party:xvfb_software_linux",
         },
         "prelude//os:macos": {
-            "blender": "//third_party:blender_native_lts_525",
+            "blender": "//third_party:blender_native_lts_526",
             "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
             "image_save_runner.py": "installed/image_save_runner.py",
         },

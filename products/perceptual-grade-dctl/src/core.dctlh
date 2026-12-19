@@ -52,11 +52,21 @@ __DEVICE__ float3 pg_d65_white() {
     return color_xyz(0.3127f, 0.3290f, 1.0f);
 }
 
+// Centering on the neutral preserves equal cone channels, but adding the
+// offset back can erase a small signed cone. Use the direct CAT16 product
+// when cancellation would lose at least five bits in one of the channels.
+__DEVICE__ int pg_cone_cancellation(float3 cones, float center) {
+    float least = _fminf(_fabs(cones.x), _fminf(_fabs(cones.y), _fabs(cones.z)));
+    return least < 0.03125f * _fabs(center);
+}
+
 __DEVICE__ float3 pg_xyz_to_cones(float3 xyz) {
     float3 white = pg_d65_white();
     ColorMat cat = color_cat();
-    return color_mv(cat, xyz - white * xyz.y) / color_mv(cat, white)
-         + make_float3(xyz.y, xyz.y, xyz.y);
+    float3 scale = color_mv(cat, white);
+    float3 cones = color_mv(cat, xyz - white * xyz.y) / scale + make_float3(xyz.y, xyz.y, xyz.y);
+    if (pg_cone_cancellation(cones, xyz.y)) return color_mv(cat, xyz) / scale;
+    return cones;
 }
 
 __DEVICE__ PGState pg_enter_xyz(float3 xyz) {
@@ -108,8 +118,9 @@ __DEVICE__ PGValue pg_xyz_from_response(float3 response) {
                                pg_expand_response(response.y),
                                pg_expand_response(response.z));
     float3 white = pg_d65_white();
-    float3 deviation = cones - make_float3(cones.y, cones.y, cones.y);
-    float3 xyz = white * cones.y + color_mv(color_icat(), deviation * color_mv(color_cat(), white));
+    float center = pg_cone_cancellation(cones, cones.y) ? 0.0f : cones.y;
+    float3 deviation = cones - make_float3(center, center, center);
+    float3 xyz = white * center + color_mv(color_icat(), deviation * color_mv(color_cat(), white));
     return pg_value(xyz, color_finite3(xyz));
 }
 

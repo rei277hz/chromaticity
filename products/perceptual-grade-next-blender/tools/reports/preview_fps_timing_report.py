@@ -35,7 +35,7 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
-REPORT_SCHEMA = 4
+REPORT_SCHEMA = 8
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
@@ -55,14 +55,11 @@ WARP_ANCHOR_FIELDS = {
     "exposure_stops", "radial_spread", "radial_hue_offset",
     "perpendicular_spread", "perpendicular_hue_offset",
 }
-ADAPTANCE_SETTINGS_FIELDS = {"targets", "half_influence_saturation"}
+ADAPTANCE_SETTINGS_FIELDS = {"targets"}
 APPEARANCE_SETTINGS_FIELDS = {
     "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
-}
-OUTPUT_SETTINGS_FIELDS = {
-    "density", "density_pivot", "saturation_compression", "saturation_knee",
-    "saturation_ceiling",
+    "chroma_compression_strength", "saturation_knee", "compression_slope",
 }
 
 
@@ -261,7 +258,7 @@ def _finite_rows(value, rows, columns):
 
 def _complete_grade_snapshot(settings):
     if (not isinstance(settings, dict) or set(settings) != {
-            "linear", "tone", "warp", "adaptance", "appearance", "output", "space",
+            "linear", "tone", "warp", "adaptance", "appearance", "space",
     }
             or settings.get("space") != SPACE):
         return False
@@ -270,7 +267,6 @@ def _complete_grade_snapshot(settings):
     warp = settings["warp"]
     adaptance = settings["adaptance"]
     appearance = settings["appearance"]
-    output = settings["output"]
     if (not isinstance(linear, dict) or set(linear) != LINEAR_SETTINGS_FIELDS
             or not _finite_number(linear.get("exposure"))
             or not _finite_vector(linear.get("source_xy"), 2)
@@ -288,22 +284,16 @@ def _complete_grade_snapshot(settings):
             or tone["fit"] not in (-2, -1, 0, 1, 2)):
         return False
     if (not isinstance(warp, dict)
-            or set(warp) - {"half_influence_saturation"} != WARP_ANCHOR_FIELDS
+            or set(warp) != WARP_ANCHOR_FIELDS | {"neutral_protection"}
             or any(not _finite_vector(warp.get(field), 6) for field in WARP_ANCHOR_FIELDS)
-            or not _finite_number(warp.get("half_influence_saturation", .25))):
+            or not _finite_number(warp.get("neutral_protection"))):
         return False
     if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
-            or not _finite_rows(adaptance.get("targets"), 4, 2)
-            or not _finite_number(adaptance.get("half_influence_saturation"))):
+            or not _finite_rows(adaptance.get("targets"), 4, 2)):
         return False
     if (not isinstance(appearance, dict) or set(appearance) != APPEARANCE_SETTINGS_FIELDS
             or not all(_finite_number(appearance.get(field))
                        for field in APPEARANCE_SETTINGS_FIELDS)):
-        return False
-    if (not isinstance(output, dict) or set(output) != OUTPUT_SETTINGS_FIELDS
-            or not all(_finite_number(output.get(field)) for field in OUTPUT_SETTINGS_FIELDS
-                       if field != "saturation_compression")
-            or type(output.get("saturation_compression")) is not bool):
         return False
     return True
 

@@ -25,23 +25,37 @@ __DEVICE__ PGValue pg_appearance_controls(float3 point, float gainContrast, floa
 
 __DEVICE__ PGValue pg_cone_appearance(float3 wire, float gainContrast,
                                       float pivotSaturation, float shadow, float highlight,
-                                      float crossover, float width, int invert) {
+                                      float crossover, float width, PGChromaSlope shoulder, int invert) {
     if (!pg_cone_valid(wire) ||
         !(gainContrast >= 0.1f && gainContrast <= 4.0f) ||
         !(pivotSaturation >= 0.01f && pivotSaturation <= 0.99f) ||
         !(_fabs(shadow) <= 4.0f && _fabs(highlight) <= 4.0f) ||
         !(crossover >= 0.1f && crossover <= 1.4f) || !(width >= 0.25f && width <= 2.0f) ||
+        !(shoulder.strength >= 0.0f && shoulder.strength <= 4.0f) ||
+        !(shoulder.knee >= 0.0f && shoulder.knee <= 0.95f) ||
+        !(_fabs(shoulder.slope) <= 1.0f) ||
         (invert != 0 && invert != 1))
         return pg_value(color_zero3(), 0);
 
-    if (gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f)
+    shoulder.knee = pg_picker_saturation(shoulder.knee);
+    if (_fabs(shoulder.slope) * shoulder.knee > 0.9000001f) return pg_value(color_zero3(), 0);
+    if (gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f && shoulder.strength == 0.0f)
         return pg_value(wire, 1);
 
     float3 point = pg_cone_chart(wire);
     if (!color_finite3(point)) return pg_value(color_zero3(), 0);
 
+    if (invert && shoulder.strength > 0.0f) {
+        PGValue restored = pg_chroma_shoulder(point, shoulder, 1);
+        if (!restored.valid) return restored;
+        point = restored.v;
+    }
     PGValue current = pg_appearance_controls(point, gainContrast, pivotSaturation,
                                              shadow, highlight, crossover, width, invert);
     if (!current.valid) return current;
+    if (!invert && shoulder.strength > 0.0f) {
+        current = pg_chroma_shoulder(current.v, shoulder, 0);
+        if (!current.valid) return current;
+    }
     return pg_cone_wire(current.v);
 }

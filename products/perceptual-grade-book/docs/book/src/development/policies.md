@@ -124,8 +124,8 @@ compensation, control-family isolation, and forward/inverse round trips. The
 reference model also records a conservative analytic box and its
 invertibility witness. All six anchors in this box can simultaneously use
 independent radial and perpendicular spreads in [-10%, 10%], hue offsets in
-[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp half-influence
-saturation range [0.05, 1] preserves this guarantee. Exposure scales each
+[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp Neutral Protection
+range [0.05, 1] preserves this guarantee. Exposure scales each
 source ray by a positive factor and leaves the hue compensation decision
 independent of the six stops and the saturation setting. The local matrix's
 squared Frobenius distance from identity is at most
@@ -317,17 +317,16 @@ also checks the sampler wiring and reads the active bank's pixels. A fresh
 socket-to-link index supports wiring checks without repeated scans of the
 tree for each socket.
 
-Both standalone Grade templates apply the six stages in order. After Output
-they test the decoded color against the AP1 cube, project out-of-range colors,
-and convert the result to the scene working space. A Grade with every stage
-set to identity, including Density at zero, returns the original sample
-exactly when it is already legal in AP1.
-See [Output and the H–K guard](../theory/hk-guard.md).
+Both standalone Grade templates apply [Output](../theory/hk-guard.md)
+in linear working RGB after decoding. Stack templates apply it after the
+open result returns from the ACEScg grid. Each consuming node owns one
+switch and seven static values. The node effect consumer binds those inputs
+and checks their values on reconciliation.
 
-The graph checks the original source RGB and final `J_A`, `a`, and `b` against
-the strict bound `abs(x) < FLOAT_MAX`. It also requires each output component
-to satisfy `abs(x) < 65504`. NaN, infinity, and values at or beyond these
-bounds select magenta. Shader passes the separate alpha socket through.
+The graph checks the source, chart and decoded RGB values, and the final
+RGB against the strict bound `abs(x) < FLOAT_MAX`. NaN, infinity and values
+at or beyond this bound select magenta. The graph bounds the unused operand
+to zero on invalid pixels before mixing. Shader passes the separate alpha socket through.
 Compositor restores source alpha after selecting the output color. These
 per-pixel checks run inside the installed graph. A publication or installation
 failure instead selects the node's error fallback.
@@ -437,12 +436,11 @@ Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
 The first 257 texels hold the Tone residual's value, slope, and curvature at
 the endpoints of its 256 lookup cells.
 The remaining used texels hold conversion matrices, Tone anchors and scalars,
-stage flags, the six Warp anchors and their exposure midpoint, the four
-Adaptance targets and their range, and the Appearance and Output controls.
-The fixed AP1 boundary seed belongs to the template and is validated separately.
+stage flags, the six Warp anchors and Neutral Protection, the four
+Adaptance targets, and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
-Before selection, the consumer checks the parameter schema (16), the
+Before selection, the consumer checks the parameter schema, the
 `parameter` role, the dimensions, the packed state, and the content receipt.
 If an inactive image has the expected receipt and its packed pixels match the
 new payload, staging can reuse it. Otherwise the consumer rewrites, packs,
@@ -615,8 +613,8 @@ fingerprint version makes older receipts stale while keeping their valid baked
 Images selectable.
 
 The bake settings digest uses the same Linear, Tone, and Grade field lists as
-the host. It records Warp anchors and exposure midpoint, Tone controls,
-Adaptance targets and range, Appearance controls, and Output settings. The
+the host. It records Warp anchors and Neutral Protection, Tone controls,
+Adaptance targets, Appearance controls, and Output settings. The
 target, its enabled Stack entries, and live upstream Grades or Stacks
 therefore contribute their numerical settings to the receipt.
 
@@ -725,7 +723,7 @@ Local Grade ownership uses the containing datablock and a UUID stored on the
 node. Renaming a node preserves its ownership, and copying a node gives the copy
 a new UUID. The add-on rebuilds older name-owned kernels from the stored Grade
 settings. Adoption and initial render preflight check generated graph structure
-against the shipped template manifest and verify packed Grade boundary and
+against the shipped template manifest and verify packed Grade parameter and
 Stack LUT pixels against their content receipts.
 
 The lifecycle coordinator attempts gesture restoration, subscription cleanup,
@@ -906,7 +904,7 @@ its own render lease when other activity permits it.
 <a id="grade-policy.vectorscope"></a>
 
 `src/features/vectorscope/` owns the Linear vectorscope, Warp density, Tone
-histogram, and Appearance Distribution. The runtime reads a small, loaded
+histogram, Appearance Distribution and Output chromaticity diagram. The runtime reads a small, loaded
 Compositor Image directly when its buffer preserves the evaluated values.
 Native captures use an isolated Compositor tree or Shader AOVs with the active
 viewport projection. Bake and the scopes share a native capture helper and
@@ -919,12 +917,15 @@ frame change, viewport change, or upstream edit can require a fresh capture.
 The host scheduler selects eligible plot work by foreground editor and then
 request priority. Repeated edits replace the queued analysis for that editor.
 
-After capture, one CPU worker applies the complete prepared Grade to the input
+After capture, one CPU worker applies the open Grade and node Output to the input
 pixels and re-encodes the resulting working RGB in the appearance chart. For
 already-final output or a muted node, the captured RGB goes directly to
 analysis. The Linear vectorscope uses the final RGB. The Tone histogram and
 Appearance Distribution use the appearance of that same result. The Warp
-panel also requests a density plot from both representations. Fully transparent
+panel also requests a density plot from both representations. Output plots
+colored density on CIE 1931 xy with the scene working-space triangle. Affected
+Only filters the plot and live preview to pixels changed by the candidate
+mapping. Fully transparent
 and nonfinite input samples contribute no density.
 
 Blender's main thread polls the worker and publishes complete results. During

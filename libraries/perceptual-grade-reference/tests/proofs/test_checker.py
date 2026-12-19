@@ -175,6 +175,9 @@ class ProofTests(unittest.TestCase):
             'unified_tone_curve_inverse_exists', 'unified_chroma_radius_inverse_exists',
             'unified_ray_height_unique', 'unified_ray_gain', 'unified_chroma_tone_inverse_exists_unique',
         })
+        required.update({
+            'output_black', 'output_reset', 'output_peak', 'output_bounds', 'output_unbounded',
+        })
         self.assertLessEqual({'PerceptualGrade.'+name for name in required}, set(report['theorems']))
         correspondence = (RESOURCES / 'README.md').read_text().partition('## Machine-checked theorem correspondence')[2]
         documented = re.findall(r'`([a-z]+(?:_[a-z0-9]+)+)`', correspondence)

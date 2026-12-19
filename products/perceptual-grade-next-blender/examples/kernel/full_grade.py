@@ -1,6 +1,6 @@
-"""Create a detached full native grade; run with the component available in Blender."""
+"""Create a detached full native Grade with reset Output on its group inputs."""
 from color_tools.kernel import (
-    AdaptanceSettings, AppearanceSettings, LinearSettings, OutputSettings,
+    AdaptanceSettings, AppearanceSettings, LinearSettings,
     Settings, ToneSettings, Warp6Settings, prepare,
 )
 from color_tools.template_build.graph import build_group
@@ -9,7 +9,7 @@ from color_tools.template_build.graph import build_group
 def build_example(tree_type='ShaderNodeTree'):
     settings = Settings(
         linear=LinearSettings(exposure=.7, balance=(.15, -.12)),
-        tone=ToneSettings(input_nits=(8., 40., 235., 1150.), fit=0),
+        tone=ToneSettings(input_nits=(8., 40., 1150.), fit=0),
         warp=Warp6Settings(
             exposure_stops=(.1, .1, .1, .1, .1, .1),
             radial_spread=(5., 5., 5., 5., 5., 5.),
@@ -18,7 +18,6 @@ def build_example(tree_type='ShaderNodeTree'):
             targets=((2., -1.), (-1., 2.), (3., 1.), (-2., -1.)),
         ),
         appearance=AppearanceSettings(saturation_contrast=1.1),
-        output=OutputSettings(density=.05),
     )
     prepared = prepare(settings, full_fields=True)
     built = build_group(prepared, tree_type, name='Full native Grade example')

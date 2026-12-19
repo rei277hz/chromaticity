@@ -8,50 +8,51 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | --- | --- |
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
-| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
+| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Neutral Protection control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
-| `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and tonal chroma |
-| `Perceptual-Grade-6-XYZ-Output-Rational.dctl` | Rational saturation compression, coupled Subtractive Density, and soft gamut mapping, with linear XYZ D65 output |
-| `Perceptual-Grade-6-XYZ-Output-Exponential.dctl` | The same output controls with an Exponential saturation shoulder |
-| `Perceptual-Grade-6-XYZ-Output-Slope-Rational.dctl` | Rational saturation compression with a signed lightness slope and optional final gamut mapping |
-| `Perceptual-Grade-6-XYZ-Output-Slope-Exponential.dctl` | The same slope controls with an Exponential shoulder |
-| `Perceptual-Grade-6-XYZ-Output-Slope-Chroma-Rational.dctl` | Rational roll-off in chroma units, with a saturation knee, signed slope, and optional gamut mapping |
+| `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Peak Nits, and direction |
+| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast, tonal chroma and rational chroma compression |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional per-channel RGB gamut compression |
 
 ## Install and use
 
-1. Build both locales. Buck prints the directory containing 22 DCTL files,
-   eleven English files and eleven Simplified Chinese files.
+1. Build both locales. Buck prints the directory containing 14 DCTL files,
+   seven English files and seven Simplified Chinese files.
 
    ```sh
    buck2 build --remote-only //products/perceptual-grade-dctl:dctl --show-output
    ```
 
 2. In Resolve's **Project Settings → Color Management → Lookup Tables**, open
-   the LUT folder and install the eleven English files or the eleven Simplified
+   the LUT folder and install the seven English files or the seven Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
-   Use one Appearance node and choose one of the five Output variants in a node chain.
+   This build replaces Stage 6 under the same filename. Keep a copy of the
+   previous DCTLs if you need to reproduce existing grades. XYZ Output is
+   forward-only, and its Threshold and Limit sliders now measure each
+   channel's deficit relative to the brightest channel. Reset Stage 6 and
+   retune those controls when moving a grade from the J–C limiter.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
    the working gamut and gamma. Set tone mapping and gamut mapping to **None**
    on both transforms. Keep display rendering and RGB operations outside the
    cone-response nodes.
-4. Match **Peak Nits** across Tone and Adaptation. The default is 1000 nits.
+4. Choose the same **Peak Nits** on Tone and Adaptation. The control appears
+   on both nodes because the DCTLs run separately. Selecting different peaks
+   gives **undefined DCTL behavior**. The default is 1000 nits.
    Warp, Tone, Adaptation, and Appearance pass valid input through at reset.
-   At reset, XYZ Output limits to ACEScg AP1 with compression strength and
-   **Gamut Softness** both at zero.
+   XYZ Output defaults to limiting in ACEScg AP1.
 
 ## Color and export
 
-Use the **Direction** menu on each stage to audition its inverse. To undo the
-complete grade, place inverse copies in reverse order: XYZ Output, Appearance,
-Adaptation, Tone, then Warp. In inverse mode, XYZ Output takes linear XYZ and
-restores cone responses for the preceding node.
-Use matching settings and Peak Nits. With gamut limiting enabled, inverse
-Output requires a color inside the cube. With limiting off, only Slope
-Chroma Rational supports inversion at zero lightness.
+To reverse the four cone grading stages, set **Direction** to **Inverse** on
+copies of Appearance, Adaptation, Tone and Warp, in that order. Match the
+original settings, including Peak Nits. If you start from linear XYZ D65
+exported with **Limit to Gamut** off, first use **1B XYZ Input** to convert
+it back to cone responses. XYZ Input cannot undo compression or recover
+clipped channels. For a round trip back to XYZ, finish with another XYZ
+Output with limiting off.
 
 Warp has six fixed input hues at 60° intervals in the modCAM16 opponent plane:
 30°, 90°, 150°, 210°, 270°, and 330°. **Radial Spread** (−100% to +150%) and **Radial Hue Offset**
@@ -64,28 +65,30 @@ transforms linearly by incoming hue. At 0°, the 330° and 30° anchors contribu
 equally.
 
 **Exposure** (−0.5 to +0.5 stop) scales signed lightness and both opponent
-coordinates together. Warp interpolates the stops between adjacent input hues
-and applies zero stops to exact neutrals. **Half-Influence Saturation** sets the
-input saturation `C / |J_A|` at which half the interpolated stops apply. It
-ranges from 0.05 to 1.00 and defaults to 0.25. With that default, an input
-with `C = 10` and `J_A = 40` receives +0.25 stop from a +0.5-stop edit.
-The fraction of the interpolated stops is `C² / (C² + (h |J_A|)²)`. Warp measures saturation before Spread and Hue Offset, and its slider
-operates independently of Adaptation.
+coordinates together. **Neutral Protection** sets the saturation
+`h` where exposure reaches half its selected stop amount. It ranges from
+0.05 to 1.00 and defaults to 0.25. Warp measures modCAM16 saturation
+`S = C / |J_A|` before Spread and Hue Offset. It interpolates Exposure stops by input hue, including
+across the 330° to 30° seam. The same gain applies to `J_A`, `a` and `b`.
+
+```text
+weight = S² / (S² + h²)
+gain   = 2^(Exposure × weight)
+```
+
+Exact neutrals receive zero exposure. The weight approaches one at high
+saturation and reaches one for chromatic colors at zero lightness.
 
 Cone Tone requires strictly increasing input levels. The ranges in nits are
 0.01–50 for Shadows, 0.1–202.4 for Midtones, and 203.6–10000 for Highlights.
 The White landmark is fixed at 203 nits. Remap Fit ranges from −2 to +2.
 
-Adaptation uses its own **Half-Influence Saturation** setting. At signed
-achromatic lightness `J_A`, let `R = h |J_A|` and let `T` be the interpolated
-a/b tint target. An opponent vector `p` receives the displacement `W T` with
-`W = (R² + 1.25 |T|²) / (R² + |T|² + |p + T/2|²)`. Neutral moves exactly
-to the target and `−T` moves exactly to neutral. As the tint approaches zero,
-its weight approaches `R² / (R² + C²)`, the complement of Warp Exposure’s
-weight at the same slider value. Both reach half influence at `C / |J_A| = h`
-in that limit. Larger tints broaden the Adaptation falloff and move its
-center to `−T/2`. Forward grading evaluates the fraction directly.
-Inverse grading recovers its source displacement with a bounded scalar solve.
+Adaptation interpolates the four a/b targets at the Tone output anchors
+using absolute achromatic lightness `|J_A|`. The shift rises linearly from
+zero at black to the Shadows target and stays constant above Highlights.
+It applies in full at every saturation. For a target `T` and opponent
+coordinates `p`, forward returns `p + T` and inverse returns `p − T`.
+Both directions preserve signed achromatic lightness.
 
 In Appearance, **Tone Crossover** sets the lightness where Shadow Chroma and
 Highlight Chroma both reach zero. **Tone Crossover Width** scales the fade
@@ -95,136 +98,73 @@ distance on both sides from 0.25× to 2×. At the default 1× and a crossover of
 and 0.675. Shadow and Highlight Chroma blend their stop amounts toward zero
 near neutral before converting stops to a multiplier.
 
-XYZ Output returns linear XYZ D65 in every mode. **Output Gamut** selects a
-linear RGB cube with channel bounds from 0 to
-1024. The default is native ACEScg AP1, using Bradford adaptation from D65
-to ACES white for the boundary test. Rec.2020 and Rec.709 use D65 directly.
-Invalid cone data propagates through
-the cone nodes to the magenta diagnostic at XYZ Output. Both Warp directions
-trigger this diagnostic across the image if any sector collapses, folds, or
-cannot be certified invertible.
+### Chroma compression
 
-**Saturation Compression Strength** ranges from 0 to 4, defaults to zero, and
-increases compression as it rises. **Saturation Knee** defaults to 0.4.
-For saturation `s = C / |J_A|` above knee `k`, let `e = s − k` and let `q` be
-the strength. The Rational DCTL uses `k + e / (1 + q e)`. The Exponential DCTL
-uses `k + (1 − exp(−q e)) / q`, with its continuous zero-strength limit equal to
-the input saturation. Both curves approach the same asymptotic saturation
-`k + 1/q`. At knee 0.4 and strength 2, this is 0.9.
+Appearance finishes with a hue-preserving shoulder. Raise **Chroma Compression
+Strength** to reduce chroma above **Saturation Knee**. The knee uses the same
+compressed saturation scale as Saturation Pivot and Blender’s Appearance
+Distribution. At the default 0.65, compression starts near `C / |J_A| = 0.389`.
 
-**Limit to Gamut** is on by default and clips chroma along the current
-appearance-space hue ray to the
-selected RGB boundary. **Gamut Softness** ranges from 0 to 0.5 and defaults to
-zero. Zero is direct boundary clipping. Higher values reserve that fraction of
-legal lightness and chroma capacity for a smooth Rational or Exponential
-roll-off. When Limit to Gamut is off, gamut and softness controls have no
-effect.
+| Control | Default | Range | Effect |
+| --- | ---: | --- | --- |
+| Chroma Compression Strength | 0 | 0–4 | Zero bypasses compression. Positive values limit the excess above the knee to less than 100 divided by strength. |
+| Saturation Knee | 0.65 | 0–0.95 | Sets where the shoulder starts. |
+| Compression Slope | 0 | −1 to 1 | Positive values decrease absolute lightness as chroma falls. Negative values increase it. |
 
-**Subtractive Density** is an Output control from −0.3 to +0.3, defaulting to
-zero. It is tied only to saturation removed by the compression shoulder. Let
-`s_in` be the input saturation and `s_shoulder` the saturation after that
-shoulder. The removed fraction is `w = clamp(1 − s_shoulder / s_in, 0, 1)`.
-Output scales signed `J_A` and both opponent coordinates by
-`10^(−D × w)`. Positive values lower lightness while compression removes
-saturation. Negative values raise it. With compression strength zero, density
-has no effect.
+Below `|J_A| = 60`, the slope eases smoothly to zero at black. From 60
+upward, the selected slope continues through highlights without a cap.
+The absolute slope times the decoded knee must be at most 0.90. Inverse
+Appearance first expands the shoulder, then undoes tonal chroma and contrast.
+Invalid slider pairs and unreachable inverse colors produce the diagnostic color.
 
-### Slope Rational and Slope Exponential
+## XYZ Output
 
-These variants preserve hue and use the same Saturation Knee and Strength
-curves. Chroma `C = hypot(a, b)` is always nonnegative. Both signs of `J_A`
-follow the same path in `L = |J_A|` versus `C`. The original sign is restored
-before gamut limiting.
+XYZ Output decodes physical cone responses to linear XYZ D65. Turn **Limit to
+Gamut** off to return this signed XYZ directly. With limiting on (the default),
+**Output Gamut** selects the linear RGB space used for compression. ACEScg AP1
+(default) uses Bradford adaptation from D65 to ACES white. Rec.2020 and
+Rec.709 use D65 directly. The result returns to linear XYZ D65.
 
-| Control | Range | Default | Effect |
-| --- | --- | --- | --- |
-| Compression Slope | −0.40 to +0.40 | 0 | Sets `ΔL / ΔC` in the straight region. At +0.20, losing 10 units of chroma lowers `L` by 2. At −0.20 it raises `L` by 2. |
-| Slope Softening Knee | 0 to 2 | 1 | Sets the saturation `C / L` above which the path gradually flattens. Saturation Knee independently sets the start of compression. |
-| Shadow Slope Transition | 1 to 1093 | 10 | Below this absolute `L`, the path flattens toward black. |
-| Highlight Slope Transition | 2 to 1094 | 985 | Above this absolute `L`, the path flattens toward cube white at about 1095. |
+At reset, Stage 6 clips only negative RGB values to zero. There is no upper
+cap, so HDR values such as `(2000, 900, 600)` pass through unchanged. If all
+three channels are nonpositive, the result is black. Otherwise, compression
+preserves the brightest channel and can change hue and lightness.
 
-Set the shadow transition below the highlight transition. Invalid settings
-produce the magenta diagnostic. At or above cube white, compression keeps
-`L` fixed. Zero slope gives the same forward result as zero Subtractive
-Density. Zero strength, neutrals, and colors at or below Saturation Knee
-bypass the slope. At `J_A = 0`, positive strength collapses chroma to zero.
+Each pair of sliders acts independently. For a pixel with peak
+`A = max(R, G, B)` above zero, the deficit `d` measures how far a channel
+falls below that peak.
 
-For a straight segment, let `m` be the slope, `s` the input saturation and
-`t` the compressed saturation. The output is
-`L′ = L (1 − m s) / (1 − m t)` and `C′ = t L′`. To soften the direction,
-the ratio uses `v(s)` and `v(t)` in place of the two saturations. With
-`K` equal to Slope Softening Knee, `v(s) = s` up to `K`. Above it,
-`v(s) = K + (s − K) / (1 + (s − K) / (2.25 − K))`. This keeps
-`1 − m v(s)` at least 0.1 throughout the slider range. The final chroma
-still uses the original shoulder result `t`.
+| Threshold and Limit | Channel | Deficit |
+| --- | --- | --- |
+| Cyan | Red | `1 − R/A` |
+| Magenta | Green | `1 − G/A` |
+| Yellow | Blue | `1 − B/A` |
 
-The lightness transitions use a continuous coordinate `U(L)`. With shadow
-and highlight transitions `A` and `B` and cube white `H`, its three pieces are
+To soften clipping in cyans, raise **Cyan Limit** from 1.00 to 1.25.
+With **Cyan Threshold** at 0.80, red stays unchanged down to 20% of the
+peak. Below that point the curve lifts red, reaching zero when the input
+red is −25% of the peak. More negative values clip to zero. Green and blue
+still follow their own settings.
+
+**Threshold** `T` ranges from 0 to 1 and defaults to 0.80. **Limit** `L`
+ranges from 1 to 2 and defaults to 1.00. Setting either to 1 gives hard
+clipping for that channel. The shared **Roll-off** `p` ranges from 0.50 to
+4.00 and defaults to 1.20. Higher values keep the result closer to the
+input near the threshold.
+
+With compression active, the channel passes through for `d ≤ T` and clips
+to zero for `d ≥ L`. In between, Stage 6 uses a curve based on the
+[ACES 1.3 parametric shoulder](https://docs.acescentral.com/rgc/specification/).
 
 ```text
-0 < L < A     ln(A) + 1 − A / L
-A ≤ L ≤ B     ln(L)
-B < L < H     ln(B) + ((H − B) / B) (L − B) / (H − L)
+w = 1 − T
+k = 1 − (w / (L − T))^p
+f(d) = T + (d − T) / (1 + k ((d − T) / w)^p)^(1/p)
+output channel = A (1 − f(d))
 ```
 
-The path keeps `U(L) + ln(1 − m v(s))` constant. Each piece has a direct
-inverse. Reversing the saturation shoulder and exchanging the two
-saturations retraces the path without a numerical search.
-
-**Limit to Gamut** runs last, including at zero strength. It maps nonpositive
-lightness to black. When disabled, signed and over-white colors remain in
-the open range. Inverse Slope Output first undoes gamut compression of
-chroma at the returned lightness, then recovers lightness and reverses the
-slope. Hard clipping and rounding to a shoulder asymptote can destroy
-information and prevent an exact round trip.
-
-### Slope Chroma Rational
-
-Use this variant to keep more chroma in shadows and roll off highlights
-more strongly at equal saturation. For a direct comparison, turn **Limit
-to Gamut** off, leave **Compression Slope** at zero, set **Saturation Knee**
-to 0.4 and set each variant's strength to 2.
-
-| Input `J_A` | Input `C` | Slope Rational output `C` | Slope Chroma Rational output `C` |
-| ---: | ---: | ---: | ---: |
-| 25 | 25 | 16.82 | 21.54 |
-| 100 | 100 | 67.27 | 67.27 |
-| 200 | 200 | 134.55 | 115.29 |
-
-**Chroma Compression Strength** ranges from 0 to 4. The default of zero
-bypasses compression. Above the saturation knee `k`, the path crosses
-`C = k L` at chroma `C₀`. For strength `q > 0`, the shoulder width is
-`100 / q` chroma units at every lightness. With `e = C − C₀`, the result is
-`C′ = C₀ + e / (1 + q e / 100)`. Inverse uses `e′ = C′ − C₀` and
-`C = C₀ + e′ / (1 − q e′ / 100)`. Values at or above the asymptote have
-no finite inverse.
-
-[ACES 2.0 gamut compression](https://docs.acescentral.com/system-components/output-transforms/technical-details/gamut-compression/#compression)
-applies this Rational curve to colorfulness `M`, with the knee and width
-derived from gamut boundaries. This DCTL applies it to modCAM16 chroma
-`C` with a user-set knee, width and slope. Gamut limiting remains a separate
-final step.
-
-The signed slope and transition controls use the ranges above. The
-straight region keeps `ΔL / ΔC = m`. The slope starts easing at
-`C = K L` and tapers over a fixed scale of 100 chroma units. For
-`0 < L < H`, the path holds the following quantity constant.
-
-```text
-P = Y(L) − m / (1 − m K) × V(C − K L)
-V(d) = d / (1 + max(d, 0) / 100)
-
-0 < L < A     Y(L) = A + A (L − A) / L
-A ≤ L ≤ B     Y(L) = L
-B < L < H     Y(L) = B + (H − B) (L − B) / (H − L)
-```
-
-Intersecting this path with the knee and then with the requested chroma
-requires only linear or quadratic equations. Forward and inverse use the
-same path and preserve hue and the sign of `J_A`. At and above cube white,
-the path is horizontal. With limiting off, `J_A = 0` uses a horizontal path
-with `C₀ = 0`. With limiting on, nonpositive lightness maps to black and
-inverse at black produces the magenta diagnostic.
+Invalid cone responses, including errors propagated from upstream stages,
+produce the magenta error pattern even when limiting is off.
 
 ## Tone curve overlay
 
@@ -242,16 +182,12 @@ because the enabled overlay is drawn into the image.
 
 ## Verification
 
-The DCTL test harness compiles the generated float32 entry points, compares
-them with independent float64 calculations, and checks color ordering and
-round trips. The portability suite checks both locales with C++ and OpenCL.
+The portability suite compiles all seven stages in both locales as C++ and
+OpenCL. Interface and numerical tests exercise forward Output, gamut
+selection, and signed round trips through XYZ Input with limiting disabled.
 
 ```sh
-buck2 test --remote-only \
-  //products/perceptual-grade-dctl/tests:interface \
-  //products/perceptual-grade-dctl/tests:numerical \
-  //products/perceptual-grade-dctl/tests:portability
-buck2 build --remote-only //products/perceptual-grade-dctl:quality_report --show-output
+buck2 test --remote-only //products/perceptual-grade-dctl/tests:{interface,numerical,portability}
 ```
 
 The DCTL product uses the root [MIT](../../LICENSE-MIT) or

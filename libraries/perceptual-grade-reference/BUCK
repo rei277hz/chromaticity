@@ -32,6 +32,7 @@ component_library(
         "grading.py": PREFIX + "grading.py",
         "inverse.py": PREFIX + "inverse.py",
         "model.py": PREFIX + "model.py",
+        "output.py": PREFIX + "output.py",
         "responses.py": PREFIX + "responses.py",
         "stack.py": PREFIX + "stack.py",
         "stack_bake.py": PREFIX + "stack_bake.py",
@@ -75,7 +76,7 @@ python_binary(
     name = "evaluate",
     main_module = "color_tools.perceptual_grade_reference.cli",
     visibility = ["PUBLIC"],
-    deps = [":runtime"],
+    deps = [":model_code"],
 )
 
 export_file(

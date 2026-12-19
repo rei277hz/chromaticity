@@ -1,4 +1,4 @@
-"""Exercise finite-result routing in final renders without Grade math.
+"""Exercise finite-result routing in isolated selectors and complete Grades.
 
 Blender promotes requested AUTO precision to Full for final renders. Live
 Viewer acceptance separately checks actual half-image materialization.
@@ -7,32 +7,17 @@ Viewer acceptance separately checks actual half-image materialization.
 import os
 import unittest
 from functools import partial
-from unittest.mock import patch
 
 import bpy
 import numpy as np
 
-from color_tools.kernel import OutputSettings, Settings, prepare
-from color_tools.perceptual_grade_reference import cube, cube_guard, model
+from color_tools.kernel import LinearSettings, Settings, prepare
+from color_tools.kernel.grade_ui import OUTPUT_INPUTS
+from color_tools.perceptual_grade_reference import output_rgb
 from color_tools.template_build.compositor_output import finite_color
 from color_tools.template_build.graph import BuiltGrade, Graph, count_nodes
-from color_tools.template_build.stage2_graph import build_stage2_group
+from color_tools.template_build.grade_graph import build_grade_group
 from tools.perceptual_grade.reports.native import NativeFixture
-
-
-def packaged_shader_with_zero_seed(grade, tree_type):
-    from color_tools.kernel.node_templates import instantiate_grade
-    from color_tools.kernel.stage2_bindings import TEMPLATE_IMAGE_ROLE, TEMPLATE_IMAGE_ROLE_BOUNDARY
-
-    instance = instantiate_grade(grade, tree_type)
-    # An ineffective estimate forces this disposable shader to search the ray.
-    seed, = [image for image in instance.images
-             if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_BOUNDARY]
-    pixels = np.zeros((len(seed.pixels) // 4, 4), dtype=np.float32)
-    pixels[:, 3] = 1.
-    seed.pixels.foreach_set(pixels.ravel())
-    seed.update()
-    return instance
 
 
 def finite_selector_builder(prepared, tree_type, *, observe_state=False):
@@ -66,12 +51,18 @@ def finite_selector_builder(prepared, tree_type, *, observe_state=False):
 
 
 class CompositorValidityTests(unittest.TestCase):
+    @staticmethod
+    def compositor_device():
+        if os.environ.get("PG_COMPOSITOR_VALIDITY_GPU") != "1":
+            return "CPU"
+        import gpu
+        bpy.context.preferences.system.gpu_backend = "OPENGL"
+        gpu.init()
+        return "GPU"
+
     def assert_outputs(self, values, expected, *, observe_state=False):
         modes = [("CPU", "FULL")]
-        if os.environ.get("PG_COMPOSITOR_VALIDITY_GPU") == "1":
-            import gpu
-            bpy.context.preferences.system.gpu_backend = "OPENGL"
-            gpu.init()
+        if self.compositor_device() == "GPU":
             # AUTO is a final-render request here; effective precision is Full.
             modes += [("GPU", "FULL"), ("GPU", "AUTO")]
         for device, precision in modes:
@@ -113,7 +104,7 @@ class CompositorValidityTests(unittest.TestCase):
             prepared,
             values,
             "compositor",
-            builder=lambda grade, tree_type: build_stage2_group(
+            builder=lambda grade, tree_type: build_grade_group(
                 grade, tree_type, diagnostics=True,
             ),
         )
@@ -127,31 +118,56 @@ class CompositorValidityTests(unittest.TestCase):
         np.testing.assert_array_equal(actual["valid"], (1., 0., 0., 0., 1.))
         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
 
-    def test_standalone_grade_projects_in_acescg_and_preserves_legal_faces(self):
+    def test_active_grade_reports_closed_pole_margin_and_rejects_a_rounded_pole(self):
+        grade = prepare(Settings(linear=LinearSettings(exposure=1.)), full_fields=True)
+        # An exposure-only edit exercises both sides of the response join without
+        # changing chroma. The last finite input closes to exactly 400 in float32.
+        join = 27.13 ** (1. / .42) / grade.fl
+        levels = np.array((0., .18, -.18, join * .99, join, join * 1.01, -2. * join))
+        neutral = np.repeat(levels[:, None], 3, axis=1)
+        mixed = join * np.array(((1.5, .8, -.5), (-.8, -1.5, 2.)))
+        cones = np.vstack((neutral, mixed, (1.e24,) * 3))
+        values = np.column_stack((cones @ grade.from_cones.T / 2.,
+                                  np.arange(1, len(cones) + 1) / 16.)).astype(np.float32)
+        fixture = NativeFixture(grade, values, "compositor", device=self.compositor_device(),
+                                builder=partial(build_grade_group, diagnostics=True))
+        try:
+            instance = next(node for node in fixture.comp.nodes
+                            if getattr(node, "node_tree", None) == fixture.built.tree)
+            instance.inputs[OUTPUT_INPUTS["limit_to_gamut"]].default_value = 0.
+            actual = fixture.render()
+        finally:
+            fixture.close()
+        power = (grade.fl * np.max(np.abs(cones[:-1]), axis=1)) ** .42
+        np.testing.assert_allclose(actual["margin"][:-1], 10852. / (27.13 + power), rtol=2.e-5)
+        np.testing.assert_allclose(actual["rgb"][:-1], values[:-1, :3] * 2., rtol=2.e-5)
+        np.testing.assert_array_equal(actual["valid"][:-1], 1.)
+        self.assertEqual(actual["margin"][-1], 0.)
+        self.assertEqual(actual["valid"][-1], 0.)
+        np.testing.assert_array_equal(actual["rgb"][-1], (1., 0., 1.))
+        np.testing.assert_array_equal(actual["alpha"], values[:, 3])
+        np.testing.assert_array_equal(actual["embedded_alpha"], values[:, 3])
+
+    def test_standalone_grade_limits_acescg_deficits_and_preserves_peak(self):
         probes = np.asarray((
             (0., 0., 0., .25), (1024., 1024., 1024., .5), (0., 4., 1., .75),
             (.25, .5, .75, 1.), (-2., -2., -2., .25), (1800., 1800., 1800., .5),
             (8., -1., 1., .75), (1., 8., -1., 1.), (-1., 1., 8., .25),
+            (131072., 32768., -16., .25), (65504., 65504., 65504., .5),
             (1200., 500., 500., .125), (500., 1200., 500., .375), (500., 500., 1200., .625),
         ), dtype=np.float32)
         values = np.tile(np.asarray((.25, .5, .75, .75), dtype=np.float32), (64, 1))
         values[:len(probes)] = probes
-        prepared = prepare(Settings(space="ACEScg", output=OutputSettings(density=0.)),
-                           full_fields=True)
-        reference = model.Model(model.Settings(output_density=dict(amount=0.)), "ACEScg")
-        unbounded = reference.forward_native(probes[6:, :3])
-        physical = reference.encode_cones(unbounded @ np.linalg.inv(reference.native_matrix).T)
-        white = reference.encode_cones(np.full((1, 3), 1024.)).ja.item()
-        boundary = cube.Context(white, reference.fl, reference.aw, reference.native_matrix, {})
-        with patch.object(cube.Context, "capacity", return_value=0.):
-            _, _, expected = cube_guard.guard(boundary, physical.q, physical.ja * np.abs(physical.ja))
+        prepared = prepare(Settings(space="ACEScg"), full_fields=True)
+        expected = output_rgb(probes[:, :3])
 
-        emitted = partial(build_stage2_group, diagnostics=True)
+        emitted = partial(build_grade_group, diagnostics=True)
         routes = [("compositor", "CYCLES", emitted)]
         if os.environ.get("PG_COMPOSITOR_VALIDITY_GPU") == "1":
+            from color_tools.kernel.node_templates import instantiate_grade
             from .template_support import production_fixture_builder
             routes.append(("shader", "BLENDER_EEVEE",
-                           production_fixture_builder(packaged_shader_with_zero_seed)))
+                           production_fixture_builder(instantiate_grade)))
         else:
             routes.insert(0, ("shader", "CYCLES", emitted))
         for context, engine, builder in routes:
@@ -165,20 +181,9 @@ class CompositorValidityTests(unittest.TestCase):
                 rgb = actual["rgb"]
                 np.testing.assert_array_equal(actual["alpha"][:len(probes)], probes[:, 3])
                 np.testing.assert_array_equal(actual["valid"], np.ones(len(values)))
-                np.testing.assert_array_equal(rgb[:4], probes[:4, :3])
-                np.testing.assert_array_equal(rgb[4:6], ((0.,) * 3, (1024.,) * 3))
-                self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
-                projected = rgb[6:len(probes)]
-                np.testing.assert_allclose(projected, expected, rtol=3e-4, atol=1e-4)
-                restored = reference.encode_cones(projected @ np.linalg.inv(reference.native_matrix).T)
-                interior = ((physical.ja > 0.) & (physical.ja < white)
-                            & (np.hypot(physical.q[:, 1], physical.q[:, 2]) > 0.))
-                np.testing.assert_allclose(restored.ja[interior], physical.ja[interior],
-                                           rtol=2e-4, atol=2e-2)
-                source_hue = np.arctan2(physical.q[interior, 2], physical.q[interior, 1])
-                actual_hue = np.arctan2(restored.q[interior, 2], restored.q[interior, 1])
-                hue_error = np.angle(np.exp(1j * (actual_hue - source_hue)))
-                np.testing.assert_allclose(hue_error, 0., rtol=0., atol=3e-5)
+                np.testing.assert_allclose(rgb[:len(probes)], expected, rtol=3e-4, atol=1e-4)
+                np.testing.assert_array_equal(rgb[:len(probes)].max(axis=1),
+                                              np.maximum(0., probes[:, :3].max(axis=1)))
 
 
 if __name__ == "__main__":

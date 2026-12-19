@@ -31,6 +31,8 @@ class GizmoGeometryTests(unittest.TestCase):
         cls.appearance_scope = importlib.import_module(
             package_name + ".features.vectorscope.appearance_scope")
         cls.display = importlib.import_module(package_name + ".features.vectorscope.display")
+        cls.output_geometry = importlib.import_module(package_name + ".features.vectorscope.output_geometry")
+        cls.linear = importlib.import_module(package_name + ".color_core.linear")
         cls.settings = importlib.import_module(package_name + ".kernel.settings")
         cls.kernel = importlib.import_module(package_name + ".kernel")
 
@@ -85,6 +87,256 @@ class GizmoGeometryTests(unittest.TestCase):
                 self.assertAlmostEqual(title[0] + title[2] + 6 * scale, peak[0])
                 self.assertLessEqual(peak[0] + peak[2],
                                      box["rect"][0] + box["rect"][2] - 12 * scale)
+
+    def output_boxes(self):
+        for width, height, scale, size in (
+            (1200, 900, 1., None), (304, 256, 1., None), (1200, 900, 1., (900, 720)),
+            (608, 512, 2., None), (1800, 1350, 1.5, None), (2400, 1800, 2., None),
+        ):
+            box = self.geometry.layout("OUTPUT", width, height, scale, size=size)
+            self.assertIsNotNone(box)
+            self.assertEqual(box["size"], size or ((280, 232) if height / scale == 256 else (560, 500)))
+            yield box
+
+    def test_output_layout_keeps_equal_xy_scale_and_separate_readouts(self):
+        for box in self.output_boxes():
+            scale = box["scale"]
+            with self.subTest(size=box["size"], scale=scale):
+                x, y, plot_width, plot_height = box["output"]
+                self.assertAlmostEqual(plot_width / .8, plot_height / .9)
+                self.assertIn("output_tab", box)
+                self.assertGreater(plot_width, 0.)
+                self.assertGreater(plot_height, 0.)
+                self.assertEqual(box["output_title"][0], box["rect"][0] + 12 * scale)
+                self.assertTrue(self.geometry.contains(box["rect"], (x, y)))
+                self.assertEqual(set(box["output_values"]), set(self.settings.OUTPUT_LIMITS) - {"roll_off"})
+                column = (*box["output_headers"].values(), *box["output_labels"].values(),
+                          *box["output_values"].values(), box["roll_off_title"], box["roll_off"])
+                buttons_top = max(b + h for _, b, _, h in (box["limit_to_gamut"], box["affected_only"]))
+                for left, bottom, width, height in column:
+                    self.assertGreater(left, x + plot_width)
+                    self.assertGreater(bottom, buttons_top)
+                    self.assertLess(bottom + height, box["output_title"][1])
+                    self.assertLessEqual(left + width, box["rect"][0] + box["rect"][2])
+                for (a, b, w, h), (c, d, u, v) in combinations(column, 2):
+                    self.assertTrue(a + w <= c or c + u <= a or b + h <= d or d + v <= b)
+                for left, bottom, width, height in (*box["output_values"].values(), box["roll_off_title"]):
+                    point = left + width / 2, bottom + height / 2
+                    self.assertIsNone(self.output_geometry.control_at(
+                        box, "Linear Rec.709", self.settings.OutputSettings(), point))
+
+    def test_output_guides_use_native_white_and_rgb_secondaries(self):
+        settings = self.settings.OutputSettings(cyan_limit=1.5, magenta_limit=1.5, yellow_limit=1.5)
+        for box in self.output_boxes():
+            rect, scale = box["output"], box["scale"]
+            x, y, width, height = rect
+            inset = 9 * min(scale, width / 128.)
+            for space in self.settings.SPACES:
+                matrix = np.asarray(self.linear.rgb_to_xyz(space))
+
+                def screen(rgb):
+                    xyz = matrix @ rgb
+                    return (x, y) + xyz[:2] / xyz.sum() * (width / .8, height / .9)
+
+                white = screen((1., 1., 1.))
+                guides = self.output_geometry.guides(rect, space, settings, scale)
+                self.assertEqual(tuple(g.name for g in guides), ("cyan", "magenta", "yellow"))
+                for guide, rgb in zip(guides, 1. - np.eye(3), strict=True):
+                    with self.subTest(space=space, hue=guide.name, size=box["size"], scale=scale):
+                        border = screen(rgb)
+                        np.testing.assert_allclose(guide.origin, white, rtol=0., atol=1e-9)
+                        np.testing.assert_allclose(guide.boundary, border, rtol=0., atol=1e-9)
+                        np.testing.assert_allclose(guide.threshold.anchor, screen(.2 + .8 * rgb))
+                        far = screen(2. * rgb - 1.)
+                        actual = screen(1.5 * rgb - .5)
+                        fraction = math.dist(actual, border) / math.dist(far, border)
+                        np.testing.assert_allclose(guide.limit.anchor,
+                                                   border + fraction * (guide.end - border))
+                        radius = np.linalg.norm(border - white)
+                        length = math.dist(border, guide.end)
+                        self.assertGreater(length, 0.)
+                        self.assertLessEqual(length, math.dist(far, border) + 1e-9)
+                        np.testing.assert_allclose(guide.end, border + (border - white) * length / radius)
+                        ex, ey = guide.end
+                        margin = min(ex - x, ey - y, x + width - ex, y + height - ey)
+                        self.assertGreaterEqual(margin, inset - 1e-9)
+                        if length < math.dist(far, border) - 1e-9:
+                            self.assertAlmostEqual(margin, inset)
+
+    def test_output_tick_projection_and_reachability(self):
+        geometry = self.output_geometry
+        for box in self.output_boxes():
+            rect, scale = box["output"], box["scale"]
+            for space in self.settings.SPACES:
+                for threshold, limit in ((.8, 1.), (1., 1.), (0., 1.), (.8, 2.), (0., 2.), (.98, 1.02)):
+                    settings = self.settings.OutputSettings(
+                        cyan_threshold=threshold, magenta_threshold=threshold, yellow_threshold=threshold,
+                        cyan_limit=limit, magenta_limit=limit, yellow_limit=limit)
+                    disabled = replace(settings, limit_to_gamut=False)
+                    for guide in geometry.guides(rect, space, settings, scale):
+                        if threshold == limit == 1.:
+                            self.assertEqual(guide.threshold.anchor, guide.boundary)
+                            self.assertEqual(guide.limit.anchor, guide.boundary)
+                            self.assertNotEqual(guide.threshold.center, guide.limit.center)
+                        if threshold == 0.:
+                            np.testing.assert_allclose(guide.threshold.anchor, guide.origin)
+                            self.assertGreater(math.dist(guide.threshold.center, guide.origin), 4 * scale)
+                        self.assertLess(math.dist(guide.threshold.start, guide.threshold.end),
+                                        math.dist(guide.limit.start, guide.limit.end))
+                        for tick, value, start, end in (
+                            (guide.threshold, threshold, guide.origin, guide.boundary),
+                            (guide.limit, limit, guide.boundary, guide.end),
+                        ):
+                            with self.subTest(space=space, size=box["size"], scale=scale, field=tick.field,
+                                              threshold=threshold, limit=limit):
+                                for point in (tick.start, tick.end):
+                                    self.assertTrue(self.geometry.contains(rect, point), (point, rect))
+                                press = tuple(map(round, tick.center))
+                                self.assertEqual(geometry.control_at(box, space, settings, press), tick.field)
+                                self.assertIsNone(geometry.control_at(box, space, disabled, press))
+                                axis = np.subtract(end, start)
+                                self.assertAlmostEqual(np.dot(np.subtract(tick.end, tick.start), axis), 0.)
+                                self.assertAlmostEqual(np.dot(np.subtract(tick.center, tick.anchor), axis), 0.)
+                                drag = partial(geometry.drag_value, rect, space, tick.field, value, scale=scale)
+                                self.assertEqual(drag(0., 0.), value)
+                                self.assertAlmostEqual(drag(-axis[1], axis[0]), value)
+                                low, high = self.settings.OUTPUT_LIMITS[tick.field]
+                                for target in (low, low + .375, high):
+                                    target_settings = replace(settings, **{tick.field: target})
+                                    target_guide = next(item for item in geometry.guides(
+                                        rect, space, target_settings, scale) if item.name == guide.name)
+                                    anchor = (target_guide.threshold if low == 0. else target_guide.limit).anchor
+                                    delta = np.subtract(anchor, tick.anchor)
+                                    self.assertAlmostEqual(drag(*delta), target)
+                                self.assertEqual(drag(*(-2 * axis)), low)
+                                self.assertEqual(drag(*(2 * axis)), high)
+
+    def test_output_mixed_thresholds_remain_selectable_around_white(self):
+        geometry = self.output_geometry
+        zeros = self.settings.OutputSettings(cyan_threshold=0., magenta_threshold=0., yellow_threshold=0.)
+        for box in self.output_boxes():
+            for space in self.settings.SPACES:
+                for field in ("cyan_threshold", "magenta_threshold", "yellow_threshold"):
+                    for value in (.15, .3, .45, .6, .8, .9, 1.):
+                        settings = replace(zeros, **{field: value})
+                        guides = geometry.guides(box["output"], space, settings, box["scale"])
+                        with self.subTest(space=space, size=box["size"], scale=box["scale"],
+                                          field=field, value=value):
+                            for first, second in combinations(guides, 2):
+                                self.assertGreater(math.dist(first.threshold.center, second.threshold.center),
+                                                   4 * box["scale"])
+                            # At minimum size the cyan limit can also approach
+                            # the zero yellow threshold on the neighboring ray.
+                            self.assertGreater(math.dist(guides[0].limit.center, guides[2].threshold.center),
+                                               3 * box["scale"])
+                            for guide in guides:
+                                tick = guide.threshold
+                                press = tuple(map(round, tick.center))
+                                self.assertEqual(geometry.control_at(box, space, settings, press), tick.field)
+
+    def test_output_roll_off_uses_logarithmic_horizontal_motion(self):
+        geometry = self.output_geometry
+        settings = self.settings.OutputSettings()
+        self.assertEqual(settings.roll_off, 1.2)
+        for box in self.output_boxes():
+            rect, scale = box["roll_off"], box["scale"]
+            x, y, width, height = rect
+            for value, position in ((.5, 0.), (1.2, math.log(2.4, 8)), (math.sqrt(2.), .5), (4., 1.)):
+                self.assertAlmostEqual(geometry.roll_off_position(value), position)
+                point = round(x + width * position), round(y + height / 2)
+                hit = partial(geometry.control_at, box, "ACEScg", point=point)
+                self.assertEqual(hit(settings), "roll_off")
+                self.assertIsNone(hit(replace(settings, limit_to_gamut=False)))
+                drag = partial(geometry.drag_value, rect, "ACEScg", "roll_off", value, scale=scale)
+                self.assertEqual(drag(0., 150.), value)
+                self.assertAlmostEqual(drag((.5 - position) * width, -30.), math.sqrt(2.))
+                self.assertEqual(drag(-width, 0.), .5)
+                self.assertEqual(drag(width, 0.), 4.)
+
+    def test_output_highlights_follow_the_tick_and_dim_when_disabled(self):
+        display = self.display
+        box = self.geometry.layout("OUTPUT", 304, 256)
+        settings = self.settings.OutputSettings(magenta_threshold=1., magenta_limit=1., roll_off=2.3456)
+        guide = self.output_geometry.guides(box["output"], "ACEScg", settings, 1.)[1]
+
+        def render(active=None, enabled=True):
+            draw = Mock()
+            draw.text.return_value = 22.
+            with (patch.multiple(display, _fill=draw.fill, _lines=draw.lines, _circle=draw.circle,
+                                 _text=draw.text, _dashed_line=draw.dashes),
+                  patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                display._draw_output(box, None, "grade",
+                                     ("ACEScg", replace(settings, limit_to_gamut=enabled), False), active)
+            return draw
+
+        def stroke(draw, start, end):
+            return next(call.args[1:] for call in reversed(draw.lines.call_args_list)
+                        if call.args[0] == (start, end))
+
+        normal = render()
+        hover = render("magenta_threshold")
+        disabled = render(enabled=False)
+        values = [call.args[0] for call in hover.text.call_args_list]
+        title, space = hover.text.call_args_list[:2]
+        self.assertEqual(space.args[0], "ACEScg")
+        self.assertEqual(space.kwargs["align"], 1.)
+        self.assertGreater(space.args[1] - space.args[5], title.args[1] + title.args[5])
+        self.assertIn("Threshold", values)
+        self.assertIn("Limit", values)
+        self.assertIn("Roll-off", values)
+        self.assertEqual([v for v in values if len(v) == 5 and v[1] == "."],
+                         ["0.800", "1.000", "1.000", "1.000", "0.800", "1.000", "2.346"])
+        tick = guide.threshold
+        for a, b in ((guide.origin, guide.boundary), (tick.start, tick.end)):
+            color, width = stroke(normal, a, b)
+            bright, thick = stroke(hover, a, b)
+            self.assertEqual(bright[:3], display._PALETTE["M"][:3])
+            self.assertGreater(bright[3], color[3])
+            self.assertGreater(thick, width)
+            self.assertLess(stroke(disabled, a, b)[0][3], color[3])
+        self.assertEqual(stroke(normal, guide.limit.start, guide.limit.end),
+                         stroke(hover, guide.limit.start, guide.limit.end))
+        self.assertEqual(hover.dashes.call_args_list[1].args[:2], (guide.boundary, guide.end))
+        self.assertIn((tick.anchor, tick.center), [call.args[0] for call in hover.lines.call_args_list])
+        highlighted = [call.args for call in hover.text.call_args_list if call.args[4] == display._PALETTE["M"]]
+        self.assertEqual([args[0] for args in highlighted], ["M", "1.000"])
+        self.assertEqual(highlighted[1][1], box["output_values"][tick.field][0])
+        x, y, width, height = box["roll_off"]
+        notch = x + math.log(2.4, 8) * width
+        self.assertTrue(any(math.isclose(a[0], notch) and a[0] == b[0] and y <= a[1] < b[1] <= y + height
+                            for call in normal.lines.call_args_list if len(call.args[0]) == 2
+                            for a, b in [call.args[0]]))
+        self.assertGreater(render("roll_off").circle.call_args.args[1], normal.circle.call_args.args[1])
+        self.assertLess(disabled.circle.call_args.args[2][3], normal.circle.call_args.args[2][3])
+
+    def test_output_underlines_only_the_active_number_at_its_rendered_width(self):
+        display = self.display
+        settings = self.settings.OutputSettings(cyan_threshold=1., magenta_threshold=1., yellow_threshold=1.)
+        for box in self.output_boxes():
+            scale = box["scale"]
+            text_width = 22.5 * scale
+            font = Mock()
+            font.dimensions.return_value = (text_width, 9 * scale)
+
+            def render(active, enabled=True):
+                lines, fill = Mock(), Mock()
+                with (patch.dict(sys.modules, blf=font),
+                      patch.multiple(display, _lines=lines, _fill=fill),
+                      patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                    display._draw_output_values(box, replace(settings, limit_to_gamut=enabled), active, scale)
+                fill.assert_not_called()
+                return lines
+
+            for field, (x, y, _, _) in box["output_values"].items():
+                with self.subTest(size=box["size"], scale=scale, field=field):
+                    color = display._PALETTE[field[0].upper()]
+                    underline_y = y + .5 * scale
+                    render(field).assert_called_once_with(
+                        ((x, underline_y), (x + text_width, underline_y)), color, scale,
+                    )
+            render(None).assert_not_called()
+            render("roll_off").assert_not_called()
+            render("cyan_limit", enabled=False).assert_not_called()
 
     def test_tone_curve_uses_selected_peak_as_both_axis_maxima(self):
         rect = (10., 20., 400., 240.)
@@ -417,7 +669,7 @@ class GizmoGeometryTests(unittest.TestCase):
             display._draw_warp(box, None, "grade", settings.warp, settings.adaptance,
                                settings.tone, selection=4, anchor=2, family="perpendicular")
 
-        view = display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone, None)
+        view = display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone)
         for index, pair in enumerate(view.perpendicular_segments):
             color = display._PALETTE["text" if index == 2 else "orange"]
             endpoints = np.array((x, y)) + (pair + 1.) * (width / 2., height / 2.)
@@ -426,6 +678,43 @@ class GizmoGeometryTests(unittest.TestCase):
                 corners = ((px, py + 3.5), (px + 3.5, py), (px, py - 3.5), (px - 3.5, py))
                 for start, end in zip(corners, corners[1:] + corners[:1]):
                     self.assertEqual(strokes[edge(start, end)], color)
+
+    def test_warp_views_share_web_strokes_and_select_trace_and_center(self):
+        display = self.display
+        settings = self.kernel.Settings()
+        adaptance = self.kernel.AdaptanceSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.)))
+        box = self.geometry.layout("WARP", 1200, 900)
+        state = SimpleNamespace(warp=tuple(object() for _ in range(5)))
+
+        def render(selection):
+            draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock())
+
+            def record_lines(points, color, width, **_kwargs):
+                draw.strokes.append((tuple(points), color, width))
+
+            with (patch.multiple(display, _lines=record_lines, _circle=draw.circle, _fill=Mock(),
+                                 _text=Mock(), _warp_slider=draw.slider, _draw_trace=draw.trace),
+                  patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                display._draw_warp(box, state, "grade", settings.warp, adaptance,
+                                   settings.tone, selection, None, "radial")
+            draw.trace.assert_called_once_with(box["scope"], state.warp[selection], ("grade", "warp"))
+            draw.slider.assert_called_once_with(
+                box["warp_neutral_protection"], "Neutral Protection", settings.warp.neutral_protection,
+                (.05, 1.), box["scale"],
+            )
+            return draw
+
+        all_view = render(4)
+        x, y, side, _ = box["scope"]
+        radius = side / 2
+        view = display.warp_geometry.web(settings.warp, adaptance, settings.tone)
+        for index, (cx, cy) in enumerate(view.centers):
+            with self.subTest(selection=index):
+                selected = render(index)
+                self.assertEqual(selected.strokes, all_view.strokes)
+                self.assertEqual(selected.circle.call_count, all_view.circle.call_count + 1)
+                center = x + radius + radius * cx, y + radius + radius * cy
+                selected.circle.assert_any_call(center, 5., display._PALETTE["C"], 2.)
 
     def test_linear_guides_use_half_opacity_orange_and_neutral_skin_line(self):
         rect = self.geometry.layout("LINEAR", 1200, 900)["scope"]

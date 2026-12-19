@@ -8,7 +8,7 @@
 - [Appearance coordinates and grading](theory/structure.md)
   - [Saturation-preserving tone curve](theory/tone.md)
   - [Warp, Adaptance and Appearance](theory/color.md)
-- [H–K repair and Output](theory/hk-guard.md)
+- [RGB gamut compression at Output](theory/hk-guard.md)
 - [Evaluation and interpolation](theory/evaluation.md)
   - [Direct and sampled evaluation](theory/lut.md)
 - [Forward and inverse mathematics](development/forward-inverse-math.md)

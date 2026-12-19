@@ -85,10 +85,10 @@ __DEVICE__ float pg_kernel_integral(float t, float left, float right, float widt
                               + _logf(-pg_expm1(-t / width)));
 }
 
-__DEVICE__ PGKernel pg_kernel(PGFour knots, int fit) {
+__DEVICE__ PGKernel pg_kernel(PGFour knots, float fit) {
     PGKernel k;
     k.knots = knots;
-    k.width = .05f * _exp2f(-(float)fit);
+    k.width = .05f * _exp2f(-fit);
     k.norm = pg_four(pg_kernel_integral(1.0f, 0.0f, knots.s, k.width),
                      pg_kernel_integral(1.0f, knots.s, knots.m, k.width),
                      pg_kernel_integral(1.0f, knots.m, knots.w, k.width),

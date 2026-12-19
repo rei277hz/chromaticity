@@ -93,14 +93,14 @@ class Warp6InvertibilityWitness:
 
 @dataclass(frozen=True)
 class Warp6Settings:
-    """Six fixed hue anchors with a shared saturation pivot for exposure."""
+    """Six exposure anchors with a shared Neutral Protection."""
 
     exposure_stops: tuple = (0.0,) * 6
     radial_spread: tuple = (0.0,) * 6
     radial_hue_offset: tuple = (0.0,) * 6
     perpendicular_spread: tuple = (0.0,) * 6
     perpendicular_hue_offset: tuple = (0.0,) * 6
-    half_influence_saturation: float = 0.25
+    neutral_protection: float = 0.25
 
     def __post_init__(self):
         bounds = (
@@ -117,8 +117,8 @@ class Warp6Settings:
             if np.any(values < low) or np.any(values > high):
                 raise ValueError(f"{name} must be between {low} and {high}")
             object.__setattr__(self, name, tuple(float(value) for value in values))
-        if not 0.05 <= self.half_influence_saturation <= 1.0:
-            raise ValueError("half_influence_saturation must be between 0.05 and 1")
+        if not 0.05 <= self.neutral_protection <= 1.0:
+            raise ValueError("neutral_protection must be between 0.05 and 1")
 
     @property
     def active(self):
@@ -292,8 +292,10 @@ class Warp6:
         # Exposure depends only on saturation. Normalize before taking any
         # powers, even when the source chart has extended-exponent coordinates.
         chroma_squared = float(a / scale)**2 + float(b / scale)**2
-        half_squared = (self.settings.half_influence_saturation * float(ja / scale))**2
-        weight = chroma_squared / (chroma_squared + half_squared)
+        height = float(ja / scale)
+
+        half = self.settings.neutral_protection * height
+        weight = chroma_squared / (chroma_squared + half**2)
         stops = self.settings.exposure_stops
         return weight * (stops[sector] + fraction * (stops[(sector + 1) % 6] - stops[sector]))
 

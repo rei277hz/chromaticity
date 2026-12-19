@@ -60,8 +60,12 @@ def state_from_response(response, aw):
 
 
 def response_from_state(state, aw):
-    a, b = state.q[..., 1], state.q[..., 2]
-    neutral = (aw / 3.05) * signed_power(state.ja / 100., 1. / GAMMA)
+    return response_from_ja_ab(state.ja, state.q[..., 1:], aw)
+
+
+def response_from_ja_ab(ja, ab, aw):
+    a, b = ab[..., 0], ab[..., 1]
+    neutral = (aw / 3.05) * signed_power(ja / 100., 1. / GAMMA)
     gain = aw / (1204. * eccentricity(np.arctan2(b, a)))
     axes = np.stack((gain * a, gain * b), axis=-1)
     return neutral[..., None] + axes @ INVERSE[:, 1:].T

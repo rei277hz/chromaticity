@@ -15,7 +15,7 @@ SECOND = 1_000_000_000
 PALETTE_DIGITS = tuple((8 + 28 * digit,) * 3 for digit in range(8))
 ENVIRONMENT = {
     "renderer": "llvmpipe (LLVM 19.1.7)", "gpu_backend": "OPENGL",
-    "blender": "5.2.5", "blender_build": "build-hash", "cpu": "AMD EPYC",
+    "blender": "5.2.6", "blender_build": "build-hash", "cpu": "AMD EPYC",
 }
 GRADE_SETTINGS = {
     "linear": {
@@ -30,20 +30,18 @@ GRADE_SETTINGS = {
     },
     "warp": {
         "exposure_stops": [0.] * 6, "radial_spread": [0.] * 6,
+        "neutral_protection": .25,
         "radial_hue_offset": [0.] * 6, "perpendicular_spread": [0.] * 6,
         "perpendicular_hue_offset": [0.] * 6,
     },
     "adaptance": {
-        "targets": [[0., 0.]] * 4, "half_influence_saturation": .25,
+        "targets": [[0., 0.]] * 4,
     },
     "appearance": {
         "saturation_contrast": 1., "saturation_pivot": .5,
         "shadow_chroma": 0., "highlight_chroma": 0.,
         "tone_crossover": .45, "tone_crossover_width": 1.,
-    },
-    "output": {
-        "density": .05, "density_pivot": .7, "saturation_compression": False,
-        "saturation_knee": .7, "saturation_ceiling": .9,
+        "chroma_compression_strength": 0., "saturation_knee": .65, "compression_slope": 0.,
     },
     "space": SPACE,
 }
@@ -80,7 +78,7 @@ def _bank_settings_sample(index):
         },
         "warp": {
             "exposure_stops": [offset / 10.] * 6,
-            "half_influence_saturation": .25,
+            "neutral_protection": 0.1 + index * 0.1,
             "radial_spread": [offset] * 6,
             "radial_hue_offset": [offset] * 6,
             "perpendicular_spread": [offset] * 6,
@@ -88,17 +86,12 @@ def _bank_settings_sample(index):
         },
         "adaptance": {
             "targets": [[offset, -offset] for _ in range(4)],
-            "half_influence_saturation": 0.1 + index * 0.1,
         },
         "appearance": {
             "saturation_contrast": .8 + index * .1,
             "saturation_pivot": .5, "shadow_chroma": 0., "highlight_chroma": 0.,
             "tone_crossover": .45, "tone_crossover_width": 1.,
-        },
-        "output": {
-            "density": .05 + index * .05, "density_pivot": .7,
-            "saturation_compression": False, "saturation_knee": .7,
-            "saturation_ceiling": .9,
+            "chroma_compression_strength": 0., "saturation_knee": .65, "compression_slope": 0.,
         },
         "space": SPACE,
     }
@@ -282,6 +275,8 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
             lambda data: data["bank_preparation"]["sample_settings"][0]["tone"].pop("fit"),
             lambda data: data["bank_preparation"]["sample_settings"][0]["warp"][
                 "exposure_stops"].pop(),
+            lambda data: data["bank_preparation"]["sample_settings"][0]["warp"].pop("exposure_stops"),
+            lambda data: data["bank_preparation"]["sample_settings"][0].update(output={}),
             lambda data: data["bank_preparation"].update(sample_signatures=["a" * 64] * 5),
             lambda data: data["bank_preparation"].update(samples_seconds=[0.]),
             lambda data: data["bank_preparation"].update(samples_seconds=[-0.1]),

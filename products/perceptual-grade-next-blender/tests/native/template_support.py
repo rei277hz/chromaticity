@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from color_tools.kernel import LinearSettings, Settings, ToneSettings, prepare
+from color_tools.kernel import AppearanceSettings, LinearSettings, Settings, ToneSettings, prepare
 from color_tools.template_build.graph import BuiltGrade, count_nodes
 from color_tools.kernel.lut import LinearCube, axis, basis
 
@@ -18,7 +18,9 @@ def complete_prepared(space="Linear Rec.709", *, adjusted=False):
     linear = LinearSettings(exposure=0.5 if adjusted else 0.0)
     tone = (ToneSettings(input_nits=(5., 45., 1300.), fit=1)
             if adjusted else ToneSettings())
-    return prepare(Settings(linear=linear, tone=tone, space=space), full_fields=True)
+    appearance = (AppearanceSettings(chroma_compression_strength=.8, saturation_knee=.45,
+                                     compression_slope=-.25) if adjusted else AppearanceSettings())
+    return prepare(Settings(linear=linear, tone=tone, appearance=appearance, space=space), full_fields=True)
 
 
 def stack_prepared(space="Linear Rec.709", size=65, *, scale=1.0):

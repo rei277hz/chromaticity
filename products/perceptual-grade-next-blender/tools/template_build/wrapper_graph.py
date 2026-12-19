@@ -1,5 +1,7 @@
 """Build-only bake wrapper topology with a placeholder live interface."""
 
+from .output_graph import add_output_inputs, OUTPUT_INPUTS
+
 WRAPPER = "_pg_next_bake_wrapper"
 LIVE = "_pg_next_bake_live"
 READER = "_pg_next_bake_reader"
@@ -22,6 +24,14 @@ def build_wrapper_group(tree_type):
         kernel.interface.new_socket(name="Color", in_out=direction, socket_type="NodeSocketColor")
         if tree_type == "ShaderNodeTree":
             kernel.interface.new_socket(name="Alpha", in_out=direction, socket_type="NodeSocketFloat")
+    add_output_inputs(kernel)
+    affected_input = kernel.interface.new_socket(
+        name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
+    )
+    affected_input.default_value = 0.
+    affected_input.min_value, affected_input.max_value = 0., 1.
+    if hasattr(affected_input, "hide_value"):
+        affected_input.hide_value = True
     shader = tree_type == "ShaderNodeTree"
     tree = bpy.data.node_groups.new("Perceptual Grade Bake Wrapper", tree_type)
     try:
@@ -30,6 +40,14 @@ def build_wrapper_group(tree_type):
         if shader:
             tree.interface.new_socket(name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat").default_value = 1.0
             tree.interface.new_socket(name="Vector", in_out="INPUT", socket_type="NodeSocketVector")
+        add_output_inputs(tree)
+        affected_input = tree.interface.new_socket(
+            name="Affected Only", in_out="INPUT", socket_type="NodeSocketFloat",
+        )
+        affected_input.default_value = 0.
+        affected_input.min_value, affected_input.max_value = 0., 1.
+        if hasattr(affected_input, "hide_value"):
+            affected_input.hide_value = True
         tree.interface.new_socket(name="Color", in_out="OUTPUT", socket_type="NodeSocketColor")
         if shader:
             tree.interface.new_socket(name="Alpha", in_out="OUTPUT", socket_type="NodeSocketFloat")
@@ -40,6 +58,9 @@ def build_wrapper_group(tree_type):
         live[LIVE] = True
         live.node_tree = kernel
         tree.links.new(source.outputs["Color"], live.inputs["Color"])
+        tree.links.new(source.outputs["Affected Only"], live.inputs["Affected Only"])
+        for name in OUTPUT_INPUTS.values():
+            tree.links.new(source.outputs[name], live.inputs[name])
         reader = tree.nodes.new("ShaderNodeTexImage" if shader else "CompositorNodeImage")
         reader[READER] = True
         if shader:

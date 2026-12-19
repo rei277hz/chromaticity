@@ -448,7 +448,7 @@ SCOPE_IMAGES_RESOURCES_LTS = {
     "gui_display.py": ":gui_display_source",
 } | {"blender": "//third_party:blender_native_lts"}
 
-# Installed compatibility coverage on Blender 5.2.5.
+# Installed compatibility coverage on Blender 5.2.6.
 python_test(
     name = "standalone_lts",
     srcs = ["test_standalone.py"],
@@ -546,7 +546,7 @@ python_test(
         "installed",
     ],
     resources = {
-        "blender": "//third_party:blender_525_linux",
+        "blender": "//third_party:blender_526_linux",
         "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
         "crash_runner.py": "crash_runner.py",
         "bpy_abi": "//third_party:bpy_native_abi_linux",
@@ -568,7 +568,7 @@ python_test(
         "acceptance",
     ],
     resources = {
-        "blender": "//third_party:blender_525_linux",
+        "blender": "//third_party:blender_526_linux",
         "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
         "crash_runner.py": "crash_runner.py",
         "native_copy_runner.py": "native_copy_runner.py",

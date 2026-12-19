@@ -54,19 +54,19 @@ class WarpRnaTests(unittest.TestCase):
         del self.settings
         self.scene = None
 
-    def test_half_influence_saturation_round_trips_through_rna(self):
-        name = "warp_half_influence_saturation"
+    def test_neutral_protection_round_trips_through_rna(self):
+        name = "warp_neutral_protection"
         settings = self.settings
         self.assertFalse(settings.is_property_set(name))
-        self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
+        self.assertEqual(self.host._warp_settings(settings).neutral_protection, .25)
         for value in (.05, .5, 1.):
             setattr(settings, name, value)
-            warp, adaptance, _, _ = self.host._stage2_settings(settings)
-            self.assertEqual(warp.half_influence_saturation, value)
+            warp, adaptance, _ = self.host._nonlinear_settings(settings)
+            self.assertEqual(warp.neutral_protection, value)
             self.assertFalse(warp.active)
-            self.assertEqual(adaptance.half_influence_saturation, .25)
+            self.assertEqual(adaptance.targets, ((0., 0.),) * 4)
         settings.property_unset(name)
-        self.assertEqual(self.host._warp_settings(settings).half_influence_saturation, .25)
+        self.assertEqual(self.host._warp_settings(settings).neutral_protection, .25)
 
     def test_tone_landmark_rna_minima_match_the_supported_ordered_ranges(self):
         expected = {
@@ -157,11 +157,11 @@ class WarpRnaTests(unittest.TestCase):
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
         settings.warp_exposure_stops_0 = -.5
-        settings.warp_half_influence_saturation = .75
-        projected = self.host._stage2_settings(settings)[0]
+        settings.warp_neutral_protection = .75
+        projected = self.host._nonlinear_settings(settings)[0]
         self.assertTrue(self.kernel.certificate(projected))
         self.assertEqual(projected.exposure_stops, (-.5, 0., 0., 0., 0., 0.))
-        self.assertEqual(projected.half_influence_saturation, .75)
+        self.assertEqual(projected.neutral_protection, .75)
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertEqual(tuple(tuple(point.co) for point in curve.keyframe_points), keys)

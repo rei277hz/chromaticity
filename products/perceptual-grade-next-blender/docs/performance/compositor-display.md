@@ -1,30 +1,28 @@
-# Compositor slider display baseline
+# Compositor slider display timing
 
 This benchmark measures the installed Compositor Grade through the live Viewer
-image displayed in Blender's Image Editor. It uses the Shader baseline's Exposure
-and Tone Fit widgets, source colors, Tone anchors, native slider recipes, and
-latency/update-frequency definitions. The evaluation image is **438 × 841**,
-matching the recorded Shader viewport region. The Shader fixture shades a plane
-inside that region; the two contexts have different rendering work.
+image displayed in Blender's Image Editor. It shares the Shader benchmark's
+Exposure and Tone Fit widgets, source colors, Tone anchors, native slider
+recipes and latency definitions. The Compositor evaluates a 438 × 841 image.
+The Shader fixture shades a plane in a viewport.
 
 ## Run and compare
 
-On an idle machine, with no concurrent Blender or numerical workloads, run:
+Use a fresh output directory and an idle worker.
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:compositor_display_timing -- --output-dir /tmp/pg-compositor-display --baseline products/perceptual-grade-next-blender/docs/performance/compositor-display-baseline.json
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:compositor_display_timing -- --output-dir /tmp/pg-compositor-display
 ```
 
-Use a fresh output directory. Five fresh Blender processes each drag both
-controls for three seconds, then repeat with observation disabled. Requested
-input spacing is 50 ms and external X11 capture spacing is 5 ms. The actual
-intervals and accepted values are retained. This is a drag-only benchmark;
-the existing Shader baseline also contains isolated edits.
+Five fresh Blender processes each drag both controls for three seconds,
+then repeat with observation disabled. Requested input spacing is 50 ms
+and external X11 capture spacing is 5 ms. The report retains actual
+intervals and accepted values. This benchmark measures drags only.
 
-The shorter native integration check is:
+A shorter native integration check exercises the same calibration.
 
 ```sh
-buck2 test //products/perceptual-grade-next-blender/tests:compositor_display_native
+buck2 test --remote-only //products/perceptual-grade-next-blender/tests:compositor_display_native
 ```
 
 ## Measurement contract
@@ -56,40 +54,16 @@ rate uses the active drag interval up to release; the displayed fraction also
 includes final observations after release. Capture completion includes sampling
 delay and X11 readback and does not establish physical monitor scanout.
 
-The measured drag results are comparable at the input and capture-contract
-level, while the Shader and Compositor workloads remain different:
+## Compare with an earlier run
 
-| Control | Context | Accepted-to-display p50 / p95 (ms) | Displayed updates/s |
-|---|---|---:|---:|
-| Exposure | Shader viewport | 226.369 / 241.854 | 4.40 |
-| Exposure | Compositor Viewer | 193.697 / 216.971 | 6.71 |
-| Tone Fit | Shader viewport | 221.666 / 231.196 | 4.53 |
-| Tone Fit | Compositor Viewer | 198.491 / 211.743 | 6.76 |
+Save the reviewed `report.json`, `report.md`, capture traces and logs as run
+artifacts. Add `--baseline /path/to/prior/report.json` to the benchmark
+arguments to compare with a valid Compositor run. Use the same environment,
+image dimensions, device, precision, display geometry and measurement code.
+The comparator rejects cross-context and incompatible reports.
 
-These numbers are from separate five-session Mesa llvmpipe baselines. The
-Compositor row evaluates a 438 × 841 floating-point image through the live
-Viewer; the Shader row renders the same swatches in a 438 × 841 viewport region.
-Captured pixels include X11 sampling overhead, so the table establishes a
-repeatable relative baseline rather than physical display-scanout time.
-
-## Baseline maintenance
-
-The [frozen JSON](compositor-display-baseline.json) retains each edit, matching
-RGB witnesses, evaluation receipts, and capture timestamps. The
-[measured table](compositor-display-baseline.md) records results and the Shader
-drag figures side by side. Both were measured on Linux/Xvfb/Mesa llvmpipe, which
-executes GPU work on CPU cores; these figures do not measure Mac/Metal performance.
-
-Future Compositor comparisons require identical environments and workload
-profiles, including image dimensions, device/precision, display geometry, and
-measurement code hashes. Differences between Shader and Compositor profiles
-are intentional, so the automated regression comparator rejects cross-context
-reports. Keep the Shader baseline and its measurement sources frozen.
-
-Timing warnings are descriptive: they require changes beyond session variation
-and capture uncertainty. Invalid pixel evidence or a missing final target fails
-the run and preserves partial evidence. To replace this baseline deliberately,
-run without `--baseline`, review all five sessions, then copy the reports into
-the tracked baseline files. Preserve full color traces and logs as run artifacts;
-the tracked JSON may omit redundant colors from unmatched capture rows while
-retaining every capture timestamp and matching witness.
+Timing warnings require changes beyond session variation and capture
+uncertainty. The native fixture has previously failed to calibrate the slider
+endpoints. Check calibration and the final target before interpreting timings.
+Invalid pixel evidence or a missing final target fails the measurement and
+preserves partial evidence.

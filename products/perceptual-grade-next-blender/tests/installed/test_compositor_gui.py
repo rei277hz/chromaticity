@@ -60,9 +60,9 @@ class CompositorGuiTests(unittest.TestCase):
                     self.assertEqual(process.returncode, 0, details)
                     self.assertTrue(data.get("passed"), details)
                     if phase == "exercise":
-                        self.assertEqual(len(data["rows"]), 16, details)
+                        self.assertEqual(len(data["rows"]), 19, details)
                         self.assertEqual(data["saved_schema"], [3, 3, 3], details)
-                        self.assertEqual(data["automatic_updates"], 12, details)
+                        self.assertEqual(data["automatic_updates"], 15, details)
                         self.assertEqual({
                             (row["device"], row["precision"])
                             for row in data["rows"] if row["config"] == "color"

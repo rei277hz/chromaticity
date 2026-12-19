@@ -118,7 +118,7 @@ VIEWPORT_RESOURCES_LTS = {
     "gui_display.py": "//products/perceptual-grade-blender/tests/installed:gui_display_source",
 } | {"blender": "//third_party:blender_native_lts"}
 
-# Installed compatibility coverage on Blender 5.2.5.
+# Installed compatibility coverage on Blender 5.2.6.
 python_test(
     name = "native_lts",
     srcs = ["test_native.py"],

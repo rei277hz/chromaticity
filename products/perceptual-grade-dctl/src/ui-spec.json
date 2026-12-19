@@ -356,7 +356,7 @@
       ]
     ],
     "label_id": "control.peak_nits.label",
-    "tooltip_id": "tooltip.dctl.peak"
+    "tooltip_id": "cone.tooltip.peak"
   },
   {
     "stages": [
@@ -374,31 +374,17 @@
   },
   {
     "stages": [
-      "adaptation"
-    ],
-    "name": "halfInfluenceSaturation",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0.25,
-    "min": 0.05,
-    "max": 1,
-    "step": 0.01,
-    "options": null,
-    "label_id": "control.halfInfluenceSaturation",
-    "tooltip_id": "adaptation.tooltip.halfInfluenceSaturation"
-  },
-  {
-    "stages": [
       "warp6"
     ],
-    "name": "halfInfluenceSaturation",
+    "name": "neutralProtection",
     "type": "DCTLUI_SLIDER_FLOAT",
     "default": 0.25,
     "min": 0.05,
     "max": 1,
     "step": 0.01,
     "options": null,
-    "label_id": "control.halfInfluenceSaturation",
-    "tooltip_id": "warp6.tooltip.halfInfluenceSaturation"
+    "label_id": "control.neutralProtection",
+    "tooltip_id": "warp6.tooltip.neutralProtection"
   },
   {
     "stages": [
@@ -480,6 +466,45 @@
   },
   {
     "stages": [
+      "appearance"
+    ],
+    "name": "chromaCompressionStrength",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": 0,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "appearance.chromaCompressionStrength",
+    "tooltip_id": "appearance.tooltip.chromaCompressionStrength"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "saturationKnee",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.65,
+    "min": 0,
+    "max": 0.95,
+    "step": 0.01,
+    "label_id": "appearance.saturationKnee",
+    "tooltip_id": "appearance.tooltip.saturationKnee"
+  },
+  {
+    "stages": [
+      "appearance"
+    ],
+    "name": "compressionSlope",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0,
+    "min": -1,
+    "max": 1,
+    "step": 0.01,
+    "label_id": "appearance.compressionSlope",
+    "tooltip_id": "appearance.tooltip.compressionSlope"
+  },
+  {
+    "stages": [
       "warp6",
       "tone_stage",
       "adaptation",
@@ -516,131 +541,7 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential"
-    ],
-    "name": "saturationCompressionStrength",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": 0,
-    "max": 4,
-    "step": 0.01,
-    "label_id": "output.compression",
-    "tooltip_id": "output.tooltip.compression"
-  },
-  {
-    "stages": [
-      "output_slope_chroma_rational"
-    ],
-    "name": "chromaCompressionStrength",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": 0,
-    "max": 4,
-    "step": 0.01,
-    "label_id": "output.chromaCompression",
-    "tooltip_id": "output.tooltip.chromaCompression"
-  },
-  {
-    "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "saturationKnee",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0.4,
-    "min": 0,
-    "max": 2,
-    "step": 0.01,
-    "label_id": "output.saturationKnee",
-    "tooltip_id": "output.tooltip.saturationKnee"
-  },
-  {
-    "stages": [
-      "output_rational",
-      "output_exponential"
-    ],
-    "name": "subtractiveDensity",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": -0.3,
-    "max": 0.3,
-    "step": 0.01,
-    "label_id": "output.subtractiveDensity",
-    "tooltip_id": "output.tooltip.subtractiveDensity"
-  },
-  {
-    "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "compressionSlope",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": -0.4,
-    "max": 0.4,
-    "step": 0.01,
-    "label_id": "output.compressionSlope",
-    "tooltip_id": "output.tooltip.compressionSlope"
-  },
-  {
-    "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "slopeSofteningKnee",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 1,
-    "min": 0,
-    "max": 2,
-    "step": 0.01,
-    "label_id": "output.slopeSofteningKnee",
-    "tooltip_id": "output.tooltip.slopeSofteningKnee"
-  },
-  {
-    "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "shadowSlopeTransition",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 10,
-    "min": 1,
-    "max": 1093,
-    "step": 1,
-    "label_id": "output.shadowSlopeTransition",
-    "tooltip_id": "output.tooltip.shadowSlopeTransition"
-  },
-  {
-    "stages": [
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "highlightSlopeTransition",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 985,
-    "min": 2,
-    "max": 1094,
-    "step": 1,
-    "label_id": "output.highlightSlopeTransition",
-    "tooltip_id": "output.tooltip.highlightSlopeTransition"
-  },
-  {
-    "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output"
     ],
     "name": "limitToGamut",
     "type": "DCTLUI_CHECK_BOX",
@@ -650,28 +551,7 @@
   },
   {
     "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "gamutSoftness",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 0,
-    "min": 0,
-    "max": 0.5,
-    "step": 0.01,
-    "label_id": "output.gamutSoftness",
-    "tooltip_id": "output.tooltip.gamutSoftness"
-  },
-  {
-    "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
+      "output"
     ],
     "name": "outputGamut",
     "type": "DCTLUI_COMBO_BOX",
@@ -692,30 +572,80 @@
     "tooltip_id": "output.tooltip.gamut"
   },
   {
-    "stages": [
-      "output_rational",
-      "output_exponential",
-      "output_slope_rational",
-      "output_slope_exponential",
-      "output_slope_chroma_rational"
-    ],
-    "name": "direction",
-    "type": "DCTLUI_COMBO_BOX",
-    "default": 0,
-    "min": null,
-    "max": null,
-    "step": null,
-    "options": [
-      [
-        "PG_FORWARD",
-        "PG_INVERSE"
-      ],
-      [
-        "cone.forward",
-        "cone.inverse"
-      ]
-    ],
-    "label_id": "cone.direction",
-    "tooltip_id": "cone.tooltip.direction"
+    "stages": ["output"],
+    "name": "magentaThreshold",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.8,
+    "min": 0,
+    "max": 1,
+    "step": 0.001,
+    "label_id": "output.magentaThreshold",
+    "tooltip_id": "output.tooltip.threshold"
+  },
+  {
+    "stages": ["output"],
+    "name": "magentaLimit",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 1,
+    "max": 2,
+    "step": 0.001,
+    "label_id": "output.magentaLimit",
+    "tooltip_id": "output.tooltip.limit"
+  },
+  {
+    "stages": ["output"],
+    "name": "yellowThreshold",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.8,
+    "min": 0,
+    "max": 1,
+    "step": 0.001,
+    "label_id": "output.yellowThreshold",
+    "tooltip_id": "output.tooltip.threshold"
+  },
+  {
+    "stages": ["output"],
+    "name": "yellowLimit",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 1,
+    "max": 2,
+    "step": 0.001,
+    "label_id": "output.yellowLimit",
+    "tooltip_id": "output.tooltip.limit"
+  },
+  {
+    "stages": ["output"],
+    "name": "cyanThreshold",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 0.8,
+    "min": 0,
+    "max": 1,
+    "step": 0.001,
+    "label_id": "output.cyanThreshold",
+    "tooltip_id": "output.tooltip.threshold"
+  },
+  {
+    "stages": ["output"],
+    "name": "cyanLimit",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1,
+    "min": 1,
+    "max": 2,
+    "step": 0.001,
+    "label_id": "output.cyanLimit",
+    "tooltip_id": "output.tooltip.limit"
+  },
+  {
+    "stages": ["output"],
+    "name": "rollOff",
+    "type": "DCTLUI_SLIDER_FLOAT",
+    "default": 1.2,
+    "min": 0.5,
+    "max": 4,
+    "step": 0.01,
+    "label_id": "output.rollOff",
+    "tooltip_id": "output.tooltip.rollOff"
   }
 ]

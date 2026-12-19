@@ -21,10 +21,14 @@ class LUTShaderTests(unittest.TestCase):
                                    rtol=1e-12, atol=1e-15)
         entry = actual.split("vec3 grade_value(vec3 input_value) {", 1)[1].split("}", 1)[0]
         self.assertEqual(re.findall(r"stage_(\w+)\(", entry),
-                         ["warp6", "tone", "adaptance6", "appearance6", "export6"])
+                         ["warp6", "tone", "adaptance6", "appearance6"])
         self.assertIn("stack_enter(input_value)", entry)
-        self.assertIn("return stack_release(chart)", entry)
+        self.assertRegex(entry, r"stage_appearance6\(chart\);\s+return stack_release\(chart\);")
         self.assertIn("vec3 stack_inverse(vec3 target, out float residual)", actual)
+        self.assertIn("vec3 chart = encode_open_cones(cones);", actual)
+        self.assertIn("inverse_linear(decode_cones(chart))", actual)
+        self.assertNotIn("close_chart(", actual)
+        self.assertNotIn("open_chart(", actual)
 
 
 if __name__ == "__main__":

@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 
 NODE_BUCKETS = (
-    "stage_1_linear", "stage_2_warp", "stage_3_tone", "stage_4_adaptance",
-    "stage_5_appearance", "stage_6_export", "parameter_binding_aux",
+    "linear", "warp", "tone", "adaptance",
+    "appearance", "output", "parameter_binding_aux",
     "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 )
 
@@ -28,7 +28,6 @@ def _reference_values():
         "grade.adaptance_a_0": (0., 5.),
         "grade.saturation_contrast": (1., 1.25),
         "grade.tone_crossover_width": (1., 1.5),
-        "grade.density": (.05, .15),
     }
 
 

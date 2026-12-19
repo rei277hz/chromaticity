@@ -23,9 +23,10 @@ S^{-1}(u)=\kappa\left[\exp(Au)-1\right].
 $$
 
 The vertices are \(x_i=S^{-1}(i/64)\), for \(0\le i\le64\), with exact
-zero and upper endpoints. A Stack cube stores the complete ordered grading
-function at its vertices. Each entry evaluates its Linear and cone stages,
-including Output and decoding. Its RGB result is the next entry’s input.
+zero and upper endpoints. A Stack cube stores the ordered entry transforms at its
+vertices. Each entry evaluates its Linear and cone stages and passes the
+open-range RGB result to the next entry. Final Stack Output acts once on the
+interpolated result in the scene working space.
 
 ![Nonuniform input samples across the Stack domain](../assets/figures/lut-input-grid.svg)
 

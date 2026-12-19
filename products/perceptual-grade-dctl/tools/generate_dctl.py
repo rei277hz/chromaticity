@@ -4,28 +4,24 @@ import json
 from pathlib import Path
 import tomllib
 
-import numpy as np
+from color_tools.color_core.chroma_slope import SHADOW_J
 from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
-from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
-from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, emit_table_source
 from .stages import DCTL_STAGES
 
 
-SLOPE_CURVES = {
-    "output_slope_rational": "PG_COMPRESSION_RATIONAL",
-    "output_slope_exponential": "PG_COMPRESSION_EXPONENTIAL",
-    "output_slope_chroma_rational": "PG_COMPRESSION_CHROMA_RATIONAL",
-}
-OUTPUT_STAGES = ("output_rational", "output_exponential", *SLOPE_CURVES)
+# Resolve expects the complete entry-point declaration on one physical line.
+TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,"
+                         "float p_R,float p_G,float p_B) {")
+
 CONE_DOMAINS = {
     "input": "Linear XYZ D65 to modCAM16 cone responses",
     "warp6": "modCAM16 cone responses",
     "tone_stage": "modCAM16 cone responses",
     "adaptation": "modCAM16 cone responses",
     "appearance": "modCAM16 cone responses",
-    **{stage: "modCAM16 cone responses to linear XYZ D65" for stage in OUTPUT_STAGES},
+    "output": "modCAM16 cone responses to linear XYZ D65",
 }
 STAGE_HEADERS = {
     "linear": ("linear",),
@@ -33,9 +29,9 @@ STAGE_HEADERS = {
     "warp6": ("cone_chart", "warp6"),
     "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
                    "cone_tone_stage", "jc_tone_overlay"),
-    "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
-    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    **{stage: ("cone_chart", "cone_output") for stage in OUTPUT_STAGES},
+    "adaptation": ("cone_chart", "adaptation"),
+    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "chroma_slope", "appearance"),
+    "output": ("cone_output",),
 }
 
 
@@ -48,19 +44,19 @@ def number(value):
 
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
-    "exposureStops": (-0.5, 0.5, 0.01),
-    "radialSpread": (-100, 150, 0.1),
-    "radialHueOffset": (-180, 180, 0.1),
-    "perpendicularSpread": (-95, 150, 0.1),
-    "perpendicularHueOffset": (-90, 90, 0.1),
+    "exposureStops": (0, -0.5, 0.5, 0.01),
+    "radialSpread": (0, -100, 150, 0.1),
+    "radialHueOffset": (0, -180, 180, 0.1),
+    "perpendicularSpread": (0, -95, 150, 0.1),
+    "perpendicularHueOffset": (0, -90, 90, 0.1),
 }
 
 
 def warp6_controls():
     for angle in ANCHOR_DEGREES:
-        for field, (minimum, maximum, step) in WARP_FIELDS.items():
+        for field, (default, minimum, maximum, step) in WARP_FIELDS.items():
             yield dict(name=f"{field}{angle}", type="DCTLUI_SLIDER_FLOAT",
-                       default=0, min=minimum, max=maximum, step=step,
+                       default=default, min=minimum, max=maximum, step=step,
                        label_id=f"warp6.{field}.{angle}", tooltip_id=f"warp6.tooltip.{field}")
 
 
@@ -131,39 +127,24 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def output_gamut_source(fl, aw):
+def output_gamut_source():
+    """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
     def vector(values):
         return "make_float3(" + ", ".join(map(number, values)) + ")"
 
     def matrix_literal(matrix):
         return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
 
-    lines = ["typedef struct { ColorMat high; ColorMat low; } PGOutputGamut;",
+    lines = ["typedef struct { ColorMat to_rgb; ColorMat to_xyz; } PGOutputGamut;",
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
-    matrices = []
     # Match the order of the Output Gamut combo box.
     for index, space in enumerate(("ACEScg", "Linear Rec.2020", "Linear Rec.709")):
         to_white = linear.bradford(linear.D65, linear.white(space))
-        matrix = np.array(linear.mm(linear.xyz_to_rgb(space), to_white))
-        matrices.append(matrix)
-        high = matrix.astype("f4").astype(float)
+        to_rgb = linear.mm(linear.xyz_to_rgb(space), to_white)
         branch = ("if (gamut == 0)", "else if (gamut == 1)", "else")[index]
-        lines.extend((f"    {branch} {{", f"        result.high = {matrix_literal(high)};",
-                      f"        result.low = {matrix_literal(matrix - high)};", "    }"))
+        lines.extend((f"    {branch} {{", f"        result.to_rgb = {matrix_literal(to_rgb)};",
+                      f"        result.to_xyz = {matrix_literal(linear.inverse(to_rgb))};", "    }"))
     lines.extend(("    return result;", "}"))
-    # Choose the brightest float32 D65 neutral inside all three native cubes.
-    white = np.array(linear.xyz(linear.D65))
-    level = np.float32(1024.)
-    tip = (white * float(level)).astype("f4")
-    while np.max(np.asarray(matrices) @ tip) > 1024.:
-        level = np.nextafter(level, np.float32(0.))
-        tip = (white * float(level)).astype("f4")
-    lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(tip)}")
-    lines.append(f"#define PG_OUTPUT_BOUNDARY_MARGIN {number(BOUNDARY_MARGIN)}")
-    white_j = 100. * (3.05 * white_response(fl) / aw) ** GAMMA
-    lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
-    tables = [capacity_table(fl, aw, matrix, white_j) for matrix in matrices]
-    lines.append(emit_table_source(tables))
     return "\n".join(lines) + "\n"
 
 
@@ -171,7 +152,7 @@ def stage_call(stage):
     if stage == "warp6":
         arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
                   for field in WARP_FIELDS]
-        fields = ",\n        ".join([*arrays, "halfInfluenceSaturation"])
+        fields = ",\n        ".join([*arrays, "neutralProtection"])
         setup = "    PGWarp6Settings settings = {\n        " + fields + "\n    };\n"
         return setup, "pg_cone_warp6(pixel, settings, direction)"
     if stage == "tone_stage":
@@ -179,29 +160,20 @@ def stage_call(stage):
                     "inputHighlights), remapFit, peakNits, direction)")
     if stage == "adaptation":
         centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
-        setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
+        setup = "    PGAdaptationSettings settings = {{" + centers + "}};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
-        return "", ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
-                    "shadowChroma, highlightChroma, "
-                    "toneCrossover, toneCrossoverWidth, direction)")
+        setup = "    PGChromaSlope shoulder = {chromaCompressionStrength, saturationKnee, compressionSlope};\n"
+        return setup, ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
+                       "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, shoulder, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
         return "", "pg_cone_input(pixel)"
-    if stage in ("output_rational", "output_exponential"):
-        curve = "PG_COMPRESSION_RATIONAL" if stage == "output_rational" else "PG_COMPRESSION_EXPONENTIAL"
-        arguments = (f"pixel, subtractiveDensity, saturationCompressionStrength, saturationKnee, "
-                     f"limitToGamut, gamutSoftness, {curve}, outputGamut, direction")
-        return "", "pg_cone_output(" + arguments + ")"
-    if stage in SLOPE_CURVES:
-        curve = SLOPE_CURVES[stage]
-        strength = ("chromaCompressionStrength" if stage == "output_slope_chroma_rational"
-                    else "saturationCompressionStrength")
-        arguments = ("pixel, compressionSlope, slopeSofteningKnee, shadowSlopeTransition, "
-                     f"highlightSlopeTransition, {strength}, saturationKnee, "
-                     f"limitToGamut, gamutSoftness, {curve}, outputGamut, direction")
-        return "", "pg_cone_output_slope(" + arguments + ")"
+    if stage == "output":
+        return "", ("pg_cone_output(pixel, limitToGamut, outputGamut, "
+                    "make_float3(cyanThreshold, magentaThreshold, yellowThreshold), "
+                    "make_float3(cyanLimit, magentaLimit, yellowLimit), rollOff)")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -216,16 +188,38 @@ def entry_point(stage):
     }
 """
     diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and
-                  stage not in OUTPUT_STAGES else
+                  stage != "output" else
                   "pg_diagnostic(p_Width, p_Height, p_X, p_Y)")
-    return """__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B) {
+    return f"""{TRANSFORM_DECLARATION}
     float3 pixel = make_float3(p_R, p_G, p_B);
-""" + setup + f"""    PGValue result = pg_value(color_zero3(), 0);
+{setup}    PGValue result = pg_value(color_zero3(), 0);
     if (color_finite3(pixel)) result = {call};
     float3 output = result.valid ? result.v : {diagnostic};
 {overlay}    return make_float3(output.x,output.y,output.z);
 }}
 """
+
+
+def numerical_source(source_dir, color_source, stages, *, overlay=False):
+    """Share the numeric kernels across Resolve nodes and single-file grades."""
+    def header(name):
+        return (source_dir / (name + ".dctlh")).read_text(encoding="utf-8")
+
+    common = color_source.read_text() + header("common")
+    if "linear" in stages:
+        common += white_guard_source()
+    if any(stage in CONE_DOMAINS for stage in stages):
+        fl, aw = response_constants(203.0)
+        common += f"#define PG_FL {number(fl)}\n#define PG_AW {number(aw)}\n#define PG_GAMMA {number(GAMMA)}\n"
+        common += header("foundation") + header("core")
+    if "appearance" in stages:
+        common += f"#define PG_SLOPE_SHADOW_J {number(SHADOW_J)}\n"
+    if "output" in stages:
+        common += output_gamut_source()
+    headers = dict.fromkeys(name for stage in stages for name in STAGE_HEADERS[stage])
+    if not overlay:
+        headers.pop("jc_tone_overlay", None)
+    return common + "".join(header(name) for name in headers)
 
 
 def main():
@@ -245,24 +239,12 @@ def main():
                 messages[f"warp6.{field}.{angle}"] = f"{angle}° {messages[f'warp6.{field}']}"
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def header(name):
-        return (args.source_dir / (name + ".dctlh")).read_text(encoding="utf-8")
-
-    common = args.color_source.read_text() + header("common")
-    fl, aw = response_constants(203.0)
-    viewing = f"#define PG_FL {number(fl)}\n#define PG_AW {number(aw)}\n#define PG_GAMMA {number(GAMMA)}\n"
-    appearance = viewing + header("foundation") + header("core")
     for stage_id, slug in DCTL_STAGES.items():
         stage = stage_id.removesuffix("_new")
-        output_stage = stage in OUTPUT_STAGES
         controls = [control for control in spec if stage in control["stages"]]
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
-        helpers = white_guard_source() if stage == "linear" else appearance
-        if output_stage:
-            helpers += output_gamut_source(fl, aw)
-        headers = STAGE_HEADERS[stage]
-        numerical = common + helpers + "".join(header(name) for name in headers)
+        numerical = numerical_source(args.source_dir, args.color_source, [stage], overlay=True)
         body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)
         for locale, messages in catalogs.items():
             suffix = "" if locale == "en" else "-" + locale.replace("_", "-")

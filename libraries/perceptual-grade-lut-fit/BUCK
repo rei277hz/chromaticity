@@ -1,5 +1,4 @@
-load("//build_defs:artifacts.bzl", "generate", "source_tree")
-load(":output_comparison.bzl", "output_comparison")
+load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
 
 python_library(
     name = "weights",
@@ -8,19 +7,37 @@ python_library(
     deps = ["//third_party:numpy"],
 )
 
+_CHART = "//libraries/grading-image-study:appearance_space_volume_256"
+_CHART_MODULES = ["src/xyz.py", "src/chart_weights.py", "src/cpu.py"]
+
+python_library(
+    name = "chart_inputs",
+    srcs = {p[len("src/"):]: p for p in _CHART_MODULES},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [
+        ":weights",
+        "//libraries/color-core:runtime",
+        "//libraries/grading-image-study:chart_io",
+        "//libraries/perceptual-grade-reference:model_code",
+        "//third_party:numpy",
+    ],
+)
+
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = ["src/weights.py", "src/contribution_*.py", "src/output_report.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
         "sdr_profile.bin": "//libraries/perceptual-grade-lut-fit/profile:sdr_profile",
     },
     deps = [
+        ":chart_inputs",
         ":weights",
         "//libraries/color-core:runtime",
+        "//libraries/grading-image-study:chart_io",
         "//libraries/perceptual-grade-core:model_code",
-        "//libraries/perceptual-grade-reference:runtime",
+        "//libraries/perceptual-grade-reference:model_code",
         "//third_party:colour-science",
         "//third_party:numpy",
         "//third_party/lut-fit:jax",
@@ -30,8 +47,8 @@ python_library(
 )
 
 python_binary(
-    name = "runner",
-    main_module = "color_tools.perceptual_grade_lut_fit.cli",
+    name = "chart_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.chart_fit",
     deps = [":model"],
 )
 
@@ -74,11 +91,13 @@ python_library(
     srcs = {"generate_photo_weights.py": "tools/generate_photo_weights.py"},
     base_module = "color_tools.perceptual_grade_lut_fit",
     deps = [
+        ":chart_inputs",
         ":weights",
         "//libraries/color-core:runtime",
+        "//libraries/grading-image-study:chart_io",
         "//third_party:colour-science",
         "//third_party:numpy",
-        "//third_party/lut-fit:openexr",
+        "//third_party/lut-fit:scipy",
     ],
 )
 
@@ -100,10 +119,23 @@ python_test(
     deps = [
         ":contribution_report",
         ":model",
-        ":output_report",
         ":weight_generator_model",
         "//products/perceptual-grade-dctl/tests:support",
     ],
+)
+
+python_test(
+    name = "chart_tests",
+    srcs = ["tests/chart_fit_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+        "FIT_CHART": "$(location " + _CHART + ")",
+        "FIT_PROFILE": "$(location :chart_profile)",
+    },
+    deps = [":model", ":weight_generator_model"],
 )
 
 _INITIAL_PHOTOS = [
@@ -136,6 +168,80 @@ _PHOTO_SETS = {
     tool = ":weight_generator",
 ) for name, photos in _PHOTO_SETS.items() if photos]
 
+[generate(
+    name = "weights-chart",
+    args = ["--photos", "$(location :inputs-all-photos)", "--chart", "$(location " + _CHART + ")"],
+    outputs = {"profile": "chart_photo_weights.npz"},
+    tool = ":weight_generator",
+) for _ in [None] if _ALL_PHOTOS]
+
+export_file(name = "chart_profile", src = "chart_photo_weights.npz", mode = "reference")
+
+_GRADES = {p[len("grades/"):-4]: p for p in glob(["grades/*.[eE][xX][rR]"])}
+
+[export_file(name = "grade-" + name, src = path, mode = "reference") for name, path in _GRADES.items()]
+
+[generate(
+    name = "fit-" + mode + "-" + name,
+    args = [
+        "--chart", "$(location " + _CHART + ")",
+        "--grade", "$(location :grade-" + name + ")",
+        "--profile", "$(location :chart_profile)",
+        "--mode", mode,
+        "--starts", read_config("perceptual-grade-lut-fit", "starts", "32"),
+    ],
+    outputs = {"image": "fitted.exr", "report": "report.json", "residuals": "residuals.npy"},
+    tool = ":chart_runner",
+) for name in _GRADES for mode in ["xyz", "aces"]]
+
+python_tool(
+    name = "fit_dctl_generator",
+    main_module = "fit_dctl",
+    srcs = {"fit_dctl.py": "tools/fit_dctl.py"},
+    deps = [
+        ":model",
+        "//products/perceptual-grade-dctl:generator_sources",
+    ],
+)
+
+_EV0 = "ev0-rgc-5219-ev0-rgc-2383fix"
+
+[genrule(
+    name = "dctl-2383-ev0",
+    out = "Perceptual-Grade-2383-EV0.dctl",
+    cmd = "$(exe :fit_dctl_generator)" +
+          " --source-dir $(location //products/perceptual-grade-dctl:sources)" +
+          " --color-source $(location //libraries/color-dctl:linear)" +
+          " --report $(location :fit-aces-" + _EV0 + "[report]) --output $OUT",
+) for _ in [None] if _EV0 in _GRADES]
+
+[cxx_binary(
+    name = "dctl-2383-ev0-host",
+    srcs = ["tests/fit_dctl_host.cpp"],
+    _cxx_toolchain = "toolchains//:clang",
+    compiler_flags = ["-std=c++17", "-ffp-contract=off"],
+    header_namespace = "",
+    headers = {
+        "float3.h": "//tools/dctl-testing:float3_shim",
+        "grade.dctl": ":dctl-2383-ev0",
+    },
+) for _ in [None] if _EV0 in _GRADES]
+
+[python_test(
+    name = "dctl-2383-ev0-test",
+    srcs = ["tests/fit_dctl_test.py"],
+    base_module = "",
+    env = {
+        "FIT_CHART": "$(location " + _CHART + ")",
+        "FIT_REPORT": "$(location :fit-aces-" + _EV0 + "[report])",
+        "FIT_IMAGE": "$(location :fit-aces-" + _EV0 + "[image])",
+        "DCTL_HOST": "$(location :dctl-2383-ev0-host)",
+        "DCTL_SOURCE": "$(location :dctl-2383-ev0)",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":fit_dctl_generator_sources", ":model", "//products/perceptual-grade-dctl/tests:compiler"],
+) for _ in [None] if _EV0 in _GRADES]
+
 _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
 
 [export_file(name = "target_lut", src = target, mode = "reference") for target in _PRIVATE_INPUT]
@@ -165,107 +271,4 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
     args = ["--cube", "$(location :target_lut)"],
     outputs = {"report": "cpu-timing.json"},
     tool = ":cpu_timing_runner",
-) for _ in _PRIVATE_INPUT]
-
-[generate(
-    name = "fit",
-    args = ["--cube", "$(location :target_lut)"],
-    outputs = {
-        "cube": "linear.cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT]
-
-[generate(
-    name = "fit-" + variant,
-    args = ["--cube", "$(location :target_lut)", "--variant", variant],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in ["linear-tone"]]
-
-[generate(
-    name = "fit-" + variant + "-32",
-    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "32"],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in [
-    "full-appearance-rational",
-    "full-appearance-exponential",
-]]
-
-[generate(
-    name = "fit-" + variant + "-64",
-    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "64"],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in [
-    "full-appearance-rational",
-    "full-appearance-exponential",
-]]
-
-_OUTPUT_VARIANTS = [
-    "full-" + family + "-" + gamut
-    for family in [
-        "density-rational",
-        "density-exponential",
-        "slope-rational",
-        "slope-exponential",
-        "slope-chroma-rational",
-    ]
-    for gamut in ["off", "ap1", "rec2020", "rec709"]
-]
-
-[generate(
-    name = "search-" + variant + "-64",
-    args = ["--cube", "$(location :target_lut)", "--variant", variant, "--starts", "64", "--search-only"],
-    outputs = {"fits": "fits.json"},
-    tool = ":runner",
-) for _ in _PRIVATE_INPUT for variant in _OUTPUT_VARIANTS]
-
-python_library(
-    name = "output_report",
-    srcs = {"output_report.py": "src/output_report.py"},
-    base_module = "color_tools.perceptual_grade_lut_fit",
-    deps = [":model", ":contribution_report"],
-)
-
-python_binary(
-    name = "output_report_runner",
-    main_module = "color_tools.perceptual_grade_lut_fit.output_report",
-    deps = [":output_report"],
-)
-
-[generate(
-    name = "fit-" + variant + "-64",
-    args = [
-        "--cube", "$(location :target_lut)",
-        "--variant", variant,
-        "--fits", "$(location :search-" + variant + "-64[fits])",
-    ],
-    outputs = {
-        "cube": variant + ".cube",
-        "report": "report.json",
-        "residuals": "residuals.npy",
-    },
-    tool = ":output_report_runner",
-) for _ in _PRIVATE_INPUT for variant in _OUTPUT_VARIANTS]
-
-[output_comparison(
-    name = "output-comparison-64",
-    fits = {variant: ":fit-" + variant + "-64" for variant in _OUTPUT_VARIANTS},
-    tool = ":output_report_runner",
 ) for _ in _PRIVATE_INPUT]

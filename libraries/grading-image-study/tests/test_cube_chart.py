@@ -1,4 +1,4 @@
-"""Tests for the stratified 1024 appearance chart sampler."""
+"""Tests for stratified appearance chart sampling and the fit split."""
 
 import json
 from pathlib import Path
@@ -10,9 +10,35 @@ import numpy as np
 
 import generate_appearance_chart as chart
 from color_tools.color_core import aces2, linear
+from color_tools.grading_image_study.chart_io import fingerprint, read_rgb
 
 
 class CubeChartTests(unittest.TestCase):
+    def test_fit_chart_preserves_samples_and_splits_each_sobol_region_before_shuffle(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plain, _ = chart.generate(root / "plain", 256, "cube-regions")
+            image, catalog = chart.generate(root / "split", 256, "cube-regions", fit_split=True)
+            metadata = json.loads(catalog.read_text())
+            with np.load(image.parent / "split.npz", allow_pickle=False) as split:
+                region, holdout = split["region"], split["holdout"]
+            rgb, _ = read_rgb(image)
+            original, _ = read_rgb(plain)
+            np.testing.assert_array_equal(rgb, original)
+            pixels = np.stack(rgb, axis=-1).reshape(-1, 3)
+            self.assertEqual(len(np.unique(pixels, axis=0)), 65536)
+            self.assertEqual(fingerprint(pixels, region, holdout),
+                             metadata["fit_split"]["chart_sha256"])
+            self.assertEqual(holdout.dtype, np.dtype(bool))
+            order = np.random.Generator(np.random.PCG64(chart.SHUFFLE_SEED)).permutation(65536)
+            start = 0
+            for i, count in enumerate([16384, 13107, 3277]):
+                block = order[start:start + 2 * count]
+                self.assertTrue(np.all(region[block] == i))
+                self.assertFalse(np.any(holdout[block[:count]]))
+                self.assertTrue(np.all(holdout[block[count:]]))
+                start += 2 * count
+
     def test_1024_chart_region_counts_use_largest_remainder(self):
         self.assertEqual(
             chart._region_counts(1024 * 1024),

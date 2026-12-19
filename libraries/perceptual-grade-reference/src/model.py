@@ -11,12 +11,6 @@ from .dctl_stages import (ToneStageSettings, AdaptanceSettings,
                            AppearanceStage)
 from .warp6 import Warp6Settings, Warp6
 from ..color_core.scaled import Scalar as S, dot
-from .export import (
-    OutputCompressionSettings, OutputDensitySettings, apply_output_effects, inverse_output_effects,
-)
-from .cube import context as cube_context
-from ..perceptual_grade_core.model.hk_guard import guard
-from .responses import State
 
 
 WHITES = {'D65': (.3127, .329), 'D60': (.32161671, .33761992), 'ACES': (.32168, .33767),
@@ -44,14 +38,10 @@ class Settings:
     tone: ToneStageSettings = field(default_factory=ToneStageSettings)
     adaptance: AdaptanceSettings = field(default_factory=AdaptanceSettings)
     appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
-    output_compression: OutputCompressionSettings = field(default_factory=OutputCompressionSettings)
-    output_density: OutputDensitySettings = field(default_factory=OutputDensitySettings)
 
     def __post_init__(self):
-        for name, kind in (("warp", Warp6Settings), ("tone", ToneStageSettings),
-                           ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings),
-                           ("output_compression", OutputCompressionSettings),
-                           ("output_density", OutputDensitySettings)):
+        for name, kind in (("linear", LinearSettings), ("warp", Warp6Settings), ("tone", ToneStageSettings),
+                           ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings)):
             value = getattr(self, name)
             if isinstance(value, dict):
                 object.__setattr__(self, name, kind(**value))
@@ -146,16 +136,11 @@ def linear_matrix(settings, white):
 
 
 class Model:
-    def __init__(self, settings=Settings(), space='Linear Rec.709', *, hk_guard=True):
+    def __init__(self, settings=Settings(), space='Linear Rec.709'):
         if settings.white not in WHITES or space not in RGB_SPACES:
             raise ValueError('Unknown grading white or RGB space')
         if settings.white != 'D65' or settings.tone.reference_nits != 203.:
-            raise ValueError('Only cached D65 / 203 nits is supported')
-        if not isinstance(settings.output_compression, OutputCompressionSettings):
-            raise ValueError('Unknown output compression settings schema')
-        if not isinstance(settings.output_density, OutputDensitySettings):
-            raise ValueError('Unknown output density settings schema')
-        self.hk_guard = bool(hk_guard)
+            raise ValueError('Grading requires D65 and a 203 nit reference white')
         self.settings, self.space = settings, space
         self.white = xyz_from_xy(WHITES[settings.white])
         rgb_white = xyz_from_xy(colour.RGB_COLOURSPACES[RGB_SPACES[space]].whitepoint)
@@ -192,10 +177,6 @@ class Model:
         self.native_to_xyz = self.cones_to_xyz @ np.linalg.inv(self.native_matrix)
 
     @property
-    def boundary(self):
-        return cube_context(self.fl, self.aw, self.native_matrix)
-
-    @property
     def nonlinear_active(self):
         return (self.warp.settings.active or self.tone_stage.active
                 or self.adaptance_stage.active or self.appearance_stage.active)
@@ -228,19 +209,7 @@ class Model:
             raise ValueError('Input must contain finite triples')
         return values
 
-    def _export_wire(self, wire):
-        """Run H-K repair and Output effects in physical cone-response coordinates."""
-        source = state_from_response(wire, self.aw)
-        physical = (State(*guard(source.q, source.energy, source.energy))
-                    if self.hk_guard else source)
-        mapped = apply_output_effects(physical, self.settings.output_density,
-                                      self.settings.output_compression)
-        changed = (mapped.energy != source.energy) | np.any(mapped.q[..., 1:] != source.q[..., 1:], axis=-1)
-        if not np.any(changed):
-            return wire
-        return np.where(changed[..., None], response_from_state(mapped, self.aw), wire)
-
-    def _forward(self, values, input_matrix, output_matrix, apply_linear=True, export=True):
+    def _forward(self, values, input_matrix, output_matrix, apply_linear=True):
         values = self._triples(values)
         input_white = np.linalg.solve(input_matrix, self.white)
         xyz = (values[..., 1, None] * self.white
@@ -253,28 +222,22 @@ class Model:
             source = state_from_response(open_wire(wire), self.aw)
             graded = self.grade_state(source)
             wire = close_chart(response_from_state(graded, self.aw))
-        if export:
-            wire = self._export_wire(wire)
         cones = expand_wire(wire, self.fl)
-        xyz = self.white * cones[..., 1, None] + (cones - cones[..., 1, None]) @ self.cones_to_xyz.T
+        xyz = cones[..., 1, None] * self.white + (cones - cones[..., 1, None]) @ self.cones_to_xyz.T
         output_white = output_matrix @ self.white
         return (xyz[..., 1, None] * output_white
                 + (xyz - xyz[..., 1, None] * self.white) @ output_matrix.T)
 
-    def forward_native(self, values, export=True, apply_linear=True):
+    def forward_native(self, values, *, apply_linear=True):
         """Evaluate signed AP1 input and return AP1 RGB at the same boundary."""
         return self._forward(values, self.native_to_xyz, np.linalg.inv(self.native_to_xyz),
-                             apply_linear=apply_linear, export=export)
+                             apply_linear=apply_linear)
 
     def inverse_prior(self, xyz):
-        """Analytic preimage where Output's physical repair is inactive."""
+        """Analytic preimage of the signed open Grade."""
         xyz = self._triples(xyz)
         cones = xyz[..., 1, None] + ((xyz - xyz[..., 1, None] * self.white) @ CAT16.T) / self.white_cones
         wire = cone_wire(cones, self.fl)
-        physical = state_from_response(wire, self.aw)
-        physical = inverse_output_effects(physical, self.settings.output_density,
-                                          self.settings.output_compression)
-        wire = response_from_state(physical, self.aw)
         if self.nonlinear_active:
             state = self.inverse_grade_state(state_from_response(open_wire(wire), self.aw))
             wire = close_chart(response_from_state(state, self.aw))

@@ -11,23 +11,30 @@ Warp uses six fixed input hue anchors at 30°, 90°, 150°, 210°, 270° and
 330°. At each anchor, radial and perpendicular Spread and Hue Offset form a
 2×2 matrix. Neighboring matrices and Exposure stops interpolate linearly by
 input hue, including across the 330°–30° boundary. The matrix acts on the
-opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together, using
-pre-matrix chroma \(C\):
+opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together using
+pre-matrix saturation \(S=C/|J_A|\).
 
 $$
-w=\frac{C^2}{C^2+(h|J_A|)^2},\qquad g=2^{ew}.
+w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.
 $$
 
-Here \(e\) is the interpolated Exposure in stops and \(h\) is the
-Half-Influence Saturation, default 0.25. Exact neutrals receive unit gain.
-The common scale preserves the post-matrix chroma-to-lightness ratio.
+Here \(e\) is the interpolated Exposure in stops and \(h\) is the shared
+Neutral Protection setting, which defaults to 0.25. At \(S=h\), half the
+selected exposure applies. The curve starts at zero for neutral colors and
+approaches one as saturation increases. At zero lightness, chromatic colors
+receive the full exposure. Exact neutrals receive unit gain. The common scale
+preserves the post-matrix chroma-to-lightness ratio.
+
+![Warp Exposure effectiveness across saturation](../assets/figures/warp-exposure-effectiveness.svg)
+
+<p class="figure-caption">Exposure effectiveness fades from zero at neutral to one at high saturation, with half influence at the selected saturation.</p>
 
 Every accepted Warp must have positive sector determinants, positive angular
 derivative and one turn around the hue circle. Blender projects edits onto
 its certified reachable region. The DCTL checks admissibility and propagates
 an invalid result for settings that fail. A conservative exact-real witness
 covers all anchors simultaneously with spreads within ±10%, hue offsets
-within ±12°, and the full allowed Exposure and half-influence ranges. The
+within ±12°, and the full Exposure and Neutral Protection ranges. The
 wider runtime checks use sector-specific bounds. See the
 [Warp projection policy](../development/policies.md#warp-projection-certify-each-complete-grade)
 and [forward and inverse mathematics](../development/forward-inverse-math.md).
@@ -37,23 +44,17 @@ and [forward and inverse mathematics](../development/forward-inverse-math.md).
 After Tone, Adaptance interpolates four a/b destinations at the output
 Shadows, Midtones, White and Highlights anchors using \(|J_A|\). Below the
 first anchor the destination fades linearly to zero at black. Above the last
-anchor it remains constant. A bounded scalar displacement moves neutral
-colors to the selected destination and limits its reach into chromatic colors.
-Write \(p=(a,b)\), let \(T\) be the interpolated target, and set
-\(R=h|J_A|\) using Adaptance's own Half-Influence Saturation. The forward
-step for a nonzero target is
+anchor it remains constant. For opponent coordinates \(p=(a,b)\) and
+interpolated target \(T(|J_A|)\), the forward and inverse steps are
 
 $$
-W(p)=\frac{R^2+\tfrac54\|T\|^2}
-{R^2+\|T\|^2+\|p+T/2\|^2},\qquad p'=p+T\,W(p).
+p'=p+T(|J_A|),\qquad p=p'-T(|J_A|).
 $$
 
-A zero target gives the identity. A nonzero target maps \(0\) to \(T\)
-and \(-T\) to \(0\), keeping the perpendicular coordinate and signed energy.
-In the small-tint limit the weight approaches \(R^2/(R^2+C^2)\), the
-complement of Warp's exposure weight for the same slider value. A finite
-target broadens and recenters this profile. Forward evaluation uses only
-arithmetic. The inverse solves for one scalar in \([0,5/4]\).
+Signed achromatic lightness and energy stay fixed, so the inverse uses the
+same target. A neutral moves to \(T\) and \(-T\) moves to neutral.
+At a given lightness, the distance between any two opponent vectors stays
+constant even when their individual hues and chromas change.
 
 ![Adaptance destinations across tone](../assets/figures/adaptance-targets.svg)
 
@@ -61,7 +62,8 @@ arithmetic. The inverse solves for one scalar in \([0,5/4]\).
 
 ## Appearance
 
-Appearance changes chroma at fixed \(J_A\) and hue. It applies
+Appearance preserves hue. Its first two adjustments hold \(J_A\) fixed.
+The last adjustment can also change lightness. First, apply
 **Saturation Contrast** around the **Saturation Pivot**. Contrast holds the
 pivot fixed and defaults to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
 chroma is
@@ -96,7 +98,7 @@ The resulting chroma is
 
 $$
 k=\frac{35}{75\cdot9}j,\qquad
-C_{\rm out}=C_c\,2^{t\,C_c/(C_c+k)}.
+C_t=C_c\,2^{t\,C_c/(C_c+k)}.
 $$
 
 At nonzero lightness this adjustment fades near gray and approaches the
@@ -108,6 +110,48 @@ adjustments default to zero.
 
 <p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
 
-After the chart closes, Blender and the default reference model perform
-H–K repair and apply Density and optional saturation compression. Resolve
-uses the selected [XYZ Output variant](hk-guard.md).
+### Rational chroma slope
+
+The final shoulder starts at the **Saturation Knee**. Decode its compressed
+position \(u\) to a raw saturation \(s\) using the same scale as the pivot.
+
+$$
+s=\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
+$$
+
+For \(C_t\le s j\), or strength \(q=0\), the shoulder is the identity.
+Otherwise, let \(r\) be **Compression Slope**. For \(j>0\), the path holds
+\(F(j)-r C\) constant, with a fixed join at \(A=60\).
+
+$$
+F(j)=\begin{cases}
+2A-A^2/j, & 0<j<A,\\
+j, & j\ge A.
+\end{cases}
+$$
+
+The reciprocal curve meets the straight line with unit derivative.
+The lightness change per unit chroma is \(r(j/A)^2\) below the join and
+\(r\) above it. The slope eases to zero at black. It stays constant through
+highlights, including values beyond the LUT cube’s white point.
+
+Find the intersection with \(C=s j\) by solving
+\(F(j_0)-r s j_0=F(j)-r C_t\). The constraint \(|r|s\le0.90\)
+ensures a unique solution because \(F'(j)\ge1\). For zero lightness,
+take \(j_0=j_{\rm out}=0\) and change only chroma.
+
+With \(C_0=s j_0\), compress the excess \(e=C_t-C_0\) and recover lightness.
+
+$$
+C_{\rm out}=C_0+\frac{e}{1+q e/100},\qquad
+F(j_{\rm out})=F(j)+r(C_{\rm out}-C_t)\quad(j>0).
+$$
+
+Restore the input sign of \(J_A\) and scale the opponent coordinates by
+the chroma ratio. Inverse Appearance finds the same intersection and
+recovers \(e=e_{\rm out}/(1-q e_{\rm out}/100)\) before undoing the
+two earlier adjustments. A nonpositive denominator means the requested
+chroma lies outside the shoulder’s range.
+
+After the chart closes, Resolve, Blender, the fitter and the reference model
+share the same [RGB Output compression](hk-guard.md).

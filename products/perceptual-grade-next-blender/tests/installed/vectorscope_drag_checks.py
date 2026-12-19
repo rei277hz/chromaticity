@@ -20,9 +20,15 @@ class ExpectedGrade:
     def __init__(self, extension):
         prepare = importlib.import_module(extension.__name__ + ".kernel.prepare").prepare
         self.prepare = lru_cache(maxsize=8)(prepare)
+        self.output = importlib.import_module(extension.__name__ + ".kernel.output")
+
+    def analyze(self, settings, pixels):
+        grade = self.prepare(settings)
+        rgb = self.output.output_rgb(grade.forward_rgb(pixels))
+        return rgb, grade.appearance_from_rgb(rgb)
 
     def pixel(self, settings, color):
-        return self.prepare(settings).forward_rgb(np.asarray(color).reshape(1, 1, 4))[0, 0]
+        return self.analyze(settings, np.asarray(color).reshape(1, 1, 4))[0][0, 0]
 
 
 def encoded_rgb(color, exposure=0.0):
@@ -205,6 +211,15 @@ class ScopePointer:
         if control.startswith("resize_"):
             x, y, width, height = box["resize_grips"][control.removeprefix("resize_")]
             return x + width / 2, y + height / 2
+        if control in self.nodes.OUTPUT_LIMITS:
+            output = self.ui.display.output_geometry
+            space, settings, _ = self.nodes._scope_output_settings(node)
+            if control == "roll_off":
+                x, y, width, height = box["roll_off"]
+                return x + width * output.roll_off_position(settings.roll_off), y + height / 2
+            guides = output.guides(box["output"], space, settings, box["scale"])
+            return next(tick.center for guide in guides for tick in (guide.threshold, guide.limit)
+                        if tick.field == control)
         if control == "curve":
             settings = self.settings(node).tone
             tone = geometry.tone_model(settings)
@@ -237,10 +252,7 @@ class ScopePointer:
             key = self.ui.editor.key(self.window, self.area)
             preferences = self.ui._editors[key]
             tone_index = None if preferences.warp_tone == 4 else preferences.warp_tone
-            view = self.ui.display.warp_geometry.web(
-                settings.warp, settings.adaptance, settings.tone,
-                tone_index,
-            )
+            view = self.ui.display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone)
             index = (preferences.warp_anchor if preferences.warp_anchor is not None else 0)
             if control == "warp_center":
                 assert tone_index is not None, "All view must not expose an editable Adaptance center"
@@ -370,7 +382,8 @@ class ScopePointer:
     def drag_control(self, control, node, delta, *, cancel=False):
         start = self.control_point(control, node)
         end = tuple(value + change for value, change in zip(start, delta))
-        before = self.settings(node)
+        snapshot = self.nodes._output_settings if control in self.nodes.OUTPUT_LIMITS else self.settings
+        before = snapshot(node)
         window_key = self.window.as_pointer()
         yield from self.press_at(start, control, node)
         self.event_at("MOUSEMOVE", "NOTHING", end)
@@ -378,7 +391,7 @@ class ScopePointer:
         while self.nodes._gesture_token(window_key) is None:
             assert self.clock.now() < deadline, ("Gizmo control did not begin", control)
             yield .05
-        after = self.settings(node)
+        after = snapshot(node)
         assert before != after, ("Gizmo control did not edit settings", control)
         if cancel:
             self.event_at("ESC", "PRESS", end)
@@ -388,7 +401,7 @@ class ScopePointer:
         while self.nodes._gesture_token(window_key) is not None:
             assert self.clock.now() < deadline, ("Gizmo control did not finish", control)
             yield .05
-        assert self.settings(node) == (before if cancel else after), control
+        assert snapshot(node) == (before if cancel else after), control
         return after
 
     def settings(self, node):

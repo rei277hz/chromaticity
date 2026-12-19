@@ -86,18 +86,25 @@ python_test(
 
 python_test(
     name = "numerical",
-    srcs = ["test_chroma_slope.py", "test_numerical.py", "test_stage_chain.py"],
+    srcs = ["test_numerical.py", "test_stage_chain.py"],
     base_module = "tests.dctl",
     deps = [":support"],
+)
+
+python_library(
+    name = "compiler",
+    srcs = {"compiler.py": "support/compiler.py"},
+    base_module = "tests.support",
+    resources = {
+        "float3.h": "//tools/dctl-testing:float3_shim",
+        "compilers.json": ":compilers",
+    },
+    visibility = ["//libraries/perceptual-grade-lut-fit:dctl-2383-ev0-test"],
 )
 
 python_test(
     name = "portability",
     srcs = ["test_portability.py"],
     base_module = "tests.dctl",
-    resources = {
-        "float3.h": "//tools/dctl-testing:float3_shim",
-        "compilers.json": ":compilers",
-    },
-    deps = [":support"],
+    deps = [":compiler", ":support"],
 )

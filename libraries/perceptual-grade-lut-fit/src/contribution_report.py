@@ -52,7 +52,7 @@ def attribution(best, stages, knockouts):
 
 
 def freeze_loss(settings, config, scene, targets, weights):
-    active, fixed, _, _ = model.policy(config)
+    active, fixed, _ = model.policy(config)
     theta = np.where(active, settings, fixed)
     if not warp.certified(theta[full.WARP]):
         return {"loss": None, "reason": "uncertified Warp after freezing"}
@@ -131,13 +131,11 @@ def report(cube_path, fits, historical=None):
         expected = list(STARTS) if c.degrees else [None]
         if [row["start"] for row in records[c.key]] != expected:
             raise ValueError(f"Incomplete matched starts for {c.key}")
-        active, fixed, _, _ = model.policy(c)
+        active, fixed, _ = model.policy(c)
         for row in records[c.key]:
             native = np.array(row["settings"])
             full.to_unit(native)
             np.testing.assert_array_equal(native[~active], fixed[~active])
-            if c.tied_exposure:
-                np.testing.assert_array_equal(native[model.WARP_STOPS], native[model.WARP_STOPS[0]])
             if c.fixed_tone_scale:
                 np.testing.assert_allclose(np.mean(np.log(native[model.LANDMARKS] / fixed[model.LANDMARKS])),
                                            0., rtol=0., atol=2e-12)
@@ -163,8 +161,8 @@ def report(cube_path, fits, historical=None):
             np.testing.assert_allclose(record["jax_loss"], loss, rtol=2e-4, atol=1e-4,
                                        err_msg=f"Differentiable and independent replay disagree for {c.key}")
         configurations_out[c.key] = {
-            "families": sorted(c.families), "degrees": c.degrees, "tied_exposure": c.tied_exposure,
-            "fixed_tone_scale": c.fixed_tone_scale, "fixed_high_gate": c.high_gate,
+            "families": sorted(c.families), "degrees": c.degrees,
+            "fixed_tone_scale": c.fixed_tone_scale,
             "winner": record["start"], "loss": loss, "change_percent": 100 * (loss - reference) / reference,
             "scores": evaluate(record["settings"]), "starts": records[c.key],
         }
@@ -286,7 +284,7 @@ def markdown(data):
                                 f"{row['shapley']:+.5f}",
                                 f"{row['shapley_rank']} ({rank_range(row['leave_out_shapley_ranks'])})"]
            for row in sorted(data["stages"], key=lambda r: r["shapley_rank"])])
-    lines.extend(["Shapley credit averages a stage’s marginal improvement across all six-stage orderings. "
+    lines.extend(["Shapley credit averages a stage’s marginal improvement across all stage orderings. "
                   "The credits sum to the measured improvement from the all-locked reference.", ""])
     table("Control families", columns + ["Rank (LOO)", "Off-grid mean ΔE", "Off-grid P95 ΔE"],
           [knockout_row(row) + [f"{row['rank']} ({rank_range(row['leave_out_ranks'])})",
@@ -313,31 +311,22 @@ def markdown(data):
                          f"{excess} relative to the sum of their individual costs.")
         lines.append("")
 
-    regional = []
-    for row in data["substitutions"]["Hue exposure and density"]["rows"]:
-        for start in range(0, 360, 60):
-            region = configs[row["configuration"]]["scores"]["regions"][f"{start}<=h<{start+60}"]
-            regional.append([", ".join(row["enabled"]) or "Neither", f"{start}–{start+60}°",
-                             *region_values(region)])
-    table("Hue exposure and density by target hue", ["Adjustable", "Hue", "Count", "P95 ΔE", "Mean ΔJ′",
-                                                     "Mean ΔC′"], regional)
     gray = []
     chromatic = []
-    for gate in ("0.25", "1"):
-        for row in data["substitutions"][f"Source white and Adaptance (gate {gate})"]["rows"]:
-            if "Adaptance" in row["enabled"]:
-                score = configs[row["configuration"]]["scores"]
-                bands = score["gray_by_lightness"]
-                lightness = ("J<25", "25<=J<50", "50<=J<75", "J>=75")
-                for label, band in zip(lightness, bands, strict=True):
-                    gray.append([gate, ", ".join(row["enabled"]), label, *region_values(band)])
-                for label in (*(f"{level}, C<5" for level in lightness), "C>=25"):
-                    region = score["regions"][label]
-                    chromatic.append([gate, ", ".join(row["enabled"]), label, *region_values(region)])
-    table("Source white and Adaptance on the gray ramp", ["Gate", "Adjustable", "Target J′", "Count",
-                                                          "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], gray)
-    table("Source white and Adaptance by lightness and chroma", ["Gate", "Adjustable", "Target region", "Count",
-                                                               "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], chromatic)
+    for row in data["substitutions"]["Source white and Adaptance"]["rows"]:
+        if "Adaptance" in row["enabled"]:
+            score = configs[row["configuration"]]["scores"]
+            bands = score["gray_by_lightness"]
+            lightness = ("J<25", "25<=J<50", "50<=J<75", "J>=75")
+            for label, band in zip(lightness, bands, strict=True):
+                gray.append([", ".join(row["enabled"]), label, *region_values(band)])
+            for label in (*(f"{level}, C<5" for level in lightness), "C>=25"):
+                region = score["regions"][label]
+                chromatic.append([", ".join(row["enabled"]), label, *region_values(region)])
+    table("Source white and Adaptance on the gray ramp", ["Adjustable", "Target J′", "Count",
+                                                        "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], gray)
+    table("Source white and Adaptance by lightness and chroma", ["Adjustable", "Target region", "Count",
+                                                                "P95 ΔE", "Mean ΔJ′", "Mean ΔC′"], chromatic)
 
     lines.extend(["## Scoring and search limits", "",
                   f"The uniform diagnostic covers {data['off_grid']['cell_interiors']:,} interior points, "

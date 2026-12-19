@@ -22,13 +22,13 @@ class GradePreparationTimingReportTests(unittest.TestCase):
     def test_summarize_separates_components_builds_and_uploads(self):
         report = {"samples": [
             {
-                "preparation": {"linear": 0.1, "tone": 0.2, "boundary": 0.01, "join": 0.21},
+                "preparation": {"linear": 0.1, "tone": 0.2, "join": 0.21},
                 "preparation_total_seconds": 0.23,
                 "kernel_build": {"ShaderNodeTree": 0.5, "CompositorNodeTree": 0.6},
                 "texture_uploads": [{"seconds": 0.05}],
             },
             {
-                "preparation": {"linear": 0.2, "tone": 0.3, "boundary": 0.01, "join": 0.31},
+                "preparation": {"linear": 0.2, "tone": 0.3, "join": 0.31},
                 "preparation_total_seconds": 0.34,
                 "kernel_build": {"ShaderNodeTree": 0.7, "CompositorNodeTree": 0.8},
                 "texture_uploads": [{"seconds": 0.07}],
@@ -42,7 +42,7 @@ class GradePreparationTimingReportTests(unittest.TestCase):
     def test_report_has_no_performance_threshold(self):
         report = {"blender": "test", "samples": [{
             "tone": "reset",
-            "preparation": {"linear": 0.01, "tone": 0.02, "boundary": 0.0, "join": 0.02},
+            "preparation": {"linear": 0.01, "tone": 0.02, "join": 0.02},
             "preparation_total_seconds": 0.03,
             "kernel_build": {"ShaderNodeTree": 0.2, "CompositorNodeTree": 0.3},
             "texture_uploads": [],

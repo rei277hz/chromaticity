@@ -51,6 +51,15 @@ class TemplateReceiptTests(unittest.TestCase):
             with self.subTest(variant=key):
                 inspect(receipt, key)
 
+    def test_grade_decode_reconstructs_the_three_cone_responses_once(self):
+        for tree_type, stages in self.report["grade_node_attribution"].items():
+            with self.subTest(tree_type=tree_type):
+                decode = set(stages["decode_aux"])
+                nodes = self.report["structure_receipts"][f"grade:{tree_type}"]["nodes"]
+                projections = [node for node in nodes if node["name"] in decode
+                               and node["properties"].get("operation") == "DOT_PRODUCT"]
+                self.assertEqual(len(projections), 3)
+
     def test_all_template_receipts_survive_native_append(self):
         store = node_templates.TemplateStore()
         manifest, records = store._contract()

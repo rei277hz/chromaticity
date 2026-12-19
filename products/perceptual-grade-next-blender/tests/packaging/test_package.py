@@ -8,8 +8,8 @@ import zipfile
 
 
 EMITTER_MODULES = frozenset({
-    "kernel.graph", "kernel.color_graph", "kernel.guard_graph",
-    "kernel.stage2_graph", "kernel.persistent", "kernel.stack_lut_graph",
+    "kernel.graph", "kernel.color_graph", "kernel.output_graph",
+    "kernel.grade_graph", "kernel.persistent", "kernel.stack_lut_graph",
     "kernel.stack_graph", "kernel.wrapper_graph", "kernel.stack_shader_emitter",
     "kernel.parameter_color", "kernel.compositor_output",
 })
@@ -96,7 +96,7 @@ class PackageTests(unittest.TestCase):
                 "kernel/__init__.py",
                 "kernel/prepare.py",
                 "kernel/lut.py",
-                "kernel/stage2_bindings.py",
+                "kernel/grade_bindings.py",
                 "kernel/node_templates.py",
                 "kernel/grade_stack.glsl",
                 "kernel/node_templates.blend",
@@ -138,7 +138,8 @@ class PackageTests(unittest.TestCase):
             self.assertNotIn(b"PG_OT_start_drag_trace", nodes_source)
             self.assertNotIn(b"PG_OT_stop_drag_trace", nodes_source)
             self.assertNotIn(b"draw_trace_menu", nodes_source)
-            self.assertIn("kernel/output_boundary.npz", names)
+            self.assertNotIn("kernel/output_boundary.npz", names)
+            self.assertIn("kernel/output.py", names)
             manifest = tomllib.loads(archive.read("blender_manifest.toml").decode())
             self.assertEqual(manifest["id"], "perceptual_grade")
             self.assertEqual(manifest["name"], "Perceptual Grade")

@@ -5,6 +5,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy.optimize import minimize
 
 from color_tools.perceptual_grade_lut_fit import cube, linear, metric, objective, optimizer, oracle
 
@@ -17,7 +18,7 @@ class FitTests(unittest.TestCase):
         codes = grid[:, [2, 0, 1]] * [0.3, 0.6, 0.7]
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "synthetic.cube"
-            cube.write_cube(path, codes)
+            np.savetxt(path, codes, header="LUT_3D_SIZE 3\nLUT_3D_INPUT_RANGE 0 1", comments="")
             read_grid, read_codes = cube.load_cube(path, expected_size=3)
             np.testing.assert_array_equal(read_grid, grid)
             np.testing.assert_allclose(read_codes, codes)
@@ -30,8 +31,10 @@ class FitTests(unittest.TestCase):
         _, target = oracle.replay(settings, ap1)
         z0 = np.array(linear.to_unit(linear.DEFAULTS))
         compiled = objective.unit_value_gradient.lower(z0, ap1, target).compile()
-        fit = optimizer.solve(compiled, z0, ap1, target)
-        _, restored = oracle.replay(fit["settings"], ap1)
+        fit = minimize(compiled, z0, args=(ap1, target), method="L-BFGS-B", jac=True,
+                       bounds=[(0., 1.)] * len(z0),
+                       options={"maxiter": 350, "maxls": 35, "ftol": 1e-12, "gtol": 1e-6})
+        _, restored = oracle.replay(linear.from_unit(fit.x), ap1)
         self.assertLess(optimizer.statistics(restored - target)["loss"], 1e-5)
 
     def test_nine_gradient_directions(self):

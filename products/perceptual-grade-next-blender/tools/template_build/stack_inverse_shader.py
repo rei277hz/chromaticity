@@ -11,20 +11,14 @@ float peak_component(vec3 value) {
 }
 
 mat2 warp_matrix(int sector) {
-    vec4 p = parameter_at(warp_base + 2 * sector);
-    float phi = radians(30.0 + 60.0 * float(sector));
-    float radial = phi + radians(p.z);
-    float tangent = phi + radians(parameter_at(warp_base + 2 * sector + 1).x);
-    mat2 basis = mat2(cos(phi), sin(phi), -sin(phi), cos(phi));
-    mat2 destination = mat2((1.0 + .01*p.y) * vec2(cos(radial), sin(radial)),
-                            (1.0 + .01*p.w) * vec2(-sin(tangent), cos(tangent)));
-    return destination * transpose(basis);
+    vec4 rows = parameter_at(warp_base + 2 * sector + 1);
+    return mat2(rows.xz, rows.yw);
 }
 
 vec3 inverse_warp(vec3 chart) {
     if (all(equal(chart.yz, vec2(0.0)))) return chart;
     float hue = degrees(atan(chart.z, chart.y));
-    float wanted = mod(hue - 30.0 - parameter_at(warp_base).z, 360.0);
+    float wanted = mod(hue - 30.0 - parameter_at(warp_base).y, 360.0);
     int sector = 0;
     float gap = 0.0;
     vec4 a, b;
@@ -32,7 +26,7 @@ vec3 inverse_warp(vec3 chart) {
         sector = i;
         a = parameter_at(warp_base + 2*i);
         b = parameter_at(warp_base + 2*((i+1)%6));
-        gap = mod(60.0 + b.z - a.z, 360.0);
+        gap = mod(60.0 + b.y - a.y, 360.0);
         if (wanted < gap || i == 5) break;
         wanted -= gap;
     }
@@ -44,7 +38,7 @@ vec3 inverse_warp(vec3 chart) {
         float mid = (lo + hi) * .5;
         float angle = radians(origin + 60.0*mid);
         vec2 ray = (left + mid*delta) * vec2(cos(angle), sin(angle));
-        float relative = degrees(atan(ray.y, ray.x)) - (origin + a.z);
+        float relative = degrees(atan(ray.y, ray.x)) - (origin + a.y);
         relative = mod(relative - .5*gap + 180.0, 360.0) + .5*gap - 180.0;
         if (relative < wanted) lo = mid; else hi = mid;
     }
@@ -72,69 +66,22 @@ vec3 inverse_tone(vec3 chart) {
 }
 
 vec3 inverse_adaptance(vec3 chart) {
-    vec2 controls = parameter_at(adaptance_scalars).xy;
-    if (controls.y == 0.0) return chart;
-    float height = abs(chart.x);
-    vec2 target = adaptance_target(height).xy;
-    if (all(equal(target, vec2(0.0)))) return chart;
-    if (all(equal(chart.yz, target))) return vec3(chart.x, 0.0, 0.0);
-    if (all(equal(chart.yz, vec2(0.0)))) return vec3(chart.x, -target);
-    float reach = controls.x * height;
-    float scale = max(reach, max(max(abs(chart.y), abs(chart.z)), max(abs(target.x), abs(target.y))));
-    vec2 tint = target / scale;
-    vec2 opponent = chart.yz / scale;
-    float tint_squared = dot(tint, tint);
-    float r = reach / scale;
-    float base = r*r + tint_squared;
-    float numerator = base + .25*tint_squared;
-    float lo = 0.0, hi = 1.25;
-    for (int j = 0; j < 32; ++j) {
-        float m = .5*(lo + hi);
-        vec2 midpoint = opponent + (.5 - m)*tint;
-        if (m*(base + dot(midpoint, midpoint)) < numerator) lo = m; else hi = m;
-    }
-    vec2 midpoint = opponent + (.5 - .5*(lo + hi))*tint;
-    chart.yz -= (numerator / (base + dot(midpoint, midpoint)))*target;
+    chart.yz -= adaptance_target(abs(chart.x)).xy;
     return chart;
 }
 
 vec3 inverse_appearance(vec3 chart) {
+    if (parameter_at(appearance_tone).w == 0.0) return chart;
     float chroma = length(chart.yz);
-    if (parameter_at(appearance_tone).w == 0.0 || chroma == 0.0) return chart;
+    if (chroma == 0.0) return chart;
     // The total radial gain is bounded below by .1*2^-4.
     float lo = 0.0, hi = chroma * 160.0;
     for (int j = 0; j < 32; ++j) {
         float mid = .5*(lo + hi);
-        float mapped = stage_appearance6(vec3(chart.x, mid, 0.0)).y;
+        float mapped = appearance_radius(chart.x, mid);
         if (mapped < chroma) lo = mid; else hi = mid;
     }
     chart.yz *= (.5*(lo + hi)) / chroma;
-    return chart;
-}
-
-vec3 inverse_export(vec3 chart) {
-    vec4 controls = parameter_at(output_scalars);
-    float h = abs(chart.x), chroma = length(chart.yz);
-    if (parameter_at(output_flags).x != 0.0 && chroma > h * controls.z) {
-        float excess = chroma - h*controls.z;
-        float width = h*(controls.w - controls.z);
-        // Beyond the asymptote, retain the closest finite candidate and
-        // expose its reconstruction residual with the inverse receipt.
-        if (excess < width && width > 0.0) {
-            float source = h*controls.z + width*(excess/(width-excess));
-            chart.yz *= source/chroma;
-            chroma = source;
-        }
-    }
-    if (controls.x == 0.0 || h == 0.0 || chroma == 0.0) return chart;
-    float lo = h, hi = h * pow(10.0, controls.x);
-    for (int j = 0; j < 25; ++j) {
-        float mid = .5*(lo + hi);
-        float ratio = mid*controls.y/chroma;
-        float mapped = mid * pow(10.0, -controls.x/(1.0 + ratio*ratio));
-        if (mapped < h) lo = mid; else hi = mid;
-    }
-    chart.x = sign(chart.x)*(.5*(lo + hi));
     return chart;
 }
 
@@ -148,14 +95,19 @@ vec3 inverse_linear(vec3 cones) {
 
 vec3 stack_inverse(vec3 target, out float residual) {
     vec3 cones = target_cones(target);
-    vec3 chart = open_chart(inverse_export(encode_cones(cones)));
-    chart = inverse_appearance(chart);
-    chart = inverse_adaptance(chart);
-    chart = inverse_warp(inverse_tone(chart));
-    chart = close_chart(chart);
-    vec3 candidate = inverse_linear(decode_cones(chart));
+    vec3 chart = encode_open_cones(cones);
+    vec4 restored = undo_shoulder(chart);
     vec3 prior = inverse_linear(cones);
     float tolerance = max(3e-5, 1e-4*peak_component(target));
+    if (restored.w == 0.0) {
+        // Unreachable shoulder targets use the same forward-checked prior as failed solves.
+        residual = peak_component(grade_value(prior) - target) / tolerance;
+        return prior;
+    }
+    chart = inverse_appearance(restored.xyz);
+    chart = inverse_adaptance(chart);
+    chart = inverse_warp(inverse_tone(chart));
+    vec3 candidate = inverse_linear(decode_cones(chart));
     float error = peak_component(grade_value(candidate) - target);
     if (any(isnan(candidate)) || any(isinf(candidate)) || isnan(error) || isinf(error)
             || error > tolerance) {

@@ -58,13 +58,14 @@ class LUTGPUComputeTests(unittest.TestCase):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),
-                               half_influence_saturation=.4,
+                               neutral_protection=.4,
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15))),
             appearance=AppearanceSettings(saturation_contrast=.9,
-                                          shadow_chroma=.2, tone_crossover_width=1.5),
-            output=OutputSettings(density=.06, saturation_compression=True),
+                                          shadow_chroma=.2, tone_crossover_width=1.5,
+                                          chroma_compression_strength=1.5, compression_slope=-.4,
+                                          saturation_knee=.35),
         )
         prepared, receipts = self.bake((grade, Settings()), space="Linear Rec.2020")
         cube = receipts["full"].cube
@@ -73,39 +74,83 @@ class LUTGPUComputeTests(unittest.TestCase):
         values = lut.axis()[ids] @ cube.from_lut.T
         rgba = np.column_stack((values, np.ones(len(values))))
         for item in prepared:
-            rgba = item.forward_rgb_open(rgba)
+            rgba = item.forward_rgb(rgba)
         expected = rgba[:, :3] @ cube.to_lut.T
         actual = cube.values[tuple(ids.T)]
         error = np.max(abs(actual - expected), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 2e-4)
+
+    def test_negative_slope_brightens_vertices_already_above_cube_white(self):
+        grade = Settings(
+            linear=LinearSettings(exposure=1.),
+            appearance=AppearanceSettings(chroma_compression_strength=1., saturation_knee=0.,
+                                          compression_slope=-.5),
+        )
+        (prepared,), receipts = self.bake((grade,))
+        ids = np.array(((64, 63, 62), (62, 64, 63), (63, 62, 64)))
+        source = lut.axis()[ids]
+        chart = prepared._encode(source)
+        white = prepare(Settings(space="ACEScg"))._encode(np.full(3, lut.MAXIMUM))
+        self.assertTrue(np.all(chart[:, 0] > white[0]))
+        chroma = np.hypot(chart[:, 1], chart[:, 2])
+        radius = chroma / (1. + chroma / 100.)
+        chart[:, 0] += .5 * (chroma - radius)
+        chart[:, 1:] *= (radius / chroma)[:, None]
+        expected = prepared._decode(chart)
+        actual = receipts["full"].cube.values[tuple(ids.T)]
+        np.testing.assert_allclose(actual, expected, rtol=2e-4)
 
     def test_mixed_direction_uses_each_grades_warp_pivot_and_inverts_tint(self):
         grade = Settings(
             linear=LinearSettings(exposure=.25),
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .375, -.5, .125, .25),
-                               half_influence_saturation=.125),
+                               neutral_protection=.125),
             tone=ToneSettings(fit=1, black_compression_nits=.15),
-            adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.)),
-                                        half_influence_saturation=.12),
+            adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.))),
             appearance=AppearanceSettings(saturation_contrast=.9,
-                                          shadow_chroma=-1., highlight_chroma=1.),
-            output=OutputSettings(density=.06),
+                                          shadow_chroma=-1., highlight_chroma=1.,
+                                          chroma_compression_strength=.25, compression_slope=.3,
+                                          saturation_knee=.35),
         )
-        second = replace(grade, warp=replace(grade.warp, half_influence_saturation=.75))
+        second = replace(grade, warp=replace(grade.warp, neutral_protection=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))
         result = receipts["full"]
         ids = np.array(((0, 0, 0), (15, 24, 21), (32, 31, 35), (62, 54, 60), (64, 64, 64)))
         source = lut.axis()[ids]
         recovered = result.cube.values[tuple(ids.T)]
         alpha = np.ones(len(ids))
-        expected = grades[0].forward_rgb_open(np.column_stack((source, alpha)))[:, :3]
-        reconstructed = grades[1].forward_rgb_open(np.column_stack((recovered, alpha)))[:, :3]
+        expected = grades[0].forward_rgb(np.column_stack((source, alpha)))[:, :3]
+        reconstructed = grades[1].forward_rgb(np.column_stack((recovered, alpha)))[:, :3]
         self.assertGreater(np.max(abs(source - recovered) / (1. + abs(source))), .01)
         error = np.max(abs(expected - reconstructed), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 3e-4,
                         (source.tolist(), recovered.tolist(), result.diagnostics))
         self.assertTrue(np.isfinite(result.diagnostics["inverse_max_residual"]))
+
+    def test_forward_then_inverse_crosses_the_cone_response_join(self):
+        grade = Settings(linear=LinearSettings(exposure=4.),
+                         adaptance=AdaptanceSettings(targets=((20., -10.),) * 4))
+        (forward, _), receipts = self.bake((grade, grade), directions=("FORWARD", "INVERSE"))
+        ids = np.array(((32, 32, 32), (64, 63, 60), (61, 64, 62), (64, 64, 64)))
+        source = lut.axis()[ids]
+        middle = forward.forward_rgb(np.column_stack((source, np.ones(len(ids)))))[:, :3]
+        cone_power = (forward.fl * np.abs(middle @ forward.to_cones.T)) ** .42
+        self.assertTrue(np.all(cone_power[0] < 27.13))
+        self.assertTrue(np.all(cone_power[1:].max(axis=1) > 27.13))
+        # Inverting only the exposure would leave the Adaptance tint in place.
+        self.assertGreater(np.max(np.abs(middle[-1] / 16. - source[-1])), 1.)
+        recovered = receipts["full"].cube.values[tuple(ids.T)]
+        np.testing.assert_allclose(recovered, source, rtol=3.e-4, atol=3.e-5)
+
+    def test_unreachable_chroma_is_reported_as_approximate(self):
+        grade = Settings(appearance=AppearanceSettings(
+            chroma_compression_strength=4., saturation_knee=0., compression_slope=.2))
+        _, receipts = self.bake((grade,), directions=("INVERSE",))
+        result = receipts["full"]
+        self.assertTrue(np.isfinite(result.cube.values).all())
+        self.assertGreater(result.diagnostics["inverse_approximate_vertices"], 0)
+        self.assertGreater(result.diagnostics["inverse_max_residual"], 1.)
 
     def test_singular_linear_and_gpu_failure_are_visible(self):
         grade = Settings(linear=LinearSettings(matrix=((1., 0., 0.),) * 3))

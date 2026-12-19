@@ -49,12 +49,11 @@ class DctlToneStageTests(unittest.TestCase):
 class DctlAdaptanceStageTests(unittest.TestCase):
     def setUp(self):
         target = (18.0, -12.0)
-        settings = AdaptanceSettings(targets=(target,) * 4,
-                                     half_influence_saturation=0.35)
+        settings = AdaptanceSettings(targets=(target,) * 4)
         self.stage = AdaptanceStage(settings, ToneStage())
         self.target = np.asarray(target)
 
-    def test_forward_uses_direct_rational_weight_for_signed_tones(self):
+    def test_forward_translates_signed_tones_at_every_saturation(self):
         points = np.array([
             [0.0, 0.0],
             [-18.0, 12.0],
@@ -65,15 +64,7 @@ class DctlAdaptanceStageTests(unittest.TestCase):
         for height in (-100.0, 100.0):
             state = _state(np.full(len(points), height), points)
             result = self.stage.apply_state(state)
-            reach = self.stage.settings.half_influence_saturation * abs(height)
-            target_squared = np.dot(self.target, self.target)
-            expected = []
-            for point in points:
-                middle = point + self.target / 2.0
-                weight = ((reach**2 + 1.25 * target_squared)
-                          / (reach**2 + target_squared + np.dot(middle, middle)))
-                expected.append(point + weight * self.target)
-            np.testing.assert_allclose(result.q[:, 1:], expected, rtol=2e-14, atol=2e-14)
+            np.testing.assert_allclose(result.q[:, 1:], points + self.target, rtol=2e-14, atol=2e-14)
             np.testing.assert_array_equal(result.energy, state.energy)
             np.testing.assert_array_equal(result.q[0, 1:], self.target)
             np.testing.assert_array_equal(result.q[1, 1:], 0.0)
@@ -81,22 +72,17 @@ class DctlAdaptanceStageTests(unittest.TestCase):
             restored = self.stage.apply_state(result, inverse=True)
             np.testing.assert_allclose(restored.q[:, 1:], points, rtol=2e-13, atol=3e-13)
 
-    def test_weak_tint_recovers_half_influence_and_strong_tint_stays_invertible(self):
-        for half in (0.05, 0.25, 1.0):
-            height = 100.0
-            reach = half * height
-            for tint in (1.0e-5, 100.0):
-                with self.subTest(half=half, tint=tint):
-                    settings = AdaptanceSettings(targets=((tint, 0.0),) * 4,
-                                                 half_influence_saturation=half)
-                    stage = AdaptanceStage(settings, ToneStage())
-                    points = np.array([[0.0, reach], [-0.5 * tint, 0.0], [300.0, -10.0]])
-                    source = _state(np.full(len(points), height), points)
-                    result = stage.apply_state(source)
-                    if tint < 1.0:
-                        self.assertAlmostEqual(result.q[0, 1] / tint, 0.5, places=10)
-                    restored = stage.apply_state(result, inverse=True)
-                    np.testing.assert_allclose(restored.q[:, 1:], points, atol=2e-12, rtol=2e-13)
+    def test_black_ramp_and_highlight_plateau_for_weak_and_strong_tints(self):
+        points = np.array([[0., 0.], [20., 40.], [-55., 25.], [300., -10.]])
+        for tint in (1.e-5, 100.):
+            settings = AdaptanceSettings(targets=((tint, -tint),) * 4)
+            stage = AdaptanceStage(settings, ToneStage())
+            source = _state([0., 0., -stage.anchors[0] / 2., 2. * stage.anchors[-1]], points)
+            result = stage.apply_state(source)
+            expected = points + np.outer([0., 0., .5, 1.], [tint, -tint])
+            np.testing.assert_allclose(result.q[:, 1:], expected, atol=2e-13)
+            restored = stage.apply_state(result, inverse=True)
+            np.testing.assert_allclose(restored.q, source.q, atol=2e-12, rtol=2e-13)
 
     def test_scaled_forward_and_inverse_match_at_extended_exponents(self):
         for exponent in (-1800, 0, 1800):
@@ -126,6 +112,73 @@ class DctlAdaptanceStageTests(unittest.TestCase):
 
 
 class DctlAppearanceStageTests(unittest.TestCase):
+    def test_compressed_knee_and_signed_slope(self):
+        knee = (34.09902169100728 / 75.) * .65 / np.sqrt(1. - .65**2)
+        ja = np.array([80., -80., 80., -80.])
+        c = np.array([0., 15., 80. * knee, 80.])
+        source = _state(ja, c[:, None] * [.8, -.6])
+        for slope in (-.3, 0., .3):
+            stage = AppearanceStage(AppearanceSettings(
+                chroma_compression_strength=2., compression_slope=slope))
+            result = stage.apply_state(source)
+            start = knee * (abs(ja) - slope * c) / (1. - slope * knee)
+            excess = np.maximum(c - start, 0.)
+            mapped = np.minimum(start, c) + excess / (1. + excess / 50.)
+            expected = _state(np.sign(ja) * (80. + slope * (mapped - c)), mapped[:, None] * [.8, -.6])
+            np.testing.assert_allclose(result.q, expected.q, atol=1.e-12)
+            np.testing.assert_allclose(result.energy, expected.energy, atol=1.e-12)
+
+    def test_fixed_shadow_join_and_uncapped_highlights(self):
+        # With knee zero, strength 1 halves C=100. A slope of -0.5
+        # therefore moves the lightness axis forward by 25.
+        stage = AppearanceStage(AppearanceSettings(
+            chroma_compression_strength=1., saturation_knee=0., compression_slope=-.5))
+        levels = np.array([0., 30., 3600. / 85., 60., 1080., 1200.])
+        expected = np.array([0., 3600. / 95., 60., 85., 1105., 1225.])
+        for sign in (-1., 1.):
+            source = _state(sign * levels, np.tile([60., -80.], (len(levels), 1)))
+            result = stage.apply_state(source)
+            np.testing.assert_allclose(result.ja, sign * expected, atol=1.e-12)
+            np.testing.assert_allclose(result.q[:, 1:], source.q[:, 1:] * .5, atol=1.e-12)
+            np.testing.assert_allclose(stage.inverse_state(result).q, source.q, atol=1.e-12)
+
+        # Probe both the incoming and outgoing joins from either side.
+        for level, derivative in ((60., 1.), (3600. / 85., (85. / 60.)**2)):
+            step = 1.e-5
+            source = _state(level + step * np.arange(-1, 2), np.tile([100., 0.], (3, 1)))
+            np.testing.assert_allclose(np.diff(stage.apply_state(source).ja) / step,
+                                       derivative, atol=2.e-6)
+
+    def test_rational_round_trip_across_shadows_and_scaled_paths(self):
+        ja = np.array([0., 1., -10., 30., -175., 300., 1094., -1200.])
+        c = 20. + .7 * abs(ja)
+        source = _state(ja, c[:, None] * [.6, .8])
+        for slope in (-.5, .5):
+            stage = AppearanceStage(AppearanceSettings(
+                saturation_contrast=1.1, shadow_chroma=.4, highlight_chroma=-.3,
+                chroma_compression_strength=.3, compression_slope=slope))
+            result = stage.apply_state(source)
+            self.assertEqual(result.ja[0], 0.)
+            self.assertGreater(slope * (abs(ja[-1]) - abs(result.ja[-1])), 0.)
+            restored = stage.inverse_state(result)
+            np.testing.assert_allclose(restored.q, source.q, atol=2.e-10)
+            np.testing.assert_allclose(restored.ja, ja, atol=2.e-10)
+            for index, row in enumerate(source.q):
+                value, level = stage.scaled_apply(list(map(Scalar, row)), Scalar(ja[index]))
+                np.testing.assert_allclose(list(map(float, value)), result.q[index], atol=1.e-10)
+                recovered, original = stage.scaled_inverse(value, level)
+                np.testing.assert_allclose(list(map(float, recovered)), row, atol=2.e-10)
+                self.assertAlmostEqual(float(original), ja[index], places=9)
+
+    def test_shoulder_invalid_settings_and_inverse_domain(self):
+        for invalid in (dict(saturation_knee=.951), dict(saturation_knee=.95, compression_slope=-.66),
+                        dict(compression_slope=1.01), dict(chroma_compression_strength=-.1)):
+            with self.assertRaises(ValueError):
+                AppearanceSettings(**invalid)
+        stage = AppearanceStage(AppearanceSettings(chroma_compression_strength=2., saturation_knee=0.))
+        with self.assertRaises(ValueError):
+            stage.inverse_state(_state(0., [50., 0.]))
+
     def test_tonal_stops_use_saturation_knee_and_invert_for_both_signs(self):
         knee_ratio = 35.0 / (75.0 * 9.0)
         for amount, magnitude, settings_name in ((-4.0, 10.0, "shadow_chroma"),

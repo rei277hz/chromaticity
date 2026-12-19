@@ -35,8 +35,8 @@ def tone_settings(controls):
 def warp6(wire, controls):
     angles = np.arange(30, 360, 60)
 
-    def sliders(name):
-        return np.array([controls.get(f"{name}{angle}", 0.) for angle in angles])
+    def sliders(name, default=0.):
+        return np.array([controls.get(f"{name}{angle}", default) for angle in angles])
 
     def rays(degrees):
         radians = np.deg2rad(degrees)
@@ -46,10 +46,11 @@ def warp6(wire, controls):
     radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
-    half_saturation = controls.get("halfInfluenceSaturation", .25)
-    for values, low, high in ((exposure, -.5, .5), (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
+    neutral_protection = controls.get("neutralProtection", .25)
+    for values, low, high in ((exposure, -.5, .5),
+                              (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
                               (radial_offset, -180., 180.), (tangent_offset, -90., 90.),
-                              (half_saturation, .05, 1.)):
+                              (neutral_protection, .05, 1.)):
         if not np.all((low <= values) & (values <= high)):
             return marker
     radial_output = (1. + radial_spread / 100.)[:, None] * rays(angles + radial_offset)
@@ -97,7 +98,8 @@ def warp6(wire, controls):
 
     # After undoing the chroma matrix, the common exposure gain cancels in saturation.
     chroma_squared = np.linalg.norm(transformed if invert else ab, axis=-1) ** 2
-    total = chroma_squared + (half_saturation * abs(point.ja)) ** 2
+
+    total = chroma_squared + (neutral_protection * point.ja) ** 2
     weight = np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
     hue_stops = np.interp(angle, angles, exposure, period=360.)
     stops = weight * hue_stops
@@ -112,32 +114,14 @@ def apply(stage, values, controls):
         return values @ linear_matrix(linear_settings(controls), WHITE).T
     if stage == "input_new":
         return cone_reference.from_xyz(values)
-    if stage in ("output_rational", "output_exponential"):
-        curve = "rational" if stage == "output_rational" else "exponential"
-        return cone_reference.output(values,
-                                     density=controls.get("subtractiveDensity", 0.),
-                                     amount=controls.get("saturationCompressionStrength", 0.),
-                                     knee=controls.get("saturationKnee", .4),
-                                     softness=controls.get("gamutSoftness", 0.), curve=curve,
-                                     gamut=controls.get("outputGamut", 0),
-                                     limit=bool(controls.get("limitToGamut", 1)),
-                                     inverse=bool(controls.get("direction", 0)))
-    if stage in ("output_slope_rational", "output_slope_exponential", "output_slope_chroma_rational"):
-        curve = "exponential" if stage == "output_slope_exponential" else "rational"
-        chroma_mode = stage == "output_slope_chroma_rational"
-        strength = "chromaCompressionStrength" if chroma_mode else "saturationCompressionStrength"
-        return cone_reference.output_slope(
-            values, chroma_mode=chroma_mode,
-            slope=controls.get("compressionSlope", 0.),
-            soft_knee=controls.get("slopeSofteningKnee", 1.),
-            shadow=controls.get("shadowSlopeTransition", 10.),
-            highlight=controls.get("highlightSlopeTransition", 985.),
-            amount=controls.get(strength, 0.),
-            knee=controls.get("saturationKnee", .4),
-            softness=controls.get("gamutSoftness", 0.), curve=curve,
-            gamut=controls.get("outputGamut", 0),
-            limit=bool(controls.get("limitToGamut", 1)),
-            inverse=bool(controls.get("direction", 0)))
+    if stage == "output":
+        secondaries = ("cyan", "magenta", "yellow")
+        return cone_reference.output(
+            values, gamut=controls.get("outputGamut", 0),
+            limit=controls.get("limitToGamut", 1),
+            thresholds=tuple(controls.get(color + "Threshold", .8) for color in secondaries),
+            limits=tuple(controls.get(color + "Limit", 1.) for color in secondaries),
+            roll_off=controls.get("rollOff", 1.2))
     if stage == "warp6":
         return warp6(values, controls)
 
@@ -152,6 +136,9 @@ def apply(stage, values, controls):
             highlight_chroma=controls.get("highlightChroma", 0.),
             tone_crossover=controls.get("toneCrossover", .45),
             tone_crossover_width=controls.get("toneCrossoverWidth", 1.),
+            chroma_compression_strength=controls.get("chromaCompressionStrength", 0.0),
+            saturation_knee=controls.get("saturationKnee", 0.65),
+            compression_slope=controls.get("compressionSlope", 0.0),
         )
         grade = AppearanceStage(settings)
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)
@@ -165,7 +152,6 @@ def apply(stage, values, controls):
             settings = AdaptanceSettings(
                 targets=tuple(tuple(controls.get(f"tone{row}Adaptance{axis}", 0.) for axis in "AB")
                               for row in "SMWH"),
-                half_influence_saturation=controls.get("halfInfluenceSaturation", .25),
             )
             result = AdaptanceStage(settings, tone).apply_state(state, inverse=inverse)
     else:

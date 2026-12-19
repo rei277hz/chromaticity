@@ -8,9 +8,9 @@ from .dctl_stages import (
     ToneStage,
     ToneStageSettings,
 )
-from .export import OutputCompressionSettings, OutputDensitySettings
 from .inverse import InverseResult
 from .model import LinearSettings, Model, Settings
+from .output import OutputSettings, output_rgb, output_xyz
 from .stack import Stack
 from .stack_bake import BakeStack
 from .warp6 import (
@@ -30,8 +30,9 @@ __all__ = (
     "InverseResult",
     "LinearSettings",
     "Model",
-    "OutputCompressionSettings",
-    "OutputDensitySettings",
+    "output_rgb",
+    "OutputSettings",
+    "output_xyz",
     "Settings",
     "Stack",
     "ToneStageSettings",

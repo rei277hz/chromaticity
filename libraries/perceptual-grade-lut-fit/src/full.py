@@ -1,14 +1,15 @@
-"""Full Grade fit with soft native AP1 gamut mapping."""
+"""Full Grade fit with forward RGB Output."""
 import jax.numpy as jnp
 import numpy as np
 
-from . import ap1_guard, chart, joint, stages, tone, warp
+from . import chart, joint, stages, tone, warp
 
 
 WARP = slice(len(joint.NAMES), len(joint.NAMES) + len(warp.NAMES))
 EFFECTS = slice(WARP.stop, WARP.stop + len(stages.NAMES))
-NAMES = (*joint.NAMES, *warp.NAMES, *stages.NAMES)
-DEFAULTS = np.concatenate((joint.DEFAULTS, warp.DEFAULTS, stages.DEFAULTS))
+OUTPUT = slice(EFFECTS.stop, EFFECTS.stop + len(stages.OUTPUT_NAMES))
+NAMES = (*joint.NAMES, *warp.NAMES, *stages.NAMES, *stages.OUTPUT_NAMES)
+DEFAULTS = np.concatenate((joint.DEFAULTS, warp.DEFAULTS, stages.DEFAULTS, stages.OUTPUT_DEFAULTS))
 BLACK_INDEX = joint.BLACK_INDEX
 FIXED_SETTINGS = {**joint.FIXED_SETTINGS, **stages.FIXED_SETTINGS}
 
@@ -24,7 +25,8 @@ def warp_certified_unit(z):
 
 def from_unit(z):
     z = jnp.asarray(z, dtype=jnp.float64)
-    return jnp.concatenate((joint.from_unit(z[:WARP.start]), warp_from_unit(z), stages.from_unit(z[EFFECTS])))
+    return jnp.concatenate((joint.from_unit(z[:WARP.start]), warp_from_unit(z),
+                            stages.from_unit(z[EFFECTS]), stages.output_from_unit(z[OUTPUT])))
 
 
 def to_unit(theta):
@@ -34,7 +36,8 @@ def to_unit(theta):
     if not warp.certified(theta[WARP]):
         raise ValueError("Warp settings failed the six-sector invertibility certificate")
     warp_z = (theta[WARP] - warp.LOWER) / (warp.UPPER - warp.LOWER)
-    return np.concatenate((joint.to_unit(theta[:WARP.start]), warp_z, stages.to_unit(theta[EFFECTS])))
+    return np.concatenate((joint.to_unit(theta[:WARP.start]), warp_z,
+                           stages.to_unit(theta[EFFECTS]), stages.output_to_unit(theta[OUTPUT])))
 
 
 def physical_chart(graded_ap1, theta, black_j=None):
@@ -44,12 +47,9 @@ def physical_chart(graded_ap1, theta, black_j=None):
     return chart.close(shaped)
 
 
-def guarded_ap1(graded_ap1, theta, black_j=None, *, saturation_curve="rational",
-                limit_to_gamut=True):
+def guarded_ap1(graded_ap1, theta, black_j=None, *, limit_to_gamut=True, gamut="ap1"):
     physical = physical_chart(graded_ap1, theta, black_j)
-    output = stages.output(physical, theta[EFFECTS], saturation_curve=saturation_curve,
-                           limit_to_gamut=limit_to_gamut)
-    return ap1_guard.decode(output)
+    return stages.output(physical, theta[OUTPUT], limit_to_gamut=limit_to_gamut, gamut=gamut)
 
 
 def reference_physical_chart(graded_ap1, theta):
@@ -59,9 +59,7 @@ def reference_physical_chart(graded_ap1, theta):
     return chart.reference_close(shaped)
 
 
-def reference_guarded_ap1(graded_ap1, theta, *, saturation_curve="rational",
-                          limit_to_gamut=True):
+def reference_guarded_ap1(graded_ap1, theta, *, limit_to_gamut=True, gamut="ap1"):
     physical = reference_physical_chart(graded_ap1, theta)
-    output = stages.reference_output(physical, theta[EFFECTS], saturation_curve=saturation_curve,
-                                    limit_to_gamut=limit_to_gamut)
-    return ap1_guard.reference_decode(output)
+    return stages.reference_output(physical, theta[OUTPUT],
+                                   limit_to_gamut=limit_to_gamut, gamut=gamut)

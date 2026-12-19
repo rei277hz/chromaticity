@@ -66,10 +66,9 @@ def collect_probes(nodes, node, *, detailed):
 
 def _install_details(stack, nodes, record, context, package, preparation):
     publisher = import_module(f"{package}.features.grade.publisher")
-    parameters = import_module(f"{package}.kernel.stage2_parameters")
+    parameters = import_module(f"{package}.kernel.grade_parameters")
     white = import_module(f"{package}.features.vectorscope.white_drag").WhiteDrag
     scope_module = import_module(f"{package}.features.vectorscope.runtime")
-    scope = type(nodes.vectorscope_ui._runtime)
 
     def install(owner, name, hook):
         stack.enter_context(patch.object(owner, name, hook))
@@ -158,9 +157,6 @@ def _install_details(stack, nodes, record, context, package, preparation):
     for name, stage in (("_write_grade_parameters", "write_image"),
                         ("_pack_grade_parameters", "pack_image")):
         install(nodes, name, timed(getattr(nodes, name), stage, image_metadata))
-    install(preparation, "prepare_parameters", timed(preparation.prepare_parameters, "prepare_atlas"))
+    install(preparation, "prepare_parameters", timed(preparation.prepare_parameters, "prepare_parameter_image"))
     install(white, "move", timed(white.move, "pointer_solve"))
-    if hasattr(scope_module, "_analyze_pixels"):
-        install(scope_module, "_analyze_pixels", timed(scope_module._analyze_pixels, "scope_analyze"))
-    else:
-        install(scope, "_analyze_payload", timed(scope._analyze_payload, "scope_analyze"))
+    install(scope_module, "_analyze_pixels", timed(scope_module._analyze_pixels, "scope_analyze"))

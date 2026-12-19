@@ -69,7 +69,7 @@ def main():
     if shader["environment"] != compositor["environment"]:
         raise ValueError("Blender sessions reported different environments")
     report = {
-        "schema": 1,
+        "schema": 2,
         "run_id": args.run_id,
         "extension_sha256": hashlib.sha256(args.extension.read_bytes()).hexdigest(),
         "environment": {

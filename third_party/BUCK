@@ -144,23 +144,23 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# Blender 5.2.5 is the installed-test compatibility host while regular tests
+# Blender 5.2.6 is the installed-test compatibility host while regular tests
 # use the current 5.3.1 target above. Hashes come from the official
-# Blender5.2/blender-5.2.5.sha256 release file.
+# Blender5.2/blender-5.2.6.sha256 release file.
 http_file(
-    name = "blender_525_linux_archive",
-    out = "blender-5.2.5-linux-x64.tar.xz",
-    sha256 = "6a93f1316ea794dec3027129fbc05f48b368184be25a8f993dd0301a6020a204",
-    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz
-    urls = ["https://mirror.clarkson.edu/blender/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz"],
+    name = "blender_526_linux_archive",
+    out = "blender-5.2.6-linux-x64.tar.xz",
+    sha256 = "cb46b4a3f2cb033e4a1813d024ca5b184bd8738194e5aca8e6d313cd8a4cde4e",
+    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz
+    urls = ["https://mirror.clarkson.edu/blender/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz"],
     visibility = ["PUBLIC"],
 )
 
 generate(
-    name = "blender_525_linux",
+    name = "blender_526_linux",
     args = [
         "--archive",
-        "$(location :blender_525_linux_archive)",
+        "$(location :blender_526_linux_archive)",
     ],
     outputs = {"binary": "blender"},
     tool = ":unpack_blender",
@@ -168,23 +168,23 @@ generate(
 )
 
 http_file(
-    name = "blender_525_macos_archive",
-    out = "blender-5.2.5-macos-arm64.dmg",
-    sha256 = "3703b832f5cb04c404a96bcb3da192b20e26a78d619abc46a6ac4578e76fbdf4",
+    name = "blender_526_macos_archive",
+    out = "blender-5.2.6-macos-arm64.dmg",
+    sha256 = "443a85db32d012141f7420a656f6eea6199a93e29fa32d306de087bb4b48abde",
     target_compatible_with = [
         "prelude//os:macos",
         "prelude//cpu:arm64",
     ],
-    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.5-macos-arm64.dmg
-    urls = ["https://mirror.clarkson.edu/blender/release/Blender5.2/blender-5.2.5-macos-arm64.dmg"],
+    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.6-macos-arm64.dmg
+    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.2/blender-5.2.6-macos-arm64.dmg"],
     visibility = ["PUBLIC"],
 )
 
 generate(
-    name = "blender_525_macos",
+    name = "blender_526_macos",
     args = [
         "--archive",
-        "$(location :blender_525_macos_archive)",
+        "$(location :blender_526_macos_archive)",
     ],
     outputs = {"binary": "Blender.app/Contents/MacOS/Blender"},
     target_compatible_with = [
@@ -198,17 +198,17 @@ generate(
 alias(
     name = "blender_native_lts",
     actual = select({
-        "prelude//os:linux": ":blender_525_linux",
-        "prelude//os:macos": ":blender_525_macos",
+        "prelude//os:linux": ":blender_526_linux",
+        "prelude//os:macos": ":blender_526_macos",
     }),
     visibility = ["PUBLIC"],
 )
 
 alias(
-    name = "blender_native_lts_525",
+    name = "blender_native_lts_526",
     actual = select({
-        "prelude//os:linux": ":blender_525_linux",
-        "prelude//os:macos": ":blender_525_macos",
+        "prelude//os:linux": ":blender_526_linux",
+        "prelude//os:macos": ":blender_526_macos",
     }),
     visibility = ["PUBLIC"],
 )

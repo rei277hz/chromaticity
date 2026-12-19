@@ -5,10 +5,13 @@ runs with `buck2 run --remote-only //libraries/perceptual-grade-reference:evalua
 The [source-package README](src/README.md#settings-contract) describes the
 current settings contract and stage equations.
 
-The reference implements the latest DCTL model in the order Linear → Warp →
-Tone → Adaptance → Appearance → Export. Its `Settings` schema contains
-`linear`, `warp`, `tone`, `adaptance`, `appearance`, `output_density`, and
-`output_compression`. It has no required Blender dependency. Its `BakeStack`
+The reference evaluates a signed Grade in Linear → Warp → Tone → Adaptance →
+Appearance order. A Stack composes open Grades in either direction. Apply
+forward Output once to the final result when required. It works in the
+selected linear RGB gamut and has no upper brightness limit. Lean proves
+the reset, black, peak and channel bounds of the real-valued map.
+
+The package has no required Blender dependency. Its `BakeStack`
 uses the current CPU `Stack` model. GPU baking reports that the current stages
 have no shader until one is implemented.
 

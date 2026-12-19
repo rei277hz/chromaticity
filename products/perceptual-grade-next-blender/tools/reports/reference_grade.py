@@ -4,20 +4,16 @@ from dataclasses import asdict
 
 import numpy as np
 
-from color_tools.perceptual_grade_reference import model
+from color_tools.perceptual_grade_reference import model, output_rgb
 
 
 def reference_rgb(settings, rgb):
-    output = settings.output
     reference = model.Settings(
         linear=model.LinearSettings(**asdict(settings.linear)),
         warp=asdict(settings.warp), tone=asdict(settings.tone),
         adaptance=asdict(settings.adaptance), appearance=asdict(settings.appearance),
-        output_density=dict(amount=output.density, pivot=output.density_pivot),
-        output_compression=dict(enabled=output.saturation_compression,
-                                knee=output.saturation_knee, ceiling=output.saturation_ceiling),
     )
-    return model.Model(reference, space=settings.space).forward(rgb)
+    return output_rgb(model.Model(reference, space=settings.space).forward(rgb))
 
 
 def reference_palette(settings, inputs):

@@ -1,10 +1,11 @@
 # Perceptual Grade Gizmo design
 
-The Gizmo opens on the Linear vectorscope. The Warp tab sits between Linear
-and Tone. Tone contains the Tone Curve and Appearance Distribution.
+For Grade nodes, the Gizmo opens on the Linear vectorscope and has Linear,
+Warp, Tone, and Output tabs. Tone contains the Tone Curve and Appearance
+Distribution. A Grade Stack opens directly on Output, its only tab.
 The Appearance sidebar and the distribution share the same Grade
 settings. The Warp panel has six hue anchors and rebalances neighboring
-controls when a move would fold a sector.
+shape controls when a move would fold a sector.
 
 The Tone Curve plots the prepared Tone mapping with three editable anchors.
 The square marks the fixed 203-nit White knot. Midtones is selected initially. Its maximum is the neutral lightness of the selected peak. Input
@@ -25,8 +26,9 @@ Escape or right-click restores its pre-drag value.
 Undo and redo preserve the open stage, position, size, and selected Tone
 anchor. The scopes refresh for the restored Grade after recovery. Drag an
 edge or corner to resize the panel within the Node Editor. Linear opens with
-a 300-logical-pixel square vectorscope, and Tone opens at 500 by 340 logical
-pixels. Each editor remembers the size of each stage while the Gizmo is open.
+a 300-logical-pixel square vectorscope, Tone opens at 500 by 340 logical
+pixels, and Output opens at 560 by 500 logical pixels. Each editor remembers
+the size of each stage while the Gizmo is open.
 The panel consumes pointer events within its bounds. Keyboard shortcuts and
 drags that began outside the panel still reach Blender.
 
@@ -105,11 +107,10 @@ so the neutral Warp forms a regular hexagon.
 The colored trace bins the selected Grade's final output pixels. Color
 comes from measured RGB, and intensity shows alpha-weighted pixel density.
 All opens with the full trace. Choose S (Shadows), M (Midtones), W (White)
-or H (Highlights) to show a tone's pixels, its editable Adaptance center,
-and saturation contours at that tone's output lightness. Each pixel goes
-to the nearest of the four Tone output anchors by final `|J_A|`. A pixel
-exactly halfway between two anchors goes to the higher one. Changing the
-tone selection reuses the captured pixels.
+or H (Highlights) to show a tone's pixels and its editable Adaptance center.
+Each pixel goes to the nearest of the four Tone output anchors by final
+`|J_A|`. A pixel exactly halfway between two anchors goes to the higher
+one. Changing the tone selection reuses the captured pixels.
 
 Drag a circular handle to change its anchor's radial spread and hue offset.
 A pair of diamonds straddles the midpoint of each radial guide in all five
@@ -124,12 +125,13 @@ that distance grows to 30%. When the radial guide turns, the midpoint
 follows it. The line's direction follows the anchor's perpendicular hue
 offset, so the angle between the line and the guide can change.
 
-Selecting a circle or diamond exposes the five numeric controls for that
-hue anchor, including exposure in stops. Perpendicular diamonds and numeric
-controls change only the selected anchor's perpendicular spread and hue
-offset. A diamond follows the pointer from its press-time position. At a
-control or certification limit, it slides along the reachable boundary while
-that brings it closer to the pointer. At minimum spread (−95%), dragging
+Selecting a circle or diamond exposes five numeric controls for that hue
+anchor. These include Exposure in stops and two pairs of spread and hue
+offset controls. The diamonds and their sliders change only the selected
+anchor's perpendicular settings. A diamond follows the pointer from its
+press-time position. At a control or certification limit, it slides along the
+reachable boundary while that brings it closer to the pointer.
+At minimum spread (−95%), dragging
 across the midpoint guides the diamond around the minimum-length arc. At the
 midpoint itself, the press-time hue resolves the direction. A perpendicular
 slider adjusts a single value until it reaches its first limit.
@@ -146,15 +148,19 @@ share these rules. Retracing unwinds the adjustments, including across the
 330°–30° seam. Release keeps the result and Escape restores the press-time
 settings.
 
-The Adaptance center sets the selected tone's raw a/b target.
-Half-Influence Saturation controls how far a small tint reaches into saturated
-colors. Larger tints broaden the falloff to preserve invertibility.
+**Neutral Protection** is available below the Warp sliders in All, S, M, W
+and H, including when no anchor is selected. It edits the same global value
+as the Warp sidebar. Raising it reduces Warp Exposure near neutral.
+The range is 0.05 to 1.00. Press R to reset to 0.25 or Escape to cancel.
+
+The Adaptance center sets the selected tone's raw a/b target. At any given
+absolute lightness, the interpolated offset applies equally to every color.
 
 ## Tone Appearance Distribution
 
 The plot fills the left column and shares the Tone Curve's height. It
-measures the selected Grade's final appearance, including Output density and
-saturation compression. It uses the same Compositor input or Shader viewport
+measures the selected Grade's final appearance, including gamut limiting
+when enabled. It uses the same Compositor input or Shader viewport
 context as the other Gizmo scopes. With **Use Bake** active it samples the
 displayed baked RGB output directly.
 
@@ -200,6 +206,86 @@ Opposing hues produce a visible gray trace. Edits to the Grade reuse the
 captured input and recalculate the scopes from the same Grade result.
 Reduced captures include coverage-averaged pixels, particularly at edges.
 Capture failures show an error.
+
+## Output chromaticity diagram
+
+The CIE 1931 xy diagram shows the spectral locus, the line of purples, the
+working-space RGB triangle in orange, and a ring at the white point. Both
+axes use the same scale even when the panel is resized. The plot spans
+0–0.8 in x and 0–0.9 in y. Linear Rec.709 and Linear Rec.2020 use D65.
+ACEScg uses its native AP1 primaries and ACES white. The target and diagram
+follow the active working space automatically.
+
+The colored trace uses the same alpha-weighted density and measured tint as
+Linear and Warp. The plot computes xy from the native working-space XYZ.
+Fully transparent samples, nonfinite samples, and undefined chromaticities
+such as black contribute no trace. A count reports defined samples outside
+the plotted rectangle. The plot shows chromaticity and omits intensity.
+
+**Limit to Gamut** starts on. At the defaults, negative channels clip to
+zero. Raising a Limit above 1 softens the transition when its Threshold
+is below 1. The [RGB limiter](kernel/OUTPUT.md) preserves a positive peak
+and allows hue and lightness to change. Disabling it preserves signed RGB
+and dims all seven controls.
+
+### Editing the guides
+
+The cyan, magenta and yellow guides run from the white ring to the xy
+positions of RGB (0, 1, 1), (1, 0, 1) and (1, 1, 0) respectively. Each
+secondary lies on an edge of the orange triangle. Each guide follows
+the xy projection of the RGB mixture \( (1,1,1)-d\,e_i \), where \(i\)
+selects red for cyan, green for magenta and blue for yellow. Let \(s\)
+be that primary's column sum in the native RGB-to-XYZ matrix divided by
+the sum of all nine coefficients. In units of the white-to-secondary
+distance, the position and its inverse are
+
+\[
+r(d)=\frac{d(1-s)}{1-sd},\qquad d(r)=\frac{r}{1-s+rs}.
+\]
+
+- Drag the shorter **Threshold** tick along the solid segment. White is 0
+  and the triangle edge is 1. At the default of 0.8 the channel starts to
+  lift below 20% of the peak when the shoulder is active.
+- Drag the longer **Limit** tick along the dashed segment. The triangle
+  edge is 1 and the outer stop is 2. If the projected endpoint would
+  leave the inset plot, scale only the outer segment. Undo that scaling
+  before converting drag position back to a deficit.
+- Drag **Roll-off** horizontally to adjust the shared shoulder. The slider
+  doubles the value every third of its length, from 0.5 to 4. The white
+  notch marks the default of 1.2.
+
+Crowded ticks move sideways with connectors to their true positions.
+Thresholds at 0 fan out around white. Grab the visible stroke and drag
+parallel to the guide. Sideways motion leaves the value unchanged.
+When you hover over or drag a tick, the tick and its guide brighten.
+The matching number is underlined in the same hue. The right column
+keeps the C, M and Y readouts and Roll-off slider beside the plot down to
+280 by 232 logical pixels. All seven numbers show three decimals. Use
+the sidebar to type a value.
+
+Press **R** to reset just the held control and continue dragging. Escape
+or right-click restores the original setting, even after a reset. Release
+records one undo step. Output stays static with Auto Key enabled. A change of
+owner, frame, working space or stage cancels the drag, as does switching
+limiting off. **Updating** identifies a pending refresh of the trace.
+
+The Gizmo and sidebar edit the same node-local settings. A Stack
+owns its Output settings independently of the active entry, even when it
+is empty. It applies them once after LUT interpolation and conversion to
+the working space. Entries remain open-range.
+
+### Inspecting affected pixels
+
+**Affected Only** starts off. Enable it to isolate pixels the Output
+operation would change, using the open-range result to decide which pixels
+to show. With limiting off, affected pixels show their original colors. With
+limiting on, they show their limited colors, including pixels moved by the
+soft shoulder. The diagram omits all other samples and the selected node's
+live preview shows black at those pixels, preserving alpha. Other nodes
+sharing the same Grade keep their own output. Inspection temporarily uses the
+live result even when **Use Bake** is active. Leaving Output, closing the
+Gizmo, or changing selection ends inspection. Saving, baking, and rendering
+also end it.
 
 ## Linear scope latency report
 

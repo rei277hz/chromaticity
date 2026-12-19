@@ -4,29 +4,33 @@ Example: {"operation":"forward","values":[[0.18,0.18,0.18]],"linear":{"exposure"
 """
 import json
 import sys
-from .model import Model, Settings, LinearSettings
-from .export import OutputCompressionSettings, OutputDensitySettings
-from .dctl_stages import ToneStageSettings, AdaptanceSettings, AppearanceSettings
-from .warp6 import Warp6Settings
+import numpy as np
+from .model import Model, Settings
+from .output import OutputSettings, output_xyz
 
 
 def main():
     request = json.load(sys.stdin)
-    settings = Settings(white=request.get('white', 'D65'),
-                        linear=LinearSettings(**request.get('linear', {})),
-                        warp=Warp6Settings(**request.get('warp', {})),
-                        tone=ToneStageSettings(**request.get('tone', {})),
-                        adaptance=AdaptanceSettings(**request.get('adaptance', {})),
-                        appearance=AppearanceSettings(**request.get('appearance', {})),
-                        output_density=OutputDensitySettings(**request.get('output_density', {})),
-                        output_compression=OutputCompressionSettings(**request.get('output_compression', {})))
-    model = Model(settings, request.get('space', 'Linear Rec.709'))
-    operation = request.get('operation', 'forward')
+    operation = request.pop('operation', 'forward')
+    space = request.pop('space', 'Linear Rec.709')
+    values = request.pop('values')
+    options = request.pop("output", None)
+    settings = Settings(**request)
+    model = Model(settings, space)
     if operation == 'forward':
-        result = dict(value=model.forward(request['values']).tolist())
+        output = OutputSettings(**options) if options is not None else None
+        rgb = model.forward(values)
+        if output is not None and output.limit_to_gamut:
+            xyz = rgb @ model.rgb_to_xyz.T
+            mapped = output_xyz(xyz, output)
+            rgb = np.where(np.all(xyz == mapped, axis=-1, keepdims=True), rgb, mapped @ model.xyz_to_rgb.T)
+        result = dict(value=rgb.tolist())
     elif operation == 'inverse':
-        inverse = model.inverse(request['values'])
-        result = dict(value=inverse.value.tolist(), residual=inverse.residual.tolist(), status=inverse.status.tolist())
+        inverse = model.inverse(values)
+        invalid = inverse.status == "invalid"
+        result = dict(value=np.where(invalid[..., None], None, inverse.value).tolist(),
+                      residual=np.where(invalid, None, inverse.residual).tolist(),
+                      status=inverse.status.tolist())
     else:
         raise ValueError('Operation must be forward or inverse')
     json.dump(result, sys.stdout, allow_nan=False)

@@ -1,20 +1,25 @@
 # Share and animate Grades
 
-A **Grade** datablock stores the authoritative settings for all six stages.
+A **Grade** datablock stores the authoritative settings for Linear, Warp, Tone,
+Adaptance and Appearance.
 Shader and Compositor Grade nodes can use the same datablock, so an edit made in
 one editor updates every reader. A Grade Stack owns its ordered list of entries;
 each entry refers to a shared Grade.
 
+Each node keeps its own static Output settings. They stay available with no
+Grade or an empty Stack, and follow the node through linking, unlinking and
+ownership conversion. Auto Key leaves these controls alone.
+
 ## Create and reuse a Grade
 
-A new Grade node has no Grade datablock selected, and its default-value controls
+A new Grade node has no Grade datablock selected, and its shared controls
 remain disabled. Use the selector to choose an existing Grade or **New Grade**
 to create one before editing. Selecting the same datablock shares it with another
 node. With a Grade selected, New Grade makes an independent copy when one node
 needs different settings. Renaming a Grade changes only its name.
 
 Unlinking a Grade from a node clears that node's association and restores its
-default settings; it does not remove the datablock. A Grade Stack entry can be
+shared defaults; it does not remove the datablock. A Grade Stack entry can be
 unlinked or removed while preserving its referenced Grade. Blender's fake-user
 setting keeps an otherwise-unused datablock when the file is saved.
 
@@ -22,7 +27,7 @@ setting keeps an otherwise-unused datablock when the file is saved.
 
 Right-click a Grade node and choose **Convert to Node-Owned Grade**. The extension copies
 the node's current settings onto the node, independently of its shared Grade.
-Use Blender's normal keyframe commands or Auto Key to animate numeric controls.
+Use Blender's normal keyframe commands or Auto Key to animate numeric Grade controls.
 The discrete Tone Peak choice is static.
 
 The animation belongs to the containing Shader or Compositor node tree's Action.

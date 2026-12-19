@@ -6,9 +6,10 @@ import shutil
 
 import numpy as np
 
+from color_tools.color_core import rgb_output
+from color_tools.perceptual_grade_reference import appearance, warp6
 from color_tools.perceptual_grade_reference import dctl_stages as ds
-from color_tools.perceptual_grade_reference import export
-from color_tools.perceptual_grade_reference import model as rm, responses as rr
+from color_tools.perceptual_grade_reference import model as rm, output as ro, responses as rr
 from color_tools.kernel import lut
 from pg_book_generators.figure_common import manifest, write_json
 
@@ -165,7 +166,7 @@ def numeric_figures(author):
             panel(r"xlabel={$|J_A|$},ylabel={Target $b$},title={Piecewise-linear target path}," + LEGEND_BELOW),
             line(adaptation, "b", "$b$ target", "bookorange"), GROUP_END]
     author.plot("adaptance-targets", "Adaptance targets across Tone anchors",
-                "Adaptance interpolates four a/b neutral destinations at the current Tone output anchors, scales the first segment from black, and holds the final target above Highlights.", body)
+                "Adaptance adds the same a/b shift to every color at a given lightness. The shift starts at zero at black and stays constant above Highlights.", body)
 
     chroma = np.linspace(0, 150, 400)
     appearance_settings = ds.AppearanceSettings(saturation_contrast=.7,
@@ -186,34 +187,42 @@ def numeric_figures(author):
     author.plot("appearance-chroma", "Appearance saturation contrast and tonal shaping",
                 "Saturation Contrast and the shadow/highlight controls combine with a soft Tone Crossover at three absolute lightness values.", body)
 
-    chroma = np.linspace(0, 160, 400)
-    ja = 80.
-    q = np.stack((rr.signed_hk(ja, chroma), chroma, np.zeros_like(chroma)), axis=-1)
-    density_settings = export.OutputDensitySettings()
-    density_state = export.apply_density(rr.State(q, np.full_like(chroma, ja * ja)), density_settings)
-    density = author.table("output-density", x=chroma, requested_h=rr.signed_hk(ja, chroma),
-                           output_h=density_state.q[:, 0], attenuation=np.divide(density_state.ja, ja))
-    body = [GROUP_BEGIN, panel(r"xlabel={Input chroma $C$},ylabel={H-K coordinate $H$},title={$|J_A|=80$, default Density}," + LEGEND_BELOW),
-            line(density, "requested_h", "Before density", "bookgray,dashed"),
-            line(density, "output_h", "After density", "bookblue"),
-            panel(r"xlabel={Input chroma $C$},ylabel={Achromatic attenuation},title={Density amount}"),
-            line(density, "attenuation", options="bookorange"), GROUP_END]
-    author.plot("output-density", "Output density across saturation",
-                "Subtractive Density attenuates signed achromatic lightness according to chroma and its Density Pivot while preserving chroma and hue. The default amount is .05 with pivot .7.", body)
+    saturation = np.linspace(0., 2., 401)
+    chart = np.column_stack((np.ones_like(saturation), saturation, np.zeros_like(saturation)))
+    settings = warp6.Warp6Settings(exposure_stops=(.5,) * 6)
+    _, gain = warp6.Warp6(settings).map(chart)
+    effectiveness = np.log2(gain) / .5
+    warp_table = author.table("warp-exposure-effectiveness", saturation=saturation,
+                              effectiveness=effectiveness)
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $C/|J_A|$},"
+            r"ylabel={Exposure effectiveness},title={Warp Exposure Effectiveness},xmin=0,xmax=2,ymin=0,ymax=1.05]",
+            line(warp_table, "effectiveness", "Neutral Protection = 0.25", "bookblue", x="saturation"),
+            coordinates(((0.25, 0), (0.25, 0.5)), "bookgray,dashed,no marks"),
+            r"\end{axis}"]
+    author.plot("warp-exposure-effectiveness", "Warp exposure effectiveness across saturation",
+                "Neutral Protection sets the input saturation at which half the interpolated Warp Exposure applies. All six anchors share the default of 0.25.", body)
 
-    compression = export.OutputCompressionSettings(enabled=True)
-    compression_state = export.compress_saturation(rr.State(q, np.full_like(chroma, ja * ja)), compression)
-    compression_table = author.table("output-compression", x=chroma, input_chroma=chroma,
-                                     output_chroma=np.hypot(compression_state.q[:, 1], compression_state.q[:, 2]),
-                                     input_h=rr.signed_hk(ja, chroma), output_h=compression_state.q[:, 0])
-    body = [GROUP_BEGIN, panel(r"xlabel={Input chroma $C$},ylabel={Output chroma $C$},title={Saturation shoulder}," + LEGEND_BELOW),
-            line(compression_table, "input_chroma", "Input", "bookgray,dashed"),
-            line(compression_table, "output_chroma", "Output", "bookblue"),
-            panel(r"xlabel={Input chroma $C$},ylabel={H-K coordinate $H$},title={Fixed $J_A$ and hue}"),
-            line(compression_table, "input_h", "Input", "bookgray,dashed"),
-            line(compression_table, "output_h", "Output", "bookorange"), GROUP_END]
-    author.plot("output-compression", "Output saturation compression",
-                "The optional Saturation Compression shoulder rolls off chroma above its knee at fixed signed achromatic lightness and hue. The example uses .7/.9 and the control is normally off.", body)
+    input_ratio = np.linspace(0., 2., 301)
+    rgb = np.column_stack((1. - input_ratio, np.ones_like(input_ratio), np.ones_like(input_ratio)))
+
+    def output_ratio(controls):
+        return 1. - ro.output_rgb(rgb, controls)[:, 0]
+
+    output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio(ro.OutputSettings())}
+    for threshold in (.4, .6, .8):
+        controls = ro.OutputSettings(
+            cyan_threshold=threshold, cyan_limit=1.25, roll_off=1.2)
+        output_columns[f"threshold{int(threshold * 100)}"] = output_ratio(controls)
+    output_table = author.table("output-rgb-compression", **output_columns)
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input red deficit},"
+            r"ylabel={Output red deficit},title={RGB Output compression},xmin=0,xmax=2,ymin=0,ymax=1.05,"
+            r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=2}]",
+            line(output_table, "hard_limit", "Limit = 1, hard clip", "bookgray,dashed", x="input_ratio"),
+            line(output_table, "threshold40", "Threshold = 0.4", "bookorange", x="input_ratio"),
+            line(output_table, "threshold60", "Threshold = 0.6", "bookgreen", x="input_ratio"),
+            line(output_table, "threshold80", "Default Threshold = 0.8", "bookblue", x="input_ratio"), r"\end{axis}"]
+    author.plot("output-rgb-compression", "RGB Output compression controls",
+                "The red channel varies while green and blue stay at one. Cyan Limit is 1.25 and Roll-off is 1.2 for the three Cyan Threshold curves. The hard clip uses Limit 1.0.", body)
 
     grid_values = lut.axis()
     preview_values = lut.axis(lut.PREVIEW_SIZE)
@@ -262,13 +271,15 @@ def numeric_figures(author):
             "tone_fit_values": list(FIT_VALUES), "tone_targets": tone.target.tolist(),
             "adaptance_target_anchors": anchors.tolist(),
             "tone_example_input_nits": list(tone_example_settings.input_nits),
-            "adaptance": {"targets": [list(row) for row in adaptance_settings.targets],
-                          "half_influence_saturation": adaptance_settings.half_influence_saturation},
+            "adaptance": {"targets": [list(row) for row in adaptance_settings.targets]},
             "appearance_example": {"saturation_contrast": .7,
                                    "shadow_chroma": .5, "highlight_chroma": -.35},
-            "output_density": {"amount": density_settings.amount, "pivot": density_settings.pivot},
-            "output_compression": {"enabled_for_figure": compression.enabled,
-                                   "knee": compression.knee, "ceiling": compression.ceiling},
+            "warp_exposure_effectiveness": {
+                "neutral_protection": settings.neutral_protection},
+            "output_rgb_compression": {
+                "channel": "red", "peak": 1., "gamut": "ap1",
+                "thresholds": [.4, .6, .8], "limit": 1.25, "roll_off": 1.2,
+                "hard_limit": 1.0},
             "lut_size": lut.SIZE, "lut_preview_size": lut.PREVIEW_SIZE,
             "lut_minimum": lut.MINIMUM, "lut_maximum": lut.MAXIMUM, "lut_kappa": lut.KAPPA}
 
@@ -284,13 +295,14 @@ def main(argv=None):
     write_json(args.output_dir / "numerical-data.json", numerical)
     write_json(args.output_dir / "figures.json", {"figures": author.figures})
     manifest(args.output_dir,
-             [args.style, Path(__file__), *(Path(module.__file__) for module in (ds, export, rm, rr, lut)),
-              Path(ds.__file__).with_name("appearance.py"),
+             [args.style, Path(__file__),
+              *(Path(module.__file__) for module in (ds, rm, ro, rr, appearance, rgb_output, warp6, lut)),
               Path(ds.__file__).with_name("unified_chroma.py"),
               Path(ds.__file__).with_name("grading.py")],
              "Perceptual Grade DCTL reference stages and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
               "reference": Path(ds.__file__).parent,
+              "color-core": Path(rgb_output.__file__).parent,
               "blender-kernel": Path(lut.__file__).parent})
 
 

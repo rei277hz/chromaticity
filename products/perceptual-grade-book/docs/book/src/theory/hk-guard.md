@@ -1,107 +1,55 @@
-# H–K repair and Output
+# RGB gamut compression at Output
 
-After Appearance, the grading chart closes to physical cone responses.
-Blender and the default reference model encode those responses as signed
-achromatic energy \(E=J_A|J_A|\), H–K lightness \(H\), and an opponent pair
-of radius \(C\). They use this final energy for H–K repair, then apply
-Subtractive Density and optional Saturation Compression before decoding.
-The complete reference `Model`
-returns signed scene-linear values without a default AP1 cube projection.
+Decode the closed cone responses to signed linear color first. Output operates
+in the selected linear RGB space. Resolve and the reference XYZ adapter offer
+AP1, Rec.2020 and Rec.709. The AP1 conversion uses Bradford adaptation between
+D65 and ACES white. The full fitter defaults to AP1 and also supports Rec.2020 and Rec.709.
+Blender uses the scene working space.
+With **Limit to Gamut** off, Output leaves signed values unchanged.
 
-## Repair in physical coordinates
+## Measure each channel against the peak
 
-For a nonnegative requested \(H\), let \(X=H^2\), \(D=X-66C\), and
-\(E_0=\max(E,0)\). The knee is \(\delta=E_0X/(E_0+X)\), with value zero
-when both arguments are zero. The implementation avoids subtracting two nearly
-equal squared values by using the carried energy. With \(B=\sqrt{66C}\) and
-\(u=E/(\sqrt{|E|+66C}+B)\), the deficit is \(E\) on the nonnegative-energy
-branch and \(E+2u^2\) on the negative branch. At black use \(u=0\).
+Let \(A=\max(R,G,B)\). With limiting enabled, a nonpositive peak maps to
+black. Otherwise, for each channel \(c\), define its deficit as \(d=1-c/A\).
+A peak channel has deficit zero, a zero channel has deficit one, and negative
+channels have deficits above one.
 
-Negative requested \(H\) bypasses repair. When \(D\ge\delta\), the
-appearance and its energy pass through. When \(D<\delta\) and \(\delta>0\),
-the general guard computes
+| Control pair | Channel | RGB at deficit one with both other channels at one |
+|---|---|---|
+| Cyan | Red | (0, 1, 1) |
+| Magenta | Green | (1, 0, 1) |
+| Yellow | Blue | (1, 1, 0) |
 
-$$
-t=(\delta-D)/\delta,\qquad E_g=\delta(1+4t+10t^2)^{-1/4}.
-$$
+Each pair acts independently. Every peak channel is preserved, including ties.
+Multiplying the input by a positive scalar scales the result by the same
+factor. There is no upper gamut ceiling. Hue and perceptual lightness can
+change as the weaker channels rise.
 
-The zero-knee limit is \(E_g=\max(D,0)\). In the current chain, the final
-energy itself supplies the knee reference. Positive energy already meets the
-knee. An active repair therefore occurs on the negative-energy branch with
-nonnegative \(H\), negative deficit and a zero knee. This yields \(E_g=0\).
+## Shape the shoulder
 
-The guard allocates part of the missing energy to a lightness lift. Write
-\(Z=\max(E_g-D,0)\), \(L=0.44X\) and
-\(G=LZ/\sqrt{4L^2+Z^2}\), with \(G=0\) at a zero denominator. Then
+For a channel's Threshold \(T\), Limit \(L\) and the shared Roll-off \(p\),
+\(T=1\) or \(L=1\) gives \(c'=\max(c,0)\). Otherwise leave the channel
+unchanged through \(d=T\) and return zero at and beyond \(d=L\). Inside
+the shoulder let \(w=1-T\), \(e=w-c/A\) and \(k=1-(w/(L-T))^p\). Then
 
 $$
-H_g=\sqrt{X+G},\qquad C_g=(X+G-E_g)/66.
+c'=\max\left(c,0,A\left[w-\frac{e}{(1+k(e/w)^p)^{1/p}}\right]\right).
 $$
 
-Opponent coordinates scale by \(C_g/C\) when chroma is nonzero. On an
-active repair, \(H\le H_g\le1.2H\) and \(0\le C_g\le C\). The bounds
-apply to the repair itself. The remaining Output effects use this repaired
-state.
+The implementation compares \(c\) with \(Aw\) and \(A(1-L)\) before dividing.
+This keeps a tiny positive peak paired with a large negative channel out of
+the ratio calculation. The maximum protects positive channels against
+roundoff at the join.
 
-## Subtractive Density
+![Red deficit before and after RGB Output](../assets/figures/output-rgb-compression.svg)
 
-For repaired chroma \(C\) and nonzero \(J_A\), let \(s=C/|J_A|\), \(p\) be
-Density Pivot and \(d\) the selected Density. Output darkens signed achromatic
-lightness according to
+<p class="figure-caption">Green and blue stay at one. The three Cyan Threshold curves use Cyan Limit 1.25 and Roll-off 1.2. Lowering the threshold starts the lift sooner. At the default Limit of 1, negative red clips to zero.</p>
 
-$$
-w=\frac{s^2}{s^2+p^2},\qquad J'_A=10^{-dw}J_A.
-$$
+## Apply Output once
 
-The opponent pair is preserved. Exact neutrals receive unit gain, and zero
-achromatic lightness stays zero. Density defaults to 0.05 with a pivot of
-0.70. At the pivot, half the selected logarithmic density applies. Setting
-Density to zero disables it.
-
-![Density attenuation by saturation](../assets/figures/output-density.svg)
-
-<p class="figure-caption">Density acts on the magnitude of signed achromatic lightness. Increasing saturation increases its influence.</p>
-
-## Saturation Compression
-
-This optional shoulder follows Density. Let \(j=|J'_A|\), \(k\) be the
-Saturation Knee, and \(c\) the Saturation Ceiling. For \(C\le jk\) the
-opponent pair passes through. Above the knee, with \(x=C-jk\) and
-\(w=j(c-k)\), the output radius is
-
-$$
-C'=jk+\frac{wx}{w+x}.
-$$
-
-The shoulder preserves achromatic lightness and hue wherever the output
-radius is positive. For \(j>0\), saturation approaches the ceiling from
-below. At \(j=0\), the shoulder sends chromatic inputs to zero radius. The
-control defaults off, with knee 0.70 and ceiling 0.90. The reference and
-Blender Stack entries use an open-range decode. An
-ordinary Blender Grade checks the decoded value in ACEScg (AP1). It projects
-out-of-range colors into the cube from 0 to 1024 per channel before converting
-to scene RGB.
-
-![Saturation compression above the knee](../assets/figures/output-compression.svg)
-
-<p class="figure-caption">Saturation Compression retains low saturation and rolls off the upper range toward the chosen ceiling.</p>
-
-## Resolve XYZ Output
-
-Resolve skips H–K repair. Choose one Output DCTL. Rational and Exponential
-compress saturation and scale both signed lightness and chroma according to
-the fraction of saturation removed and the selected Subtractive Density.
-The three slope variants adjust lightness as chroma decreases. Slope Rational
-and Slope Exponential roll off saturation. Slope Chroma Rational rolls off
-chroma in absolute units. All five variants default to zero strength.
-
-To compare the Rational shoulder with the formula above, set Density to zero,
-disable Limit to Gamut and use the same knee \(k\). Strength \(a=1/(c-k)\)
-gives the same width \(w=j/a\) when \(a\) lies in the slider range from 0
-to 4. Zero strength disables compression. For signed colors, the comparison
-uses the reference model with H–K repair disabled.
-
-Limit to Gamut acts after compression and before XYZ D65 export. The limiter
-uses the \([0,1024]^3\) cube in ACEScg (AP1), linear Rec.2020 or linear
-Rec.709. At the default settings it clips to the AP1 boundary. Increasing
-Gamut Softness starts the roll-off inside the cube.
+The reference `Model`, `Stack` and `BakeStack` operate on open color.
+Use `output_rgb` on the result in the chosen RGB space or `output_xyz` on
+XYZ D65. A Blender Grade or Stack node owns the final settings. Its shared
+Grade resources and Stack LUT therefore remain reusable across Output edits.
+Clipping loses information, so [inverse grading](../development/forward-inverse-math.md)
+works on the open transform and never reverses Output.

@@ -2,8 +2,6 @@
 
 Canonical means nearest-linear among roots found by this fixed search profile.
 No claim is made that multistart enumerates all roots or proves reachability.
-Every RGB residual evaluates the forward H-K repair using that candidate's
-post-tone reference; no separate guard inverse is called during the search.
 """
 from dataclasses import dataclass
 from itertools import product

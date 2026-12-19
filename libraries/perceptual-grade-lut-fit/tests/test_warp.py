@@ -22,7 +22,10 @@ class WarpTests(unittest.TestCase):
                   [4., -2., -3., 2., -4., 6.], [18., -8., 3., -17., 42., -2.],
                   [-3., 6., -5., 4., -3., 2.])
         sliders = np.r_[np.array(fields).T.ravel(), .42]
-        model = Warp6(Warp6Settings(*fields, half_influence_saturation=.42))
+        model = Warp6(Warp6Settings(
+            exposure_stops=fields[0], radial_spread=fields[1], radial_hue_offset=fields[2],
+            perpendicular_spread=fields[3], perpendicular_hue_offset=fields[4],
+            neutral_protection=.42))
         self.assertTrue(warp.certified(sliders))
         np.testing.assert_allclose(warp.reference_apply(self.samples, sliders), model.forward(self.samples))
         np.testing.assert_allclose(warp.apply(self.samples, sliders), model.forward(self.samples),
@@ -32,9 +35,21 @@ class WarpTests(unittest.TestCase):
     def test_exposure_uses_signed_height_and_source_chroma(self):
         sliders = warp.DEFAULTS.copy()
         sliders[5:7] = [.5, 100.]  # Exposure and Radial Spread at 90°.
-        points = np.array([[40., 0., 10.], [-40., 0., 10.], [0., 0., 9.], [0., 0., 0.]])
-        expected = points * [1., 1., 2.] * np.exp2([.25, .25, .5, 0.])[:, None]
+        points = np.array([[40., 0., 20.], [-40., 0., 20.], [0., 0., 9.], [40., 0., 0.]])
+        expected = points * [1., 1., 2.] * np.exp2([.4, .4, .5, 0.])[:, None]
         np.testing.assert_allclose(warp.apply(points, sliders), expected, atol=2e-14)
+
+    def test_exposure_interpolation_at_seam_and_neutral(self):
+        sliders = warp.DEFAULTS.copy()
+        sliders[0] = .5
+        sliders[25] = .25
+        # At 0°, the 330° and 30° controls average to .375 stops.
+        samples = np.array([[10., 7., 0.], [-10., 7., 0.], [0., 7., 0.], [10., 0., 0.]])
+        weight = .49 / (.49 + .25**2)
+        expected = samples * np.exp2(.375 * np.array([weight, weight, 1., 0.]))[:, None]
+        np.testing.assert_allclose(warp.apply(samples, sliders), expected, atol=2e-14)
+        sliders[0] = -.25
+        np.testing.assert_array_equal(warp.apply(samples, sliders), samples)
 
     def test_product_certificate(self):
         sliders = warp.DEFAULTS.copy()
@@ -43,7 +58,7 @@ class WarpTests(unittest.TestCase):
         np.testing.assert_allclose(warp.apply(self.samples, sliders),
                                    warp.reference_apply(self.samples, sliders), atol=1e-12)
         for index, value in [(1, -100.), (1, 150.1), (3, -95.1), (3, 150.1),
-                             (0, .501), (30, np.nan)]:
+                             (0, .501), (2, 180.1), (4, 90.1), (30, np.nan)]:
             invalid = warp.DEFAULTS.copy()
             invalid[index] = value
             self.assertFalse(warp.certified(invalid))
@@ -59,7 +74,7 @@ class WarpTests(unittest.TestCase):
         weights = rng.normal(size=self.samples.shape)
         grad = jax.jit(jax.grad(lambda p: jnp.sum(warp.apply(self.samples, p) * weights)))
         active = warp.DEFAULTS.copy()
-        active[:-1] = np.tile([.18, 22., 5., -9., -2.], 6)
+        active[:-1] = np.tile([.18, .5, 22., 5., -9.], 6)
         step = (warp.UPPER - warp.LOWER) * 2e-6
         for sliders in (warp.DEFAULTS, active):
             actual = np.asarray(grad(sliders))
@@ -69,7 +84,8 @@ class WarpTests(unittest.TestCase):
                 down = warp.reference_apply(self.samples, sliders - offset)
                 expected.append(np.sum((up - down) * weights) / (2. * step[index]))
             np.testing.assert_allclose(actual, expected, atol=3e-8, rtol=2e-6)
-            self.assertTrue(np.all(np.abs(actual[:-1]) > 1e-6))
+            anchors = actual[:-1].reshape(6, 5)
+            self.assertTrue(np.all(np.abs(anchors) > 1e-6))
         self.assertEqual(grad(warp.DEFAULTS)[-1], 0.)  # Zero exposure deactivates its pivot.
         self.assertGreater(abs(grad(active)[-1]), 1e-5)
         chart_grad = jax.grad(lambda p: jnp.sum(warp.apply(p, active)))(self.samples)

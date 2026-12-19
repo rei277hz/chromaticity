@@ -1,12 +1,12 @@
-"""Compose complete forward or inverse Grades in working RGB or native AP1."""
+"""Compose open forward or inverse Grades in working RGB or native AP1."""
 import numpy as np
 
 from .model import Model
 
 
 class Stack:
-    def __init__(self, settings, directions=None, *, hk_guard=True):
-        self.models = tuple(Model(s, hk_guard=hk_guard) for s in settings)
+    def __init__(self, settings, directions=None):
+        self.models = tuple(Model(s) for s in settings)
         self.directions = (('FORWARD',) * len(self.models)
                            if directions is None else tuple(directions))
         if (len(self.directions) != len(self.models)

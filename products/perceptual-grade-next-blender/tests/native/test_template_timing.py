@@ -9,7 +9,7 @@ import unittest
 import bpy
 
 from color_tools.kernel.node_templates import instantiate_grade
-from color_tools.template_build.stage2_graph import build_stage2_group
+from color_tools.template_build.grade_graph import build_grade_group
 
 from .template_support import complete_prepared
 
@@ -25,7 +25,7 @@ class TemplateTimingTests(unittest.TestCase):
             bpy.ops.wm.read_factory_settings(use_empty=True)
             procedural, template = [], []
             for _ in range(5):
-                for builder, samples in ((build_stage2_group, procedural),
+                for builder, samples in ((build_grade_group, procedural),
                                          (instantiate_grade, template)):
                     started = time.perf_counter()
                     built = builder(prepared, tree_type)

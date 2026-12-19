@@ -3,12 +3,12 @@
 from numbers import Real
 from types import SimpleNamespace
 
-from .stage2_graph import ParameterBindings, ParameterGraph
+from .grade_graph import ParameterBindings, ParameterGraph
 from .stack_inverse_shader import INVERSE_SOURCE
 from ..kernel.prepare import GAMMA, prepare_linear, viewing
-from ..kernel.stage2_parameters import (
-    ADAPTANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
-    OUTPUT_FLAGS_SLOT, OUTPUT_SCALARS_SLOT, TONE_JET_COUNT, TONE_SCALARS_SLOT,
+from ..kernel.grade_parameters import (
+    APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
+    TONE_JET_COUNT, TONE_SCALARS_SLOT,
     WARP_ANCHOR_SLOTS,
 )
 
@@ -124,8 +124,6 @@ class _ComputeGraph(ParameterGraph):
             return yes if condition else no
         return self._emit("float", f"({_code(condition)} > 0.0 ? {_code(yes)} : {_code(no)})")
 
-    safe_select = select
-
     def vselect(self, condition, yes, no):
         if isinstance(condition, Real):
             return yes if condition else no
@@ -169,42 +167,32 @@ def grade_source():
         sections.extend((signature + " {", *graph.lines, f"    return {result};", "}"))
 
     graph = _ComputeGraph()
-    encoded = graph.encode_cones(_Expression("cones", "vec3"))
-    emit("vec3 encode_cones(vec3 cones)", graph,
+    encoded = graph.encode_open_cones(_Expression("cones", "vec3"))
+    emit("vec3 encode_open_cones(vec3 cones)", graph,
          _code(graph.vector((encoded.J_A, encoded.a, encoded.b))))
 
     graph = _ComputeGraph()
     rgb = _Expression("rgb", "vec3")
     converted = graph.parameters.matrix(rgb)
-    opened = graph.encode_cones(converted, open_chart=True)
-    emit("vec3 stack_enter(vec3 rgb)", graph,
-         _code(graph.vector((opened.J_A, opened.a, opened.b))))
+    emit("vec3 stack_enter(vec3 rgb)", graph, f"encode_open_cones({_code(converted)})")
 
     graph = _ComputeGraph()
     linear = prepare_linear(space="ACEScg")
     cones = graph.matrix(_Expression("rgb", "vec3"), linear.to_cones)
     emit("vec3 target_cones(vec3 rgb)", graph, _code(cones))
 
-    for name in ("warp6", "tone", "adaptance6", "appearance6", "export6"):
+    for name in ("warp6", "tone", "adaptance6", "appearance6"):
         graph = _ComputeGraph()
         ja, a, b = graph.split(_Expression("chart", "vec3"))
-        state = graph._state(graph, ja, a, b)
+        state = graph._state(ja, a, b)
         result = getattr(graph, name)(state)
         emit(f"vec3 stage_{name}(vec3 chart)", graph,
-             _code(graph.vector((result.J_A, result.a, result.b))))
-
-    for name, opening in (("open_chart", True), ("close_chart", False)):
-        graph = _ComputeGraph()
-        ja, a, b = graph.split(_Expression("chart", "vec3"))
-        state = graph._state(graph, ja, a, b)
-        result = graph.open_chart(state) if opening else graph.close_chart(state)
-        emit(f"vec3 {name}(vec3 chart)", graph,
              _code(graph.vector((result.J_A, result.a, result.b))))
 
     for name, cones_only in (("stack_release", False), ("decode_cones", True)):
         graph = _ComputeGraph()
         ja, a, b = graph.split(_Expression("chart", "vec3"))
-        decoded = graph.decode_coordinates(ja, a, b, cones_only=cones_only)
+        decoded = graph.decode_chart(ja, a, b, cones_only=cones_only)
         emit(f"vec3 {name}(vec3 chart)", graph,
              f"{_code(decoded.valid)} > 0.0 ? {_code(decoded.color)} : vec3(uintBitsToFloat(0x7f800000u))")
 
@@ -213,13 +201,20 @@ def grade_source():
     chart = stage_tone(chart);
     chart = stage_adaptance6(chart);
     chart = stage_appearance6(chart);
-    chart = stage_export6(chart);
     return stack_release(chart);
 }""")
     graph = _ComputeGraph()
     remapped = graph.remap(_Expression("height"))
     emit("float tone_height(float height)", graph, _code(remapped))
     sections.append("#ifdef STACK_INVERSE")
+    graph = _ComputeGraph()
+    radial = graph.appearance_radial(graph._state(_Expression("height"), _Expression("radius"), 0.))
+    emit("float appearance_radius(float height, float radius)", graph, _code(radial.a))
+    graph = _ComputeGraph()
+    ja, a, b = graph.split(_Expression("chart", "vec3"))
+    restored, valid = graph.chroma_shoulder(graph._state(ja, a, b), inverse=True)
+    emit("vec4 undo_shoulder(vec3 chart)", graph,
+         f"vec4({_code(restored.J_A)}, {_code(restored.a)}, {_code(restored.b)}, {_code(valid)})")
     graph = _ComputeGraph()
     weight = graph.warp_exposure_weight(*graph.split(_Expression("chart", "vec3")))
     emit("float warp_exposure_weight(vec3 chart)", graph, _code(weight))
@@ -229,9 +224,6 @@ def grade_source():
     sections.extend((
         f"const int warp_base = {WARP_ANCHOR_SLOTS[0]};",
         f"const int appearance_tone = {APPEARANCE_TONE_SLOT};",
-        f"const int adaptance_scalars = {ADAPTANCE_SCALARS_SLOT};",
-        f"const int output_scalars = {OUTPUT_SCALARS_SLOT};",
-        f"const int output_flags = {OUTPUT_FLAGS_SLOT};",
         f"const int grade_flags = {GRADE_FLAGS_SLOT};",
         INVERSE_SOURCE, "#endif",
     ))

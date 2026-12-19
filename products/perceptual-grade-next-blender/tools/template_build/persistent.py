@@ -5,14 +5,12 @@ import time
 
 import numpy as np
 
-from ..kernel.stage2_bindings import (
+from ..kernel.grade_bindings import (
     PARAMETER_ACTIVE_BANK,
     PARAMETER_BANK_BINDINGS,
     PARAMETER_GENERATION,
-    TEMPLATE_IMAGE_ROLE,
-    TEMPLATE_IMAGE_ROLE_BOUNDARY,
 )
-from ..kernel.stage2_parameters import (
+from ..kernel.grade_parameters import (
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_IMAGE,
     PARAMETER_ROLE,
@@ -56,9 +54,7 @@ class PersistentGrade:
         bundles = parameter_bank_pair_images(primaries)
         if bundles is None:
             raise ValueError("Persistent Grade parameter banks are invalid")
-        mutable_images = tuple(image for image in self.images
-                               if image.get(TEMPLATE_IMAGE_ROLE) != TEMPLATE_IMAGE_ROLE_BOUNDARY)
-        if len(self.images) != len(primaries) + 1 or mutable_images != primaries:
+        if tuple(self.images) != primaries:
             raise ValueError("Persistent Grade image inventory changed")
         return tuple(_ParameterBank(image, self._pixels) for image in primaries)
 
@@ -107,7 +103,7 @@ class PersistentGrade:
             raise ValueError("Persistent Grade is disposed or requires recovery")
         if self._applying:
             raise ValueError("Persistent Grade update is already applying")
-        if self.tree.get("_perceptual_grade_stage2_complete") is not True:
+        if self.tree.get("_perceptual_grade_complete") is not True:
             raise ValueError("Persistent Grade topology is obsolete")
         if tuple(node.as_pointer() for node in self.tree.nodes) != self._node_ids:
             raise ValueError("Persistent Grade node inventory changed")
@@ -196,9 +192,9 @@ def build_persistent(prepared, tree_type="ShaderNodeTree", *,
         raise ValueError("Expected a ShaderNodeTree or CompositorNodeTree")
     if prepared.table is None:
         raise ValueError("Persistent Grade requires complete Tone preparation")
-    from .stage2_graph import build_stage2_group
+    from .grade_graph import build_grade_group
 
-    built = build_stage2_group(prepared, tree_type, name=name,
+    built = build_grade_group(prepared, tree_type, name=name,
                                diagnostics=diagnostics)
     if candidate_owner:
         built.tree["perceptual_grade_next_candidate_owner"] = str(candidate_owner)

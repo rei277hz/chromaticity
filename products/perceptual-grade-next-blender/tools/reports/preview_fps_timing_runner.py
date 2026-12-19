@@ -49,7 +49,7 @@ class _BankSettingsVariation(NamedTuple):
     adaptance_offset: float
     warp_hue_offset: float
     warp_spread_offset: float
-    half_influence_saturation: float
+    neutral_protection: float
 
 
 _BANK_SETTINGS_VARIATIONS = (
@@ -85,10 +85,10 @@ def _bank_settings(settings, sample_index, anchor_limits):
     adaptance = replace(
         settings.adaptance,
         targets=_clamped_rows(settings.adaptance.targets, variation.adaptance_offset, 100.),
-        half_influence_saturation=variation.half_influence_saturation,
     )
     warp = replace(
         settings.warp,
+        neutral_protection=variation.neutral_protection,
         radial_hue_offset=_clamped_handle_row(
             settings.warp.radial_hue_offset, variation.warp_hue_offset, 90.),
         perpendicular_hue_offset=_clamped_handle_row(
@@ -103,17 +103,8 @@ def _bank_settings(settings, sample_index, anchor_limits):
         saturation_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
         tone_crossover_width=(0.5, 0.75, 1.0, 1.25, 1.5)[sample_index],
     )
-    knee = (0.45, 0.5, 0.55, 0.6, 0.65)[sample_index]
-    ceiling = (0.9, 1.0, 1.1, 1.2, 1.3)[sample_index]
-    output = replace(
-        settings.output,
-        density=(0.1, 0.2, 0.3, 0.4, 0.5)[sample_index],
-        saturation_compression=True,
-        saturation_knee=knee,
-        saturation_ceiling=ceiling,
-    )
     return replace(settings, linear=linear, tone=tone, warp=warp, adaptance=adaptance,
-                   appearance=appearance, output=output)
+                   appearance=appearance)
 
 
 def _restore_candidate_bank(parameter_module, resources_module, resource,
@@ -156,8 +147,8 @@ def _restore_candidate_bank(parameter_module, resources_module, resource,
 def _prepare_candidate_bank(nodes, grade, settings_description, sample_count):
     """Measure complete numerical preparation and one packed inactive bank."""
     extension_package = nodes.__name__.split(".features.grade.host", 1)[0]
-    parameter_module = importlib.import_module(extension_package + ".kernel.stage2_parameters")
-    bindings = importlib.import_module(extension_package + ".kernel.stage2_bindings")
+    parameter_module = importlib.import_module(extension_package + ".kernel.grade_parameters")
+    bindings = importlib.import_module(extension_package + ".kernel.grade_bindings")
     resources_module = importlib.import_module(extension_package + ".features.grade.resources")
     preparation = importlib.import_module(extension_package + ".features.grade.preparation")
     tone_ui = importlib.import_module(extension_package + ".kernel.tone_ui")

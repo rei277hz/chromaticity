@@ -70,18 +70,19 @@ class Layout:
 
 def check_stage_panels(nodes, tree):
     panels = (
-        (nodes.PG_PT_warp, ("warp_half_influence_saturation",
+        (nodes.PG_PT_warp, ("warp_neutral_protection",
                             *(f"warp_{field}_{index}" for field in nodes.FIELD_RANGES
                               for index in range(6)))),
-        (nodes.PG_PT_adaptance, ("adaptance_half_influence_saturation",
-                                 *(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab"))),
+        (nodes.PG_PT_adaptance, tuple(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab")),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
-        (nodes.PG_PT_output, nodes._OUTPUT_FIELDS),
+        (nodes.PG_PT_output, ("limit_to_gamut", "magenta_threshold", "magenta_limit",
+                              "yellow_threshold", "yellow_limit", "cyan_threshold",
+                              "cyan_limit", "roll_off")),
     )
 
     def assert_settings(node, owner, enabled=True):
         tree.nodes.active = node
-        context = SimpleNamespace(space_data=SimpleNamespace(edit_tree=tree))
+        context = SimpleNamespace(space_data=SimpleNamespace(edit_tree=tree), area=None, window=None)
         for panel, fields in panels:
             assert panel.poll(context)
             layout = Layout()
@@ -89,6 +90,12 @@ def check_stage_panels(nodes, tree):
             expected = [] if owner is None else [
                 (owner.as_pointer(), field, enabled) for field in fields
             ]
+            if panel == nodes.PG_PT_output:
+                expected = [
+                    (node.as_pointer(), field, field == "limit_to_gamut" or node.limit_to_gamut)
+                    for field in fields
+                ]
+                assert nodes._working_space() in layout.labels
             assert layout.property_states == expected, (panel.bl_idname, layout.property_states)
 
     shared = nodes.create_node(tree)
@@ -117,8 +124,19 @@ def check_stage_panels(nodes, tree):
         second = stack.pg_stack_entries.add()
         second.grade = other
         assert_settings(stack, grade.pg_settings)
+        assert stack.limit_to_gamut
+        original = nodes._settings_signature_for(stack)
+        stack.yellow_limit = 1.75
+        assert nodes._settings_signature_for(stack) == original
+        assert nodes._output_settings(stack).yellow_limit == 1.75
+        assert not hasattr(grade.pg_settings, "yellow_limit")
+        stack.limit_to_gamut = False
         stack.pg_active_index = 1
         assert_settings(stack, other.pg_settings)
+        assert not stack.limit_to_gamut
+        assert shared.limit_to_gamut
+        assert all(not hasattr(entry.settings, "output")
+                   for entry in nodes._settings_for_node(stack))
         second.enabled = False
         assert_settings(stack, None)
     finally:

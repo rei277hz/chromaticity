@@ -4,7 +4,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from itertools import pairwise
 import json
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 from statistics import median
 
@@ -13,7 +13,18 @@ _RGB_TOLERANCE = 2
 _POINT_COUNT = 9
 _NS_PER_SECOND = 1_000_000_000
 _NS_PER_MS = 1_000_000
-_VERSIONS = ("v56", "current")
+
+
+def session_plan(drag_sessions, diagnostic_sessions):
+    """Keep native input separate from the matched Gizmo cost measurement."""
+    for trial in range(1, drag_sessions + 1):
+        yield "drag", trial
+    for trial in range(1, diagnostic_sessions + 1):
+        yield "trace", trial
+    for trial in range(1, diagnostic_sessions + 1):
+        order = ("replay_scope", "replay") if trial % 2 else ("replay", "replay_scope")
+        for mode in order:
+            yield mode, trial
 
 
 def _statistics(values):
@@ -175,7 +186,52 @@ def _stage_metrics(spans, start, end):
             {role: dict(stages) for role, stages in sorted(helpers.items())})
 
 
-def summarize_session(session):
+def _trajectory(drag):
+    """Repeat measured acceptances at their original offsets, then apply the release value."""
+    start, end = drag["started_ns"], drag["ended_ns"]
+    accepted = drag["accepted"]
+    if (not accepted or accepted[-1]["signature"] != drag["final_signature"]
+            or not end <= accepted[-1]["time_ns"] <= drag["release_ns"]):
+        raise ValueError("Trace has no accepted final source white at release")
+    measured = [event for event in accepted if start <= event["time_ns"] < end]
+    if not measured:
+        raise ValueError("Trace has no accepted source white during the drag")
+    trajectory = []
+    for event in [*measured, accepted[-1]]:
+        xy = event["xy"]
+        if len(xy) != 2 or not all(map(isfinite, xy)):
+            raise ValueError("Trace contains an invalid source white")
+        trajectory.append({"offset_ns": min(event["time_ns"], end) - start, "xy": xy})
+    return trajectory
+
+
+def summarize_session(session, *, trajectory=None):
+    """Retain failed sessions as diagnostics and exclude them from measurements."""
+    mode = session["mode"]
+    row = {"mode": mode, "trial": session["trial"]}
+    try:
+        if not session["completed"]:
+            raise ValueError(session.get("error") or "Blender session did not finish")
+        drag = session["white_drag"]
+        row.update(_metrics(session))
+        if mode == "trace" and row["valid"]:
+            row["trajectory"] = _trajectory(drag)
+        if mode in ("replay", "replay_scope"):
+            requested = [{"offset_ns": event["requested_ns"] - drag["started_ns"], "xy": event["xy"]}
+                         for event in drag["input_events"]]
+            if not trajectory or requested != trajectory:
+                raise ValueError("Replay missed or changed the scheduled source-white edits")
+            if [event["xy"] for event in drag["accepted"]] != [event["xy"] for event in trajectory]:
+                raise ValueError("Replay did not accept the traced source whites")
+            if drag["scope_open"] != (mode == "replay_scope"):
+                raise ValueError("Replay used the wrong Gizmo visibility")
+    except (KeyError, TypeError, ValueError) as error:
+        row.setdefault("quality", []).append(str(error))
+        row["valid"] = False
+    return row
+
+
+def _metrics(session):
     """Measure distinct verified preview updates within the drag window."""
     drag = session["white_drag"]
     start, end = drag["started_ns"], drag["ended_ns"]
@@ -231,9 +287,6 @@ def summarize_session(session):
             after_worker.append((entry["time_ns"] - worker["end_ns"]) / _NS_PER_MS)
 
     return {
-        "version": session["version"],
-        "pair": session["pair"],
-        "mode": session["mode"],
         "environment": session.get("environment"),
         "viewport_region": drag.get("viewport_region"),
         "capture_points": drag.get("capture_points"),
@@ -290,59 +343,44 @@ def summarize_session(session):
 def _pair_summaries(rows):
     pairs = defaultdict(dict)
     for row in rows:
-        key = (row["mode"], row["pair"])
-        if row["version"] not in _VERSIONS or row["version"] in pairs[key]:
-            raise ValueError(f"Unexpected or duplicate white drag session {key}, {row['version']}")
-        pairs[key][row["version"]] = row
-
+        if row["mode"] in ("replay_scope", "replay"):
+            pairs[row["trial"]][row["mode"]] = row
     comparisons = []
-    for (mode, pair), pair_rows in sorted(pairs.items()):
-        baseline, current = (pair_rows.get(version) for version in _VERSIONS)
-        valid = all(row is not None and row["valid"] for row in (baseline, current))
+    for trial, pair in sorted(pairs.items()):
+        off, on = pair.get("replay"), pair.get("replay_scope")
         quality = []
-        if valid and any(baseline[field] != current[field] for field in (
+        if not all(row and row["valid"] for row in (off, on)):
+            quality.append("Both replays must complete with valid pixel evidence")
+        elif any(off[key] != on[key] for key in (
                 "environment", "viewport_region", "capture_points", "viewport_shading",
                 "duration_seconds")):
-            quality.append("The two sessions differ in hardware, viewport, or drag duration.")
-            valid = False
-        comparison = {"mode": mode, "pair": pair, "valid": valid, "delta_fps": None,
-                      "delta_percent": None, "delta_interval_fps": None, "quality": quality}
-        if valid:
-            baseline_fps, current_fps = baseline["fps"], current["fps"]
-            comparison["delta_fps"] = current_fps - baseline_fps
-            if baseline_fps:
-                comparison["delta_percent"] = 100 * comparison["delta_fps"] / baseline_fps
-            if baseline["interval_fps"] is not None and current["interval_fps"] is not None:
-                comparison["delta_interval_fps"] = current["interval_fps"] - baseline["interval_fps"]
+            quality.append("Replay hardware, viewport or duration differs")
+        comparison = {"trial": trial, "valid": not quality, "quality": quality,
+                      "delta_fps": None, "delta_interval_fps": None, "delta_settle_ms": None}
+        if not quality:
+            comparison["delta_fps"] = on["fps"] - off["fps"]
+            if on["interval_fps"] is not None and off["interval_fps"] is not None:
+                comparison["delta_interval_fps"] = on["interval_fps"] - off["interval_fps"]
+            comparison["delta_settle_ms"] = (on["release_to_final_preview_ms"]
+                                             - off["release_to_final_preview_ms"])
         comparisons.append(comparison)
     return comparisons
 
 
-def _mode_summaries(rows, comparisons):
-    valid_pairs = {(row["mode"], row["pair"]) for row in comparisons if row["valid"]}
-    summaries = {}
-    for mode in dict.fromkeys(row["mode"] for row in rows):
-        paired = [row for row in rows if row["mode"] == mode and (mode, row["pair"]) in valid_pairs]
-        deltas = [row for row in comparisons if row["mode"] == mode and row["valid"]]
-        samples = {
-            f"{version}_{metric}": [row[metric] for row in paired
-                                   if row["version"] == version and row[metric] is not None]
-            for version in _VERSIONS for metric in ("fps", "interval_fps")
-        }
-        samples.update({
-            metric: [row[metric] for row in deltas if row[metric] is not None]
-            for metric in ("delta_fps", "delta_interval_fps")
-        })
-        summaries[mode] = {
-            "pairs": len(deltas),
-            **{metric: {"p50": median(values), "min": min(values), "max": max(values)}
-               for metric, values in samples.items() if values},
-        }
-    return summaries
+def _ranges(rows, fields):
+    summary = {"count": len(rows)}
+    for field in fields:
+        values = [row[field] for row in rows if row[field] is not None]
+        if values:
+            summary[field] = {"count": len(values), "p50": median(values),
+                              "min": min(values), "max": max(values)}
+    return summary
 
 
-def _stat_text(summary, field="p95"):
-    return "—" if summary is None else f"{summary[field]:.1f}"
+def _number(value, *, signed=False):
+    if value is None:
+        return "—"
+    return f"{value:+.2f}" if signed else f"{value:.2f}"
 
 
 def _median_range(summary):
@@ -351,75 +389,72 @@ def _median_range(summary):
     return f"{summary['p50']:.2f} ({summary['min']:.2f}–{summary['max']:.2f})"
 
 
-def _markdown(report, rows, comparisons, modes):
+def _markdown(report):
+    summary = report["summary"]
+    rows = summary["sessions"]
+    extension = report["extension"]
+    status = "Complete" if report["completed"] else "Incomplete"
+    width, height = report["source"]["dimensions"]
     lines = [
         "# Shading white-point preview timing", "",
-        f"Run `{report['run_id']}` used the `{report['profile']}` profile.", "",
-        "Preview-to-preview FPS uses the intervals between confirmed Grade previews.",
-        "Delivery FPS divides confirmed updates by the full drag window.",
-        "Palette matching and X11 sampling give a lower bound on visible updates.",
-        "Capture completion timestamps include sampling and readback delay.", "",
-        "## Paired medians and ranges", "",
-        "| Mode | Pairs | v56 preview FPS | Current preview FPS | Paired difference | v56 delivery FPS | Current delivery FPS |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        f"**{status}** · Run `{report['run_id']}` · Profile `{report['profile']}`", "",
+        f"Revision `{extension['revision']}` · Extension SHA-256 `{extension['sha256']}`", "",
+        f"Source image {width}×{height} Linear Rec.2020 EXR.", "",
     ]
-    if geometry := report.get("source"):
-        size = geometry.get("dimensions") or geometry.get("size")
-        if isinstance(size, (list, tuple)) and len(size) == 2:
-            lines[4:4] = [f"Source image {size[0]}×{size[1]} Linear Rec.2020 EXR.", ""]
     if environment := next((row["environment"] for row in rows if row.get("environment")), None):
-        lines[4:4] = [
+        lines += [
             f"Blender {environment['blender_version']} ({environment['blender_build']}) "
             f"with {environment['gpu']['renderer']} ({environment['gpu']['backend']}).", "",
         ]
-    for mode, metrics in modes.items():
+    lines += [
+        "Drag uses native pointer events. Trace repeats the drag with detailed probes.",
+        "Replay applies the same traced edits with the Gizmo open (replay_scope) or closed (replay).",
+        "Preview FPS uses the intervals between confirmed previews. Delivery FPS divides",
+        "confirmed updates by the full drag window. Sampling nine X11 colors gives a lower",
+        "bound on visible updates. Settling includes sampling and readback delay.", "",
+        "## Medians and ranges", "",
+        "| Mode | Valid sessions | Preview FPS | Delivery FPS | Release to final pixels (ms) |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for mode, metrics in summary["modes"].items():
         values = [_median_range(metrics.get(metric)) for metric in (
-            "v56_interval_fps", "current_interval_fps", "delta_interval_fps",
-            "v56_fps", "current_fps",
+            "interval_fps", "fps", "release_to_final_preview_ms",
         )]
-        lines.append(f"| {mode} | {metrics['pairs']} | " + " | ".join(values) + " |")
+        lines.append(f"| {mode} | {metrics['count']} | " + " | ".join(values) + " |")
+    lines += ["", "## Gizmo overhead", "",
+              "Differences are Gizmo open minus closed for matched replay pairs.", "",
+              "| Pair | Preview FPS difference | Delivery FPS difference | Settling difference (ms) |",
+              "|---|---:|---:|---:|"]
+    deltas = ("delta_interval_fps", "delta_fps", "delta_settle_ms")
+    for pair in summary["comparisons"]:
+        values = [_number(pair[key], signed=True) for key in deltas]
+        lines.append(f"| {pair['trial']} | " + " | ".join(values) + " |")
+    values = [_median_range(summary["replay_deltas"].get(key)) for key in deltas]
+    lines.append("| Median (range) | " + " | ".join(values) + " |")
     lines += ["", "## Sessions", "",
-              "| Mode | Pair | Extension | Preview FPS | Delivery FPS | Preview gap p50 / p95 ms | Accepted | Superseded | Published | Visible | Capture gap p95 ms |",
-              "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+              "| Mode | Trial | Preview FPS | Delivery FPS | Preview gap p50 / p95 ms | Accepted | Superseded | Published | Visible | Capture gap p95 ms | Settling ms |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for row in rows:
-        if "fps" not in row:
-            lines.append(f"| {row['mode']} | {row['pair']} | {row['version']} | — | — | — | — | — | — | — | — |")
+        prefix = f"| {row['mode']} | {row['trial']} |"
+        if not row["valid"]:
+            lines.append(prefix + " — |" * 9)
             continue
-        fps = f"{row['fps']:.2f}" if row["valid"] else "—"
-        interval_fps = row["interval_fps"]
-        interval = f"{interval_fps:.2f}" if row["valid"] and interval_fps is not None else "—"
         gap = row["preview_gap_ms"]
-        lines.append(f"| {row['mode']} | {row['pair']} | {row['version']} | {interval} | {fps} | "
-                     f"{_stat_text(gap, 'p50')} / {_stat_text(gap)} | {row['accepted_settings']} | "
-                     f"{row['superseded_before_publication']} | {row['publications']} | "
-                     f"{row['preview_updates']} | "
-                     f"{_stat_text(row['capture_gap_ms'])} |")
-    lines += ["", "## Paired FPS difference", "",
-              "| Mode | Pair | Current minus v56 preview FPS | Delivery FPS difference | Delivery FPS change |",
-              "|---|---:|---:|---:|---:|"]
-    for comparison in comparisons:
-        delta = comparison["delta_fps"]
-        percent = comparison["delta_percent"]
-        delta_interval = comparison["delta_interval_fps"]
-        delta_text = "—" if delta is None else f"{delta:+.2f}"
-        interval_text = "—" if delta_interval is None else f"{delta_interval:+.2f}"
-        percent_text = "—" if percent is None else f"{percent:+.1f}%"
-        lines.append(f"| {comparison['mode']} | {comparison['pair']} | {interval_text} | "
-                     f"{delta_text} | {percent_text} |")
+        gaps = f"{gap['p50']:.1f} / {gap['p95']:.1f}" if gap else "—"
+        capture = row["capture_gap_ms"]
+        lines.append(f"{prefix} {_number(row['interval_fps'])} | {_number(row['fps'])} | "
+                     f"{gaps} | {row['accepted_settings']} | {row['superseded_before_publication']} | "
+                     f"{row['publications']} | {row['preview_updates']} | "
+                     f"{_number(capture and capture['p95'])} | {_number(row['release_to_final_preview_ms'])} |")
 
-    if quality := [(row, issue) for row in [*rows, *comparisons] for issue in row["quality"]]:
-        lines += ["", "## Capture evidence", ""]
-        for row, issue in quality:
-            version = f", {row['version']}" if "version" in row else ""
-            lines.append(f"- {row['mode']}, pair {row['pair']}{version}. {issue}")
-    if errors := report.get("errors"):
-        lines += ["", "## Run errors", "", *(f"- {error}" for error in errors)]
+    if report["errors"]:
+        lines += ["", "## Incomplete evidence", "", *(f"- {issue}" for issue in report["errors"])]
 
     lines += ["", "## Timing breakdown", "",
-              "| Mode | Pair | Extension | Stage | Samples | p50 ms | p95 ms |",
-              "|---|---:|---|---|---:|---:|---:|"]
+              "| Mode | Trial | Stage | Samples | p50 ms | p95 ms |",
+              "|---|---:|---|---:|---:|---:|"]
     for row in rows:
-        if "fps" not in row:
+        if not row["valid"]:
             continue
         metrics = {
             "Accepted to publication": row["accepted_to_publication_ms"],
@@ -431,32 +466,38 @@ def _markdown(report, rows, comparisons, modes):
         }
         for stage, timing in metrics.items():
             if timing is not None:
-                lines.append(f"| {row['mode']} | {row['pair']} | {row['version']} | {stage} | "
-                             f"{timing['count']} | {_stat_text(timing, 'p50')} | {_stat_text(timing)} |")
+                lines.append(f"| {row['mode']} | {row['trial']} | {stage} | "
+                             f"{timing['count']} | {timing['p50']:.1f} | {timing['p95']:.1f} |")
     lines += ["", "Individual input, publication, and pixel observations are in `report.json`.",
               "The JSON also records bytes inspected or written by each helper-image probe.", ""]
     return "\n".join(lines)
 
 
-def write_report(report, output_dir):
+def write_report(report, rows, output_dir):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    rows = []
-    for session in report["sessions"]:
-        try:
-            if session.get("completed") is False:
-                raise ValueError("Blender session did not finish")
-            row = summarize_session(session)
-        except (KeyError, TypeError, ValueError) as error:
-            row = {**{key: session[key] for key in ("version", "pair", "mode")},
-                   "valid": False, "quality": [str(error)]}
-        rows.append(row)
     comparisons = _pair_summaries(rows)
-    modes = _mode_summaries(rows, comparisons)
-    summary = {"sessions": rows, "comparisons": comparisons, "modes": modes}
-    (output / "report.json").write_text(
-        json.dumps({**report, "summary": summary}, allow_nan=False, separators=(",", ":")) + "\n",
-        encoding="utf-8",
+    valid_pairs = [pair for pair in comparisons if pair["valid"]]
+    paired_trials = {pair["trial"] for pair in valid_pairs}
+    modes = {}
+    for mode in ("drag", "trace", "replay_scope", "replay"):
+        samples = [row for row in rows if row["mode"] == mode and row["valid"]
+                   and (mode in ("drag", "trace") or row["trial"] in paired_trials)]
+        modes[mode] = _ranges(samples, ("fps", "interval_fps", "release_to_final_preview_ms"))
+    report["summary"] = {
+        "sessions": rows, "comparisons": comparisons, "modes": modes,
+        "replay_deltas": _ranges(valid_pairs, ("delta_fps", "delta_interval_fps", "delta_settle_ms")),
+    }
+    workload = report["workload"]
+    expected = list(session_plan(workload["drag_sessions"], workload["trace_sessions"]))
+    if [(row["mode"], row["trial"]) for row in rows] != expected:
+        report["errors"].append("The session sequence is incomplete.")
+    report["errors"].extend(
+        f"{row.get('mode', 'Replay pair')} {row['trial']} — {issue}"
+        for row in [*rows, *comparisons] for issue in row["quality"]
     )
-    (output / "report.md").write_text(_markdown(report, rows, comparisons, modes), encoding="utf-8")
-    return summary
+    report["completed"] = not report["errors"]
+    (output / "report.json").write_text(
+        json.dumps(report, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8",
+    )
+    (output / "report.md").write_text(_markdown(report), encoding="utf-8")

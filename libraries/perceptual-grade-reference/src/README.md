@@ -1,33 +1,28 @@
 # Perceptual Grade reference package
 
-The package `color_tools.perceptual_grade_reference` implements the latest
-DCTL model with independent float64 forward and inverse evaluation. Public
+The package `color_tools.perceptual_grade_reference` implements the reference
+float64 model, including forward and inverse RGB/XYZ evaluation. Public
 settings, model, stack, Warp, inverse result, and bake interfaces are exported
 from the package root.
 
 ```python
 from color_tools.perceptual_grade_reference import (
-    AppearanceSettings,
-    BakeStack,
-    LinearSettings,
-    Model,
-    Settings,
-    ToneStageSettings,
-    Warp6Settings,
+    LinearSettings, Model, OutputSettings, Settings, Warp6Settings, output_rgb,
 )
 
 settings = Settings(
     linear=LinearSettings(exposure=0.5),
-    warp=Warp6Settings(),
-    tone=ToneStageSettings(peak_nits=2000),
-    appearance=AppearanceSettings(saturation_contrast=1.2),
+    warp=Warp6Settings(
+        exposure_stops=(0.25, 0., 0., 0., 0., -0.25),
+    ),
 )
-model = Model(settings)
+model = Model(settings, space="ACEScg")
 rgb = model.forward([[0.18, 0.18, 0.18]])
-stack_result = BakeStack([settings]).bake_native([[0.18, 0.18, 0.18]])
+restored = model.inverse(rgb)
+finished = output_rgb(rgb, OutputSettings(cyan_limit=1.2, magenta_limit=1.3))
 ```
 
-Run the JSON CLI through Buck2 with remote execution:
+Run the JSON CLI through Buck2 with remote execution.
 
 ```sh
 buck2 run --remote-only //libraries/perceptual-grade-reference:evaluate
@@ -35,132 +30,122 @@ buck2 run --remote-only //libraries/perceptual-grade-reference:evaluate
 
 ## Processing model
 
-The complete order is Linear → Warp → Tone → Adaptance → Appearance → Export.
-Linear maps the input into the grading white. The six-anchor cone Warp changes
-opponent hue, perpendicular and radial scale, and exposure by hue. Tone maps
-lightness and applies black compression. Adaptance applies the four neutral
-opponent targets. Appearance applies Saturation Contrast and tonal
-chroma controls. Export performs H-K repair, subtractive density, optional
-saturation compression, and decoding to the caller's RGB space or XYZ.
+An open Grade runs Linear → Warp → Tone → Adaptance → Appearance. It decodes
+the physical cone responses to signed XYZ D65 at a 203-nit viewing reference.
+RGB adapters support Linear Rec.709, Linear Rec.2020 and ACEScg.
 
-The model accepts finite signed RGB or XYZ values and keeps HDR values in the
-opened grading chart until physical Export. It uses D65 and a 203-nit viewing
-reference. RGB adapters are Linear Rec.709, Linear Rec.2020, and ACEScg.
-Output is not projected into an AP1 cube.
+The CLI returns this open result by default. On forward requests an explicit
+`output` object applies Output once. An empty object selects reset AP1.
+Inverse requests always solve for the open Grade and ignore Output settings.
+Clipped or compressed colors cannot in general be recovered.
 
-Inverse evaluation searches for a preimage of the complete forward model,
-including Export effects. It reports the normalized forward residual and a
-`root`, `approximate`, or `invalid` status for each input. The deterministic
-search profile does not prove global reachability or enumerate every root.
+Inverse evaluation reports a normalized forward residual and a `root`,
+`approximate`, or `invalid` status for each input. The deterministic search
+does not prove global reachability or enumerate every root.
 
 ## Settings contract
 
-| Stage | Settings fields | Defaults and ranges |
+| Stage | Settings | Defaults and ranges |
 | --- | --- | --- |
-| Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform, directional balance, spread, and heading precede cone encoding. |
-| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and a shared `half_influence_saturation` | Stops `[-0.5, 0.5]`, radial spread `[-100%, 150%]`, radial hue `[-180°, 180°]`, perpendicular spread `[-95%, 150%]`, and perpendicular hue `[-90°, 90°]`. The half-influence saturation defaults to 0.25 in `[0.05, 1]`. |
-| Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | Shadows, Midtones, and Highlights increase strictly within `[0.01, 50]`, `[0.1, 202.4]`, and `[203.6, 10000]` nits. White is fixed at 203 nits. Defaults are `(3.148082606120999, 36.54, 1000)`, fit `[-2, 2]`, reference 203 nits, peak 500/1000/2000/4000 nits, black compression `[0, 10]` nits. |
-| Adaptance | Four `targets` a/b pairs and `half_influence_saturation` | Targets default to zero in `[-100, 100]`; Half-Influence Saturation defaults to 0.25 in `[0.05, 1]`. |
-| Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1 in `[0.1, 4]`. Pivot defaults to 0.5 in `[0.01, 0.99]`, tonal chroma to zero in `[-4, 4]`, crossover to 0.45 in `[0.1, 1.4]`, and width to 1 in `[0.25, 2]`. |
-| Export | `output_density`, `output_compression` | Density amount defaults to 0.05 in `[0, 1]`, with pivot 0.7 in `[0.05, 2]`. Saturation compression is disabled by default with knee 0.7 and ceiling 0.9. When enabled, `0 ≤ knee < ceiling ≤ 2`. |
+| Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform and directional controls precede cone encoding. |
+| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and shared `neutral_protection` | Stops range from −0.5 to 0.5. Neutral Protection defaults to 0.25 in [0.05, 1]. |
+| Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | The three adjustable tone landmarks are strictly increasing. White remains fixed at 203 nits. |
+| Adaptance | Four `targets` a/b pairs | Targets default to zero and range from −100 to 100 per coordinate. |
+| Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1. Other defaults and ranges follow the corresponding dataclass fields. |
+| Appearance, final shoulder | `chroma_compression_strength`, `saturation_knee`, `compression_slope` | Defaults are 0, 0.65 and 0. Ranges are [0, 4], [0, 0.95] and [−1, 1]. |
+| Output | `limit_to_gamut`, `gamut`, `cyan_threshold`, `magenta_threshold`, `yellow_threshold`, `cyan_limit`, `magenta_limit`, `yellow_limit`, `roll_off` | Limiting defaults to true. Gamut defaults to `ap1` and accepts `rec2020` or `rec709`. Thresholds default to 0.8 in [0, 1], limits to 1 in [1, 2], and Roll-off to 1.2 in [0.5, 4]. |
 
-Dictionary values are accepted for the nested Warp, Tone, Adaptance,
-Appearance, and Export settings. Their field names are the same as the Python
-dataclasses and JSON CLI.
+Each Grade stage accepts a nested dictionary with the same names as its Python
+dataclass fields. In a CLI request, place all Output fields under `output`.
 
-Warp weights its hue-interpolated exposure in stops by
-`C² / (C² + (h · |J_A|)²)`, where `C` is incoming chroma and `h` is Warp's
-`half_influence_saturation`. Half the selected stops apply at `C = h · |J_A|`
-for nonzero lightness. Exact neutrals, including black, receive zero stops.
-Chromatic inputs at zero lightness receive full exposure. The common gain
-`2^(selected_stops · weight)` lies between `2^(-0.5)` and `2^0.5`. The
-inverse first undoes the hue and spread transform to recover the incoming
-saturation, then reverses the weighted exposure.
+## Warp Exposure
 
-Adaptance places each tone-interpolated target `T` with a direct rational step.
-For source opponent coordinates `p`, reach `R = h · |J_A|` using Adaptance's
-own Half-Influence Saturation setting, and
-`w = (R² + 1.25|T|²) / (R² + |T|² + |p + T/2|²)`, the output is `p + wT`.
-This maps neutral to the target and the opposite target to neutral. For an
-infinitesimal tint the weight tends to `R²/(C² + R²)`, complementary to Warp
-exposure. Finite tints broaden the response around `−T/2`. The directional
-derivative along the tint is bounded below by `1 − 15√3/32 > 0`. The inverse
-recovers its unique source multiplier on `[0, 1.25]` by scalar bisection.
+Warp linearly interpolates Exposure stops across its six hue anchors,
+including the 330° to 30° seam. For incoming raw modCAM16
+saturation `S = C / |J_A|`, shared Neutral Protection value `h`, and interpolated
+exposure stops `e`, the weight and gain are
 
-Appearance's shadow and highlight controls are measured in stops. Each control
-uses a smooth Tone Crossover weight and a saturation fade `C/(C + K)`, where
-`K = (35/(75·9)) · |J_A|`. Its applied gain is
-`2^(selected_stops · crossover_weight · C/(C + K))`. Saturation Contrast applies before these tonal gains. The inverse recovers
-the source radius for the saturation-dependent tonal gain, then reverses
-Saturation Contrast. At the strongest reduction of four
-stops, the radial derivative divided by the applied gain is at least
-`1 − ln(2) > 0`.
+```text
+w    = S² / (S² + h²)
+gain = 2^(e · w)
+```
 
-## Warp invertibility
+Exposure scales `J_A` and both opponent coordinates together. Neutral inputs,
+including black, receive no exposure. Chromatic inputs at `J_A = 0` receive
+the full interpolated stops. The inverse first undoes the hue and spread
+transform, then uses the recovered incoming saturation to reverse exposure.
 
-Every `Warp6Settings` is checked before evaluation. The runtime certificate
-checks the radial-anchor winding and bounds determinant and angular derivative
-in each interpolated sector. Settings that fail this check raise a `ValueError`
-when constructing `Warp6` or `Model`.
+## Adaptance
 
-The DCTL control domain is broader than the analytically proven box. The
-conservative box permits all six exposure stops to use their full `[-0.5, 0.5]`
-range, with each radial and perpendicular spread within `[-10, 10]` percent and
-each hue offset within `[-12°, 12°]`. Within this box, anchor matrices differ
-from identity by at most `171/500` in operator norm. Interpolation preserves
-that bound. The determinant is at least `108241/250000`, the angular Jacobian
-numerator is at least `116137/39250000`, and adjacent radial-anchor gaps are at
-least 36 degrees. The resulting hue map has degree one and positive radial
-scale, which proves a unique inverse ray and positive scale recovery.
+The four a/b pairs are offsets for Shadows, Midtones, White and Highlights.
+At each absolute post-Tone lightness, linearly interpolate between the Tone
+output anchors, starting at zero at black and holding the last target above
+Highlights. Add that offset at every saturation, preserving signed achromatic
+lightness. Inverse evaluation subtracts the same offset.
 
-`Warp6Settings.conservative_invertibility_witness` returns a
-`Warp6InvertibilityWitness` when the settings lie in this box and returns
-`None` otherwise. `warp6_certificate(settings)` reports the six radial gaps
-when the runtime certificate succeeds. The
-[Lean proof](../../../products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean)
-checks the rational arithmetic margins. The full matrix argument is in
-[`warp6.py`](warp6.py). Settings outside the conservative box can still be
-accepted by the numerical sector certificate, but are not covered by this
-analytic argument.
+## Appearance shoulder
+
+The last Appearance operation preserves hue and the sign of `J_A`. A strength
+of zero bypasses it. Saturation Knee uses the same compressed coordinate as
+Saturation Pivot. Decode it with `k = (34.09902169100728 / 75) u / sqrt(1 − u²)`.
+The product of `k` and the absolute slope must be at most 0.90.
+For positive `j = |J_A|`, the path preserves `F(j) − slope × C`, with
+`F(j) = 120 − 3600/j` below 60 and `F(j) = j` from 60 upward. The slope
+eases to zero at black and stays constant through highlights. At zero
+lightness, the shoulder changes chroma only.
+
+The forward path compresses the chroma excess `e` beyond its intersection
+with `C = k |J_A|` to `e / (1 + strength × e / 100)`. Inverse Appearance
+expands this excess before reversing tonal chroma and saturation contrast.
+The stage raises `ValueError` when the inverse denominator is nonpositive.
+This holds for both array and extended-range scalar evaluation.
+
+## Output limiter
+
+`output_rgb(rgb, settings)` operates directly on selected-gamut linear RGB.
+`output_xyz(xyz, settings)` takes XYZ D65, maps through the selected gamut,
+and returns XYZ D65. The ACEScg transform uses Bradford adaptation. Both
+functions accept an `OutputSettings` instance. Bypass preserves signed input.
+
+For peak A ≤ 0 the result is black. Otherwise Cyan, Magenta and Yellow act
+independently on red, green and blue deficits d = 1 − channel/A. For d ≤ T
+the channel stays unchanged. For d ≥ L it becomes zero. T = 1 or L = 1
+clips negative values to zero. Between the endpoints the result is
+
+    w = 1 − T
+    k = 1 − (w / (L − T))^p
+    channel = A (w − (d − T) / (1 + k ((d − T) / w)^p)^(1/p))
+
+The positive peak is preserved without an upper bound. Hue and lightness may change.
 
 ## Stack and baking
 
 `Stack(settings, directions=None)` composes forward and inverse entries in
-working RGB. `apply_native` composes the same entries in native AP1. Inverse
-entries must produce roots with verified full-forward residuals; otherwise the
-stack raises `ValueError`.
+working RGB. `apply_native` composes them in native AP1. Inverse entries must
+produce roots with verified full-forward residuals.
 
-`BakeStack` evaluates the same current CPU `Stack` equations over arrays with
-shape `(..., 3)`. `bake_native(values, backend="CPU", checkpoint=None)` returns
-an array with the input shape and dtype float64. It processes rows in chunks of
-4096, calls `checkpoint` before each chunk and once after the final chunk, and
-checks the result of every inverse entry. Empty arrays keep their input batch
-shape and still receive the final checkpoint. Invalid shapes, nonfinite
-inputs, or failed inverse roots raise an exception. GPU backends and GPU
-programs are unsupported and raise `NotImplementedError` or `ValueError`.
+`BakeStack` evaluates the current CPU Stack equations over arrays shaped
+`(..., 3)`. GPU backends and GPU programs are unsupported.
 
 ## Module map
 
 | Module | Public role |
 | --- | --- |
-| `model` | `Settings`, `LinearSettings`, `Model`, and complete RGB/XYZ transforms. |
-| `warp6` | Six-anchor Warp settings, runtime certificate, analytic witness, forward and inverse maps. |
-| `dctl_stages` | Current Tone, Adaptance, and Appearance settings and equations. |
-| `export` | Output density, saturation compression, H-K repair, and physical export. |
+| `model` | Settings, Model, and complete RGB/XYZ transforms. |
+| `warp6` | Six-anchor Warp settings, runtime certificate, forward and inverse maps. |
+| `dctl_stages` | Tone, Adaptance, and Appearance settings and equations. |
+| `output` | Forward RGB compression and XYZ adapter. |
+| `export` | Native AP1 input projection. |
 | `inverse` | Complete-forward inverse result and deterministic search. |
 | `stack` | Forward and inverse composition. |
 | `stack_bake` | Chunked CPU evaluation of native AP1 Stack inputs. |
 | `cli` | JSON forward and inverse command-line interface. |
 
-The package retains earlier mathematical experiments in separately named
-modules and proof files. They are not part of the current settings schema or
-processing path.
-
 ## Machine-checked theorem correspondence
 
-The signed appearance conversion uses the coordinate identities
-`signed_hk_unique` and `hk_coordinate_inverse`. The current Warp box uses
+The Warp conservative arithmetic bounds are recorded by
 `warp6_conservative_matrix_error_bound`,
-`warp6_conservative_angular_numerator`, and `warp6_conservative_anchor_gap`.
-The full derivation and the domain of the exported RGB inverse are described
-above.
+`warp6_conservative_angular_numerator`, and
+`warp6_conservative_anchor_gap`. The forward Output proofs cover
+`output_reset`, `output_black`, `output_peak`, `output_bounds`, and
+`output_unbounded` in real arithmetic.

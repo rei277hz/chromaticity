@@ -60,7 +60,7 @@ class AppearanceDistributionE2ETimingReportTests(unittest.TestCase):
     def test_breakdown_summarizes_capture_and_cached_plot_stages(self):
         data = scenarios()
         data[0]["samples"][0]["runtime_timings"] = [
-            {"stage": "stage2_transform", "duration_seconds": 0.02},
+            {"stage": "grade_transform", "duration_seconds": 0.02},
             {"stage": "tone_histogram", "duration_seconds": 0.01},
             {"stage": "appearance_distribution", "duration_seconds": 0.01},
             {"stage": "capture_render", "duration_seconds": 1.2},
@@ -69,7 +69,7 @@ class AppearanceDistributionE2ETimingReportTests(unittest.TestCase):
         self.assertEqual(
             result["grade_only:capture_render"]["p50_seconds"], 1.2,
         )
-        self.assertEqual(result["grade_only:stage2_transform"]["p50_seconds"], 0.02)
+        self.assertEqual(result["grade_only:grade_transform"]["p50_seconds"], 0.02)
         self.assertEqual(result["grade_only:tone_histogram"]["count"], 1)
         self.assertEqual(result["grade_only:appearance_distribution"]["p50_seconds"], 0.01)
 
@@ -108,7 +108,7 @@ class AppearanceDistributionE2ETimingReportTests(unittest.TestCase):
         self.assertEqual(
             saved["summary"]["grade_only:edit_to_appearance_draw_seconds"]["count"], 1,
         )
-        self.assertIn("Stage 1+2 transform of cached source pixels", markdown)
+        self.assertIn("Grade transform of cached source pixels", markdown)
         self.assertIn("must not start an appearance capture", markdown)
         self.assertIn("task to current input publication", markdown)
 

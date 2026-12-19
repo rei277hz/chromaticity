@@ -4,12 +4,12 @@ import argparse
 import json
 from pathlib import Path
 
-import OpenEXR
 import numpy as np
 import scipy
 from scipy.stats import qmc
 
 from color_tools.color_core import aces2, linear, modcam16
+from color_tools.grading_image_study.chart_io import fingerprint, write_xyz
 
 
 DEFAULT_SIZE = 4096
@@ -124,24 +124,6 @@ def _response_to_xyz_d65(response, inverse_cone_matrix, fl):
     ) ** (1.0 / 0.42) / fl
     cones = np.copysign(cone_magnitude, response)
     return cones @ inverse_cone_matrix.T
-
-
-def _write_exr(path, pixels, size):
-    channels = {
-        name: np.ascontiguousarray(pixels[:, index].reshape(size, size))
-        for index, name in enumerate(("R", "G", "B"))
-    }
-    header = {
-        "compression": OpenEXR.ZIP_COMPRESSION,
-        "colorSpace": "Linear CIE XYZ D65",
-        "oiio:ColorSpace": "Linear CIE XYZ D65",
-        "comments": (
-            "R stores X, G stores Y, and B stores Z. "
-            "Values are linear CIE XYZ relative to D65."
-        ),
-    }
-    with OpenEXR.File(header, channels) as image:
-        image.write(str(path))
 
 
 def _metadata(size, sample_count, sobol_power):
@@ -335,40 +317,13 @@ def _appearance_summary(pixels, normalized_cat16, sample_count):
     }
 
 
-def _verify_exr(path, pixels, size):
-    with OpenEXR.File(str(path), separate_channels=True) as image:
-        if len(image.parts) != 1:
-            raise ValueError("The chart EXR must contain one image part")
-        part = image.parts[0]
-        if part.header.get("colorSpace") != "Linear CIE XYZ D65":
-            raise ValueError("The chart EXR must identify its XYZ D65 encoding")
-        if part.header.get("compression") != OpenEXR.ZIP_COMPRESSION:
-            raise ValueError("The chart EXR must use ZIP compression")
-        for index, name in enumerate(("R", "G", "B")):
-            if name not in part.channels:
-                raise ValueError(f"The chart EXR is missing channel {name}")
-            channel_pixels = np.asarray(part.channels[name].pixels)
-            if channel_pixels.shape != (size, size):
-                raise ValueError(f"The chart EXR channel {name} has the wrong size")
-            if channel_pixels.dtype != np.float32:
-                raise ValueError(f"The chart EXR channel {name} must be float32")
-            if not np.array_equal(channel_pixels.reshape(-1), pixels[:, index]):
-                difference = np.abs(
-                    channel_pixels.reshape(-1).astype(np.float64)
-                    - pixels[:, index].astype(np.float64)
-                )
-                raise ValueError(
-                    f"The chart EXR channel {name} failed readback with "
-                    f"{np.count_nonzero(difference)} unequal values and "
-                    f"maximum absolute difference {np.max(difference):g}"
-                )
-
-
-def generate(output_dir, size, sampling_profile="appearance-volume"):
+def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_split=False):
     if size <= 0 or size & (size - 1):
         raise ValueError("The chart size must be a positive power of two")
     if sampling_profile not in SAMPLING_PROFILES:
         raise ValueError(f"Unknown sampling profile {sampling_profile!r}")
+    if fit_split and sampling_profile != "cube-regions":
+        raise ValueError("The fitting split requires the cube-regions profile")
     sample_count = size * size
     sobol_power = 2 * (size.bit_length() - 1)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -388,11 +343,21 @@ def generate(output_dir, size, sampling_profile="appearance-volume"):
     region_details = []
     if sampling_profile == "cube-regions":
         counts = _region_counts(sample_count)
+        if fit_split:
+            if any(count % 2 for count in counts):
+                raise ValueError("Every region must split into equal halves")
+            region = np.empty(sample_count, dtype=np.uint8)
+            holdout = np.empty(sample_count, dtype=bool)
         start = 0
         for region_index, count in enumerate(counts):
             region_pixels, details = _cube_region_samples(region_index, count)
             stop = start + count
             pixels[permutation[start:stop]] = region_pixels
+            if fit_split:
+                # Split consecutive Sobol blocks before the shared pixel shuffle.
+                indices = permutation[start:stop]
+                region[indices] = region_index
+                holdout[indices] = np.arange(count) >= count // 2
             region_details.append(details)
             start = stop
     else:
@@ -442,13 +407,20 @@ def generate(output_dir, size, sampling_profile="appearance-volume"):
         raise ValueError("Every chart pixel must contain a distinct XYZ sample")
 
     coordinate_summary = _appearance_summary(pixels, normalized_cat16, sample_count)
-    _write_exr(output_image, pixels, size)
-    _verify_exr(output_image, pixels, size)
+    write_xyz(output_image, pixels, size)
     metadata = _metadata(size, sample_count, sobol_power)
     if sampling_profile == "cube-regions":
         metadata["sampling"] = _cube_sampling_metadata(
             sample_count, counts, region_details
         )
+    if fit_split:
+        np.savez_compressed(output_dir / "split.npz", region=region, holdout=holdout)
+        metadata["fit_split"] = {
+            "file": "split.npz",
+            "order": "Flat row-major pixels, zero-based region index, True for holdout",
+            "assignment": "First half of each accepted Sobol region fits, second half tests",
+            "chart_sha256": fingerprint(pixels, region, holdout),
+        }
     metadata["coordinate_summary"] = coordinate_summary
     output_metadata.write_text(
         json.dumps(metadata, indent=2) + "\n",
@@ -463,8 +435,10 @@ def main():
     parser.add_argument("--size", type=int, default=DEFAULT_SIZE)
     parser.add_argument("--sampling-profile", choices=SAMPLING_PROFILES,
                         default="appearance-volume")
+    parser.add_argument("--fit-split", action="store_true")
     args = parser.parse_args()
-    generate(args.output_dir, args.size, sampling_profile=args.sampling_profile)
+    generate(args.output_dir, args.size, sampling_profile=args.sampling_profile,
+             fit_split=args.fit_split)
 
 
 if __name__ == "__main__":

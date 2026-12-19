@@ -9,21 +9,19 @@ import numpy as np
 from color_tools.kernel import (
     AdaptanceSettings,
     AppearanceSettings,
-    OutputSettings,
+    output_rgb,
     Settings,
     ToneSettings,
     Warp6Settings,
     prepare,
     prepare_update,
 )
-from color_tools.kernel.stage2_bindings import (
+from color_tools.kernel.grade_bindings import (
     PARAMETER_ACTIVE_BANK,
     PARAMETER_BANK_BINDINGS,
     PARAMETER_GENERATION,
-    TEMPLATE_IMAGE_ROLE,
-    TEMPLATE_IMAGE_ROLE_BOUNDARY,
 )
-from color_tools.kernel.stage2_parameters import (
+from color_tools.kernel.grade_parameters import (
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE,
     PARAMETER_SCHEMA,
@@ -39,7 +37,7 @@ def active_settings():
     return Settings(
         warp=Warp6Settings(
             exposure_stops=(.2, -.1, .05, -.15, .1, -.05),
-            half_influence_saturation=.5,
+            neutral_protection=.5,
             radial_spread=(5., -4., 3., -2., 1., -3.),
             radial_hue_offset=(3., -2., 1., -3., 2., -1.),
             perpendicular_spread=(2., -1., 1., -2., 1., -1.),
@@ -59,13 +57,9 @@ def active_settings():
             highlight_chroma=-.1,
             tone_crossover=.5,
             tone_crossover_width=.75,
-        ),
-        output=OutputSettings(
-            density=.1,
-            density_pivot=.7,
-            saturation_compression=True,
-            saturation_knee=.5,
-            saturation_ceiling=1.1,
+            chroma_compression_strength=.75,
+            saturation_knee=.55,
+            compression_slope=.4,
         ),
     )
 
@@ -99,19 +93,14 @@ class PersistentTests(unittest.TestCase):
             tree_pointer = built.tree.as_pointer()
             node_pointers = tuple(node.as_pointer() for node in built.tree.nodes)
             image_pointers = tuple(image.as_pointer() for image in built.images)
-            boundary_image, = (
-                image for image in built.images
-                if image.get(TEMPLATE_IMAGE_ROLE) == TEMPLATE_IMAGE_ROLE_BOUNDARY
-            )
-            boundary_pixels = read_pixels(boundary_image)
-            self.assertEqual(set(built.images), {*built.parameter_images, boundary_image})
+            self.assertEqual(set(built.images), set(built.parameter_images))
             reset_render = fixture.render()
 
             settings = active_settings()
             prepared = prepare_update(settings, built.prepared)
             receipt = built.apply(prepared, expected_revision=0)
             active_render = fixture.render()
-            expected = prepared.forward_rgb(fixture.values)
+            expected = output_rgb(prepared.forward_rgb(fixture.values))
             self.assertTrue(np.isfinite(active_render["rgb"][0]).all(),
                             "a black pixel with active Adaptance targets must stay finite")
             np.testing.assert_allclose(active_render["rgb"], expected[:, :3],
@@ -128,7 +117,6 @@ class PersistentTests(unittest.TestCase):
                 tuple(built.tree[key].as_pointer() for key in PARAMETER_BANK_BINDINGS),
                 tuple(image.as_pointer() for image in built.parameter_images),
             )
-            np.testing.assert_array_equal(read_pixels(boundary_image), boundary_pixels)
             for image in built.parameter_images:
                 np.testing.assert_array_equal(read_pixels(image), expected_pixels)
                 self.assertEqual(image[PARAMETER_ROLE], "parameter")

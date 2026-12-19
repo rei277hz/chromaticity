@@ -55,7 +55,7 @@ def main():
         raise RuntimeError("Could not enable the packaged extension: " + repr(errors))
     nodes = importlib.import_module(extension.__package__ + ".features.grade.host")
     parameter_bindings = importlib.import_module(
-        extension.__package__ + ".kernel.stage2_bindings")
+        extension.__package__ + ".kernel.grade_bindings")
     if not callable(getattr(nodes, "_write_grade_parameters", None)):
         raise RuntimeError("This report requires the persistent Grade parameter-texture path")
 

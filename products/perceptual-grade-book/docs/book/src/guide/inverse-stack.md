@@ -5,15 +5,16 @@ transform. Enabled entries run from top to bottom. Use the direction selector
 on each entry to choose **Forward** (the default) or **Inverse**. An Inverse
 entry can appear anywhere, including alone or next to another Inverse. It
 searches for an input to the Grade that reproduces the target RGB. It checks
-that input against the complete Forward result, including density and any
-enabled saturation compression. Grading can discard information, so the
+that input against the open-range Forward result before final Stack Output.
+Grading can discard information, so the
 recovered input can be approximate or one of several possible inputs. Inverse
 requires an invertible Linear transform.
 
 Each entry passes its result to the next in linear ACEScg RGB, in both
-directions. The sampled transform can return signed RGB and HDR values. The
-LUT samples inputs from 0 to 1024 per component and extrapolates outside that
-range.
+directions. The LUT samples inputs from 0 to 1024 per component and
+extrapolates outside that range. Intermediate results can be signed or above
+white. The Stack applies its own Output settings once, after the last entry,
+using the scene working space. Disable Limit to Gamut to keep that range.
 
 ## Arrange and edit entries
 

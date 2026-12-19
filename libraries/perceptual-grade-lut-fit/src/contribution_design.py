@@ -1,6 +1,8 @@
 """Native control families and the matched comparisons in the Kodak study."""
 from dataclasses import dataclass
 
+from . import stages
+
 
 def _warp(field):
     return tuple(f"warp_{field}_{angle}" for angle in range(30, 360, 60))
@@ -9,11 +11,9 @@ def _warp(field):
 EXPOSURE = "Global Exposure"
 WHITE = "Source White"
 SPREAD = "Linear Spread"
-WARP_EV = "Warp Exposure"
+OUTPUT = "Output compression"
 RADIAL = "Warp Radial Spread"
 NITS = "Tone Input Landmarks"
-DENSITY = "Subtractive Density"
-GATE = "Adaptance Half-Influence"
 STAGES = {
     "Linear": {
         EXPOSURE: ("exposure",), WHITE: ("source_x", "source_y"),
@@ -21,7 +21,7 @@ STAGES = {
         "Linear Heading": ("cr_heading", "yb_heading"),
     },
     "Warp": {
-        WARP_EV: (*_warp("exposure_stops"), "warp_half_influence_saturation"),
+        "Warp Exposure": (*_warp("exposure_stops"), "warp_neutral_protection"),
         RADIAL: _warp("radial_spread"), "Warp Radial Offset": _warp("radial_hue_offset"),
         "Warp Perpendicular Spread": _warp("perpendicular_spread"),
         "Warp Perpendicular Offset": _warp("perpendicular_hue_offset"),
@@ -31,52 +31,40 @@ STAGES = {
         "Black Compression": ("black_compression_nits",), "Remap Fit": ("remap_fit",),
     },
     "Adaptance": {
-        **{f"Adaptance {level.title()}": (f"adaptance_{level}_a", f"adaptance_{level}_b")
-           for level in ("shadows", "midtones", "white", "highlights")},
-        GATE: ("adaptance_half_influence_saturation",),
+        f"Adaptance {level.title()}": (f"adaptance_{level}_a", f"adaptance_{level}_b")
+        for level in ("shadows", "midtones", "white", "highlights")
     },
     "Appearance": {
         "Saturation Contrast": ("saturation_contrast", "saturation_pivot"),
         "Tonal Chroma": ("shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width"),
+        "Rational Chroma Slope": stages.SHOULDER_NAMES,
     },
-    "XYZ Output": {
-        DENSITY: ("subtractive_density",),
-        "Saturation Shoulder": ("saturation_knee", "saturation_compression_strength", "gamut_softness"),
-    },
+    "Output": {OUTPUT: stages.OUTPUT_NAMES},
 }
 FAMILIES = {family: names for stage in STAGES.values() for family, names in stage.items()}
 ALL = frozenset(FAMILIES)
-TINTS = frozenset(STAGES["Adaptance"]) - {GATE}
 STARTS = ("reset", "warm", "local", "broad")
 
 
 @dataclass(frozen=True)
 class Configuration:
     families: frozenset = ALL
-    tied_exposure: bool = False
     fixed_tone_scale: bool = False
-    high_gate: bool = False
 
     @property
     def key(self):
         bits = sum(1 << i for i, name in enumerate(FAMILIES) if name in self.families)
-        return (f"{bits:06x}" + ("-tied" if self.tied_exposure else "")
-                + ("-scale" if self.fixed_tone_scale else "") + ("-high" if self.high_gate else ""))
+        return f"{bits:06x}" + ("-scale" if self.fixed_tone_scale else "")
 
     @property
     def degrees(self):
-        return (sum(len(FAMILIES[f]) for f in self.families)
-                - 5 * self.tied_exposure - self.fixed_tone_scale)
+        return sum(len(FAMILIES[f]) for f in self.families) - self.fixed_tone_scale
 
     def contains(self, other):
         """Whether every mapping in the other configuration is available here."""
         if not self.families.issuperset(other.families):
             return False
-        if self.tied_exposure and WARP_EV in other.families and not other.tied_exposure:
-            return False
-        if self.fixed_tone_scale and NITS in other.families and not other.fixed_tone_scale:
-            return False
-        return GATE in self.families or self.high_gate == other.high_gate or not (other.families & TINTS)
+        return not (self.fixed_tone_scale and NITS in other.families and not other.fixed_tone_scale)
 
 
 def coalitions(groups):
@@ -90,7 +78,7 @@ def experiments():
     knockouts = {family: Configuration(ALL - {family}) for family in FAMILIES}
     comparisons = {}
 
-    def compare(name, labels, groups, *, tied=False, scale=False, gate=None):
+    def compare(name, labels, groups, *, scale=False):
         rows = {}
         for bits, enabled in coalitions(groups):
             families = (ALL - frozenset().union(*groups)) | enabled
@@ -98,22 +86,15 @@ def experiments():
             fix_scale = scale and NITS not in enabled
             if fix_scale:
                 families |= {NITS}
-            if gate is not None:
-                families -= {GATE}
-            rows[bits] = Configuration(families, tied and WARP_EV in enabled, fix_scale,
-                                       gate == 1.0 and bool(TINTS & enabled))
+            rows[bits] = Configuration(families, fix_scale)
         comparisons[name] = (labels, rows)
 
     compare("Saturation", (SPREAD, RADIAL), [{SPREAD}, {RADIAL}])
-    for tied in (False, True):
-        compare("Hue exposure and density" + (" (tied exposures)" if tied else ""),
-                (WARP_EV, DENSITY), [{WARP_EV}, {DENSITY}], tied=tied)
     for scale in (False, True):
         compare("Exposure and tone" + (" (common scale)" if scale else ""),
                 (EXPOSURE, "Non-White landmark scale" if scale else NITS), [{EXPOSURE}, {NITS}], scale=scale)
-    for gate in (None, .25, 1.0):
-        compare("Source white and Adaptance" + ("" if gate is None else f" (gate {gate:g})"),
-                (WHITE, "Adaptance"), [{WHITE}, frozenset(STAGES["Adaptance"])], gate=gate)
+    compare("Source white and Adaptance", (WHITE, "Adaptance"),
+            [{WHITE}, frozenset(STAGES["Adaptance"])])
     return stages, knockouts, comparisons
 
 

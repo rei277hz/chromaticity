@@ -28,28 +28,12 @@ def _key(value):
 
 @dataclass(frozen=True)
 class AppearanceSockets:
-    """A raw signed appearance handoff, with lazily emitted public sockets.
-
-    J_A is the achromatic coordinate. H is signed H-K lightness, and ``energy``
-    is J_A*abs(J_A). Retained response coordinates let Tone decode without a
-    second hue computation. Read any desired properties before finalizing the
-    caller's node graph; unused intermediate outputs consume no nodes.
-    """
+    """Signed open chart with lazy H-K and energy diagnostics."""
     graph: object
     J_A: object
-    raw_a: object
-    raw_b: object
-    achromatic: object
-    factor: object
+    a: object
+    b: object
     chroma: object
-
-    @cached_property
-    def a(self):
-        return self.graph.mul(self.raw_a, self.factor)
-
-    @cached_property
-    def b(self):
-        return self.graph.mul(self.raw_b, self.factor)
 
     @cached_property
     def magnitude(self):
@@ -163,7 +147,7 @@ class Graph:
         self.cache = {}
         self.images = []
         self.helper_groups = []
-        # Composed by the product's fixed Stage 2 builder. Generic immutable
+        # Composed by the product's fixed Grade builder. Generic immutable
         # graphs retain their existing constants and numerical optimizations.
         self.parameters = None
 
@@ -271,55 +255,11 @@ class Graph:
             self.cache[key] = node.outputs[0]
         return self.cache[key]
 
-    def safe_select(self, condition, yes, no):
-        """Boolean selection without an overflowing difference of alternatives."""
-        return self.select(condition, yes, no)
-
     def hypot(self, a, b):
         """A scaled norm; the squared operands never exceed one."""
         scale = self.maximum(self.abs(a), self.abs(b))
         x, y = self.div(a, scale), self.div(b, scale)
         return self.mul(scale, self.sqrt(self.madd(x, x, self.mul(y, y))))
-
-    def saturate(self, value, inherited_flag=0.):
-        """Signed representational saturation, distinct from decode validity.
-
-        Callers must avoid undefined operations before this point. Infinities
-        from an otherwise defined overflowing multiply/power are clamped before
-        subsequent arithmetic; NaN is never silently assigned a replacement.
-        """
-        if isinstance(value, Real):
-            if math.isnan(value):
-                raise ValueError('NaN in native constant preparation')
-            flag = float(abs(value) > FLOAT_MAX)
-            return min(FLOAT_MAX, max(-FLOAT_MAX, value)), (flag if inherited_flag == 0. else self.maximum(inherited_flag, flag))
-        flag = self.lt(FLOAT_MAX, self.abs(value))
-        return (self.clamp(value, -FLOAT_MAX, FLOAT_MAX),
-                flag if isinstance(inherited_flag, Real) and inherited_flag == 0. else self.maximum(inherited_flag, flag))
-
-    def sat_mul(self, a, b, inherited_flag=0.):
-        return self.saturate(self.mul(a, b), inherited_flag)
-
-    def sat_add(self, a, b, inherited_flag=0.):
-        return self.saturate(self.add(a, b), inherited_flag)
-
-    def sat_div(self, a, b, inherited_flag=0.):
-        """Finite quotient; a nonzero/zero limit saturates rather than returning zero."""
-        value, flag = self.saturate(self.div(a, b), inherited_flag)
-        zero_denominator = self.sub(1., self.lt(0., self.abs(b)))
-        overflow = self.mul(zero_denominator, self.lt(0., self.abs(a)))
-        return (self.safe_select(overflow, self.mul(self.sign(a), FLOAT_MAX), value),
-                self.maximum(flag, overflow))
-
-    def sat_power(self, a, b, inherited_flag=0.):
-        if isinstance(a, Real) and isinstance(b, Real):
-            try:
-                value = math.pow(float(a), float(b))
-            except OverflowError:
-                odd = float(b).is_integer() and int(b) % 2 != 0
-                value = -math.inf if a < 0 and odd else math.inf
-            return self.saturate(value, inherited_flag)
-        return self.saturate(self.power(a, b), inherited_flag)
 
     def vop(self, operation, *values):
         """Cached native vector arithmetic, including scalar SCALE operands."""
@@ -374,13 +314,6 @@ class Graph:
             self.cache[cache_key] = node.outputs[1]
         return self.cache[cache_key]
 
-    def vsaturate(self, vector, inherited_flag=0.):
-        absolute = self.vop('ABSOLUTE', vector)
-        values = self.split(absolute)
-        flag = self.lt(FLOAT_MAX, self.maximum(values[0], self.maximum(values[1], values[2])))
-        result = self.vop('MINIMUM', self.vop('MAXIMUM', vector, (-FLOAT_MAX,)*3), (FLOAT_MAX,)*3)
-        return result, (flag if isinstance(inherited_flag, Real) and inherited_flag == 0. else self.maximum(flag, inherited_flag))
-
     def vector(self, values):
         key = ("vector", *map(_key, values))
         if key not in self.cache:
@@ -424,107 +357,65 @@ class Graph:
         neutral = self.vscale(tuple(math.fsum(float(x) for x in row) for row in matrix), green)
         return self.vadd(self.vadd(red_delta, blue_delta), neutral)
 
-    def _cone_response(self, cone):
-        p = self.power(self.mul(self.prepared.fl, self.abs(cone)), .42)
-        denominator = self.add(27.13, p)
-        value = self.mul(self.sign(cone), self.div(self.mul(400, p), denominator))
-        return value, self.div(10852.0, denominator)
-
-    def _eccentricity(self, a, b, *, robust=False):
-        if robust:
-            scale = self.maximum(self.abs(a), self.abs(b))
-            safe_scale = self.select(self.lt(0., scale), scale, 1.)
-            an, bn = self.div(a, safe_scale), self.div(b, safe_scale)
-            norm = self.sqrt(self.madd(an, an, self.mul(bn, bn)))
-            # Derive hue before reconstructing a possibly overflowing radius.
-            # Two finite float32 opponents can have a norm above FLOAT_MAX.
-            safe_norm = self.select(self.lt(0., norm), norm, 1.)
-            c, s = self.div(an, safe_norm), self.div(bn, safe_norm)
-            radius = self.mul(scale, norm)
-        else:
-            radius = self.sqrt(self.madd(a, a, self.mul(b, b)))
-            safe_radius = self.select(self.lt(0., radius), radius, 1.)
-            c, s = self.div(a, safe_radius), self.div(b, safe_radius)
+    def _eccentricity(self, a, b):
+        scale = self.maximum(self.abs(a), self.abs(b))
+        safe_scale = self.select(self.lt(0., scale), scale, 1.)
+        an, bn = self.div(a, safe_scale), self.div(b, safe_scale)
+        norm = self.sqrt(self.madd(an, an, self.mul(bn, bn)))
+        # Derive hue before reconstructing a possibly overflowing radius.
+        # Two finite float32 opponents can have a norm above FLOAT_MAX.
+        safe_norm = self.select(self.lt(0., norm), norm, 1.)
+        c, s = self.div(an, safe_norm), self.div(bn, safe_norm)
+        radius = self.mul(scale, norm)
         p = self.madd(self.madd(self.madd(self.madd(.2312, c, -.5388), c, -.2828), c, .3459), c, 1.0547)
         q = self.madd(self.madd(self.madd(.0768, c, .154), c, -.1), c, -.186)
         return self.madd(s, q, p), radius
 
-    def _response_state(self, responses, *, stable=False, margins=None):
+    def _response_state(self, responses):
         red, green, blue = responses
         ach = self.madd(2., red, self.madd(.05, blue, green))
         ja = self.mul(100., self.mul(self.sign(ach), self.power(
             self.div(self.abs(ach), self.prepared.aw), self.prepared.gamma)))
         a = self.madd(1/11, self.sub(blue, green), self.sub(red, green))
         b = self.div(self.add(self.sub(red, blue), self.sub(green, blue)), 9.)
-        if stable:
-            low = self.minimum(red, self.minimum(green, blue))
-            high = self.maximum(red, self.maximum(green, blue))
-            same_sign = self.maximum(self.sub(1., self.lt(low, 0.)),
-                                     self.sub(1., self.lt(0., high)))
-            near_pole = self.mul(same_sign, self.lt(200., self.maximum(
-                self.abs(low), self.abs(high),
-            )))
-            differences = tuple(self.select(
-                near_pole,
-                self.mul(self.sign(ach), self.sub(margins[j], margins[i])),
-                self.sub(responses[i], responses[j]),
-            ) for i, j in ((0, 1), (2, 1), (0, 2)))
-            rg, bg, rb = differences
-            a = self.madd(1/11, bg, rg)
-            b = self.div(self.sub(rb, bg), 9.)
-        eccentricity, radius = self._eccentricity(a, b, robust=True)
+        eccentricity, radius = self._eccentricity(a, b)
         factor = self.mul(1204 / self.prepared.aw, eccentricity)
-        return AppearanceSockets(self, ja, a, b, ach, factor, self.mul(radius, factor))
+        return AppearanceSockets(self, ja, self.mul(a, factor), self.mul(b, factor),
+                                 self.mul(radius, factor))
 
-    def encode_cones(self, cones, *, open_chart=False):
+    def encode_open_cones(self, cones):
+        """Enter the grading chart directly from signed linear cones."""
         powers = self.vop('POWER', self.vscale(self.vop('ABSOLUTE', cones), self.prepared.fl), (.42,) * 3)
         denominator = self.vadd(powers, (27.13,) * 3)
         magnitudes = self.vdiv(self.vscale(powers, 400.), denominator)
-        responses = self.split(self.vmul(self.vop('SIGN', cones), magnitudes))
-        if open_chart:
-            # 40000 / (400 - response) equals 40000 * (power + 27.13) / 10852.
-            responses = tuple(
-                self.mul(self.sign(response), self.select(
-                    self.lt(27.13, power), self.mul(40000./10852., denom), magnitude,
-                ))
-                for power, denom, response, magnitude in zip(
-                    self.split(powers), self.split(denominator), responses,
-                    self.split(magnitudes),
-                )
+        signs = self.split(self.vop('SIGN', cones))
+        # 40000 / (400 - response) equals 40000 * (power + 27.13) / 10852.
+        responses = tuple(
+            self.mul(sign, self.select(
+                self.lt(27.13, power), self.mul(40000./10852., denom), magnitude,
+            ))
+            for sign, power, denom, magnitude in zip(
+                signs, self.split(powers), self.split(denominator), self.split(magnitudes),
             )
-            return self._response_state(responses)
-        margins = self.split(self.vdiv((10852.,) * 3, denominator))
-        return self._response_state(responses, stable=True, margins=margins)
+        )
+        return self._response_state(responses)
 
     def chart_responses(self, ja, a, b):
-        eccentricity, _ = self._eccentricity(a, b, robust=True)
+        eccentricity, _ = self._eccentricity(a, b)
         factor = self.mul(1204 / self.prepared.aw, eccentricity)
         ach = self.mul(self.mul(self.prepared.aw, self.sign(ja)),
                        self.power(self.mul(.01, self.abs(ja)), 1/self.prepared.gamma))
         components = self.vector((ach, self.div(a, factor), self.div(b, factor)))
         return tuple(self.dot(components, row) for row in INVERSE_OPPONENT)
 
-    def _convert_chart(self, state, *, opening):
-        responses = self.chart_responses(state.J_A, state.a, state.b)
-        magnitudes = tuple(self.abs(response) for response in responses)
-        converted = []
-        for response, magnitude in zip(responses, magnitudes):
-            mapped = (self.div(40000., self.sub(400., magnitude)) if opening else
-                      self.sub(400., self.div(40000., self.maximum(magnitude, 200.))))
-            converted.append(self.select(self.lt(200., magnitude),
-                                         self.mul(self.sign(response), mapped), response))
-        result = self._response_state(converted)
-        active = self.lt(200., self.maximum(magnitudes[0], self.maximum(*magnitudes[1:])))
-        # Retain exact chart coordinates through the common identity branch.
-        ja, a, b = (self.select(active, new, old) for new, old in zip(
-            (result.J_A, result.a, result.b), (state.J_A, state.a, state.b)))
-        return AppearanceSockets(self, ja, a, b, 0., 1., self.hypot(a, b))
-
-    def open_chart(self, state):
-        return self._convert_chart(state, opening=True)
-
-    def close_chart(self, state):
-        return self._convert_chart(state, opening=False)
+    def _close_responses(self, responses):
+        closed = []
+        for response in responses:
+            magnitude = self.abs(response)
+            tail = self.sub(RESPONSE_LIMIT, self.div(40000., self.maximum(magnitude, 200.)))
+            closed.append(self.select(self.lt(200., magnitude),
+                                      self.mul(self.sign(response), tail), response))
+        return tuple(closed)
 
     def _table_image(self):
         if self.parameters is not None:
@@ -762,25 +653,30 @@ class Graph:
         norm = self.mul(maximum, self.sqrt(self.madd(xn, xn, self.mul(yn, yn))))
         gain = self.mul(self.div(rs, self.add(norm, y)), ratio)
         gain = self.select(active, gain, 1.)
-        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(state.raw_a, gain), self.mul(state.raw_b, gain),
-                                 self.mul(state.achromatic, self.power(gain, 1 / self.prepared.gamma)), state.factor, self.mul(state.chroma, gain))
+        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(state.a, gain),
+                                 self.mul(state.b, gain), self.mul(state.chroma, gain))
 
-    def _decode_responses(self, achromatic, raw_a, raw_b, *, cones_only=False):
-        combined = self.vector((achromatic, raw_a, raw_b))
-        responses = tuple(self.dot(combined, row) for row in INVERSE_OPPONENT)
+    def _expand_responses(self, responses, absolute):
+        cones = []
+        for response, a in zip(responses, absolute):
+            # Bound only operands of the unused invalid inverse.
+            safe = self.minimum(a, SAFE_RESPONSE)
+            p = self.div(self.mul(27.13, safe), self.sub(RESPONSE_LIMIT, safe))
+            value = self.mul(self.sign(response), self.div(self.power(p, 1/.42), self.prepared.fl))
+            cones.append(value)
+        return self.vector(cones)
+
+    def decode_chart(self, ja, a, b, *, cones_only=False):
+        """Close the grading chart once and expand the same physical responses."""
+        responses = self._close_responses(self.chart_responses(ja, a, b))
         absolute = tuple(self.abs(r) for r in responses)
         maximum = self.maximum(absolute[0], self.maximum(absolute[1], absolute[2]))
         margin = self.sub(RESPONSE_LIMIT, maximum)
-        valid = self.lt(maximum, RESPONSE_LIMIT)
-        cones = []
-        for response, a in zip(responses, absolute):
-            # Bound only operands of the unused invalid inverse. The domain
-            # mask above is derived from the original unmodified responses.
-            safe = self.minimum(a, SAFE_RESPONSE)
-            p = self.div(self.mul(27.13, safe), self.sub(400, safe))
-            value = self.mul(self.sign(response), self.div(self.power(p, 1/.42), self.prepared.fl))
-            cones.append(value)
-        vector = self.vector(cones)
+        # A maximum can hide a NaN in one lane. Test each before bounding it.
+        valid = 1.
+        for magnitude in absolute:
+            valid = self.mul(valid, self.lt(magnitude, RESPONSE_LIMIT))
+        vector = self._expand_responses(responses, absolute)
         if not cones_only:
             vector = (self.parameters.output_matrix(vector)
                       if self.parameters is not None
@@ -791,18 +687,6 @@ class Graph:
         safe_vector = self.vector(tuple(self.mul(valid, self.minimum(FLOAT_MAX, self.maximum(-FLOAT_MAX, v))) for v in components))
         return DecodeSockets(safe_vector, valid, margin)
 
-    def decode(self, state):
-        if state.graph is not self:
-            raise ValueError("Appearance sockets belong to another Graph")
-        return self._decode_responses(state.achromatic, state.raw_a, state.raw_b)
-
-    def decode_coordinates(self, J_A, a, b, *, cones_only=False):
-        """Decode arbitrary later-stage coordinates without stale Tone shortcuts."""
-        eccentricity, _ = self._eccentricity(a, b, robust=True)
-        factor = self.mul(1204 / self.prepared.aw, eccentricity)
-        achromatic = self.mul(self.mul(self.prepared.aw, self.sign(J_A)), self.power(self.mul(.01, self.abs(J_A)), 1/self.prepared.gamma))
-        return self._decode_responses(achromatic, self.div(a, factor), self.div(b, factor),
-                                      cones_only=cones_only)
 
 def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
     """Remove unused emitted intermediates from a newly owned wrapper only.
@@ -836,6 +720,6 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
 
 def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
     """Build the complete current six-stage Grade node group."""
-    from .stage2_graph import build_stage2_group
+    from .grade_graph import build_grade_group
 
-    return build_stage2_group(prepared, tree_type, name=name)
+    return build_grade_group(prepared, tree_type, name=name)

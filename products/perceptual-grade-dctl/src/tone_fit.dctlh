@@ -5,7 +5,7 @@ typedef struct {
     float peak;
 } PGToneFit;
 
-__DEVICE__ int pg_tone_input_valid(float3 levelNits, int fit, int peakIndex) {
+__DEVICE__ int pg_tone_input_valid(float3 levelNits, float fit, int peakIndex) {
     return levelNits.x >= 0.01f && levelNits.x <= 50.0f &&
            levelNits.y >= 0.1f && levelNits.y <= 202.4f &&
            levelNits.z >= 203.6f && levelNits.z <= 10000.0f &&
@@ -34,7 +34,7 @@ __DEVICE__ PGFour pg_tone_input_anchors(float3 levelNits) {
     return source;
 }
 
-__DEVICE__ PGToneFit pg_tone_fit(PGFour knots, PGFour target, int fit) {
+__DEVICE__ PGToneFit pg_tone_fit(PGFour knots, PGFour target, float fit) {
     PGFour dx = pg_four(knots.s, knots.m - knots.s, knots.w - knots.m, 1.0f - knots.w);
     PGFour dy = pg_four(target.s, target.m - target.s, target.w - target.m, target.h - target.w);
     PGToneFit curve;

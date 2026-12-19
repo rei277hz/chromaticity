@@ -55,6 +55,7 @@ class VectorscopeTests(unittest.TestCase):
         cls.scheduler = importlib.import_module(package_name + ".runtime.scheduler").WorkScheduler
         cls.analysis = importlib.import_module(scope + "analysis")
         cls.appearance_scope = importlib.import_module(scope + "appearance_scope")
+        cls.output_scope = importlib.import_module(scope + "output_scope")
         cls.warp_geometry = importlib.import_module(scope + "warp_geometry")
         cls.tone_scope = importlib.import_module(scope + "tone_scope")
         cls.warp_scope = importlib.import_module(scope + "warp_scope")
@@ -70,7 +71,7 @@ class VectorscopeTests(unittest.TestCase):
         options.setdefault("grade_settings", self.grade_settings)
         return self.runtime.ScopeRuntime(snapshot_scope, working_space, **options)
 
-    def grade_settings(self, _node, *, frame=None, context=None):
+    def grade_settings(self, _node, *, frame=None, context=None, inspect_output=False):
         return self._grade_settings
 
     def observe(self, runtime, node, *, key=1, tone=None, dragging=False, frame=None):
@@ -98,6 +99,13 @@ class VectorscopeTests(unittest.TestCase):
         return runtime.observe_editor(
             key, None, node, frame=self.FRAME if frame is None else frame,
             stage="WARP", dragging=False,
+        )
+
+    def observe_output(self, runtime, node, *, key=1, frame=None, affected_only=False):
+        runtime.grade_settings = self.grade_settings
+        return runtime.observe_editor(
+            key, None, node, frame=self.FRAME if frame is None else frame,
+            stage="OUTPUT", dragging=False, affected_only=affected_only,
         )
 
     @staticmethod
@@ -1852,14 +1860,12 @@ class VectorscopeTests(unittest.TestCase):
             tone=tone,
             adaptance=self.kernel.AdaptanceSettings(
                 targets=((12., -8.), (-10., 9.), (8., 11.), (-9., -7.)),
-                half_influence_saturation=.3,
             ),
             appearance=self.kernel.AppearanceSettings(
                 saturation_contrast=2.8,
                 shadow_chroma=1.2, highlight_chroma=-.8,
                 tone_crossover_width=.5,
             ),
-            output=self.kernel.OutputSettings(density=.6),
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         np.testing.assert_array_equal(final_appearance[..., 3], pixels[..., 3])
@@ -1885,7 +1891,6 @@ class VectorscopeTests(unittest.TestCase):
         settings = self.kernel.Settings(
             tone=self.kernel.ToneSettings(fit=1),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=1.7),
-            output=self.kernel.OutputSettings(density=.2),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         histogram = self.tone_scope.histogram(appearance, settings.tone)
@@ -1899,7 +1904,109 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(vectorscope[..., 3].any())
         self.assertEqual(histogram.shape, (128,))
 
-    def test_warp_geometry_handles_reference_and_selected_tone_contours(self):
+    def test_output_scope_uses_inspection_mask_and_limit_selection(self):
+        pixels = np.array([[[-.2, 1., 1., 1.], [.22, .2, .18, .5],
+                            [0., 0., 0., 1.]]], dtype=np.float64)
+        settings = self.kernel.Settings(space="Linear Rec.709")
+        grade = self.kernel.prepare(settings)
+        opened, limited, affected = self.kernel.inspect_output_rgb(grade.forward_rgb(pixels))
+        self.assertTrue(affected[0, 0])
+        self.assertFalse(affected[0, 1])
+
+        full = self.runtime._analyze_pixels(settings, pixels, include_output=True).value.output
+        expected_full = self.output_scope.analyze(limited, settings.space)
+        np.testing.assert_array_equal(full.rgba, expected_full.rgba)
+
+        for limit, expected in ((True, limited), (False, opened)):
+            with self.subTest(limit=limit):
+                result = self.runtime._analyze_pixels(
+                    settings, pixels, output_settings=self.kernel.OutputSettings(limit), include_output=True, affected_only=True,
+                ).value.output
+                wanted = self.output_scope.analyze(expected, settings.space, affected)
+                np.testing.assert_array_equal(result.rgba, wanted.rgba)
+                self.assertTrue(result.rgba[..., 3].any())
+                self.assertFalse(np.array_equal(result.rgba, full.rgba))
+                self.assertEqual(result.outside, wanted.outside)
+
+    def test_output_scope_mute_is_empty_for_affected_only_and_stack_capture_is_final(self):
+        settings = self.kernel.Settings()
+        pixels = np.array([[[.3, .1, .05, 1.], [0., 0., 0., .6]]],
+                          dtype=np.float64)
+        muted = self.runtime._analyze_pixels(
+            settings, pixels, final_pixels=True, include_output=True,
+            affected_only=True, muted=True,
+        ).value.output
+        self.assertFalse(muted.rgba[..., 3].any())
+
+        # A Stack's output selector has already blacked out non-affected pixels.
+        stack = self.runtime._analyze_pixels(
+            settings, pixels, final_pixels=True, include_output=True,
+            affected_only=True,
+        ).value.output
+        expected = self.output_scope.analyze(pixels, settings.space)
+        np.testing.assert_array_equal(stack.rgba, expected.rgba)
+
+    def test_output_inspection_switches_baked_grade_to_live_input(self):
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=True, mute=False)
+        runtime = self.make_runtime(Mock(), lambda: "Linear Rec.709", create_job=Mock())
+        observations = []
+
+        def describe(*_args, inspect_output=False, **_kwargs):
+            observations.append(inspect_output)
+            return {
+                "owner_kind": "compositor",
+                "capture_signature": "input" if inspect_output else "baked",
+                "source_signature": "input" if inspect_output else "baked",
+                "capture_output": not inspect_output,
+            }
+
+        with patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe):
+            self.observe_output(runtime, node, affected_only=False)
+            baked = runtime.demands[1].capture_signature
+            self.observe_output(runtime, node, affected_only=True)
+            inspected = runtime.demands[1].capture_signature
+
+        self.assertEqual(observations, [False, True])
+        self.assertNotEqual(baked, inspected)
+
+    def test_stack_inspection_has_a_distinct_capture_receipt(self):
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "PGCompositorGradeStack", id_data=tree,
+                               pg_use_bake=False, mute=False)
+        runtime = self.make_runtime(Mock(), lambda: "Linear Rec.709", create_job=Mock())
+        route = {"owner_kind": "compositor", "capture_signature": "stack",
+                 "source_signature": "stack", "capture_output": True, "stack": True}
+        with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
+            self.observe_output(runtime, node, affected_only=False)
+            complete = runtime.demands[1].capture_signature
+            self.observe_output(runtime, node, affected_only=True)
+            clipped = runtime.demands[1].capture_signature
+        self.assertNotEqual(complete, clipped)
+
+    def test_stack_affected_only_does_not_reuse_full_playback_capture(self):
+        runtime = self.make_runtime(Mock(), lambda: "Linear Rec.709", create_job=Mock())
+        route = {"source_signature": "stack", "scene_key": "scene",
+                 "object_key": "object", "view": {}, "stack": True}
+        settings = self.kernel.Settings(space="Linear Rec.709")
+        runtime.editors[1] = self.runtime._Editor((1, None), self.FRAME, "OUTPUT")
+        runtime.payloads[1] = self.runtime._Payload(
+            route, settings, 1, final_pixels=True, include_output=True, affected_only=True,
+        )
+        runtime.demands[1] = self.runtime._CaptureTicket(
+            1, 1, "stack-clipped", "source", "analysis", 1, 0,
+        )
+        pixels = np.ones((1, 1, 4), dtype=np.float32)
+        runtime._remember_samples("stack-full", pixels)
+        runtime.last_captures[1] = (
+            "stack-full", self.runtime._capture_domain(route, settings.space, False),
+        )
+
+        runtime.playback_begin(self.FRAME[0])
+
+        self.assertNotIn(1, runtime.playback_inputs)
+
+    def test_warp_geometry_handles_reference_and_tone_centers(self):
         geometry = self.warp_geometry
         prepare = importlib.import_module(self.kernel.__name__ + ".prepare")
         expected_radius = prepare.saturation_position(.75 * prepare.saturation_value(.9))
@@ -1917,73 +2024,33 @@ class VectorscopeTests(unittest.TestCase):
 
         tone = self.kernel.ToneSettings(fit=1, peak_nits=2000.)
         prepared_tone = prepare.prepare_tone(tone)
-        empty_adaptance = self.kernel.AdaptanceSettings()
-        all_view = geometry.web(warp, empty_adaptance, tone, None)
-        self.assertEqual(all_view.contours, ())
+        adaptance = self.kernel.AdaptanceSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.)))
+        view = geometry.web(warp, adaptance, tone)
         np.testing.assert_allclose(
-            [np.linalg.norm(point) for point in all_view.reference],
+            [np.linalg.norm(point) for point in view.reference],
             expected_radius, atol=1.e-14,
         )
-        neutral = geometry.web(self.kernel.Warp6Settings(), empty_adaptance, tone, None)
+        neutral = geometry.web(self.kernel.Warp6Settings(), adaptance, tone)
         np.testing.assert_allclose(neutral.corners, neutral.reference, atol=1.e-14)
-        for index, point in enumerate(all_view.centers):
-            output_height = 100. * prepared_tone.target[index + 1]
-            np.testing.assert_allclose(
-                point,
-                self.appearance_scope.saturation_coordinates(
-                    output_height, empty_adaptance.targets[index],
-                ),
-                atol=1.e-14,
-            )
-
-        contour_levels = (.2, .4, .6, .8, .95)
-        for tone_index in range(4):
+        np.testing.assert_array_equal(view.centers, neutral.centers)
+        self.assertFalse(view.centers.flags.writeable)
+        for tone_index, target in enumerate(adaptance.targets):
             with self.subTest(tone_index=tone_index):
-                view = geometry.web(
-                    self.kernel.Warp6Settings(), empty_adaptance, tone, tone_index,
-                )
-                np.testing.assert_array_equal(
-                    view.perpendicular_segments, neutral.perpendicular_segments,
-                )
-                self.assertEqual(len(view.contours), 5)
-                for contour, level in zip(view.contours, contour_levels, strict=True):
-                    np.testing.assert_allclose(
-                        np.linalg.norm(contour, axis=-1), level, atol=1.e-12,
-                    )
                 output_height = 100. * prepared_tone.target[tone_index + 1]
+                point = view.centers[tone_index]
                 np.testing.assert_allclose(
-                    view.centers[tone_index],
-                    self.appearance_scope.saturation_coordinates(
-                        output_height, empty_adaptance.targets[tone_index],
-                    ),
+                    point, self.appearance_scope.saturation_coordinates(output_height, target),
                     atol=1.e-14,
                 )
                 np.testing.assert_allclose(
-                    geometry.center_values(
-                        tone_index, view.centers[tone_index], tone=tone,
-                    ),
-                    empty_adaptance.targets[tone_index],
-                    atol=1.e-12,
+                    geometry.center_values(tone_index, point, tone=tone), target, atol=1.e-12,
                 )
-
-        first_targets = ((2., -1.), (3., 4.), (-5., 2.), (1., 6.))
-        other_targets_changed = ((90., 90.), (3., 4.), (-90., -90.), (80., -80.))
-        original = geometry.web(
-            self.kernel.Warp6Settings(),
-            self.kernel.AdaptanceSettings(targets=first_targets), tone, 1,
-        )
-        changed = geometry.web(
-            self.kernel.Warp6Settings(),
-            self.kernel.AdaptanceSettings(targets=other_targets_changed), tone, 1,
-        )
-        for before, after in zip(original.contours, changed.contours, strict=True):
-            np.testing.assert_allclose(after, before, rtol=0., atol=1.e-12)
 
     def test_warp_perpendicular_pairs_follow_midpoints_and_independent_axis(self):
         geometry = self.warp_geometry
         settings = self._grade_settings
         warp = settings.warp
-        neutral = geometry.web(warp, settings.adaptance, settings.tone, None)
+        neutral = geometry.web(warp, settings.adaptance, settings.tone)
         pairs = neutral.perpendicular_segments
         self.assertEqual(pairs.shape, (6, 2, 2))
         self.assertFalse(pairs.flags.writeable)
@@ -1994,13 +2061,13 @@ class VectorscopeTests(unittest.TestCase):
             np.testing.assert_allclose(points, .5 * neutral.corners + side * tangent, atol=1e-14)
 
         radial_edit = replace(warp, radial_spread=(-45.,) * 6, radial_hue_offset=(20.,) * 6)
-        turned = geometry.web(radial_edit, settings.adaptance, settings.tone, None)
+        turned = geometry.web(radial_edit, settings.adaptance, settings.tone)
         midpoints = .5 * turned.corners
         np.testing.assert_allclose(turned.perpendicular_segments.mean(axis=1), midpoints, atol=1e-14)
         np.testing.assert_allclose(turned.perpendicular_segments[:, 1] - midpoints, tangent, atol=1e-14)
         edited = replace(radial_edit, perpendicular_spread=(50.,) * 6,
                          perpendicular_hue_offset=(-15.,) * 6)
-        view = geometry.web(edited, settings.adaptance, settings.tone, None)
+        view = geometry.web(edited, settings.adaptance, settings.tone)
         angle = np.deg2rad(-15.)
         rotation = np.array(((np.cos(angle), -np.sin(angle)), (np.sin(angle), np.cos(angle))))
         offsets = 1.5 * (tangent @ rotation.T)
@@ -2136,23 +2203,27 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertAlmostEqual(nearby.perpendicular_hue_offset[index],
                                        aligned.perpendicular_hue_offset[index], delta=.001)
 
-    def test_warp_picks_each_perpendicular_diamond_and_leaves_the_segment_inert(self):
+    def test_warp_picks_diamonds_and_spoke_tip_independently(self):
         geometry = self.warp_geometry
         settings = self._grade_settings
         rect = (18., 41., 400., 400.)
-        view = geometry.web(settings.warp, settings.adaptance, settings.tone, None)
+        view = geometry.web(settings.warp, settings.adaptance, settings.tone)
 
-        def hit(point):
+        def hit(point, tone_index=None):
             mouse = np.array(rect[:2]) + .5 * np.array(rect[2:]) * (1. + point)
             return geometry.handle_at(
-                rect, settings.warp, None, mouse, 1.,
+                rect, settings.warp, tone_index, mouse, 1.,
                 adaptance=settings.adaptance, tone=settings.tone,
             )
 
+        for index, center in enumerate(view.centers):
+            self.assertIsNone(hit(center))
+            self.assertEqual(hit(center, index), ("center", index, None))
         for index, (minus, plus) in enumerate(view.perpendicular_segments):
             self.assertEqual(hit(minus), ("perpendicular", index, -1))
             self.assertEqual(hit(plus), ("perpendicular", index, 1))
             self.assertIsNone(hit(.5 * (minus + plus)))
+            self.assertIsNone(hit(.25 * minus + .75 * plus))
             self.assertEqual(hit(view.corners[index]), ("radial", index, None))
 
     def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
@@ -2264,12 +2335,10 @@ class VectorscopeTests(unittest.TestCase):
             warp=self.kernel.Warp6Settings(radial_spread=(20., 0., 0., 0., 0., 0.)),
             tone=self.kernel.ToneSettings(fit=2, peak_nits=2000),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
-            output=self.kernel.OutputSettings(density=.6),
         )
         result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value
         identity = self.kernel.Settings(
             tone=self.kernel.ToneSettings(peak_nits=2000),
-            output=self.kernel.OutputSettings(density=0.),
         )
         expected_appearance = self.kernel.prepare(identity).appearance_from_rgb(pixels)
         np.testing.assert_array_equal(

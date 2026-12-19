@@ -6,7 +6,6 @@ from ..kernel.lut import (
     basis_pixels, stack_config_pixels,
 )
 
-
 def _axis_socket(graph, value, cells, axis_step):
     bounded = graph.clamp(value, MINIMUM, MAXIMUM)
     encoded = graph.div(
@@ -139,5 +138,3 @@ def append_lut_lookup(graph, cube, rgb):
                    graph.vscale(sampled[3], low_fraction)),
     )
     return apply_basis(result, 3)
-
-
