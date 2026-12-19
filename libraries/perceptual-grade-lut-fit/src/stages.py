@@ -54,10 +54,7 @@ def from_unit(z):
     values = (1. - z) * LOWER + z * UPPER
     # Scale the signed slope by the admissible interval for this decoded knee.
     bound = .9 / jnp.maximum(.9, _decode_saturation(values[_KNEE]))
-    values = values.at[_SLOPE].multiply(bound)
-    # Keep at least one slider step between transitions, including at the box faces.
-    floor = values[-2] + 1.
-    return values.at[-1].set(floor + z[-1] * (UPPER[-1] - floor))
+    return values.at[_SLOPE].multiply(bound)
 
 
 def to_unit(theta):
@@ -69,11 +66,7 @@ def to_unit(theta):
     bound = chroma_slope.slope_limit(theta[_KNEE])
     if abs(theta[_SLOPE]) > bound + 1.e-12:
         raise ValueError("Compression Slope exceeds the limit for this Saturation Knee")
-    lower = LOWER.copy()
-    lower[-1] = theta[-2] + 1.
-    if theta[-1] < lower[-1]:
-        raise ValueError("Slope transitions need at least one unit of separation")
-    unit = np.divide(theta - lower, UPPER - lower, out=np.zeros_like(theta), where=UPPER > lower)
+    unit = (theta - LOWER) / (UPPER - LOWER)
     unit[_SLOPE] = .5 * (1. + np.clip(theta[_SLOPE] / bound, -1., 1.))
     return unit
 
@@ -112,28 +105,23 @@ def _appearance(height, ab, settings):
 
 
 def _shoulder(ja, ab, controls):
-    strength, position, slope, shadow, highlight = controls
-    white = chroma_slope.WHITE_J
+    strength, position, slope = controls
+    shadow = chroma_slope.SHADOW_J
     knee = _decode_saturation(position)
     height, chroma = jnp.abs(ja), _chroma(ab)
     active = chroma > knee * height
-    interior = active & (height > 0.) & (height < white)
-    # Keep all inactive branches finite for reverse-mode differentiation.
+    interior = active & (height > 0.)
+    # Keep inactive branches finite without masking the derivative at slope zero.
     level = jnp.where(interior, height, shadow)
-    span = white - highlight
-    axis = jnp.where(level < shadow, 2. * shadow - shadow**2 / level,
-                     jnp.where(level > highlight, white - 2. * span + span**2 / (white - level), level))
+    axis = jnp.where(level < shadow, 2. * shadow - shadow**2 / level, level)
 
-    # Intersect Y(L) - slope*C with C = knee*L using the stable quadratic root.
+    # Intersect F(j) - slope*C with C = knee*j using the stable shadow root.
     offset = axis - slope * chroma
     rate = slope * knee
     low = offset < (1. - rate) * shadow
-    high = offset > (1. - rate) * highlight
-    width = jnp.where(high, span, shadow)
-    p = jnp.where(high, (1. - rate) * white - offset, offset)
-    b = 2. - jnp.where(low | high, p, 0.) / width
-    distance = (2. * width / b) / (1. + jnp.sqrt(1. - 4. * rate / b / b))
-    intersection = jnp.where(low, distance, jnp.where(high, white - distance, offset / (1. - rate)))
+    b = 2. - jnp.where(low, offset, 0.) / shadow
+    distance = (2. * shadow / b) / (1. + jnp.sqrt(1. - 4. * rate / b / b))
+    intersection = jnp.where(low, distance, offset / (1. - rate))
     start = knee * jnp.where(interior, intersection, height)
 
     # Express the change directly to retain the one-sided derivative at strength zero.
@@ -141,9 +129,7 @@ def _shoulder(ja, ab, controls):
     weight = strength * (excess / 100.)
     removed = excess * (weight / (1. + weight))
     shifted = axis - slope * removed
-    mapped = jnp.where(shifted < shadow, shadow**2 / (shadow + jnp.maximum(shadow - shifted, 0.)),
-                       jnp.where(shifted > highlight,
-                                 white - span**2 / (span + jnp.maximum(shifted - highlight, 0.)), shifted))
+    mapped = jnp.where(shifted < shadow, shadow**2 / (shadow + jnp.maximum(shadow - shifted, 0.)), shifted)
     # Undo reciprocal-tail roundoff at reset without suppressing the derivative.
     mapped += jax.lax.stop_gradient(jnp.where(slope * removed == 0., level - mapped, 0.))
     output_ja = jnp.where(interior, jnp.sign(ja) * mapped, ja)

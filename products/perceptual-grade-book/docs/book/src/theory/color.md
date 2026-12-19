@@ -120,31 +120,31 @@ s=\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
 $$
 
 For \(C_t\le s j\), or strength \(q=0\), the shoulder is the identity.
-Otherwise, let \(r\) be **Compression Slope**, \(A<B\) the shadow and
-highlight transitions, and \(W\approx1094.68337\) the neutral lightness at
-linear \(Y=1024\). For \(0<j<W\), the path holds \(F(j)-r C\) constant.
+Otherwise, let \(r\) be **Compression Slope**. For \(j>0\), the path holds
+\(F(j)-r C\) constant, with a fixed join at \(A=60\).
 
 $$
 F(j)=\begin{cases}
-2A-A^2/j, & j<A,\\
-j, & A\le j\le B,\\
-2B-W+(W-B)^2/(W-j), & B<j<W.
+2A-A^2/j, & 0<j<A,\\
+j, & j\ge A.
 \end{cases}
 $$
 
-The reciprocal tails join the middle segment with unit derivative.
-The lightness change per unit chroma is \(r/F'(j)\), which tends to zero
-at either endpoint. At \(j=0\) or \(j\ge W\), the path is horizontal.
-The upper endpoint places no cap on lightness.
+The reciprocal curve meets the straight line with unit derivative.
+The lightness change per unit chroma is \(r(j/A)^2\) below the join and
+\(r\) above it. The slope eases to zero at black. It stays constant through
+highlights, including values beyond the LUT cube’s white point.
 
-Find the path’s intersection with \(C=s j\). Its chroma is \(C_0=s j_0\),
-where \(F(j_0)-r s j_0=F(j)-r C_t\) on the interior and \(j_0=j\)
-on a horizontal path. The constraint \(|r|s\le0.90\) ensures a unique
-intersection because \(F'(j)\ge1\). Compress the excess \(e=C_t-C_0\).
+Find the intersection with \(C=s j\) by solving
+\(F(j_0)-r s j_0=F(j)-r C_t\). The constraint \(|r|s\le0.90\)
+ensures a unique solution because \(F'(j)\ge1\). For zero lightness,
+take \(j_0=j_{\rm out}=0\) and change only chroma.
+
+With \(C_0=s j_0\), compress the excess \(e=C_t-C_0\) and recover lightness.
 
 $$
 C_{\rm out}=C_0+\frac{e}{1+q e/100},\qquad
-F(j_{\rm out})=F(j)+r(C_{\rm out}-C_t).
+F(j_{\rm out})=F(j)+r(C_{\rm out}-C_t)\quad(j>0).
 $$
 
 Restore the input sign of \(J_A\) and scale the opponent coordinates by

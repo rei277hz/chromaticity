@@ -59,12 +59,13 @@ def initial_points(*, chart_mode=None, count=START_COUNT):
         compression[full.OUTPUT][3:6] = 1.25
         points.append(full.to_unit(compression))
 
-    # Preserve the scrambled coordinates of every surviving slider. Sobol's
-    # scramble depends on the dimension, so skip the former ninth Adaptance
-    # column only after generating each sequence.
+    # Scrambling depends on dimension. Project the original Sobol sequence
+    # past the former Adaptance reach and two slope transition coordinates.
     def samples(seed):
-        points = qmc.Sobol(width + 1, scramble=True, seed=seed).random_base2(6)
-        return np.delete(points, full.NAMES.index("saturation_contrast"), axis=1)
+        reach = full.NAMES.index("saturation_contrast")
+        transitions = full.OUTPUT.start + 1  # original sequence still includes reach
+        points = qmc.Sobol(width + 3, scramble=True, seed=seed).random_base2(6)
+        return np.delete(points, (reach, transitions, transitions + 1), axis=1)
 
     near = samples(SEED)
     wide = samples(SEED + 1)

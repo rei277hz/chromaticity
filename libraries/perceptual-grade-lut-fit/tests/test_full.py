@@ -55,9 +55,9 @@ class FullFitTests(unittest.TestCase):
         theta[full.WARP.start:full.WARP.stop-1] += np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(
             np.linspace(-1., 1., 6), 5)
         theta[full.EFFECTS] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75,
-                               1.15, .4, -.2, .35, .6, .8, .5, .54, -.25, 18., 110.]
+                               1.15, .4, -.2, .35, .6, .8, .5, .54, -.25]
         theta[full.OUTPUT] = [.68, .74, .82, 1.35, 1.5, 1.28, 1.7]
-        self.assertEqual(len(set(full.NAMES)), 71)
+        self.assertEqual(len(set(full.NAMES)), 69)
         self.assertEqual(full.FIXED_SETTINGS, {
             "saturation_gain": 1., "tone_hk_influence": 1., "input_white_nits": 203.})
         self.assertTrue(set(full.FIXED_SETTINGS).isdisjoint(full.NAMES))

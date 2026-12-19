@@ -41,9 +41,7 @@ class InterfaceTests(unittest.TestCase):
                            "toneCrossoverWidth": (1, .25, 2, .01),
                            "chromaCompressionStrength": (0, 0, 4, .01),
                            "saturationKnee": (.65, 0, .95, .01),
-                           "compressionSlope": (0, -1, 1, .01),
-                           "shadowSlopeTransition": (10, 1, 1093, 1),
-                           "highlightSlopeTransition": (985, 2, 1094, 1)},
+                           "compressionSlope": (0, -1, 1, .01)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
@@ -154,8 +152,7 @@ class InterfaceTests(unittest.TestCase):
             "adaptation": CENTER | {"peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "chromaCompressionStrength",
-                           "saturationKnee", "compressionSlope", "shadowSlopeTransition",
-                           "highlightSlopeTransition", "direction"},
+                           "saturationKnee", "compressionSlope", "direction"},
             "output": {"limitToGamut", "outputGamut", *OUTPUT_SLIDERS},
         }
         for stage in STAGES:

@@ -19,8 +19,7 @@ def complete_prepared(space="Linear Rec.709", *, adjusted=False):
     tone = (ToneSettings(input_nits=(5., 45., 1300.), fit=1)
             if adjusted else ToneSettings())
     appearance = (AppearanceSettings(chroma_compression_strength=.8, saturation_knee=.45,
-                                     compression_slope=-.25, shadow_slope_transition=22.,
-                                     highlight_slope_transition=160.) if adjusted else AppearanceSettings())
+                                     compression_slope=-.25) if adjusted else AppearanceSettings())
     return prepare(Settings(linear=linear, tone=tone, appearance=appearance, space=space), full_fields=True)
 
 

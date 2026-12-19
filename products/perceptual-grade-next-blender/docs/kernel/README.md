@@ -15,8 +15,8 @@ The selected bank and kernel are checked on file load and before rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Manifest schema 17, marker v19, kernel schema 25
-and parameter schema 24 identify the current graphs. Private Output inputs
+topology and owned resources. Manifest schema 18, marker v20, kernel schema 26
+and parameter schema 25 identify the current graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups.
 
 ## Adaptance

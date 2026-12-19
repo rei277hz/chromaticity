@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tomllib
 
-from color_tools.color_core.chroma_slope import WHITE_J
+from color_tools.color_core.chroma_slope import SHADOW_J
 from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.responses import GAMMA
@@ -163,8 +163,7 @@ def stage_call(stage):
         setup = "    PGAdaptationSettings settings = {{" + centers + "}};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
-        setup = ("    PGChromaSlope shoulder = {chromaCompressionStrength, saturationKnee, compressionSlope, "
-                 "shadowSlopeTransition, highlightSlopeTransition};\n")
+        setup = "    PGChromaSlope shoulder = {chromaCompressionStrength, saturationKnee, compressionSlope};\n"
         return setup, ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
                        "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, shoulder, direction)")
     if stage == "linear":
@@ -214,7 +213,7 @@ def numerical_source(source_dir, color_source, stages, *, overlay=False):
         common += f"#define PG_FL {number(fl)}\n#define PG_AW {number(aw)}\n#define PG_GAMMA {number(GAMMA)}\n"
         common += header("foundation") + header("core")
     if "appearance" in stages:
-        common += f"#define PG_SLOPE_WHITE_J {number(WHITE_J)}\n"
+        common += f"#define PG_SLOPE_SHADOW_J {number(SHADOW_J)}\n"
     if "output" in stages:
         common += output_gamut_source()
     headers = dict.fromkeys(name for stage in stages for name in STAGE_HEADERS[stage])

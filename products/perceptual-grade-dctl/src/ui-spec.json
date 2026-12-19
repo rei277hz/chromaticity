@@ -505,32 +505,6 @@
   },
   {
     "stages": [
-      "appearance"
-    ],
-    "name": "shadowSlopeTransition",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 10,
-    "min": 1,
-    "max": 1093,
-    "step": 1,
-    "label_id": "appearance.shadowSlopeTransition",
-    "tooltip_id": "appearance.tooltip.shadowSlopeTransition"
-  },
-  {
-    "stages": [
-      "appearance"
-    ],
-    "name": "highlightSlopeTransition",
-    "type": "DCTLUI_SLIDER_FLOAT",
-    "default": 985,
-    "min": 2,
-    "max": 1094,
-    "step": 1,
-    "label_id": "appearance.highlightSlopeTransition",
-    "tooltip_id": "appearance.tooltip.highlightSlopeTransition"
-  },
-  {
-    "stages": [
       "warp6",
       "tone_stage",
       "adaptation",

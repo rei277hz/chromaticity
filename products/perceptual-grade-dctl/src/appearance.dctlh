@@ -34,9 +34,6 @@ __DEVICE__ PGValue pg_cone_appearance(float3 wire, float gainContrast,
         !(shoulder.strength >= 0.0f && shoulder.strength <= 4.0f) ||
         !(shoulder.knee >= 0.0f && shoulder.knee <= 0.95f) ||
         !(_fabs(shoulder.slope) <= 1.0f) ||
-        !(shoulder.shadow >= 1.0f && shoulder.shadow <= 1093.0f &&
-          shoulder.highlight >= 2.0f && shoulder.highlight <= 1094.0f &&
-          shoulder.shadow < shoulder.highlight) ||
         (invert != 0 && invert != 1))
         return pg_value(color_zero3(), 0);
 

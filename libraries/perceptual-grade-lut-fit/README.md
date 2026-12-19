@@ -17,8 +17,8 @@ buck2 build --remote-only '//libraries/grading-image-study:appearance_space_volu
 
 | Mode | Returned EXR and fitted EXR | Perceptual Grade candidate |
 | --- | --- | --- |
-| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Fit 64 sliders through Appearance. Leave Limit to Gamut off and skip the display transform. |
-| `aces` | Finished display-linear XYZ D65 with white Y = 1 | Fit all 71 sliders including CMY Output limited to AP1. Apply the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. |
+| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Fit 62 sliders through Appearance. Leave Limit to Gamut off and skip the display transform. |
+| `aces` | Finished display-linear XYZ D65 with white Y = 1 | Fit all 69 sliders including CMY Output limited to AP1. Apply the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. |
 
 The fitter reads the target XYZ values directly, with no gamut limiting, clipping or display transform. For a display look, include the intended display rendering in the grade. If starting with normalized BT.1886 codes, decode them to linear light and convert linear Rec.709 to XYZ D65 before writing the target. The candidate takes the source XYZ through Bradford adaptation to ACEScg and Perceptual Grade. In `aces` mode only, independent replay uses the pinned OCIO ACES view on that candidate, clamps the display codes to [0, 1], raises them to 2.4 and converts the resulting linear Rec.709 to XYZ D65. The exported EXR contains that final signal.
 
@@ -65,7 +65,7 @@ buck2 build --remote-only //libraries/perceptual-grade-lut-fit:dctl-2383-ev0 \
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:dctl-2383-ev0-test
 ```
 
-Install only the generated `.dctl` in Resolve’s LUT folder and update the LUT list. It takes and returns **scene-linear XYZ D65** with white Y = 1 at 203 nits. It bakes all 71 fitted controls, including fractional Remap Fit and the CMY Output shoulder in AP1. There are no sliders or external includes.
+Install only the generated `.dctl` in Resolve’s LUT folder and update the LUT list. It takes and returns **scene-linear XYZ D65** with white Y = 1 at 203 nits. It bakes all 69 fitted controls, including fractional Remap Fit and the CMY Output shoulder in AP1. There are no sliders or external includes.
 
 The exporter checks Warp invertibility at full precision and after rounding to float32. If rounding crosses a sector boundary, it scales only Warp spreads and hue offsets toward identity by about 3.8 parts per million and checks again. The DCTL records the scale used. Export fails if the rounded controls still fail the check. The report and fitted EXR retain the original fit.
 
@@ -88,7 +88,7 @@ buck2 test --remote-only //libraries/grading-image-study:cube_chart_tests \
 
 ## Full Grade controls
 
-Both modes optimize 14 Linear and Tone controls, 31 Warp controls, and 19 Adaptance and Appearance controls. The display fit adds seven Output controls. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
+Both modes optimize 14 Linear and Tone controls, 31 Warp controls, and 17 Adaptance and Appearance controls. The display fit adds seven Output controls. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
 
 Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16 opponent plane. Hue interpolation wraps between 330° and 30°. The Warp fit includes Exposure, radial Spread and Hue Offset, perpendicular Spread and Hue Offset at every anchor, plus a shared Neutral Protection for Exposure.
 
@@ -113,7 +113,7 @@ The report stores Neutral Protection as `warp_neutral_protection`. Raising it pr
 
 The solver uses JAX float64 gradients and projected limited-memory BFGS with backtracking. It admits only Warp settings that pass the reference model's six-sector invertibility certificate. Tone landmarks remain strictly increasing. The selected RGB space and the Limit to Gamut switch stay fixed throughout each fit.
 
-The **Rational Chroma Slope** family finishes Appearance. Chroma Compression Strength defaults to 0, Saturation Knee to 0.65 on the compressed Appearance Distribution scale (maximum 0.95), Compression Slope to 0, and Shadow and Highlight Slope Transition to 10 and 985. The unit-box mapping keeps the absolute slope times the decoded knee at or below 0.90 and separates the transitions by at least one lightness unit.
+The **Rational Chroma Slope** family finishes Appearance. Chroma Compression Strength defaults to 0, Saturation Knee to 0.65 on the compressed Appearance Distribution scale (maximum 0.95), and Compression Slope to 0. The slope eases to zero toward black below `|J_A| = 60` and stays constant through highlights. The unit-box mapping keeps the absolute slope times the decoded knee at or below 0.90.
 
 ## Output behavior
 

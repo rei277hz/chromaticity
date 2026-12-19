@@ -22,9 +22,9 @@ class ContributionTests(unittest.TestCase):
         stages_, omitted, studies = design.experiments()
         self.assertEqual(len(stages_), 64)
         self.assertEqual(stages_[32].degrees, 7)
-        self.assertEqual(stages_[63].degrees, 71)
-        self.assertEqual(omitted[design.OUTPUT].degrees, 64)
-        self.assertEqual(omitted[design.NITS].degrees, 68)
+        self.assertEqual(stages_[63].degrees, 69)
+        self.assertEqual(omitted[design.OUTPUT].degrees, 62)
+        self.assertEqual(omitted[design.NITS].degrees, 66)
         self.assertEqual(len(studies["Saturation"][1]), 4)
         configs = design.configurations()
         self.assertEqual(len(configs), 89)  # 64 subsets, 20 extra knockouts, 5 extra comparisons.
@@ -35,7 +35,7 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual([label for c, label in tasks if c == stages_[63]], list(design.STARTS))
         self.assertEqual(studies["Exposure and tone (common scale)"][1][0].degrees,
                          omitted[design.EXPOSURE].degrees - 1)
-        self.assertEqual(studies["Saturation"][1][3].degrees, 71)
+        self.assertEqual(studies["Saturation"][1][3].degrees, 69)
         rows = studies["Source white and Adaptance"][1]
         self.assertEqual(rows[3].degrees - rows[1].degrees, 8)
         self.assertTrue(rows[3].contains(rows[0]))

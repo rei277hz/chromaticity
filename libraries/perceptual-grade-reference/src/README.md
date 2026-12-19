@@ -52,7 +52,7 @@ does not prove global reachability or enumerate every root.
 | Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | The three adjustable tone landmarks are strictly increasing. White remains fixed at 203 nits. |
 | Adaptance | Four `targets` a/b pairs | Targets default to zero and range from −100 to 100 per coordinate. |
 | Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1. Other defaults and ranges follow the corresponding dataclass fields. |
-| Appearance, final shoulder | `chroma_compression_strength`, `saturation_knee`, `compression_slope`, `shadow_slope_transition`, `highlight_slope_transition` | Defaults are 0, 0.65, 0, 10 and 985. Ranges are [0, 4], [0, 0.95], [−1, 1], [1, 1093] and [2, 1094]. |
+| Appearance, final shoulder | `chroma_compression_strength`, `saturation_knee`, `compression_slope` | Defaults are 0, 0.65 and 0. Ranges are [0, 4], [0, 0.95] and [−1, 1]. |
 | Output | `limit_to_gamut`, `gamut`, `cyan_threshold`, `magenta_threshold`, `yellow_threshold`, `cyan_limit`, `magenta_limit`, `yellow_limit`, `roll_off` | Limiting defaults to true. Gamut defaults to `ap1` and accepts `rec2020` or `rec709`. Thresholds default to 0.8 in [0, 1], limits to 1 in [1, 2], and Roll-off to 1.2 in [0.5, 4]. |
 
 Each Grade stage accepts a nested dictionary with the same names as its Python
@@ -88,8 +88,11 @@ lightness. Inverse evaluation subtracts the same offset.
 The last Appearance operation preserves hue and the sign of `J_A`. A strength
 of zero bypasses it. Saturation Knee uses the same compressed coordinate as
 Saturation Pivot. Decode it with `k = (34.09902169100728 / 75) u / sqrt(1 − u²)`.
-The product of `k` and the absolute slope must be at most 0.90. The shadow
-transition must be below the highlight transition.
+The product of `k` and the absolute slope must be at most 0.90.
+For positive `j = |J_A|`, the path preserves `F(j) − slope × C`, with
+`F(j) = 120 − 3600/j` below 60 and `F(j) = j` from 60 upward. The slope
+eases to zero at black and stays constant through highlights. At zero
+lightness, the shoulder changes chroma only.
 
 The forward path compresses the chroma excess `e` beyond its intersection
 with `C = k |J_A|` to `e / (1 + strength × e / 100)`. Inverse Appearance

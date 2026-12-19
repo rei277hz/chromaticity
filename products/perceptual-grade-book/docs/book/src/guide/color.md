@@ -78,9 +78,10 @@ The knee defaults to 0.65 and ranges from 0 to 0.95.
 
 Leave **Compression Slope** at zero to hold lightness steady. Try a positive
 value to darken compressed colors or a negative value to brighten them.
-**Shadow Slope Transition** and **Highlight Slope Transition** set where
-this lightness change starts to fade near black and in bright highlights.
-In Blender, all five controls are in the Appearance sidebar.
+Below `|J_A| = 60`, the slope fades smoothly to zero at black. It stays
+constant from 60 through the brightest highlights, so a negative slope can
+raise lightness beyond the LUT cube’s white point. In Blender, all three
+controls are in the Appearance sidebar.
 
 ## Compress colors at Output
 

@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 import math
 
-from ..color_core.chroma_slope import SATURATION_AXIS_SCALE, WHITE_J
+from ..color_core.chroma_slope import SATURATION_AXIS_SCALE, SHADOW_J
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -11,8 +11,8 @@ from ..kernel.grade_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_TARGET_SLOTS,
-    APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, APPEARANCE_SLOPE_SLOT,
-    WARP_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
+    APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
+    WARP_APPEARANCE_SLOT, WARP_ANCHOR_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -56,7 +56,7 @@ class ParameterGraph(Graph):
 
     def warp_exposure_weight(self, ja, a, b):
         """Evaluate the exposure fade in the source chart, before moving the hue axes."""
-        half = self._parameter_lanes(WARP_SCALARS_SLOT)[0]
+        half = self._parameter_lanes(WARP_APPEARANCE_SLOT)[0]
         scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
         x, y = self.div(a, scale), self.div(b, scale)
         height = self.div(ja, scale)
@@ -163,37 +163,30 @@ class ParameterGraph(Graph):
         return AppearanceSockets(self, state.J_A, self.mul(state.a, total), self.mul(state.b, total),
                                  state.achromatic, 1., self.mul(chroma, total))
 
-    def _slope_intersection(self, position, rate, shadow, highlight):
-        """Solve Y(L) - rate * L = position from the near endpoint in either tail."""
+    def _slope_intersection(self, position, rate):
+        """Solve F(j) - rate * j = position, using the stable root below the join."""
         gain = self.sub(1., rate)
-        upper = self.lt(self.mul(gain, highlight), position)
-        lower = self.lt(position, self.mul(gain, shadow))
-        width = self.select(upper, self.sub(WHITE_J, highlight), shadow)
-        offset = self.select(upper, self.sub(self.mul(gain, WHITE_J), position), position)
-        # In a tail b >= 1 + rate. Guard the unused root in the middle segment.
-        b = self.maximum(self.add(1., rate), self.sub(2., self.div(offset, width)))
+        lower = self.lt(position, self.mul(gain, SHADOW_J))
+        # Guard the unused shadow root on the straight segment.
+        b = self.maximum(self.add(1., rate), self.sub(2., self.div(position, SHADOW_J)))
         root = self.sqrt(self.sub(1., self.div(self.div(self.mul(4., rate), b), b)))
-        distance = self.div(self.div(self.mul(2., width), b), self.add(1., root))
-        return self.select(upper, self.sub(WHITE_J, distance),
-                           self.select(lower, distance, self.div(position, gain)))
+        shadow = self.div(self.div(2. * SHADOW_J, b), self.add(1., root))
+        return self.select(lower, shadow, self.div(position, gain))
 
     def chroma_shoulder(self, state, *, inverse=False):
         """Emit the same signed path for native Grade and both Stack directions."""
         strength = self.parameters.sample(APPEARANCE_SCALARS_SLOT)[1]
-        knee, slope, shadow, highlight = self._parameter_lanes(APPEARANCE_SLOPE_SLOT)
+        _, knee, slope, _ = self._parameter_lanes(WARP_APPEARANCE_SLOT)
         height = self.abs(state.J_A)
         chroma = state.chroma
         active = self.mul(self.lt(0., strength), self.lt(self.mul(knee, height), chroma))
-        interior = self.mul(self.lt(0., height), self.lt(height, WHITE_J))
-        steer = self.mul(interior, self.abs(self.sign(slope)))
-        level = self.select(steer, height, shadow)
-        span = self.sub(WHITE_J, highlight)
-        low = self.madd(shadow, self.div(self.sub(level, shadow), level), shadow)
-        high = self.madd(span, self.div(self.sub(level, highlight), self.sub(WHITE_J, level)), highlight)
-        axis = self.select(self.lt(level, shadow), low, self.select(self.lt(highlight, level), high, level))
+        steer = self.mul(self.lt(0., height), self.abs(self.sign(slope)))
+        level = self.select(steer, height, SHADOW_J)
+        low = self.sub(2. * SHADOW_J, self.div(SHADOW_J**2, level))
+        axis = self.select(self.lt(level, SHADOW_J), low, level)
 
         position = self.sub(axis, self.mul(slope, chroma))
-        intersection = self._slope_intersection(position, self.mul(slope, knee), shadow, highlight)
+        intersection = self._slope_intersection(position, self.mul(slope, knee))
         start = self.mul(knee, self.select(steer, intersection, height))
         excess = self.select(active, self.sub(chroma, start), 0.)
         denominator = self.madd(self.mul(-.01 if inverse else .01, strength), excess, 1.)
@@ -202,10 +195,8 @@ class ParameterGraph(Graph):
 
         # Invert the reciprocal axis directly after moving along the path.
         shifted = self.madd(slope, self.sub(radius, chroma), axis)
-        low = self.div(self.mul(shadow, shadow), self.add(shadow, self.maximum(0., self.sub(shadow, shifted))))
-        high = self.sub(WHITE_J, self.div(self.mul(span, span),
-                                          self.add(span, self.maximum(0., self.sub(shifted, highlight)))))
-        mapped = self.select(self.lt(shifted, shadow), low, self.select(self.lt(highlight, shifted), high, shifted))
+        low = self.div(SHADOW_J**2, self.add(SHADOW_J, self.maximum(0., self.sub(SHADOW_J, shifted))))
+        mapped = self.select(self.lt(shifted, SHADOW_J), low, shifted)
         ja = self.select(self.mul(active, steer), self.mul(self.sign(state.J_A), mapped), state.J_A)
         result = self._state(self, ja, self.mul(state.a, gain), self.mul(state.b, gain))
         return result, self.lt(0., denominator)

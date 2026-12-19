@@ -55,11 +55,7 @@
     "appearance.saturationKnee": "Saturation Knee",
     "appearance.tooltip.saturationKnee": "Begin chroma compression at this compressed saturation on the Appearance Distribution axis, using the same scale as Saturation Pivot.",
     "appearance.compressionSlope": "Compression Slope",
-    "appearance.tooltip.compressionSlope": "Set the change in absolute J_A per unit of chroma. Positive slopes darken during compression. Negative slopes brighten. The slope magnitude times the decoded knee must be at most 0.90.",
-    "appearance.shadowSlopeTransition": "Shadow Slope Transition",
-    "appearance.tooltip.shadowSlopeTransition": "Below this absolute J_A the slope eases to horizontal at black. Keep below Highlight Slope Transition.",
-    "appearance.highlightSlopeTransition": "Highlight Slope Transition",
-    "appearance.tooltip.highlightSlopeTransition": "Above this absolute J_A the slope eases to horizontal near 1095. Keep above Shadow Slope Transition.",
+    "appearance.tooltip.compressionSlope": "Positive slopes darken and negative slopes brighten as chroma falls. The slope eases to zero below |J_A| = 60 and continues through highlights without a cap. Its magnitude times the decoded knee must be at most 0.90.",
     "control.neutralProtection": "Neutral Protection",
     "warp6.tooltip.neutralProtection": "Raise this to protect more low-saturation colors from Warp Exposure. At this input saturation C/|J_A|, half the interpolated stops apply."
   },
@@ -119,11 +115,7 @@
     "appearance.saturationKnee": "饱和度起压点",
     "appearance.tooltip.saturationKnee": "按外观分布图的压缩饱和度坐标设置彩度起压点，与饱和度枢轴使用相同的刻度。",
     "appearance.compressionSlope": "压缩斜率",
-    "appearance.tooltip.compressionSlope": "设置每单位彩度对应的 J_A 绝对值变化。正斜率在压缩时变暗，负斜率变亮。斜率绝对值乘以解压后的起压点不得超过 0.90。",
-    "appearance.shadowSlopeTransition": "阴影斜率过渡点",
-    "appearance.tooltip.shadowSlopeTransition": "低于此 J_A 绝对值时，斜率向黑点逐渐趋于水平。须低于高光斜率过渡点。",
-    "appearance.highlightSlopeTransition": "高光斜率过渡点",
-    "appearance.tooltip.highlightSlopeTransition": "高于此 J_A 绝对值时，斜率在约 1095 处逐渐趋于水平。须高于阴影斜率过渡点。",
+    "appearance.tooltip.compressionSlope": "彩度压缩时，正斜率使画面变暗，负斜率使画面变亮。|J_A| 低于 60 时，斜率向黑点逐渐减至零。高光保持原斜率，亮度不设上限。斜率绝对值乘以解压后的起压点不得超过 0.90。",
     "control.neutralProtection": "中性色保护",
     "warp6.tooltip.neutralProtection": "提高此值可保护更多低饱和度颜色，减小扭曲曝光对它们的影响。输入饱和度 C/|J_A| 等于此值时，应用一半的插值曝光档数。"
   }

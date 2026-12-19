@@ -69,8 +69,6 @@ class AppearanceSettings:
     chroma_compression_strength: float = 0.0
     saturation_knee: float = 0.65
     compression_slope: float = 0.0
-    shadow_slope_transition: float = 10.0
-    highlight_slope_transition: float = 985.0
 
     def __post_init__(self):
         ranges = (
@@ -305,35 +303,25 @@ class AppearanceStage:
 
 
 def _scaled_shoulder(ja, chroma, settings, inverse):
-    """Scalar counterpart using extended exponents throughout the reciprocal tails."""
+    """Scalar counterpart using extended exponents throughout the open chart."""
     strength = settings.chroma_compression_strength
     knee = chroma_slope.raw_saturation(settings.saturation_knee)
     height = abs(S(ja))
     start = knee * height
     if not strength or chroma <= start:
         return ja, chroma
-    white = chroma_slope.WHITE_J
-    slope = settings.compression_slope if 0 < height < white else 0.
-    shadow = settings.shadow_slope_transition
-    highlight = settings.highlight_slope_transition
+    slope = settings.compression_slope if height else 0.
+    shadow = chroma_slope.SHADOW_J
 
     def intersection(position, rate):
         gain = 1. - rate
-        if gain * shadow <= position <= gain * highlight:
+        if position >= gain * shadow:
             return position / gain
-        upper = position > gain * highlight
-        width = white - highlight if upper else shadow
-        p = gain * white - position if upper else position
-        b = 2. - p / width
-        distance = (2. * width / b) / (1. + (1. - 4. * rate / b / b)**.5)
-        return white - distance if upper else distance
+        b = 2. - position / shadow
+        return (2. * shadow / b) / (1. + (1. - 4. * rate / b / b)**.5)
 
     if slope:
-        axis = height
-        if height < shadow:
-            axis = shadow + shadow * (height - shadow) / height
-        elif height > highlight:
-            axis = highlight + (white - highlight) * (height - highlight) / (white - height)
+        axis = 2. * shadow - shadow**2 / height if height < shadow else height
         start = knee * intersection(axis - slope * chroma, slope * knee)
     excess = chroma - start
     denominator = 1. + (-strength if inverse else strength) * excess / 100.

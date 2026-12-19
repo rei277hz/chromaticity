@@ -156,10 +156,8 @@ def _slope_limits(nodes, node, assert_grade_current):
     controls.saturation_knee = .95
     assert controls.compression_slope == 1.
     assert .89257 < controls.saturation_knee < .89258
-    controls.highlight_slope_transition = 4.
-    assert controls.highlight_slope_transition == 11.
-    controls.shadow_slope_transition = 50.
-    assert controls.shadow_slope_transition == 10.
+    for field in ("shadow_slope_transition", "highlight_slope_transition"):
+        assert field not in controls.bl_rna.properties
     controls.chroma_compression_strength = 1.2
     assert not nodes._drain_preparations()
     assert_grade_current(node)
@@ -209,8 +207,6 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_settings.chroma_compression_strength = .75
         original_grade.pg_settings.saturation_knee = .4
         original_grade.pg_settings.compression_slope = -.2
-        original_grade.pg_settings.shadow_slope_transition = 26.
-        original_grade.pg_settings.highlight_slope_transition = 170.
         original_grade.pg_settings.adaptance_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
     shared.limit_to_gamut = False

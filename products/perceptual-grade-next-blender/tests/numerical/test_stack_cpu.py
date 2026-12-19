@@ -140,7 +140,7 @@ class CPUStackLUTTests(unittest.TestCase):
             ),
             appearance=AppearanceSettings(saturation_contrast=.9, shadow_chroma=.2,
                                           chroma_compression_strength=.35, saturation_knee=.35,
-                                          compression_slope=.3, highlight_slope_transition=125.),
+                                          compression_slope=.3),
         )
         grade = prepare(settings, full_fields=True)
         backend = StackCPUBackend()

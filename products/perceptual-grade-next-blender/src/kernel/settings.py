@@ -94,8 +94,6 @@ class AppearanceSettings:
     chroma_compression_strength: float = 0.
     saturation_knee: float = .65
     compression_slope: float = 0.
-    shadow_slope_transition: float = 10.
-    highlight_slope_transition: float = 985.
 
     def __post_init__(self):
         for name, (low, high) in APPEARANCE_LIMITS.items():

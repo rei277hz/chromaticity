@@ -173,7 +173,7 @@ _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 25
+_KERNEL_SCHEMA = 26
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -5370,10 +5370,6 @@ def _slope_authoring_transform(name):
     def transform(settings, value, prior, is_set):
         if settings.as_pointer() in _syncing or _frame_change_active:
             return value
-        if name == "shadow_slope_transition":
-            return min(value, settings.highlight_slope_transition - 1.)
-        if name == "highlight_slope_transition":
-            return max(value, settings.shadow_slope_transition + 1.)
         if name == "compression_slope":
             knee = _rna_bounded_float(settings.saturation_knee, APPEARANCE_LIMITS["saturation_knee"])
             bound = chroma_slope.slope_limit(knee)
@@ -5422,7 +5418,7 @@ def _grade_setting_properties(*, animatable):
     for name, (minimum, maximum) in APPEARANCE_LIMITS.items():
         options = {}
         if name in chroma_slope.LIMITS:
-            options["step"] = 100 if name.endswith("_transition") else 1
+            options["step"] = 1
             if name != "chroma_compression_strength":
                 options["set_transform"] = _slope_authoring_transform(name)
         fields[name] = _float_setting(

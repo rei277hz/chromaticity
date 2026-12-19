@@ -128,16 +128,38 @@ class DctlAppearanceStageTests(unittest.TestCase):
             np.testing.assert_allclose(result.q, expected.q, atol=1.e-12)
             np.testing.assert_allclose(result.energy, expected.energy, atol=1.e-12)
 
-    def test_rational_round_trip_across_tails_and_scaled_paths(self):
+    def test_fixed_shadow_join_and_uncapped_highlights(self):
+        # With knee zero, strength 1 halves C=100. A slope of -0.5
+        # therefore moves the lightness axis forward by 25.
+        stage = AppearanceStage(AppearanceSettings(
+            chroma_compression_strength=1., saturation_knee=0., compression_slope=-.5))
+        levels = np.array([0., 30., 3600. / 85., 60., 1080., 1200.])
+        expected = np.array([0., 3600. / 95., 60., 85., 1105., 1225.])
+        for sign in (-1., 1.):
+            source = _state(sign * levels, np.tile([60., -80.], (len(levels), 1)))
+            result = stage.apply_state(source)
+            np.testing.assert_allclose(result.ja, sign * expected, atol=1.e-12)
+            np.testing.assert_allclose(result.q[:, 1:], source.q[:, 1:] * .5, atol=1.e-12)
+            np.testing.assert_allclose(stage.inverse_state(result).q, source.q, atol=1.e-12)
+
+        # Probe both the incoming and outgoing joins from either side.
+        for level, derivative in ((60., 1.), (3600. / 85., (85. / 60.)**2)):
+            step = 1.e-5
+            source = _state(level + step * np.arange(-1, 2), np.tile([100., 0.], (3, 1)))
+            np.testing.assert_allclose(np.diff(stage.apply_state(source).ja) / step,
+                                       derivative, atol=2.e-6)
+
+    def test_rational_round_trip_across_shadows_and_scaled_paths(self):
         ja = np.array([0., 1., -10., 30., -175., 300., 1094., -1200.])
         c = 20. + .7 * abs(ja)
         source = _state(ja, c[:, None] * [.6, .8])
         for slope in (-.5, .5):
             stage = AppearanceStage(AppearanceSettings(
                 saturation_contrast=1.1, shadow_chroma=.4, highlight_chroma=-.3,
-                chroma_compression_strength=.3, compression_slope=slope, highlight_slope_transition=300.))
+                chroma_compression_strength=.3, compression_slope=slope))
             result = stage.apply_state(source)
-            np.testing.assert_array_equal(result.ja[[0, -1]], ja[[0, -1]])
+            self.assertEqual(result.ja[0], 0.)
+            self.assertGreater(slope * (abs(ja[-1]) - abs(result.ja[-1])), 0.)
             restored = stage.inverse_state(result)
             np.testing.assert_allclose(restored.q, source.q, atol=2.e-10)
             np.testing.assert_allclose(restored.ja, ja, atol=2.e-10)
@@ -150,7 +172,7 @@ class DctlAppearanceStageTests(unittest.TestCase):
 
     def test_shoulder_invalid_settings_and_inverse_domain(self):
         for invalid in (dict(saturation_knee=.951), dict(saturation_knee=.95, compression_slope=-.66),
-                        dict(highlight_slope_transition=10.), dict(chroma_compression_strength=-.1)):
+                        dict(compression_slope=1.01), dict(chroma_compression_strength=-.1)):
             with self.assertRaises(ValueError):
                 AppearanceSettings(**invalid)
         stage = AppearanceStage(AppearanceSettings(chroma_compression_strength=2., saturation_knee=0.))

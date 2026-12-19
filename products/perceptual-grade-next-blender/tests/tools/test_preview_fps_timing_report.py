@@ -42,7 +42,6 @@ GRADE_SETTINGS = {
         "shadow_chroma": 0., "highlight_chroma": 0.,
         "tone_crossover": .45, "tone_crossover_width": 1.,
         "chroma_compression_strength": 0., "saturation_knee": .65, "compression_slope": 0.,
-        "shadow_slope_transition": 10., "highlight_slope_transition": 985.,
     },
     "space": SPACE,
 }
@@ -93,7 +92,6 @@ def _bank_settings_sample(index):
             "saturation_pivot": .5, "shadow_chroma": 0., "highlight_chroma": 0.,
             "tone_crossover": .45, "tone_crossover_width": 1.,
             "chroma_compression_strength": 0., "saturation_knee": .65, "compression_slope": 0.,
-            "shadow_slope_transition": 10., "highlight_slope_transition": 985.,
         },
         "space": SPACE,
     }

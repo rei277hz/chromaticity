@@ -65,7 +65,7 @@ Appearance applies Saturation Contrast around Saturation Pivot. Shadow Chroma an
 adjustments in stops, weighted by lightness and saturation. Tone Crossover
 Width ranges from 0.25× to 2× and defaults to 1×.
 
-The **Appearance** sidebar finishes with five controls for hue-preserving
+The **Appearance** sidebar finishes with three controls for hue-preserving
 chroma compression. The settings belong to the Grade and travel with it
 through ownership conversion and stacking.
 
@@ -74,13 +74,12 @@ through ownership conversion and stacking.
 | Chroma Compression Strength | 0 | 0–4 | Raise to compress chroma above the knee. Zero bypasses the shoulder. |
 | Saturation Knee | 0.65 | 0–0.95 | Start compression at this point on the Appearance Distribution saturation axis. |
 | Compression Slope | 0 | −1 to 1 | Positive values reduce absolute lightness during compression. Negative values raise it. |
-| Shadow Slope Transition | 10 | 1–1093 | Below this absolute lightness the slope eases to zero at black. |
-| Highlight Slope Transition | 985 | 2–1094 | Above this absolute lightness the slope eases to zero near 1095. |
 
+Below `|J_A| = 60`, the slope eases smoothly to zero at black. From 60
+upward, the selected slope continues through highlights without a cap.
 The sidebar stops the slider you are moving when the absolute slope times
-the decoded knee reaches 0.90, or when the two transitions are one lightness
-unit apart. Check interpolated values when animating these pairs. An invalid
-combination puts the Grade in its error state.
+the decoded knee reaches 0.90. Check the interpolated values when animating
+these controls. An invalid combination puts the Grade in its error state.
 
 **Limit to Gamut** is on by default. In Linear Rec.709, Linear Rec.2020 or
 ACEScg, it keeps the largest positive channel and clips negative channels to

@@ -268,17 +268,26 @@ class StageChainTests(unittest.TestCase):
         for slope in (-.4, 0., .45):
             for knee in (0., .65, .95):
                 shoulder = dict(chromaCompressionStrength=.25, saturationKnee=knee,
-                                compressionSlope=slope, shadowSlopeTransition=15., highlightSlopeTransition=180.)
+                                compressionSlope=slope)
                 settings = tonal | shoulder
                 result = oracle.run("appearance", wire, settings)
                 self.assert_wire_close(result, reference.apply("appearance", shaped, shoulder))
                 self.assert_wire_close(oracle.run("appearance", result, dict(settings, direction=1)), wire)
 
+    def test_negative_slope_continues_through_cube_white(self):
+        levels = np.array([1050., -1050., 1200., -1200.])
+        wire = polar(levels, 200., 30.)
+        settings = dict(chromaCompressionStrength=1., saturationKnee=0., compressionSlope=-.5)
+        result = oracle.run("appearance", wire, settings)
+        expected = polar(levels + np.sign(levels) * (200. / 3.), 200. / 3., 30.)
+        self.assert_wire_close(result, expected)
+        self.assert_wire_close(oracle.run("appearance", result, dict(settings, direction=1)), wire)
+
     def test_rational_shoulder_invalid_combinations_and_inverse_diagnostic(self):
         wire = polar(100., np.array([65.]), 20.)
         for direction in (0, 1):
             for edit in (dict(compressionSlope=1., saturationKnee=.95), dict(saturationKnee=.951),
-                         dict(shadowSlopeTransition=985.), dict(compressionSlope=np.nan),
+                         dict(compressionSlope=1.01), dict(compressionSlope=np.nan),
                          dict(chromaCompressionStrength=4.01)):
                 result = oracle.run("appearance", wire, dict(edit, direction=direction))
                 np.testing.assert_array_equal(result, [[400., 0., 400.]])

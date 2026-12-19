@@ -155,11 +155,9 @@ class DctlParityTests(unittest.TestCase):
         for slope in (-.35, .4):
             controls, ref, blender = active_grade(1.)
             controls["appearance"].update(chromaCompressionStrength=.7, saturationKnee=.54,
-                                          compressionSlope=slope, shadowSlopeTransition=20.,
-                                          highlightSlopeTransition=160.)
+                                          compressionSlope=slope)
             appearance = replace(blender.appearance, chroma_compression_strength=.7,
-                                 saturation_knee=.54, compression_slope=slope,
-                                 shadow_slope_transition=20., highlight_slope_transition=160.)
+                                 saturation_knee=.54, compression_slope=slope)
             self.assert_chain_matches(controls, replace(ref, appearance=asdict(appearance)),
                                       replace(blender, appearance=appearance))
 

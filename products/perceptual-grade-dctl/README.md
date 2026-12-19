@@ -110,13 +110,12 @@ Distribution. At the default 0.65, compression starts near `C / |J_A| = 0.389`.
 | Chroma Compression Strength | 0 | 0–4 | Zero bypasses compression. Positive values limit the excess above the knee to less than 100 divided by strength. |
 | Saturation Knee | 0.65 | 0–0.95 | Sets where the shoulder starts. |
 | Compression Slope | 0 | −1 to 1 | Positive values decrease absolute lightness as chroma falls. Negative values increase it. |
-| Shadow Slope Transition | 10 | 1–1093 | Below this absolute lightness the slope eases toward zero at black. |
-| Highlight Slope Transition | 985 | 2–1094 | Above this absolute lightness the slope eases toward zero near 1095. |
 
-Keep the shadow transition below the highlight transition. The absolute slope
-times the decoded knee must be at most 0.90. Inverse Appearance first expands
-the shoulder, then undoes tonal chroma and contrast. Invalid slider pairs and
-unreachable inverse colors produce the diagnostic color.
+Below `|J_A| = 60`, the slope eases smoothly to zero at black. From 60
+upward, the selected slope continues through highlights without a cap.
+The absolute slope times the decoded knee must be at most 0.90. Inverse
+Appearance first expands the shoulder, then undoes tonal chroma and contrast.
+Invalid slider pairs and unreachable inverse colors produce the diagnostic color.
 
 ## XYZ Output
 

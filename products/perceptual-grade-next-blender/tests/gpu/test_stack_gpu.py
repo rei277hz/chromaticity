@@ -65,7 +65,7 @@ class LUTGPUComputeTests(unittest.TestCase):
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=.2, tone_crossover_width=1.5,
                                           chroma_compression_strength=1.5, compression_slope=-.4,
-                                          saturation_knee=.35, highlight_slope_transition=155.),
+                                          saturation_knee=.35),
         )
         prepared, receipts = self.bake((grade, Settings()), space="Linear Rec.2020")
         cube = receipts["full"].cube
@@ -80,6 +80,26 @@ class LUTGPUComputeTests(unittest.TestCase):
         error = np.max(abs(actual - expected), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 2e-4)
 
+    def test_negative_slope_brightens_vertices_already_above_cube_white(self):
+        grade = Settings(
+            linear=LinearSettings(exposure=1.),
+            appearance=AppearanceSettings(chroma_compression_strength=1., saturation_knee=0.,
+                                          compression_slope=-.5),
+        )
+        (prepared,), receipts = self.bake((grade,))
+        ids = np.array(((64, 63, 62), (62, 64, 63), (63, 62, 64)))
+        source = lut.axis()[ids]
+        chart = prepared._encode(source)
+        white = prepare(Settings(space="ACEScg"))._encode(np.full(3, lut.MAXIMUM))
+        self.assertTrue(np.all(chart[:, 0] > white[0]))
+        chroma = np.hypot(chart[:, 1], chart[:, 2])
+        radius = chroma / (1. + chroma / 100.)
+        chart[:, 0] += .5 * (chroma - radius)
+        chart[:, 1:] *= (radius / chroma)[:, None]
+        expected = prepared._decode(prepared._physical_chart(chart))
+        actual = receipts["full"].cube.values[tuple(ids.T)]
+        np.testing.assert_allclose(actual, expected, rtol=2e-4)
+
     def test_mixed_direction_uses_each_grades_warp_pivot_and_inverts_tint(self):
         grade = Settings(
             linear=LinearSettings(exposure=.25),
@@ -91,7 +111,7 @@ class LUTGPUComputeTests(unittest.TestCase):
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           shadow_chroma=-1., highlight_chroma=1.,
                                           chroma_compression_strength=.25, compression_slope=.3,
-                                          saturation_knee=.35, highlight_slope_transition=125.),
+                                          saturation_knee=.35),
         )
         second = replace(grade, warp=replace(grade.warp, neutral_protection=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))

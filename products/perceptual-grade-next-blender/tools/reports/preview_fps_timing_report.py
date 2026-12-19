@@ -35,7 +35,7 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
-REPORT_SCHEMA = 7
+REPORT_SCHEMA = 8
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
@@ -60,7 +60,6 @@ APPEARANCE_SETTINGS_FIELDS = {
     "saturation_contrast", "saturation_pivot", "shadow_chroma",
     "highlight_chroma", "tone_crossover", "tone_crossover_width",
     "chroma_compression_strength", "saturation_knee", "compression_slope",
-    "shadow_slope_transition", "highlight_slope_transition",
 }
 
 

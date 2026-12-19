@@ -17,7 +17,7 @@ from .grade_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 24
+PARAMETER_SCHEMA = 25
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -34,11 +34,10 @@ GRADE_FLAGS_SLOT = OUTPUT_MATRIX_ROW_SLOTS[-1] + 1
 ADAPTANCE_TARGET_SLOTS = tuple(range(GRADE_FLAGS_SLOT + 1, GRADE_FLAGS_SLOT + 5))
 APPEARANCE_SCALARS_SLOT = ADAPTANCE_TARGET_SLOTS[-1] + 1
 APPEARANCE_TONE_SLOT = APPEARANCE_SCALARS_SLOT + 1
-WARP_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
-WARP_ANCHOR_SLOTS = tuple(range(WARP_SCALARS_SLOT + 1,
-                                WARP_SCALARS_SLOT + 1 + 12))
-APPEARANCE_SLOPE_SLOT = WARP_ANCHOR_SLOTS[-1] + 1
-LAST_PARAMETER_SLOT = APPEARANCE_SLOPE_SLOT
+WARP_APPEARANCE_SLOT = APPEARANCE_TONE_SLOT + 1
+WARP_ANCHOR_SLOTS = tuple(range(WARP_APPEARANCE_SLOT + 1,
+                                WARP_APPEARANCE_SLOT + 13))
+LAST_PARAMETER_SLOT = WARP_ANCHOR_SLOTS[-1]
 PARAMETER_ROLES = ("parameter",)
 PARAMETER_ROLE_SHAPES = MappingProxyType({"parameter": PARAMETER_SHAPE})
 
@@ -80,16 +79,15 @@ class PreparedParameters:
                 or flags[0] not in (0., 1.) or flags[1] <= 0.
                 or flags[2] not in (0., 1.) or flags[3] not in (0., 1.)):
             raise ValueError("Grade Tone parameters are outside their valid domain")
+        protection, knee, slope, reserved = data[0, WARP_APPEARANCE_SLOT]
         if (data[0, APPEARANCE_TONE_SLOT, 3] not in (0., 1.)
-                or not np.float32(.05) <= data[0, WARP_SCALARS_SLOT, 0] <= 1.):
+                or not np.float32(.05) <= protection <= 1. or reserved != 1.):
             raise ValueError("Grade parameter flags are invalid")
         strength = data[0, APPEARANCE_SCALARS_SLOT, 3]
-        knee, slope, shadow, highlight = data[0, APPEARANCE_SLOPE_SLOT]
         max_knee = chroma_slope.raw_saturation(chroma_slope.LIMITS["saturation_knee"][1])
         # The two factors of the slope constraint round independently in RGBA32F.
         if (not 0. <= strength <= 4. or not 0. <= knee <= np.float32(max_knee)
                 or abs(slope) > 1. or abs(float(slope) * float(knee)) > .9 + np.finfo(np.float32).eps
-                or not 1. <= shadow < highlight <= 1094. or shadow > 1093. or highlight < 2.
                 or (strength > 0. and data[0, APPEARANCE_TONE_SLOT, 3] == 0.)):
             raise ValueError("Grade chroma compression parameters are outside their valid domain")
         output_rows = data[0, OUTPUT_MATRIX_ROW_SLOTS, :3].astype(np.float64)
@@ -283,14 +281,11 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
                 appearance.shadow_chroma, appearance.highlight_chroma,
                 appearance.tone_crossover_width, float(appearance.active),
             )
-            pixels[0, APPEARANCE_SLOPE_SLOT] = (
-                chroma_slope.raw_saturation(appearance.saturation_knee), appearance.compression_slope,
-                appearance.shadow_slope_transition, appearance.highlight_slope_transition,
-            )
 
             warp = settings.warp
-            pixels[0, WARP_SCALARS_SLOT] = (
-                warp.neutral_protection, 0., 0., 1.,
+            pixels[0, WARP_APPEARANCE_SLOT] = (
+                warp.neutral_protection, chroma_slope.raw_saturation(appearance.saturation_knee),
+                appearance.compression_slope, 1.,
             )
             for index, slot in enumerate(WARP_ANCHOR_SLOTS[::2]):
                 # Both directions interpolate the same certified transform.
