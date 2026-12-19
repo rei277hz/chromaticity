@@ -196,8 +196,59 @@ def reference_decode(physical_chart):
     return chart.reference_model().boundary.decode(state.q, state.energy)
 
 
-def limit(physical_chart, gamut="ap1"):
-    """Hard limit lightness and chroma to the selected RGB cube."""
+def _output_controls(thresholds, limits, roll_off):
+    thresholds = jnp.asarray(thresholds, dtype=jnp.float64)
+    limits = jnp.asarray(limits, dtype=jnp.float64)
+    if thresholds.shape != (3,) or limits.shape != (3,):
+        raise ValueError("Output thresholds and limits must each contain three values")
+    roll_off = jnp.asarray(roll_off, dtype=jnp.float64)
+    if roll_off.shape != ():
+        raise ValueError("Output roll_off must be a scalar")
+    return thresholds, limits, roll_off
+
+
+def _curve_parameters(ja, a, b, capacity, gamut, thresholds, limits):
+    """Blend CMY settings from RGB deficits at the local J–C boundary."""
+    chroma2 = a * a + b * b
+    safe_chroma = jnp.sqrt(jnp.where(chroma2 > 0., chroma2, 1.))
+    direction_a = a / safe_chroma
+    direction_b = b / safe_chroma
+    boundary = jnp.stack((ja, direction_a * capacity, direction_b * capacity), axis=-1)
+    rgb = decode(boundary)
+    if gamut != "ap1":
+        transform = boundary_matrix(gamut) @ linear.AP1_TO_XYZ_D65
+        rgb = rgb @ transform.T
+    largest_channel = jnp.max(rgb, axis=-1, keepdims=True)
+    deficits = jnp.maximum(largest_channel - rgb, 0.)
+    largest_deficit = jnp.max(deficits, axis=-1, keepdims=True)
+    relative = deficits / jnp.where(largest_deficit > 0., largest_deficit, 1.)
+    powered = relative ** 4
+    total = jnp.sum(powered, axis=-1, keepdims=True)
+    weights = jnp.where(total > 0., powered / jnp.where(total > 0., total, 1.), 1. / 3.)
+    # Channel deficit order is R/G/B, matching DCTL's Cyan/Magenta/Yellow tuple.
+    # Blend offsets from unity so hard-limit settings stay exact after rounding.
+    threshold = 1. - jnp.sum(weights * (1. - thresholds), axis=-1)
+    limit = 1. + jnp.sum(weights * (limits - 1.), axis=-1)
+    return threshold, limit
+
+
+def _compress_ratio(ratio, threshold, limit, roll_off):
+    """Apply ACES 1.3 Eq. 4 with a finite input reach at the boundary."""
+    active = (limit > 1.) & (threshold < 1.) & (ratio > threshold) & (ratio < limit)
+    # Fractional powers have singular derivatives at zero, even in a
+    # discarded branch of jnp.where. Keep every unused base positive.
+    width = jnp.where(active, 1. - threshold, 1.)
+    span = jnp.where(active, limit - threshold, 1.)
+    excess = jnp.where(active, ratio - threshold, 1.)
+    curve = 1. - (width / span) ** roll_off
+    shoulder = threshold + excess / (1. + curve * (excess / width) ** roll_off) ** (1. / roll_off)
+    return jnp.minimum(1., jnp.where(active, shoulder, ratio))
+
+
+def limit(physical_chart, gamut="ap1", thresholds=(.8, .8, .8),
+          limits=(1., 1., 1.), roll_off=1.2):
+    """Compress and limit chroma against the selected RGB cube boundary."""
+    thresholds, limits, roll_off = _output_controls(thresholds, limits, roll_off)
     values = jnp.asarray(physical_chart, dtype=jnp.float64)
     ja, ab = values[..., 0], values[..., 1:]
     chroma_squared = jnp.sum(ab * ab, axis=-1)
@@ -210,7 +261,11 @@ def limit(physical_chart, gamut="ap1"):
     capacity = safe_ja * _capacity_saturation(
         safe_ja, ab[..., 0], ab[..., 1], gamut)
     capacity = jnp.where(interior, capacity, 0.)
-    mapped = jnp.minimum(chroma, capacity)
+    threshold, limit_value = _curve_parameters(
+        safe_ja, ab[..., 0], ab[..., 1], capacity, gamut, thresholds, limits)
+    ratio = chroma / jnp.where(capacity > 0., capacity, 1.)
+    mapped = capacity * _compress_ratio(ratio, threshold, limit_value, roll_off)
+    mapped = jnp.minimum(mapped, capacity)
     mapped = _lookup_fix(mapped_ja, mapped,
                          ab[..., 0] * mapped / safe_chroma,
                          ab[..., 1] * mapped / safe_chroma, gamut)
@@ -219,8 +274,17 @@ def limit(physical_chart, gamut="ap1"):
     return jnp.concatenate((mapped_ja[..., None], mapped_ab), axis=-1)
 
 
-def reference_limit(physical_chart, gamut="ap1"):
-    """Independent NumPy replay of hard selected-cube limiting."""
+def reference_limit(physical_chart, gamut="ap1", thresholds=(.8, .8, .8),
+                    limits=(1., 1., 1.), roll_off=1.2):
+    """Independent NumPy replay of the unified compression and limit mapping."""
+    thresholds = np.asarray(thresholds, dtype=np.float64)
+    limits = np.asarray(limits, dtype=np.float64)
+    if (thresholds.shape != (3,) or limits.shape != (3,)
+            or not np.isfinite(thresholds).all() or not np.isfinite(limits).all()
+            or np.any((thresholds < 0.) | (thresholds > 1.))
+            or np.any((limits < 1.) | (limits > 2.))
+            or not np.isfinite(roll_off) or not .5 <= roll_off <= 4.):
+        raise ValueError("Invalid Output compression controls")
     values = np.asarray(physical_chart, dtype=np.float64)
     ja, ab = values[..., 0], values[..., 1:]
     chroma = np.hypot(ab[..., 0], ab[..., 1])
@@ -231,7 +295,33 @@ def reference_limit(physical_chart, gamut="ap1"):
     hue = np.mod(np.arctan2(ab[..., 1], ab[..., 0]), 2. * np.pi)
     capacity = safe_ja * lookup_capacity(_capacity_atlas(gamut), safe_ja, hue, _WHITE_J)
     capacity = np.where(interior, capacity, 0.)
-    mapped = np.minimum(chroma, capacity)
+    direction_a = np.divide(ab[..., 0], chroma, out=np.zeros_like(chroma), where=chroma > 0.)
+    direction_b = np.divide(ab[..., 1], chroma, out=np.zeros_like(chroma), where=chroma > 0.)
+    boundary_chart = np.stack((safe_ja, direction_a * capacity, direction_b * capacity), axis=-1)
+    boundary_response = appearance.response_from_state(
+        chart.reference_state(boundary_chart), chart.AW)
+    boundary_rgb, _ = _reference_decode_response(boundary_response)
+    if gamut != "ap1":
+        transform = boundary_matrix(gamut) @ linear.AP1_TO_XYZ_D65
+        boundary_rgb = boundary_rgb @ transform.T
+    largest_channel = np.max(boundary_rgb, axis=-1, keepdims=True)
+    deficits = np.maximum(largest_channel - boundary_rgb, 0.)
+    largest_deficit = np.max(deficits, axis=-1, keepdims=True)
+    relative = np.divide(deficits, largest_deficit, out=np.zeros_like(deficits), where=largest_deficit > 0.)
+    weights = relative ** 4
+    total = np.sum(weights, axis=-1, keepdims=True)
+    weights = np.divide(weights, total, out=np.full_like(weights, 1. / 3.), where=total > 0.)
+    threshold = 1. - np.sum(weights * (1. - thresholds), axis=-1)
+    limit_value = 1. + np.sum(weights * (limits - 1.), axis=-1)
+    ratio = np.divide(chroma, capacity, out=np.zeros_like(chroma), where=capacity > 0.)
+    active = ((limit_value > 1.) & (threshold < 1.)
+              & (ratio > threshold) & (ratio < limit_value))
+    width = np.where(active, 1. - threshold, 1.)
+    span = np.where(active, limit_value - threshold, 1.)
+    curve = 1. - (width / span) ** roll_off
+    excess = np.where(active, ratio - threshold, 0.)
+    shoulder = threshold + excess / (1. + curve * (excess / width) ** roll_off) ** (1. / roll_off)
+    mapped = np.minimum(np.where(active, capacity * shoulder, chroma), capacity)
     mapped = _reference_lookup_fix(mapped_ja, mapped, ab[..., 0] * mapped / safe_chroma,
                                    ab[..., 1] * mapped / safe_chroma, gamut)
     gain = np.divide(mapped, safe_chroma, out=np.ones_like(chroma), where=chroma > 0.)

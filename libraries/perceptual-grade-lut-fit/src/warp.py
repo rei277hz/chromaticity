@@ -7,13 +7,13 @@ from color_tools.perceptual_grade_reference.warp6 import (
 )
 
 
-_FIELDS = ("exposure_stops", "exposure_bend", "radial_spread", "radial_hue_offset",
+_FIELDS = ("exposure_stops", "radial_spread", "radial_hue_offset",
            "perpendicular_spread", "perpendicular_hue_offset")
 NAMES = tuple(f"warp_{field}_{int(degrees)}" for degrees in ANCHOR_DEGREES for field in _FIELDS) + (
     "warp_half_influence_saturation",)
-LOWER = np.r_[np.tile([-.5, .35, -100., -180., -95., -90.], 6), .05]
-UPPER = np.r_[np.tile([.5, 1., 150., 180., 150., 90.], 6), 1.]
-DEFAULTS = np.r_[np.tile([0., .5, 0., 0., 0., 0.], 6), Warp6Settings().half_influence_saturation]
+LOWER = np.r_[np.tile([-.5, -100., -180., -95., -90.], 6), .05]
+UPPER = np.r_[np.tile([.5, 150., 180., 150., 90.], 6), 1.]
+DEFAULTS = np.r_[np.tile([0., 0., 0., 0., 0.], 6), Warp6Settings().half_influence_saturation]
 
 _ANGLES = np.radians(ANCHOR_DEGREES)
 _RADIAL = np.stack((np.cos(_ANGLES), np.sin(_ANGLES)), axis=-1)
@@ -63,7 +63,7 @@ def apply(open_chart, theta):
     sector = jnp.minimum(jnp.floor(position).astype(jnp.int32), 5)
     following = (sector + 1) % 6
     fraction = position - sector
-    changes = _matrix_changes(anchors[:, 2:])
+    changes = _matrix_changes(anchors[:, 1:])
     left = changes[sector]
     blended = left + fraction[..., None, None] * (changes[following] - left)
     opponent = chart[..., 1:]
@@ -74,18 +74,11 @@ def apply(open_chart, theta):
     scale = jnp.max(jnp.abs(chart), axis=-1)
     scale = jnp.where(scale > 0., scale, 1.)
     chroma2 = (a / scale)**2 + (b / scale)**2
+    half2 = (theta[-1] * (ja / scale))**2
+    weight = chroma2 / jnp.where(chromatic, chroma2 + half2, 1.)
 
-    def fade(radius):
-        half2 = (radius * (ja / scale))**2
-        return chroma2 / jnp.where(chromatic, chroma2 + half2, 1.)
-
-    # Interpolate stops and radius independently so opposite stops cancel.
-    # Keep the derivative with respect to radius even at its .5 reset.
-    left = anchors[sector, :2]
-    exposure = left + fraction[..., None] * (anchors[following, :2] - left)
-    stops, radius = exposure[..., 0], exposure[..., 1]
-    bend = fade(radius)
-    weight = fade(theta[-1]) + 8. * (.5 - radius) * bend * (1. - bend)
+    # Interpolate exposure stops independently so opposite stops cancel.
+    stops = anchors[sector, 0] + fraction * (anchors[following, 0] - anchors[sector, 0])
     gain = jnp.exp2(weight * stops)
     result = jnp.concatenate((ja[..., None], mapped), axis=-1) * gain[..., None]
     return jnp.where(chromatic[..., None], result, chart)

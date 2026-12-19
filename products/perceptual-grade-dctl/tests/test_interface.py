@@ -30,7 +30,6 @@ class InterfaceTests(unittest.TestCase):
         ranges = {
             "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
                       for field, limits in (("exposureStops", (0, -.5, .5, .01)),
-                                            ("exposureBend", (.5, .35, 1., .01)),
                                             ("radialSpread", (0, -100, 150, .1)),
                                             ("radialHueOffset", (0, -180, 180, .1)),
                                             ("perpendicularSpread", (0, -95, 150, .1)),
@@ -97,8 +96,8 @@ class InterfaceTests(unittest.TestCase):
                     tooltip_labels = re.findall(r"^DEFINE_UI_TOOLTIP\(([^,]+),", source, re.M)
                     self.assertCountEqual(tooltip_labels, labels)
                 if stage == "warp6":
-                    self.assertIn("270° Exposure Bend", english)
-                    self.assertIn("270° 曝光弯曲", chinese)
+                    self.assertIn("270° Exposure", english)
+                    self.assertIn("270° 曝光", chinese)
                 if stage == "output":
                     self.assertNotIn("PG_FOCUS_", english)
 
@@ -143,7 +142,7 @@ class InterfaceTests(unittest.TestCase):
             "linear_new": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
             "input_new": set(),
             "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
-                      for control in ("exposureStops", "exposureBend", "radialSpread", "radialHueOffset",
+                      for control in ("exposureStops", "radialSpread", "radialHueOffset",
                                       "perpendicularSpread", "perpendicularHueOffset")}
                      | {"halfInfluenceSaturation", "direction"},
             "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",

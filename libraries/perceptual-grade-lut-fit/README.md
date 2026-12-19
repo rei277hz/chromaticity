@@ -11,7 +11,7 @@ Place Rec709_Kodak_2383_D65_repaired.cube in this directory. Buck sends this ign
     buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full --show-output
     buck2 test --remote-only //libraries/perceptual-grade-lut-fit:tests
 
-The targets fit Linear, Linear plus Tone, and the full 66-control Grade respectively. A fit writes a private output directory containing the generated .cube, report.json, and residuals.npy. The report records each start, native settings and gradients, fixed settings, independent replay scores, solver termination, ΔE statistics, and transform provenance. Residuals contain 35,937 float64 triples in cube row order, with candidate-minus-target J′, a′, b′. Their weighted mean squared norm is the replay loss.
+The targets fit Linear, Linear plus Tone, and the full 67-control Grade respectively. A fit writes a private output directory containing the generated .cube, report.json, and residuals.npy. The report records each start, native settings and gradients, fixed settings, independent replay scores, solver termination, ΔE statistics, and transform provenance. Residuals contain 35,937 float64 triples in cube row order, with candidate-minus-target J′, a′, b′. Their weighted mean squared norm is the replay loss.
 
 The full fit uses horizontal output gamut limiting by default, with ACEScg AP1 selected. Its fixed run-level options can also be selected directly through the runner.
 
@@ -21,45 +21,44 @@ Use --no-limit-to-gamut to preserve signed output values, or select ap1, rec2020
 
 ## Full Grade controls
 
-The fit optimizes 66 controls. Linear and Tone contribute 14, Warp contributes 37, and Adaptance and Appearance contribute 15. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
+The fit optimizes 67 controls. Linear and Tone contribute 14, Warp contributes 31, Adaptance and Appearance contribute 15, and Output contributes seven. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
 
-Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16 opponent plane. Hue interpolation wraps between 330° and 30°. The Warp fit includes Exposure, Exposure Bend, radial Spread and Hue Offset, perpendicular Spread and Hue Offset at every anchor, plus a shared Half-Influence Saturation for Exposure.
+Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16 opponent plane. Hue interpolation wraps between 330° and 30°. The Warp fit includes Exposure, radial Spread and Hue Offset, perpendicular Spread and Hue Offset at every anchor, plus a shared Half-Influence Saturation for Exposure.
 
 | Warp control | Count | Range | Default |
 | --- | ---: | --- | ---: |
 | Exposure | 6 | −0.5 to +0.5 stops | 0 |
-| Exposure Bend | 6 | 0.35 to 1.00 saturation | 0.50 |
 | Radial Spread | 6 | −100% to +150% | 0% |
 | Radial Hue Offset | 6 | −180° to +180° | 0° |
 | Perpendicular Spread | 6 | −95% to +150% | 0% |
 | Perpendicular Hue Offset | 6 | −90° to +90° | 0° |
 | Half-Influence Saturation | 1 | 0.05 to 1.00 | 0.25 |
 
-At each input hue, Exposure Bend sets the modCAM16 saturation where the change in exposure effectiveness is strongest. At 0.50 the base curve is unchanged. Moving the pivot inward increases the middle-saturation exposure influence. Moving it outward reduces influence and can reverse it. The effective exposure weight is zero at neutral and approaches one at high saturation. Exposure and Bend interpolate separately between adjacent hue anchors. Bend has no effect when Exposure is zero.
-
-For incoming saturation S = C / |J_A|, shared half-influence saturation h, and interpolated Bend pivot r, the exposure weight follows these equations.
+For incoming saturation S = C / |J_A| and shared half-influence saturation h, the exposure weight follows these equations.
 
     F(x) = S² / (S² + x²)
-    w    = F(h) + 8 × (0.50 − r) × F(r) × (1 − F(r))
+    w    = F(h)
     gain = 2^(Exposure × w)
 
-At zero lightness, chromatic colors receive full exposure effectiveness. At exact neutral, the gain is one. The curve approaches one as saturation increases, while Bend changes its middle shape.
+At zero lightness, chromatic colors receive full exposure effectiveness. At exact neutral, the gain is one. The curve approaches one as saturation increases.
 
 The fitter optimizes a differentiable full-lattice objective and admits only Warp settings that pass the reference model's six-sector invertibility certificate. Tone landmarks remain strictly increasing. The fitted output gamut is a run-level boundary option, not an optimized control.
 
 ## Output behavior
 
-The full-fit Output stage converts physical cone responses to linear XYZ D65 and optionally limits them horizontally to the selected RGB cube. The selected RGB channels use a [0,1024]³ boundary. ACEScg AP1 is the default. Rec.2020 and Rec.709 use D65. With limiting enabled, nonpositive lightness maps to black, lightness at or above cube white maps to cube white, and chroma between them is capped at fixed lightness along each hue ray. With limiting disabled, signed values pass through. The fitter does not optimize output chroma compression, output slope, or hue-specific focus controls.
+The full-fit Output stage converts physical cone responses to linear XYZ D65 and optionally maps them inside the selected RGB cube. The selected RGB channels use a [0,1024]³ boundary. ACEScg AP1 is the default. Rec.2020 and Rec.709 use D65. With limiting enabled, nonpositive lightness maps to black, lightness at or above cube white maps to cube white, and chroma is compressed along each fixed-lightness hue ray before it reaches the cube boundary. With limiting disabled, signed values pass through.
+
+Output compression controls are ordered Cyan, Magenta, Yellow. Each threshold defaults to 0.8 and ranges from 0 to 1. Each limit defaults to 1 and ranges from 1 to 2. Roll-off defaults to 1.2 and ranges from 0.5 to 4. RGB deficit weights at the local boundary blend these controls continuously across hues. The limit is the finite input reach of the ACES 1.3 parametric shoulder, which maps that reach to the gamut boundary. A limit of 1 selects hard limiting for its fully weighted channel. The report treats Output compression as one seven-control family.
 
 ## Contribution study
 
     buck2 build --remote-only //libraries/perceptual-grade-lut-fit:contribution-study --show-output
 
-The private target fits all 64 subsets of the six stages and measures each control family's contribution with the other families adjustable. The family comparisons include Warp Exposure and Warp Exposure Bend, including a tied-exposure comparison. The report includes stage Shapley credit, family knockouts, paired marginal costs, four matched starts, and off-grid diagnostics against tetrahedral interpolation of the encoded Kodak LUT. Locked controls use the current product's reset values.
+The private target fits all 64 subsets of the six stages and measures each control family's contribution with the other families adjustable. The report includes stage Shapley credit, family knockouts, paired marginal costs, four matched starts, and off-grid diagnostics against tetrahedral interpolation of the encoded Kodak LUT. Locked controls use the current product's reset values.
 
 ## Signal path and objective
 
-Input triples are standard Kodak Cineon values on a Rec.709 D65 lattice. They are decoded to scene-linear Rec.709 and converted through XYZ D65 to ACEScg. Linear applies its XYZ matrix, Warp deforms the opened grading chart and applies hue-dependent saturation-weighted exposure, Tone applies black compression and its four-landmark remap, Adaptance interpolates tonal a/b targets, and Appearance shapes saturation contrast and tonal chroma. Output applies the optional horizontal gamut limiter.
+Input triples are standard Kodak Cineon values on a Rec.709 D65 lattice. They are decoded to scene-linear Rec.709 and converted through XYZ D65 to ACEScg. Linear applies its XYZ matrix, Warp deforms the opened grading chart and applies hue-dependent saturation-weighted exposure, Tone applies black compression and its four-landmark remap, Adaptance interpolates tonal a/b targets, Appearance shapes saturation contrast and tonal chroma, and Output applies optional gamut compression and limiting.
 
 The objective compares the full fit with the encoded LUT using squared Euclidean Hellwig 2022 J′a′b′ distance. Independent replay uses NumPy reference Grade math and the pinned OCIO 2.5 ACEScg display processor. Each exported cube is read back and checked against its replay loss.
 
@@ -77,4 +76,4 @@ The fitter normalizes profile weights in float64. The fit runner accepts --profi
 
 ## Historical output comparison
 
-The earlier fitter explored output compression, slope, and focus controls. That output design has been retired. Its measurements and recipes are not part of the current fit targets or current Output implementation. The full fit now places exposure shaping in Warp and retains only optional horizontal gamut limiting at Output.
+The tracked `kodak-2383-study-67.json` records scores and provenance for an earlier study. The report compares those scores only when the target, photo weights, display transform, metric and off-grid sampling match. Current fits must also match the fitter’s control order and fixed settings.

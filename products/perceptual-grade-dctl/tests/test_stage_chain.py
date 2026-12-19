@@ -35,7 +35,6 @@ class StageChainTests(unittest.TestCase):
     def test_warp_maps_six_anchor_axes_and_linearly_interpolates(self):
         controls = {
             "exposureStops": (-.3, .2, -.1, .35, -.2, .1),
-            "exposureBend": (.35, .5, .6, .85, 1., .42),
             "radialSpread": (-15, 10, 5, -8, 12, -4),
             "radialHueOffset": (4, -3, 2, -4, 3, -2),
             "perpendicularSpread": (8, -12, 6, 10, -5, 4),
@@ -71,7 +70,7 @@ class StageChainTests(unittest.TestCase):
     def test_warp_exposure_preserves_neutral_wire_exactly(self):
         wire = np.array([[0., -0., 0.], [1., 1., 1.], [-3., -3., -3.], [390., 390., 390.]], dtype="f4")
         all_stops = {f"exposureStops{angle}": .5 for angle in range(30, 360, 60)}
-        for controls in (dict(exposureStops30=.5, exposureBend30=.35), all_stops):
+        for controls in (dict(exposureStops30=.5), all_stops):
             for direction in (0, 1):
                 with self.subTest(controls=controls, direction=direction):
                     result = oracle.run("warp6", wire, dict(controls, direction=direction))
@@ -96,32 +95,6 @@ class StageChainTests(unittest.TestCase):
                     inverse = dict(settings, direction=1)
                     self.assert_wire_close(oracle.run("warp6", result, inverse), wire)
                     self.assert_wire_close(reference.warp6(result, inverse), wire)
-
-    def test_bend_shapes_middle_saturation_without_clamping(self):
-        heights = np.array([20., -20., 20., -20., 0.])
-        chroma = np.array([10., 10., 20., 20., 10.])
-        wire = polar(heights, chroma, 30.)
-        for bend, at_half, at_one in ((.35, .8 + 1.2 * 100 * 49 / 149**2, 16/17 + 1.2 * 400 * 49 / 449**2),
-                                      (.50, .8, 16/17), (1., .16, -1/17)):
-            with self.subTest(bend=bend):
-                settings = dict(exposureBend30=bend)
-                np.testing.assert_array_equal(oracle.run("warp6", wire, settings).view("u4"), wire.view("u4"))
-                settings.update(exposureStops30=.5, radialSpread30=100.)
-                gain = np.exp2(.5 * np.array([at_half, at_half, at_one, at_one, 1.]))
-                expected = polar(heights * gain, 2. * chroma * gain, 30.)
-                result = oracle.run("warp6", wire, settings)
-                self.assert_wire_close(result, expected)
-                self.assert_wire_close(oracle.run("warp6", result, dict(settings, direction=1)), wire)
-
-    def test_bend_and_stops_interpolate_independently_across_seam(self):
-        wire = polar(20., 10., np.array([0.]))
-        controls = dict(exposureBend330=.35, exposureBend30=.65, exposureStops330=-.5, exposureStops30=.5)
-        self.assert_wire_close(oracle.run("warp6", wire, controls), wire)
-        # At hue 0° the interpolated bend resets to .5, even with different stops.
-        controls.update(exposureStops330=.25)
-        gain = np.exp2(.8 * .375)
-        expected = polar(20. * gain, 10. * gain, np.array([0.]))
-        self.assert_wire_close(oracle.run("warp6", wire, controls), expected)
 
     def test_warp_interpolates_exposure_stops_between_hues(self):
         wire = polar(20., 10., np.array([0.]))
@@ -194,8 +167,7 @@ class StageChainTests(unittest.TestCase):
                     with self.subTest(fields=fields, value=value, direction=direction):
                         result = oracle.run("warp6", wire, dict(settings, direction=direction))
                         np.testing.assert_array_equal(result, marker)
-        for field, values in (("exposureBend", (.349, 1.001, np.nan, np.inf)),
-                              ("radialSpread", (-100.1, 150.1)),
+        for field, values in (("radialSpread", (-100.1, 150.1)),
                               ("perpendicularSpread", (-95.1, 150.1))):
             for value in values:
                 with self.subTest(field=field, value=value):
@@ -322,7 +294,7 @@ class StageChainTests(unittest.TestCase):
         stages = (
             ("warp6", dict(radialSpread90=30., radialHueOffset150=8,
                             perpendicularSpread330=-20., perpendicularHueOffset30=4.,
-                            exposureStops270=.4, exposureBend270=.85)),
+                            exposureStops270=.4)),
             ("tone_stage", dict(blackCompression=.3, inputMidtones=30., peakNits=2)),
             ("adaptation", dict(toneSAdaptanceA=2., toneMAdaptanceB=-2., toneWAdaptanceA=3., peakNits=2)),
             ("appearance", dict(saturationContrast=1.25, saturationPivot=.4,
@@ -376,3 +348,35 @@ class StageChainTests(unittest.TestCase):
                 restored = oracle.run("output", xyz, inverse)
                 self.assert_wire_close(restored, reference.apply("output", xyz, inverse))
                 self.assert_wire_close(restored, wire)
+
+    def test_output_aces_shoulder_matches_reference_and_inverts(self):
+        heights = np.array([60., 80.])
+        angles = np.deg2rad([30., 210.])
+        unit = np.column_stack((np.cos(angles), np.sin(angles)))
+        gamuts = (0, 0)
+        capacities = heights * np.array([
+            cone.capacity_saturation(height, *direction, gamut)
+            for height, direction, gamut in zip(heights, unit, gamuts)
+        ])
+        wire = cone.response(heights, 1.1 * capacities * unit[:, 0],
+                             1.1 * capacities * unit[:, 1])
+        settings = {
+            "magentaThreshold": .4, "yellowThreshold": .4, "cyanThreshold": .4,
+            "magentaLimit": 1.5, "yellowLimit": 1.5, "cyanLimit": 1.5,
+            "rollOff": 1.2,
+        }
+        actual = oracle.run("output", wire, settings)
+        expected = reference.apply("output", wire, settings)
+        self.assert_wire_close(actual, expected)
+        restored = oracle.run("output", actual, dict(settings, direction=1))
+        self.assert_wire_close(restored, wire)
+
+        hard_limited = oracle.run("output", wire)
+        source = cone.enter(wire)
+        compressed = cone.enter(cone.from_xyz(actual))
+        hard = cone.enter(cone.from_xyz(hard_limited))
+        source_chroma = np.linalg.norm(source.q[:, 1:], axis=-1)
+        compressed_chroma = np.linalg.norm(compressed.q[:, 1:], axis=-1)
+        hard_chroma = np.linalg.norm(hard.q[:, 1:], axis=-1)
+        self.assertTrue(np.all(compressed_chroma < source_chroma))
+        self.assertTrue(np.all(compressed_chroma < hard_chroma))

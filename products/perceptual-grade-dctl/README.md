@@ -8,7 +8,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | --- | --- |
 | `Perceptual-Grade-1-Linear.dctl` | Exposure, CAT16 source white, and balance, spread and heading on the cyan–red and yellow–blue axes |
 | `Perceptual-Grade-1B-XYZ-Input.dctl` | Converts linear XYZ D65 to signed cone responses |
-| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, Exposure Bend, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
+| `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and tonal chroma |
@@ -30,8 +30,8 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    For existing grades, keep a copy of the previous DCTLs. Older Output
    compression, slope, focus and density settings have no exact translation.
    Recreate output behavior with the new Threshold, Limit and Roll-off
-   controls. Use Warp Exposure and Exposure Bend for grading changes, then
-   review the result with XYZ Output.
+   controls. Use Warp Exposure for grading changes, then review the result
+   with XYZ Output.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
@@ -65,30 +65,19 @@ transforms linearly by incoming hue. At 0°, the 330° and 30° anchors contribu
 equally.
 
 **Exposure** (−0.5 to +0.5 stop) scales signed lightness and both opponent
-coordinates together. At each input hue, **Exposure Bend** sets the raw
-modCAM16 saturation `S = C / |J_A|` where the change in exposure influence
-is strongest. Move inward from 0.50 toward 0.35 for more influence at
-middle saturations. Move outward toward 1.00 for less. Bend alone has no
-effect at zero Exposure.
-
-**Half-Influence Saturation** sets the half point `h` of the base curve
-before Bend. It ranges from 0.05 to 1.00 and defaults to 0.25. Warp measures
-saturation before Spread and Hue Offset. It interpolates Exposure in stops
-and Bend radius `r` separately between adjacent input hues, including across
-the 330° to 30° seam. The same gain applies to `J_A`, `a` and `b`.
+coordinates together. **Half-Influence Saturation** sets the saturation
+`h` where exposure reaches half its selected stop amount. It ranges from
+0.05 to 1.00 and defaults to 0.25. Warp measures modCAM16 saturation
+`S = C / |J_A|` before Spread and Hue Offset. It interpolates Exposure stops by input hue, including
+across the 330° to 30° seam. The same gain applies to `J_A`, `a` and `b`.
 
 ```text
-F(x) = S² / (S² + x²)
-w    = F(h) + 2(0.50 − r) × 4F(r)(1 − F(r))
-gain = 2^(Exposure × w)
+weight = S² / (S² + h²)
+gain   = 2^(Exposure × weight)
 ```
 
-At `r = 0.50`, the base curve is unchanged. Exact neutrals receive zero
-exposure. The weight approaches one at high saturation and reaches one
-for chromatic colors at zero lightness. In between, it can exceed one or
-become negative. With the default `h` and `S = 0.50`, Bend values of
-0.35, 0.50 and 1.00 apply about 106.5%, 80% and 16% of the interpolated
-stops. At `S = 1`, Bend 1.00 applies about −5.9%.
+Exact neutrals receive zero exposure. The weight approaches one at high
+saturation and reaches one for chromatic colors at zero lightness.
 
 Cone Tone requires strictly increasing input levels. The ranges in nits are
 0.01–50 for Shadows, 0.1–202.4 for Midtones, and 203.6–10000 for Highlights.
@@ -100,7 +89,7 @@ a/b tint target. An opponent vector `p` receives the displacement `W T` with
 `W = (R² + 1.25 |T|²) / (R² + |T|² + |p + T/2|²)`. Neutral moves exactly
 to the target and `−T` moves exactly to neutral. As the tint approaches zero,
 its weight approaches `R² / (R² + C²)`, the complement of Warp Exposure’s
-base weight at the same slider value with Bend reset. Both reach half influence at `C / |J_A| = h`
+weight at the same slider value. Both reach half influence at `C / |J_A| = h`
 in that limit. Larger tints broaden the Adaptation falloff and move its
 center to `−T/2`. Forward grading evaluates the fraction directly.
 Inverse grading recovers its source displacement with a bounded scalar solve.

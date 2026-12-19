@@ -52,10 +52,8 @@
     "appearance.highlightChroma": "Highlight Chroma",
     "appearance.tooltip.highlightChroma": "Increase or decrease chroma in stops above Tone Crossover. The effect fades near gray and toward the crossover.",
     "control.halfInfluenceSaturation": "Half-Influence Saturation",
-    "warp6.tooltip.halfInfluenceSaturation": "Set the input saturation C/|J_A| where the base curve applies half the interpolated exposure in stops, before Exposure Bend.",
-    "adaptation.tooltip.halfInfluenceSaturation": "Set the saturation C/|J_A| where a small tint has half its neutral influence. Larger tints broaden the falloff and shift its center opposite the tint direction.",
-    "warp6.exposureBend": "Exposure Bend",
-    "warp6.tooltip.exposureBend": "Set the modCAM16 saturation C/|J_A| where the change to Exposure is strongest. Below 0.50 boosts the response. Above 0.50 delays it and can reverse it."
+    "warp6.tooltip.halfInfluenceSaturation": "Set the input saturation C/|J_A| where Warp applies half the interpolated exposure in stops.",
+    "adaptation.tooltip.halfInfluenceSaturation": "Set the saturation C/|J_A| where a small tint has half its neutral influence. Larger tints broaden the falloff and shift its center opposite the tint direction."
   },
   "zh_HANS": {
     "cone.tooltip.peak": "请在色调和适应节点中选择相同的峰值亮度。选择不同峰值会导致 DCTL 行为未定义。",
@@ -110,9 +108,7 @@
     "appearance.highlightChroma": "高光彩度",
     "appearance.tooltip.highlightChroma": "以档为单位增加或减少影调交叉点以上的彩度。效果在近灰色和接近影调交叉点时逐渐减弱。",
     "control.halfInfluenceSaturation": "半影响饱和度",
-    "warp6.tooltip.halfInfluenceSaturation": "设置基础曲线应用一半插值曝光档数时的输入饱和度 C/|J_A|，此值在曝光弯曲前生效。",
-    "adaptation.tooltip.halfInfluenceSaturation": "设置微小白偏的位移量降至中性色一半时的饱和度 C/|J_A|。白偏越强，衰减范围越宽，衰减中心也会向白偏的反方向移动。",
-    "warp6.exposureBend": "曝光弯曲",
-    "warp6.tooltip.exposureBend": "设置曝光曲线弯曲幅度最大处的 modCAM16 饱和度 C/|J_A|。小于 0.50 时增强曝光响应，大于 0.50 时延迟响应，甚至可能反向。"
+    "warp6.tooltip.halfInfluenceSaturation": "设置应用一半插值曝光档数时的输入饱和度 C/|J_A|。",
+    "adaptation.tooltip.halfInfluenceSaturation": "设置微小白偏的位移量降至中性色一半时的饱和度 C/|J_A|。白偏越强，衰减范围越宽，衰减中心也会向白偏的反方向移动。"
   }
 }

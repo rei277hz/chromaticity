@@ -93,7 +93,7 @@ class Warp6InvertibilityWitness:
 
 @dataclass(frozen=True)
 class Warp6Settings:
-    """Six exposure and bend anchors with a shared base saturation pivot."""
+    """Six exposure anchors with a shared half-influence saturation."""
 
     exposure_stops: tuple = (0.0,) * 6
     radial_spread: tuple = (0.0,) * 6
@@ -101,12 +101,10 @@ class Warp6Settings:
     perpendicular_spread: tuple = (0.0,) * 6
     perpendicular_hue_offset: tuple = (0.0,) * 6
     half_influence_saturation: float = 0.25
-    exposure_bend: tuple = (0.5,) * 6
 
     def __post_init__(self):
         bounds = (
             ("exposure_stops", -0.5, 0.5),
-            ("exposure_bend", 0.35, 1.0),
             ("radial_spread", -100.0, 150.0),
             ("radial_hue_offset", -180.0, 180.0),
             ("perpendicular_spread", -95.0, 150.0),
@@ -296,18 +294,10 @@ class Warp6:
         chroma_squared = float(a / scale)**2 + float(b / scale)**2
         height = float(ja / scale)
 
-        def fade(pivot):
-            return chroma_squared / (chroma_squared + (pivot * height)**2)
-
-        def interpolate(values):
-            return values[sector] + fraction * (values[(sector + 1) % 6] - values[sector])
-
-        radius = interpolate(self.settings.exposure_bend)
-        bend = fade(radius)
-        # The bend peaks at S = radius. Overshoot and reversal are intentional.
-        weight = fade(self.settings.half_influence_saturation) + (
-            2. * (.5 - radius) * 4. * bend * (1. - bend))
-        return weight * interpolate(self.settings.exposure_stops)
+        half = self.settings.half_influence_saturation * height
+        weight = chroma_squared / (chroma_squared + half**2)
+        stops = self.settings.exposure_stops
+        return weight * (stops[sector] + fraction * (stops[(sector + 1) % 6] - stops[sector]))
 
     def _sector(self, hue, inverse):
         settings = self.settings

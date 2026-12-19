@@ -4,27 +4,29 @@ import unittest
 import numpy as np
 
 from color_tools.perceptual_grade_reference import (
-    LinearSettings, Model, Settings, ToneStageSettings, Warp6Settings,
+    LinearSettings, Model, OutputSettings, Settings, ToneStageSettings, Warp6Settings,
 )
 
 
 class ModelTests(unittest.TestCase):
     def test_default_settings_and_nested_stage_mappings(self):
         defaults = Settings()
-        self.assertTrue(defaults.limit_to_gamut)
-        self.assertEqual(defaults.gamut, "ap1")
+        self.assertTrue(defaults.output.limit_to_gamut)
+        self.assertEqual(defaults.output.gamut, "ap1")
         self.assertEqual(defaults.warp, Warp6Settings())
 
         settings = Settings(
             linear={"exposure": 0.25},
-            warp={"exposure_bend": (0.75,) * 6},
+            warp={"exposure_stops": (0.25,) * 6},
             tone={"input_nits": (1.0, 20.0, 500.0)},
-            gamut="rec2020",
+            output={"gamut": "rec2020", "cyan_threshold": .4,
+                    "magenta_limit": 1.5, "roll_off": 1.2},
         )
         self.assertIsInstance(settings.linear, LinearSettings)
         self.assertIsInstance(settings.warp, Warp6Settings)
         self.assertIsInstance(settings.tone, ToneStageSettings)
-        self.assertEqual(settings.gamut, "rec2020")
+        self.assertIsInstance(settings.output, OutputSettings)
+        self.assertEqual(settings.output.gamut, "rec2020")
 
     def test_reset_model_preserves_in_gamut_native_values(self):
         values = np.array([
@@ -48,7 +50,7 @@ class ModelTests(unittest.TestCase):
         )
 
     def test_unknown_gamut_and_settings_are_rejected(self):
-        for settings in ({"gamut": "p3"}, {"unknown_setting": {}}):
+        for settings in ({"output": {"gamut": "p3"}}, {"unknown_setting": {}}):
             with self.subTest(settings=settings), self.assertRaises((TypeError, ValueError)):
                 Settings(**settings)
 

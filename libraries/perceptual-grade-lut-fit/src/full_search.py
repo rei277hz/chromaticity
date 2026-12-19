@@ -18,8 +18,8 @@ TONE_WARM_SETTINGS = (
     .01, 15.275842688510771, 10000., 10., -.07867398408241333,
 )
 # Only the four geometric sliders at each anchor enter the sector certificate.
-# Exposure, Bend and both saturation gates can still move at a sector boundary.
-_ANCHOR_GEOMETRY = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, -1)[:, 2:]
+# Exposure and the shared saturation gate can still move at a sector boundary.
+_ANCHOR_GEOMETRY = np.arange(full.WARP.start, full.WARP.stop - 1).reshape(6, -1)[:, 1:]
 _GEOMETRY = _ANCHOR_GEOMETRY.ravel()
 
 
@@ -45,12 +45,17 @@ def admit_start(point, origin, decode_warp=full.warp_from_unit):
 def initial_points():
     reset = full.to_unit(full.DEFAULTS)
     warm = full.to_unit(warm_settings())
+    compression = full.DEFAULTS.copy()
+    compression[full.OUTPUT][3:6] = 1.25
+    compression = full.to_unit(compression)
     near = qmc.Sobol(len(reset), scramble=True, seed=SEED).random_base2(6)
     wide = qmc.Sobol(len(reset), scramble=True, seed=SEED + 1).random_base2(6)
     base_shapes = qmc.Sobol(2, scramble=True, seed=SEED + 2).random_base2(6)
-    points = [reset, warm]
+    # A finite-limit seed avoids starting the Output search on the flat
+    # hard-clipping branch where every Limit is exactly 1.0.
+    points = [reset, warm, compression]
 
-    for i, sample in enumerate(near[:62]):
+    for i, sample in enumerate(near[:61]):
         center = reset if i % 2 == 0 else warm
         points.append(admit_start(np.clip(center + .24 * (sample - .5), 0., 1.), center))
     for i, (sample, base_shape) in enumerate(zip(wide, base_shapes, strict=True)):

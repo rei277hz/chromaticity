@@ -43,7 +43,6 @@ def number(value):
 ANCHOR_DEGREES = range(30, 360, 60)
 WARP_FIELDS = {
     "exposureStops": (0, -0.5, 0.5, 0.01),
-    "exposureBend": (0.5, 0.35, 1, 0.01),
     "radialSpread": (0, -100, 150, 0.1),
     "radialHueOffset": (0, -180, 180, 0.1),
     "perpendicularSpread": (0, -95, 150, 0.1),

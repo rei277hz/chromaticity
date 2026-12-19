@@ -21,7 +21,6 @@ class InverseTests(unittest.TestCase):
     def test_warped_inverse_roundtrips_limited_interior(self):
         settings = Settings(warp=Warp6Settings(
             exposure_stops=(0.1, -0.05, 0.0, 0.05, 0.0, -0.1),
-            exposure_bend=(0.35, 0.4, 0.5, 0.65, 0.8, 1.0),
         ))
         model = Model(settings)
         source = np.array([[0.2, 0.3, 0.4], [0.4, 0.25, 0.15]])

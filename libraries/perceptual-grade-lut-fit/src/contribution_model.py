@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import full, full_search, objective, tone
-from .contribution_design import FAMILIES, GATE, NITS, STARTS, WARP_EV
+from .contribution_design import FAMILIES, GATE, NITS, STARTS
 
 
 def _indices(names):
@@ -12,9 +12,6 @@ def _indices(names):
 
 
 LANDMARKS = _indices(FAMILIES[NITS])
-WARP_STOPS = _indices(FAMILIES[WARP_EV][:-1])
-_TIED_WARP = np.arange(full.WARP.stop - full.WARP.start)
-_TIED_WARP[WARP_STOPS - full.WARP.start] = WARP_STOPS[0] - full.WARP.start
 GATE_INDEX = full.NAMES.index(FAMILIES[GATE][0])
 REFERENCE = full.DEFAULTS.copy()
 
@@ -60,25 +57,22 @@ def policy(config):
     fixed = REFERENCE.copy()
     if config.high_gate:
         fixed[GATE_INDEX] = 1.
-    return active, fixed, config.tied_exposure, config.fixed_tone_scale
+    return active, fixed, config.fixed_tone_scale
 
 
-def warp_from_unit(z, active, fixed, tied, xp):
+def warp_from_unit(z, active, fixed):
     native = full.warp_from_unit(z)
-    native = xp.where(tied, native[_TIED_WARP], native)
-    return xp.where(active[full.WARP], native, fixed[full.WARP])
+    return np.where(active[full.WARP], native, fixed[full.WARP])
 
 
-def decode(z, active, fixed, tied, fixed_scale):
+def decode(z, active, fixed, fixed_scale):
     theta = full.from_unit(z)
-    # The other five unit coordinates carry zero derivative in the tied experiment.
-    warp = warp_from_unit(z, active, fixed, tied, jnp)
     nits = jax.lax.cond(fixed_scale, lambda: _shape_nits(z[LANDMARKS[:-1]]), lambda: theta[LANDMARKS])
-    return jnp.where(active, theta.at[LANDMARKS].set(nits), fixed).at[full.WARP].set(warp)
+    return jnp.where(active, theta.at[LANDMARKS].set(nits), fixed)
 
 
-def loss(z, scene, targets, weights, active, fixed, tied, fixed_scale, native_warp=None):
-    theta = decode(z, active, fixed, tied, fixed_scale)
+def loss(z, scene, targets, weights, active, fixed, fixed_scale, native_warp=None):
+    theta = decode(z, active, fixed, fixed_scale)
     if native_warp is not None:
         # Evaluate the certified host values and keep derivatives through the unit map.
         traced_warp = theta[full.WARP]
@@ -93,16 +87,14 @@ native_settings = jax.jit(decode)
 
 def projected_starts(config, sequence):
     """Use matched full-dimensional points, replacing duplicates after imposing constraints."""
-    active, fixed, tied, fixed_scale = policy(config)
+    active, fixed, fixed_scale = policy(config)
     reference_z = full.to_unit(fixed)
 
     def decode_warp(z):
-        return warp_from_unit(z, active, fixed, tied, np)
+        return warp_from_unit(z, active, fixed)
 
     def project(index):
         point = np.where(active, sequence[index], reference_z)
-        if tied:
-            point[WARP_STOPS] = np.mean(point[WARP_STOPS])
         if fixed_scale:
             nits = np.asarray(full.from_unit(point))[LANDMARKS]
             point[LANDMARKS[:-1]] = _shape_unit(nits)

@@ -41,11 +41,11 @@ def prepare(cube, weights):
         before = perf_counter()
         if config.degrees:
             source, initial = starts(config)[label]
-            active, fixed, tied, fixed_scale = model.policy(config)
-            params = tuple(map(jnp.asarray, (active, fixed, tied, fixed_scale)))
+            active, fixed, fixed_scale = model.policy(config)
+            params = tuple(map(jnp.asarray, (active, fixed, fixed_scale)))
 
             def decode_warp(z):
-                return model.warp_from_unit(z, active, fixed, tied, np)
+                return model.warp_from_unit(z, active, fixed)
 
             def compiled(z, ap1, target):
                 return gradient(z, ap1, target, mass, *params, decode_warp(z))

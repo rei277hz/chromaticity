@@ -21,6 +21,13 @@ FIXED_SETTINGS = {"saturation_gain": 1.}
 DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1.])
 LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25])
 UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2.])
+OUTPUT_NAMES = (
+    "output_cyan_threshold", "output_magenta_threshold", "output_yellow_threshold",
+    "output_cyan_limit", "output_magenta_limit", "output_yellow_limit", "output_roll_off",
+)
+OUTPUT_DEFAULTS = np.array([.8, .8, .8, 1., 1., 1., 1.2])
+OUTPUT_LOWER = np.array([0., 0., 0., 1., 1., 1., .5])
+OUTPUT_UPPER = np.array([1., 1., 1., 2., 2., 2., 4.])
 _ADAPTANCE = slice(0, 9)
 _APPEARANCE = slice(_ADAPTANCE.stop, len(NAMES))
 
@@ -113,13 +120,42 @@ def _validate_output(limit_to_gamut, gamut):
         raise ValueError("Expected a boolean limit_to_gamut and a known output gamut")
 
 
-def output(physical, *, limit_to_gamut=True, gamut="ap1"):
+def output_from_unit(z):
+    z = jnp.asarray(z, dtype=jnp.float64)
+    return (1. - z) * OUTPUT_LOWER + z * OUTPUT_UPPER
+
+
+def output_to_unit(theta):
+    theta = np.asarray(theta, dtype=np.float64)
+    if (theta.shape != (len(OUTPUT_NAMES),) or not np.isfinite(theta).all()
+            or np.any(theta < OUTPUT_LOWER) or np.any(theta > OUTPUT_UPPER)):
+        raise ValueError("Expected seven in-range Output compression controls")
+    return (theta - OUTPUT_LOWER) / (OUTPUT_UPPER - OUTPUT_LOWER)
+
+
+def _output_parts(settings):
+    values = jnp.asarray(settings, dtype=jnp.float64)
+    if values.shape != (len(OUTPUT_NAMES),):
+        raise ValueError("Expected seven native Output compression controls")
+    return values[:3], values[3:6], values[6]
+
+
+def output(physical, settings=OUTPUT_DEFAULTS, *, limit_to_gamut=True, gamut="ap1"):
     _validate_output(limit_to_gamut, gamut)
     values = jnp.asarray(physical, dtype=jnp.float64)
-    return ap1_guard.limit(values, gamut) if limit_to_gamut else values
+    if not limit_to_gamut:
+        return values
+    thresholds, limits, roll_off = _output_parts(settings)
+    return ap1_guard.limit(values, gamut, thresholds, limits, roll_off)
 
 
-def reference_output(physical, *, limit_to_gamut=True, gamut="ap1"):
+def reference_output(physical, settings=OUTPUT_DEFAULTS, *, limit_to_gamut=True, gamut="ap1"):
     _validate_output(limit_to_gamut, gamut)
     values = np.asarray(physical, dtype=np.float64)
-    return ap1_guard.reference_limit(values, gamut) if limit_to_gamut else values
+    if not limit_to_gamut:
+        return values
+    settings = np.asarray(settings, dtype=np.float64)
+    if (settings.shape != (len(OUTPUT_NAMES),) or not np.isfinite(settings).all()
+            or np.any(settings < OUTPUT_LOWER) or np.any(settings > OUTPUT_UPPER)):
+        raise ValueError("Expected seven in-range Output compression controls")
+    return ap1_guard.reference_limit(values, gamut, settings[:3], settings[3:6], settings[6])

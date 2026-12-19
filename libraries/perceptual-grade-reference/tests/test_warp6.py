@@ -10,46 +10,36 @@ from tests.support import cone_reference as cone, oracle
 
 
 class Warp6Tests(unittest.TestCase):
-    def test_exposure_bend_bounds_reset_and_zero_exposure(self):
-        self.assertEqual(Warp6Settings().exposure_bend, (.5,) * 6)
-        for invalid in ((.5,) * 5, (.5,) * 7, (.34,) * 6, (1.01,) * 6,
+    def test_exposure_bounds_reset_and_zero_exposure(self):
+        self.assertEqual(Warp6Settings().exposure_stops, (0.,) * 6)
+        for invalid in ((.5,) * 5, (.5,) * 7, (-.51,) * 6, (.51,) * 6,
                         (.5,) * 5 + (np.nan,), (np.inf,) * 6):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                Warp6Settings(exposure_bend=invalid)
-        settings = Warp6Settings(exposure_bend=(.35, 1.) * 3)
+                Warp6Settings(exposure_stops=invalid)
+        settings = Warp6Settings()
         self.assertFalse(settings.active)
         points = np.array([[20., 10., 2.], [-10., 3., 1.], [0., 3., 4.]])
         mapped, gain = Warp6(settings).map(points)
         np.testing.assert_array_equal(gain, np.ones(len(points)))
         np.testing.assert_allclose(mapped, points, atol=1.e-14)
 
-    def test_bend_overshoot_reset_reversal_and_asymptote(self):
-        # At S=.5 the low endpoint multiplies the base stop fraction by
-        # an additive 0.3 * 4 * 100/149 * 49/149. At S=1, r=1 removes a full stop fraction.
+    def test_exposure_fades_at_neutral_and_saturates_at_full_stops(self):
         points = np.array([[20., 0., 10.], [-20., 0., 10.], [20., 0., 20.],
                            [0., 0., 10.], [10., 0., 0.]])
-        for radius, at_half, at_one in (
-                (.35, .8 + .3 * 4 * 100 * 49 / 149**2, 16/17 + .3 * 4 * 400 * 49 / 449**2),
-                (.50, .8, 16/17),
-                (1., .16, -1/17)):
-            with self.subTest(radius=radius):
-                warp = Warp6(Warp6Settings(exposure_stops=(.5,) * 6,
-                                            exposure_bend=(radius,) * 6))
-                mapped, gains = warp.map(points)
-                weights = np.array([at_half, at_half, at_one, 1., 0.])
-                np.testing.assert_allclose(gains, np.exp2(.5 * weights), rtol=1.e-14)
-                np.testing.assert_allclose(warp.inverse(mapped), points, atol=1.e-12)
+        warp = Warp6(Warp6Settings(exposure_stops=(.5,) * 6))
+        mapped, gains = warp.map(points)
+        weights = np.array([.8, .8, 16/17, 1., 0.])
+        np.testing.assert_allclose(gains, np.exp2(.5 * weights), rtol=1.e-14)
+        np.testing.assert_allclose(warp.inverse(mapped), points, atol=1.e-12)
 
-    def test_bend_and_stops_interpolate_before_curve_evaluation_at_seam(self):
+    def test_stops_interpolate_before_curve_evaluation_at_seam(self):
         warp = Warp6(Warp6Settings(exposure_stops=(.5, 0., 0., 0., 0., .25),
-                                    exposure_bend=(1., .5, .5, .5, .5, .4),
                                     radial_spread=(10.,) * 6,
                                     perpendicular_spread=(10.,) * 6))
-        # At 0° the two neighbors give e=.375 and r=.7. The bend
-        # reaches its maximum magnitude at the input saturation of .7.
+        # At 0° the two neighbors give e=.375 at input saturation .7.
         point = np.array([10., 7., 0.])
         mapped, gain = warp.map(point)
-        expected = np.exp2(.375 * (.49 / (.49 + .25**2) - .4))
+        expected = np.exp2(.375 * .49 / (.49 + .25**2))
         self.assertAlmostEqual(float(gain), expected, places=14)
         np.testing.assert_allclose(mapped, [10. * expected, 7.7 * expected, 0.], atol=1.e-14)
         np.testing.assert_allclose(warp.inverse(mapped), point, atol=1.e-12)
@@ -103,8 +93,7 @@ class Warp6Tests(unittest.TestCase):
             Warp6(Warp6Settings(radial_spread=(-100.,) * 6))
 
     def test_opposing_stops_cancel_at_sector_midpoints_including_the_seam(self):
-        warp = Warp6(Warp6Settings(exposure_stops=(.5, -.5) * 3,
-                                    exposure_bend=(.35, 1.) * 3))
+        warp = Warp6(Warp6Settings(exposure_stops=(.5, -.5) * 3))
         angles = np.deg2rad(np.arange(0., 360., 60.))
         for radius in (.1, 5., 100.):
             points = np.column_stack((np.full(6, 20.), radius * np.cos(angles),
@@ -136,9 +125,8 @@ class Warp6Tests(unittest.TestCase):
 
     def test_stack_uses_each_entrys_exposure_pivot_in_both_directions(self):
         stops = (.5, -.125, .5, -.25, -.5, .125)
-        settings = [Settings(warp=dict(exposure_stops=stops, half_influence_saturation=half,
-                                       exposure_bend=(bend,) * 6), limit_to_gamut=False)
-                    for half, bend in ((.05, .35), (1., 1.))]
+        settings = [Settings(warp=dict(exposure_stops=stops, half_influence_saturation=half),
+                             output={"limit_to_gamut": False}) for half in (.05, 1.)]
         points = np.array([[.22, .18, .17], [.18, .22, .2], [.21, .21, .21]])
         directions = ("FORWARD", "INVERSE")
         first = Stack(settings, directions).apply_native(points)
@@ -170,7 +158,6 @@ class Warp6Tests(unittest.TestCase):
 
     def test_scaled_chart_beyond_float64_uses_the_same_stops(self):
         warp = Warp6(Warp6Settings(exposure_stops=(.5,) * 6, radial_spread=(5.,) * 6,
-                                    exposure_bend=(.35, .9) * 3,
                                     radial_hue_offset=(8.,) * 6, perpendicular_hue_offset=(8.,) * 6))
         # The magnitude cancels from s = C / |J_A|. Use float64 chart units
         # as the independent expectation for each extended-exponent chart.
@@ -196,13 +183,11 @@ class Warp6Tests(unittest.TestCase):
         points = np.column_stack((incoming.ja, incoming.q[:, 1:]))
         for half in (None, .6):
             controls = {"exposureStops30": .5, "exposureStops330": -.5,
-                        "exposureBend30": .35, "exposureBend330": 1.,
                         "radialHueOffset30": 7., "radialSpread330": 30.}
             fields = {}
             if half is not None:
                 fields["half_influence_saturation"] = controls["halfInfluenceSaturation"] = half
             warp = Warp6(Warp6Settings(exposure_stops=(.5, 0., 0., 0., 0., -.5),
-                                        exposure_bend=(.35, .5, .5, .5, .5, 1.),
                                         radial_hue_offset=(7., 0., 0., 0., 0., 0.),
                                         radial_spread=(0., 0., 0., 0., 0., 30.), **fields))
             for direction, evaluate in enumerate((warp.forward, warp.inverse)):

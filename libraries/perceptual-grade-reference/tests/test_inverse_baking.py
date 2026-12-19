@@ -13,7 +13,7 @@ class ReferenceBakeSupportTests(unittest.TestCase):
         settings = Settings(
             linear=LinearSettings(exposure=0.2),
             warp=Warp6Settings(exposure_stops=(0.2, -0.1, 0.0, 0.0, 0.1, -0.2)),
-            limit_to_gamut=False,
+            output={"limit_to_gamut": False},
         )
         points = np.array([
             [0.1, 0.2, 0.3], [0.7, 0.2, 0.1], [0.02, 0.08, 0.4], [0.0, 0.0, 0.0],

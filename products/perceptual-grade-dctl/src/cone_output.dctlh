@@ -144,8 +144,10 @@ __DEVICE__ PGOutputCurve pg_output_curve_at_boundary(float ja, float a, float b,
     } else {
         weights = make_float3(1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f);
     }
-    curve.threshold = color_dot(weights, thresholds);
-    curve.limit = color_dot(weights, limits);
+    curve.threshold = 1.0f - color_dot(weights, make_float3(
+        1.0f - thresholds.x, 1.0f - thresholds.y, 1.0f - thresholds.z));
+    curve.limit = 1.0f + color_dot(weights, make_float3(
+        limits.x - 1.0f, limits.y - 1.0f, limits.z - 1.0f));
     curve.valid = color_finite(curve.threshold) && color_finite(curve.limit);
     return curve;
 }

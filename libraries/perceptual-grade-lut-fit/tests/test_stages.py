@@ -24,6 +24,10 @@ class StageTests(unittest.TestCase):
             np.testing.assert_allclose(stages.output(actual),
                                        stages.reference_output(expected),
                                        atol=8e-13, rtol=3e-14)
+        compression = np.array([.62, .71, .8, 1.45, 1.3, 1.7, .75])
+        np.testing.assert_allclose(stages.output(self.samples, compression),
+                                   stages.reference_output(self.samples, compression),
+                                   atol=8e-13, rtol=3e-14)
         np.testing.assert_array_equal(stages.apply(samples, stages.DEFAULTS), samples)
 
     def test_native_parameter_mapping(self):
@@ -46,6 +50,28 @@ class StageTests(unittest.TestCase):
         np.testing.assert_allclose(stages.from_unit(stages.to_unit(stages.DEFAULTS)),
                                    stages.DEFAULTS, atol=2e-14)
 
+    def test_output_native_parameter_mapping(self):
+        dimension = len(stages.OUTPUT_NAMES)
+        self.assertEqual(dimension, 7)
+        self.assertEqual(stages.OUTPUT_NAMES, (
+            "output_cyan_threshold", "output_magenta_threshold", "output_yellow_threshold",
+            "output_cyan_limit", "output_magenta_limit", "output_yellow_limit", "output_roll_off"))
+        np.testing.assert_array_equal(stages.OUTPUT_DEFAULTS, [.8, .8, .8, 1., 1., 1., 1.2])
+        settings = np.array([.61, .72, .83, 1.4, 1.2, 1.8, .75])
+        for unit in (np.zeros(dimension), np.ones(dimension),
+                     stages.output_to_unit(settings),
+                     np.random.default_rng(930).random(dimension)):
+            native = np.asarray(stages.output_from_unit(unit))
+            self.assertTrue(np.all(stages.OUTPUT_LOWER <= native)
+                            and np.all(native <= stages.OUTPUT_UPPER))
+            np.testing.assert_allclose(stages.output_from_unit(stages.output_to_unit(native)), native,
+                                       rtol=4e-14, atol=4e-14)
+        for invalid, value in ((0, -0.01), (3, 2.01), (6, 4.01)):
+            controls = stages.OUTPUT_DEFAULTS.copy()
+            controls[invalid] = value
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                stages.output_to_unit(controls)
+
     def test_all_native_gradients_against_reference_perturbations(self):
         weights = np.random.default_rng(706).normal(size=self.samples.shape)
 
@@ -66,3 +92,31 @@ class StageTests(unittest.TestCase):
             if source_theta is self.sliders:
                 active = np.abs(expected) > 1.e-5
                 self.assertTrue(np.all(np.abs(gradient[active]) > 1.e-5), gradient)
+
+    def test_output_gradients_are_finite_below_threshold_and_match_replay(self):
+        weights = np.random.default_rng(851).normal(size=self.samples.shape)
+        controls = np.array([.58, .66, .74, 1.5, 1.3, 1.7, .75])
+
+        def loss(theta):
+            return jnp.sum(weights * stages.output(self.samples, theta))
+
+        def score(theta):
+            return np.sum(weights * stages.reference_output(self.samples, theta))
+
+        gradient = np.asarray(jax.grad(loss)(controls))
+        step = 1.e-5
+        expected = [(score(controls + delta) - score(controls - delta)) / (2. * step)
+                    for delta in np.eye(len(controls)) * step]
+        self.assertTrue(np.isfinite(gradient).all(), gradient)
+        np.testing.assert_allclose(gradient, expected, atol=8.e-7, rtol=5.e-6)
+
+    def test_minimum_roll_off_has_finite_gradients_at_hard_limits(self):
+        ratios = jnp.array([0., .4, .8, 1., 1.25, 2.])
+
+        def mapped(params):
+            return ap1_guard._compress_ratio(ratios, *params)
+
+        for params in ([1., 1., .5], [.8, 1., .5], [1., 2., .5]):
+            params = jnp.array(params)
+            np.testing.assert_array_equal(mapped(params), np.minimum(ratios, 1.))
+            np.testing.assert_array_equal(jax.jacrev(mapped)(params), np.zeros((len(ratios), 3)))

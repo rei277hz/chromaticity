@@ -7,17 +7,15 @@ from the package root.
 
 ```python
 from color_tools.perceptual_grade_reference import (
-    LinearSettings, Model, Settings, Warp6Settings,
+    LinearSettings, Model, OutputSettings, Settings, Warp6Settings,
 )
 
 settings = Settings(
     linear=LinearSettings(exposure=0.5),
     warp=Warp6Settings(
         exposure_stops=(0.25, 0., 0., 0., 0., -0.25),
-        exposure_bend=(0.5,) * 6,
     ),
-    limit_to_gamut=True,
-    gamut="ap1",
+    output=OutputSettings(gamut="ap1", cyan_limit=1.2, magenta_limit=1.3),
 )
 model = Model(settings)
 rgb = model.forward([[0.18, 0.18, 0.18]])
@@ -39,8 +37,8 @@ or ACEScg. The limiter gamut is selected independently of that adapter.
 
 The model uses D65 and a 203-nit viewing reference. It accepts finite signed
 RGB and XYZ inputs and keeps HDR values in the opened grading chart until
-Output. The limiter is enabled by default for AP1. It uses a horizontal
-capacity limit, with no hue-dependent lightness slope or chroma shoulder.
+Output. The limiter is enabled by default for AP1. It maps chroma against
+the local J–C boundary while preserving lightness and hue.
 The clipped black and shared cube-white endpoints have no unique inverse.
 Limited inverse evaluation also requires a strict RGB interior point and
 chroma below the repaired capacity.
@@ -54,34 +52,26 @@ does not prove global reachability or enumerate every root.
 | Stage | Settings | Defaults and ranges |
 | --- | --- | --- |
 | Linear | `exposure`, `source_xy`, `balance`, `spread`, `heading`, optional `matrix` | Source-white transform and directional controls precede cone encoding. |
-| Warp | Six-element `exposure_stops`, `exposure_bend`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and shared `half_influence_saturation` | Stops range from −0.5 to 0.5. Bend radius is raw modCAM16 saturation in [0.35, 1], default 0.5. Half-influence saturation defaults to 0.25 in [0.05, 1]. Geometry ranges remain unchanged. |
+| Warp | Six-element `exposure_stops`, `radial_spread`, `radial_hue_offset`, `perpendicular_spread`, `perpendicular_hue_offset`, and shared `half_influence_saturation` | Stops range from −0.5 to 0.5. Half-influence saturation defaults to 0.25 in [0.05, 1]. |
 | Tone | `input_nits`, `fit`, `reference_nits`, `peak_nits`, `black_compression_nits` | The three adjustable tone landmarks are strictly increasing. White remains fixed at 203 nits. |
 | Adaptance | Four `targets` a/b pairs and `half_influence_saturation` | Targets default to zero in [−100, 100]. Half-influence saturation defaults to 0.25 in [0.05, 1]. |
 | Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1. Other defaults and ranges follow the corresponding dataclass fields. |
-| Output | `limit_to_gamut`, `gamut` | Limiting defaults to true. Gamut defaults to `ap1` and accepts `rec2020` or `rec709`. |
+| Output | `limit_to_gamut`, `gamut`, `cyan_threshold`, `magenta_threshold`, `yellow_threshold`, `cyan_limit`, `magenta_limit`, `yellow_limit`, `roll_off` | Limiting defaults to true. Gamut defaults to `ap1` and accepts `rec2020` or `rec709`. Thresholds default to 0.8 in [0, 1], limits to 1 in [1, 2], and Roll-off to 1.2 in [0.5, 4]. |
 
-Nested Warp, Tone, Adaptance, Appearance, and Linear dictionaries use the
-Python dataclass field names.
+Each stage accepts a nested dictionary with the same names as its Python
+dataclass fields. In a CLI request, place all Output fields under `output`.
 
-## Warp Exposure Bend
+## Warp Exposure
 
-Warp interpolates Exposure stops and Bend radius separately across its six
-hue anchors, including the 330° to 30° seam. For incoming raw modCAM16
-saturation `S = C / |J_A|`, shared half-influence value `h`, interpolated
-radius `r`, and interpolated exposure stops `e`, the weight and gain are
+Warp linearly interpolates Exposure stops across its six hue anchors,
+including the 330° to 30° seam. For incoming raw modCAM16
+saturation `S = C / |J_A|`, shared half-influence value `h`, and interpolated
+exposure stops `e`, the weight and gain are
 
 ```text
-F(x) = S² / (S² + x²)
-w    = F(h) + 2(0.5 − r) · 4F(r)(1 − F(r))
+w    = S² / (S² + h²)
 gain = 2^(e · w)
 ```
-
-The bend contribution peaks at `S = r`. The half-influence setting retains
-its role in the base curve. Bend radius changes the curve through middle
-saturations, while the curve still fades quadratically at neutral and tends
-to full exposure at high saturation. The added term may overshoot or reverse
-the base weight. The weight is not clamped. With zero exposure, Bend has no
-effect. A future radial handle should begin at raw saturation 0.5.
 
 Exposure scales `J_A` and both opponent coordinates together. Neutral inputs,
 including black, receive no exposure. Chromatic inputs at `J_A = 0` receive
@@ -90,18 +80,37 @@ transform, then uses the recovered incoming saturation to reverse exposure.
 
 ## Output limiter
 
-`output_xyz(responses, gamut, limit_to_gamut)` converts physical response
-triples to XYZ. Passing `inverse=True` converts XYZ back to response triples
+`output_xyz(responses, settings)` converts physical response triples to XYZ.
+It accepts an `OutputSettings` object or dictionary.
+Passing `inverse=True` converts XYZ back to response triples
 when they lie in the strict inverse domain. `OutputDomainError` signals an
 inadmissible target. The model marks such inverse rows invalid, and the CLI
 encodes their value and residual as JSON `null`.
 
-With limiting enabled, Output caps chroma from the selected capacity atlas,
-then applies one RGB face repair. It maps nonpositive lightness to black and
+At each lightness and hue, Output looks up the boundary chroma and decodes
+that point to the selected gamut's RGB. Each channel's deficit from the
+largest channel, raised to the fourth power and normalized across channels,
+gives the weight for cyan, magenta, or yellow respectively. These weights
+blend both Threshold and Limit. The ACES 1.3 shoulder acts on chroma divided
+by the boundary chroma. For input ratio `x`, blended Threshold `t`, blended
+Limit `l`, and Roll-off `p`, it evaluates
+
+```text
+w = 1 − t
+k = 1 − (w / (l − t))^p
+f(x) = t + (x − t) / (1 + k ((x − t) / w)^p)^(1/p)
+```
+
+The shoulder starts at Threshold and maps Limit exactly to the boundary.
+Higher inputs clip there. Limit 1 or Threshold 1 gives ordinary hard clipping.
+
+Output applies one RGB face repair to the mapped chroma.
+It maps nonpositive lightness to black and
 lightness at or above cube white to the shared cube-white endpoint. The
 inverse rejects those clipped endpoints, RGB cube boundaries, and chroma at
-or above repaired capacity. With limiting disabled, the physical signed
-conversion remains unrestricted, subject to the response pole.
+or above repaired capacity. Inside the boundary it analytically inverts
+the shoulder using the same local weights. Disabling limiting bypasses
+compression and clipping while preserving the signed physical conversion.
 
 ## Stack and baking
 
@@ -119,7 +128,7 @@ produce roots with verified full-forward residuals.
 | `model` | Settings, Model, and complete RGB/XYZ transforms. |
 | `warp6` | Six-anchor Warp settings, runtime certificate, forward and inverse maps. |
 | `dctl_stages` | Tone, Adaptance, and Appearance settings and equations. |
-| `output` | Horizontal gamut limiter, physical conversion, and inverse domain. |
+| `output` | J–C gamut compression and limiting, physical conversion, and inverse domain. |
 | `export` | Native AP1 input projection. |
 | `inverse` | Complete-forward inverse result and deterministic search. |
 | `stack` | Forward and inverse composition. |
@@ -131,7 +140,8 @@ produce roots with verified full-forward residuals.
 The Warp conservative arithmetic bounds are recorded by
 `warp6_conservative_matrix_error_bound`,
 `warp6_conservative_angular_numerator`, and
-`warp6_conservative_anchor_gap`. The horizontal limiter capacity model proves
+`warp6_conservative_anchor_gap`. For hard clipping, the horizontal limiter
+capacity model proves
 `output_cutoff_le_atlas`, `output_capacity_identity`,
 `output_limiter_capacity_left_inverse`, and
 `output_capacity_rejects_clipped`. These theorems treat the fitted capacity

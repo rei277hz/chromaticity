@@ -43,12 +43,11 @@ def warp6(wire, controls):
         return np.stack((np.cos(radians), np.sin(radians)), axis=-1)
 
     exposure = sliders("exposureStops")
-    bend = sliders("exposureBend", .5)
     radial_spread, tangent_spread = sliders("radialSpread"), sliders("perpendicularSpread")
     radial_offset, tangent_offset = sliders("radialHueOffset"), sliders("perpendicularHueOffset")
     marker = np.tile([400., 0., 400.], (len(wire), 1))
     half_saturation = controls.get("halfInfluenceSaturation", .25)
-    for values, low, high in ((exposure, -.5, .5), (bend, .35, 1.),
+    for values, low, high in ((exposure, -.5, .5),
                               (radial_spread, -100., 150.), (tangent_spread, -95., 150.),
                               (radial_offset, -180., 180.), (tangent_offset, -90., 90.),
                               (half_saturation, .05, 1.)):
@@ -100,13 +99,8 @@ def warp6(wire, controls):
     # After undoing the chroma matrix, the common exposure gain cancels in saturation.
     chroma_squared = np.linalg.norm(transformed if invert else ab, axis=-1) ** 2
 
-    def fade(radius):
-        total = chroma_squared + (radius * point.ja) ** 2
-        return np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
-
-    radius = np.interp(angle, angles, bend, period=360.)
-    f = fade(radius)
-    weight = fade(half_saturation) + 2. * (.5 - radius) * 4. * f * (1. - f)
+    total = chroma_squared + (half_saturation * point.ja) ** 2
+    weight = np.divide(chroma_squared, total, out=np.zeros_like(total), where=total > 0.)
     hue_stops = np.interp(angle, angles, exposure, period=360.)
     stops = weight * hue_stops
     gain = np.exp2(-stops if invert else stops)

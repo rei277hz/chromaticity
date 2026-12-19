@@ -57,11 +57,12 @@ class FullFitTests(unittest.TestCase):
         theta = full.DEFAULTS.copy()
         theta[:full.WARP.start] += [-.4, .005, -.003, .02, -.04, 10., -1., 2., -1.,
                                     2., 5., 180., .1, .45]
-        theta[full.WARP.start:full.WARP.stop-1] += np.tile([.1, .12, -1.2, 4., 2., -3.], 6) * np.repeat(
-            np.linspace(-1., 1., 6), 6)
+        theta[full.WARP.start:full.WARP.stop-1] += np.tile([.1, -1.2, 4., 2., -3.], 6) * np.repeat(
+            np.linspace(-1., 1., 6), 5)
         theta[full.EFFECTS] = [1., -.8, .5, -.2, -.4, .9, 1.5, -.75, .3,
                                1.15, .4, -.2, .35, .6, .8]
-        self.assertEqual(len(set(full.NAMES)), 66)
+        theta[full.OUTPUT] = [.68, .74, .82, 1.35, 1.5, 1.28, 1.7]
+        self.assertEqual(len(set(full.NAMES)), 67)
         self.assertEqual(full.FIXED_SETTINGS, {
             "saturation_gain": 1., "tone_hk_influence": 1., "input_white_nits": 203.})
         self.assertTrue(set(full.FIXED_SETTINGS).isdisjoint(full.NAMES))
@@ -78,7 +79,8 @@ class FullFitTests(unittest.TestCase):
         target = metric.reference_ucs(np.full_like(scene, .18))
         score = jax.jit(objective.loss)
         widths = np.r_[linear.UPPER - linear.LOWER, tone.UPPER - tone.LOWER,
-                       warp.UPPER - warp.LOWER, stages.UPPER - stages.LOWER]
+                       warp.UPPER - warp.LOWER, stages.UPPER - stages.LOWER,
+                       stages.OUTPUT_UPPER - stages.OUTPUT_LOWER]
         _, gradient = objective.slider_gradients(theta, scene, target)
         self.assertEqual(tuple(gradient), full.NAMES)
         for i, (name, step) in enumerate(zip(full.NAMES, widths * 1e-7, strict=True)):
@@ -91,7 +93,10 @@ class FullFitTests(unittest.TestCase):
 
     def test_invalid_settings_rejected_before_eager_shape_and_replay(self):
         scene = np.zeros((1, 3))
-        for invalid, value in (("warp_radial_spread_30", -100.), ("warp_exposure_bend_90", 1.01)):
+        for invalid, value in (("warp_radial_spread_30", -100.),
+                               ("output_cyan_threshold", 1.01),
+                               ("output_magenta_limit", .99),
+                               ("output_roll_off", 4.01)):
             theta = full.DEFAULTS.copy()
             theta[full.NAMES.index(invalid)] = value
             for forward in (objective.shape, oracle.replay):

@@ -1,5 +1,7 @@
-"""Horizontal response-domain gamut limiter and physical-output conversion."""
+"""J–C gamut compression, horizontal boundary limiting, and output conversion."""
+from dataclasses import dataclass
 from functools import lru_cache
+from numbers import Real
 
 import numpy as np
 
@@ -35,14 +37,42 @@ _ROUNDOFF = 128. * np.finfo(np.float64).eps
 
 
 class OutputDomainError(ValueError):
-    """The requested output has no admissible horizontal-limiter inverse."""
+    """The requested output has no admissible compression-and-limit inverse."""
 
 
-def validate_output(gamut, limit_to_gamut):
-    if type(limit_to_gamut) is not bool:
-        raise ValueError("limit_to_gamut must be a boolean")
-    if not isinstance(gamut, str) or gamut not in _GAMUTS:
-        raise ValueError("gamut must be 'ap1', 'rec2020', or 'rec709'")
+@dataclass(frozen=True)
+class OutputSettings:
+    """Controls for the unified Output compression and boundary limit."""
+    limit_to_gamut: bool = True
+    gamut: str = "ap1"
+    cyan_threshold: float = .8
+    magenta_threshold: float = .8
+    yellow_threshold: float = .8
+    cyan_limit: float = 1.
+    magenta_limit: float = 1.
+    yellow_limit: float = 1.
+    roll_off: float = 1.2
+
+    def __post_init__(self):
+        if type(self.limit_to_gamut) is not bool:
+            raise ValueError("limit_to_gamut must be a boolean")
+        if not isinstance(self.gamut, str) or self.gamut not in _GAMUTS:
+            raise ValueError("gamut must be 'ap1', 'rec2020', or 'rec709'")
+        for values, name, low, high in ((self.thresholds, "Thresholds", 0., 1.),
+                                        (self.limits, "Limits", 1., 2.),
+                                        ((self.roll_off,), "Roll-off", .5, 4.)):
+            if any(isinstance(v, bool) or not isinstance(v, Real) or not low <= v <= high
+                   for v in values):
+                raise ValueError(f"Output {name} must be between {low} and {high}")
+
+    @property
+    def thresholds(self):
+        """CMY settings in the RGB-deficit channel order used by the shoulder."""
+        return (self.cyan_threshold, self.magenta_threshold, self.yellow_threshold)
+
+    @property
+    def limits(self):
+        return (self.cyan_limit, self.magenta_limit, self.yellow_limit)
 
 
 @lru_cache(maxsize=3)
@@ -72,26 +102,80 @@ def _repair(ja, radius, direction, gamut):
     return np.where(valid, radius * np.clip(scale, 0., 1.), 0.)
 
 
-def _limit(ja, radius, direction, hue, gamut, inverse):
+def _output_curve(ja, direction, capacity, settings):
+    """Blend CMY controls using normalized channel deficits at the J–C boundary."""
+    boundary = _xyz(response_from_ja_ab(ja, direction * capacity[:, None], _AW))
+    rgb = boundary @ _TO_RGB[settings.gamut].T
+    if not np.isfinite(rgb).all():
+        raise OutputDomainError("Output boundary did not produce finite RGB values")
+    deficits = np.maximum(np.max(rgb, axis=-1, keepdims=True) - rgb, 0.)
+    largest = np.max(deficits, axis=-1, keepdims=True)
+    relative = np.divide(deficits, largest, out=np.zeros_like(deficits), where=largest > 0.)
+    weights = relative ** 4
+    total = np.sum(weights, axis=-1, keepdims=True)
+    weights = np.divide(weights, total, out=np.full_like(weights, 1. / 3.), where=total > 0.)
+    # Blend distances from 1 to keep hard-clipping endpoints exact.
+    thresholds = 1. - weights @ (1. - np.asarray(settings.thresholds))
+    limits = 1. + weights @ (np.asarray(settings.limits) - 1.)
+    return thresholds, limits
+
+
+def _shoulder(ja, chroma, direction, capacity, settings, inverse):
+    """Apply the ACES 1.3 shoulder or its inverse in units of local capacity."""
+    mapped = np.minimum(chroma, capacity)
+    if max(settings.limits) == 1. or min(settings.thresholds) == 1.:
+        return mapped
+    threshold, limit = _output_curve(ja, direction, capacity, settings)
+    # Leave clipped rows at capacity and untouched rows at their original radius.
+    active = ((limit > 1.) & (threshold < 1.) & (chroma > threshold * capacity)
+              & (chroma < limit * capacity))
+    if not np.any(active):
+        return mapped
+    t, reach, p = threshold[active], limit[active], settings.roll_off
+    width = 1. - t
+    excess = chroma[active] / capacity[active] - t
+    curve = 1. - (width / (reach - t)) ** p
+    power = curve * (np.maximum(excess, 0.) / width) ** p
+    denominator = 1. - power if inverse else 1. + power
+    if np.any(denominator <= 0.) or not np.isfinite(denominator).all():
+        raise OutputDomainError("Output shoulder has no finite inverse")
+    ratio = t + excess / denominator ** (1. / p)
+    mapped[active] = capacity[active] * (ratio if inverse else np.minimum(ratio, 1.))
+    return mapped
+
+
+def _limit(ja, radius, direction, hue, settings, inverse):
     active = (ja > 0.) & (ja < _WHITE_J) & (radius > 0.)
     if not np.any(active):
         return radius
-    height = ja[active]
+    gamut = settings.gamut
+    height, chroma, unit = ja[active], radius[active], direction[active]
     capacity = height * lookup_capacity(_atlas(gamut), height, hue[active], _WHITE_J)
-    candidate = capacity if inverse else np.minimum(radius[active], capacity)
-    repaired = _repair(height, candidate, direction[active], gamut)
-    if inverse and np.any(radius[active] >= repaired - _ROUNDOFF * (height + capacity)):
-        raise OutputDomainError("Limited Output inverse requires chroma below repaired capacity")
+    if np.any(capacity <= 0.) or not np.isfinite(capacity).all():
+        raise OutputDomainError("Output boundary capacity must be positive and finite")
     if inverse:
-        return radius
+        repaired = _repair(height, capacity, unit, gamut)
+        if np.any(chroma >= repaired - _ROUNDOFF * (height + capacity)):
+            raise OutputDomainError("Limited Output inverse requires chroma below repaired capacity")
+    mapped = _shoulder(height, chroma, unit, capacity, settings, inverse)
     result = radius.copy()
-    result[active] = repaired
+    result[active] = mapped if inverse else _repair(height, mapped, unit, gamut)
     return result
 
 
-def output_xyz(values, gamut="ap1", limit_to_gamut=True, *, inverse=False):
-    """Map physical cone responses to XYZ or invert the limited strict interior."""
-    validate_output(gamut, limit_to_gamut)
+def output_xyz(values, settings=OutputSettings(), *, inverse=False):
+    """Map physical cone responses to XYZ and invert the strict interior.
+
+    Output settings control one unified J–C compression-and-limit stage.
+    The inverse expands its smooth shoulder below the boundary and rejects
+    clipped boundary points.
+    """
+    if isinstance(settings, dict):
+        settings = OutputSettings(**settings)
+    if not isinstance(settings, OutputSettings):
+        raise TypeError("settings must be OutputSettings or a mapping")
+    gamut = settings.gamut
+    limit_to_gamut = settings.limit_to_gamut
     values = np.asarray(values, dtype=np.float64)
     if values.shape[-1:] != (3,) or not np.isfinite(values).all():
         raise ValueError("Output input must contain finite triples")
@@ -119,11 +203,17 @@ def output_xyz(values, gamut="ap1", limit_to_gamut=True, *, inverse=False):
     interior = (ja > 0.) & (ja < _WHITE_J)
     if inverse and not np.all(interior):
         raise OutputDomainError("Limited Output inverse requires lightness between black and cube white")
-    radius = _limit(ja, radius, direction, hue, gamut, inverse)
+    mapped = _limit(ja, radius, direction, hue, settings, inverse)
     if inverse:
+        restore = mapped != radius
+        if np.any(restore):
+            rows[restore] = response_from_ja_ab(
+                ja[restore], direction[restore] * mapped[restore, None], _AW)
+            if not np.all(abs(rows) < 400.):
+                raise OutputDomainError("Limited Output inverse exceeds the response domain")
         return rows.reshape(values.shape)
     result = np.zeros_like(rows)
     result[ja >= _WHITE_J] = _CLIPPED_WHITE
     result[interior] = _xyz(response_from_ja_ab(
-        ja[interior], direction[interior] * radius[interior, None], _AW))
+        ja[interior], direction[interior] * mapped[interior, None], _AW))
     return result.reshape(values.shape)

@@ -10,7 +10,7 @@ from .dctl_stages import (
 )
 from .inverse import InverseResult
 from .model import LinearSettings, Model, Settings
-from .output import OutputDomainError, output_xyz
+from .output import OutputDomainError, OutputSettings, output_xyz
 from .stack import Stack
 from .stack_bake import BakeStack
 from .warp6 import (
@@ -31,6 +31,7 @@ __all__ = (
     "LinearSettings",
     "Model",
     "OutputDomainError",
+    "OutputSettings",
     "output_xyz",
     "Settings",
     "Stack",

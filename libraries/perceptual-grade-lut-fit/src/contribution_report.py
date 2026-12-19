@@ -52,7 +52,7 @@ def attribution(best, stages, knockouts):
 
 
 def freeze_loss(settings, config, scene, targets, weights):
-    active, fixed, _, _ = model.policy(config)
+    active, fixed, _ = model.policy(config)
     theta = np.where(active, settings, fixed)
     if not warp.certified(theta[full.WARP]):
         return {"loss": None, "reason": "uncertified Warp after freezing"}
@@ -131,13 +131,11 @@ def report(cube_path, fits, historical=None):
         expected = list(STARTS) if c.degrees else [None]
         if [row["start"] for row in records[c.key]] != expected:
             raise ValueError(f"Incomplete matched starts for {c.key}")
-        active, fixed, _, _ = model.policy(c)
+        active, fixed, _ = model.policy(c)
         for row in records[c.key]:
             native = np.array(row["settings"])
             full.to_unit(native)
             np.testing.assert_array_equal(native[~active], fixed[~active])
-            if c.tied_exposure:
-                np.testing.assert_array_equal(native[model.WARP_STOPS], native[model.WARP_STOPS[0]])
             if c.fixed_tone_scale:
                 np.testing.assert_allclose(np.mean(np.log(native[model.LANDMARKS] / fixed[model.LANDMARKS])),
                                            0., rtol=0., atol=2e-12)
@@ -163,7 +161,7 @@ def report(cube_path, fits, historical=None):
             np.testing.assert_allclose(record["jax_loss"], loss, rtol=2e-4, atol=1e-4,
                                        err_msg=f"Differentiable and independent replay disagree for {c.key}")
         configurations_out[c.key] = {
-            "families": sorted(c.families), "degrees": c.degrees, "tied_exposure": c.tied_exposure,
+            "families": sorted(c.families), "degrees": c.degrees,
             "fixed_tone_scale": c.fixed_tone_scale, "fixed_high_gate": c.high_gate,
             "winner": record["start"], "loss": loss, "change_percent": 100 * (loss - reference) / reference,
             "scores": evaluate(record["settings"]), "starts": records[c.key],
@@ -313,14 +311,6 @@ def markdown(data):
                          f"{excess} relative to the sum of their individual costs.")
         lines.append("")
 
-    regional = []
-    for row in data["substitutions"]["Warp exposure and bend"]["rows"]:
-        for start in range(0, 360, 60):
-            region = configs[row["configuration"]]["scores"]["regions"][f"{start}<=h<{start+60}"]
-            regional.append([", ".join(row["enabled"]) or "Neither", f"{start}–{start+60}°",
-                             *region_values(region)])
-    table("Warp exposure and bend by target hue", ["Adjustable", "Hue", "Count", "P95 ΔE", "Mean ΔJ′",
-                                                     "Mean ΔC′"], regional)
     gray = []
     chromatic = []
     for gate in ("0.25", "1"):

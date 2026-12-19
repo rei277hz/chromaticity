@@ -1,5 +1,5 @@
 """Independent complete grade in XYZ, with explicit RGB boundary adapters."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import colour
 import numpy as np
 from .appearance import (
@@ -11,7 +11,7 @@ from .dctl_stages import (ToneStageSettings, AdaptanceSettings,
                            AppearanceStage)
 from .warp6 import Warp6Settings, Warp6
 from ..color_core.scaled import Scalar as S, dot
-from .output import output_xyz, validate_output
+from .output import OutputSettings, output_xyz
 from .cube import context as cube_context
 
 
@@ -40,18 +40,17 @@ class Settings:
     tone: ToneStageSettings = field(default_factory=ToneStageSettings)
     adaptance: AdaptanceSettings = field(default_factory=AdaptanceSettings)
     appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
-    limit_to_gamut: bool = True
-    gamut: str = 'ap1'
+    output: OutputSettings = field(default_factory=OutputSettings)
 
     def __post_init__(self):
         for name, kind in (("linear", LinearSettings), ("warp", Warp6Settings), ("tone", ToneStageSettings),
-                           ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings)):
+                           ("adaptance", AdaptanceSettings), ("appearance", AppearanceSettings),
+                           ("output", OutputSettings)):
             value = getattr(self, name)
             if isinstance(value, dict):
                 object.__setattr__(self, name, kind(**value))
             elif not isinstance(value, kind):
                 raise TypeError(f"{name} must be {kind.__name__} or a settings object")
-        validate_output(self.gamut, self.limit_to_gamut)
 
 
 def xyz_from_xy(xy):
@@ -231,7 +230,10 @@ class Model:
             source = state_from_response(open_wire(wire), self.aw)
             graded = self.grade_state(source)
             wire = close_chart(response_from_state(graded, self.aw))
-        xyz = output_xyz(wire, self.settings.gamut, export and self.settings.limit_to_gamut)
+        output = self.settings.output
+        if not export and output.limit_to_gamut:
+            output = replace(output, limit_to_gamut=False)
+        xyz = output_xyz(wire, output)
         output_white = output_matrix @ self.white
         return (xyz[..., 1, None] * output_white
                 + (xyz - xyz[..., 1, None] * self.white) @ output_matrix.T)
@@ -244,7 +246,7 @@ class Model:
     def inverse_prior(self, xyz):
         """Analytic preimage for points inside the horizontal output domain."""
         xyz = self._triples(xyz)
-        wire = output_xyz(xyz, self.settings.gamut, self.settings.limit_to_gamut, inverse=True)
+        wire = output_xyz(xyz, self.settings.output, inverse=True)
         if self.nonlinear_active:
             state = self.inverse_grade_state(state_from_response(open_wire(wire), self.aw))
             wire = close_chart(response_from_state(state, self.aw))

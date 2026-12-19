@@ -31,7 +31,7 @@ def cases():
         "input_new": {},
         "warp6": dict(exposureStops30=.25, radialSpread90=30., radialHueOffset150=8.,
                       perpendicularSpread210=-20., perpendicularHueOffset270=-7.,
-                      exposureStops330=-.35, exposureBend30=.35, exposureBend330=.9),
+                      exposureStops330=-.35),
         "tone_stage": dict(inputShadows=4., inputMidtones=43., remapFit=2, blackCompression=.25),
         "adaptation": dict(toneSAdaptanceA=.5, toneMAdaptanceA=2., toneWAdaptanceB=-1.,
                            toneHAdaptanceA=-.75, halfInfluenceSaturation=.33),
