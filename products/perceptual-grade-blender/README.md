@@ -29,7 +29,7 @@ Install the resulting `perceptual_grade.zip` through Blender's **Install from
 Disk**. This product and [HDR Color Picker](../hdr-color-picker-blender/README.md)
 can be enabled together; compare preserved Grade and Next in separate Blender
 profiles/processes. Installed acceptance runs on stable Blender 5.3.1 and LTS
-Blender 5.2.5; the `bpy` test wheel uses 5.3.1. Buck downloads pinned
+Blender 5.2.6; the `bpy` test wheel uses 5.3.1. Buck downloads pinned
 dependencies and generates numerical resources without sibling source
 repositories.
 

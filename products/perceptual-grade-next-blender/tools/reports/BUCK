@@ -189,7 +189,7 @@ generate(
     name = "grade_tree_measurements",
     args = [
         "--blender",
-        "$(location //third_party:blender_native_lts_525)",
+        "$(location //third_party:blender_native_lts_526)",
         "--libraries",
         "$(location //third_party:bpy_native_abi_linux)",
         "--extension",
@@ -249,7 +249,7 @@ python_library(
     base_module = "tools.perceptual_grade.reports",
     resources = {
         "full_image_timing_runner.py": "full_image_timing_runner.py",
-        "timing_blender": "//third_party:blender_native_lts_525",
+        "timing_blender": "//third_party:blender_native_lts_526",
         "timing_extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "timing_xvfb": "//third_party:xvfb_software_linux",
     },
