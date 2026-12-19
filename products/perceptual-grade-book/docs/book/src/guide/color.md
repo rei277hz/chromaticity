@@ -75,23 +75,22 @@ gives +1 stop (2× chroma).
 
 ## Compress colors at Output
 
-Output applies one J–C mapping at fixed lightness and hue. The boundary atlas
-sets the available chroma for the selected output gamut. **Limit to Gamut**
-defaults on. With all three **Limit** sliders at 1.0, Output clips chroma at
-the boundary. Raise a Limit to start compressing colors before they reach the
-boundary. For example, setting all three Limits to 1.25 lets the shoulder
-compress inputs up to 125% of the available chroma. More saturated inputs
-clip at the boundary. Turning Limit to Gamut off bypasses both compression
-and clipping.
+**Limit to Gamut** starts on. With the default settings it clips negative RGB
+values to zero. Bright highlights keep their peak value. Turn it off to keep
+signed color. When all three channels are zero or negative, limiting produces
+black.
 
-**Magenta Threshold**, **Yellow Threshold**, and **Cyan Threshold** each
-default to 0.8 and range from 0 to 1. A threshold marks where compression
-starts as a fraction of local boundary chroma. Their matching **Limit** sliders
-default to 1.0 and range from 1 to 2. The shared **Roll-off** defaults to 1.2
-and ranges from 0.5 to 4. Higher Roll-off values retain more chroma near the
-threshold. Output blends the three pairs according to the RGB color at the
-boundary. For example, where green falls furthest below the strongest channel,
-the Magenta pair has the greatest influence.
+Use **Cyan** to lift low red, **Magenta** for green and **Yellow** for blue.
+Each pair works independently, so hue and lightness can shift. To soften a
+cyan edge, try raising **Cyan Limit** to 1.25. At a peak of 1, with the default
+**Cyan Threshold** of 0.8, red starts to lift as it drops below 0.2. Red
+reaches zero when the input reaches −0.25. At twice the exposure those
+breakpoints double.
+
+**Threshold** ranges from 0 to 1 and **Limit** from 1 to 2. A Threshold or
+Limit of 1 gives hard clipping for that channel. The shared **Roll-off**
+ranges from 0.5 to 4 and defaults to 1.2. Higher settings keep more of the
+original color near the threshold.
 
 The reference model and LUT fitter use the same controls. In Blender, open
 **Output** in the Gizmo for a Grade or Grade Stack. A Stack edits its own
@@ -101,9 +100,10 @@ Rec.709 and Rec.2020, and ACES white in ACEScg.
 
 Follow the cyan, magenta or yellow guide from white to the triangle edge.
 Drag its short **Threshold** tick along the solid line from 0 to 1. Drag
-its long **Limit** tick along the dashed line from 1 to 2. For a Limit of
-1.25, move a quarter of the way along the dashed line, even where the plot
-edge shortens it. When ticks crowd together, they separate sideways and
+its long **Limit** tick along the dashed line from 1 to 2. The scale follows
+the RGB mixture in xy, so equal numerical steps can span different distances.
+The dashed line shortens near the plot edge while keeping 2 reachable.
+When ticks crowd together, they separate sideways and
 thin lines connect them to their positions. Grab the visible tick and drag
 parallel to the guide.
 
@@ -120,4 +120,4 @@ preview and keep their alpha.
 
 Resolve XYZ Output returns scene-linear XYZ D65. When converting back to RGB,
 the chosen RGB space may still contain negative channels even if XYZ Output
-limited to one of the supported RGB cubes.
+limited to one of the supported RGB spaces.

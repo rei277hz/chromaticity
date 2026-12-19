@@ -7,7 +7,7 @@ targets that exercise the changed product contract.
 
 The Resolve numerical tests compile the generated DCTLs and compare the
 float32 results with float64 calculations. They exercise the six common
-stages followed by one XYZ Output stage. Check the J–C shoulder in each of the
+stages followed by one XYZ Output stage. Check the independent RGB shoulders in each of the
 three gamuts, the default hard limit and the open-range bypass. The Warp
 tests cover Exposure across the hue seam, near neutral and at high saturation.
 The LUT fitter tests compare the differentiable model with reference replay.

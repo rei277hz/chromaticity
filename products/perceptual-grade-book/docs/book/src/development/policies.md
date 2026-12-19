@@ -317,15 +317,16 @@ also checks the sampler wiring and reads the active bank's pixels. A fresh
 socket-to-link index supports wiring checks without repeated scans of the
 tree for each socket.
 
-Both standalone Grade templates apply the six stages in order.
-[Output](../theory/hk-guard.md) uses the scene working space to look up the
-available chroma at fixed lightness and hue. The default hard limit and the
-optional shoulder share one Limit to Gamut switch.
+Both standalone Grade templates apply [Output](../theory/hk-guard.md)
+in linear working RGB after decoding. Stack templates apply it after the
+open result returns from the ACEScg grid. Each consuming node owns one
+switch and seven static values. The node effect consumer binds those inputs
+and checks their values on reconciliation.
 
-The graph checks the original source RGB and final `J_A`, `a`, and `b` against
-the strict bound `abs(x) < FLOAT_MAX`. It also requires each output component
-to satisfy `abs(x) < 65504`. NaN, infinity, and values at or beyond these
-bounds select magenta. Shader passes the separate alpha socket through.
+The graph checks the source, chart and decoded RGB values, and the final
+RGB against the strict bound `abs(x) < FLOAT_MAX`. NaN, infinity and values
+at or beyond this bound select magenta. The graph bounds the unused operand
+to zero on invalid pixels before mixing. Shader passes the separate alpha socket through.
 Compositor restores source alpha after selecting the output color. These
 per-pixel checks run inside the installed graph. A publication or installation
 failure instead selects the node's error fallback.
@@ -436,8 +437,7 @@ The first 257 texels hold the Tone residual's value, slope, and curvature at
 the endpoints of its 256 lookup cells.
 The remaining used texels hold conversion matrices, Tone anchors and scalars,
 stage flags, the six Warp anchors and their exposure midpoint, the four
-Adaptance targets and their range, and the Appearance and Output controls.
-The working-space capacity atlas belongs to the template and is validated separately.
+Adaptance targets and their range, and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
 Before selection, the consumer checks the parameter schema, the
@@ -723,7 +723,7 @@ Local Grade ownership uses the containing datablock and a UUID stored on the
 node. Renaming a node preserves its ownership, and copying a node gives the copy
 a new UUID. The add-on rebuilds older name-owned kernels from the stored Grade
 settings. Adoption and initial render preflight check generated graph structure
-against the shipped template manifest and verify packed Grade boundary and
+against the shipped template manifest and verify packed Grade parameter and
 Stack LUT pixels against their content receipts.
 
 The lifecycle coordinator attempts gesture restoration, subscription cleanup,
@@ -917,7 +917,7 @@ frame change, viewport change, or upstream edit can require a fresh capture.
 The host scheduler selects eligible plot work by foreground editor and then
 request priority. Repeated edits replace the queued analysis for that editor.
 
-After capture, one CPU worker applies the complete prepared Grade to the input
+After capture, one CPU worker applies the open Grade and node Output to the input
 pixels and re-encodes the resulting working RGB in the appearance chart. For
 already-final output or a muted node, the captured RGB goes directly to
 analysis. The Linear vectorscope uses the final RGB. The Tone histogram and

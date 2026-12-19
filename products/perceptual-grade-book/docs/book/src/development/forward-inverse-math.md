@@ -7,13 +7,13 @@ finite-precision implementations.
 $$
 \text{Linear}\to\text{cone encode and open chart}\to\text{Warp6}
 \to\text{Tone}\to\text{Adaptance}\to\text{Appearance}
-\to\text{close chart}\to\text{Output}\to\text{decode}.
+\to\text{close chart}\to\text{decode}\to\text{optional Output}.
 $$
 
 The DCTL boundary is scene-linear XYZ D65. Blender converts its working RGB
 to and from the Grade coordinates. The reference supports its documented RGB
-spaces and XYZ, with D65 and a 203-nit reference. Its Output limiter defaults
-to the AP1 cube and can select Rec.2020, Rec.709, or no limiting. The
+spaces and XYZ, with D65 and a 203-nit reference. Its separate XYZ Output adapter defaults
+to AP1 and can select Rec.2020, Rec.709, or no limiting. The
 [appearance coordinates](../theory/structure.md),
 [Tone](../theory/tone.md), [color operations](../theory/color.md), and
 [Output](../theory/hk-guard.md) chapters give the stage equations.
@@ -60,30 +60,17 @@ Saturation Contrast. The radial derivative is positive throughout the full
 ±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
 establish both monotonicity results in exact arithmetic.
 
-## Output inverse
+## Forward-only Output
 
-In Resolve, reverse XYZ Output first, then Appearance, Adaptation, Tone
-and Warp. Inverse XYZ Output converts XYZ D65 to cone responses. With
-limiting enabled, the target must be strictly inside both the selected RGB
-cube and the repaired capacity boundary. A clipped boundary point has no
-unique inverse.
-
-Let \(y\) denote output chroma divided by local boundary capacity. The same
-lightness and hue determine the [forward curve](../theory/hk-guard.md)
-and its inverse. For a hard limit or \(y\le T\), the input ratio is \(y\).
-For a shoulder with \(T<1\) and \(L>1\), let \(p\) be the Roll-off and
-\(k=1-((1-T)/(L-T))^p\). On the open interval \(T<y<1\), the input ratio is
-
-$$
-x=T+\frac{y-T}{\left(1-k\left(\frac{y-T}{1-T}\right)^p\right)^{1/p}}.
-$$
-
-Multiply the recovered ratio by the capacity to obtain input chroma.
+[Output](../theory/hk-guard.md) can map several negative inputs to zero.
+The reference `Model` and both Stack directions operate on signed linear
+color before this lossy step. In Resolve, place inverse cone operations
+in reverse order before XYZ Output. XYZ Output itself only runs forward.
 
 ## Reference full-grade inverse
 
 `Model.inverse_xyz` first tries an analytic prior and checks it against the
-complete forward path. When needed, it searches a fixed multistart set in
+complete open forward path. When needed, it searches a fixed multistart set in
 asinh canonical RGB coordinates with up to 128 damped least-squares iterations.
 Candidates are evaluated through the complete forward transform. A result is
 `root` when its scaled maximum residual is at most \(2\times10^{-10}\),

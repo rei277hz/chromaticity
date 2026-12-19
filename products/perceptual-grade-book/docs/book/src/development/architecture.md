@@ -26,7 +26,7 @@ responses and returns XYZ D65 after XYZ Output.
 
 Blender applies Output in the scene working space. Stack entries exchange
 open-range RGB and apply the Stack's Output settings once to the final result.
-Resolve and the reference default to AP1. Turning Limit to Gamut off bypasses
+Resolve and the explicit reference XYZ Output default to AP1. Turning Limit to Gamut off bypasses
 compression and clipping.
 
 ## Blender runtime
@@ -47,6 +47,10 @@ Grade registration. Each feature registers callbacks under its own owner key.
 The application coordinates feature shutdown and keeps retry state when host
 cleanup fails. Feature callbacks own their response to Blender events; the
 router owns callback installation and removal.
+
+The consuming node owns its static Output settings, including when the node
+has no linked Grade or enabled entries. They are bound through private inputs.
+Bake and scope capture track them separately from Grade preparation.
 
 Grade settings are authoritative. Preparation derives complete immutable
 resources from a settings snapshot. Publication stages every required role in
@@ -98,7 +102,7 @@ includes both English and Simplified Chinese.
 | 3 | Cone Tone | H–K-aware tone curve and black compression |
 | 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
 | 5 | Cone Appearance | Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width |
-| 6 | XYZ Output | Optional J–C gamut compression and decode to scene-linear XYZ D65 |
+| 6 | XYZ Output | Decode, optionally compress RGB deficits, and return scene-linear XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL

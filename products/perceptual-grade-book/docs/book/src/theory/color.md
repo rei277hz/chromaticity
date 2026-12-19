@@ -116,4 +116,4 @@ adjustments default to zero.
 <p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
 
 After the chart closes, Resolve, Blender, the fitter and the reference model
-share the same [J–C Output compression](hk-guard.md).
+share the same [RGB Output compression](hk-guard.md).

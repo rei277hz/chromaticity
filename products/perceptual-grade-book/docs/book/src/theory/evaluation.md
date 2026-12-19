@@ -8,13 +8,12 @@ and samples complete ordered Grade Stacks into a cube.
 ## From appearance to RGB
 
 The shared order is Linear, cone encoding and chart opening, Warp, Tone,
-Adaptance, Appearance and chart closing. The shared Output mapping works
-at fixed achromatic lightness and hue. It measures chroma relative to the
-local capacity in the target RGB cube. Resolve and the reference default to
-AP1 and also support Rec.2020 and Rec.709. Blender uses the scene working
-space. The default mapping clips at the boundary. Raising a Limit allows
-compression to start inside the gamut. Turning Limit to Gamut off preserves
-the signed open-range decode.
+Adaptance, Appearance and chart closing. After decoding to linear RGB, optional Output measures
+each channel's deficit relative to the largest channel. Resolve and the
+reference XYZ adapter default to AP1 and also support Rec.2020 and Rec.709.
+Blender uses the scene working space. The default mapping clips negatives.
+Raising a Limit lets the corresponding channel start lifting before zero.
+Disabling Limit to Gamut preserves the signed open-range decode.
 
 Between XYZ Input and XYZ Output, the DCTLs pass three signed cone responses
 with magnitudes strictly below 400. Warp, Tone, Adaptation and Appearance
