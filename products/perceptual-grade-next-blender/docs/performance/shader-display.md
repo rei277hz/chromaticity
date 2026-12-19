@@ -1,19 +1,18 @@
-# Shader slider display baseline
+# Shader slider display timing
 
-The baseline measures the installed Shader Grade in Blender's rendered Eevee
+The benchmark measures the installed Shader Grade in Blender's rendered Eevee
 viewport on the pinned Linux Xvfb/Mesa llvmpipe fixture. Exposure and Tone Fit
-exercise the Linear and Tone update paths. llvmpipe executes GPU work on the CPU;
-this baseline applies to that environment.
+exercise the Linear and Tone update paths. llvmpipe executes GPU work on the CPU.
 
 ## Run and compare
 
-Use an idle machine and run no other Blender or numerical workloads concurrently:
+Use an idle worker and a fresh output directory.
 
 ```sh
 buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:shader_display_timing -- --output-dir /tmp/pg-shader-display
 ```
 
-Use a fresh output directory. Each of five fresh Blender processes performs 100
+Each of five fresh Blender processes performs 100
 isolated edits per control and a three-second drag per control. The requested
 drag input interval is 50 ms; the requested capture interval is 5 ms. The report
 preserves actual injection times, capture intervals, raw settings, and logs.
@@ -23,12 +22,12 @@ foreground plot task every 2 ms under a stable key. They measure scheduler
 admission and request replacement, not vectorscope calculation or actual Gizmo
 input. The report separates Grade parameter publication from first matching
 viewport pixels. The scheduler's 100 ms preview service turn is not a 100 ms
-publication or display guarantee. Existing baseline reports without this
-workload are not profile-compatible with the expanded report.
-A shorter integration check is available as:
+publication or display guarantee.
+
+A shorter native integration check exercises the same calibration.
 
 ```sh
-buck2 test //products/perceptual-grade-next-blender/tests:shader_display_native
+buck2 test --remote-only //products/perceptual-grade-next-blender/tests:shader_display_native
 ```
 
 ## What the clock measures
@@ -64,10 +63,10 @@ The capture-disabled repeat also disables acceptance snapshots, while retaining
 the draw counter. Its cadence comparison estimates observation cost, with actual
 input and draw counts reported for each repeat.
 
-## Interpret and maintain the baseline
+## Compare with an earlier run
 
-Read `report.md` for each control's isolated and drag p50/p95 and final settling;
-`report.json` retains the individual sessions and samples. Session aggregates
+Read `report.md` for isolated and drag p50/p95 and final settling.
+The individual sessions and samples are in `report.json`. Session aggregates
 are medians of session statistics, with nearest-rank p95. Supersession and gaps
 between displayed updates describe drag responsiveness alongside latency.
 
@@ -81,17 +80,8 @@ available for review. These warnings are descriptive, without a statistical
 confidence claim. Invalid pixel evidence or missing isolated/final targets fails
 the measurement, preserving its partial report and logs.
 
-The checked-in baseline is [shader-display-baseline.json](shader-display-baseline.json),
-with its measured table in [shader-display-baseline.md](shader-display-baseline.md).
-It predates the plot-pressure workload and is not profile-compatible with the
-expanded report. Run the full command before Shader-affecting changes. To
-intentionally replace the baseline, review all five valid sessions and the
-environment, then explicitly copy the new JSON and Markdown reports into those
-files. Baselines are never replaced automatically. Keep the full session logs
-and capture traces with the run artifacts; bulky captures are not tracked.
-
-The tracked JSON is minified and keeps every sample, native event, calibrated
-setting, and matching RGB witness. Capture timelines retain every start/end
-timestamp and request identifier; redundant colors from unmatched captures stay
-in the full run artifacts. This storage reduction preserves all summary and
-comparison values exactly. The baseline records the original report's SHA-256.
+Save the reviewed JSON, Markdown, session logs and capture traces as run
+artifacts. Add `--baseline /path/to/prior/report.json` to the benchmark
+arguments to compare with a compatible Shader run. The native fixture has
+previously failed to calibrate the slider endpoints. Check calibration and
+the final targets before interpreting timings.

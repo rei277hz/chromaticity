@@ -361,8 +361,9 @@ Set `preview_fps_timing.profile=focused` to measure only 4K CPU Full and GPU
 Full Compositor Viewer playback at 30 and 60 FPS. It retains the 30-second
 windows, paired bypassed and Grade-connected cases, and full-bank timing.
 
-Compare visible white-point drag updates in Shading Material Preview with the
-archived `perceptual_grade_next-v56.zip` at the repository root.
+Measure visible white-point drag updates in Shading Material Preview using
+the extension built from this checkout. Supply a fresh run ID for each
+independent measurement.
 
 ```sh
 buck2 build --remote-only //products/perceptual-grade-next-blender/tools/reports:white_drag_timing \
@@ -370,11 +371,23 @@ buck2 build --remote-only //products/perceptual-grade-next-blender/tools/reports
   -c "white_drag_timing.revision=$(sl log -r . -T '{node}')" --out /tmp/pg-white-drag
 ```
 
-`report.md` and `report.json` include preview FPS from matching X11 pixels,
-timings for Grade preparation and texture publication, and matched white-point
-replays with and without the Gizmo. Both ZIPs use the same static 4K Linear
-Rec.2020 EXR and software-rendered viewport. Set `white_drag_timing.profile=smoke`
-for shorter runs of the same cases.
+The full run uses a static 4K Linear Rec.2020 EXR and a software-rendered
+viewport. It records five native drags and two instrumented traces, each
+lasting ten seconds. The first valid trace supplies the source whites and
+timing for two replay pairs. Each pair runs with the Gizmo open and closed,
+alternating order between pairs. Replays submit delayed edits in order and
+record actual input times. The FPS window stays fixed even when Blender
+falls behind. Add `-c white_drag_timing.profile=smoke`
+for one three-second drag, one trace and one replay pair.
+
+Read `report.md` for median and range by mode, release settling and paired
+differences (open minus closed). Preview FPS measures intervals between
+distinct confirmed X11 pixel updates. Delivery FPS counts those updates over
+the whole drag. The schema 2 `report.json` includes the extension hash,
+revision, worker, accepted edits, superseded updates, preparation and
+publication timings, and pixel evidence. Raw logs and traces are in
+`sessions/`. Check `completed` before using a result. Missing final pixels
+or a mismatch between replay and trace makes the run incomplete.
 
 To record a white-point drag in your project, select the live Grade in the
 Shading workspace and open the Shader Editor sidebar with **N**. In
@@ -404,10 +417,12 @@ callbacks. Blender does not expose per-node compositor timings through the Pytho
 API, and playback may provide no whole-compositor callbacks. Frame residuals and
 dependency-graph observations remain recorded in that case.
 
-Measure Grade preparation, texture upload, and node-tree construction with:
+The Grade preparation, texture upload and node-tree construction benchmark
+needs a fixture update. It currently requests fractional Tone Fit values
+outside the supported integer choices from −2 to 2.
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:grade_preparation_timing -- --output-dir /tmp/perceptual-grade-preparation
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:grade_preparation_timing -- --output-dir /tmp/perceptual-grade-preparation
 ```
 
 Measure installed Grade publications during continuous changes in a Shading
@@ -445,9 +460,9 @@ Grade Stack fixtures. Those runs measure request replacement and Grade-to-pixel
 latency, without calculating a vectorscope. The 100 ms scheduler service turn
 does not promise Grade publication or matching pixels within 100 ms. The
 [measurement contract](docs/performance/shader-display.md) explains timing
-uncertainty, required environment compatibility, and how to update the baseline.
-Rerun it before changes that can affect Shader updates. Timing regressions warn;
-incorrect or incomplete pixel observations fail the measurement.
+uncertainty and comparison against a compatible external report. Both native
+slider tests have previously failed during endpoint calibration. Require a
+successful calibration and matching pixels before using their timings.
 
 Measure Appearance Distribution's warmed calculation cost separately from its
 full update latency:
@@ -457,7 +472,9 @@ buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:a
 buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:appearance_distribution_e2e_timing -- --output-dir /tmp/pg-appearance-e2e
 ```
 
-The end-to-end report times each Tone Fit value change through the first draw of
+The end-to-end fixture still generates fractional values for the integer
+Tone Fit property. Its workload needs updating before measuring current
+latency. The report times each Tone Fit value change through the first draw of
 the matching current Appearance Distribution trace. Grade edits use the cached
 pre-Grade input capture and bounded GPU evaluation, so the report requires zero
 appearance capture jobs after each edit. It compares a Grade-only scene with one
@@ -468,12 +485,12 @@ and no performance threshold is applied.
 Measure comparable Compositor dragging against the live Viewer display with:
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:compositor_display_timing -- --output-dir /tmp/pg-compositor-display --baseline products/perceptual-grade-next-blender/docs/performance/compositor-display-baseline.json
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:compositor_display_timing -- --output-dir /tmp/pg-compositor-display
 ```
 
-This drag-only baseline uses a 438 × 841 image, GPU/AUTO Compositor, and the
+This drag-only benchmark uses a 438 × 841 image, GPU/AUTO Compositor, and the
 same controls and timing definitions. Its [measurement contract](docs/performance/compositor-display.md)
-describes the workload and the separate Compositor baseline.
+describes the workload and how to supply a compatible Compositor report.
 
 Check native timeline playback and exact convergence on stop for Exposure and
 Tone Fit in the Shader viewport and Compositor Viewer:
@@ -498,10 +515,13 @@ exercise Auto's half-precision path. It checks CPU, GPU Full, and GPU Auto,
 including signed/HDR colors and alpha. Auto uses the pixel-normalized error
 `max(abs(actual - expected)) / (1 + max(abs(expected)))` with a 0.01 limit.
 
-Measure continuous Stack Tone LUT publication with:
+The continuous Stack Tone LUT benchmark needs updated helper and publication
+probes. It expects `HelperStackJob.group` where the current job exposes
+`handle`. Its installation and swap probes also need to forward the
+`recovery` and `emergency` arguments used by the current runtime.
 
 ```sh
-buck2 run //products/perceptual-grade-next-blender/tools/reports:stack_lut_timing -- --output-dir /tmp/perceptual-grade-stack-timing
+buck2 run --remote-only //products/perceptual-grade-next-blender/tools/reports:stack_lut_timing -- --output-dir /tmp/perceptual-grade-stack-timing
 ```
 
 The extension ZIP uses `src/__init__.py` directly as its root entrypoint.

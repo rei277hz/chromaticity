@@ -27,6 +27,21 @@ report includes the reference settings and edit values.
   Preparation components can overlap. Viewport redraw, Viewer evaluation, and
   Gizmo plot delivery fall outside the timed interval.
 
+## Interpreting the budgets
+
+The report checks each complete Grade tree against a strict limit of
+1,000 nodes and each mutable bank against a strict limit of 10 MiB.
+Neither result blocks CI. The current 8,192-byte bank has ample headroom.
+Check its exact image shape, per-edit writes and reuse when reviewing a
+change to parameter storage.
+
+Two other measurements cover different parts of the workflow. The
+`preview_fps_timing` report compares the reciprocal of p95 bank preparation
+time with half the fastest observed Grade playback rate. A slow display
+makes this diagnostic easier to satisfy. The manual `template_timing`
+tests require at least a 5× median speedup over procedural creation.
+That speedup applies to new trees. Ordinary edits reuse the existing tree.
+
 ## Compare and refresh
 
 Build `//products/perceptual-grade-next-blender/tools/reports:grade_tree_benchmark`
