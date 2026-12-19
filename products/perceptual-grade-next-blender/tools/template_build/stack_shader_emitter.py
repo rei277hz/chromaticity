@@ -124,8 +124,6 @@ class _ComputeGraph(ParameterGraph):
             return yes if condition else no
         return self._emit("float", f"({_code(condition)} > 0.0 ? {_code(yes)} : {_code(no)})")
 
-    safe_select = select
-
     def vselect(self, condition, yes, no):
         if isinstance(condition, Real):
             return yes if condition else no

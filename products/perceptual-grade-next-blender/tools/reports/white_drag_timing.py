@@ -1,4 +1,4 @@
-"""Compare displayed previews during the Linear Gizmo's source-white drag."""
+"""Measure the installed Linear Gizmo's source-white drag and replay its edits."""
 
 import argparse
 import hashlib
@@ -15,15 +15,13 @@ import zipfile
 from .preview_fps_source import write_calibration
 from .shader_display_timing import _cpu_model, _run_session
 from .stack_lut_timing import blender_binary
-from .white_drag_timing_report import write_report
+from .white_drag_timing_report import session_plan, summarize_session, write_report
 
 
 TARGET = "//products/perceptual-grade-next-blender/tools/reports:white_drag_timing"
 SOURCE_SIZE = (3840, 2160)
 DISPLAY_SIZE = (1920, 1080)
 WORKER_THREADS = 16
-VERSIONS = ("v56", "current")
-MODES = ("drag", "trace", "replay_scope", "replay")
 PROFILES = {"full": (5, 2, 10.), "smoke": (1, 1, 3.)}
 SESSION_FILES = (
     "worker-report.json", "configuration.json", "captures.jsonl", "native.log", "xvfb.log",
@@ -33,15 +31,6 @@ SESSION_FILES = (
 def _sha256(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def _trajectory(session):
-    accepted = session["white_drag"]["accepted"]
-    if len(accepted) < 2:
-        return []
-    first_ns = accepted[0]["offset_ns"]
-    return [{"offset_ns": event["offset_ns"] - first_ns, "xy": event["xy"]}
-            for event in accepted]
 
 
 def _collect_session(args, binary, runner, fixture, repository, scratch, evidence, ordinal, options):
@@ -66,14 +55,13 @@ def _collect_session(args, binary, runner, fixture, repository, scratch, evidenc
     return result
 
 
-def run(profile, run_id, revision, worker_image, v56, output_dir):
-    drag_pairs, diagnostic_pairs, duration = PROFILES[profile]
+def run(profile, run_id, revision, worker_image, output_dir):
+    drag_sessions, diagnostic_sessions, duration = PROFILES[profile]
     resources = files(__package__)
     binary = blender_binary(resources / "blender")
     runner = Path(str(resources / "white_drag_timing_runner.py")).resolve()
     fixture = Path(str(resources / "xvfb")).resolve()
-    archives = {"v56": v56.resolve(),
-                "current": Path(str(resources / "extension.zip")).resolve()}
+    extension = Path(str(resources / "extension.zip")).resolve()
     output_dir = output_dir.resolve()
     sessions = output_dir / "sessions"
     sessions.mkdir(parents=True)
@@ -85,11 +73,9 @@ def run(profile, run_id, revision, worker_image, v56, output_dir):
         capture_point_counts=(9,), threads=len(affinity),
     )
     report = {
-        "schema": 1, "target": TARGET, "profile": profile, "run_id": run_id,
-        "completed": False, "errors": [], "sessions": [],
-        "archives": {version: {"file": archive.name, "sha256": _sha256(archive),
-                               "revision": revision if version == "current" else None}
-                     for version, archive in archives.items()},
+        "schema": 2, "target": TARGET, "profile": profile, "run_id": run_id,
+        "errors": [], "sessions": [],
+        "extension": {"file": extension.name, "sha256": _sha256(extension), "revision": revision},
         "environment": {
             "worker_image": worker_image, "platform": platform.platform(),
             "cpu_model": _cpu_model(), "cpu_affinity": affinity,
@@ -98,53 +84,45 @@ def run(profile, run_id, revision, worker_image, v56, output_dir):
             "blender_binary_sha256": _sha256(binary),
         },
         "workload": {
-            "drag_pairs": drag_pairs, "diagnostic_pairs": diagnostic_pairs,
+            "drag_sessions": drag_sessions, "trace_sessions": diagnostic_sessions,
+            "replay_pairs": diagnostic_sessions,
             "drag_duration_seconds": duration, "warmup_seconds": args.warmup,
             "update_interval_ms": args.interval_ms, "capture_interval_ms": args.capture_interval_ms,
         },
     }
     with tempfile.TemporaryDirectory(prefix="pg-white-drag-") as temporary:
         root = Path(temporary)
-        repositories = {}
-        for version, archive in archives.items():
-            repository = root / version
-            package = repository / "perceptual_grade"
-            package.mkdir(parents=True)
-            with zipfile.ZipFile(archive) as bundled:
-                bundled.extractall(package)
-            repositories[version] = repository
+        repository = root / "repository"
+        package = repository / "perceptual_grade"
+        package.mkdir(parents=True)
+        with zipfile.ZipFile(extension) as bundled:
+            bundled.extractall(package)
         source = write_calibration(root, *SOURCE_SIZE)
         report["source"] = {"dimensions": SOURCE_SIZE, "sha256": _sha256(source),
                             "color_space": "Linear Rec.2020", "format": "OpenEXR float32"}
-        trajectory = []
-        for mode in MODES:
-            if mode.startswith("replay") and not trajectory:
-                report["errors"].append(f"{mode} requires a complete v56 source-white trajectory")
-                continue
-            pairs = drag_pairs if mode == "drag" else diagnostic_pairs
-            for pair in range(pairs):
-                order = VERSIONS if pair % 2 == 0 else tuple(reversed(VERSIONS))
-                for version in order:
-                    ordinal = len(report["sessions"])
-                    name = f"{ordinal + 1:02d}-{mode}-{version}"
-                    print(f"Starting {name} ({args.drag_duration:g} s)", flush=True)
-                    result = _collect_session(
-                        args, binary, runner, fixture, repositories[version], root / name,
-                        sessions / name, ordinal,
-                        {"white_drag": {"mode": mode, "source_path": str(source),
-                                        "source_size": SOURCE_SIZE, "pair": pair,
-                                        "delay": 1., "trajectory": trajectory}},
-                    )
-                    result.update(version=version, pair=pair, mode=mode,
-                                  archive_sha256=report["archives"][version]["sha256"])
-                    report["sessions"].append(result)
-                    if mode == "trace" and version == "v56" and result["completed"] and not trajectory:
-                        trajectory = _trajectory(result)
-                        report["workload"]["replay_trajectory_session"] = name
-    report["completed"] = not report["errors"] and all(
-        session["completed"] for session in report["sessions"]
-    )
-    write_report(report, output_dir)
+        rows = []
+        trajectory = None
+        for ordinal, (mode, trial) in enumerate(session_plan(drag_sessions, diagnostic_sessions)):
+            options = {"mode": mode, "source_path": str(source), "source_size": SOURCE_SIZE}
+            if mode in ("replay_scope", "replay"):
+                if trajectory is None:
+                    report["errors"].append("Replay requires a complete source-white trace.")
+                    break
+                options["trajectory"] = trajectory
+            name = f"{ordinal + 1:02d}-{mode}"
+            print(f"Starting {name} ({duration:g} s)", flush=True)
+            result = _collect_session(
+                args, binary, runner, fixture, repository, root / name,
+                sessions / name, ordinal, {"white_drag": options},
+            )
+            result.update(trial=trial, mode=mode)
+            report["sessions"].append(result)
+            row = summarize_session(result, trajectory=options.get("trajectory"))
+            rows.append(row)
+            if mode == "trace" and row["valid"] and trajectory is None:
+                trajectory = row["trajectory"]
+                report["workload"]["replay_trajectory_session"] = name
+    write_report(report, rows, output_dir)
     print(f"Wrote {output_dir / 'report.md'} (completed={report['completed']})", flush=True)
     return report
 
@@ -155,10 +133,11 @@ def main(argv=None):
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--worker-image", required=True)
-    parser.add_argument("--v56", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
-    run(**vars(args))
+    report = run(**vars(args))
+    if not report["completed"]:
+        raise SystemExit("\n".join(["Incomplete white-drag measurement", *report["errors"]]))
 
 
 if __name__ == "__main__":

@@ -69,7 +69,6 @@ def _install_details(stack, nodes, record, context, package, preparation):
     parameters = import_module(f"{package}.kernel.grade_parameters")
     white = import_module(f"{package}.features.vectorscope.white_drag").WhiteDrag
     scope_module = import_module(f"{package}.features.vectorscope.runtime")
-    scope = type(nodes.vectorscope_ui._runtime)
 
     def install(owner, name, hook):
         stack.enter_context(patch.object(owner, name, hook))
@@ -160,7 +159,4 @@ def _install_details(stack, nodes, record, context, package, preparation):
         install(nodes, name, timed(getattr(nodes, name), stage, image_metadata))
     install(preparation, "prepare_parameters", timed(preparation.prepare_parameters, "prepare_parameter_image"))
     install(white, "move", timed(white.move, "pointer_solve"))
-    if hasattr(scope_module, "_analyze_pixels"):
-        install(scope_module, "_analyze_pixels", timed(scope_module._analyze_pixels, "scope_analyze"))
-    else:
-        install(scope, "_analyze_payload", timed(scope._analyze_payload, "scope_analyze"))
+    install(scope_module, "_analyze_pixels", timed(scope_module._analyze_pixels, "scope_analyze"))

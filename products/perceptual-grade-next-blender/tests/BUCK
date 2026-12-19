@@ -521,27 +521,6 @@ python_test(
 )
 
 python_test(
-    name = "saturation",
-    srcs = ["native/test_saturation.py"],
-    base_module = "tests.perceptual_grade_blender",
-    labels = ["native"],
-    deps = [
-        "//products/perceptual-grade-next-blender:kernel_runtime",
-        "//products/perceptual-grade-next-blender:template_build",
-        "//products/perceptual-grade-next-blender/tools/reports:native_fixture_sources",
-        "//third_party:bpy",
-        "//third_party:numpy",
-    ],
-)
-
-python_test(
-    name = "gui_drag_report",
-    srcs = ["tools/test_gui_drag_report.py"],
-    base_module = "tests.perceptual_grade_blender",
-    deps = ["//products/perceptual-grade-next-blender/tools/reports:gui_drag_report_sources"],
-)
-
-python_test(
     name = "stack_lut_timing_report",
     srcs = ["tools/test_stack_lut_timing_report.py"],
     base_module = "tests.perceptual_grade_blender",

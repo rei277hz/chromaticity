@@ -271,55 +271,11 @@ class Graph:
             self.cache[key] = node.outputs[0]
         return self.cache[key]
 
-    def safe_select(self, condition, yes, no):
-        """Boolean selection without an overflowing difference of alternatives."""
-        return self.select(condition, yes, no)
-
     def hypot(self, a, b):
         """A scaled norm; the squared operands never exceed one."""
         scale = self.maximum(self.abs(a), self.abs(b))
         x, y = self.div(a, scale), self.div(b, scale)
         return self.mul(scale, self.sqrt(self.madd(x, x, self.mul(y, y))))
-
-    def saturate(self, value, inherited_flag=0.):
-        """Signed representational saturation, distinct from decode validity.
-
-        Callers must avoid undefined operations before this point. Infinities
-        from an otherwise defined overflowing multiply/power are clamped before
-        subsequent arithmetic; NaN is never silently assigned a replacement.
-        """
-        if isinstance(value, Real):
-            if math.isnan(value):
-                raise ValueError('NaN in native constant preparation')
-            flag = float(abs(value) > FLOAT_MAX)
-            return min(FLOAT_MAX, max(-FLOAT_MAX, value)), (flag if inherited_flag == 0. else self.maximum(inherited_flag, flag))
-        flag = self.lt(FLOAT_MAX, self.abs(value))
-        return (self.clamp(value, -FLOAT_MAX, FLOAT_MAX),
-                flag if isinstance(inherited_flag, Real) and inherited_flag == 0. else self.maximum(inherited_flag, flag))
-
-    def sat_mul(self, a, b, inherited_flag=0.):
-        return self.saturate(self.mul(a, b), inherited_flag)
-
-    def sat_add(self, a, b, inherited_flag=0.):
-        return self.saturate(self.add(a, b), inherited_flag)
-
-    def sat_div(self, a, b, inherited_flag=0.):
-        """Finite quotient; a nonzero/zero limit saturates rather than returning zero."""
-        value, flag = self.saturate(self.div(a, b), inherited_flag)
-        zero_denominator = self.sub(1., self.lt(0., self.abs(b)))
-        overflow = self.mul(zero_denominator, self.lt(0., self.abs(a)))
-        return (self.safe_select(overflow, self.mul(self.sign(a), FLOAT_MAX), value),
-                self.maximum(flag, overflow))
-
-    def sat_power(self, a, b, inherited_flag=0.):
-        if isinstance(a, Real) and isinstance(b, Real):
-            try:
-                value = math.pow(float(a), float(b))
-            except OverflowError:
-                odd = float(b).is_integer() and int(b) % 2 != 0
-                value = -math.inf if a < 0 and odd else math.inf
-            return self.saturate(value, inherited_flag)
-        return self.saturate(self.power(a, b), inherited_flag)
 
     def vop(self, operation, *values):
         """Cached native vector arithmetic, including scalar SCALE operands."""
@@ -373,13 +329,6 @@ class Graph:
             self.connect(yes, node.inputs[5])
             self.cache[cache_key] = node.outputs[1]
         return self.cache[cache_key]
-
-    def vsaturate(self, vector, inherited_flag=0.):
-        absolute = self.vop('ABSOLUTE', vector)
-        values = self.split(absolute)
-        flag = self.lt(FLOAT_MAX, self.maximum(values[0], self.maximum(values[1], values[2])))
-        result = self.vop('MINIMUM', self.vop('MAXIMUM', vector, (-FLOAT_MAX,)*3), (FLOAT_MAX,)*3)
-        return result, (flag if isinstance(inherited_flag, Real) and inherited_flag == 0. else self.maximum(flag, inherited_flag))
 
     def vector(self, values):
         key = ("vector", *map(_key, values))
