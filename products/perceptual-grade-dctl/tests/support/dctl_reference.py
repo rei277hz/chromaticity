@@ -118,7 +118,7 @@ def apply(stage, values, controls):
         secondaries = ("cyan", "magenta", "yellow")
         return cone_reference.output(
             values, gamut=controls.get("outputGamut", 0),
-            limit=controls.get("limitToGamut", 1), inverse=controls.get("direction", 0),
+            limit=controls.get("limitToGamut", 1),
             thresholds=tuple(controls.get(color + "Threshold", .8) for color in secondaries),
             limits=tuple(controls.get(color + "Limit", 1.) for color in secondaries),
             roll_off=controls.get("rollOff", 1.2))

@@ -19,7 +19,7 @@ python_library(
         ":weights",
         "//libraries/color-core:runtime",
         "//libraries/perceptual-grade-core:model_code",
-        "//libraries/perceptual-grade-reference:runtime",
+        "//libraries/perceptual-grade-reference:model_code",
         "//third_party:colour-science",
         "//third_party:numpy",
         "//third_party/lut-fit:jax",

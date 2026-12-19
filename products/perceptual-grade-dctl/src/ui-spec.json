@@ -622,28 +622,5 @@
     "step": 0.01,
     "label_id": "output.rollOff",
     "tooltip_id": "output.tooltip.rollOff"
-  },
-  {
-    "stages": [
-      "output"
-    ],
-    "name": "direction",
-    "type": "DCTLUI_COMBO_BOX",
-    "default": 0,
-    "min": null,
-    "max": null,
-    "step": null,
-    "options": [
-      [
-        "PG_FORWARD",
-        "PG_INVERSE"
-      ],
-      [
-        "cone.forward",
-        "cone.inverse"
-      ]
-    ],
-    "label_id": "cone.direction",
-    "tooltip_id": "output.tooltip.direction"
   }
 ]

@@ -144,18 +144,18 @@ def output(physical, settings=OUTPUT_DEFAULTS, *, limit_to_gamut=True, gamut="ap
     _validate_output(limit_to_gamut, gamut)
     values = jnp.asarray(physical, dtype=jnp.float64)
     if not limit_to_gamut:
-        return values
+        return ap1_guard.decode(values)
     thresholds, limits, roll_off = _output_parts(settings)
-    return ap1_guard.limit(values, gamut, thresholds, limits, roll_off)
+    return ap1_guard.apply(values, gamut, thresholds, limits, roll_off)
 
 
 def reference_output(physical, settings=OUTPUT_DEFAULTS, *, limit_to_gamut=True, gamut="ap1"):
     _validate_output(limit_to_gamut, gamut)
     values = np.asarray(physical, dtype=np.float64)
     if not limit_to_gamut:
-        return values
+        return ap1_guard.reference_decode(values)
     settings = np.asarray(settings, dtype=np.float64)
     if (settings.shape != (len(OUTPUT_NAMES),) or not np.isfinite(settings).all()
             or np.any(settings < OUTPUT_LOWER) or np.any(settings > OUTPUT_UPPER)):
         raise ValueError("Expected seven in-range Output compression controls")
-    return ap1_guard.reference_limit(values, gamut, settings[:3], settings[3:6], settings[6])
+    return ap1_guard.reference_apply(values, gamut, settings[:3], settings[3:6], settings[6])

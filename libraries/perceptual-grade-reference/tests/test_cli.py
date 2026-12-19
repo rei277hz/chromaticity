@@ -27,7 +27,7 @@ class CLITests(unittest.TestCase):
             "half_influence_saturation": .25,
         }
         output = {"limit_to_gamut": False, "gamut": "rec2020"}
-        settings = Settings(warp=warp, output=output)
+        settings = Settings(warp=warp)
         model = Model(settings, "ACEScg")
         request = {
             "operation": "forward", "values": values, "space": "ACEScg",
@@ -50,3 +50,16 @@ class CLITests(unittest.TestCase):
             response = self.invoke({"values": [[.2, .2, .2]], **setting})
             with self.subTest(setting=setting):
                 self.assertNotEqual(response.returncode, 0)
+
+    def test_final_output_is_explicit_and_inverse_always_open(self):
+        rgb = [[-.4, 1., .2]]
+        request = {"values": rgb, "space": "ACEScg"}
+
+        def result(**options):
+            return json.loads(self.invoke({**request, **options}).stdout)["value"]
+
+        np.testing.assert_allclose(result(), rgb, atol=1.e-13)
+        np.testing.assert_allclose(result(output={}), [[0., 1., .2]], atol=1.e-13)
+        for output in ({}, {"gamut": "rec709", "cyan_limit": 1.6, "roll_off": 2.5}):
+            with self.subTest(output=output):
+                np.testing.assert_allclose(result(operation="inverse", output=output), rgb, atol=1.e-13)

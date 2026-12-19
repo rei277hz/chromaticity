@@ -308,7 +308,7 @@ class StageChainTests(unittest.TestCase):
         output_settings = dict(limitToGamut=0)
         graded_wire = current.copy()
         output_xyz = oracle.run("output", current, output_settings)
-        current = oracle.run("output", output_xyz, dict(output_settings, direction=1))
+        current = oracle.run("input_new", output_xyz)
         for stage, settings in reversed(stages):
             current = oracle.run(stage, current, dict(settings, direction=1))
         self.assert_wire_close(current, wire)
@@ -328,55 +328,13 @@ class StageChainTests(unittest.TestCase):
             settings = dict(limitToGamut=0)
             xyz = oracle.run(stage, samples, settings)
             self.assert_wire_close(xyz, reference.apply(stage, samples, settings))
-            inverse = dict(settings, direction=1)
-            restored = oracle.run(stage, xyz, inverse)
-            self.assert_wire_close(restored, reference.apply(stage, xyz, inverse))
+            restored = oracle.run("input_new", xyz)
             self.assert_wire_close(restored, samples)
 
-    def test_output_reverses_interior_colors_in_all_gamuts(self):
+    def test_output_follows_signed_decode_in_all_gamuts(self):
+        wire = cone.from_xyz(np.array([[.4, .1, .8], [1., .7, -.1], [2000., 1400., 730.]]))
         for gamut in range(3):
-            with self.subTest(gamut=gamut):
-                settings = dict(outputGamut=gamut)
-                height = .85 * cone.CUBE_WHITE_J
-                radius = .9 * height * cone.capacity_saturation(height, 1., 0., gamut)
-                wire = cone.response([height], [radius], [0.])
-                xyz = oracle.run("output", wire, settings)
-                self.assert_wire_close(xyz, cone.to_xyz(wire))
-                rgb = xyz @ cone.output_gamut_matrix(gamut).T
-                self.assertTrue(np.all((rgb >= 0.) & (rgb <= 1024.)))
-                inverse = dict(settings, direction=1)
-                restored = oracle.run("output", xyz, inverse)
-                self.assert_wire_close(restored, reference.apply("output", xyz, inverse))
-                self.assert_wire_close(restored, wire)
-
-    def test_output_aces_shoulder_matches_reference_and_inverts(self):
-        heights = np.array([60., 80.])
-        angles = np.deg2rad([30., 210.])
-        unit = np.column_stack((np.cos(angles), np.sin(angles)))
-        gamuts = (0, 0)
-        capacities = heights * np.array([
-            cone.capacity_saturation(height, *direction, gamut)
-            for height, direction, gamut in zip(heights, unit, gamuts)
-        ])
-        wire = cone.response(heights, 1.1 * capacities * unit[:, 0],
-                             1.1 * capacities * unit[:, 1])
-        settings = {
-            "magentaThreshold": .4, "yellowThreshold": .4, "cyanThreshold": .4,
-            "magentaLimit": 1.5, "yellowLimit": 1.5, "cyanLimit": 1.5,
-            "rollOff": 1.2,
-        }
-        actual = oracle.run("output", wire, settings)
-        expected = reference.apply("output", wire, settings)
-        self.assert_wire_close(actual, expected)
-        restored = oracle.run("output", actual, dict(settings, direction=1))
-        self.assert_wire_close(restored, wire)
-
-        hard_limited = oracle.run("output", wire)
-        source = cone.enter(wire)
-        compressed = cone.enter(cone.from_xyz(actual))
-        hard = cone.enter(cone.from_xyz(hard_limited))
-        source_chroma = np.linalg.norm(source.q[:, 1:], axis=-1)
-        compressed_chroma = np.linalg.norm(compressed.q[:, 1:], axis=-1)
-        hard_chroma = np.linalg.norm(hard.q[:, 1:], axis=-1)
-        self.assertTrue(np.all(compressed_chroma < source_chroma))
-        self.assertTrue(np.all(compressed_chroma < hard_chroma))
+            settings = dict(outputGamut=gamut, cyanThreshold=.4, magentaLimit=1.7,
+                            yellowLimit=1.2, cyanLimit=2., rollOff=.7)
+            self.assert_wire_close(oracle.run("output", wire, settings),
+                                   reference.apply("output", wire, settings))

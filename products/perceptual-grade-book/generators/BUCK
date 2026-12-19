@@ -67,7 +67,7 @@ FIGURES = [
     "adaptance-targets",
     "appearance-chroma",
     "warp-exposure-effectiveness",
-    "output-jc-compression",
+    "output-rgb-compression",
     "lut-input-grid",
     "lut-interpolation",
 ]

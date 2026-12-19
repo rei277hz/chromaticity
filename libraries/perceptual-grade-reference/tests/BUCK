@@ -19,6 +19,9 @@ python_test(
         deps = ["//libraries/perceptual-grade-reference:model_code"],
     )
     for name in [
+        "inverse_baking",
+        "model",
+        "inverse",
         "pole_spindle",
         "piecewise_spindle",
         "boundary_curves",
@@ -84,12 +87,9 @@ python_test(
         ],
     )
     for name in [
-        "inverse_baking",
         "tone_table",
         "appearance",
         "grading",
-        "model",
-        "inverse",
         "guards",
         "cube_guard",
         "hk_guard",
@@ -104,7 +104,7 @@ python_test(
     srcs = ["test_cli.py"],
     base_module = "tests.reference",
     resources = {"evaluate": "//libraries/perceptual-grade-reference:evaluate"},
-    deps = ["//libraries/perceptual-grade-reference:runtime"],
+    deps = ["//libraries/perceptual-grade-reference:model_code"],
 )
 
 python_test(

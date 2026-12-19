@@ -73,14 +73,19 @@ class StageTests(unittest.TestCase):
                 stages.output_to_unit(controls)
 
     def test_all_native_gradients_against_reference_perturbations(self):
-        weights = np.random.default_rng(706).normal(size=self.samples.shape)
+        # The exact neutral has no unique eccentricity tangent. Compare
+        # central differences on chromatic rows and check all rows for finiteness.
+        samples = self.samples[np.any(self.samples[:, 1:] != 0., axis=1)]
+        jac = jax.jacrev(lambda t: jnp.sum(stages.output(stages.apply(self.samples, t))))
+        self.assertTrue(np.isfinite(jac(stages.DEFAULTS)).all())
+        weights = np.random.default_rng(706).normal(size=samples.shape)
 
         def loss(theta):
-            return jnp.sum(weights * stages.output(stages.apply(self.samples, theta)))
+            return jnp.sum(weights * stages.output(stages.apply(samples, theta)))
 
         def score(theta):
             return np.sum(weights * stages.reference_output(
-                stages.reference_apply(self.samples, theta)))
+                stages.reference_apply(samples, theta)))
 
         for source_theta in (self.sliders, stages.DEFAULTS):
             theta = source_theta.copy()
@@ -114,7 +119,8 @@ class StageTests(unittest.TestCase):
         ratios = jnp.array([0., .4, .8, 1., 1.25, 2.])
 
         def mapped(params):
-            return ap1_guard._compress_ratio(ratios, *params)
+            rgb = jnp.stack((1. - ratios, jnp.ones_like(ratios), jnp.zeros_like(ratios)), axis=-1)
+            return 1. - ap1_guard.compress(rgb, *params)[:, 0]
 
         for params in ([1., 1., .5], [.8, 1., .5], [1., 2., .5]):
             params = jnp.array(params)

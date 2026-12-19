@@ -1,68 +1,55 @@
-# J–C gamut compression at Output
+# RGB gamut compression at Output
 
-After Appearance, the grading chart closes to physical cone responses.
-Resolve, the reference model, the LUT fitter and Blender share one Output
-mapping. Turning Limit to Gamut off bypasses both compression and clipping
-and preserves the signed open-range decode.
+Decode the closed cone responses to signed linear color first. Output operates
+in the selected linear RGB space. Resolve and the reference XYZ adapter offer
+AP1, Rec.2020 and Rec.709. The AP1 conversion uses Bradford adaptation between
+D65 and ACES white. The full fitter defaults to AP1 and also supports Rec.2020 and Rec.709.
+Blender uses the scene working space.
+With **Limit to Gamut** off, Output leaves signed values unchanged.
 
-## Boundary capacity
+## Measure each channel against the peak
 
-With limiting on, Output changes chroma \(C\) along a ray of constant
-achromatic lightness \(J_A\) and hue. The atlas supplies boundary chroma
-\(C_b\) for this ray in the target RGB cube \([0,1024]^3\). At or below
-black, Output returns black. At or above cube white, it returns cube white.
-A neutral between those endpoints retains its lightness.
+Let \(A=\max(R,G,B)\). With limiting enabled, a nonpositive peak maps to
+black. Otherwise, for each channel \(c\), define its deficit as \(d=1-c/A\).
+A peak channel has deficit zero, a zero channel has deficit one, and negative
+channels have deficits above one.
 
-The curve's controls follow the selected gamut. Decode the boundary color to
-RGB, let \(A=\max(R,G,B)\), and define the deficits
-\(d=(A-R,A-G,A-B)\). The weights for Cyan, Magenta and Yellow are
+| Control pair | Channel | RGB at deficit one with both other channels at one |
+|---|---|---|
+| Cyan | Red | (0, 1, 1) |
+| Magenta | Green | (1, 0, 1) |
+| Yellow | Blue | (1, 1, 0) |
 
-$$
-w_C=\frac{d_R^4}{D},\qquad
-w_M=\frac{d_G^4}{D},\qquad
-w_Y=\frac{d_B^4}{D},\qquad
-D=d_R^4+d_G^4+d_B^4.
-$$
+Each pair acts independently. Every peak channel is preserved, including ties.
+Multiplying the input by a positive scalar scales the result by the same
+factor. There is no upper gamut ceiling. Hue and perceptual lightness can
+change as the weaker channels rise.
 
-If \(D=0\), use equal thirds. Two equal largest deficits have equal weights.
-Each weight is nonnegative and the weights sum to one. The
-weighted Threshold \(T\) and Limit \(L\) therefore stay within the ranges
-of the respective slider values. For example, at a magenta secondary the
-green deficit dominates and selects the Magenta pair.
+## Shape the shoulder
 
-## Parametric shoulder
-
-Write \(x=C/C_b\) for input chroma relative to local capacity, \(y\) for
-the output ratio and \(p\) for Roll-off. At the default \(L=1\), or at
-\(T=1\), Output clips at the boundary, \(y=\min(x,1)\). Otherwise, \(y=x\)
-up to \(T\), and \(y=1\) at or above \(L\). Between those points,
+For a channel's Threshold \(T\), Limit \(L\) and the shared Roll-off \(p\),
+\(T=1\) or \(L=1\) gives \(c'=\max(c,0)\). Otherwise leave the channel
+unchanged through \(d=T\) and return zero at and beyond \(d=L\). Inside
+the shoulder let \(w=1-T\), \(e=w-c/A\) and \(k=1-(w/(L-T))^p\). Then
 
 $$
-k=1-\left(\frac{1-T}{L-T}\right)^p,\qquad
-y=T+\frac{x-T}{\left(1+k\left(\frac{x-T}{1-T}\right)^p\right)^{1/p}}.
+c'=\max\left(c,0,A\left[w-\frac{e}{(1+k(e/w)^p)^{1/p}}\right]\right).
 $$
 
-The result has chroma \(yC_b\). A final check corrects a radius that would
-cross an RGB cube face because of atlas interpolation. The
-[inverse](../development/forward-inverse-math.md#output-inverse) recovers
-unclipped colors on both the identity segment and the shoulder.
+The implementation compares \(c\) with \(Aw\) and \(A(1-L)\) before dividing.
+This keeps a tiny positive peak paired with a large negative channel out of
+the ratio calculation. The maximum protects positive channels against
+roundoff at the join.
 
-The shoulder uses the ACES 1.3 parametric equation. ACES applies it to each
-AP1 channel's distance below the largest channel, normalized by the magnitude
-of that largest channel. Here a single ratio \(C/C_b\) sets the distance for
-the whole color. A color can exceed an ACES channel threshold while its J–C
-ratio is still below that same number. Even above the threshold, the two
-measures can put that color at different points on the shoulder. The same
-slider values can therefore produce less compression here, depending on
-the color and the target gamut.
+![Red deficit before and after RGB Output](../assets/figures/output-rgb-compression.svg)
 
-## Resolve XYZ Output
+<p class="figure-caption">Green and blue stay at one. The three Cyan Threshold curves use Cyan Limit 1.25 and Roll-off 1.2. Lowering the threshold starts the lift sooner. At the default Limit of 1, negative red clips to zero.</p>
 
-XYZ Output returns scene-linear XYZ D65. Resolve and the reference default
-to ACEScg (AP1) and also support linear Rec.2020 and linear Rec.709. Blender
-uses the scene working space for the boundary. Stack entries exchange
-open-range RGB and Blender applies Output once to the final result.
+## Apply Output once
 
-![J–C Output compression at fixed lightness and hue](../assets/figures/output-jc-compression.svg)
-
-<p class="figure-caption">Input and output chroma are shown as multiples of local boundary capacity. At Limit 1.25 and Roll-off 1.2, lowering Threshold starts the shoulder sooner. All three curves reach the boundary at 1.25. Limit 1.0 gives hard clipping.</p>
+The reference `Model`, `Stack` and `BakeStack` operate on open color.
+Use `output_rgb` on the result in the chosen RGB space or `output_xyz` on
+XYZ D65. A Blender Grade or Stack node owns the final settings. Its shared
+Grade resources and Stack LUT therefore remain reusable across Output edits.
+Clipping loses information, so [inverse grading](../development/forward-inverse-math.md)
+works on the open transform and never reverses Output.

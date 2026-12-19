@@ -5,16 +5,11 @@ runs with `buck2 run --remote-only //libraries/perceptual-grade-reference:evalua
 The [source-package README](src/README.md#settings-contract) describes the
 current settings contract and stage equations.
 
-The reference implements the DCTL model in the order Linear → Warp → Tone →
-Adaptance → Appearance → Output. Exposure effectiveness is shaped in Warp by
-the six hue-anchor controls. Output converts physical cone responses to XYZ
-and optionally applies a horizontal gamut limit. The RGB adapter and limiter
-gamut are independent. Lean proves round trips for signed paths with limiting
-off and for points inside the fitted-atlas limiter with limiting on. The
-limiter proof treats the atlas as an input and does not prove that runtime
-interpolation conservatively bounds the RGB cube. The numerical model uses
-the same fitted atlas and RGB face correction as Resolve. Clipped points are
-outside the inverse domain.
+The reference evaluates a signed Grade in Linear → Warp → Tone → Adaptance →
+Appearance order. A Stack composes open Grades in either direction. Apply
+forward Output once to the final result when required. It works in the
+selected linear RGB gamut and has no upper brightness limit. Lean proves
+the reset, black, peak and channel bounds of the real-valued map.
 
 The package has no required Blender dependency. Its `BakeStack`
 uses the current CPU `Stack` model. GPU baking reports that the current stages

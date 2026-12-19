@@ -176,8 +176,7 @@ class ProofTests(unittest.TestCase):
             'unified_ray_height_unique', 'unified_ray_gain', 'unified_chroma_tone_inverse_exists_unique',
         })
         required.update({
-            'output_capacity_identity', 'output_cutoff_le_atlas',
-            'output_capacity_rejects_clipped', 'output_limiter_capacity_left_inverse',
+            'output_black', 'output_reset', 'output_peak', 'output_bounds', 'output_unbounded',
         })
         self.assertLessEqual({'PerceptualGrade.'+name for name in required}, set(report['theorems']))
         correspondence = (RESOURCES / 'README.md').read_text().partition('## Machine-checked theorem correspondence')[2]

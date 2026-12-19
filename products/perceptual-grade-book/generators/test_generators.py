@@ -24,8 +24,8 @@ class GeneratorsTest(unittest.TestCase):
         self.assertEqual(data['lut_maximum'], 1024.0)
         self.assertEqual(data['warp_exposure_effectiveness'], {
             'half_influence_saturation': 0.25})
-        self.assertEqual(data['output_jc_compression'], {
-            'lightness': 80.0, 'input_hue_degrees': 0.0, 'gamut': 'ap1',
+        self.assertEqual(data['output_rgb_compression'], {
+            'channel': 'red', 'peak': 1.0, 'gamut': 'ap1',
             'thresholds': [0.4, 0.6, 0.8], 'limit': 1.25,
             'roll_off': 1.2, 'hard_limit': 1.0})
         self.assertEqual(data['appearance_example'], {
@@ -51,7 +51,7 @@ class GeneratorsTest(unittest.TestCase):
             (warp['saturation']**2 + .25**2), atol=1e-13)
         self.assertEqual(warp['effectiveness'][0], 0.)
         self.assertGreater(warp['effectiveness'][-1], .98)
-        output = np.genfromtxt(root / 'tables/output-jc-compression.dat', names=True)
+        output = np.genfromtxt(root / 'tables/output-rgb-compression.dat', names=True)
         ratio = output['input_ratio']
         np.testing.assert_allclose(output['hard_limit'], np.minimum(ratio, 1.), atol=1e-12)
         for threshold in (.4, .6, .8):
@@ -67,7 +67,7 @@ class GeneratorsTest(unittest.TestCase):
         figures = json.loads((root / 'figures.json').read_text())['figures']
         scopes = {figure['id']: figure['scope'] for figure in figures}
         expected = {'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
-                    'appearance-chroma', 'warp-exposure-effectiveness', 'output-jc-compression',
+                    'appearance-chroma', 'warp-exposure-effectiveness', 'output-rgb-compression',
                     'lut-input-grid', 'lut-interpolation'}
         self.assertEqual(set(scopes), expected)
         self.assertEqual(set(scopes.values()), {'current-reference'})
@@ -80,7 +80,7 @@ class GeneratorsTest(unittest.TestCase):
         inputs = json.loads((root / 'manifest.json').read_text())['inputs']
         for name in ('reference/dctl_stages.py', 'reference/output.py', 'reference/warp6.py',
                      'reference/model.py', 'reference/responses.py',
-                     'reference/appearance.py', 'reference/unified_chroma.py',
+                     'color-core/rgb_output.py', 'reference/appearance.py', 'reference/unified_chroma.py',
                      'reference/grading.py', 'blender-kernel/lut.py'):
             self.assertIn(name, inputs)
 

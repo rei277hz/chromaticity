@@ -1,94 +1,68 @@
 import PerceptualGrade.Basic
 
-/- Horizontal gamut limiting and the strict inverse domain. The sampled
-   capacity atlas is an input to this argument. -/
+/- The forward map for one component c with RGB maximum A. -/
 namespace PerceptualGrade
 noncomputable section
-open Set
 
-structure OutputBoundary where
-  atlas : ℝ → ℝ
-  rgb : ℝ × ℝ → Fin 3 → ℝ
-  faceScale : ℝ → ℝ → ℝ
+def outputShoulder (A c T L p : ℝ) : ℝ :=
+  let w := 1 - T
+  let e := max 0 (w - c / A)
+  let k := 1 - (w / (L - T)) ^ p
+  e / (1 + k * (e / w) ^ p) ^ (1 / p)
 
-def strictOutputCubeInterior (rgb : Fin 3 → ℝ) : Prop :=
-  ∀ i, 0 < rgb i ∧ rgb i < 1024
+def outputChannel (A c T L p : ℝ) : ℝ :=
+  if A ≤ 0 then 0 else
+  if L = 1 ∨ T = 1 then max c 0 else
+  if A * (1 - T) ≤ c then c else
+  if c ≤ A * (1 - L) then 0 else
+  max (max c 0) (A * (1 - T - outputShoulder A c T L p))
 
-def outsideOutputCube (rgb : Fin 3 → ℝ) : Prop :=
-  ∃ i, rgb i < 0 ∨ 1024 < rgb i
+theorem output_black (A c T L p : ℝ) (h : A ≤ 0) :
+    outputChannel A c T L p = 0 := by
+  simp [outputChannel, h]
 
-open scoped Classical
+theorem output_reset (A c T p : ℝ) (hc : c ≤ A) :
+    outputChannel A c T 1 p = max c 0 := by
+  by_cases h : A ≤ 0
+  · simp [outputChannel, h, max_eq_right (hc.trans h)]
+  · simp [outputChannel, h]
 
-def outputFaceRepair (b : OutputBoundary) (height radius : ℝ) : ℝ :=
-  if outsideOutputCube (b.rgb (height, radius)) then
-    radius * min 1 (max 0 (b.faceScale height radius))
-  else radius
+theorem output_peak (A T L p : ℝ) (hA : 0 < A) (hT : 0 ≤ T) :
+    outputChannel A A T L p = A := by
+  have h : A * (1 - T) ≤ A := mul_le_of_le_one_right hA.le (by linarith)
+  simp [outputChannel, not_le.mpr hA, h, max_eq_left hA.le]
 
-def outputCapacityCutoff (b : OutputBoundary) (height : ℝ) : ℝ :=
-  outputFaceRepair b height (b.atlas height)
+theorem output_unbounded (B T L p : ℝ) (hT : 0 ≤ T) :
+    ∃ A : ℝ, B < outputChannel A A T L p := by
+  refine ⟨max B 0 + 1, ?_⟩
+  rw [output_peak _ _ _ _ (by positivity) hT]
+  linarith [le_max_left B (0 : ℝ)]
 
-theorem output_cutoff_le_atlas (b : OutputBoundary) (height : ℝ)
-    (hatlas : 0 ≤ b.atlas height) :
-    outputCapacityCutoff b height ≤ b.atlas height := by
-  unfold outputCapacityCutoff outputFaceRepair
+theorem output_bounds (A c T L p : ℝ) (hA : 0 < A) (hc : c ≤ A)
+    (ht : 0 ≤ T) (ht' : T ≤ 1) (hl : 1 ≤ L) (hp : 0 < p) :
+    0 ≤ outputChannel A c T L p ∧ outputChannel A c T L p ≤ A := by
+  have hw : 0 ≤ 1 - T := by linarith
+  have hmax : max c 0 ≤ A := max_le hc hA.le
+  have hwA : A * (1 - T) ≤ A := mul_le_of_le_one_right hA.le (by linarith)
+  unfold outputChannel
+  simp only [ite_eq_right (not_le.mpr hA)]
   split
-  · exact mul_le_of_le_one_right hatlas (min_le_left _ _)
-  · exact le_rfl
-
-def horizontalOutputLimit (b : OutputBoundary) (white : ℝ)
-    (p : ℝ × ℝ) : ℝ × ℝ :=
-  if p.1 ≤ 0 then (0, 0) else
-  if white ≤ p.1 then (white, 0) else
-  if p.2 = 0 then p else
-  (p.1, outputFaceRepair b p.1 (min (b.atlas p.1) p.2))
-
-def horizontalOutputInterior (b : OutputBoundary) (p : ℝ × ℝ) : Prop :=
-  0 ≤ p.2 ∧ strictOutputCubeInterior (b.rgb p) ∧
-    (p.2 = 0 ∨ p.2 < outputCapacityCutoff b p.1)
-
-def horizontalOutputInverse (b : OutputBoundary) (white : ℝ)
-    (p : ℝ × ℝ) : Option (ℝ × ℝ) :=
-  if p.1 ∈ Ioo (0 : ℝ) white ∧ horizontalOutputInterior b p then some p else none
-
-theorem output_capacity_identity (b : OutputBoundary) (white : ℝ) (p : ℝ × ℝ)
-    (hheight : p.1 ∈ Ioo (0 : ℝ) white) (hatlas : 0 ≤ b.atlas p.1)
-    (hinterior : horizontalOutputInterior b p) :
-    horizontalOutputLimit b white p = p := by
-  rw [horizontalOutputLimit, ite_eq_right (not_le_of_gt hheight.1),
-    ite_eq_right (not_le_of_gt hheight.2)]
-  by_cases h : p.2 = 0
-  · exact ite_eq_left h
-  have hlt := lt_of_lt_of_le (hinterior.2.2.resolve_left h)
-    (output_cutoff_le_atlas b p.1 hatlas)
-  have hinside : ¬ outsideOutputCube (b.rgb p) := by
-    intro houtside
-    obtain ⟨i, hi⟩ := houtside
-    rcases hi with hlow | hhigh
-    · exact (not_lt_of_ge (hinterior.2.1 i).1.le) hlow
-    · exact (not_lt_of_ge (hinterior.2.1 i).2.le) hhigh
-  rw [ite_eq_right h, min_eq_right hlt.le, outputFaceRepair, ite_eq_right hinside]
-
-theorem output_limiter_capacity_left_inverse (b : OutputBoundary)
-    (white : ℝ) (p : ℝ × ℝ) (hheight : p.1 ∈ Ioo (0 : ℝ) white)
-    (hatlas : 0 ≤ b.atlas p.1) (hinterior : horizontalOutputInterior b p) :
-    horizontalOutputInverse b white (horizontalOutputLimit b white p) = some p := by
-  rw [output_capacity_identity b white p hheight hatlas hinterior,
-    horizontalOutputInverse, ite_eq_left (And.intro hheight hinterior)]
-
-theorem output_capacity_rejects_clipped (b : OutputBoundary)
-    (white height radius : ℝ) (hheight : height ∈ Ioo (0 : ℝ) white)
-    (hradius : 0 < radius) (hclip : b.atlas height ≤ radius)
-    (hne : outputCapacityCutoff b height ≠ 0) :
-    horizontalOutputInverse b white
-      (horizontalOutputLimit b white (height, radius)) = none := by
-  have hmap : horizontalOutputLimit b white (height, radius) =
-      (height, outputCapacityCutoff b height) := by
-    simp only [horizontalOutputLimit, not_le_of_gt hheight.1, not_le_of_gt hheight.2,
-      hradius.ne', ↓reduceIte, min_eq_left hclip, outputCapacityCutoff]
-  rw [hmap, horizontalOutputInverse]
-  apply ite_eq_right
-  intro h
-  exact lt_irrefl _ (h.2.2.2.resolve_left hne)
+  · exact ⟨le_max_right _ _, hmax⟩
+  split
+  · rename_i h
+    exact ⟨(mul_nonneg hA.le hw).trans h, hc⟩
+  split
+  · exact ⟨le_rfl, hA.le⟩
+  have hratio : (1 - T) / (L - T) ≤ 1 := by
+    apply div_le_one_of_le₀ <;> linarith
+  have hk : 0 ≤ 1 - ((1 - T) / (L - T)) ^ p :=
+    sub_nonneg.mpr (Real.rpow_le_one (div_nonneg hw (by linarith)) hratio hp.le)
+  have hs : 0 ≤ outputShoulder A c T L p := by
+    unfold outputShoulder
+    dsimp
+    positivity
+  exact ⟨(le_max_right c 0).trans (le_max_left _ _),
+    max_le hmax ((mul_le_mul_of_nonneg_left (sub_le_self _ hs) hA.le).trans hwA)⟩
 
 end
 end PerceptualGrade

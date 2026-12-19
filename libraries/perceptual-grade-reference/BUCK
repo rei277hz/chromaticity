@@ -76,7 +76,7 @@ python_binary(
     name = "evaluate",
     main_module = "color_tools.perceptual_grade_reference.cli",
     visibility = ["PUBLIC"],
-    deps = [":runtime"],
+    deps = [":model_code"],
 )
 
 export_file(

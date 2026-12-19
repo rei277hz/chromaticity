@@ -8,9 +8,7 @@ from .stack import Stack
 class BakeStack(Stack):
     """Bake current ``Settings`` through the analytic Stack implementation.
 
-    The former reference shader encoded the older Unified Chroma and tonal-web
-    schema. GPU baking needs a shader for the current six-stage model, so GPU
-    requests fail explicitly until that shader is available.
+    GPU requests fail explicitly until an open Grade shader is available.
     """
 
     def bake_native(self, values, backend="CPU", checkpoint=None, program=None):

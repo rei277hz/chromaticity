@@ -125,8 +125,7 @@ class Warp6Tests(unittest.TestCase):
 
     def test_stack_uses_each_entrys_exposure_pivot_in_both_directions(self):
         stops = (.5, -.125, .5, -.25, -.5, .125)
-        settings = [Settings(warp=dict(exposure_stops=stops, half_influence_saturation=half),
-                             output={"limit_to_gamut": False}) for half in (.05, 1.)]
+        settings = [Settings(warp=dict(exposure_stops=stops, half_influence_saturation=half)) for half in (.05, 1.)]
         points = np.array([[.22, .18, .17], [.18, .22, .2], [.21, .21, .21]])
         directions = ("FORWARD", "INVERSE")
         first = Stack(settings, directions).apply_native(points)

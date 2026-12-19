@@ -1,8 +1,8 @@
-"""Full Grade fit with unified J–C gamut compression and limiting."""
+"""Full Grade fit with forward RGB Output."""
 import jax.numpy as jnp
 import numpy as np
 
-from . import ap1_guard, chart, joint, stages, tone, warp
+from . import chart, joint, stages, tone, warp
 
 
 WARP = slice(len(joint.NAMES), len(joint.NAMES) + len(warp.NAMES))
@@ -49,8 +49,7 @@ def physical_chart(graded_ap1, theta, black_j=None):
 
 def guarded_ap1(graded_ap1, theta, black_j=None, *, limit_to_gamut=True, gamut="ap1"):
     physical = physical_chart(graded_ap1, theta, black_j)
-    output_chart = stages.output(physical, theta[OUTPUT], limit_to_gamut=limit_to_gamut, gamut=gamut)
-    return ap1_guard.decode(output_chart)
+    return stages.output(physical, theta[OUTPUT], limit_to_gamut=limit_to_gamut, gamut=gamut)
 
 
 def reference_physical_chart(graded_ap1, theta):
@@ -62,6 +61,5 @@ def reference_physical_chart(graded_ap1, theta):
 
 def reference_guarded_ap1(graded_ap1, theta, *, limit_to_gamut=True, gamut="ap1"):
     physical = reference_physical_chart(graded_ap1, theta)
-    output_chart = stages.reference_output(physical, theta[OUTPUT],
-                                          limit_to_gamut=limit_to_gamut, gamut=gamut)
-    return ap1_guard.reference_decode(output_chart)
+    return stages.reference_output(physical, theta[OUTPUT],
+                                   limit_to_gamut=limit_to_gamut, gamut=gamut)

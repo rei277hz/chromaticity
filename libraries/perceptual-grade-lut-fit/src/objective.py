@@ -43,7 +43,7 @@ def loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None,
     return jnp.average(jnp.sum(residual * residual, axis=-1), weights=weights)
 
 
-# The selected boundary is fixed throughout a fit and has no slider derivatives.
+# The RGB space and limiting switch stay fixed throughout a fit.
 compiled_shape = jax.jit(shape, static_argnames=_OUTPUT_OPTIONS)
 value_and_gradient = jax.jit(jax.value_and_grad(loss), static_argnames=_OUTPUT_OPTIONS)
 

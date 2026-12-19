@@ -1,4 +1,4 @@
-"""Grade Linear and Tone with the native AP1 guard."""
+"""Grade Linear and Tone with reset AP1 Output."""
 import jax.numpy as jnp
 import numpy as np
 

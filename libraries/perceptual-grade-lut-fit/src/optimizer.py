@@ -244,7 +244,7 @@ def finish(cube_path, output_dir, worker_results, variant="linear", weights=None
         "grade": {
             "linear": "D65 XYZ Linear only; Y=1 corresponds to 203 cd/m²",
             "linear-tone": "D65 XYZ Linear + continuous Tone and native AP1 cube projection",
-            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance and horizontal gamut limiting",
+            "full": "Linear, Warp, continuous Tone, Adaptance, Appearance and RGB deficit compression",
         }[variant],
         "ocio": {"version": oracle.ocio.__version__, "config": oracle.CONFIG, "display": oracle.DISPLAY,
                  "view": oracle.VIEW, "processor_input": "ACEScg"},

@@ -8,7 +8,6 @@ from itertools import product
 import numpy as np
 from ..color_core.scaled import Scalar as S, dot, total
 from .responses import compress, uncompress, Response, GAMMA
-from .output import OutputDomainError
 
 BOUND = float(2**20)
 TOLERANCE = 2e-10
@@ -180,9 +179,6 @@ def solve(model, xyz, forward=None):
             if error <= TOLERANCE:
                 out[index], errors[index], statuses[index] = preimage, error, 'root'
                 continue
-        except OutputDomainError:
-            # Clipped points have no unique preimage.
-            continue
         except (ValueError, FloatingPointError, np.linalg.LinAlgError):
             pass
         # Exact linear/reset paths still obey the full-forward acceptance test.

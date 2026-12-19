@@ -4,12 +4,9 @@ import json
 from pathlib import Path
 import tomllib
 
-import numpy as np
 from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
-from color_tools.perceptual_grade_reference.cube import white_response
 from color_tools.perceptual_grade_reference.responses import GAMMA
-from color_tools.color_core.output_capacity import BOUNDARY_MARGIN, capacity_table, cube_white_xyz, emit_table_source
 from .stages import DCTL_STAGES
 
 
@@ -29,7 +26,7 @@ STAGE_HEADERS = {
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
     "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
-    "output": ("cone_chart", "cone_output"),
+    "output": ("cone_output",),
 }
 
 
@@ -125,32 +122,24 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def output_gamut_source(fl, aw):
+def output_gamut_source():
+    """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
     def vector(values):
         return "make_float3(" + ", ".join(map(number, values)) + ")"
 
     def matrix_literal(matrix):
         return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
 
-    lines = ["typedef struct { ColorMat high; ColorMat low; } PGOutputGamut;",
+    lines = ["typedef struct { ColorMat to_rgb; ColorMat to_xyz; } PGOutputGamut;",
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
-    matrices = []
     # Match the order of the Output Gamut combo box.
     for index, space in enumerate(("ACEScg", "Linear Rec.2020", "Linear Rec.709")):
         to_white = linear.bradford(linear.D65, linear.white(space))
-        matrix = np.array(linear.mm(linear.xyz_to_rgb(space), to_white))
-        matrices.append(matrix)
-        high = matrix.astype("f4").astype(float)
+        to_rgb = linear.mm(linear.xyz_to_rgb(space), to_white)
         branch = ("if (gamut == 0)", "else if (gamut == 1)", "else")[index]
-        lines.extend((f"    {branch} {{", f"        result.high = {matrix_literal(high)};",
-                      f"        result.low = {matrix_literal(matrix - high)};", "    }"))
+        lines.extend((f"    {branch} {{", f"        result.to_rgb = {matrix_literal(to_rgb)};",
+                      f"        result.to_xyz = {matrix_literal(linear.inverse(to_rgb))};", "    }"))
     lines.extend(("    return result;", "}"))
-    lines.append(f"#define PG_CUBE_WHITE_XYZ {vector(cube_white_xyz(matrices))}")
-    lines.append(f"#define PG_OUTPUT_BOUNDARY_MARGIN {number(BOUNDARY_MARGIN)}")
-    white_j = 100. * (3.05 * white_response(fl) / aw) ** GAMMA
-    lines.append(f"#define PG_CUBE_WHITE_J {number(white_j)}")
-    tables = [capacity_table(fl, aw, matrix, white_j) for matrix in matrices]
-    lines.append(emit_table_source(tables))
     return "\n".join(lines) + "\n"
 
 
@@ -179,7 +168,7 @@ def stage_call(stage):
     if stage == "output":
         return "", ("pg_cone_output(pixel, limitToGamut, outputGamut, "
                     "make_float3(cyanThreshold, magentaThreshold, yellowThreshold), "
-                    "make_float3(cyanLimit, magentaLimit, yellowLimit), rollOff, direction)")
+                    "make_float3(cyanLimit, magentaLimit, yellowLimit), rollOff)")
     raise ValueError(f"Unknown DCTL stage {stage}")
 
 
@@ -237,7 +226,7 @@ def main():
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
         if stage == "output":
-            helpers += output_gamut_source(fl, aw)
+            helpers += output_gamut_source()
         headers = STAGE_HEADERS[stage]
         numerical = common + helpers + "".join(header(name) for name in headers)
         body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)

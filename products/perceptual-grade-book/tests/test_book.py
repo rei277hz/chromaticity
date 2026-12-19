@@ -17,7 +17,7 @@ from pg_book_build import assemble, languages, parts, site, zip_utils
 
 NUMERICAL_CHARTS = {
     'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
-    'appearance-chroma', 'warp-exposure-effectiveness', 'output-jc-compression', 'lut-input-grid',
+    'appearance-chroma', 'warp-exposure-effectiveness', 'output-rgb-compression', 'lut-input-grid',
     'lut-interpolation',
 }
 CHART_PATHS = {
@@ -358,9 +358,9 @@ class BookTests(unittest.TestCase):
         self.assertIn('## Six-anchor Warp', color)
         self.assertIn('## Adaptance', color)
         self.assertIn('## Appearance', color)
-        self.assertIn('## Boundary capacity', guard)
-        self.assertIn('## Parametric shoulder', guard)
-        self.assertIn('## Resolve XYZ Output', guard)
+        self.assertIn('## Measure each channel against the peak', guard)
+        self.assertIn('## Shape the shoulder', guard)
+        self.assertIn('## Apply Output once', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
         self.assertIn('0.015507796089266005', tone)

@@ -7,7 +7,7 @@ from the package root.
 
 ```python
 from color_tools.perceptual_grade_reference import (
-    LinearSettings, Model, OutputSettings, Settings, Warp6Settings,
+    LinearSettings, Model, OutputSettings, Settings, Warp6Settings, output_rgb,
 )
 
 settings = Settings(
@@ -15,11 +15,11 @@ settings = Settings(
     warp=Warp6Settings(
         exposure_stops=(0.25, 0., 0., 0., 0., -0.25),
     ),
-    output=OutputSettings(gamut="ap1", cyan_limit=1.2, magenta_limit=1.3),
 )
-model = Model(settings)
+model = Model(settings, space="ACEScg")
 rgb = model.forward([[0.18, 0.18, 0.18]])
 restored = model.inverse(rgb)
+finished = output_rgb(rgb, OutputSettings(cyan_limit=1.2, magenta_limit=1.3))
 ```
 
 Run the JSON CLI through Buck2 with remote execution.
@@ -30,18 +30,14 @@ buck2 run --remote-only //libraries/perceptual-grade-reference:evaluate
 
 ## Processing model
 
-The stages run Linear → Warp → Tone → Adaptance → Appearance → Output.
-Output converts physical cone responses to XYZ and optionally limits them to
-the selected RGB cube. The RGB adapter can be Linear Rec.709, Linear Rec.2020,
-or ACEScg. The limiter gamut is selected independently of that adapter.
+An open Grade runs Linear → Warp → Tone → Adaptance → Appearance. It decodes
+the physical cone responses to signed XYZ D65 at a 203-nit viewing reference.
+RGB adapters support Linear Rec.709, Linear Rec.2020 and ACEScg.
 
-The model uses D65 and a 203-nit viewing reference. It accepts finite signed
-RGB and XYZ inputs and keeps HDR values in the opened grading chart until
-Output. The limiter is enabled by default for AP1. It maps chroma against
-the local J–C boundary while preserving lightness and hue.
-The clipped black and shared cube-white endpoints have no unique inverse.
-Limited inverse evaluation also requires a strict RGB interior point and
-chroma below the repaired capacity.
+The CLI returns this open result by default. On forward requests an explicit
+`output` object applies Output once. An empty object selects reset AP1.
+Inverse requests always solve for the open Grade and ignore Output settings.
+Clipped or compressed colors cannot in general be recovered.
 
 Inverse evaluation reports a normalized forward residual and a `root`,
 `approximate`, or `invalid` status for each input. The deterministic search
@@ -58,7 +54,7 @@ does not prove global reachability or enumerate every root.
 | Appearance | `saturation_contrast`, `saturation_pivot`, `shadow_chroma`, `highlight_chroma`, `tone_crossover`, `tone_crossover_width` | Contrast defaults to 1. Other defaults and ranges follow the corresponding dataclass fields. |
 | Output | `limit_to_gamut`, `gamut`, `cyan_threshold`, `magenta_threshold`, `yellow_threshold`, `cyan_limit`, `magenta_limit`, `yellow_limit`, `roll_off` | Limiting defaults to true. Gamut defaults to `ap1` and accepts `rec2020` or `rec709`. Thresholds default to 0.8 in [0, 1], limits to 1 in [1, 2], and Roll-off to 1.2 in [0.5, 4]. |
 
-Each stage accepts a nested dictionary with the same names as its Python
+Each Grade stage accepts a nested dictionary with the same names as its Python
 dataclass fields. In a CLI request, place all Output fields under `output`.
 
 ## Warp Exposure
@@ -80,37 +76,21 @@ transform, then uses the recovered incoming saturation to reverse exposure.
 
 ## Output limiter
 
-`output_xyz(responses, settings)` converts physical response triples to XYZ.
-It accepts an `OutputSettings` object or dictionary.
-Passing `inverse=True` converts XYZ back to response triples
-when they lie in the strict inverse domain. `OutputDomainError` signals an
-inadmissible target. The model marks such inverse rows invalid, and the CLI
-encodes their value and residual as JSON `null`.
+`output_rgb(rgb, settings)` operates directly on selected-gamut linear RGB.
+`output_xyz(xyz, settings)` takes XYZ D65, maps through the selected gamut,
+and returns XYZ D65. The ACEScg transform uses Bradford adaptation. Both
+functions accept an `OutputSettings` instance. Bypass preserves signed input.
 
-At each lightness and hue, Output looks up the boundary chroma and decodes
-that point to the selected gamut's RGB. Each channel's deficit from the
-largest channel, raised to the fourth power and normalized across channels,
-gives the weight for cyan, magenta, or yellow respectively. These weights
-blend both Threshold and Limit. The ACES 1.3 shoulder acts on chroma divided
-by the boundary chroma. For input ratio `x`, blended Threshold `t`, blended
-Limit `l`, and Roll-off `p`, it evaluates
+For peak A ≤ 0 the result is black. Otherwise Cyan, Magenta and Yellow act
+independently on red, green and blue deficits d = 1 − channel/A. For d ≤ T
+the channel stays unchanged. For d ≥ L it becomes zero. T = 1 or L = 1
+clips negative values to zero. Between the endpoints the result is
 
-```text
-w = 1 − t
-k = 1 − (w / (l − t))^p
-f(x) = t + (x − t) / (1 + k ((x − t) / w)^p)^(1/p)
-```
+    w = 1 − T
+    k = 1 − (w / (L − T))^p
+    channel = A (w − (d − T) / (1 + k ((d − T) / w)^p)^(1/p))
 
-The shoulder starts at Threshold and maps Limit exactly to the boundary.
-Higher inputs clip there. Limit 1 or Threshold 1 gives ordinary hard clipping.
-
-Output applies one RGB face repair to the mapped chroma.
-It maps nonpositive lightness to black and
-lightness at or above cube white to the shared cube-white endpoint. The
-inverse rejects those clipped endpoints, RGB cube boundaries, and chroma at
-or above repaired capacity. Inside the boundary it analytically inverts
-the shoulder using the same local weights. Disabling limiting bypasses
-compression and clipping while preserving the signed physical conversion.
+The positive peak is preserved without an upper bound. Hue and lightness may change.
 
 ## Stack and baking
 
@@ -128,7 +108,7 @@ produce roots with verified full-forward residuals.
 | `model` | Settings, Model, and complete RGB/XYZ transforms. |
 | `warp6` | Six-anchor Warp settings, runtime certificate, forward and inverse maps. |
 | `dctl_stages` | Tone, Adaptance, and Appearance settings and equations. |
-| `output` | J–C gamut compression and limiting, physical conversion, and inverse domain. |
+| `output` | Forward RGB compression and XYZ adapter. |
 | `export` | Native AP1 input projection. |
 | `inverse` | Complete-forward inverse result and deterministic search. |
 | `stack` | Forward and inverse composition. |
@@ -140,10 +120,6 @@ produce roots with verified full-forward residuals.
 The Warp conservative arithmetic bounds are recorded by
 `warp6_conservative_matrix_error_bound`,
 `warp6_conservative_angular_numerator`, and
-`warp6_conservative_anchor_gap`. For hard clipping, the horizontal limiter
-capacity model proves
-`output_cutoff_le_atlas`, `output_capacity_identity`,
-`output_limiter_capacity_left_inverse`, and
-`output_capacity_rejects_clipped`. These theorems treat the fitted capacity
-atlas as input and do not prove that runtime interpolation conservatively
-bounds the selected RGB cube.
+`warp6_conservative_anchor_gap`. The forward Output proofs cover
+`output_reset`, `output_black`, `output_peak`, `output_bounds`, and
+`output_unbounded` in real arithmetic.

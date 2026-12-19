@@ -13,11 +13,11 @@ Place Rec709_Kodak_2383_D65_repaired.cube in this directory. Buck sends this ign
 
 The targets fit Linear, Linear plus Tone, and the full 67-control Grade respectively. A fit writes a private output directory containing the generated .cube, report.json, and residuals.npy. The report records each start, native settings and gradients, fixed settings, independent replay scores, solver termination, ΔE statistics, and transform provenance. Residuals contain 35,937 float64 triples in cube row order, with candidate-minus-target J′, a′, b′. Their weighted mean squared norm is the replay loss.
 
-The full fit uses horizontal output gamut limiting by default, with ACEScg AP1 selected. Its fixed run-level options can also be selected directly through the runner.
+The full fit uses RGB deficit compression by default, with ACEScg AP1 selected. Its fixed run-level options can also be selected directly through the runner.
 
     buck2 run --remote-only //libraries/perceptual-grade-lut-fit:runner --       --cube libraries/perceptual-grade-lut-fit/Rec709_Kodak_2383_D65_repaired.cube       --output-dir /tmp/grade-fit       --variant full --limit-to-gamut --gamut rec2020
 
-Use --no-limit-to-gamut to preserve signed output values, or select ap1, rec2020, or rec709. Gamut options affect only the full fit. The chosen boundary remains fixed throughout each fit. --profile uniform selects equal vertex weights instead of the packaged photographic profile. --starts and --workers can reduce or distribute a run.
+Use --no-limit-to-gamut to preserve signed output values, or select ap1, rec2020, or rec709. Gamut options affect only the full fit. --profile uniform selects equal vertex weights instead of the packaged photographic profile. --starts and --workers can reduce or distribute a run.
 
 ## Full Grade controls
 
@@ -42,13 +42,21 @@ For incoming saturation S = C / |J_A| and shared half-influence saturation h, th
 
 At zero lightness, chromatic colors receive full exposure effectiveness. At exact neutral, the gain is one. The curve approaches one as saturation increases.
 
-The fitter optimizes a differentiable full-lattice objective and admits only Warp settings that pass the reference model's six-sector invertibility certificate. Tone landmarks remain strictly increasing. The fitted output gamut is a run-level boundary option, not an optimized control.
+The fitter optimizes a differentiable full-lattice objective and admits only Warp settings that pass the reference model's six-sector invertibility certificate. Tone landmarks remain strictly increasing. The selected RGB space and the Limit to Gamut switch stay fixed throughout each fit.
 
 ## Output behavior
 
-The full-fit Output stage converts physical cone responses to linear XYZ D65 and optionally maps them inside the selected RGB cube. The selected RGB channels use a [0,1024]³ boundary. ACEScg AP1 is the default. Rec.2020 and Rec.709 use D65. With limiting enabled, nonpositive lightness maps to black, lightness at or above cube white maps to cube white, and chroma is compressed along each fixed-lightness hue ray before it reaches the cube boundary. With limiting disabled, signed values pass through.
+The full fit decodes the physical chart once and applies Output in the selected
+linear RGB space. ACEScg AP1 is the default. Rec.2020 and Rec.709 use D65.
+The Linear + Tone variant uses reset AP1 Output. Linear alone stays open.
 
-Output compression controls are ordered Cyan, Magenta, Yellow. Each threshold defaults to 0.8 and ranges from 0 to 1. Each limit defaults to 1 and ranges from 1 to 2. Roll-off defaults to 1.2 and ranges from 0.5 to 4. RGB deficit weights at the local boundary blend these controls continuously across hues. The limit is the finite input reach of the ACES 1.3 parametric shoulder, which maps that reach to the gamut boundary. A limit of 1 selects hard limiting for its fully weighted channel. The report treats Output compression as one seven-control family.
+Cyan, Magenta and Yellow control the red, green and blue deficits from the
+brightest channel. Threshold defaults to 0.8 in [0, 1], Limit to 1 in [1, 2],
+and shared Roll-off to 1.2 in [0.5, 4]. A Limit or Threshold of 1 clips
+negative channels. Raising Limit above 1 with Threshold below 1 enables
+a smooth shoulder. The positive peak remains unchanged, with no upper cap.
+The seven controls form one optimized family. Earlier study results are
+historical measurements and should not be used as current replay targets.
 
 ## Contribution study
 

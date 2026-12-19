@@ -87,10 +87,10 @@ def run(output, size):
     # Clipping loses information even on rays with interior lightness.
     unrestricted = dict(limitToGamut=0)
     unbounded = oracle.run("output", actual_chain, unrestricted)
-    restored = oracle.run("output", unbounded, dict(unrestricted, direction=1))
+    restored = oracle.run("input_new", unbounded)
     results["chain_output_round_trip"] = metrics(
         restored, actual_chain, pixels,
-        comparison="Forward and inverse Output with limiting off", space=CONE)
+        comparison="Unlimited Output followed by XYZ Input", space=CONE)
     for stage in reversed(reversible):
         actual_chain = oracle.run(stage, actual_chain, dict(settings[stage], direction=1))
     results["chain_appearance_round_trip"] = metrics(actual_chain, baseline_chain, pixels,
@@ -106,7 +106,7 @@ def run(output, size):
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     lines = ["# Float32 DCTL quality", "",
              f"{len(pixels)} samples. Forward Output uses gamut limiting. "
-             "Output round trips disable limiting to avoid irreversible clipping. "
+             "XYZ Input round trips use unlimited XYZ Output. "
              "The four grade stages are reversed before export on the full set.",
              "The tolerance is 0.1% of the maximum expected channel magnitude in each pixel, with an absolute floor of 1e-7.",
              "", "| Stage | Comparison | Output space | Worst error / tolerance | Pixels outside tolerance |",

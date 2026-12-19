@@ -1,5 +1,4 @@
 """Float64 equations at the Resolve cone-response wire and XYZ export boundaries."""
-from functools import lru_cache
 import numpy as np
 
 from color_tools.perceptual_grade_reference.appearance import Appearance, CAT16, response_constants
@@ -7,9 +6,6 @@ from color_tools.perceptual_grade_reference.model import (
     WHITES, adaptation, rgb_matrix, xyz_from_xy,
 )
 from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE, OPPONENT, eccentricity, signed_hk
-from color_tools.color_core.output_capacity import (
-    BOUNDARY_MARGIN, LOOKUP_SAFETY_SCALE, capacity_table, cube_white_xyz, lookup_capacity,
-)
 
 WHITE = xyz_from_xy(WHITES["D65"])
 FL, AW = response_constants(203.)
@@ -62,9 +58,6 @@ def pack(ja, a, b):
     return np.sign(chart) * np.where(magnitude <= 200., magnitude, tail)
 
 
-CUBE_WHITE_J = appearance(from_xyz(np.asarray([WHITE * 1024.]))).ja[0]
-
-
 def output_gamut_matrix(gamut):
     spaces = ("ACEScg", "Linear Rec.2020", "Linear Rec.709")
     if not 0 <= gamut < len(spaces):
@@ -78,168 +71,25 @@ def output_gamut_matrix(gamut):
     return np.linalg.inv(rgb_matrix(space)) @ d65_to_space_white
 
 
-CUBE_WHITE_XYZ = cube_white_xyz([output_gamut_matrix(i) for i in range(3)])
-
-
-def output_cube_boundary(ja, a, b, upper, to_rgb):
-    chroma = np.hypot(a, b)
-    if chroma == 0.:
-        raise ValueError("An output cube ray requires a chromatic direction")
-    direction = np.array([a, b]) / chroma
-    neutral = response(ja, 0., 0.)
-    axis = response(0., *direction)
-
-    def candidate(radius):
-        trial = neutral + axis * radius
-        if np.any(abs(trial) >= 400.):
-            return None, False
-        xyz = to_xyz(trial)
-        rgb = to_rgb @ xyz
-        legal = np.isfinite(rgb).all() and np.all((rgb >= 0.) & (rgb <= 1024.))
-        return xyz, legal
-
-    low, high = 0., upper
-    saved, legal = candidate(high)
-    if legal:
-        return high, saved
-    saved, legal = candidate(low)
-    if not legal:
-        raise ArithmeticError("The neutral output cube ray is outside the gamut")
-    for _ in range(56):
-        middle = low + (high - low) * .5
-        if middle == low or middle == high:
-            break
-        xyz, legal = candidate(middle)
-        if legal:
-            low, saved = middle, xyz
-        else:
-            high = middle
-    return low, saved
-
-
-@lru_cache(maxsize=3)
-def _capacity_table(gamut):
-    return capacity_table(FL, AW, output_gamut_matrix(gamut), CUBE_WHITE_J)
-
-
-def capacity_saturation(ja, a, b, gamut):
-    if ja <= 0. or ja >= CUBE_WHITE_J:
-        return 0.
-    return float(lookup_capacity(_capacity_table(int(gamut)), ja,
-                                 np.arctan2(b, a), CUBE_WHITE_J))
-
-
-def _output_lookup_fix(ja, chroma, a, b, gamut):
-    response_value = response(ja, a, b)
-    xyz = to_xyz(response_value)
-    rgb_matrix = output_gamut_matrix(gamut)
-    rgb = rgb_matrix @ xyz
-    neutral_rgb = rgb_matrix @ to_xyz(response(ja, 0., 0.))
-    secant = rgb - neutral_rgb
-    scale = 1.
-    for value, delta, neutral in zip(rgb, secant, neutral_rgb):
-        if value < 0. and delta < 0.:
-            scale = min(scale, max(0., (neutral - BOUNDARY_MARGIN) / -delta))
-        elif value > 1024. and delta > 0.:
-            scale = min(scale, max(0., (1024. - BOUNDARY_MARGIN - neutral) / delta))
-    if scale < 1.:
-        scale *= LOOKUP_SAFETY_SCALE
-    return chroma * np.clip(scale, 0., 1.)
-
-
-def output_weights(rgb):
-    """CMY weights from the red, green and blue deficits at the atlas boundary."""
-    rgb = np.asarray(rgb, dtype=np.float64)
-    deficits = rgb.max() - rgb
-    largest = deficits.max()
-    if largest == 0.:
-        return None
-    weights = (deficits / largest) ** 4
-    return weights / weights.sum()
-
-
-def output_shoulder(x, threshold, limit, roll_off, *, inverse=False):
-    """Map chroma in units of the local capacity, using a finite input reach."""
-    if inverse and x >= 1.:
-        raise ValueError("The gamut boundary has no unique inverse")
-    if threshold == 1. or limit == 1.:
-        return min(x, 1.)
-    if x <= threshold:
-        return x
-    if x >= limit:
-        return 1.
-    width = 1. - threshold
-    k = 1. - (width / (limit - threshold)) ** roll_off
-    power = k * ((x - threshold) / width) ** roll_off
-    denominator = 1. - power if inverse else 1. + power
-    if denominator <= 0.:
-        raise ValueError("Saturation compression has no finite inverse")
-    return threshold + (x - threshold) / denominator ** (1. / roll_off)
-
-
-def output(wire, *, gamut=0, limit=True, inverse=False, thresholds=(.8, .8, .8),
+def output(wire, *, gamut=0, limit=True, thresholds=(.8, .8, .8),
            limits=(1., 1., 1.), roll_off=1.2):
-    """Map physical cone responses to XYZ or back, with controls in CMY order."""
-    if gamut not in (0, 1, 2):
-        raise ValueError("Invalid output gamut")
-    if limit not in (0, 1) or inverse not in (0, 1):
-        raise ValueError("Invalid output mode")
-    source = from_xyz(wire) if inverse else np.asarray(wire, dtype=np.float64)
-    if not np.all(np.abs(source) < 400.):
-        raise ValueError("Output requires an open cone-response interval")
+    """Independent deficit equation in float64 for comparison with the host."""
+    xyz = to_xyz(wire)
     if not limit:
-        return source if inverse else to_xyz(source)
-    thresholds = np.asarray(thresholds, dtype=np.float64)
-    limits = np.asarray(limits, dtype=np.float64)
-    if (thresholds.shape != (3,) or not np.all((0. <= thresholds) & (thresholds <= 1.))
-            or limits.shape != (3,) or not np.all((1. <= limits) & (limits <= 2.))
-            or not .5 <= roll_off <= 4.):
-        raise ValueError("Invalid gamut compression controls")
-    compress = np.any(limits > 1.) and np.any(thresholds < 1.)
-    to_rgb = output_gamut_matrix(gamut)
-    physical = appearance(source)
-    result = np.empty((len(physical.ja), 3), dtype=np.float64)
-    for index, (ja, opponents) in enumerate(zip(physical.ja, physical.q[..., 1:])):
-        if inverse:
-            rgb = to_rgb @ wire[index]
-            if (not 0. < ja < CUBE_WHITE_J or not np.all((rgb > 0.) & (rgb < 1024.))
-                    or np.array_equal(wire[index], CUBE_WHITE_XYZ)):
-                raise ValueError("Gamut endpoints do not have an exact inverse")
-        elif ja <= 0.:
-            result[index] = 0.
+        return xyz
+    matrix = output_gamut_matrix(gamut)
+    rgb = xyz @ matrix.T
+    peak = rgb.max(axis=-1, keepdims=True)
+    mapped = np.maximum(rgb, 0.)
+    for i, (threshold, reach) in enumerate(zip(thresholds, limits)):
+        if reach == 1. or threshold == 1.:
             continue
-        elif ja >= CUBE_WHITE_J:
-            result[index] = CUBE_WHITE_XYZ
-            continue
-
-        chroma = np.hypot(*opponents)
-        if not chroma:
-            result[index] = source[index] if inverse else to_xyz(source[index])
-            continue
-        unit = opponents / chroma
-        capacity = ja * capacity_saturation(ja, *unit, gamut)
-        if inverse:
-            repaired = _output_lookup_fix(ja, capacity, *(unit * capacity), gamut)
-            roundoff = 128. * np.finfo(np.float32).eps * (ja + capacity)
-            if chroma >= repaired - roundoff:
-                raise ValueError("The gamut boundary has no unique inverse")
-
-        mapped = min(chroma, capacity)
-        if compress:
-            boundary_rgb = to_rgb @ to_xyz(response(ja, *(unit * capacity)))
-            weights = output_weights(boundary_rgb)
-            if weights is not None:
-                threshold = 1. - weights @ (1. - thresholds)
-                reach = 1. + weights @ (limits - 1.)
-                if chroma > threshold * capacity:
-                    mapped = capacity * output_shoulder(
-                        chroma / capacity, threshold, reach, roll_off, inverse=inverse)
-        if inverse:
-            restored = source[index] if mapped == chroma else response(ja, *(unit * mapped))
-            if not np.all(np.abs(restored) < 400.):
-                raise ValueError("Restored color is outside the cone-response domain")
-            result[index] = restored
-        else:
-            mapped = _output_lookup_fix(ja, mapped, *(unit * mapped), gamut)
-            result[index] = to_xyz(response(ja, *(unit * mapped)))
-    return result
+        active = ((peak[..., 0] > 0.) & (rgb[..., i] < (1. - threshold) * peak[..., 0])
+                  & (rgb[..., i] > (1. - reach) * peak[..., 0]))
+        a = peak[..., 0][active]
+        d = 1. - rgb[..., i][active] / a
+        k = 1. - ((1. - threshold) / (reach - threshold)) ** roll_off
+        f = threshold + (d - threshold) / (
+            1. + k * ((d - threshold) / (1. - threshold)) ** roll_off) ** (1. / roll_off)
+        mapped[..., i][active] = np.maximum(mapped[..., i][active], a * (1. - f))
+    return mapped @ np.linalg.inv(matrix).T

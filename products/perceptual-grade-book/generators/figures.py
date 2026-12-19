@@ -6,7 +6,8 @@ import shutil
 
 import numpy as np
 
-from color_tools.perceptual_grade_reference import appearance as ra, warp6
+from color_tools.color_core import rgb_output
+from color_tools.perceptual_grade_reference import appearance, warp6
 from color_tools.perceptual_grade_reference import dctl_stages as ds
 from color_tools.perceptual_grade_reference import model as rm, output as ro, responses as rr
 from color_tools.kernel import lut
@@ -201,39 +202,27 @@ def numeric_figures(author):
     author.plot("warp-exposure-effectiveness", "Warp exposure effectiveness across saturation",
                 "Warp uses one per-hue saturation-to-exposure curve. It fades to zero at neutral, reaches half influence at the shared 0.25 saturation default, and approaches one at high saturation.", body)
 
-    _, aw = ra.response_constants(203.)
-    ja = 80.
     input_ratio = np.linspace(0., 2., 301)
-    direction = np.tile((1., 0.), (len(input_ratio), 1))
-    capacity = ja * ro.lookup_capacity(
-        ro._atlas("ap1"), np.full_like(input_ratio, ja), np.zeros_like(input_ratio), ro._WHITE_J)
-    chroma = input_ratio * capacity
-    wire = ra.response_from_ja_ab(
-        np.full_like(chroma, ja), direction * chroma[:, None], aw)
+    rgb = np.column_stack((1. - input_ratio, np.ones_like(input_ratio), np.ones_like(input_ratio)))
+
     def output_ratio(controls):
-        output_xyz = ro.output_xyz(wire, controls)
-        decoded = ro.output_xyz(
-            output_xyz, ro.OutputSettings(limit_to_gamut=False), inverse=True)
-        output_state = ra.state_from_response(decoded, aw)
-        return np.hypot(output_state.q[:, 1], output_state.q[:, 2]) / capacity
+        return 1. - ro.output_rgb(rgb, controls)[:, 0]
 
     output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio(ro.OutputSettings())}
     for threshold in (.4, .6, .8):
         controls = ro.OutputSettings(
-            gamut="ap1", cyan_threshold=threshold, magenta_threshold=threshold,
-            yellow_threshold=threshold, cyan_limit=1.25, magenta_limit=1.25,
-            yellow_limit=1.25, roll_off=1.2)
+            cyan_threshold=threshold, cyan_limit=1.25, roll_off=1.2)
         output_columns[f"threshold{int(threshold * 100)}"] = output_ratio(controls)
-    output_table = author.table("output-jc-compression", **output_columns)
-    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma / boundary capacity},"
-            r"ylabel={Output chroma / boundary capacity},title={J--C Output compression},xmin=0,xmax=2,ymin=0,ymax=1.05,"
+    output_table = author.table("output-rgb-compression", **output_columns)
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input red deficit},"
+            r"ylabel={Output red deficit},title={RGB Output compression},xmin=0,xmax=2,ymin=0,ymax=1.05,"
             r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=2}]",
             line(output_table, "hard_limit", "Limit = 1, hard clip", "bookgray,dashed", x="input_ratio"),
             line(output_table, "threshold40", "Threshold = 0.4", "bookorange", x="input_ratio"),
             line(output_table, "threshold60", "Threshold = 0.6", "bookgreen", x="input_ratio"),
             line(output_table, "threshold80", "Default Threshold = 0.8", "bookblue", x="input_ratio"), r"\end{axis}"]
-    author.plot("output-jc-compression", "J–C output compression controls",
-                "Reference-model curves hold Limit at 1.25 and Roll-off at 1.2 while varying all three thresholds together. The hard-limit curve shows Limit 1.0. Chroma is measured against the local AP1 boundary capacity at fixed J and hue.", body)
+    author.plot("output-rgb-compression", "RGB Output compression controls",
+                "The red channel varies while green and blue stay at one. Cyan Limit is 1.25 and Roll-off is 1.2 for the three Cyan Threshold curves. The hard clip uses Limit 1.0.", body)
 
     grid_values = lut.axis()
     preview_values = lut.axis(lut.PREVIEW_SIZE)
@@ -288,8 +277,8 @@ def numeric_figures(author):
                                    "shadow_chroma": .5, "highlight_chroma": -.35},
             "warp_exposure_effectiveness": {
                 "half_influence_saturation": settings.half_influence_saturation},
-            "output_jc_compression": {
-                "lightness": ja, "input_hue_degrees": 0., "gamut": "ap1",
+            "output_rgb_compression": {
+                "channel": "red", "peak": 1., "gamut": "ap1",
                 "thresholds": [.4, .6, .8], "limit": 1.25, "roll_off": 1.2,
                 "hard_limit": 1.0},
             "lut_size": lut.SIZE, "lut_preview_size": lut.PREVIEW_SIZE,
@@ -308,12 +297,13 @@ def main(argv=None):
     write_json(args.output_dir / "figures.json", {"figures": author.figures})
     manifest(args.output_dir,
              [args.style, Path(__file__),
-              *(Path(module.__file__) for module in (ds, rm, ro, rr, ra, warp6, lut)),
+              *(Path(module.__file__) for module in (ds, rm, ro, rr, appearance, rgb_output, warp6, lut)),
               Path(ds.__file__).with_name("unified_chroma.py"),
               Path(ds.__file__).with_name("grading.py")],
              "Perceptual Grade DCTL reference stages and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
               "reference": Path(ds.__file__).parent,
+              "color-core": Path(rgb_output.__file__).parent,
               "blender-kernel": Path(lut.__file__).parent})
 
 

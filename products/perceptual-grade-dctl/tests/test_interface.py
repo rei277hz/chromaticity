@@ -99,12 +99,12 @@ class InterfaceTests(unittest.TestCase):
                     self.assertIn("270° Exposure", english)
                     self.assertIn("270° 曝光", chinese)
                 if stage == "output":
-                    self.assertNotIn("PG_FOCUS_", english)
+                    self.assertNotIn("direction", entry(english))
 
     def test_output_controls(self):
         for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
             ui = {item["name"]: item for item in controls(oracle.source("output", locale))}
-            self.assertEqual(list(ui), ["limitToGamut", "outputGamut", *OUTPUT_SLIDERS, "direction"])
+            self.assertEqual(list(ui), ["limitToGamut", "outputGamut", *OUTPUT_SLIDERS])
             switch = ui["limitToGamut"]
             self.assertEqual((switch["type"], switch["default"]), ("DCTLUI_CHECK_BOX", 1))
             self.assertEqual(switch["label"], "Limit to Gamut" if locale == "en" else "限制到色域")
@@ -150,7 +150,7 @@ class InterfaceTests(unittest.TestCase):
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
                            "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
-            "output": {"limitToGamut", "outputGamut", *OUTPUT_SLIDERS, "direction"},
+            "output": {"limitToGamut", "outputGamut", *OUTPUT_SLIDERS},
         }
         for stage in STAGES:
             with self.subTest(stage=stage):

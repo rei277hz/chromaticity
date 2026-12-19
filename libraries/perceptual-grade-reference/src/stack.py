@@ -1,4 +1,4 @@
-"""Compose complete forward or inverse Grades in working RGB or native AP1."""
+"""Compose open forward or inverse Grades in working RGB or native AP1."""
 import numpy as np
 
 from .model import Model

@@ -12,7 +12,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
 | `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and tonal chroma |
-| `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional J–C gamut compression and limiting |
+| `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional per-channel RGB gamut compression |
 
 ## Install and use
 
@@ -27,11 +27,11 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
    the LUT folder and install the seven English files or the seven Simplified
    Chinese files with the `-zh-HANS` suffix. Choose **Update Lists**. On the
    Color page, add the DCTL effects on serial nodes in the order shown above.
-   For existing grades, keep a copy of the previous DCTLs. Older Output
-   compression, slope, focus and density settings have no exact translation.
-   Recreate output behavior with the new Threshold, Limit and Roll-off
-   controls. Use Warp Exposure for grading changes, then review the result
-   with XYZ Output.
+   This build replaces Stage 6 under the same filename. Keep a copy of the
+   previous DCTLs if you need to reproduce existing grades. XYZ Output is
+   forward-only, and its Threshold and Limit sliders now measure each
+   channel's deficit relative to the brightest channel. Reset Stage 6 and
+   retune those controls when moving a grade from the J–C limiter.
 3. If your node graph works in RGB or log, place a Color Space Transform before
    Linear to convert the working gamut and gamma to **CIE XYZ** with **Linear**
    gamma and D65 white. After XYZ Output, use the reverse transform to return to
@@ -46,13 +46,13 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 
 ## Color and export
 
-Use the **Direction** menu on each stage to audition its inverse. To undo the
-complete grade, place inverse copies in reverse order: XYZ Output, Appearance,
-Adaptation, Tone, then Warp. In inverse mode, XYZ Output takes linear XYZ and
-restores cone responses for the preceding node.
-Use matching settings and Peak Nits. With gamut limiting enabled, inverse
-Output requires a color inside the cube. With limiting off, Output also
-supports inversion at zero lightness.
+To reverse the four cone grading stages, set **Direction** to **Inverse** on
+copies of Appearance, Adaptation, Tone and Warp, in that order. Match the
+original settings, including Peak Nits. If you start from linear XYZ D65
+exported with **Limit to Gamut** off, first use **1B XYZ Input** to convert
+it back to cone responses. XYZ Input cannot undo compression or recover
+clipped channels. For a round trip back to XYZ, finish with another XYZ
+Output with limiting off.
 
 Warp has six fixed input hues at 60° intervals in the modCAM16 opponent plane:
 30°, 90°, 150°, 210°, 270°, and 330°. **Radial Spread** (−100% to +150%) and **Radial Hue Offset**
@@ -104,61 +104,52 @@ near neutral before converting stops to a multiplier.
 
 ## XYZ Output
 
-XYZ Output converts physical cone responses to linear XYZ D65. **Output
-Gamut** selects the RGB cube and its J–C boundary atlas. **Limit to Gamut**
-defaults on. The selected boundary is a separate **[0,1024]³** RGB cube.
-ACEScg AP1 (default) uses Bradford adaptation from D65 to ACES white. Rec.2020
-and Rec.709 use D65 directly. Nonpositive lightness maps to black. Lightness
-at or above cube white maps to cube white. Between these endpoints, output
-preserves J and hue while it maps chroma against the local atlas capacity.
-Turning **Limit to Gamut** off bypasses both compression and clipping and
-preserves signed colors.
+XYZ Output decodes physical cone responses to linear XYZ D65. Turn **Limit to
+Gamut** off to return this signed XYZ directly. With limiting on (the default),
+**Output Gamut** selects the linear RGB space used for compression. ACEScg AP1
+(default) uses Bradford adaptation from D65 to ACES white. Rec.2020 and
+Rec.709 use D65 directly. The result returns to linear XYZ D65.
 
-The six hue controls are **Magenta Threshold** and **Magenta Limit**,
-**Yellow Threshold** and **Yellow Limit**, and **Cyan Threshold** and **Cyan
-Limit**. Their influence follows the selected gamut's RGB boundary. At each J
-and hue, the boundary's red, green and blue deficits determine normalized
-weights for cyan, magenta and yellow, respectively. Each deficit is divided
-by the largest deficit, raised to the fourth power, then normalized. A tie
-between two largest deficits gives those controls equal weight. The weights
-are nonnegative and sum to one, so their blend stays within the slider values
-and cannot overshoot them.
+At reset, Stage 6 clips only negative RGB values to zero. There is no upper
+cap, so HDR values such as `(2000, 900, 600)` pass through unchanged. If all
+three channels are nonpositive, the result is black. Otherwise, compression
+preserves the brightest channel and can change hue and lightness.
 
-Each **Threshold** defaults to 0.80 and marks where compression starts as a
-fraction of local boundary chroma. Each **Limit** defaults to 1.00. At 1.00,
-the existing hard boundary limiter is retained. Raising a Limit enables the
-shoulder. The blended Limit is the finite input reach, measured in multiples
-of boundary chroma, that maps to the boundary. For example, 1.25 maps 125%
-of local boundary chroma to the boundary. Inputs beyond the reach clip there.
-The shared **Roll-off** defaults to 1.20 and shapes the transition from
-Threshold to Limit using the [ACES 1.3 parametric shoulder](https://docs.acescentral.com/rgc/specification/).
-If `x` is input chroma divided by local boundary capacity, `t` is the blended
-Threshold, `l` is the blended Limit and `p` is Roll-off, then within the
-shoulder the output ratio is
+Each pair of sliders acts independently. For a pixel with peak
+`A = max(R, G, B)` above zero, the deficit `d` measures how far a channel
+falls below that peak.
+
+| Threshold and Limit | Channel | Deficit |
+| --- | --- | --- |
+| Cyan | Red | `1 − R/A` |
+| Magenta | Green | `1 − G/A` |
+| Yellow | Blue | `1 − B/A` |
+
+To soften clipping in cyans, raise **Cyan Limit** from 1.00 to 1.25.
+With **Cyan Threshold** at 0.80, red stays unchanged down to 20% of the
+peak. Below that point the curve lifts red, reaching zero when the input
+red is −25% of the peak. More negative values clip to zero. Green and blue
+still follow their own settings.
+
+**Threshold** `T` ranges from 0 to 1 and defaults to 0.80. **Limit** `L`
+ranges from 1 to 2 and defaults to 1.00. Setting either to 1 gives hard
+clipping for that channel. The shared **Roll-off** `p` ranges from 0.50 to
+4.00 and defaults to 1.20. Higher values keep the result closer to the
+input near the threshold.
+
+With compression active, the channel passes through for `d ≤ T` and clips
+to zero for `d ≥ L`. In between, Stage 6 uses a curve based on the
+[ACES 1.3 parametric shoulder](https://docs.acescentral.com/rgc/specification/).
 
 ```text
-w = 1 − t
-k = 1 − (w / (l − t))^p
-f(x) = t + (x − t) / (1 + k ((x − t) / w)^p)^(1/p)
+w = 1 − T
+k = 1 − (w / (L − T))^p
+f(d) = T + (d − T) / (1 + k ((d − T) / w)^p)^(1/p)
+output channel = A (1 − f(d))
 ```
 
-Below `t`, chroma is unchanged. At and beyond `l`, the output reaches the
-boundary and clips there. The expression maps `t` to itself and `l` exactly
-to one boundary capacity.
-
-This ACES-inspired adaptation uses the J–C atlas to measure capacity and
-derive the secondary-hue controls. It preserves J and hue, and the existing
-RGB face correction keeps the mapped color inside the selected cube. The
-ACES reference performs channel-wise compression, which can change hue and
-lightness. Here compression and clipping form one horizontal J–C mapping.
-
-With gamut limiting on, **Inverse** accepts only colors strictly inside the
-RGB cube, above black and below cube white. Chromatic colors must also lie
-below the atlas boundary after RGB face correction. A small float32 safety
-margin rejects colors too close to that boundary to distinguish from clipped
-colors. Interior colors compressed before their Limit remain invertible.
-Colors clipped at the boundary have no unique inverse and produce magenta,
-as do invalid cone data and uncertifiable Warp sectors.
+Invalid cone responses, including errors propagated from upstream stages,
+produce the magenta error pattern even when limiting is off.
 
 ## Tone curve overlay
 
@@ -176,16 +167,12 @@ because the enabled overlay is drawn into the image.
 
 ## Verification
 
-The DCTL test harness compiles the generated float32 entry points, compares
-them with independent float64 calculations, and checks color ordering and
-round trips. The portability suite checks both locales with C++ and OpenCL.
+The portability suite compiles all seven stages in both locales as C++ and
+OpenCL. Interface and numerical tests exercise forward Output, gamut
+selection, and signed round trips through XYZ Input with limiting disabled.
 
 ```sh
-buck2 test --remote-only \
-  //products/perceptual-grade-dctl/tests:interface \
-  //products/perceptual-grade-dctl/tests:numerical \
-  //products/perceptual-grade-dctl/tests:portability
-buck2 build --remote-only //products/perceptual-grade-dctl:quality_report --show-output
+buck2 test --remote-only //products/perceptual-grade-dctl/tests:{interface,numerical,portability}
 ```
 
 The DCTL product uses the root [MIT](../../LICENSE-MIT) or
