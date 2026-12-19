@@ -63,7 +63,9 @@ class LUTGPUComputeTests(unittest.TestCase):
             tone=ToneSettings(fit=1, black_compression_nits=.15),
             adaptance=AdaptanceSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15))),
             appearance=AppearanceSettings(saturation_contrast=.9,
-                                          shadow_chroma=.2, tone_crossover_width=1.5),
+                                          shadow_chroma=.2, tone_crossover_width=1.5,
+                                          chroma_compression_strength=1.5, compression_slope=-.4,
+                                          saturation_knee=.35, highlight_slope_transition=155.),
         )
         prepared, receipts = self.bake((grade, Settings()), space="Linear Rec.2020")
         cube = receipts["full"].cube
@@ -88,7 +90,9 @@ class LUTGPUComputeTests(unittest.TestCase):
             adaptance=AdaptanceSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.)),
                                         half_influence_saturation=.12),
             appearance=AppearanceSettings(saturation_contrast=.9,
-                                          shadow_chroma=-1., highlight_chroma=1.),
+                                          shadow_chroma=-1., highlight_chroma=1.,
+                                          chroma_compression_strength=.25, compression_slope=.3,
+                                          saturation_knee=.35, highlight_slope_transition=125.),
         )
         second = replace(grade, warp=replace(grade.warp, half_influence_saturation=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))
@@ -104,6 +108,15 @@ class LUTGPUComputeTests(unittest.TestCase):
         self.assertLess(float(np.max(error)), 3e-4,
                         (source.tolist(), recovered.tolist(), result.diagnostics))
         self.assertTrue(np.isfinite(result.diagnostics["inverse_max_residual"]))
+
+    def test_unreachable_chroma_is_reported_as_approximate(self):
+        grade = Settings(appearance=AppearanceSettings(
+            chroma_compression_strength=4., saturation_knee=0., compression_slope=.2))
+        _, receipts = self.bake((grade,), directions=("INVERSE",))
+        result = receipts["full"]
+        self.assertTrue(np.isfinite(result.cube.values).all())
+        self.assertGreater(result.diagnostics["inverse_approximate_vertices"], 0)
+        self.assertGreater(result.diagnostics["inverse_max_residual"], 1.)
 
     def test_singular_linear_and_gpu_failure_are_visible(self):
         grade = Settings(linear=LinearSettings(matrix=((1., 0., 0.),) * 3))

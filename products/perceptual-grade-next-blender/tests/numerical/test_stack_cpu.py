@@ -112,6 +112,21 @@ class CPUStackLUTTests(unittest.TestCase):
                 np.testing.assert_allclose(cube.values[index], expected,
                                            atol=5e-4, rtol=1e-5)
 
+    def test_unreachable_chroma_is_reported_as_approximate(self):
+        settings = Settings(space="ACEScg", appearance=AppearanceSettings(
+            chroma_compression_strength=4., saturation_knee=0., compression_slope=.2))
+        grade = prepare(settings, full_fields=True)
+        job = StackCPUBackend().create_prepared(
+            (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
+        )
+        try:
+            prepared = bake_until_receipt(job, "preview")
+        finally:
+            job.close()
+        self.assertTrue(np.isfinite(prepared.cube.values).all())
+        self.assertGreater(prepared.diagnostics["inverse_approximate_vertices"], 0)
+        self.assertGreater(prepared.diagnostics["inverse_max_residual"], 1.)
+
     def test_forward_then_inverse_recovers_bright_chromatic_vertices(self):
         settings = Settings(
             space="Linear Rec.2020",
@@ -124,7 +139,9 @@ class CPUStackLUTTests(unittest.TestCase):
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15)),
                 half_influence_saturation=.5,
             ),
-            appearance=AppearanceSettings(saturation_contrast=0.9),
+            appearance=AppearanceSettings(saturation_contrast=.9, shadow_chroma=.2,
+                                          chroma_compression_strength=.35, saturation_knee=.35,
+                                          compression_slope=.3, highlight_slope_transition=125.),
         )
         grade = prepare(settings, full_fields=True)
         backend = StackCPUBackend()

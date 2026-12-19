@@ -126,6 +126,51 @@ class DctlAdaptanceStageTests(unittest.TestCase):
 
 
 class DctlAppearanceStageTests(unittest.TestCase):
+    def test_compressed_knee_and_signed_slope(self):
+        knee = (34.09902169100728 / 75.) * .65 / np.sqrt(1. - .65**2)
+        ja = np.array([80., -80., 80., -80.])
+        c = np.array([0., 15., 80. * knee, 80.])
+        source = _state(ja, c[:, None] * [.8, -.6])
+        for slope in (-.3, 0., .3):
+            stage = AppearanceStage(AppearanceSettings(
+                chroma_compression_strength=2., compression_slope=slope))
+            result = stage.apply_state(source)
+            start = knee * (abs(ja) - slope * c) / (1. - slope * knee)
+            excess = np.maximum(c - start, 0.)
+            mapped = np.minimum(start, c) + excess / (1. + excess / 50.)
+            expected = _state(np.sign(ja) * (80. + slope * (mapped - c)), mapped[:, None] * [.8, -.6])
+            np.testing.assert_allclose(result.q, expected.q, atol=1.e-12)
+            np.testing.assert_allclose(result.energy, expected.energy, atol=1.e-12)
+
+    def test_rational_round_trip_across_tails_and_scaled_paths(self):
+        ja = np.array([0., 1., -10., 30., -175., 300., 1094., -1200.])
+        c = 20. + .7 * abs(ja)
+        source = _state(ja, c[:, None] * [.6, .8])
+        for slope in (-.5, .5):
+            stage = AppearanceStage(AppearanceSettings(
+                saturation_contrast=1.1, shadow_chroma=.4, highlight_chroma=-.3,
+                chroma_compression_strength=.3, compression_slope=slope, highlight_slope_transition=300.))
+            result = stage.apply_state(source)
+            np.testing.assert_array_equal(result.ja[[0, -1]], ja[[0, -1]])
+            restored = stage.inverse_state(result)
+            np.testing.assert_allclose(restored.q, source.q, atol=2.e-10)
+            np.testing.assert_allclose(restored.ja, ja, atol=2.e-10)
+            for index, row in enumerate(source.q):
+                value, level = stage.scaled_apply(list(map(Scalar, row)), Scalar(ja[index]))
+                np.testing.assert_allclose(list(map(float, value)), result.q[index], atol=1.e-10)
+                recovered, original = stage.scaled_inverse(value, level)
+                np.testing.assert_allclose(list(map(float, recovered)), row, atol=2.e-10)
+                self.assertAlmostEqual(float(original), ja[index], places=9)
+
+    def test_shoulder_invalid_settings_and_inverse_domain(self):
+        for invalid in (dict(saturation_knee=.951), dict(saturation_knee=.95, compression_slope=-.66),
+                        dict(highlight_slope_transition=10.), dict(chroma_compression_strength=-.1)):
+            with self.assertRaises(ValueError):
+                AppearanceSettings(**invalid)
+        stage = AppearanceStage(AppearanceSettings(chroma_compression_strength=2., saturation_knee=0.))
+        with self.assertRaises(ValueError):
+            stage.inverse_state(_state(0., [50., 0.]))
+
     def test_tonal_stops_use_saturation_knee_and_invert_for_both_signs(self):
         knee_ratio = 35.0 / (75.0 * 9.0)
         for amount, magnitude, settings_name in ((-4.0, 10.0, "shadow_chroma"),

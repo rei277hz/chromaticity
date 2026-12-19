@@ -19,6 +19,7 @@ from color_tools.kernel.grade_parameters import (
     ADAPTANCE_SCALARS_SLOT,
     ADAPTANCE_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT,
+    APPEARANCE_SLOPE_SLOT,
     APPEARANCE_TONE_SLOT,
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
@@ -66,6 +67,8 @@ def _settings():
             saturation_contrast=.8, saturation_pivot=.7,
             shadow_chroma=-.3, highlight_chroma=.4,
             tone_crossover=.55, tone_crossover_width=1.6,
+            chroma_compression_strength=1.3, saturation_knee=.75, compression_slope=-.4,
+            shadow_slope_transition=17., highlight_slope_transition=210.,
         ),
     )
 
@@ -115,7 +118,12 @@ class GradeParameterTests(unittest.TestCase):
         appearance = self.settings.appearance
         np.testing.assert_allclose(
             pixels[APPEARANCE_SCALARS_SLOT],
-            (appearance.saturation_contrast, appearance.saturation_pivot, appearance.tone_crossover, 0.),
+            (appearance.saturation_contrast, appearance.saturation_pivot, appearance.tone_crossover,
+             appearance.chroma_compression_strength),
+        )
+        np.testing.assert_allclose(
+            pixels[APPEARANCE_SLOPE_SLOT],
+            ((34.09902169100728 / 75.) * .75 / np.sqrt(1. - .75**2), -.4, 17., 210.),
         )
         np.testing.assert_allclose(
             pixels[APPEARANCE_TONE_SLOT],
@@ -142,6 +150,20 @@ class GradeParameterTests(unittest.TestCase):
         self.assertEqual(pixels[GRADE_FLAGS_SLOT, 0], 1.)
         self.assertEqual(pixels[LAST_PARAMETER_SLOT + 1, 0], 0.)
 
+    def test_shoulder_enables_appearance_independently(self):
+        for strength in (0., 1.):
+            settings = Settings(appearance=AppearanceSettings(
+                chroma_compression_strength=strength, saturation_knee=.95, compression_slope=.6,
+            ))
+            prepared = prepare(settings, full_fields=True)
+            pixels = prepare_parameters(prepared).pixels[0]
+            self.assertEqual(pixels[APPEARANCE_TONE_SLOT, 3], strength)
+            self.assertEqual(prepared.identity_grade, strength == 0.)
+        for invalid in (dict(saturation_knee=.95, compression_slope=.7),
+                        dict(shadow_slope_transition=20., highlight_slope_transition=19.)):
+            with self.assertRaises(ValueError):
+                AppearanceSettings(**invalid)
+
     def test_decode_matrix_is_packed_for_each_working_space(self):
         for index, space in enumerate(SPACES):
             with self.subTest(space=space):
@@ -155,6 +177,22 @@ class GradeParameterTests(unittest.TestCase):
                 self.assertEqual(
                     pixels[GRADE_FLAGS_SLOT, 3], float(space == "ACEScg"),
                 )
+
+    def test_reject_invalid_packed_shoulder(self):
+        for slot, channel, value in (
+            (APPEARANCE_SCALARS_SLOT, 3, -1.), (APPEARANCE_TONE_SLOT, 3, 0.),
+            (APPEARANCE_SLOPE_SLOT, 0, 1.5), (APPEARANCE_SLOPE_SLOT, 1, -1.1),
+            (APPEARANCE_SLOPE_SLOT, 2, 210.), (APPEARANCE_SLOPE_SLOT, 3, 15.),
+        ):
+            with self.subTest(slot=slot, channel=channel, value=value):
+                values = self.parameters.pixels.copy()
+                values[0, slot, channel] = value
+                with self.assertRaisesRegex(ValueError, "chroma compression"):
+                    PreparedParameters(values)
+        values = self.parameters.pixels.copy()
+        values[0, APPEARANCE_SLOPE_SLOT, :2] = 1.2, .8
+        with self.assertRaisesRegex(ValueError, "chroma compression"):
+            PreparedParameters(values)
 
     def test_reject_invalid_warp_and_grade_flags(self):
         for slot, channel, value in ((WARP_SCALARS_SLOT, 0, -.1), (GRADE_FLAGS_SLOT, 0, .5)):

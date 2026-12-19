@@ -143,6 +143,40 @@ def _adaptance_limits(nodes, node, assert_grade_current):
     controls.adaptance_b_1 = 0.0
 
 
+def _slope_limits(nodes, node, assert_grade_current):
+    owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
+    controls = nodes._grade_controls(owner)
+    assert nodes._raw_grade_settings(owner, "Linear Rec.709").appearance.saturation_knee == .65
+    controls.saturation_knee = .95
+    controls.compression_slope = -1.
+    assert -.65065 < controls.compression_slope < -.65063
+    assert abs(controls.saturation_knee - .95) < 1.e-6
+    controls.saturation_knee = .5
+    controls.compression_slope = 1.
+    controls.saturation_knee = .95
+    assert controls.compression_slope == 1.
+    assert .89257 < controls.saturation_knee < .89258
+    controls.highlight_slope_transition = 4.
+    assert controls.highlight_slope_transition == 11.
+    controls.shadow_slope_transition = 50.
+    assert controls.shadow_slope_transition == 10.
+    controls.chroma_compression_strength = 1.2
+    assert not nodes._drain_preparations()
+    assert_grade_current(node)
+    # A loaded or evaluated pair bypasses the authoring stop. Reconciliation
+    # must expose the error and leave the authoritative controls untouched.
+    with nodes._suspend(controls):
+        controls.saturation_knee = .95
+    nodes._refresh_nodes((node,))
+    assert abs(controls.saturation_knee - .95) < 1.e-6 and controls.compression_slope == 1.
+    assert node.get(nodes._NODE_ERROR) and node.use_custom_color
+    assert node.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
+    controls.compression_slope = .5
+    assert_grade_current(node)
+    nodes._reset_grade_controls(controls)
+    nodes._grade_settings_changed(controls, bpy.context)
+
+
 def _round_trip(nodes, tree, assert_grade_current):
     shared = nodes.create_node(tree)
     shared.name = 'Convert "Grade" \\ safely'
@@ -153,12 +187,14 @@ def _round_trip(nodes, tree, assert_grade_current):
     local = nodes.convert_grade_node(shared, "NODE")
     _assert_values(_settings(nodes, local), neutral)
     _adaptance_limits(nodes, local, assert_grade_current)
+    _slope_limits(nodes, local, assert_grade_current)
     _menu(nodes, tree, local)
     shared = nodes.convert_grade_node(local, "DATABLOCK")
     assert shared.pg_grade is not None
     _assert_values(_settings(nodes, shared.pg_grade), neutral)
     original_grade = shared.pg_grade
     _adaptance_limits(nodes, shared, assert_grade_current)
+    _slope_limits(nodes, shared, assert_grade_current)
     with nodes._suspend(original_grade.pg_linear):
         original_grade.pg_linear.exposure = 0.625
         original_grade.pg_linear.cr_balance = 0.125
@@ -170,6 +206,11 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_settings.saturation_contrast = 0.5
         original_grade.pg_settings.highlight_chroma = -0.125
         original_grade.pg_settings.tone_crossover_width = 1.75
+        original_grade.pg_settings.chroma_compression_strength = .75
+        original_grade.pg_settings.saturation_knee = .4
+        original_grade.pg_settings.compression_slope = -.2
+        original_grade.pg_settings.shadow_slope_transition = 26.
+        original_grade.pg_settings.highlight_slope_transition = 170.
         original_grade.pg_settings.adaptance_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
     shared.limit_to_gamut = False
@@ -294,6 +335,8 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         scene.frame_set(frame)
         local.exposure = value
         assert local.keyframe_insert(data_path="exposure", frame=frame)
+        local.chroma_compression_strength = value
+        assert local.keyframe_insert(data_path="chroma_compression_strength", frame=frame)
         local.warp_radial_hue_offset_0 = value * 0.25
         assert local.keyframe_insert(data_path="warp_radial_hue_offset_0", frame=frame)
         local.location.x = 10 + value * 10
@@ -341,6 +384,7 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         [(curve.data_path, tuple(tuple(point.co) for point in curve.keyframe_points))
          for curve in _curves(animation.action, animation.action_slot)],
     )
+    assert abs(local.chroma_compression_strength - 1.25) < 1e-6
     assert abs(local.saturation_contrast - 0.225) < 1e-6, (
         tree.bl_idname, scene.frame_current, scene.frame_subframe, local.saturation_contrast,
     )

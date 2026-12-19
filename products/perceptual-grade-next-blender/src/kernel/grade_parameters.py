@@ -10,13 +10,14 @@ from typing import Optional
 
 import numpy as np
 
+from ..color_core import chroma_slope
 from .prepare import PreparedGrade
 from .warp6 import anchor_matrix
 from .grade_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 22
+PARAMETER_SCHEMA = 23
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -38,7 +39,8 @@ APPEARANCE_TONE_SLOT = APPEARANCE_SCALARS_SLOT + 1
 WARP_SCALARS_SLOT = APPEARANCE_TONE_SLOT + 1
 WARP_ANCHOR_SLOTS = tuple(range(WARP_SCALARS_SLOT + 1,
                                 WARP_SCALARS_SLOT + 1 + 12))
-LAST_PARAMETER_SLOT = WARP_ANCHOR_SLOTS[-1]
+APPEARANCE_SLOPE_SLOT = WARP_ANCHOR_SLOTS[-1] + 1
+LAST_PARAMETER_SLOT = APPEARANCE_SLOPE_SLOT
 PARAMETER_ROLES = ("parameter",)
 PARAMETER_ROLE_SHAPES = MappingProxyType({"parameter": PARAMETER_SHAPE})
 
@@ -84,6 +86,15 @@ class PreparedParameters:
                 or data[0, APPEARANCE_TONE_SLOT, 3] not in (0., 1.)
                 or not np.float32(.05) <= data[0, WARP_SCALARS_SLOT, 0] <= 1.):
             raise ValueError("Grade parameter flags are invalid")
+        strength = data[0, APPEARANCE_SCALARS_SLOT, 3]
+        knee, slope, shadow, highlight = data[0, APPEARANCE_SLOPE_SLOT]
+        max_knee = chroma_slope.raw_saturation(chroma_slope.LIMITS["saturation_knee"][1])
+        # The two factors of the slope constraint round independently in RGBA32F.
+        if (not 0. <= strength <= 4. or not 0. <= knee <= np.float32(max_knee)
+                or abs(slope) > 1. or abs(float(slope) * float(knee)) > .9 + np.finfo(np.float32).eps
+                or not 1. <= shadow < highlight <= 1094. or shadow > 1093. or highlight < 2.
+                or (strength > 0. and data[0, APPEARANCE_TONE_SLOT, 3] == 0.)):
+            raise ValueError("Grade chroma compression parameters are outside their valid domain")
         output_rows = data[0, OUTPUT_MATRIX_ROW_SLOTS, :3].astype(np.float64)
         neutral_gain = data[0, OUTPUT_MATRIX_ROW_SLOTS, 3].astype(np.float64)
         row_sum = np.sum(output_rows, axis=1)
@@ -272,16 +283,16 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
 
             appearance = settings.appearance
             pixels[0, APPEARANCE_SCALARS_SLOT] = (
-                appearance.saturation_contrast, appearance.saturation_pivot, appearance.tone_crossover, 0.,
+                appearance.saturation_contrast, appearance.saturation_pivot, appearance.tone_crossover,
+                appearance.chroma_compression_strength,
             )
-            appearance_active = any((
-                appearance.saturation_contrast != 1.,
-                appearance.shadow_chroma != 0.,
-                appearance.highlight_chroma != 0.,
-            ))
             pixels[0, APPEARANCE_TONE_SLOT] = (
                 appearance.shadow_chroma, appearance.highlight_chroma,
-                appearance.tone_crossover_width, float(appearance_active),
+                appearance.tone_crossover_width, float(appearance.active),
+            )
+            pixels[0, APPEARANCE_SLOPE_SLOT] = (
+                chroma_slope.raw_saturation(appearance.saturation_knee), appearance.compression_slope,
+                appearance.shadow_slope_transition, appearance.highlight_slope_transition,
             )
 
             warp = settings.warp

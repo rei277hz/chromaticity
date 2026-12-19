@@ -11,7 +11,7 @@ Place Rec709_Kodak_2383_D65_repaired.cube in this directory. Buck sends this ign
     buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-full --show-output
     buck2 test --remote-only //libraries/perceptual-grade-lut-fit:tests
 
-The targets fit Linear, Linear plus Tone, and the full 67-control Grade respectively. A fit writes a private output directory containing the generated .cube, report.json, and residuals.npy. The report records each start, native settings and gradients, fixed settings, independent replay scores, solver termination, ΔE statistics, and transform provenance. Residuals contain 35,937 float64 triples in cube row order, with candidate-minus-target J′, a′, b′. Their weighted mean squared norm is the replay loss.
+The targets fit Linear, Linear plus Tone, and the full 72-control Grade respectively. A fit writes a private output directory containing the generated .cube, report.json, and residuals.npy. The report records each start, native settings and gradients, fixed settings, independent replay scores, solver termination, ΔE statistics, and transform provenance. Residuals contain 35,937 float64 triples in cube row order, with candidate-minus-target J′, a′, b′. Their weighted mean squared norm is the replay loss.
 
 The full fit uses RGB deficit compression by default, with ACEScg AP1 selected. Its fixed run-level options can also be selected directly through the runner.
 
@@ -21,7 +21,7 @@ Use --no-limit-to-gamut to preserve signed output values, or select ap1, rec2020
 
 ## Full Grade controls
 
-The fit optimizes 67 controls. Linear and Tone contribute 14, Warp contributes 31, Adaptance and Appearance contribute 15, and Output contributes seven. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
+The fit optimizes 72 controls. Linear and Tone contribute 14, Warp contributes 31, Adaptance and Appearance contribute 20, and Output contributes seven. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
 
 Each Warp anchor is at 30°, 90°, 150°, 210°, 270°, or 330° in the modCAM16 opponent plane. Hue interpolation wraps between 330° and 30°. The Warp fit includes Exposure, radial Spread and Hue Offset, perpendicular Spread and Hue Offset at every anchor, plus a shared Half-Influence Saturation for Exposure.
 
@@ -43,6 +43,8 @@ For incoming saturation S = C / |J_A| and shared half-influence saturation h, th
 At zero lightness, chromatic colors receive full exposure effectiveness. At exact neutral, the gain is one. The curve approaches one as saturation increases.
 
 The fitter optimizes a differentiable full-lattice objective and admits only Warp settings that pass the reference model's six-sector invertibility certificate. Tone landmarks remain strictly increasing. The selected RGB space and the Limit to Gamut switch stay fixed throughout each fit.
+
+The **Rational Chroma Slope** family finishes Appearance. Chroma Compression Strength defaults to 0, Saturation Knee to 0.65 on the compressed Appearance Distribution scale (maximum 0.95), Compression Slope to 0, and Shadow and Highlight Slope Transition to 10 and 985. The unit-box mapping keeps the absolute slope times the decoded knee at or below 0.90 and separates the transitions by at least one lightness unit.
 
 ## Output behavior
 
@@ -66,7 +68,7 @@ The private target fits all 64 subsets of the six stages and measures each contr
 
 ## Signal path and objective
 
-Input triples are standard Kodak Cineon values on a Rec.709 D65 lattice. They are decoded to scene-linear Rec.709 and converted through XYZ D65 to ACEScg. Linear applies its XYZ matrix, Warp deforms the opened grading chart and applies hue-dependent saturation-weighted exposure, Tone applies black compression and its four-landmark remap, Adaptance interpolates tonal a/b targets, Appearance shapes saturation contrast and tonal chroma, and Output applies optional gamut compression and limiting.
+Input triples are standard Kodak Cineon values on a Rec.709 D65 lattice. They are decoded to scene-linear Rec.709 and converted through XYZ D65 to ACEScg. Linear applies its XYZ matrix, Warp deforms the opened grading chart and applies hue-dependent saturation-weighted exposure, Tone applies black compression and its four-landmark remap, Adaptance interpolates tonal a/b targets, Appearance applies saturation contrast, tonal chroma and the rational shoulder, and Output applies optional gamut compression and limiting.
 
 The objective compares the full fit with the encoded LUT using squared Euclidean Hellwig 2022 J′a′b′ distance. Independent replay uses NumPy reference Grade math and the pinned OCIO 2.5 ACEScg display processor. Each exported cube is read back and checked against its replay loss.
 

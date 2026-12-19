@@ -16,7 +16,7 @@ from ...kernel.grade_parameters import prepare_parameters
 from ...runtime import timing_recording
 
 
-PREPARATION_SCHEMA = 6
+PREPARATION_SCHEMA = 7
 
 
 def preparation_signature(settings: Settings) -> str:

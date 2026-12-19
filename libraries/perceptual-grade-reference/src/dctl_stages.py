@@ -8,6 +8,7 @@ import numpy as np
 from .appearance import Appearance
 from .responses import HK, State, signed_hk
 from .unified_chroma import _UnifiedTone
+from ..color_core import chroma_slope
 from ..color_core.scaled import Scalar as S, norm
 
 
@@ -68,6 +69,11 @@ class AppearanceSettings:
     highlight_chroma: float = 0.0
     tone_crossover: float = 0.45
     tone_crossover_width: float = 1.0
+    chroma_compression_strength: float = 0.0
+    saturation_knee: float = 0.65
+    compression_slope: float = 0.0
+    shadow_slope_transition: float = 10.0
+    highlight_slope_transition: float = 985.0
 
     def __post_init__(self):
         ranges = (
@@ -77,12 +83,14 @@ class AppearanceSettings:
             ("highlight_chroma", -4.0, 4.0),
             ("tone_crossover", 0.1, 1.4),
             ("tone_crossover_width", 0.25, 2.0),
+            *((name, *limits) for name, limits in chroma_slope.LIMITS.items()),
         )
         for name, low, high in ranges:
             value = float(getattr(self, name))
             if not math.isfinite(value) or not low <= value <= high:
                 raise ValueError(f"{name} must be between {low} and {high}")
             object.__setattr__(self, name, value)
+        chroma_slope.validate_path(self)
 
 
 class ToneStage(_UnifiedTone):
@@ -243,14 +251,6 @@ class AdaptanceStage:
         return [signed_hk(ja, norm((out_a, out_b))), out_a, out_b], ja, energy
 
 
-_SATURATION_AXIS_SCALE = 34.09902169100728 / 75.0
-
-
-def _picker_saturation(position):
-    return (_SATURATION_AXIS_SCALE * position
-            / math.sqrt((1.0 - position) * (1.0 + position)))
-
-
 def _contrast_gain(chroma, pivot, contrast):
     largest = np.maximum(chroma, pivot)
     ratio = np.divide(np.minimum(chroma, pivot), largest,
@@ -280,7 +280,7 @@ def _tonal_gain(chroma, knee, amount, inverse):
 
 
 def _appearance_radius_array(chroma, height, settings, inverse=False):
-    pivot = height * _picker_saturation(settings.saturation_pivot)
+    pivot = height * chroma_slope.raw_saturation(settings.saturation_pivot)
     crossover = 100.0 * settings.tone_crossover
     offset = (height / crossover - 1.0) / settings.tone_crossover_width
     weight = np.clip(np.abs(offset), 0.0, 1.0)
@@ -297,7 +297,7 @@ def _appearance_radius_array(chroma, height, settings, inverse=False):
 
 
 class AppearanceStage:
-    """DCTL Saturation Contrast and tonal chroma controls."""
+    """Saturation contrast, tonal chroma, then rational chroma compression."""
 
     def __init__(self, settings=AppearanceSettings()):
         if not isinstance(settings, AppearanceSettings):
@@ -305,56 +305,100 @@ class AppearanceStage:
         self.settings = settings
         self.active = any((settings.saturation_contrast != 1.0,
                            settings.shadow_chroma != 0.0,
-                           settings.highlight_chroma != 0.0))
+                           settings.highlight_chroma != 0.0,
+                           settings.chroma_compression_strength != 0.0))
 
     def apply_state(self, state):
+        return self._map_state(state, False)
+
+    def inverse_state(self, state):
+        return self._map_state(state, True)
+
+    def _map_state(self, state, inverse):
         if not self.active:
             return state
-        height = np.abs(state.ja)
+        ja = state.ja
         ab = state.q[..., 1:]
         chroma = np.hypot(ab[..., 0], ab[..., 1])
-        mapped = _appearance_radius_array(chroma, height, self.settings)
+        if inverse:
+            ja, expanded = chroma_slope.map_chroma(ja, chroma, self.settings, inverse=True)
+            mapped = _appearance_radius_array(expanded, np.abs(ja), self.settings, inverse=True)
+        else:
+            shaped = _appearance_radius_array(chroma, np.abs(ja), self.settings)
+            ja, mapped = chroma_slope.map_chroma(ja, shaped, self.settings)
         scale = np.divide(mapped, chroma, out=np.ones_like(mapped), where=chroma > 0.0)
         output_ab = ab * scale[..., None]
         output_chroma = np.hypot(output_ab[..., 0], output_ab[..., 1])
-        q = np.concatenate((signed_hk(state.ja, output_chroma)[..., None], output_ab), axis=-1)
-        return State(q, state.energy)
-
-    def inverse_state(self, state):
-        if not self.active:
-            return state
-        height = np.abs(state.ja)
-        ab = state.q[..., 1:]
-        chroma = np.hypot(ab[..., 0], ab[..., 1])
-        mapped = _appearance_radius_array(chroma, height, self.settings, inverse=True)
-        scale = np.divide(mapped, chroma, out=np.ones_like(mapped), where=chroma > 0.0)
-        source_ab = ab * scale[..., None]
-        source_chroma = np.hypot(source_ab[..., 0], source_ab[..., 1])
-        q = np.concatenate((signed_hk(state.ja, source_chroma)[..., None], source_ab), axis=-1)
-        return State(q, state.energy)
+        q = np.concatenate((signed_hk(ja, output_chroma)[..., None], output_ab), axis=-1)
+        energy = np.where(ja == state.ja, state.energy, ja * np.abs(ja))
+        return State(q, energy)
 
     def scaled_apply(self, q, ja):
+        return self._map_scaled(q, ja, False)
+
+    def scaled_inverse(self, q, ja):
+        return self._map_scaled(q, ja, True)
+
+    def _map_scaled(self, q, ja, inverse):
         if not self.active:
             return q, ja
         chroma = norm(q[1:])
-        mapped = _scaled_appearance_radius(chroma, abs(S(ja)), self.settings)
+        if inverse:
+            ja, expanded = _scaled_shoulder(ja, chroma, self.settings, True)
+            mapped = _scaled_appearance_radius(expanded, abs(S(ja)), self.settings, inverse=True)
+        else:
+            shaped = _scaled_appearance_radius(chroma, abs(S(ja)), self.settings)
+            ja, mapped = _scaled_shoulder(ja, shaped, self.settings, False)
         scale = mapped / chroma if chroma else S(1.0)
         ab = [value * scale for value in q[1:]]
         return [signed_hk(ja, norm(ab)), *ab], ja
 
-    def scaled_inverse(self, q, ja):
-        if not self.active:
-            return q, ja
-        chroma = norm(q[1:])
-        mapped = _scaled_appearance_radius(chroma, abs(S(ja)), self.settings, inverse=True)
-        scale = mapped / chroma if chroma else S(1.0)
-        ab = [value * scale for value in q[1:]]
-        return [signed_hk(ja, norm(ab)), *ab], ja
+
+def _scaled_shoulder(ja, chroma, settings, inverse):
+    """Scalar counterpart using extended exponents throughout the reciprocal tails."""
+    strength = settings.chroma_compression_strength
+    knee = chroma_slope.raw_saturation(settings.saturation_knee)
+    height = abs(S(ja))
+    start = knee * height
+    if not strength or chroma <= start:
+        return ja, chroma
+    white = chroma_slope.WHITE_J
+    slope = settings.compression_slope if 0 < height < white else 0.
+    shadow = settings.shadow_slope_transition
+    highlight = settings.highlight_slope_transition
+
+    def intersection(position, rate):
+        gain = 1. - rate
+        if gain * shadow <= position <= gain * highlight:
+            return position / gain
+        upper = position > gain * highlight
+        width = white - highlight if upper else shadow
+        p = gain * white - position if upper else position
+        b = 2. - p / width
+        distance = (2. * width / b) / (1. + (1. - 4. * rate / b / b)**.5)
+        return white - distance if upper else distance
+
+    if slope:
+        axis = height
+        if height < shadow:
+            axis = shadow + shadow * (height - shadow) / height
+        elif height > highlight:
+            axis = highlight + (white - highlight) * (height - highlight) / (white - height)
+        start = knee * intersection(axis - slope * chroma, slope * knee)
+    excess = chroma - start
+    denominator = 1. + (-strength if inverse else strength) * excess / 100.
+    if denominator <= 0:
+        raise ValueError("Chroma lies outside the inverse rational shoulder")
+    mapped = start + excess / denominator
+    if slope and mapped != chroma:
+        level = intersection(axis + slope * (mapped - chroma), 0.)
+        ja = -level if ja < 0 else level
+    return ja, mapped
 
 
 def _scaled_appearance_radius(chroma, height, settings, inverse=False):
     chroma, height = S(chroma), S(height)
-    pivot = height * _picker_saturation(settings.saturation_pivot)
+    pivot = height * chroma_slope.raw_saturation(settings.saturation_pivot)
     crossover = S(100.0 * settings.tone_crossover)
     offset = (height / crossover - 1) / settings.tone_crossover_width
     weight = min(S(1.), abs(offset))

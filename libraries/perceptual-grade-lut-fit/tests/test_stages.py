@@ -3,6 +3,7 @@ import unittest
 import jax
 import jax.numpy as jnp
 import numpy as np
+from tests.support import cone_reference as cone, dctl_reference, oracle as host
 
 from color_tools.perceptual_grade_lut_fit import ap1_guard, stages
 
@@ -12,7 +13,7 @@ class StageTests(unittest.TestCase):
                         [10., 0., 0.], [25., -8., 9.], [45., 20., -28.],
                         [85., 3., 75.], [130., 22., 38.], [340., 80., -150.]])
     sliders = np.array([2., -1.5, -4., 7., 9., -3., 12., 7.5, .43,
-                        .72, .36, .7, -.55, .55, 1.35])
+                        .72, .36, .7, -.55, .55, 1.35, 1.2, .5, .35, 22., 75.])
 
     def test_reference_on_signed_chart_and_tone_landmarks(self):
         landmarks = np.column_stack((stages._ANCHORS, np.zeros((5, 2))))
@@ -30,9 +31,40 @@ class StageTests(unittest.TestCase):
                                    atol=8e-13, rtol=3e-14)
         np.testing.assert_array_equal(stages.apply(samples, stages.DEFAULTS), samples)
 
+    def test_shoulder_reset_and_high_chroma_in_both_tails(self):
+        samples = np.array([[.37, 7., -6.], [-1048.21, 800., 0.],
+                            [0., 1.e18, 0.], [1150., 0., -1.e18]])
+        sliders = stages.DEFAULTS.copy()
+        for slope in (-.6, 0., .6):
+            sliders[-5:] = [0., .95, slope, 10., 985.]
+            np.testing.assert_array_equal(stages.apply(samples, sliders), samples)
+            sliders[-5] = 4.
+            result = stages.apply(samples, sliders)
+            if not slope:
+                np.testing.assert_array_equal(result[:, 0], samples[:, 0])
+            np.testing.assert_allclose(result, stages.reference_apply(samples, sliders),
+                                       atol=5.e-13, rtol=5.e-14)
+
+    def test_appearance_shoulder_matches_float32_dctl(self):
+        levels = np.array([-2., 9., -65., 190., 580., 1050., 1120.])
+        radii = 4. + 1.5 * abs(levels)
+        wire = cone.pack(levels, .6 * radii, -.8 * radii).astype("f4")
+        source = cone.enter(wire)
+        samples = np.column_stack((source.ja, source.q[:, 1:]))
+        for slope in (-.45, .45):
+            controls = dict(chromaCompressionStrength=.85, saturationKnee=.65, compressionSlope=slope,
+                            shadowSlopeTransition=12., highlightSlopeTransition=190.)
+            sliders = stages.DEFAULTS.copy()
+            sliders[-5:] = tuple(controls.values())
+            result = stages.apply(samples, sliders)
+            expected = cone.pack(*np.asarray(result).T)
+            actual = host.run("appearance", wire, controls)
+            error = np.max(abs(actual - expected), axis=1)
+            np.testing.assert_array_less(error, dctl_reference.tolerance(expected))
+
     def test_native_parameter_mapping(self):
         dimension = len(stages.NAMES)
-        self.assertEqual(dimension, 15)
+        self.assertEqual(dimension, 20)
         for unit in (np.zeros(dimension), np.ones(dimension), stages.to_unit(self.sliders),
                      np.random.default_rng(306).random(dimension)):
             native = np.asarray(stages.from_unit(unit))
@@ -46,7 +78,10 @@ class StageTests(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 stages.to_unit(invalid)
         with self.assertRaises(ValueError):
-            stages.to_unit(np.r_[stages.DEFAULTS, .4, 2., 0., 10., 985.])
+            stages.to_unit(stages.DEFAULTS[:-5])
+        for invalid in ([1., .95, -.7, 10., 985.], [0., .65, 0., 100., 100.]):
+            with self.assertRaises(ValueError):
+                stages.to_unit(np.r_[stages.DEFAULTS[:-5], invalid])
         np.testing.assert_allclose(stages.from_unit(stages.to_unit(stages.DEFAULTS)),
                                    stages.DEFAULTS, atol=2e-14)
 
@@ -91,8 +126,14 @@ class StageTests(unittest.TestCase):
             theta = source_theta.copy()
             gradient = np.asarray(jax.grad(loss)(theta))
             step = 1.e-5
-            expected = [(score(theta + delta) - score(theta - delta)) / (2. * step)
-                        for delta in np.eye(len(theta)) * step]
+            expected = []
+            for index, delta in enumerate(np.eye(len(theta)) * step):
+                if theta[index] == stages.LOWER[index]:
+                    # Forward difference of second order at the zero-strength endpoint.
+                    derivative = (-3. * score(theta) + 4. * score(theta + delta) - score(theta + 2. * delta))
+                else:
+                    derivative = score(theta + delta) - score(theta - delta)
+                expected.append(derivative / (2. * step))
             np.testing.assert_allclose(gradient, expected, atol=6.e-7, rtol=4.e-6)
             if source_theta is self.sliders:
                 active = np.abs(expected) > 1.e-5

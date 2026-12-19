@@ -1,0 +1,60 @@
+typedef struct {
+    float strength;
+    float knee;
+    float slope;
+    float shadow;
+    float highlight;
+} PGChromaSlope;
+
+// Y(L) - slope*C is constant along a compression path. Reciprocal tails
+// match the unit-derivative middle segment at both transitions.
+__DEVICE__ float pg_slope_axis(float height, PGChromaSlope s) {
+    if (height < s.shadow) return s.shadow + s.shadow * (height - s.shadow) / height;
+    if (height > s.highlight)
+        return s.highlight + (PG_SLOPE_WHITE_J - s.highlight) * (height - s.highlight)
+                           / (PG_SLOPE_WHITE_J - height);
+    return height;
+}
+
+// Solve Y(L) - rate*L = position, measured from the appropriate endpoint.
+__DEVICE__ float pg_slope_intersection(float position, float rate, PGChromaSlope s) {
+    float gain = 1.0f - rate;
+    int upper = position > gain * s.highlight;
+    if (!upper && position >= gain * s.shadow) return position / gain;
+    float width = upper ? PG_SLOPE_WHITE_J - s.highlight : s.shadow;
+    float p = upper ? _fmaf(gain, PG_SLOPE_WHITE_J, -position) : position;
+    float b = 2.0f - p / width;
+    float d = width / b;
+    if (rate != 0.0f)
+        d *= 2.0f / (1.0f + _sqrtf(_fmaf(-4.0f * rate / b, 1.0f / b, 1.0f)));
+    return upper ? PG_SLOPE_WHITE_J - d : d;
+}
+
+__DEVICE__ PGValue pg_chroma_shoulder(float3 point, PGChromaSlope s, int invert) {
+    float height = _fabs(point.x);
+    float chroma = pg_hypot(point.y, point.z);
+    float start = s.knee * height;
+    if (s.strength == 0.0f || chroma <= start) return pg_value(point, 1);
+
+    int steer = s.slope != 0.0f && height > 0.0f && height < PG_SLOPE_WHITE_J;
+    float axis = height;
+    if (steer) {
+        axis = pg_slope_axis(height, s);
+        float position = _fmaf(-s.slope, chroma, axis);
+        start = s.knee * pg_slope_intersection(position, s.slope * s.knee, s);
+    }
+    float excess = chroma - start;
+    float denominator = 1.0f + (invert ? -s.strength : s.strength) * excess / 100.0f;
+    if (!(denominator > 0.0f)) return pg_value(color_zero3(), 0);
+    float radius = start + excess / denominator;
+    if (radius == chroma) return pg_value(point, 1);
+    float ja = point.x;
+    if (steer) {
+        float mapped = pg_slope_intersection(_fmaf(s.slope, radius - chroma, axis), 0.0f, s);
+        if (!(mapped > 0.0f && mapped < PG_SLOPE_WHITE_J)) return pg_value(color_zero3(), 0);
+        ja = ja < 0.0f ? -mapped : mapped;
+    }
+    float gain = radius / chroma;
+    float3 result = make_float3(ja, point.y * gain, point.z * gain);
+    return pg_value(result, color_finite3(result));
+}

@@ -55,10 +55,15 @@ the coordinate perpendicular to its target \(T\). For output \(q\) and
 nonzero \(T\), bisect \(m=W(q-mT)\) on \([0,5/4]\) and recover the input
 as \(q-mT\). The forward coordinate along \(T\) is strictly increasing, so
 the bracket contains exactly one root.
-Appearance first inverts the faded stop gain on chroma radius, then undoes
-Saturation Contrast. The radial derivative is positive throughout the full
-±4-stop range. The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
-establish both monotonicity results in exact arithmetic.
+
+Appearance first expands the [rational chroma shoulder](../theory/color.md#rational-chroma-slope)
+along its hue-preserving path. A nonpositive inverse denominator marks an
+unreachable target. At the recovered lightness, invert the faded stop gain
+on chroma radius, then undo Saturation Contrast. The radial derivative of
+the faded gain is positive throughout the full ±4-stop range.
+The [Lean proofs](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean)
+establish the monotonicity of the Adaptance displacement and the faded
+chroma gain in exact arithmetic.
 
 ## Forward-only Output
 

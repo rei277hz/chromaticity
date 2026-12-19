@@ -1,7 +1,9 @@
 """Adaptance and Appearance stages."""
+import jax
 import jax.numpy as jnp
 import numpy as np
 
+from color_tools.color_core import chroma_slope
 from color_tools.perceptual_grade_reference.dctl_stages import (
     AdaptanceSettings, AdaptanceStage, AppearanceSettings, AppearanceStage,
     ToneStage, ToneStageSettings,
@@ -10,17 +12,22 @@ from color_tools.perceptual_grade_reference.dctl_stages import (
 from . import ap1_guard, chart
 
 
+SHOULDER_NAMES = tuple(chroma_slope.LIMITS)
 NAMES = (
     *(f"adaptance_{level}_{axis}" for level in ("shadows", "midtones", "white", "highlights")
       for axis in ("a", "b")),
     "adaptance_half_influence_saturation",
     "saturation_contrast", "saturation_pivot",
     "shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width",
+    *SHOULDER_NAMES,
 )
 FIXED_SETTINGS = {"saturation_gain": 1.}
-DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1.])
-LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25])
-UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2.])
+DEFAULTS = np.array([*([0.] * 8), .25, 1., .5, 0., 0., .45, 1.,
+                     *(getattr(AppearanceSettings, name) for name in SHOULDER_NAMES)])
+LOWER = np.array([*([-100.] * 8), .05, .1, .01, -4., -4., .1, .25,
+                  *(lo for lo, _ in chroma_slope.LIMITS.values())])
+UPPER = np.array([*([100.] * 8), 1., 4., .99, 4., 4., 1.4, 2.,
+                  *(hi for _, hi in chroma_slope.LIMITS.values())])
 OUTPUT_NAMES = (
     "output_cyan_threshold", "output_magenta_threshold", "output_yellow_threshold",
     "output_cyan_limit", "output_magenta_limit", "output_yellow_limit", "output_roll_off",
@@ -33,13 +40,25 @@ _APPEARANCE = slice(_ADAPTANCE.stop, len(NAMES))
 
 _TONE = ToneStage(ToneStageSettings(peak_nits=1000))
 _ANCHORS = np.r_[0., 100. * _TONE.target[1:]]
-_PICKER_SCALE = 34.09902169100728 / 75.
+_SHOULDER = NAMES.index("chroma_compression_strength")
+_KNEE = NAMES.index("saturation_knee")
+_SLOPE = NAMES.index("compression_slope")
+
+
+def _decode_saturation(position):
+    return chroma_slope.SATURATION_AXIS_SCALE * position / jnp.sqrt((1. - position) * (1. + position))
 
 
 def from_unit(z):
     """Decode the unit box into native slider values."""
     z = jnp.asarray(z, dtype=jnp.float64)
-    return (1. - z) * LOWER + z * UPPER
+    values = (1. - z) * LOWER + z * UPPER
+    # Scale the signed slope by the admissible interval for this decoded knee.
+    bound = .9 / jnp.maximum(.9, _decode_saturation(values[_KNEE]))
+    values = values.at[_SLOPE].multiply(bound)
+    # Keep at least one slider step between transitions, including at the box faces.
+    floor = values[-2] + 1.
+    return values.at[-1].set(floor + z[-1] * (UPPER[-1] - floor))
 
 
 def to_unit(theta):
@@ -48,7 +67,16 @@ def to_unit(theta):
     if (theta.shape != (len(NAMES),) or not np.isfinite(theta).all()
             or np.any(theta < LOWER) or np.any(theta > UPPER)):
         raise ValueError(f"Expected {len(NAMES)} in-range Adaptance and Appearance sliders")
-    return np.divide(theta - LOWER, UPPER - LOWER)
+    bound = chroma_slope.slope_limit(theta[_KNEE])
+    if abs(theta[_SLOPE]) > bound + 1.e-12:
+        raise ValueError("Compression Slope exceeds the limit for this Saturation Knee")
+    lower = LOWER.copy()
+    lower[-1] = theta[-2] + 1.
+    if theta[-1] < lower[-1]:
+        raise ValueError("Slope transitions need at least one unit of separation")
+    unit = np.divide(theta - lower, UPPER - lower, out=np.zeros_like(theta), where=UPPER > lower)
+    unit[_SLOPE] = .5 * (1. + np.clip(theta[_SLOPE] / bound, -1., 1.))
+    return unit
 
 
 def _denominator(x):
@@ -78,7 +106,7 @@ def _adapt(height, ab, settings):
 def _appearance(height, ab, settings):
     contrast, pivot, shadows, highlights, crossover, width = settings
     chroma = _chroma(ab)
-    pivot_radius = height * _PICKER_SCALE * pivot / jnp.sqrt((1. - pivot) * (1. + pivot))
+    pivot_radius = height * _decode_saturation(pivot)
     ratio = jnp.minimum(chroma, pivot_radius) / _denominator(jnp.maximum(chroma, pivot_radius))
     blend = contrast * (1. - ratio) + ratio
     multiplier = jnp.where(chroma < pivot_radius, 1. / blend, blend)
@@ -92,14 +120,55 @@ def _appearance(height, ab, settings):
     return ab * multiplier[..., None]
 
 
+def _shoulder(ja, ab, controls):
+    strength, position, slope, shadow, highlight = controls
+    white = chroma_slope.WHITE_J
+    knee = _decode_saturation(position)
+    height, chroma = jnp.abs(ja), _chroma(ab)
+    active = chroma > knee * height
+    interior = active & (height > 0.) & (height < white)
+    # Keep all inactive branches finite for reverse-mode differentiation.
+    level = jnp.where(interior, height, shadow)
+    span = white - highlight
+    axis = jnp.where(level < shadow, 2. * shadow - shadow**2 / level,
+                     jnp.where(level > highlight, white - 2. * span + span**2 / (white - level), level))
+
+    # Intersect Y(L) - slope*C with C = knee*L using the stable quadratic root.
+    offset = axis - slope * chroma
+    rate = slope * knee
+    low = offset < (1. - rate) * shadow
+    high = offset > (1. - rate) * highlight
+    width = jnp.where(high, span, shadow)
+    p = jnp.where(high, (1. - rate) * white - offset, offset)
+    b = 2. - jnp.where(low | high, p, 0.) / width
+    distance = (2. * width / b) / (1. + jnp.sqrt(1. - 4. * rate / b / b))
+    intersection = jnp.where(low, distance, jnp.where(high, white - distance, offset / (1. - rate)))
+    start = knee * jnp.where(interior, intersection, height)
+
+    # Express the change directly to retain the one-sided derivative at strength zero.
+    excess = jnp.where(active, chroma - start, 0.)
+    weight = strength * (excess / 100.)
+    removed = excess * (weight / (1. + weight))
+    shifted = axis - slope * removed
+    mapped = jnp.where(shifted < shadow, shadow**2 / (shadow + jnp.maximum(shadow - shifted, 0.)),
+                       jnp.where(shifted > highlight,
+                                 white - span**2 / (span + jnp.maximum(shifted - highlight, 0.)), shifted))
+    # Undo reciprocal-tail roundoff at reset without suppressing the derivative.
+    mapped += jax.lax.stop_gradient(jnp.where(slope * removed == 0., level - mapped, 0.))
+    output_ja = jnp.where(interior, jnp.sign(ja) * mapped, ja)
+    # (start + excess / (1 + weight)) / chroma, stable even for very large excess.
+    gain = (1. + weight * (start / _denominator(chroma))) / (1. + weight)
+    return jnp.concatenate((output_ja[..., None], ab * gain[..., None]), axis=-1)
+
+
 def apply(open_chart, theta):
     """Apply Adaptance and Appearance to post-Tone chart rows."""
     points = jnp.asarray(open_chart, dtype=jnp.float64)
     theta = jnp.asarray(theta, dtype=jnp.float64)
     height = jnp.abs(points[..., 0])
     adapted = _adapt(height, points[..., 1:], theta[_ADAPTANCE])
-    shaped = _appearance(height, adapted, theta[_APPEARANCE])
-    return jnp.concatenate((points[..., :1], shaped), axis=-1)
+    shaped = _appearance(height, adapted, theta[_ADAPTANCE.stop:_SHOULDER])
+    return _shoulder(points[..., 0], shaped, theta[_SHOULDER:])
 
 
 def reference_apply(open_chart, theta):

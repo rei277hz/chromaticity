@@ -4,10 +4,11 @@ from dataclasses import dataclass, field
 import math
 import numpy as np
 
+from ..color_core import chroma_slope
 from .warp6 import Warp6Settings, certificate as warp6_certificate
 
 LOW_Y = 0.015507796089266005
-SATURATION_AXIS_SCALE = 34.09902169100728 / 75.0
+SATURATION_AXIS_SCALE = chroma_slope.SATURATION_AXIS_SCALE
 D65 = (.3127, .329)
 SPACES = ('Linear Rec.709', 'Linear Rec.2020', 'ACEScg')
 TONE_PEAKS = (500, 1000, 2000, 4000)
@@ -22,6 +23,7 @@ APPEARANCE_LIMITS = {
     'saturation_pivot': (.01, .99), 'shadow_chroma': (-4., 4.),
     'highlight_chroma': (-4., 4.), 'tone_crossover': (.1, 1.4),
     'tone_crossover_width': (.25, 2.),
+    **chroma_slope.LIMITS,
 }
 ZERO42 = ((0., 0.),) * 4
 
@@ -92,6 +94,11 @@ class AppearanceSettings:
     highlight_chroma: float = 0.
     tone_crossover: float = .45
     tone_crossover_width: float = 1.
+    chroma_compression_strength: float = 0.
+    saturation_knee: float = .65
+    compression_slope: float = 0.
+    shadow_slope_transition: float = 10.
+    highlight_slope_transition: float = 985.
 
     def __post_init__(self):
         for name, (low, high) in APPEARANCE_LIMITS.items():
@@ -99,6 +106,12 @@ class AppearanceSettings:
             if not math.isfinite(value) or not low <= value <= high:
                 raise ValueError(f'{name} must be between {low} and {high}')
             object.__setattr__(self, name, value)
+        chroma_slope.validate_path(self)
+
+    @property
+    def active(self):
+        return (self.saturation_contrast != 1. or self.shadow_chroma != 0.
+                or self.highlight_chroma != 0. or self.chroma_compression_strength != 0.)
 
 
 OUTPUT_LIMITS = {

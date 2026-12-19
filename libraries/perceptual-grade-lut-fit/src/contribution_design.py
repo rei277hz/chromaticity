@@ -39,6 +39,7 @@ STAGES = {
     "Appearance": {
         "Saturation Contrast": ("saturation_contrast", "saturation_pivot"),
         "Tonal Chroma": ("shadow_chroma", "highlight_chroma", "tone_crossover", "tone_crossover_width"),
+        "Rational Chroma Slope": stages.SHOULDER_NAMES,
     },
     "Output": {OUTPUT: stages.OUTPUT_NAMES},
 }

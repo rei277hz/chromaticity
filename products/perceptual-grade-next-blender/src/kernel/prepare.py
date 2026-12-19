@@ -4,7 +4,7 @@ from typing import Optional, TYPE_CHECKING
 import math
 import numpy as np
 
-from ..color_core import linear as color_linear
+from ..color_core import chroma_slope, linear as color_linear
 from .settings import D65, LOW_Y, SATURATION_AXIS_SCALE, SPACES, TONE_INPUT_WHITE_NITS
 from .settings import (LinearSettings, ToneSettings, Settings,
                        AdaptanceSettings, AppearanceSettings,
@@ -444,7 +444,7 @@ class PreparedGrade:
         return (np.array_equal(self.linear.xyz_matrix, np.eye(3))
                 and not (self.tone.active or self.warp.active
                          or any(any(row) for row in self.adaptance.targets)
-                         or self.appearance != AppearanceSettings()))
+                         or self.appearance.active))
 
     @property
     def to_cones(self): return self.linear.to_cones
@@ -534,8 +534,9 @@ class PreparedGrade:
         if not np.any(chroma):
             return q.copy()
         mapped = _appearance_radius(chroma, height, settings)
+        ja, mapped = chroma_slope.map_chroma(q[..., 0], mapped, settings)
         gain = np.divide(mapped, chroma, out=np.ones_like(mapped), where=chroma > 0.)
-        return np.concatenate((q[..., :1], q[..., 1:] * gain[..., None]), axis=-1)
+        return np.concatenate((ja[..., None], q[..., 1:] * gain[..., None]), axis=-1)
 
     def _process(self, rgba):
         pixels = self._validate_rgba(rgba)

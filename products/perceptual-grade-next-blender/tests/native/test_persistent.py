@@ -57,6 +57,11 @@ def active_settings():
             highlight_chroma=-.1,
             tone_crossover=.5,
             tone_crossover_width=.75,
+            chroma_compression_strength=.75,
+            saturation_knee=.55,
+            compression_slope=.4,
+            shadow_slope_transition=30.,
+            highlight_slope_transition=110.,
         ),
     )
 

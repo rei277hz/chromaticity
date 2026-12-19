@@ -93,13 +93,14 @@ vec3 inverse_adaptance(vec3 chart) {
 }
 
 vec3 inverse_appearance(vec3 chart) {
+    if (parameter_at(appearance_tone).w == 0.0) return chart;
     float chroma = length(chart.yz);
-    if (parameter_at(appearance_tone).w == 0.0 || chroma == 0.0) return chart;
+    if (chroma == 0.0) return chart;
     // The total radial gain is bounded below by .1*2^-4.
     float lo = 0.0, hi = chroma * 160.0;
     for (int j = 0; j < 32; ++j) {
         float mid = .5*(lo + hi);
-        float mapped = stage_appearance6(vec3(chart.x, mid, 0.0)).y;
+        float mapped = appearance_radius(chart.x, mid);
         if (mapped < chroma) lo = mid; else hi = mid;
     }
     chart.yz *= (.5*(lo + hi)) / chroma;
@@ -117,13 +118,19 @@ vec3 inverse_linear(vec3 cones) {
 vec3 stack_inverse(vec3 target, out float residual) {
     vec3 cones = target_cones(target);
     vec3 chart = open_chart(encode_cones(cones));
-    chart = inverse_appearance(chart);
+    vec4 restored = undo_shoulder(chart);
+    vec3 prior = inverse_linear(cones);
+    float tolerance = max(3e-5, 1e-4*peak_component(target));
+    if (restored.w == 0.0) {
+        // Unreachable shoulder targets use the same forward-checked prior as failed solves.
+        residual = peak_component(grade_value(prior) - target) / tolerance;
+        return prior;
+    }
+    chart = inverse_appearance(restored.xyz);
     chart = inverse_adaptance(chart);
     chart = inverse_warp(inverse_tone(chart));
     chart = close_chart(chart);
     vec3 candidate = inverse_linear(decode_cones(chart));
-    vec3 prior = inverse_linear(cones);
-    float tolerance = max(3e-5, 1e-4*peak_component(target));
     float error = peak_component(grade_value(candidate) - target);
     if (any(isnan(candidate)) || any(isinf(candidate)) || isnan(error) || isinf(error)
             || error > tolerance) {

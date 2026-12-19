@@ -156,6 +156,18 @@ class DctlParityTests(unittest.TestCase):
                     self.assertGreater(np.max(abs(result - previous)), .01)
                 previous = result
 
+    def test_rational_chroma_slope_in_complete_grade(self):
+        for slope in (-.35, .4):
+            controls, ref, blender = active_grade(1.)
+            controls["appearance"].update(chromaCompressionStrength=.7, saturationKnee=.54,
+                                          compressionSlope=slope, shadowSlopeTransition=20.,
+                                          highlightSlopeTransition=160.)
+            appearance = replace(blender.appearance, chroma_compression_strength=.7,
+                                 saturation_knee=.54, compression_slope=slope,
+                                 shadow_slope_transition=20., highlight_slope_transition=160.)
+            self.assert_chain_matches(controls, replace(ref, appearance=asdict(appearance)),
+                                      replace(blender, appearance=appearance))
+
     def test_full_hk_tone_on_signed_rays_at_fixed_white_limits(self):
         settings = ToneSettings(input_nits=(12., 202.4, 203.6), fit=1)
         tone = prepare(Settings(tone=settings)).tone

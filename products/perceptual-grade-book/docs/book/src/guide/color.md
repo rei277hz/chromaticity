@@ -73,6 +73,17 @@ of the guide to scale both Linear axis lengths together, or to its right to adju
 Saturation Contrast. Shadow and Highlight Chroma fade in stops. At half influence, +2 stops
 gives +1 stop (2× chroma).
 
+To soften highly saturated colors while keeping their hue, raise **Chroma
+Compression Strength** from zero. This last adjustment in Appearance starts
+at **Saturation Knee**, measured on the same scale as the saturation pivot.
+The knee defaults to 0.65 and ranges from 0 to 0.95.
+
+Leave **Compression Slope** at zero to hold lightness steady. Try a positive
+value to darken compressed colors or a negative value to brighten them.
+**Shadow Slope Transition** and **Highlight Slope Transition** set where
+this lightness change starts to fade near black and in bright highlights.
+In Blender, all five controls are in the Appearance sidebar.
+
 ## Compress colors at Output
 
 **Limit to Gamut** starts on. With the default settings it clips negative RGB

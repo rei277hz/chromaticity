@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 import math
 
+from ..color_core.chroma_slope import SATURATION_AXIS_SCALE, WHITE_J
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -10,7 +11,7 @@ from ..kernel.grade_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     ADAPTANCE_SCALARS_SLOT, ADAPTANCE_TARGET_SLOTS,
-    APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
+    APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT, APPEARANCE_SLOPE_SLOT,
     WARP_SCALARS_SLOT, WARP_ANCHOR_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
@@ -150,20 +151,23 @@ class ParameterGraph(Graph):
         return self._state(self, state.J_A, a, b, achromatic=state.achromatic)
 
     def appearance6(self, state):
+        shaped = self.appearance_radial(state)
+        result, _ = self.chroma_shoulder(shaped)
+        return result
+
+    def appearance_radial(self, state):
         contrast, pivot, crossover = self.split(self.parameters.sample(APPEARANCE_SCALARS_SLOT)[0])
         tone_color, tone_alpha = self.parameters.sample(APPEARANCE_TONE_SLOT)
         shadow, highlight, width = self.split(tone_color)
         enabled = tone_alpha
-        chroma = self._safe_hypot(state.a, state.b)
+        chroma = state.chroma
         height = self.abs(state.J_A)
-        pivot_chroma = self.mul(height, self.div(self.mul(34.09902169100728 / 75., pivot),
+        pivot_chroma = self.mul(height, self.div(self.mul(SATURATION_AXIS_SCALE, pivot),
                                                  self.sqrt(self.sub(1., self.mul(pivot, pivot)))))
         below = self.lt(chroma, pivot_chroma)
-        ratio_low = self.div(self.minimum(chroma, pivot_chroma), pivot_chroma)
-        ratio_high = self.div(self.minimum(pivot_chroma, chroma), chroma)
-        low_gain = self.div(1., self.add(self.mul(contrast, self.sub(1., ratio_low)), ratio_low))
-        high_gain = self.add(self.mul(contrast, self.sub(1., ratio_high)), ratio_high)
-        total = self.select(below, low_gain, high_gain)
+        ratio = self.div(self.minimum(chroma, pivot_chroma), self.maximum(chroma, pivot_chroma))
+        blend = self.add(self.mul(contrast, self.sub(1., ratio)), ratio)
+        total = self.select(below, self.div(1., blend), blend)
         after = self.mul(chroma, total)
         safe_width = self.maximum(width, .25)
         offset = self.div(self.sub(self.div(height, self.mul(100., crossover)), 1.), safe_width)
@@ -173,12 +177,57 @@ class ParameterGraph(Graph):
         knee = self.mul(35. / (75. * 9.), height)
         saturation_weight = self.div(after, self.add(after, knee))
         tone_gain = self.power(2., self.mul(amount, saturation_weight))
-        total = self.mul(total, tone_gain)
-        a, b = self.mul(state.a, total), self.mul(state.b, total)
-        a = self.select(enabled, a, state.a)
-        b = self.select(enabled, b, state.b)
-        return AppearanceSockets(self, state.J_A, a, b, state.achromatic,
-                                 1., self._safe_hypot(a, b))
+        total = self.select(enabled, self.mul(total, tone_gain), 1.)
+        # The radial gain is positive, so it also scales the existing chroma.
+        return AppearanceSockets(self, state.J_A, self.mul(state.a, total), self.mul(state.b, total),
+                                 state.achromatic, 1., self.mul(chroma, total))
+
+    def _slope_intersection(self, position, rate, shadow, highlight):
+        """Solve Y(L) - rate * L = position from the near endpoint in either tail."""
+        gain = self.sub(1., rate)
+        upper = self.lt(self.mul(gain, highlight), position)
+        lower = self.lt(position, self.mul(gain, shadow))
+        width = self.select(upper, self.sub(WHITE_J, highlight), shadow)
+        offset = self.select(upper, self.sub(self.mul(gain, WHITE_J), position), position)
+        # In a tail b >= 1 + rate. Guard the unused root in the middle segment.
+        b = self.maximum(self.add(1., rate), self.sub(2., self.div(offset, width)))
+        root = self.sqrt(self.sub(1., self.div(self.div(self.mul(4., rate), b), b)))
+        distance = self.div(self.div(self.mul(2., width), b), self.add(1., root))
+        return self.select(upper, self.sub(WHITE_J, distance),
+                           self.select(lower, distance, self.div(position, gain)))
+
+    def chroma_shoulder(self, state, *, inverse=False):
+        """Emit the same signed path for native Grade and both Stack directions."""
+        strength = self.parameters.sample(APPEARANCE_SCALARS_SLOT)[1]
+        knee, slope, shadow, highlight = self._parameter_lanes(APPEARANCE_SLOPE_SLOT)
+        height = self.abs(state.J_A)
+        chroma = state.chroma
+        active = self.mul(self.lt(0., strength), self.lt(self.mul(knee, height), chroma))
+        interior = self.mul(self.lt(0., height), self.lt(height, WHITE_J))
+        steer = self.mul(interior, self.abs(self.sign(slope)))
+        level = self.select(steer, height, shadow)
+        span = self.sub(WHITE_J, highlight)
+        low = self.madd(shadow, self.div(self.sub(level, shadow), level), shadow)
+        high = self.madd(span, self.div(self.sub(level, highlight), self.sub(WHITE_J, level)), highlight)
+        axis = self.select(self.lt(level, shadow), low, self.select(self.lt(highlight, level), high, level))
+
+        position = self.sub(axis, self.mul(slope, chroma))
+        intersection = self._slope_intersection(position, self.mul(slope, knee), shadow, highlight)
+        start = self.mul(knee, self.select(steer, intersection, height))
+        excess = self.select(active, self.sub(chroma, start), 0.)
+        denominator = self.madd(self.mul(-.01 if inverse else .01, strength), excess, 1.)
+        radius = self.add(start, self.div(excess, denominator))
+        gain = self.select(active, self.div(radius, chroma), 1.)
+
+        # Invert the reciprocal axis directly after moving along the path.
+        shifted = self.madd(slope, self.sub(radius, chroma), axis)
+        low = self.div(self.mul(shadow, shadow), self.add(shadow, self.maximum(0., self.sub(shadow, shifted))))
+        high = self.sub(WHITE_J, self.div(self.mul(span, span),
+                                          self.add(span, self.maximum(0., self.sub(shifted, highlight)))))
+        mapped = self.select(self.lt(shifted, shadow), low, self.select(self.lt(highlight, shifted), high, shifted))
+        ja = self.select(self.mul(active, steer), self.mul(self.sign(state.J_A), mapped), state.J_A)
+        result = self._state(self, ja, self.mul(state.a, gain), self.mul(state.b, gain))
+        return result, self.lt(0., denominator)
 
 
 class ParameterBindings:

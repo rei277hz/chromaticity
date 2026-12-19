@@ -23,6 +23,7 @@ from bpy.props import (
     StringProperty,
 )
 
+from ...color_core import chroma_slope
 from ...kernel import (
     LinearSettings,
     AdaptanceSettings,
@@ -172,7 +173,7 @@ _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 23
+_KERNEL_SCHEMA = 24
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -5369,6 +5370,29 @@ def _tone_setting_properties(*, animatable):
     return fields
 
 
+def _slope_authoring_transform(name):
+    """Stop only the edited slider, before Blender stores its binary32 value."""
+    def transform(settings, value, prior, is_set):
+        if settings.as_pointer() in _syncing or _frame_change_active:
+            return value
+        if name == "shadow_slope_transition":
+            return min(value, settings.highlight_slope_transition - 1.)
+        if name == "highlight_slope_transition":
+            return max(value, settings.shadow_slope_transition + 1.)
+        if name == "compression_slope":
+            knee = _rna_bounded_float(settings.saturation_knee, APPEARANCE_LIMITS["saturation_knee"])
+            bound = chroma_slope.slope_limit(knee)
+        else:
+            bound = .9 / math.hypot(.9, chroma_slope.SATURATION_AXIS_SCALE * settings.compression_slope)
+        # Round the admissible bound inward so reading the authored pair is always valid.
+        limit = np.float32(bound)
+        if float(limit) > bound:
+            limit = np.nextafter(limit, np.float32(0.))
+        return math.copysign(min(abs(value), float(limit)), value)
+
+    return transform
+
+
 def _grade_setting_properties(*, animatable):
     fields = {}
     fields["warp_half_influence_saturation"] = _float_setting(
@@ -5405,9 +5429,14 @@ def _grade_setting_properties(*, animatable):
             )
     defaults = AppearanceSettings()
     for name, (minimum, maximum) in APPEARANCE_LIMITS.items():
+        options = {}
+        if name in chroma_slope.LIMITS:
+            options["step"] = 100 if name.endswith("_transition") else 1
+            if name != "chroma_compression_strength":
+                options["set_transform"] = _slope_authoring_transform(name)
         fields[name] = _float_setting(
             "property." + name, getattr(defaults, name), minimum, maximum, 3,
-            _grade_settings_changed, animatable=animatable,
+            _grade_settings_changed, animatable=animatable, **options,
         )
     return fields
 

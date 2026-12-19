@@ -136,6 +136,11 @@ def apply(stage, values, controls):
             highlight_chroma=controls.get("highlightChroma", 0.),
             tone_crossover=controls.get("toneCrossover", .45),
             tone_crossover_width=controls.get("toneCrossoverWidth", 1.),
+            chroma_compression_strength=controls.get("chromaCompressionStrength", 0.0),
+            saturation_knee=controls.get("saturationKnee", 0.65),
+            compression_slope=controls.get("compressionSlope", 0.0),
+            shadow_slope_transition=controls.get("shadowSlopeTransition", 10.0),
+            highlight_slope_transition=controls.get("highlightSlopeTransition", 985.0),
         )
         grade = AppearanceStage(settings)
         result = grade.inverse_state(state) if inverse else grade.apply_state(state)

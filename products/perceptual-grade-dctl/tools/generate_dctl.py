@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tomllib
 
+from color_tools.color_core.chroma_slope import WHITE_J
 from color_tools.perceptual_grade_core.model import linear
 from color_tools.perceptual_grade_reference.appearance import response_constants
 from color_tools.perceptual_grade_reference.responses import GAMMA
@@ -25,7 +26,7 @@ STAGE_HEADERS = {
     "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
                    "cone_tone_stage", "jc_tone_overlay"),
     "adaptation": ("cone_chart", "adaptation_displacement", "adaptation"),
-    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "appearance"),
+    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "chroma_slope", "appearance"),
     "output": ("cone_output",),
 }
 
@@ -158,9 +159,10 @@ def stage_call(stage):
         setup = "    PGAdaptationSettings settings = {{" + centers + "}, halfInfluenceSaturation};\n"
         return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
     if stage == "appearance":
-        return "", ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
-                    "shadowChroma, highlightChroma, "
-                    "toneCrossover, toneCrossoverWidth, direction)")
+        setup = ("    PGChromaSlope shoulder = {chromaCompressionStrength, saturationKnee, compressionSlope, "
+                 "shadowSlopeTransition, highlightSlopeTransition};\n")
+        return setup, ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
+                       "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, shoulder, direction)")
     if stage == "linear":
         return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
     if stage == "input":
@@ -225,6 +227,8 @@ def main():
         if stage == "warp6":
             controls = [*warp6_controls(), *controls]
         helpers = white_guard_source() if stage == "linear" else appearance
+        if stage == "appearance":
+            helpers += f"#define PG_SLOPE_WHITE_J {number(WHITE_J)}\n"
         if stage == "output":
             helpers += output_gamut_source()
         headers = STAGE_HEADERS[stage]

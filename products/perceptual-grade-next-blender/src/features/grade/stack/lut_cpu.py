@@ -8,6 +8,7 @@ from ....kernel import lut
 from ....kernel.prepare import _appearance_radius, prepare_linear
 from ....kernel.settings import stack_directions
 from ....kernel.warp6 import apply_state as apply_warp
+from ....color_core.chroma_slope import map_chroma
 from ....color_core.modcam16 import encode_cones
 from .lut_gpu import PreparedStack, _signature
 
@@ -175,10 +176,14 @@ class StackLUTBaker:
     def _inverse_appearance(chart, grade):
         output = chart.copy()
         chroma = np.hypot(chart[:, 1], chart[:, 2])
+        original = chroma
+        # Undo the shoulder before solving the radial controls at restored lightness.
+        # An unreachable row falls through to the residual-checked prior in _inverse.
+        output[:, 0], chroma = map_chroma(chart[:, 0], chroma, grade.appearance, inverse=True, strict=False)
         active = chroma > 0.
         low = np.zeros_like(chroma)
         high = chroma * 160.
-        height = np.abs(chart[:, 0])
+        height = np.abs(output[:, 0])
         for _ in range(32):
             middle = .5 * (low + high)
             mapped = _appearance_radius(middle, height, grade.appearance)
@@ -186,7 +191,7 @@ class StackLUTBaker:
             low = np.where(active & below, middle, low)
             high = np.where(active & ~below, middle, high)
         source = .5 * (low + high)
-        gain = np.divide(source, chroma, out=np.ones_like(chroma), where=active)
+        gain = np.divide(source, original, out=np.ones_like(original), where=original > 0.)
         output[:, 1:] *= gain[:, None]
         return output
 

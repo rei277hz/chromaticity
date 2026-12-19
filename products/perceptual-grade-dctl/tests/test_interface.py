@@ -38,7 +38,12 @@ class InterfaceTests(unittest.TestCase):
             "appearance": {"saturationContrast": (1, .1, 4, .01),
                            "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
                            "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
-                           "toneCrossoverWidth": (1, .25, 2, .01)},
+                           "toneCrossoverWidth": (1, .25, 2, .01),
+                           "chromaCompressionStrength": (0, 0, 4, .01),
+                           "saturationKnee": (.65, 0, .95, .01),
+                           "compressionSlope": (0, -1, 1, .01),
+                           "shadowSlopeTransition": (10, 1, 1093, 1),
+                           "highlightSlopeTransition": (985, 2, 1094, 1)},
         }
         for stage, sliders in ranges.items():
             records = {item["name"]: item for item in oracle.ui(stage)}
@@ -149,7 +154,9 @@ class InterfaceTests(unittest.TestCase):
                            "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
             "adaptation": CENTER | {"halfInfluenceSaturation", "peakNits", "direction"},
             "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
-                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "direction"},
+                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "chromaCompressionStrength",
+                           "saturationKnee", "compressionSlope", "shadowSlopeTransition",
+                           "highlightSlopeTransition", "direction"},
             "output": {"limitToGamut", "outputGamut", *OUTPUT_SLIDERS},
         }
         for stage in STAGES:

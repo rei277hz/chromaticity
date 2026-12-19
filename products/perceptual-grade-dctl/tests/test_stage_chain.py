@@ -262,6 +262,31 @@ class StageChainTests(unittest.TestCase):
             self.assert_wire_close(result, polar(height, chroma * np.exp2(stops / 2.), 30.))
             self.assert_wire_close(oracle.run("appearance", result, dict(controls, direction=1)), wire)
 
+    def test_rational_shoulder_runs_last_and_inverts_first(self):
+        levels = np.array([0., -4., 15., -40., 65., 180., -330., 1120.])
+        wire = polar(levels, 12. + .8 * abs(levels), 32.)
+        tonal = dict(saturationContrast=1.2, saturationPivot=.46, shadowChroma=.5, highlightChroma=-.2)
+        shaped = reference.apply("appearance", wire, tonal)
+        for slope in (-.4, 0., .45):
+            for knee in (0., .65, .95):
+                shoulder = dict(chromaCompressionStrength=.25, saturationKnee=knee,
+                                compressionSlope=slope, shadowSlopeTransition=15., highlightSlopeTransition=180.)
+                settings = tonal | shoulder
+                result = oracle.run("appearance", wire, settings)
+                self.assert_wire_close(result, reference.apply("appearance", shaped, shoulder))
+                self.assert_wire_close(oracle.run("appearance", result, dict(settings, direction=1)), wire)
+
+    def test_rational_shoulder_invalid_combinations_and_inverse_diagnostic(self):
+        wire = polar(100., np.array([65.]), 20.)
+        for direction in (0, 1):
+            for edit in (dict(compressionSlope=1., saturationKnee=.95), dict(saturationKnee=.951),
+                         dict(shadowSlopeTransition=985.), dict(compressionSlope=np.nan),
+                         dict(chromaCompressionStrength=4.01)):
+                result = oracle.run("appearance", wire, dict(edit, direction=direction))
+                np.testing.assert_array_equal(result, [[400., 0., 400.]])
+        settings = dict(chromaCompressionStrength=2., saturationKnee=0., direction=1)
+        np.testing.assert_array_equal(oracle.run("appearance", wire, settings), [[400., 0., 400.]])
+
     def test_appearance_crossover_width(self):
         wire = polar(np.array([-30., 40., 50.]), 18., 35.)
         tonal = dict(shadowChroma=-1., highlightChroma=1., toneCrossover=.4)

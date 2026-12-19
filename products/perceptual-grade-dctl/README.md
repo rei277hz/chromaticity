@@ -11,7 +11,7 @@ Adaptation, and Appearance in separate nodes, then decode to linear XYZ D65.
 | `Perceptual-Grade-2-Cone-Warp.dctl` | Six hue anchors with Exposure, radial and perpendicular Spread and Hue Offset, and one Half-Influence Saturation control for Exposure |
 | `Perceptual-Grade-3-Cone-Tone.dctl` | Tone curve, Black Compression (0 to 10 nits), Peak Nits, direction, and optional curve overlay |
 | `Perceptual-Grade-4-Cone-Adaptation.dctl` | Four tonal a/b targets, Half-Influence Saturation, Peak Nits, and direction |
-| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast and tonal chroma |
+| `Perceptual-Grade-5-Cone-Appearance.dctl` | Saturation Contrast, tonal chroma and rational chroma compression |
 | `Perceptual-Grade-6-XYZ-Output.dctl` | Converts cone responses to linear XYZ D65, with optional per-channel RGB gamut compression |
 
 ## Install and use
@@ -101,6 +101,26 @@ distance on both sides from 0.25× to 2×. At the default 1× and a crossover of
 0.90. At 0.5× they reach full strength closer to the crossover, at 0.225
 and 0.675. Shadow and Highlight Chroma blend their stop amounts toward zero
 near neutral before converting stops to a multiplier.
+
+### Chroma compression
+
+Appearance finishes with a hue-preserving shoulder. Raise **Chroma Compression
+Strength** to reduce chroma above **Saturation Knee**. The knee uses the same
+compressed saturation scale as Saturation Pivot and Blender’s Appearance
+Distribution. At the default 0.65, compression starts near `C / |J_A| = 0.389`.
+
+| Control | Default | Range | Effect |
+| --- | ---: | --- | --- |
+| Chroma Compression Strength | 0 | 0–4 | Zero bypasses compression. Positive values limit the excess above the knee to less than 100 divided by strength. |
+| Saturation Knee | 0.65 | 0–0.95 | Sets where the shoulder starts. |
+| Compression Slope | 0 | −1 to 1 | Positive values decrease absolute lightness as chroma falls. Negative values increase it. |
+| Shadow Slope Transition | 10 | 1–1093 | Below this absolute lightness the slope eases toward zero at black. |
+| Highlight Slope Transition | 985 | 2–1094 | Above this absolute lightness the slope eases toward zero near 1095. |
+
+Keep the shadow transition below the highlight transition. The absolute slope
+times the decoded knee must be at most 0.90. Inverse Appearance first expands
+the shoulder, then undoes tonal chroma and contrast. Invalid slider pairs and
+unreachable inverse colors produce the diagnostic color.
 
 ## XYZ Output
 
