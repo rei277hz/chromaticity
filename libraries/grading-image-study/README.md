@@ -48,6 +48,13 @@ buck2 build --remote-only \
 
 Both charts store X, Y, and Z in the EXR's R, G, and B channels. The 4096 chart combines the AP1 `[0,1024]` RGB cube with the finite modCAM16 response volume. Each catalog records viewing conditions, sample generation, region counts, and pixel mapping.
 
+The [LUT fitter](../perceptual-grade-lut-fit/README.md#grade-a-chart-in-another-application) uses a 256×256 version of the same 50/40/10 regional sampler. Its Buck target also writes `split.npz` with flat row-major region and holdout labels. The first half of each accepted Sobol region goes to fitting and the second half to evaluation before the common pixel shuffle. The catalog fingerprints the decoded float32 XYZ and the split together.
+
+```sh
+buck2 build --remote-only //libraries/grading-image-study:appearance_space_volume_256 \
+  --out libraries/grading-image-study/results/appearance-space-volume-source-256
+```
+
 ## Saturation by hue and lightness
 
 This analysis plots median signed saturation change against control=0 hue and lightness, and in a second figure against control=0 saturation and lightness. The latter uses up to 16 equal-population bins on each axis. Both figures include a control=0 zero-change check, and both have per-cell CSV data.

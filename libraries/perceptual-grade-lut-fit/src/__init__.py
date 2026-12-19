@@ -1,4 +1,4 @@
-"""CPU fitting of Perceptual Grade controls to a display LUT."""
+"""CPU fitting of Perceptual Grade controls to display LUTs and scene XYZ charts."""
 import os
 
 # Set before the first numerical import, including in the Buck CLI workers.

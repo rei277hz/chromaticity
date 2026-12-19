@@ -1,6 +1,7 @@
 """Distribute independent, full-lattice fits across CPU-pinned Linux processes."""
 import argparse
 from concurrent.futures import as_completed, ProcessPoolExecutor
+from functools import partial
 from multiprocessing import get_context
 import os
 from pathlib import Path
@@ -62,8 +63,7 @@ def _run(cube, indices, cpus, variant, weights, start_count, limit_to_gamut, gam
     return result
 
 
-def _init_full_worker(cube, variant, weights, partitions, counter, warm_cache,
-                      start_count, limit_to_gamut, gamut):
+def _init_full_worker(prepare, partitions, counter, warm_cache):
     global _fit_one, _worker_id, _compile_seconds, _launched_cpu
     with counter.get_lock():
         _worker_id = counter.value
@@ -75,9 +75,7 @@ def _init_full_worker(cube, variant, weights, partitions, counter, warm_cache,
     if _worker_id != 0:
         warm_cache.wait()
     try:
-        from .optimizer import prepare_worker
-        _fit_one, _compile_seconds = prepare_worker(
-            cube, variant, weights, start_count, limit_to_gamut, gamut)
+        _fit_one, _compile_seconds = prepare()
     finally:
         if _worker_id == 0:
             warm_cache.set()
@@ -88,15 +86,15 @@ def _full_start(index):
     return _worker_id, _compile_seconds, process_time() - _launched_cpu, record
 
 
-def _run_full(cube, variant, starts, partitions, weights, limit_to_gamut, gamut):
+def run_full(prepare, starts, partitions):
+    """Share CPU placement and the per-action compilation cache across full fits."""
     context = get_context("fork")
     workers = [{"cpus": group, "records": [], "cpu_seconds": 0.} for group in partitions]
     before = perf_counter()
     with ProcessPoolExecutor(max_workers=len(partitions), mp_context=context,
                              initializer=_init_full_worker,
-                             initargs=(cube, variant, weights, partitions,
-                                       context.Value("i", 0), context.Event(), starts,
-                                       limit_to_gamut, gamut)) as pool:
+                             initargs=(prepare, partitions, context.Value("i", 0),
+                                       context.Event())) as pool:
         futures = [pool.submit(_full_start, i) for i in range(starts)]
         for job in as_completed(futures):
             worker_id, compile_seconds, cpu_seconds, record = job.result()
@@ -122,7 +120,7 @@ def add_profile_option(parser):
 def main():
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     from . import ap1_guard
-    from .optimizer import VARIANTS
+    from .optimizer import VARIANTS, prepare_worker
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cube", type=Path, required=True)
@@ -157,9 +155,9 @@ def main():
         os.environ["JAX_COMPILATION_CACHE_DIR"] = cache
         utilization = None
         if full_search:
-            results, utilization = _run_full(
-                args.cube, args.variant, args.starts, partitions, weights,
-                args.limit_to_gamut, args.gamut)
+            prepare = partial(prepare_worker, args.cube, args.variant, weights, args.starts,
+                              args.limit_to_gamut, args.gamut)
+            results, utilization = run_full(prepare, args.starts, partitions)
         elif count == 1:
                 results = [_run(args.cube, list(range(args.starts)), partitions[0], args.variant,
                                 weights, args.starts, args.limit_to_gamut, args.gamut)]

@@ -24,7 +24,7 @@ def display_encoded(graded_ap1):
     return rgb.astype(np.float64)
 
 
-def replay(theta, input_ap1, *, variant=None, limit_to_gamut=True, gamut="ap1"):
+def scene(theta, input_ap1, *, variant=None, limit_to_gamut=True, gamut="ap1"):
     theta = np.asarray(theta, dtype=np.float64)
     model = objective.controls(theta, variant)
     to_ap1 = linear.XYZ_D65_TO_AP1 @ linear.reference_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
@@ -34,8 +34,17 @@ def replay(theta, input_ap1, *, variant=None, limit_to_gamut=True, gamut="ap1"):
     elif model is not linear:
         graded = model.reference_guarded_ap1(
             graded, theta, limit_to_gamut=limit_to_gamut, gamut=gamut)
+    return graded
+
+
+def display(graded):
     codes = display_encoded(graded)
     # OCIO's XYZ/display matrix round-trip can leave float noise at a
     # nominally zero Rec.709 channel. Apply the physical SDR display range.
     codes = np.clip(codes, 0.0, 1.0)
     return codes, reference_ucs(codes**2.4)
+
+
+def replay(theta, input_ap1, *, variant=None, limit_to_gamut=True, gamut="ap1"):
+    return display(scene(theta, input_ap1, variant=variant,
+                         limit_to_gamut=limit_to_gamut, gamut=gamut))

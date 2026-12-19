@@ -1,8 +1,63 @@
 # Perceptual Grade LUT fitter
 
-Fit Perceptual Grade controls to a private 140lab repair of the Kodak 2383 print-look LUT. The default objective weights the 35,937 vertices of the Cineon / Rec.709 D65 lattice by their use in photographs. The tracked photo_weights.npz supplies those weights. [140lab](https://140lab.top)
+Fit Perceptual Grade to a scene-linear XYZ D65 chart graded in another application or to the Kodak 2383 display LUT. Both workflows use photographic weights. Run Buck2 commands from the repository root.
 
-## Run a fit
+## Grade a chart in another application
+
+Generate one reusable 256×256 chart. Buck2 builds the same source, metadata and pixel split for each fit using the [grading image study](../grading-image-study/README.md#generate-a-chart) generator.
+
+```sh
+buck2 build --remote-only '//libraries/grading-image-study:appearance_space_volume_256[image]' \
+  --out /tmp/grade-source.exr
+```
+
+1. Open the EXR as raw data. R stores X, G stores Y and B stores Z in scene-linear CIE XYZ D65. White has Y = 1 at 203 nits. If the grading tool needs another working space, convert explicitly and return to XYZ D65 before writing.
+2. Apply a deterministic per-pixel grade. Preserve negative and above-one values throughout exchange. Disable automatic color conversions, display transforms, spatial filters, grain, resizing and flips. Pixel position identifies each input color. An EXR with the correct dimensions can still have the wrong pixel order or color encoding.
+3. Export a single-part EXR to `libraries/perceptual-grade-lut-fit/grades/film.exr`. Choose a short filename suitable for a Buck target. Use lossless FLOAT RGB where possible. HALF also works, with less precision. Optional alpha is ignored. Both windows must match the source, all RGB values must be finite and every channel must cover the full image. Stripped color tags are accepted. Conflicting tags produce a warning and never trigger conversion.
+4. Fit that look in either mode using the same returned scene-linear EXR. Leave ACES off when exporting. The ignored `grades/` directory can hold many looks. Only the selected file goes to the configured remote executor.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-xyz-film --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-aces-film --show-output
+```
+
+| Mode | Optimized sliders | Signal compared in modCAM16 UCS |
+| --- | --- | --- |
+| `xyz` | 65 through Appearance, Limit to Gamut off | Signed linear XYZ D65 from Grade and the returned EXR |
+| `aces` | All 72, including CMY Output in AP1 | Both scenes through the ACES 2.0 SDR 100-nit Rec.709 view, then display-linear Rec.709 |
+
+The fitter converts XYZ D65 to ACEScg with Bradford adaptation. Only the candidate runs through Perceptual Grade. ACES scoring uses the pinned OCIO processor for the target and independent replay. Open scoring uses the signed physical modCAM16 response. Both use D65 with a 203-nit reference, full adaptation, dark surround, L_A = 20.3 and Y_b = 10. Lightness is compressed as `J′ = 1.7 J_A / (1 + 0.007 |J_A|)` and chroma as `C′ = (2.4 / 0.098) log1p(0.098 C)`, preserving hue.
+
+### Read a fit
+
+One half of each sampling region goes to the optimizer and the other half stays unseen until selection finishes. Each half has 16,384 AP1 reference colors, 13,107 extended AP1 colors and 3,277 extended AP0 colors. The objective is the photo-weighted mean squared Euclidean ΔE in J′a′b′. Independent replay on the fitting half chooses among 128 deterministic starts and exact reset. For a quick trial add `-c perceptual-grade-lut-fit.starts=1` to the build command. Use the default search for comparisons.
+
+| Buck subtarget | File | Contents |
+| --- | --- | --- |
+| `[report]` | `report.json` | Native sliders in `best.settings`, fixed settings, solver diagnostics, scoring and weight provenance |
+| `[image]` | `fitted.exr` | All 65,536 fitted scene XYZ colors in the original pixel order. ACES mode includes Grade Output and stops before the display transform |
+| `[residuals]` | `residuals.npy` | Float64 array of shape (256, 256, 3) with independent replay minus target in J′, a′, b′ |
+
+Start with `best.holdout.weighted` to judge the match on unseen colors. Compare it with `best.fit.weighted` and `reset.holdout.weighted`. Each reports squared loss, mean, p95 and maximum ΔE. A null `best.start` means reset won. Check the unweighted and per-region scores for errors on rare colors, including those with zero photo weight. `exported_exr` records the effect of float32 rounding on replay.
+
+### Chart photo weights
+
+The tracked `chart_photo_weights.npz` uses all 26 linear Rec.2020 D65 photographs. Each image has equal mass, divided equally among pixels. Exposures at −2, −1, 0, +1 and +2 stops get 10%, 20%, 40%, 20% and 10%. Each exposed color contributes to the four nearest source colors by inverse squared signed modCAM16 UCS distance, separately in each half. Exact hits get the entire mass. Both modes share this distribution. Unvisited colors have zero weight. A missing profile or chart fingerprint mismatch fails the fit.
+
+The current profile reaches 25,663 fitting and 25,633 holdout pixels. Mass concentrates on a small subset. Effective sample counts, computed as `1 / sum(w²)` for normalized weights, are 50.0 and 36.2 respectively. The mean distances from exposed photos to the nearest chart colors are 8.16 and 6.43 ΔE. These measure source coverage, independent of any grading result.
+
+Only regeneration needs the original photos under `photos/`. To rebuild the chart profile or run the chart tests, use the following targets.
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:weights-chart[profile]' \
+  --out libraries/perceptual-grade-lut-fit/chart_photo_weights.npz
+buck2 test --remote-only //libraries/grading-image-study:cube_chart_tests \
+  //libraries/perceptual-grade-lut-fit:chart_tests
+```
+
+## Fit Kodak 2383
+
+The private [140lab](https://140lab.top) repair of the Kodak 2383 print-look LUT already supplies display codes. Its default objective weights the 35,937 vertices of the Cineon / Rec.709 D65 lattice by their use in photographs. The tracked photo_weights.npz supplies those weights.
 
 Place Rec709_Kodak_2383_D65_repaired.cube in this directory. Buck sends this ignored input to the configured Linux x86-64 remote executor and records its SHA-256. The fitter also uses the packaged photo profile, so the source photographs are not needed for a fit.
 
@@ -74,7 +129,7 @@ The objective compares the full fit with the encoded LUT using squared Euclidean
 
 The solver uses JAX float64 gradients and a certificate-constrained projected limited-memory BFGS search for the full fit. It records rejected uncertified proposals and the best finite replay result. The Linear and Linear-plus-Tone fits use bounded L-BFGS-B.
 
-## Photo weights
+## Kodak photo weights
 
 Place scene-linear Rec.2020 D65 OpenEXRs with HALF R, G, and B channels in the ignored photos/ directory. Each photograph contributes equal total weight across five exposure samples. Tetrahedral interpolation distributes sample mass among the four surrounding lattice vertices. Unvisited vertices retain zero weight.
 

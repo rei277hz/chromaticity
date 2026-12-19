@@ -22,8 +22,8 @@ def controls(theta, variant=None):
                      "matching the selected fit")
 
 
-def shape(theta, input_ap1, *, black_j=None, limit_to_gamut=True, gamut="ap1"):
-    """Map ACEScg to display-linear Rec.709. Admit full settings before tracing."""
+def scene(theta, input_ap1, *, black_j=None, limit_to_gamut=True, gamut="ap1"):
+    """Grade scene-linear ACEScg. Admit full settings before tracing."""
     model = controls(theta)
     if model is full and not isinstance(theta, jax.core.Tracer):
         full.to_unit(theta)
@@ -33,7 +33,13 @@ def shape(theta, input_ap1, *, black_j=None, limit_to_gamut=True, gamut="ap1"):
         graded = joint.guarded_ap1(graded, theta[9:], black_j)
     elif model is full:
         graded = full.guarded_ap1(graded, theta, black_j, limit_to_gamut=limit_to_gamut, gamut=gamut)
-    return aces.display_linear(graded)
+    return graded
+
+
+def shape(theta, input_ap1, *, black_j=None, limit_to_gamut=True, gamut="ap1"):
+    """Map ACEScg to display-linear Rec.709."""
+    return aces.display_linear(scene(theta, input_ap1, black_j=black_j,
+                                     limit_to_gamut=limit_to_gamut, gamut=gamut))
 
 
 def loss(theta, input_ap1, target_ucs, weights=None, *, black_j=None,

@@ -42,21 +42,28 @@ def admit_start(point, origin, decode_warp=full.warp_from_unit):
     raise ValueError("The Warp start and its contraction origin are uncertified")
 
 
-def initial_points():
-    reset = full.to_unit(full.DEFAULTS)
-    warm = full.to_unit(warm_settings())
-    compression = full.DEFAULTS.copy()
-    compression[full.OUTPUT][3:6] = 1.25
-    compression = full.to_unit(compression)
-    near = qmc.Sobol(len(reset), scramble=True, seed=SEED).random_base2(6)
-    wide = qmc.Sobol(len(reset), scramble=True, seed=SEED + 1).random_base2(6)
-    base_shapes = qmc.Sobol(2, scramble=True, seed=SEED + 2).random_base2(6)
+def initial_points(*, chart_mode=None):
+    """Keep the historical Kodak sequence and use target-independent EXR starts."""
+    if chart_mode not in (None, "xyz", "aces"):
+        raise ValueError(f"Unknown EXR scoring mode {chart_mode}")
+    width = full.OUTPUT.start if chart_mode == "xyz" else len(full.NAMES)
+    reset = full.to_unit(full.DEFAULTS)[:width]
+    points = [reset]
+    if chart_mode is None:
+        points.append(full.to_unit(warm_settings()))
     # A finite-limit seed avoids starting the Output search on the flat
     # hard-clipping branch where every Limit is exactly 1.0.
-    points = [reset, warm, compression]
+    if chart_mode != "xyz":
+        compression = full.DEFAULTS.copy()
+        compression[full.OUTPUT][3:6] = 1.25
+        points.append(full.to_unit(compression))
 
-    for i, sample in enumerate(near[:61]):
-        center = reset if i % 2 == 0 else warm
+    near = qmc.Sobol(width, scramble=True, seed=SEED).random_base2(6)
+    wide = qmc.Sobol(width, scramble=True, seed=SEED + 1).random_base2(6)
+    base_shapes = qmc.Sobol(2, scramble=True, seed=SEED + 2).random_base2(6)
+    centers = points[:2]
+    for i, sample in enumerate(near[:64 - len(points)]):
+        center = centers[i % len(centers)]
         points.append(admit_start(np.clip(center + .24 * (sample - .5), 0., 1.), center))
     for i, (sample, base_shape) in enumerate(zip(wide, base_shapes, strict=True)):
         origin = reset
@@ -66,7 +73,7 @@ def initial_points():
             spread, rotation = (2. * base_shape - 1.) * [85., 80.]
             theta = full.DEFAULTS.copy()
             theta[_ANCHOR_GEOMETRY] = [spread, rotation, spread, rotation]
-            origin = full.to_unit(theta)
+            origin = full.to_unit(theta)[:width]
         points.append(admit_start(sample.copy(), origin))
     return np.stack(points)
 

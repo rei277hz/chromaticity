@@ -1,4 +1,4 @@
-"""Revised relative CAM16-UCS on display-linear D65 Rec.709 (Hellwig 2022)."""
+"""Revised relative modCAM16 UCS on signed XYZ D65 and display-linear Rec.709."""
 
 import colour
 import jax.numpy as jnp
@@ -8,13 +8,14 @@ from color_tools.color_core.linear import CAT16
 from color_tools.perceptual_grade_reference.appearance import response_constants, viewing
 from color_tools.perceptual_grade_reference.responses import GAMMA
 from .linear import REC709_TO_XYZ_D65, WHITE_XYZ
+from .xyz import VIEWING_REFERENCE
 
 
 # Display RGB (1, 1, 1) is the adopted white. Use Grade's 20.3 cd/m²
 # adapting luminance, Dark surround, 10% background, and full adaptation.
-VIEWING_REFERENCE = 203.
 _FL, _AW = response_constants(VIEWING_REFERENCE)
 _CAT = np.asarray(CAT16)
+_XYZ_CONES = _CAT / (_CAT @ WHITE_XYZ)[:, None]
 _CONES = (_CAT @ REC709_TO_XYZ_D65) / (_CAT @ WHITE_XYZ)[:, None]
 
 
@@ -51,6 +52,17 @@ def ucs(display_linear_rec709):
     # Difference coordinates keep equal-channel display RGB exactly neutral.
     gray = rgb[..., 1:2]
     cones = gray + (rgb - gray) @ _CONES.T
+    return _from_cones(cones)
+
+
+def xyz_ucs(xyz):
+    """Use the physical CAT16 response, with D65 grays on the neutral axis."""
+    xyz = jnp.asarray(xyz, dtype=jnp.float64)
+    y = xyz[..., 1:2]
+    return _from_cones(y + (xyz - y * WHITE_XYZ) @ _XYZ_CONES.T)
+
+
+def _from_cones(cones):
     nonzero = cones != 0.
     power = (_FL * jnp.where(nonzero, jnp.abs(cones), 1.)) ** .42
     responses = jnp.sign(cones) * 400. * power / (27.13 + power)
@@ -62,7 +74,7 @@ def ucs(display_linear_rec709):
         achromatic != 0., jnp.abs(achromatic), 1.
     ) ** GAMMA
     a_prime, b_prime = _ucs_chroma((r - g) + (b - g) / 11., ((r - b) + (g - b)) / 9.)
-    return jnp.stack((1.7 * j / (1. + .007 * j), a_prime, b_prime), axis=-1)
+    return jnp.stack((1.7 * j / (1. + .007 * jnp.abs(j)), a_prime, b_prime), axis=-1)
 
 
 def reference_ucs(display_linear_rec709):
