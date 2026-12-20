@@ -1,4 +1,5 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool")
+load(":blender_pins.bzl", "BLENDER_ARCHIVES", "BPY_WHEELS")
 load(
     ":debian_package_urls.bzl",
     "BPY_NATIVE_ABI_PACKAGES",
@@ -13,127 +14,42 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# Native installed-extension acceptance uses Blender's own Python and launcher,
-# independently of the bpy wheel used by the fast integration suites. The
-# unversioned target is the current regular-test host; versioned targets below
-# are retained for installed compatibility coverage.
-# Use RWTH for the Blender archives because the official host returned HTTP 403
-# in GitHub CI. Buck's native downloader still verifies the pinned release hashes.
-http_file(
-    name = "blender_530_linux_archive",
-    out = "blender-5.3.0-linux-x64.tar.xz",
-    sha256 = "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05",
-    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz"],
-    visibility = ["PUBLIC"],
-)
-
+# Installed-extension acceptance and icon generation use Blender's own
+# launcher and Python. Fast integration suites use the separate bpy wheel.
 python_tool(
     name = "unpack_blender",
     srcs = {"tools/build/unpack_blender.py": "//tools/blender-build:unpack_blender_source"},
     main_module = "tools.build.unpack_blender",
 )
 
-generate(
-    name = "blender_530_linux",
-    args = [
-        "--archive",
-        "$(location :blender_530_linux_archive)",
-    ],
-    outputs = {"binary": "blender"},
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
+BLENDER_MACOS_CONSTRAINTS = ["prelude//os:macos", "prelude//cpu:arm64"]
 
-# Hash from the official Blender5.3/blender-5.3.0.sha256 release file.
-http_file(
-    name = "blender_530_macos_archive",
-    out = "blender-5.3.0-macos-arm64.dmg",
-    sha256 = "2d802b54766741e612cead50b03ebbc8eb64dadc71eda932573d256b8a784720",
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.0-macos-arm64.dmg
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.0-macos-arm64.dmg
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.0-macos-arm64.dmg"],
-    visibility = ["PUBLIC"],
-)
+[
+    http_file(
+        name = name + "_archive",
+        out = pin["url"].split("/")[-1],
+        sha256 = pin["sha256"],
+        target_compatible_with = BLENDER_MACOS_CONSTRAINTS if name.endswith("_macos") else [],
+        urls = [pin["url"]],
+        visibility = ["PUBLIC"],
+    )
+    for name, pin in BLENDER_ARCHIVES.items()
+]
 
-generate(
-    name = "blender_530_macos",
-    args = [
-        "--archive",
-        "$(location :blender_530_macos_archive)",
-    ],
-    outputs = {"binary": "Blender.app/Contents/MacOS/Blender"},
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
-
-alias(
-    name = "blender_native_530",
-    actual = select({
-        "prelude//os:linux": ":blender_530_linux",
-        "prelude//os:macos": ":blender_530_macos",
-    }),
-    visibility = ["PUBLIC"],
-)
-
-http_file(
-    name = "blender_linux_archive",
-    out = "blender-5.3.1-linux-x64.tar.xz",
-    sha256 = "32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe",
-    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz"],
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "blender_linux",
-    args = [
-        "--archive",
-        "$(location :blender_linux_archive)",
-    ],
-    outputs = {"binary": "blender"},
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
-
-http_file(
-    name = "blender_macos_archive",
-    out = "blender-5.3.1-macos-arm64.dmg",
-    sha256 = "06033f8b57a87dc29cd93ad0046cb9b8aabfdcc7f03414bf31d652670da7288f",
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    # Original: https://download.blender.org/release/Blender5.3/blender-5.3.1-macos-arm64.dmg
-    # Alternative mirror: https://mirror.clarkson.edu/blender/release/Blender5.3/blender-5.3.1-macos-arm64.dmg
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.3/blender-5.3.1-macos-arm64.dmg"],
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "blender_macos",
-    args = [
-        "--archive",
-        "$(location :blender_macos_archive)",
-    ],
-    outputs = {"binary": "Blender.app/Contents/MacOS/Blender"},
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
+[
+    generate(
+        name = name,
+        args = [
+            "--archive",
+            "$(location :" + name + "_archive)",
+        ],
+        outputs = {"binary": "Blender.app/Contents/MacOS/Blender" if name.endswith("_macos") else "blender"},
+        target_compatible_with = BLENDER_MACOS_CONSTRAINTS if name.endswith("_macos") else [],
+        tool = ":unpack_blender",
+        visibility = ["PUBLIC"],
+    )
+    for name in BLENDER_ARCHIVES
+]
 
 alias(
     name = "blender_native",
@@ -141,57 +57,6 @@ alias(
         "prelude//os:linux": ":blender_linux",
         "prelude//os:macos": ":blender_macos",
     }),
-    visibility = ["PUBLIC"],
-)
-
-# Blender 5.2.6 is the installed-test compatibility host while regular tests
-# use the current 5.3.1 target above. Hashes come from the official
-# Blender5.2/blender-5.2.6.sha256 release file.
-http_file(
-    name = "blender_526_linux_archive",
-    out = "blender-5.2.6-linux-x64.tar.xz",
-    sha256 = "cb46b4a3f2cb033e4a1813d024ca5b184bd8738194e5aca8e6d313cd8a4cde4e",
-    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz
-    urls = ["https://mirror.clarkson.edu/blender/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz"],
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "blender_526_linux",
-    args = [
-        "--archive",
-        "$(location :blender_526_linux_archive)",
-    ],
-    outputs = {"binary": "blender"},
-    tool = ":unpack_blender",
-    visibility = ["PUBLIC"],
-)
-
-http_file(
-    name = "blender_526_macos_archive",
-    out = "blender-5.2.6-macos-arm64.dmg",
-    sha256 = "443a85db32d012141f7420a656f6eea6199a93e29fa32d306de087bb4b48abde",
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    # Original: https://download.blender.org/release/Blender5.2/blender-5.2.6-macos-arm64.dmg
-    urls = ["https://ftp.halifax.rwth-aachen.de/blender/release/Blender5.2/blender-5.2.6-macos-arm64.dmg"],
-    visibility = ["PUBLIC"],
-)
-
-generate(
-    name = "blender_526_macos",
-    args = [
-        "--archive",
-        "$(location :blender_526_macos_archive)",
-    ],
-    outputs = {"binary": "Blender.app/Contents/MacOS/Blender"},
-    target_compatible_with = [
-        "prelude//os:macos",
-        "prelude//cpu:arm64",
-    ],
-    tool = ":unpack_blender",
     visibility = ["PUBLIC"],
 )
 
@@ -206,10 +71,7 @@ alias(
 
 alias(
     name = "blender_native_lts_526",
-    actual = select({
-        "prelude//os:linux": ":blender_526_linux",
-        "prelude//os:macos": ":blender_526_macos",
-    }),
+    actual = ":blender_native_lts",
     visibility = ["PUBLIC"],
 )
 
@@ -556,18 +418,9 @@ WHEELS = {
         "dependencies": [],
     },
     "bpy": {
-        "url": select({
-            "prelude//os:linux": "https://files.pythonhosted.org/packages/7a/ab/b8de75a117ccd13cb5affb61276cbd9bb80bc7009bec7d30ea810f2bc34e/bpy-5.3.1-cp313-cp313-manylinux_2_28_x86_64.whl",
-            "prelude//os:macos": "https://files.pythonhosted.org/packages/8f/ab/a0a2c3da682ef057bf88ea27b4000b61bf0005492a4a1238b164b7843be7/bpy-5.3.1-cp313-cp313-macosx_13_0_arm64.whl",
-        }),
-        "sha256": select({
-            "prelude//os:linux": "840909a6f9295f38a9316372300cf2c98aa27831e1a75bf9e94d41c786c01177",
-            "prelude//os:macos": "d25e7d51d617d671bd759c62e28df5457beef92b0d250ed2d18aa900906983dd",
-        }),
-        "filename": select({
-            "prelude//os:linux": "bpy-5.3.1-cp313-cp313-manylinux_2_28_x86_64.whl",
-            "prelude//os:macos": "bpy-5.3.1-cp313-cp313-macosx_13_0_arm64.whl",
-        }),
+        "url": select({platform: pin["url"] for platform, pin in BPY_WHEELS.items()}),
+        "sha256": select({platform: pin["sha256"] for platform, pin in BPY_WHEELS.items()}),
+        "filename": select({platform: pin["url"].split("/")[-1] for platform, pin in BPY_WHEELS.items()}),
         "dependencies": [
             "cattrs",
             "cython",

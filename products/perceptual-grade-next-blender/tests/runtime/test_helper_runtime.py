@@ -336,7 +336,7 @@ class HelperRuntimeTests(unittest.TestCase):
 
     def test_cpu_helper_configuration_does_not_import_gpu_module(self):
         fake_bpy = SimpleNamespace(
-            app=SimpleNamespace(version=(5, 2, 0)),
+            app=SimpleNamespace(version=(5, 2, 6)),
             context=SimpleNamespace(preferences=SimpleNamespace(
                 system=SimpleNamespace(gpu_backend="OPENGL"))),
         )
@@ -344,7 +344,7 @@ class HelperRuntimeTests(unittest.TestCase):
             metadata = self.host.configure_helper({
                 "helper_role": "cpu", "gpu_backend": "METAL",
             })
-        self.assertEqual(metadata["blender"], [5, 2, 0])
+        self.assertEqual(metadata["blender"], [5, 2, 6])
         self.assertNotIn("renderer", metadata)
         self.assertEqual(fake_bpy.context.preferences.system.gpu_backend, "OPENGL")
 

@@ -1,3 +1,4 @@
+load("//third_party:blender_pins.bzl", "BLENDER_ARCHIVES", "BPY_WHEELS")
 load(":debian_package_urls.bzl", "DEBIAN_PACKAGE_URL_PINS")
 
 BUILDIFIER_URL = "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-linux-amd64"
@@ -5,24 +6,29 @@ BUILDIFIER_SHA256 = "470844069d710d0b7740e55007071c63e4d00be89a833dce5d1a91790e8
 TAPLO_URL = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz"
 TAPLO_SHA256 = "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"
 
-DEBIAN_PACKAGE_URL_PIN_KEYS = sorted(DEBIAN_PACKAGE_URL_PINS.keys())
-DEBIAN_PACKAGE_URL_TARGETS = [
-    {
-        "name": "debian_package_url_" + str(index),
-        "url": DEBIAN_PACKAGE_URL_PINS[DEBIAN_PACKAGE_URL_PIN_KEYS[index]]["url"],
-        "sha256": DEBIAN_PACKAGE_URL_PINS[DEBIAN_PACKAGE_URL_PIN_KEYS[index]]["sha256"],
-    }
-    for index in range(len(DEBIAN_PACKAGE_URL_PIN_KEYS))
-]
+DEBIAN_PACKAGE_URL_TARGETS = {
+    "debian_package_url_" + str(index): DEBIAN_PACKAGE_URL_PINS[key]
+    for index, key in enumerate(sorted(DEBIAN_PACKAGE_URL_PINS))
+}
+
+# Check both hosts' downloads without selecting a host or unpacking a DMG.
+BLENDER_URL_PINS = {
+    pin["url"] + "\n" + pin["sha256"]: pin
+    for pin in BLENDER_ARCHIVES.values() + BPY_WHEELS.values()
+}
+BLENDER_URL_TARGETS = {
+    "blender_url_" + str(index) + "_" + BLENDER_URL_PINS[key]["url"].split("/")[-1]: BLENDER_URL_PINS[key]
+    for index, key in enumerate(sorted(BLENDER_URL_PINS))
+}
 
 [
     http_file(
-        name = spec["name"],
+        name = name,
         out = spec["url"].split("/")[-1],
         urls = [spec["url"]],
         sha256 = spec["sha256"],
     )
-    for spec in DEBIAN_PACKAGE_URL_TARGETS
+    for name, spec in (DEBIAN_PACKAGE_URL_TARGETS | BLENDER_URL_TARGETS).items()
 ]
 
 http_file(
@@ -51,9 +57,15 @@ genrule(
 filegroup(
     name = "debian_package_url_preflight",
     srcs = {
-        spec["name"] + ".deb": ":" + spec["name"]
-        for spec in DEBIAN_PACKAGE_URL_TARGETS
+        name + ".deb": ":" + name
+        for name in DEBIAN_PACKAGE_URL_TARGETS
     },
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "dependency_url_preflight",
+    srcs = [":debian_package_url_preflight"] + [":" + name for name in BLENDER_URL_TARGETS],
     visibility = ["PUBLIC"],
 )
 

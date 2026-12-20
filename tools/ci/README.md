@@ -11,6 +11,27 @@ Both workflows use the local
 Buck2 binary and retains its bundled prelude. Release `2026-10-15` contains the
 existing `2026-10-14-9a1876786f32806f6b65fc51f4c1c3077efc38a5` binary.
 
+## Pre-PR dependency check
+
+Run `tools/ci/check_dependency_urls.sh` from the working copy before submitting
+a PR. The previous `tools/ci/check_debian_package_urls.sh` command runs the same
+expanded check. This step runs outside the hosted workflows.
+
+The script builds `//tools/ci:dependency_url_preflight` in a temporary
+Buck2 project with the working copy's pin maps. Buck2 can reuse files from
+remote content storage after a HEAD request even when its action cache is
+disabled. The temporary project omits that storage address so Buck2 must
+download the files and verify their SHA-256 digests. The check continues
+after individual failures and cleans up on exit.
+
+- [Debian packages](debian_package_urls.bzl) include the native libraries
+  used by Blender and the GUI tests. Register new Debian pin maps there.
+- [Blender pins](../../third_party/blender_pins.bzl) supply both the builds
+  and this check. It covers Linux x64 and macOS arm64 distributions of
+  Blender 5.3.1 and 5.2.6 LTS, plus the two platform wheels for `bpy` 5.3.1.
+  The check downloads both platforms' files on Linux without mounting a DMG,
+  unpacking an archive, or running Blender.
+
 ## Lint and local formatting
 
 The shared `//tools/ci:format` runner is the single formatting and Starlark lint
