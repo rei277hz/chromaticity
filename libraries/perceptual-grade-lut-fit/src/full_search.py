@@ -89,7 +89,7 @@ def initial_points(*, chart_mode=None, count=START_COUNT):
     return np.stack(points)
 
 
-def _lbfgs_direction(gradient, history):
+def _lbfgs_direction(gradient, history, diagonal=None):
     """Two-loop inverse-Hessian product in normalized slider coordinates."""
     vector = gradient.copy()
     weights = []
@@ -97,7 +97,13 @@ def _lbfgs_direction(gradient, history):
         weight = inv_curvature * np.dot(step, vector)
         vector -= weight * change
         weights.append(weight)
-    if history:
+    if diagonal is not None:
+        vector *= diagonal
+        scale = 1.
+        if history:
+            _, change, inv_curvature = history[-1]
+            scale = np.clip(1. / (inv_curvature * np.dot(change, diagonal * change)), 1.e-3, 10.)
+    elif history:
         _, change, inv_curvature = history[-1]
         scale = 1. / (inv_curvature * np.dot(change, change))
     else:
@@ -108,11 +114,18 @@ def _lbfgs_direction(gradient, history):
     return -vector
 
 
+def projected_gradient(x, gradient):
+    result = gradient.copy()
+    result[((x <= 0.) & (gradient > 0.)) | ((x >= 1.) & (gradient < 0.))] = 0.
+    return result
+
+
 def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.from_unit,
-          decode_warp=full.warp_from_unit):
+          decode_warp=full.warp_from_unit, certify=warp.certified, include_unit=False,
+          observe=None, stepper=None):
     """Projected limited-memory BFGS with feasible, Armijo-backtracked steps."""
     x = np.asarray(initial, dtype=np.float64).copy()
-    if np.any((x < 0.) | (x > 1.)) or not warp.certified(decode_warp(x)):
+    if np.any((x < 0.) | (x > 1.)) or not certify(decode_warp(x)):
         raise ValueError("Expected a certified full-fit start inside the unit box")
     evaluations = certificate_rejections = nonfinite_trials = 0
     best_x, best_loss = x.copy(), np.inf
@@ -131,7 +144,7 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
 
     def certified(point):
         nonlocal certificate_rejections
-        if warp.certified(decode_warp(point)):
+        if certify(decode_warp(point)):
             return True
         certificate_rejections += 1
         return False
@@ -176,6 +189,11 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
                 return trial, trial_loss, trial_grad
         return None
 
+    def progress():
+        if observe is not None:
+            observe(iterations, best_x, best_loss, np.max(np.abs(projected_gradient(x, g))),
+                    evaluations, certificate_rejections, nonfinite_trials)
+
     value, g = evaluate(x)
     if not np.isfinite(value):
         raise FloatingPointError("Nonfinite loss or gradient at certified full-fit start")
@@ -184,16 +202,19 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
     termination = "iteration limit"
     iterations = quiet_steps = 0
     limit = MAX_ITERATIONS if max_iterations is None else max_iterations
+    progress()
     while iterations < limit:
-        projected = g.copy()
-        projected[((x <= 0.) & (g > 0.)) | ((x >= 1.) & (g < 0.))] = 0.
+        projected = projected_gradient(x, g)
         if np.max(np.abs(projected)) <= 1e-6:
             converged, termination = True, "box-projected gradient tolerance"
             break
-        candidate = line_search(_lbfgs_direction(projected, history))
-        if candidate is None and history:
-            history.clear()
+        if stepper is not None:
+            candidate = stepper(x, value, g, projected, history, iterations, certified, evaluate)
+        else:
             candidate = line_search(_lbfgs_direction(projected, history))
+            if candidate is None and history:
+                history.clear()
+                candidate = line_search(_lbfgs_direction(projected, history))
         if candidate is None:
             termination = "no certified descent step accepted"
             break
@@ -208,6 +229,7 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
         quiet_steps = quiet_steps + 1 if reduction <= 1e-12 else 0
         x, value, g = next_x, next_value, next_g
         iterations += 1
+        progress()
         if quiet_steps >= 3:
             converged, termination = True, "three successive relative loss reductions <= 1e-12"
             break
@@ -217,6 +239,7 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
     # Replay the same host-computed Warp values used by the certificate.
     settings[full.WARP] = decode_warp(best_x)
     return {
+        **({"best_unit": best_x.tolist()} if include_unit else {}),
         "settings": settings.tolist(), "jax_loss": best_loss,
         "converged": converged, "termination": termination,
         "iterations": iterations, "evaluations": evaluations,

@@ -60,9 +60,9 @@ def load_chart(directory):
     metadata = json.loads((root / "metadata.json").read_text())
     size = metadata["width"]
     sampling = metadata["sampling"]
-    if (sampling["profile"] != "cube-regions" or size != metadata["height"]
+    if (sampling["profile"] not in ("cube-regions", "shadow-regions") or size != metadata["height"]
             or metadata["viewing_reference_nits"] != VIEWING_REFERENCE):
-        raise ValueError("Expected the square D65 cube-regions chart at 203 nits")
+        raise ValueError("Expected a square D65 region chart at 203 nits")
     pixels = read_image(root / metadata["image_file"], size)
     split = metadata["fit_split"]
     with np.load(root / split["file"], allow_pickle=False) as data:

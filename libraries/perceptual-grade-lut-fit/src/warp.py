@@ -51,36 +51,64 @@ def _matrix_changes(geometry):
     return _BASES @ local @ _BASES.transpose(0, 2, 1)
 
 
-def apply(open_chart, theta):
-    """Map a batch using native controls previously certified on the host."""
-    chart = jnp.asarray(open_chart, dtype=jnp.float64)
-    theta = jnp.asarray(theta, dtype=jnp.float64)
-    anchors = theta[:-1].reshape(6, len(_FIELDS))
+def sector_fraction(hue, angles=None):
+    """Locate the positive circular arc, including the last-to-first sector."""
+    if angles is None:
+        position = jnp.mod(hue - 30., 360.) / 60.
+        sector = jnp.minimum(jnp.floor(position).astype(jnp.int32), 5)
+        return sector, position - sector
+    angles = jnp.asarray(angles)
+    position = jnp.mod(hue - angles[0], 360.)
+    boundaries = jnp.append(angles - angles[0], 360.)
+    sector = jnp.searchsorted(boundaries[1:-1], position, side="right", method="compare_all")
+    return sector, (position - boundaries[sector]) / (boundaries[sector + 1] - boundaries[sector])
+
+
+def sector_exposure(chart, anchors, protection, *, weight=None, angles=None):
+    """Share the same input sectors for exposure and the opponent-plane map."""
     ja, a, b = jnp.moveaxis(chart, -1, 0)
     chromatic = (a != 0.) | (b != 0.)
     hue = jnp.rad2deg(jnp.arctan2(b, jnp.where(chromatic, a, 1.)))
-    position = jnp.mod(hue - 30., 360.) / 60.
-    sector = jnp.minimum(jnp.floor(position).astype(jnp.int32), 5)
+    sector, fraction = sector_fraction(hue, angles)
     following = (sector + 1) % 6
-    fraction = position - sector
+    # The exposure weight depends on input saturation. Normalize its ratios
+    # before squaring, including signed J_A, and give exact black a safe divisor.
+    if weight is None:
+        scale = jnp.max(jnp.abs(chart), axis=-1)
+        scale = jnp.where(scale > 0., scale, 1.)
+        chroma2 = (a / scale)**2 + (b / scale)**2
+        half2 = (protection * (ja / scale))**2
+        weight = chroma2 / jnp.where(chromatic, chroma2 + half2, 1.)
+
+    # Interpolate exposure stops independently so opposite stops cancel.
+    stops = anchors[sector, 0] + fraction * (anchors[following, 0] - anchors[sector, 0])
+    return sector, following, fraction, weight * stops
+
+
+def components(open_chart, theta):
+    """Return the hue map and weighted stops before applying exposure."""
+    chart = jnp.asarray(open_chart, dtype=jnp.float64)
+    theta = jnp.asarray(theta, dtype=jnp.float64)
+    anchors = theta[:-1].reshape(6, len(_FIELDS))
+    sector, following, fraction, stops = sector_exposure(chart, anchors, theta[-1])
     changes = _matrix_changes(anchors[:, 1:])
     left = changes[sector]
     blended = left + fraction[..., None, None] * (changes[following] - left)
     opponent = chart[..., 1:]
     mapped = opponent + jnp.einsum("...ij,...j->...i", blended, opponent)
+    return mapped, stops
 
-    # The exposure weight depends on input saturation. Normalize its ratios
-    # before squaring, including signed J_A, and give exact black a safe divisor.
-    scale = jnp.max(jnp.abs(chart), axis=-1)
-    scale = jnp.where(scale > 0., scale, 1.)
-    chroma2 = (a / scale)**2 + (b / scale)**2
-    half2 = (theta[-1] * (ja / scale))**2
-    weight = chroma2 / jnp.where(chromatic, chroma2 + half2, 1.)
 
-    # Interpolate exposure stops independently so opposite stops cancel.
-    stops = anchors[sector, 0] + fraction * (anchors[following, 0] - anchors[sector, 0])
-    gain = jnp.exp2(weight * stops)
-    result = jnp.concatenate((ja[..., None], mapped), axis=-1) * gain[..., None]
+def apply(open_chart, theta, *, ja_only=None):
+    """Map a batch using native controls previously certified on the host."""
+    chart = jnp.asarray(open_chart, dtype=jnp.float64)
+    mapped, stops = components(chart, theta)
+    ja = chart[..., 0]
+    chromatic = jnp.any(chart[..., 1:] != 0., axis=-1)
+    gain = jnp.exp2(stops)
+    # The fit study can leave the mapped opponent radius independent of exposure.
+    opponent_gain = gain if ja_only is None else jnp.where(ja_only, 1., gain)
+    result = jnp.concatenate(((ja * gain)[..., None], mapped * opponent_gain[..., None]), axis=-1)
     return jnp.where(chromatic[..., None], result, chart)
 
 

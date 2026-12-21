@@ -1,4 +1,6 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
+load("//products/perceptual-grade-book/diagrams:native_packages.bzl", "BROWSER_PACKAGES")
+load("//products/perceptual-grade-book/print:native_packages.bzl", "NATIVE_PACKAGES")
 
 python_library(
     name = "weights",
@@ -8,6 +10,7 @@ python_library(
 )
 
 _CHART = "//libraries/grading-image-study:appearance_space_volume_256"
+_SHADOW_CHART = "//libraries/grading-image-study:shadow_chart_256"
 _CHART_MODULES = ["src/xyz.py", "src/chart_weights.py", "src/cpu.py"]
 
 python_library(
@@ -25,7 +28,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -177,6 +180,13 @@ _PHOTO_SETS = {
 
 export_file(name = "chart_profile", src = "chart_photo_weights.npz", mode = "reference")
 
+[generate(
+    name = "weights-shadow-chart",
+    args = ["--photos", "$(location :inputs-all-photos)", "--chart", "$(location " + _SHADOW_CHART + ")"],
+    outputs = {"profile": "chart_photo_weights.npz"},
+    tool = ":weight_generator",
+) for _ in [None] if _ALL_PHOTOS]
+
 _GRADES = {p[len("grades/"):-4]: p for p in glob(["grades/*.[eE][xX][rR]"])}
 
 [export_file(name = "grade-" + name, src = path, mode = "reference") for name, path in _GRADES.items()]
@@ -272,3 +282,1427 @@ export_file(name = "kodak-2383-study-67", src = "kodak-2383-study-67.json", mode
     outputs = {"report": "cpu-timing.json"},
     tool = ":cpu_timing_runner",
 ) for _ in _PRIVATE_INPUT]
+
+# The opt-in study has its own fit and reporting binaries. The normal chart
+# runner and DCTL export retain their existing parameter layout and scoring.
+python_library(
+    name = "control_model",
+    srcs = {name + ".py": "src/" + name + ".py" for name in [
+        "control_compact", "control_density", "control_model", "control_search", "control_warp_tone",
+    ]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":model"],
+)
+
+python_binary(
+    name = "control_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_search",
+    deps = [":control_model"],
+)
+
+export_file(name = "shadow_profile", src = "shadow_chart_photo_weights.npz", mode = "reference")
+
+python_library(
+    name = "toning_model",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_toning", "control_toning_search"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":control_model"],
+)
+
+python_binary(
+    name = "toning_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_toning_search",
+    deps = [":toning_model"],
+)
+
+python_library(
+    name = "landmark_model",
+    srcs = {"control_landmarks.py": "src/control_landmarks.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":toning_model"],
+)
+
+python_binary(
+    name = "landmark_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_landmarks",
+    deps = [":landmark_model"],
+)
+
+python_library(
+    name = "three_anchor_model",
+    srcs = {"control_three_anchor.py": "src/control_three_anchor.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_model"],
+)
+
+python_binary(
+    name = "three_anchor_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_three_anchor",
+    deps = [":three_anchor_model"],
+)
+
+python_library(
+    name = "protection_model",
+    srcs = {"control_protection.py": "src/control_protection.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_model"],
+)
+
+python_binary(
+    name = "protection_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_protection",
+    deps = [":curvature"],
+)
+
+python_test(
+    name = "protection_tests",
+    srcs = ["tests/protection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":protection_model"],
+)
+
+python_test(
+    name = "three_anchor_tests",
+    srcs = ["tests/three_anchor_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":three_anchor_model"],
+)
+
+python_test(
+    name = "landmark_tests",
+    srcs = ["tests/landmark_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":landmark_model"],
+)
+
+python_library(
+    name = "toning_selection",
+    srcs = {"control_toning_select.py": "src/control_toning_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":toning_model"],
+)
+
+python_binary(
+    name = "toning_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_toning_select",
+    deps = [":toning_selection"],
+)
+
+python_test(
+    name = "tone_toning_tests",
+    srcs = ["tests/tone_toning_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":toning_model"],
+)
+
+python_test(
+    name = "toning_selection_tests",
+    srcs = ["tests/toning_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":toning_selection"],
+)
+
+_STOCK_TARGETS = {
+    stock: [
+        ("ev0-rgc-" + stock, "xyz"),
+        ("ev0-rgc-" + stock + "-ev0-rgc-2383fix", "aces"),
+        ("evm1-rgc-" + stock + "-evp1-rgc-2383fix", "aces"),
+        ("evm2-rgc-" + stock + "-evp2-rgc-2383fix", "aces"),
+    ]
+    for stock in ["5219", "8547"]
+}
+_STUDIES = {
+    "control": ["current", "toe", "black"],
+    "compact": ["separate", "lift", "extended", "merged"],
+    "density": ["slope", "flat", "brightness", "minimal"],
+    "warp-tone": ["matrix", "anchor", "midpoint"],
+}
+_CONTROL_GRADES = glob(["grades/*.exr", "grades/shadow-256/*.exr"])
+_DATASETS = {
+    dataset: (chart, profile, directory, targets)
+    for dataset, chart, profile, directory, targets in [
+        ("original", _CHART, ":chart_profile", "grades/", _STOCK_TARGETS["5219"]),
+        ("shadow", _SHADOW_CHART, ":shadow_profile", "grades/shadow-256/", _STOCK_TARGETS["5219"] + _STOCK_TARGETS["8547"]),
+    ]
+    if all([directory + name + ".exr" in _CONTROL_GRADES for name, _ in targets])
+}
+_STUDY_RUNS = [
+    (dataset, study, chart, profile, targets, variants)
+    for dataset, (chart, profile, _, targets) in _DATASETS.items()
+    for study, variants in _STUDIES.items()
+    if dataset == "shadow" or study == "control"
+]
+
+[source_tree(
+    name = "control-grades-" + dataset,
+    srcs = {name + ".exr": directory + name + ".exr" for name, _ in targets},
+) for dataset, (_, _, directory, targets) in _DATASETS.items()]
+
+# Each search consumes only its own EXR. Updating one grade leaves the other
+# grades' searches reusable, including when their common report changes.
+[export_file(
+    name = "control-grade-" + dataset + "-" + name,
+    src = directory + name + ".exr",
+    mode = "reference",
+) for dataset, (_, _, directory, targets) in _DATASETS.items() for name, _ in targets]
+
+_PARENTS = ["--parents", "$(location :density-parents-shadow[parents])"]
+_TONING_TARGETS = _DATASETS["shadow"][3] if "shadow" in _DATASETS else []
+_TONING_BATCHES = {"capacity": 3, "locations": 4, "responses": 4, "finalists": 2, "ablation": 3}
+_TONING_PHASES = _TONING_BATCHES.keys()
+_LANDMARK_BATCHES = {"capacity": 3, "anchors": 4, "bends": 5, "ablation": 3}
+_THREE_BATCHES = {"capacity": 3, "anchors": 5}
+_PROTECTION_CURVES = ["current", "gentle", "steep", "gaussian", "smoothstep"]
+_PROTECTION_BATCHES = {"capacity": 2 * len(_PROTECTION_CURVES) + 1, "anchors": 6 * len(_PROTECTION_CURVES)}
+_LANES = 2
+_APPEARANCE_BATCHES = {"capacity": 14, "combined": 6}
+_HUE_BATCHES = {"capacity": 15, "learned": 3}
+_SEQUENCED = {"anchor-protection": "protection", "appearance-follow": "appearance-follow", "hue-anchor": "hue-anchor"}
+_REFINEMENT_BATCHES = {"capacity": 1, "anchors": 3}
+_SLOPE_SHAPES = ["gentle", "current", "strong"]
+_SLOPE_BATCHES = {"capacity": 1, "anchors": len(_SLOPE_SHAPES)}
+_TONE_SEARCHES = [
+    (prefix, runner, phase, count)
+    for prefix, runner, phases in [
+        ("tone-toning", ":toning_search_runner", _TONING_BATCHES),
+        ("landmark", ":landmark_search_runner", _LANDMARK_BATCHES),
+        ("three-anchor", ":three_anchor_search_runner", _THREE_BATCHES),
+        ("anchor-protection", ":protection_search_runner", _PROTECTION_BATCHES),
+        ("anchor-refinement", ":refinement_search_runner", _REFINEMENT_BATCHES),
+        ("anchor-slope", ":slope_search_runner", _SLOPE_BATCHES),
+        ("appearance-follow", ":appearance_follow_search_runner", _APPEARANCE_BATCHES),
+        ("hue-anchor", ":hue_anchor_search_runner", _HUE_BATCHES),
+    ]
+    for phase, count in phases.items()
+]
+_TONING_INPUTS = [
+    "--chart", "$(location " + _SHADOW_CHART + ")",
+    "--grades", "$(location :control-grades-shadow)",
+    "--profile", "$(location :shadow_profile)",
+] + [arg for name, mode in _TONING_TARGETS for arg in ["--target", name, mode]]
+
+python_library(
+    name = "convergence",
+    srcs = {"control_convergence.py": "src/control_convergence.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":protection_model"],
+)
+
+python_binary(
+    name = "convergence_reference_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_convergence",
+    deps = [":convergence"],
+)
+
+python_library(
+    name = "curvature",
+    srcs = {"control_curvature.py": "src/control_curvature.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":convergence"],
+)
+
+python_binary(
+    name = "convergence_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_convergence",
+    deps = [":curvature"],
+)
+
+python_library(
+    name = "refinement_model",
+    srcs = {"control_refinement.py": "src/control_refinement.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":protection_model"],
+)
+
+python_binary(
+    name = "refinement_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_refinement",
+    deps = [":refinement_model", ":curvature"],
+)
+
+python_library(
+    name = "slope_model",
+    srcs = {"control_slope.py": "src/control_slope.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":protection_model"],
+)
+
+python_binary(
+    name = "slope_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_slope",
+    deps = [":slope_model", ":curvature"],
+)
+
+python_library(
+    name = "appearance_follow_model",
+    srcs = {"control_appearance.py": "src/control_appearance.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":slope_model"],
+)
+
+python_binary(
+    name = "appearance_follow_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_appearance",
+    deps = [":appearance_follow_model", ":curvature"],
+)
+
+python_library(
+    name = "hue_anchor_model",
+    srcs = {"control_hue.py": "src/control_hue.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":appearance_follow_model"],
+)
+
+python_binary(
+    name = "hue_anchor_search_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_hue",
+    deps = [":hue_anchor_model", ":curvature"],
+)
+
+python_library(
+    name = "hue_anchor_selection",
+    srcs = {"control_hue_select.py": "src/control_hue_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":hue_anchor_model", ":curvature", ":protection_selection"],
+)
+
+python_binary(
+    name = "hue_anchor_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_hue_select",
+    deps = [":hue_anchor_selection"],
+)
+
+_HUE_SEEDS = ["hue-anchor-seed-" + str(i) for i in range(8)]
+_HUE_CACHE = ["--cache", "$(location :hue-anchor-training)"]
+
+[generate(
+    name = "hue-anchor-training",
+    args = ["prepare"] + _TONING_INPUTS + ["--trials", "$(location :hue-anchor-search-capacity)"],
+    outputs = {"training": "selection.json"},
+    tool = ":hue_anchor_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+[generate(
+    name = name,
+    args = ["seed", "--index", str(i)] + _HUE_CACHE,
+    outputs = {"selection": "selection.json"},
+    tool = ":hue_anchor_select_runner",
+) for i, name in enumerate(_HUE_SEEDS) if _TONING_TARGETS]
+
+[generate(
+    name = "hue-anchor-select-learned",
+    args = ["select"] + _HUE_CACHE + [
+        arg for name in _HUE_SEEDS for arg in ["--seed", "$(location :" + name + "[selection])"]
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":hue_anchor_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "hue_anchor_selection_tests",
+    srcs = ["tests/hue_anchor_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":hue_anchor_selection"],
+)
+
+python_test(
+    name = "hue_anchor_tests",
+    srcs = ["tests/hue_anchor_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":hue_anchor_model", ":curvature"],
+)
+
+python_library(
+    name = "appearance_follow_selection",
+    srcs = {"control_appearance_select.py": "src/control_appearance_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":appearance_follow_model", ":protection_selection"],
+)
+
+python_binary(
+    name = "appearance_follow_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_appearance_select",
+    deps = [":appearance_follow_selection"],
+)
+
+[generate(
+    name = "appearance-follow-select-combined",
+    args = _TONING_INPUTS + ["--trials", "$(location :appearance-follow-search-capacity)"],
+    outputs = {"selection": "selection.json"},
+    tool = ":appearance_follow_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "appearance_follow_selection_tests",
+    srcs = ["tests/appearance_follow_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":appearance_follow_selection"],
+)
+
+python_test(
+    name = "appearance_follow_tests",
+    srcs = ["tests/appearance_follow_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":appearance_follow_model", ":curvature"],
+)
+
+python_library(
+    name = "slope_selection",
+    srcs = {"control_slope_select.py": "src/control_slope_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":slope_model", ":protection_selection"],
+)
+
+python_binary(
+    name = "slope_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_slope_select",
+    deps = [":slope_selection"],
+)
+
+[python_test(
+    name = name + "_tests",
+    srcs = ["tests/" + name + "_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":slope_selection"],
+) for name in ["slope", "slope_selection"]]
+
+[generate(
+    name = "anchor-slope-training",
+    args = ["prepare"] + _TONING_INPUTS + ["--trials", "$(location :anchor-slope-search-capacity)"],
+    outputs = {"training": "selection.json"},
+    tool = ":slope_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+_SLOPE_SHARDS = 16
+_SLOPE_SEEDS = {
+    "anchor-slope-seed-" + shape + "-" + str(i): (shape, i)
+    for shape in _SLOPE_SHAPES for i in range(_SLOPE_SHARDS)
+}
+_SLOPE_CACHE = ["--cache", "$(location :anchor-slope-training)"]
+
+[generate(
+    name = name,
+    args = ["seed", "--shape", shape, "--index", str(i), "--count", str(_SLOPE_SHARDS)] + _SLOPE_CACHE,
+    outputs = {"selection": "selection.json"},
+    tool = ":slope_select_runner",
+) for name, (shape, i) in _SLOPE_SEEDS.items() if _TONING_TARGETS]
+
+[generate(
+    name = "anchor-slope-select-anchors",
+    args = ["select"] + _SLOPE_CACHE + [
+        arg for name in _SLOPE_SEEDS for arg in ["--seed", "$(location :" + name + "[selection])"]
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":slope_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "convergence_tests",
+    srcs = ["tests/convergence_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":curvature"],
+)
+
+_SOLVERS = ["reference", "scaled", "gauss-newton"]
+
+# One CPU partition per (grade, design). Reuse each partition in sequence.
+[source_tree(
+    name = "convergence-input-" + solver + "-" + name + "-" + str(d),
+    srcs = {
+        "weights.npz": ":shadow_profile",
+        "previous.json": ":convergence-" + _SOLVERS[k - 1] + "-" + name + "-" + str(d) + "[trials]",
+    },
+) for k, solver in enumerate(_SOLVERS) if k for name, _ in _TONING_TARGETS for d in range(2)]
+
+[generate(
+    name = "convergence-" + solver + "-" + name + "-" + str(d),
+    args = [
+        "--chart", "$(location " + _SHADOW_CHART + ")",
+        "--grade", "$(location :control-grade-shadow-" + name + ")",
+        "--profile", ("$(location :convergence-input-" + solver + "-" + name + "-" + str(d) + ")/weights.npz"
+                      if k else "$(location :shadow_profile)"),
+        "--mode", mode, "--solver", solver, "--design", str(d),
+        "--shard", str(d * len(_TONING_TARGETS) + i), "--shards", str(2 * len(_TONING_TARGETS)),
+    ],
+    outputs = {"trials": "trials.json"},
+    tool = ":convergence_runner" if k else ":convergence_reference_runner",
+) for k, solver in enumerate(_SOLVERS) for i, (name, mode) in enumerate(_TONING_TARGETS) for d in range(2)]
+
+[source_tree(
+    name = "convergence-trials-" + solver,
+    srcs = {
+        name + "-" + str(d) + ".json": ":convergence-" + solver + "-" + name + "-" + str(d) + "[trials]"
+        for name, _ in _TONING_TARGETS for d in range(2)
+    },
+) for solver in _SOLVERS if _TONING_TARGETS]
+
+python_library(
+    name = "convergence_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_convergence_report", "control_convergence_html"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":curvature", ":toning_selection"],
+)
+
+python_binary(
+    name = "convergence_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_convergence_report",
+    deps = [":convergence_report"],
+)
+
+[generate(
+    name = "convergence-study-shadow",
+    args = _TONING_INPUTS + [
+        arg for solver in _SOLVERS for arg in ["--" + solver, "$(location :convergence-trials-" + solver + ")"]
+    ],
+    outputs = {"report": "report.json", "choice": "choice.json", "html": "index.html"},
+    tool = ":convergence_report_runner",
+) for _ in [None] if _TONING_TARGETS]
+
+python_test(
+    name = "convergence_report_tests",
+    srcs = ["tests/convergence_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":convergence_report"],
+)
+
+[generate(
+    name = "tone-toning-select-" + phase,
+    args = _TONING_INPUTS + [
+        "--phase", phase,
+        "--count", str(_TONING_BATCHES[phase]),
+        "--trials", "$(location :tone-toning-search-" + previous + ")",
+    ] + ([] if previous == "capacity" else [
+        "--previous", "$(location :tone-toning-select-" + previous + "[selection])",
+    ]),
+    outputs = {"selection": "selection.json"},
+    tool = ":toning_select_runner",
+) for previous, phase in zip(_TONING_PHASES, _TONING_PHASES[1:]) if _TONING_TARGETS]
+
+python_library(
+    name = "landmark_selection",
+    srcs = {"control_landmark_select.py": "src/control_landmark_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_model", ":toning_selection"],
+)
+
+python_binary(
+    name = "landmark_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_landmark_select",
+    deps = [":landmark_selection"],
+)
+
+python_test(
+    name = "landmark_selection_tests",
+    srcs = ["tests/landmark_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":landmark_selection"],
+)
+
+_LANDMARK_LAYOUTS = ["tone", "toning", "shared", "independent"]
+_LANDMARK_PHASES = _LANDMARK_BATCHES.keys()
+
+python_library(
+    name = "three_anchor_selection",
+    srcs = {"control_three_select.py": "src/control_three_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":three_anchor_model", ":landmark_selection"],
+)
+
+python_binary(
+    name = "three_anchor_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_three_select",
+    deps = [":three_anchor_selection"],
+)
+
+python_library(
+    name = "protection_selection",
+    srcs = {"control_protection_select.py": "src/control_protection_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":protection_model", ":three_anchor_selection"],
+)
+
+python_binary(
+    name = "protection_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_protection_select",
+    deps = [":protection_selection"],
+)
+
+python_library(
+    name = "refinement_selection",
+    srcs = {"control_refinement_select.py": "src/control_refinement_select.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":refinement_model", ":protection_selection"],
+)
+
+python_binary(
+    name = "refinement_select_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_refinement_select",
+    deps = [":refinement_selection"],
+)
+
+python_test(
+    name = "refinement_selection_tests",
+    srcs = ["tests/refinement_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":refinement_selection"],
+)
+
+[generate(
+    name = "anchor-refinement-training",
+    args = ["prepare"] + _TONING_INPUTS + ["--trials", "$(location :anchor-refinement-search-capacity)"],
+    outputs = {"training": "selection.json"},
+    tool = ":refinement_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+_REFINEMENT_SHARDS = 16
+_REFINEMENT_SEEDS = {
+    "anchor-refinement-seed-" + str(j) + "-" + str(i): (j, i)
+    for j in [55, 60, 65] for i in range(_REFINEMENT_SHARDS)
+}
+_REFINEMENT_CACHE = ["--cache", "$(location :anchor-refinement-training)"]
+
+[generate(
+    name = name,
+    args = ["seed", "--transition", str(j), "--index", str(i), "--count", str(_REFINEMENT_SHARDS)] + _REFINEMENT_CACHE,
+    outputs = {"selection": "selection.json"},
+    tool = ":refinement_select_runner",
+) for name, (j, i) in _REFINEMENT_SEEDS.items() if _TONING_TARGETS]
+
+[generate(
+    name = "anchor-refinement-select-anchors",
+    args = ["select"] + _REFINEMENT_CACHE + [
+        arg for name in _REFINEMENT_SEEDS for arg in ["--seed", "$(location :" + name + "[selection])"]
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":refinement_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "protection_selection_tests",
+    srcs = ["tests/protection_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":protection_selection"],
+)
+
+[generate(
+    name = "anchor-protection-training",
+    args = ["prepare"] + _TONING_INPUTS + ["--trials", "$(location :anchor-protection-search-capacity)"],
+    outputs = {"training": "selection.json"},
+    tool = ":protection_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+_PROTECTION_CACHE = ["--cache", "$(location :anchor-protection-training)"]
+_PROTECTION_STEPS = {"seed": 8, "round": 8, "sweep": 8}
+_PROTECTION_INPUTS = {
+    (curve, step): [
+        arg for i in range(count)
+        for arg in ["--" + step, "$(location :anchor-protection-" + step + "-" + curve + "-" + str(i) + "[selection])"]
+    ] for curve in _PROTECTION_CURVES for step, count in _PROTECTION_STEPS.items()
+}
+
+[generate(
+    name = "anchor-protection-" + step + "-" + curve + "-" + str(i),
+    args = [step, "--curve", curve, "--index", str(i), "--count", str(count)] + _PROTECTION_CACHE + [
+        arg for prev in _PROTECTION_STEPS.keys()[:index] for arg in _PROTECTION_INPUTS[(curve, prev)]
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":protection_select_runner",
+) for curve in _PROTECTION_CURVES if _TONING_TARGETS
+   for index, (step, count) in enumerate(_PROTECTION_STEPS.items()) for i in range(count)]
+
+[generate(
+    name = "anchor-protection-select-anchors",
+    args = ["select"] + _PROTECTION_CACHE + [
+        arg for curve in _PROTECTION_CURVES for step in _PROTECTION_STEPS for arg in _PROTECTION_INPUTS[(curve, step)]
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":protection_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "three_anchor_selection_tests",
+    srcs = ["tests/three_selection_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":three_anchor_selection"],
+)
+
+_THREE_LAYOUTS = ["tone3", "toning3", "shared3"]
+_SEEDS = range(8)
+_ROUND_SHARDS = 8
+_TRAINING = ["--cache", "$(location :three-anchor-training)"]
+
+[generate(
+    name = "three-anchor-training",
+    args = ["prepare"] + _TONING_INPUTS + ["--trials", "$(location :three-anchor-search-capacity)"],
+    outputs = {"samples": "samples.npz", "training": "selection.json"},
+    tool = ":three_anchor_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+_SEED_INPUTS = {
+    layout: [
+        arg for i in _SEEDS
+        for arg in ["--seed", "$(location :three-anchor-seed-" + layout + "-" + str(i) + "[selection])"]
+    ] for layout in _THREE_LAYOUTS
+}
+
+# Only the training cache enters these jobs. Split continuous seeds and
+# half-stop neighbors into separate actions to keep the work parallel.
+[generate(
+    name = "three-anchor-" + step + "-" + layout + "-" + str(i),
+    args = [step, "--layout", layout, "--index", str(i)] + _TRAINING + (
+        [] if step == "seed" else _SEED_INPUTS[layout] + ["--count", str(_ROUND_SHARDS)]
+    ),
+    outputs = {"selection": "selection.json"},
+    tool = ":three_anchor_select_runner",
+) for layout in _THREE_LAYOUTS if _TONING_TARGETS
+   for step, indices in [("seed", _SEEDS), ("round", range(_ROUND_SHARDS))] for i in indices]
+
+[generate(
+    name = "three-anchor-select-anchors",
+    args = ["select", "--count", str(_THREE_BATCHES["anchors"])] + _TRAINING + [
+        arg for layout in _THREE_LAYOUTS for arg in _SEED_INPUTS[layout]
+    ] + [
+        arg for layout in _THREE_LAYOUTS for i in range(_ROUND_SHARDS)
+        for arg in ["--rounded", "$(location :three-anchor-round-" + layout + "-" + str(i) + "[selection])"]
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":three_anchor_select_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+[generate(
+    name = "landmark-learn-" + layout,
+    args = _TONING_INPUTS + [
+        "--layout", layout,
+        "--trials", "$(location :landmark-search-capacity)",
+    ],
+    outputs = {"selection": "selection.json"},
+    tool = ":landmark_select_runner",
+) for layout in _LANDMARK_LAYOUTS if _TONING_TARGETS]
+
+[generate(
+    name = "landmark-select-" + phase,
+    args = _TONING_INPUTS + [
+        "--phase", phase,
+        "--count", str(_LANDMARK_BATCHES[phase]),
+        "--trials", "$(location :landmark-search-" + previous + ")",
+    ] + ([
+        arg for layout in _LANDMARK_LAYOUTS for arg in ["--study", "$(location :landmark-learn-" + layout + "[selection])"]
+    ] if previous == "capacity" else [
+        "--previous", "$(location :landmark-select-" + previous + "[selection])",
+    ]),
+    outputs = {"selection": "selection.json"},
+    tool = ":landmark_select_runner",
+) for previous, phase in zip(_LANDMARK_PHASES, _LANDMARK_PHASES[1:]) if _TONING_TARGETS]
+
+# Sequence batches that reuse the same CPUs to keep peak memory bounded.
+[source_tree(
+    name = _SEQUENCED[prefix] + "-input-" + phase + "-" + name + "-" + str(batch),
+    srcs = {
+        "weights.npz": ":shadow_profile",
+        "previous.json": ":" + prefix + "-" + phase + "-" + name + "-" + str(batch - _LANES) + "[search]",
+    },
+) for prefix, _, phase, count in _TONE_SEARCHES if prefix in _SEQUENCED
+   for name, _ in _TONING_TARGETS for batch in range(_LANES, count)]
+
+[generate(
+    name = prefix + "-" + phase + "-" + name + "-" + str(batch),
+    args = [
+        "--chart", "$(location " + _SHADOW_CHART + ")",
+        "--grade", "$(location :control-grade-shadow-" + name + ")",
+        "--profile", ("$(location :" + _SEQUENCED[prefix] + "-input-" + phase + "-" + name + "-" + str(batch) + ")/weights.npz"
+                      if prefix in _SEQUENCED and batch >= _LANES else "$(location :shadow_profile)"),
+        "--mode", mode,
+        "--batch", str(batch),
+        "--shard", str(batch * len(_TONING_TARGETS) + i if prefix in _SEQUENCED else i * count + batch),
+        "--shards", str(len(_TONING_TARGETS) * (_LANES if prefix in _SEQUENCED else count)),
+    ] + ([] if phase == "capacity" else [
+        "--selection", "$(location :" + prefix + "-select-" + phase + "[selection])",
+    ]),
+    outputs = {"search": "search.json"},
+    tool = runner,
+) for prefix, runner, phase, count in _TONE_SEARCHES
+   for i, (name, mode) in enumerate(_TONING_TARGETS)
+   for batch in range(count)]
+
+[source_tree(
+    name = prefix + "-search-" + phase,
+    srcs = {
+        name + "-" + str(batch) + ".json": ":" + prefix + "-" + phase + "-" + name + "-" + str(batch) + "[search]"
+        for name, _ in _TONING_TARGETS for batch in range(count)
+    },
+) for prefix, _, phase, count in _TONE_SEARCHES if _TONING_TARGETS]
+
+_SEARCH_RUNS = [
+    (study, study, dataset, chart, profile, targets, variants, [])
+    for dataset, study, chart, profile, targets, variants in _STUDY_RUNS
+] + [
+    ("density-followup", study, dataset, chart, profile, targets,
+     ["parent0-full", "parent0-simple", "parent1-full", "parent1-simple"], _PARENTS)
+    for dataset, study, chart, profile, targets, _ in _STUDY_RUNS if study == "density"
+]
+
+[generate(
+    name = run + "-search-" + dataset + "-" + name + "-" + lightness,
+    args = [
+        "--study", study,
+        "--chart", "$(location " + chart + ")",
+        "--grade", "$(location :control-grade-" + dataset + "-" + name + ")",
+        "--profile", "$(location " + profile + ")",
+        "--mode", mode,
+        "--lightness", lightness,
+        "--shard", str(i * len(variants) + j),
+        "--shards", str(len(targets) * len(variants)),
+    ] + extra,
+    outputs = {"search": "search.json"},
+    tool = ":control_search_runner",
+) for run, study, dataset, chart, profile, targets, variants, extra in _SEARCH_RUNS
+   for i, (name, mode) in enumerate(targets)
+   for j, lightness in enumerate(variants)]
+
+[source_tree(
+    name = run + "-search-" + dataset,
+    srcs = {
+        name + "-" + lightness + ".json": ":" + run + "-search-" + dataset + "-" + name + "-" + lightness + "[search]"
+        for name, _ in targets
+        for lightness in variants
+    },
+) for run, _, dataset, _, _, targets, variants, _ in _SEARCH_RUNS]
+
+python_library(
+    name = "control_trials",
+    srcs = {"control_trials.py": "src/control_trials.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":control_model"],
+)
+
+python_binary(
+    name = "density_parents_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_trials",
+    deps = [":control_trials"],
+)
+
+python_library(
+    name = "control_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in [
+        "control_html", "control_report", "control_scores", "control_sweeps", "control_warp_report",
+    ]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":control_model", ":control_trials"],
+)
+
+python_binary(
+    name = "control_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_report",
+    deps = [":control_report"],
+)
+
+python_library(
+    name = "toning_replay",
+    srcs = {"control_toning_replay.py": "src/control_toning_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":control_report", ":toning_selection"],
+)
+
+python_binary(
+    name = "toning_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_toning_replay",
+    deps = [":toning_replay"],
+)
+
+python_library(
+    name = "landmark_replay",
+    srcs = {"control_landmark_replay.py": "src/control_landmark_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_selection", ":toning_replay"],
+)
+
+python_binary(
+    name = "landmark_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_landmark_replay",
+    deps = [":landmark_replay"],
+)
+
+python_library(
+    name = "three_anchor_replay",
+    srcs = {"control_three_replay.py": "src/control_three_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_replay", ":three_anchor_model"],
+)
+
+python_binary(
+    name = "three_anchor_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_three_replay",
+    deps = [":three_anchor_replay"],
+)
+
+python_library(
+    name = "protection_replay",
+    srcs = {"control_protection_replay.py": "src/control_protection_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":three_anchor_replay", ":protection_selection"],
+)
+
+python_binary(
+    name = "protection_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_protection_replay",
+    deps = [":protection_replay"],
+)
+
+python_library(
+    name = "refinement_replay",
+    srcs = {"control_refinement_replay.py": "src/control_refinement_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":refinement_model", ":protection_replay"],
+)
+
+python_binary(
+    name = "refinement_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_refinement_replay",
+    deps = [":refinement_replay"],
+)
+
+python_library(
+    name = "slope_replay",
+    srcs = {"control_slope_replay.py": "src/control_slope_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":slope_model", ":protection_replay"],
+)
+
+python_binary(
+    name = "slope_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_slope_replay",
+    deps = [":slope_replay"],
+)
+
+python_library(
+    name = "appearance_follow_replay",
+    srcs = {"control_appearance_replay.py": "src/control_appearance_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":appearance_follow_selection", ":slope_replay"],
+)
+
+python_binary(
+    name = "appearance_follow_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_appearance_replay",
+    deps = [":appearance_follow_replay"],
+)
+
+python_library(
+    name = "hue_anchor_replay",
+    srcs = {"control_hue_replay.py": "src/control_hue_replay.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":hue_anchor_selection", ":appearance_follow_replay"],
+)
+
+python_binary(
+    name = "hue_anchor_replay_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_hue_replay",
+    deps = [":hue_anchor_replay"],
+)
+
+[generate(
+    name = prefix + "-replay-" + phase,
+    args = _TONING_INPUTS + [
+        "--phase", phase,
+        "--trials", "$(location :" + prefix + "-search-" + phase + ")",
+    ] + ([] if phase == "capacity" else [
+        "--selection", "$(location :" + prefix + "-select-" + phase + "[selection])",
+    ]),
+    outputs = {"metrics": "metrics.json"},
+    tool = runner,
+) for prefix, runner, phases in [
+    ("tone-toning", ":toning_replay_runner", _TONING_PHASES),
+    ("landmark", ":landmark_replay_runner", _LANDMARK_PHASES),
+    ("three-anchor", ":three_anchor_replay_runner", _THREE_BATCHES.keys()),
+    ("anchor-protection", ":protection_replay_runner", _PROTECTION_BATCHES.keys()),
+    ("anchor-refinement", ":refinement_replay_runner", _REFINEMENT_BATCHES.keys()),
+    ("anchor-slope", ":slope_replay_runner", _SLOPE_BATCHES.keys()),
+    ("appearance-follow", ":appearance_follow_replay_runner", _APPEARANCE_BATCHES.keys()),
+    ("hue-anchor", ":hue_anchor_replay_runner", _HUE_BATCHES.keys()),
+] for phase in phases if _TONING_TARGETS]
+
+python_library(
+    name = "toning_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_toning_html", "control_toning_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":toning_replay"],
+)
+
+python_binary(
+    name = "toning_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_toning_report",
+    deps = [":toning_report"],
+)
+
+python_library(
+    name = "landmark_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_landmark_html", "control_landmark_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_replay", ":toning_report"],
+)
+
+python_binary(
+    name = "landmark_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_landmark_report",
+    deps = [":landmark_report"],
+)
+
+python_library(
+    name = "three_anchor_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_three_html", "control_three_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":landmark_report", ":three_anchor_replay"],
+)
+
+python_binary(
+    name = "three_anchor_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_three_report",
+    deps = [":three_anchor_report"],
+)
+
+python_library(
+    name = "protection_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_protection_html", "control_protection_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":three_anchor_report", ":protection_replay", ":curvature"],
+)
+
+python_binary(
+    name = "protection_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_protection_report",
+    deps = [":protection_report"],
+)
+
+python_library(
+    name = "refinement_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_refinement_html", "control_refinement_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":protection_report", ":refinement_replay", ":refinement_selection"],
+)
+
+python_binary(
+    name = "refinement_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_refinement_report",
+    deps = [":refinement_report"],
+)
+
+python_library(
+    name = "slope_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_slope_html", "control_slope_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":refinement_report", ":slope_replay", ":slope_selection"],
+)
+
+python_binary(
+    name = "slope_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_slope_report",
+    deps = [":slope_report"],
+)
+
+python_library(
+    name = "appearance_follow_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_appearance_html", "control_appearance_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":appearance_follow_replay", ":protection_report"],
+)
+
+python_binary(
+    name = "appearance_follow_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_appearance_report",
+    deps = [":appearance_follow_report"],
+)
+
+python_library(
+    name = "hue_anchor_report",
+    srcs = {name + ".py": "src/" + name + ".py" for name in ["control_hue_html", "control_hue_report"]},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":hue_anchor_replay", ":appearance_follow_report"],
+)
+
+python_binary(
+    name = "hue_anchor_report_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_hue_report",
+    deps = [":hue_anchor_report"],
+)
+
+[generate(
+    name = "hue-anchor-study-shadow",
+    args = ["--selection", "$(location :hue-anchor-select-learned[selection])"] + [
+        arg for phase in _HUE_BATCHES for arg in ["--round", "$(location :hue-anchor-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":hue_anchor_report_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "hue_anchor_report_tests",
+    srcs = ["tests/toning_example.py", "tests/hue_anchor_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":hue_anchor_report"],
+)
+
+[generate(
+    name = "appearance-follow-study-shadow",
+    args = ["--selection", "$(location :appearance-follow-select-combined[selection])"] + [
+        arg for phase in _APPEARANCE_BATCHES for arg in ["--round", "$(location :appearance-follow-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":appearance_follow_report_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "appearance_follow_report_tests",
+    srcs = ["tests/toning_example.py", "tests/appearance_follow_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":appearance_follow_report"],
+)
+
+[generate(
+    name = "anchor-slope-study-shadow",
+    args = ["--selection", "$(location :anchor-slope-select-anchors[selection])"] + [
+        arg for phase in _SLOPE_BATCHES for arg in ["--round", "$(location :anchor-slope-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":slope_report_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "slope_report_tests",
+    srcs = ["tests/toning_example.py", "tests/slope_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":slope_report"],
+)
+
+[generate(
+    name = "anchor-refinement-study-shadow",
+    args = ["--selection", "$(location :anchor-refinement-select-anchors[selection])"] + [
+        arg for phase in _REFINEMENT_BATCHES for arg in ["--round", "$(location :anchor-refinement-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":refinement_report_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+[generate(
+    name = "anchor-protection-study-shadow",
+    args = ["--selection", "$(location :anchor-protection-select-anchors[selection])"] + [
+        arg for phase in _PROTECTION_BATCHES for arg in ["--round", "$(location :anchor-protection-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":protection_report_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "refinement_report_tests",
+    srcs = ["tests/toning_example.py", "tests/refinement_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":refinement_report"],
+)
+
+python_test(
+    name = "protection_report_tests",
+    srcs = ["tests/toning_example.py", "tests/protection_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":protection_report"],
+)
+
+[generate(
+    name = "three-anchor-study-shadow",
+    args = ["--selection", "$(location :three-anchor-select-anchors[selection])"] + [
+        arg for phase in _THREE_BATCHES for arg in ["--round", "$(location :three-anchor-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":three_anchor_report_runner",
+) for _ in [1] if _TONING_TARGETS]
+
+python_test(
+    name = "three_anchor_report_tests",
+    srcs = ["tests/toning_example.py", "tests/three_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":three_anchor_report"],
+)
+
+[generate(
+    name = prefix + "-study-shadow",
+    args = ["--selection", "$(location :" + prefix + "-select-ablation[selection])"] + [
+        arg for phase in phases for arg in ["--round", "$(location :" + prefix + "-replay-" + phase + ")"]
+    ],
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = runner,
+) for prefix, runner, phases in [
+    ("tone-toning", ":toning_report_runner", _TONING_PHASES),
+    ("landmark", ":landmark_report_runner", _LANDMARK_PHASES),
+] if _TONING_TARGETS]
+
+python_test(
+    name = "landmark_report_tests",
+    srcs = ["tests/toning_example.py", "tests/landmark_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":landmark_report"],
+)
+
+python_test(
+    name = "toning_report_tests",
+    srcs = ["tests/toning_example.py", "tests/toning_report_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":toning_report"],
+)
+
+_REPORT_ARGS = {
+    (study, dataset): [
+        "--chart", "$(location " + chart + ")",
+        "--grades", "$(location :control-grades-" + dataset + ")",
+        "--profile", "$(location " + profile + ")",
+        "--search", "$(location :" + study + "-search-" + dataset + ")",
+    ] + [arg for name, mode in targets for arg in ["--target", name, mode]]
+    for dataset, study, chart, profile, targets, _ in _STUDY_RUNS
+}
+
+[generate(
+    name = "density-parents-shadow",
+    args = args,
+    outputs = {"parents": "parents.json"},
+    tool = ":density_parents_runner",
+) for (study, _), args in _REPORT_ARGS.items() if study == "density"]
+
+[generate(
+    name = study + "-" + stage + "-" + dataset,
+    args = ["--study", study, "--dataset", dataset] + args + extra,
+    outputs = {"html": "index.html", "report": "report.json"},
+    tool = ":control_report_runner",
+) for (study, dataset), args in _REPORT_ARGS.items()
+   for stage, extra in [("study", [])] + ([
+       ("comparison", _PARENTS + ["--followup", "$(location :density-followup-search-shadow)"]),
+   ] if study == "density" else [])]
+
+[python_test(
+    name = study + "_tests",
+    srcs = ["tests/" + study + "_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":control_report"],
+) for study in ["density", "warp_tone"]]
+
+# Chromium's dependencies are absent from the remote worker image. Reuse
+# the diagram renderer's pinned package maps and unpacker for this test.
+_BROWSER_LIBS = dict(NATIVE_PACKAGES, **BROWSER_PACKAGES)
+[http_file(
+    name = "browser_" + name,
+    out = spec["filename"],
+    sha256 = spec["sha256"],
+    urls = [spec["url"]],
+) for name, spec in _BROWSER_LIBS.items()]
+
+generate(
+    name = "browser_libs",
+    args = [arg for name in _BROWSER_LIBS for arg in [
+        "--archive", "$(location :browser_" + name + ")",
+    ]],
+    outputs = {"libraries": "usr/lib/x86_64-linux-gnu"},
+    tool = "//products/perceptual-grade-book/print:native_unpack",
+)
+
+[python_test(
+    name = target,
+    srcs = ["tests/toning_example.py", "tests/warp_tone_browser_test.py"],
+    base_module = "",
+    env = {
+        "BROWSER": "$(location //tools/web-build:chromium)",
+        "BROWSER_LIBS": "$(location :browser_libs[libraries])",
+        "BROWSER_FONTS": "$(location //products/perceptual-grade-book/print:pdf_fonts)",
+        "NODE": "$(location //tools/web-build:node[binary])",
+        "NPM": "$(location //tools/web-build:npm)",
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    } | inputs,
+    deps = [":toning_report"],
+) for target, inputs in [("warp_tone_browser_tests", {})] + ([
+    ("toning_study_browser_tests", {"TONING_REPORT": "$(location :tone-toning-study-shadow[html])"}),
+    ("landmark_study_browser_tests", {"TONING_REPORT": "$(location :landmark-study-shadow[html])"}),
+    ("three_anchor_study_browser_tests", {"TONING_REPORT": "$(location :three-anchor-study-shadow[html])"}),
+    ("protection_study_browser_tests", {"TONING_REPORT": "$(location :anchor-protection-study-shadow[html])"}),
+    ("refinement_study_browser_tests", {"TONING_REPORT": "$(location :anchor-refinement-study-shadow[html])"}),
+    ("slope_study_browser_tests", {"TONING_REPORT": "$(location :anchor-slope-study-shadow[html])"}),
+    ("appearance_follow_study_browser_tests", {"APPEARANCE_REPORT": "$(location :appearance-follow-study-shadow[html])"}),
+    ("hue_anchor_study_browser_tests", {"HUE_REPORT": "$(location :hue-anchor-study-shadow[html])"}),
+    ("convergence_study_browser_tests", {"CONVERGENCE_REPORT": "$(location :convergence-study-shadow[html])"}),
+] if _TONING_TARGETS else [])]
+
+python_test(
+    name = "control_study_tests",
+    srcs = ["tests/control_study_test.py"],
+    base_module = "",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+        "ORIGINAL_CHART": "$(location " + _CHART + ")",
+        "ORIGINAL_PROFILE": "$(location :chart_profile)",
+        "SHADOW_CHART": "$(location " + _SHADOW_CHART + ")",
+        "SHADOW_PROFILE": "$(location :shadow_profile)",
+    },
+    deps = [":control_report"],
+)
+
+python_library(
+    name = "grade_audit",
+    srcs = {"control_audit.py": "src/control_audit.py"},
+    base_module = "color_tools.perceptual_grade_lut_fit",
+    deps = [":control_report"],
+)
+
+python_binary(
+    name = "grade_audit_runner",
+    main_module = "color_tools.perceptual_grade_lut_fit.control_audit",
+    deps = [":grade_audit"],
+)
+
+python_test(
+    name = "grade_audit_tests",
+    srcs = ["tests/grade_audit_test.py"],
+    base_module = "",
+    env = {"OPENBLAS_NUM_THREADS": "1"},
+    deps = [":grade_audit"],
+)
+
+_AUDIT_ARGS = [
+    "--chart", "$(location " + _SHADOW_CHART + ")",
+    "--grades", "$(location :control-grades-shadow)",
+    "--profile", "$(location :shadow_profile)",
+] + [arg for name, mode in _STOCK_TARGETS["5219"] for arg in ["--target", name, mode]] + (
+    ["--cube", "$(location :target_lut)"] if _PRIVATE_INPUT else []
+)
+
+[generate(
+    name = name,
+    args = _AUDIT_ARGS + extra,
+    outputs = {"report": "report.json", "flags": "flags.npz", "results": "results.md"},
+    tool = ":grade_audit_runner",
+) for name, extra in [
+    ("audit-grades-shadow", []),
+    ("audit-fits-shadow", ["--fits", "$(location :control-study-shadow)"]),
+] if "shadow" in _DATASETS]
