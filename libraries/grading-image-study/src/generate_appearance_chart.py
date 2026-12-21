@@ -22,7 +22,8 @@ VIEWING_REFERENCE_NITS = 203.0
 AP1_RGB_MAXIMUM = 1024.0
 RESPONSE_ENDPOINT_MARGIN = 2.0 ** -24
 CHUNK_SIZE = 1 << 18
-SAMPLING_PROFILES = ("appearance-volume", "cube-regions")
+SAMPLING_PROFILES = ("appearance-volume", "cube-regions", "shadow-regions")
+SHADOW_COUNTS = (16384, 13108, 3276, 24576, 7680, 512)
 REGION_WEIGHTS = (5, 4, 1)
 AP0_RGB_MAXIMUM = 1024.0
 
@@ -115,6 +116,32 @@ def _ap1_to_xyz_d65(rgb):
     )
     xyz_d60 = rgb @ rgb_to_xyz.T
     return xyz_d60 @ adaptation.T
+
+
+def _shadow_samples(index, count):
+    """Cover sixteen stops independently of the direction sampled in AP1."""
+    if index == 5:
+        # Interleave the ramp across the two halves. Reserve black for holdout.
+        levels = np.geomspace(2. ** -16, 1., count - 1)
+        y = np.r_[levels[::2], 0., levels[1::2]]
+        return y[:, None] * linear.xyz(linear.D65), {
+            "name": "neutral_ramp", "count": count,
+            "distribution": "D65 log ramp from 2^-16 to 1 plus exact black",
+        }
+    seed = SOBOL_SEED + index
+    sequence = qmc.Sobol(d=4, scramble=True, seed=seed)
+    samples = sequence.random_base2((count - 1).bit_length())[:count]
+    rgb = samples[:, :3]
+    if index == 4:
+        rgb = .92 + .16 * rgb
+    xyz = _ap1_to_xyz_d65(rgb)
+    y = np.exp2(16. * (samples[:, 3] - 1.))
+    return xyz * (y / xyz[:, 1])[:, None], {
+        "name": "log_ap1" if index == 3 else "near_neutral",
+        "count": count, "sobol_seed": seed, "sobol_dimensions": 4,
+        "distribution": "Scale AP1 directions to log-uniform D65 Y between 2^-16 and 1",
+        "ap1_range_before_scaling": [0., 1.] if index == 3 else [.92, 1.08],
+    }
 
 
 def _response_to_xyz_d65(response, inverse_cone_matrix, fl):
@@ -322,8 +349,11 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
         raise ValueError("The chart size must be a positive power of two")
     if sampling_profile not in SAMPLING_PROFILES:
         raise ValueError(f"Unknown sampling profile {sampling_profile!r}")
-    if fit_split and sampling_profile != "cube-regions":
-        raise ValueError("The fitting split requires the cube-regions profile")
+    shadows = sampling_profile == "shadow-regions"
+    if shadows and size != 256:
+        raise ValueError("The shadow-regions profile requires a 256×256 chart")
+    if fit_split and sampling_profile == "appearance-volume":
+        raise ValueError("The fitting split requires a region profile")
     sample_count = size * size
     sobol_power = 2 * (size.bit_length() - 1)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -341,8 +371,8 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
         / (np.asarray(linear.CAT16, dtype=np.float64) @ white_xyz)[:, None]
     )
     region_details = []
-    if sampling_profile == "cube-regions":
-        counts = _region_counts(sample_count)
+    if sampling_profile == "cube-regions" or shadows:
+        counts = list(SHADOW_COUNTS) if shadows else _region_counts(sample_count)
         if fit_split:
             if any(count % 2 for count in counts):
                 raise ValueError("Every region must split into equal halves")
@@ -350,7 +380,8 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
             holdout = np.empty(sample_count, dtype=bool)
         start = 0
         for region_index, count in enumerate(counts):
-            region_pixels, details = _cube_region_samples(region_index, count)
+            sampler = _cube_region_samples if region_index < 3 else _shadow_samples
+            region_pixels, details = sampler(region_index, count)
             stop = start + count
             pixels[permutation[start:stop]] = region_pixels
             if fit_split:
@@ -409,16 +440,23 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
     coordinate_summary = _appearance_summary(pixels, normalized_cat16, sample_count)
     write_xyz(output_image, pixels, size)
     metadata = _metadata(size, sample_count, sobol_power)
-    if sampling_profile == "cube-regions":
-        metadata["sampling"] = _cube_sampling_metadata(
-            sample_count, counts, region_details
-        )
+    if sampling_profile == "cube-regions" or shadows:
+        sampling = _cube_sampling_metadata(sample_count, counts, region_details)
+        if shadows:
+            sampling.update(profile=sampling_profile,
+                            region_shares_target=[n / sample_count for n in counts],
+                            count_rounding="Fixed even counts for 256×256",
+                            float32_membership_check="Applied to the three cube regions")
+            sampling["regions"].extend(region_details[3:])
+        metadata["sampling"] = sampling
     if fit_split:
         np.savez_compressed(output_dir / "split.npz", region=region, holdout=holdout)
         metadata["fit_split"] = {
             "file": "split.npz",
             "order": "Flat row-major pixels, zero-based region index, True for holdout",
-            "assignment": "First half of each accepted Sobol region fits, second half tests",
+            "assignment": ("First half of each region fits, second half tests. "
+                           "Interleaved neutral ramp with exact black in holdout."
+                           if shadows else "First half of each accepted Sobol region fits, second half tests"),
             "chart_sha256": fingerprint(pixels, region, holdout),
         }
     metadata["coordinate_summary"] = coordinate_summary

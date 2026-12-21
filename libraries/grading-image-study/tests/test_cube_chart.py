@@ -14,6 +14,37 @@ from color_tools.grading_image_study.chart_io import fingerprint, read_rgb
 
 
 class CubeChartTests(unittest.TestCase):
+    def test_shadow_chart_uses_distinct_log_samples_and_holds_out_black(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image, catalog = chart.generate(root, 256, "shadow-regions", fit_split=True)
+            metadata = json.loads(catalog.read_text())
+            _, repeat = chart.generate(root / "repeat", 256, "shadow-regions", fit_split=True)
+            self.assertEqual(metadata, json.loads(repeat.read_text()))
+            rgb, _ = read_rgb(image)
+            pixels = np.stack(rgb, axis=-1).reshape(-1, 3)
+            with np.load(root / "split.npz", allow_pickle=False) as split:
+                region, holdout = split["region"], split["holdout"]
+            self.assertEqual(fingerprint(pixels, region, holdout), metadata["fit_split"]["chart_sha256"])
+            self.assertEqual(len(np.unique(pixels, axis=0)), 65536)
+            self.assertEqual(pixels.dtype, np.float32)
+            black = np.all(pixels == 0., axis=1)
+            self.assertEqual(int(black.sum()), 1)
+            self.assertTrue(holdout[black].item())
+            for half in (holdout, ~holdout):
+                np.testing.assert_array_equal(2 * np.bincount(region[half]),
+                                              [16384, 13108, 3276, 24576, 7680, 512])
+                for group in (3, 4, 5):
+                    rows = pixels[half & (region == group) & ~black]
+                    y = rows[:, 1]
+                    self.assertTrue(np.all((y >= 2. ** -16) & (y <= 1.)))
+                    self.assertTrue(np.all(np.histogram(np.log2(y), bins=16, range=(-16, 0))[0] > 0))
+                    if group == 5:
+                        np.testing.assert_allclose(rows, y[:, None] * linear.xyz(linear.D65), atol=1e-7)
+                    if group == 4:
+                        ap1 = chart._xyz_d65_to_ap1(rows)
+                        self.assertTrue(np.all(ap1.max(axis=1) / ap1.min(axis=1) <= 1.08 / .92 + 1e-6))
+
     def test_fit_chart_preserves_samples_and_splits_each_sobol_region_before_shuffle(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -167,6 +167,18 @@ generate(
     visibility = ["//libraries/perceptual-grade-lut-fit:"],
 )
 
+generate(
+    name = "shadow_chart_256",
+    args = ["--size", "256", "--sampling-profile", "shadow-regions", "--fit-split"],
+    outputs = {
+        "image": "appearance-space-volume.exr",
+        "metadata": "metadata.json",
+        "split": "split.npz",
+    },
+    tool = ":appearance_chart_tool",
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
 selected_dataset_targets(selected_dataset)
 
 source_tree(
