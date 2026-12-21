@@ -1,0 +1,37 @@
+export type FitMode = "open" | "display";
+export type Gamut = "Rec.709" | "ACES AP1" | "ARRI Wide Gamut 3" | "DaVinci Wide Gamut" | "Sony S-Gamut3" | "Sony S-Gamut3.Cine";
+export type Transfer = "Linear" | "Gamma 2.4" | "Cineon" | "S-Log3" | "ARRI LogC3" | "DaVinci Intermediate" | "ACEScct";
+export type Codec = { gamut: Gamut; transfer: Transfer; eiStops: number };
+export type Side = "input" | "output";
+export type Control = { index: number; name: string; value: number; min: number; max: number; step: number; stage: string; default_value: number };
+export type CubeInfo = { size: number; rows: number; range_min: number; range_max: number; assumed_range: boolean };
+export type FitProgress = { progress: number; step: number; max_steps: number; starts: number; start: number; done: boolean; loss: number | null };
+export type Backend = "webgpu" | "wasm";
+export type Action =
+  | { type: "load"; name: string; text: string }
+  | { type: "mode"; mode: FitMode }
+  | { type: "codec"; side: Side; codec: Codec }
+  | { type: "edit"; edits: Array<{ index: number; value: number }> }
+  | { type: "reset" }
+  | { type: "fit" }
+  | { type: "cancel" }
+  | { type: "render"; slice: number; side: number }
+  | { type: "export" };
+export type Request = Action & { id: number; revision: number };
+export type Response = (
+  | { type: "ready"; controls: Control[] }
+  | { type: "loaded"; name: string; info: CubeInfo; controls: Control[] }
+  | { type: "controls"; controls: Control[]; loss: number | null }
+  | { type: "edit-rejected"; controls: Control[]; loss: number | null; message: string }
+  | { type: "progress"; fit: FitProgress; backend: Backend }
+  | { type: "fitted"; controls: Control[]; loss: number | null; backend: Backend }
+  | { type: "cancelled" }
+  | { type: "rendered"; gradeBackend: Backend; sliceBackend: Backend; before: Float32Array; after: Float32Array }
+  | { type: "exported"; contents: string }
+  | { type: "error"; operation: "init" | Action["type"]; message: string }
+) & { id: number; revision: number };
+
+export const GAMUTS: readonly Gamut[] = ["Rec.709", "ACES AP1", "ARRI Wide Gamut 3", "DaVinci Wide Gamut", "Sony S-Gamut3", "Sony S-Gamut3.Cine"];
+export const TRANSFERS: readonly Transfer[] = ["Linear", "Gamma 2.4", "Cineon", "S-Log3", "ARRI LogC3", "DaVinci Intermediate", "ACEScct"];
+export const LOGC3_MIN = -Math.log2(5);
+export const LOGC3_MAX = 1;

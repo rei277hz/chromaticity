@@ -1,0 +1,352 @@
+//! Rust/WASM state and numerical boundary for the browser LUT editor.
+
+mod codec;
+mod cube;
+mod fit;
+mod model;
+
+use std::fmt::Write as _;
+use wasm_bindgen::prelude::*;
+
+use codec::Codec;
+use cube::{Cube, ROWS, SIZE};
+use fit::{Fit, Sample, Triple};
+use model::{controls, safe_white, slope_bound, ucs, PreparedGrade};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode { Open, Display }
+
+impl Mode {
+    fn display(self) -> bool { self == Self::Display }
+    fn index(self) -> usize { usize::from(self.display()) }
+    fn name(self) -> &'static str { if self.display() { "display" } else { "open" } }
+}
+
+struct GradeState {
+    values: Vec<f64>,
+    loss: Option<f64>,
+}
+
+impl GradeState {
+    fn new(mode: Mode) -> Self {
+        Self { values: controls(mode.display()).into_iter().map(|c| c.value).collect(), loss: None }
+    }
+}
+
+#[wasm_bindgen]
+pub struct LutEditor {
+    mode: Mode,
+    input: Codec,
+    output: Codec,
+    cube: Option<Cube>,
+    modes: [GradeState; 2],
+    generation: u32,
+    fit_serial: u32,
+    fit: Option<Fit>,
+}
+
+fn js_error(message: impl AsRef<str>) -> JsValue { JsValue::from_str(message.as_ref()) }
+fn finite(v: Triple) -> bool { v.into_iter().all(f64::is_finite) }
+
+#[wasm_bindgen]
+impl LutEditor {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> LutEditor {
+        LutEditor {
+            mode: Mode::Open,
+            input: Codec::parse("Rec.709", "Cineon", 0.0).expect("built-in input codec"),
+            output: Codec::parse("Rec.709", "Gamma 2.4", 0.0).expect("built-in output codec"),
+            cube: None,
+            modes: [GradeState::new(Mode::Open), GradeState::new(Mode::Display)],
+            generation: 0,
+            fit_serial: 0,
+            fit: None,
+        }
+    }
+
+    pub fn load_cube(&mut self, text: &str) -> Result<String, JsValue> {
+        let cube = Cube::parse(text).map_err(js_error)?;
+        let [range_min, range_max] = cube.range();
+        let assumed_range = cube.declared_range.is_none();
+        self.cube = Some(cube);
+        self.modes = [GradeState::new(Mode::Open), GradeState::new(Mode::Display)];
+        self.changed();
+        Ok(format!(
+            "{{\"size\":{SIZE},\"rows\":{ROWS},\"range_min\":{range_min},\"range_max\":{range_max},\"assumed_range\":{assumed_range},\"generation\":{}}}",
+            self.generation
+        ))
+    }
+
+    pub fn set_mode(&mut self, mode: &str) -> Result<(), JsValue> {
+        let mode = match mode {
+            "open" => Mode::Open,
+            "display" => Mode::Display,
+            _ => return Err(js_error("Mode must be open or display")),
+        };
+        if mode != self.mode {
+            self.mode = mode;
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn set_codec(&mut self, side: &str, gamut: &str, transfer: &str, ei_stops: f64) -> Result<(), JsValue> {
+        let codec = Codec::parse(gamut, transfer, ei_stops).map_err(js_error)?;
+        let current = match side {
+            "input" => &mut self.input,
+            "output" => &mut self.output,
+            _ => return Err(js_error("Codec side must be input or output")),
+        };
+        if *current != codec {
+            *current = codec;
+            for mode in &mut self.modes { mode.loss = None; }
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn controls_json(&self) -> String {
+        let mut json = String::from("[");
+        let values = &self.state().values;
+        for c in controls(self.mode.display()) {
+            let i = c.index;
+            if i > 0 { json.push(','); }
+            let (mut min, mut max) = (c.min, c.max);
+            match i {
+                9 => max = max.min(values[10].next_down()),
+                10 => min = min.max(values[9].next_up()),
+                61 => { max = slope_bound(values[60]); min = -max; }
+                _ => {}
+            }
+            let _ = write!(
+                json,
+                "{{\"index\":{i},\"name\":\"{}\",\"value\":{},\"min\":{min},\"max\":{max},\"step\":{},\"stage\":\"{}\",\"default_value\":{}}}",
+                c.name, values[i], c.step, c.stage, c.value
+            );
+        }
+        json.push(']');
+        json
+    }
+
+    pub fn set_control(&mut self, index: u32, value: f64) -> Result<(), JsValue> {
+        self.set_controls(&[index], &[value])
+    }
+
+    pub fn set_controls(&mut self, indices: &[u32], values: &[f64]) -> Result<(), JsValue> {
+        if indices.len() != values.len() { return Err(js_error("Control edit arrays must have equal lengths")); }
+        let mode = self.mode;
+        let specs = controls(mode.display());
+        let mut next = self.state().values.clone();
+        for (&i, &value) in indices.iter().zip(values) {
+            let index = i as usize;
+            let c = specs.get(index).ok_or_else(|| js_error("Control is unavailable in this mode"))?;
+            if !value.is_finite() { return Err(js_error("Control value must be finite")); }
+            next[index] = value.clamp(c.min, c.max);
+        }
+        let white = safe_white([next[1], next[2]]);
+        next[1..3].copy_from_slice(&white);
+        next[10] = next[10].max(next[9].next_up());
+        let slope = slope_bound(next[60]);
+        next[61] = next[61].clamp(-slope, slope);
+        if PreparedGrade::new(&next, mode.display()).is_none() {
+            return Err(js_error("Warp destinations must remain ordered around one hue turn"));
+        }
+        if next != self.state().values {
+            self.modes[mode.index()] = GradeState { values: next, loss: None };
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn reset_controls(&mut self) {
+        self.modes[self.mode.index()] = GradeState::new(self.mode);
+        self.changed();
+    }
+
+    pub fn generation(&self) -> u32 { self.generation }
+
+    pub fn fit_loss(&self) -> Option<f64> { self.state().loss }
+
+    pub fn begin_fit(&mut self, starts: u32, max_steps: u32) -> Result<u32, JsValue> {
+        let cube = self.cube()?;
+        let mut samples = Vec::with_capacity(ROWS);
+        for (i, &target) in cube.values.iter().enumerate() {
+            let scene = self.input.decode(cube.coordinate(i));
+            let target = ucs(self.output.decode(target));
+            if !finite(scene) || !finite(target) {
+                return Err(js_error(format!("RGB row {} cannot be represented using the selected codecs", i + 1)));
+            }
+            samples.push(Sample { scene, target });
+        }
+        self.fit_serial = self.fit_serial.wrapping_add(1);
+        let token = self.fit_serial;
+        self.fit = Some(Fit::new(token, self.generation, self.mode.display(), samples, starts, max_steps));
+        Ok(token)
+    }
+
+    pub fn fit_batch(&mut self, token: u32, row_budget: u32) -> Result<String, JsValue> {
+        self.fit_mut(token)?.cpu_batch(row_budget as usize);
+        self.finish_fit(token)
+    }
+
+    pub fn fit_gpu_samples(&mut self, token: u32) -> Result<Vec<f32>, JsValue> {
+        self.fit_mut(token)?.gpu_samples().map_err(js_error)
+    }
+
+    pub fn fit_gpu_candidates(&mut self, token: u32, limit: u32) -> Result<Vec<f32>, JsValue> {
+        self.fit_mut(token)?.gpu_candidates(limit as usize).map_err(js_error)
+    }
+
+    pub fn check_fit_gpu_loss(&mut self, token: u32, loss: f64) -> Result<(), JsValue> {
+        let reference = self.fit_mut(token)?.gpu_reference_loss().map_err(js_error)?;
+        if fit::gpu_loss_matches(loss, reference) { Ok(()) }
+        else { Err(js_error("WebGPU loss did not match the Rust reference")) }
+    }
+
+    pub fn fit_gpu_results(&mut self, token: u32, losses: &[f64]) -> Result<String, JsValue> {
+        self.fit_mut(token)?.gpu_results(losses).map_err(js_error)?;
+        self.finish_fit(token)
+    }
+
+    pub fn cancel_fit(&mut self, token: u32) -> bool {
+        if self.fit.as_ref().is_some_and(|job| job.token == token) {
+            self.fit = None;
+            true
+        } else { false }
+    }
+
+    pub fn imported_values(&self) -> Result<Vec<f64>, JsValue> {
+        Ok(self.cube()?.values.iter().flatten().copied().collect())
+    }
+
+    pub fn render_values(&self) -> Result<Vec<f64>, JsValue> {
+        self.render().map(|v| v.into_iter().flatten().collect())
+    }
+
+    pub fn render_gpu_scene(&self) -> Result<Vec<f32>, JsValue> {
+        let cube = self.cube()?;
+        let mut output = Vec::with_capacity(ROWS * 4);
+        for i in 0..ROWS {
+            let xyz = self.input.decode(cube.coordinate(i)).map(|v| v as f32);
+            if !xyz.iter().all(|v| v.is_finite()) {
+                return Err(js_error("Lattice cannot be represented by WebGPU float32"));
+            }
+            output.extend(xyz);
+            output.push(0.0);
+        }
+        Ok(output)
+    }
+
+    pub fn render_gpu_parameters(&self) -> Result<Vec<f32>, JsValue> {
+        self.grade().map(|grade| grade.gpu_parameters().to_vec())
+    }
+
+    pub fn encode_gpu_render(&self, generation: u32, values: &[f32]) -> Result<Vec<f64>, JsValue> {
+        if generation != self.generation { return Err(js_error("GPU render belongs to an older Grade")); }
+        if values.len() != ROWS * 4 { return Err(js_error("Expected one GPU result per LUT vertex")); }
+        let cube = self.cube()?;
+        let grade = self.grade()?;
+        // Check the corners and a regular grid of interior colors before publishing.
+        let last = SIZE - 1;
+        for b in [0, last / 2, last] {
+            for g in [0, last / 2, last] {
+                for r in [0, last / 2, last] {
+                    let row = r + SIZE * (g + SIZE * b);
+                    let reference = grade.apply(self.input.decode(cube.coordinate(row)));
+                    if !finite(reference) || reference.into_iter().enumerate().any(|(i, x)| {
+                        (f64::from(values[4 * row + i]) - x).abs() > 2e-5 + 2e-3 * x.abs()
+                    }) {
+                        return Err(js_error("WebGPU Grade did not match the Rust reference"));
+                    }
+                }
+            }
+        }
+        let mut output = Vec::with_capacity(ROWS * 3);
+        for v in values.chunks_exact(4) {
+            let xyz = [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])];
+            if v[3] != 1.0 || !finite(xyz) { return Err(js_error("WebGPU returned an incomplete or non-finite Grade lattice")); }
+            let encoded = self.output.encode(xyz);
+            if !finite(encoded) { return Err(js_error("Output codec cannot represent the current Grade")); }
+            output.extend(encoded);
+        }
+        Ok(output)
+    }
+
+    pub fn export_cube(&self) -> Result<String, JsValue> {
+        let values = self.render()?;
+        let (input_gamut, input_transfer, input_ei) = self.input.metadata();
+        let (output_gamut, output_transfer, output_ei) = self.output.metadata();
+        let comments = [
+            format!("Perceptual Grade LUT Editor, mode {}", self.mode.name()),
+            format!("Input {input_gamut} / {input_transfer}, EI offset {input_ei} stops"),
+            format!("Output {output_gamut} / {output_transfer}, EI offset {output_ei} stops"),
+        ];
+        self.cube()?.export(&comments, &values).map_err(js_error)
+    }
+
+    pub fn render_json(&self) -> Result<String, JsValue> { self.export_cube() }
+}
+
+impl LutEditor {
+    fn state(&self) -> &GradeState { &self.modes[self.mode.index()] }
+
+    fn cube(&self) -> Result<&Cube, JsValue> {
+        self.cube.as_ref().ok_or_else(|| js_error("Load a cube before fitting or rendering"))
+    }
+
+    fn grade(&self) -> Result<PreparedGrade, JsValue> {
+        PreparedGrade::new(&self.state().values, self.mode.display())
+            .ok_or_else(|| js_error("The current Grade could not be prepared"))
+    }
+
+    fn changed(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.fit = None;
+    }
+
+    fn fit_mut(&mut self, token: u32) -> Result<&mut Fit, JsValue> {
+        self.fit.as_mut().filter(|fit| fit.token == token && fit.generation == self.generation)
+            .ok_or_else(|| js_error("Fit no longer belongs to the current Grade"))
+    }
+
+    fn finish_fit(&mut self, token: u32) -> Result<String, JsValue> {
+        let fit = self.fit_mut(token)?;
+        if fit.done() {
+            let (loss, values) = fit.verified_best().map_err(js_error)?;
+            let progress = fit.progress();
+            self.modes[self.mode.index()] = GradeState { values, loss: Some(loss) };
+            self.changed();
+            return Ok(progress);
+        }
+        Ok(fit.progress())
+    }
+
+    fn render(&self) -> Result<Vec<Triple>, JsValue> {
+        let cube = self.cube()?;
+        let grade = self.grade()?;
+        let mut out = Vec::with_capacity(ROWS);
+        for i in 0..ROWS {
+            let xyz = self.input.decode(cube.coordinate(i));
+            let graded = grade.apply(xyz);
+            let output = self.output.encode(graded);
+            if !finite(output) {
+                return Err(js_error(format!("Grade or codec produced a non-finite color at LUT vertex {}", i + 1)));
+            }
+            out.push(output);
+        }
+        Ok(out)
+    }
+}
+
+#[wasm_bindgen]
+pub fn aces_gpu_parameters() -> Vec<f32> {
+    modcam16_color_core::aces_output::gpu_parameter_blob()
+}
+
+#[wasm_bindgen]
+pub fn supported_gamuts_json() -> String { names_json(&codec::GAMUTS) }
+
+#[wasm_bindgen]
+pub fn supported_transfers_json() -> String { names_json(&codec::TRANSFERS) }
+
+fn names_json(names: &[&str]) -> String { format!("[\"{}\"]", names.join("\",\"")) }
