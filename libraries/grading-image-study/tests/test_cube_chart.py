@@ -9,8 +9,139 @@ import OpenEXR
 import numpy as np
 
 import generate_appearance_chart as chart
-from color_tools.color_core import aces2, linear
+from color_tools.color_core import aces2, linear, modcam16
 from color_tools.grading_image_study.chart_io import fingerprint, read_rgb
+
+
+class ValidationChartTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image, catalog = chart.generate(root, 512, "validation-regions", fit_split=True)
+            cls.metadata = json.loads(catalog.read_text())
+            cls.sampling = cls.metadata["sampling"]
+            planes, cls.header = read_rgb(image)
+            cls.image_shape = planes[0].shape
+            cls.pixels = np.stack(planes, axis=-1).reshape(-1, 3)
+            with np.load(root / "split.npz", allow_pickle=False) as split:
+                cls.region, cls.holdout = split["region"], split["holdout"]
+        seed = cls.sampling["pixel_shuffle"]["seed"]
+        order = np.random.Generator(np.random.PCG64(seed)).permutation(len(cls.pixels))
+        cls.chunks = np.split(order, np.cumsum(cls.sampling["region_counts"])[:-1])
+
+    def test_profile_and_repeatability(self):
+        with TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "512"):
+                chart.generate(Path(tmp), 256, "validation-regions", fit_split=True)
+            _, repeat = chart.generate(Path(tmp), 512, "validation-regions", fit_split=True)
+            self.assertEqual(self.metadata, json.loads(repeat.read_text()))
+        self.assertEqual(self.header["colorSpace"], "Linear CIE XYZ D65")
+        self.assertEqual(self.header["compression"], OpenEXR.ZIP_COMPRESSION)
+        self.assertEqual(self.image_shape, (512, 512))
+        self.assertEqual(self.pixels.dtype, np.float32)
+        self.assertEqual(fingerprint(self.pixels, self.region, self.holdout),
+                         self.metadata["fit_split"]["chart_sha256"])
+
+    def test_balanced_regions_and_seeds(self):
+        sampling = self.sampling
+        self.assertEqual(sampling["profile"], "validation-regions")
+        regions = sampling["regions"]
+        self.assertEqual([r["name"] for r in regions], [
+            "ap1_reference_cube", "log_ap1", "near_neutral", "hdr_ap1", "signed_ap1",
+            "neutral_ramp", "hue_transition_ramps", "rec709_edge_ramps", "ap1_edge_ramps",
+        ])
+        counts = [65536, 65536, 32768, 32768, 32768, 2048, 12288, 9216, 9216]
+        self.assertEqual(sampling["region_counts"], counts)
+        for half in (self.holdout, ~self.holdout):
+            np.testing.assert_array_equal(2 * np.bincount(self.region[half]), counts)
+        seeds = [r["sobol_seed"] for r in regions if "sobol_seed" in r]
+        self.assertEqual(len(set(seeds)), 7)
+        self.assertFalse(set(seeds).intersection(range(chart.SOBOL_SEED, chart.SOBOL_SEED + 5)))
+        self.assertNotEqual(sampling["pixel_shuffle"]["seed"], chart.SHUFFLE_SEED)
+        for i, indices in enumerate(self.chunks):
+            self.assertTrue(np.all(self.region[indices] == i))
+            np.testing.assert_array_equal(self.holdout[indices], np.arange(len(indices)) >= len(indices) // 2)
+
+    def test_signed_and_hdr_coverage_in_both_halves(self):
+        pixels, region, holdout = self.pixels, self.region, self.holdout
+        for half in (holdout, ~holdout):
+            ap1 = [chart._xyz_d65_to_ap1(pixels[half & (region == i)]) for i in range(5)]
+            self.assertTrue(chart._inside_cube(ap1[0], 1.).all())
+            for i in (1, 2):
+                levels = np.log2(pixels[half & (region == i), 1])
+                self.assertTrue(np.all(np.histogram(levels, bins=16, range=(-16., 0.))[0] > 0))
+            self.assertTrue(np.all(ap1[2].max(axis=1) / ap1[2].min(axis=1) < 1.08 / .92 + 1.e-6))
+            for i, low, high in ((3, 0, 6), (4, -12, 4)):
+                levels = np.log2(np.max(np.abs(ap1[i]), axis=1))
+                self.assertTrue(np.all((levels >= low) & (levels <= high)))
+                self.assertTrue(np.all(np.histogram(levels, bins=high - low, range=(low, high))[0] > 0))
+            self.assertTrue((ap1[3] > 0.).all())
+            self.assertTrue((ap1[4].min(axis=1) < 0.).all() and (ap1[4].max(axis=1) > 0.).all())
+            self.assertEqual(len(np.unique(ap1[4] < 0., axis=0)), 6)
+
+    def ramps(self, i, samples=None):
+        r = self.sampling["regions"][i]
+        if samples is None:
+            samples = self.pixels[self.chunks[i]]
+        blocks = samples.reshape(2, r["ramp_count"], r["samples_per_ramp"] // 2, 3)
+        result = np.empty((r["ramp_count"], r["samples_per_ramp"], 3))
+        for block, parity in zip(blocks, [r["fit_parity"], 1 - r["fit_parity"]], strict=True):
+            result[:, parity::2] = block
+        return result
+
+    def test_neutral_and_hue_ramps_in_appearance_coordinates(self):
+        neutral = self.ramps(5)[0]
+        self.assertTrue((np.diff(neutral[:, 1]) > 0.).all())
+        np.testing.assert_allclose(neutral, neutral[:, 1:2] * linear.xyz(linear.D65), rtol=2.e-7)
+        self.assertTrue(self.holdout[np.all(self.pixels == 0., axis=1)].item())
+        cat16 = np.asarray(linear.CAT16)
+        normalized = cat16 / (cat16 @ linear.xyz(linear.D65))[:, None]
+        center = np.repeat(np.arange(30., 361., 30.), 8)
+        expected = np.tile(np.linspace(-4., 4., 128), (96, 1))
+        raw, _ = chart._validation_samples(6, 12288, normalized)
+        # Around 91° a CAT16 component crosses zero. Its power of 0.42
+        # amplifies float32 XYZ rounding, while the sweep must remain ordered.
+        for xyz, tolerance in ((self.ramps(6, raw), 1.e-7), (self.ramps(6), .004)):
+            cam = modcam16.encode_cones(xyz @ normalized.T, reference=self.metadata["viewing_reference_nits"])
+            hue = np.rad2deg(np.arctan2(cam.q[..., 2], cam.q[..., 1]))
+            offset = (hue - center[:, None] + 180.) % 360. - 180.
+            self.assertTrue((np.diff(offset, axis=1) > 0.).all())
+            np.testing.assert_allclose(offset, expected, atol=tolerance, rtol=0.)
+            np.testing.assert_allclose(cam.ja[:, 0], np.tile(np.repeat([10., 40., 80., 140.], 2), 12), rtol=1.e-6)
+            ratio = np.linalg.norm(cam.q[:, 0, 1:], axis=1) / cam.ja[:, 0]
+            np.testing.assert_allclose(ratio, np.tile([.18, .75], 48), atol=1.e-5)
+
+    def test_linear_rgb_ramps_cross_all_six_faces(self):
+        for i in (7, 8):
+            xyz = self.ramps(i)
+            rgb = (xyz @ np.asarray(linear.xyz_to_rgb("Linear Rec.709")).T if i == 7
+                   else chart._xyz_d65_to_ap1(xyz))
+            for face, block in enumerate(rgb.reshape(6, 12, 128, 3)):
+                axis, edge = divmod(face, 2)
+                swept = block[:, :, axis]
+                np.testing.assert_allclose(swept, np.tile(edge + np.linspace(-.08, .08, 128), (12, 1)), atol=5.e-7)
+                fixed = np.delete(block, axis, axis=-1)
+                self.assertTrue(((fixed > 0.) & (fixed < 1.)).all())
+                self.assertLess(np.ptp(fixed, axis=1).max(), 1.e-6)
+
+    def test_only_black_and_white_repeat(self):
+        # The smaller cube and the first three shadow regions are prefixes
+        # of these larger accepted Sobol streams. Compare the stored precision.
+        def triples(xyz):
+            dtype = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<f4")])
+            return np.ascontiguousarray(xyz, dtype="<f4").view(dtype).ravel()
+
+        rows = triples(self.pixels)
+        self.assertEqual(np.unique(rows).size, len(rows))
+        for i, count in enumerate(chart._region_counts(1024**2)):
+            old, _ = chart._cube_region_samples(i, count)
+            self.assertEqual(np.intersect1d(rows, triples(old), assume_unique=True).size, 0)
+        for i in (3, 4, 5):
+            old, _ = chart._shadow_samples(i, chart.SHADOW_COUNTS[i])
+            shared = np.intersect1d(rows, triples(old), assume_unique=True)
+            expected = triples([[0., 0., 0.], linear.xyz(linear.D65)]) if i == 5 else rows[:0]
+            np.testing.assert_array_equal(shared, expected)
 
 
 class CubeChartTests(unittest.TestCase):

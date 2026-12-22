@@ -2,7 +2,12 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
+import sys
+
+if __name__ == "__main__" and "validation-regions" in sys.argv:
+    os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
 
 import numpy as np
 import scipy
@@ -22,8 +27,11 @@ VIEWING_REFERENCE_NITS = 203.0
 AP1_RGB_MAXIMUM = 1024.0
 RESPONSE_ENDPOINT_MARGIN = 2.0 ** -24
 CHUNK_SIZE = 1 << 18
-SAMPLING_PROFILES = ("appearance-volume", "cube-regions", "shadow-regions")
+SAMPLING_PROFILES = ("appearance-volume", "cube-regions", "shadow-regions", "validation-regions")
 SHADOW_COUNTS = (16384, 13108, 3276, 24576, 7680, 512)
+VALIDATION_COUNTS = (65536, 65536, 32768, 32768, 32768, 2048, 12288, 9216, 9216)
+VALIDATION_SOBOL_SEED = 20261222
+VALIDATION_SHUFFLE_SEED = 20261231
 REGION_WEIGHTS = (5, 4, 1)
 AP0_RGB_MAXIMUM = 1024.0
 
@@ -52,10 +60,10 @@ def _inside_cube(rgb, maximum):
     return np.all((rgb >= 0.0) & (rgb <= maximum), axis=1)
 
 
-def _cube_region_samples(region_index, count):
+def _cube_region_samples(region_index, count, *, seed=None):
     """Draw one region, retaining its membership after XYZ float32 quantization."""
     dimensions = 4 if region_index == 2 else 3
-    sequence = qmc.Sobol(d=dimensions, scramble=True, seed=SOBOL_SEED + region_index)
+    sequence = qmc.Sobol(d=dimensions, scramble=True, seed=SOBOL_SEED + region_index if seed is None else seed)
     samples = np.empty((count, 3), dtype=np.float32)
     accepted_count = 0
     attempted_count = 0
@@ -118,7 +126,7 @@ def _ap1_to_xyz_d65(rgb):
     return xyz_d60 @ adaptation.T
 
 
-def _shadow_samples(index, count):
+def _shadow_samples(index, count, *, seed=None):
     """Cover sixteen stops independently of the direction sampled in AP1."""
     if index == 5:
         # Interleave the ramp across the two halves. Reserve black for holdout.
@@ -128,7 +136,7 @@ def _shadow_samples(index, count):
             "name": "neutral_ramp", "count": count,
             "distribution": "D65 log ramp from 2^-16 to 1 plus exact black",
         }
-    seed = SOBOL_SEED + index
+    seed = SOBOL_SEED + index if seed is None else seed
     sequence = qmc.Sobol(d=4, scramble=True, seed=seed)
     samples = sequence.random_base2((count - 1).bit_length())[:count]
     rgb = samples[:, :3]
@@ -151,6 +159,97 @@ def _response_to_xyz_d65(response, inverse_cone_matrix, fl):
     ) ** (1.0 / 0.42) / fl
     cones = np.copysign(cone_magnitude, response)
     return cones @ inverse_cone_matrix.T
+
+
+def _validation_samples(index, count, normalized_cat16):
+    """Use independent scrambles for each random region and each set of edge directions."""
+    seed = VALIDATION_SOBOL_SEED + index
+    if index == 0:
+        xyz, detail = _cube_region_samples(0, count, seed=seed)
+        return xyz, dict(detail, name="ap1_reference_cube", sobol_seed=seed,
+                         distribution="Uniform AP1 unit cube, checked after float32 XYZ conversion")
+    if index in (1, 2):
+        return _shadow_samples(index + 2, count, seed=seed)
+
+    if index in (3, 4):
+        signed = index == 4
+        dimensions = 5 if signed else 4
+        u = qmc.Sobol(d=dimensions, scramble=True, seed=seed).random_base2(count.bit_length() - 1)
+        rgb = u[:, :3] / u[:, :3].max(axis=1, keepdims=True)
+        low, high = (-12., 4.) if signed else (0., 6.)
+        if signed:
+            # One of the six sign patterns containing both signs. The fifth
+            # dimension is independent of the three magnitudes and exposure.
+            mask = 1 + (6. * u[:, 4]).astype(int)
+            rgb *= np.where(mask[:, None] & [1, 2, 4], -1., 1.)
+        rgb *= np.exp2(low + (high - low) * u[:, 3:4])
+        return _ap1_to_xyz_d65(rgb), {
+            "name": "signed_ap1" if signed else "hdr_ap1", "count": count,
+            "sobol_seed": seed, "sobol_dimensions": dimensions, "log2_max_abs_rgb": [low, high],
+            "distribution": ("Scale uniform AP1 cube directions to a log-uniform maximum magnitude. "
+                             + ("Choose uniformly among all six mixed-sign patterns." if signed
+                                else "All three channels are positive.")),
+        }
+
+    if index == 5:
+        # Offset the log grid by a third of a step to avoid reproducing the
+        # previous ramp. Only the two canonical probes are shared.
+        ev = -18. + 24. * (np.arange(count - 2) + 1. / 3.) / (count - 2)
+        y = np.sort(np.r_[0., 1., np.exp2(ev)])
+        pixels = y[:, None] * linear.xyz(linear.D65)
+        details = {
+            "name": "neutral_ramp", "samples_per_ramp": count, "fit_parity": 1,
+            "distribution": ("Ascending D65 Y with exact black and white plus "
+                             "2^(-18 + 24(i + 1/3)/2046) for i = 0 through 2045"),
+        }
+    elif index == 6:
+        centers = np.arange(30., 361., 30.)
+        levels = [10., 40., 80., 140.]
+        saturation = [.18, .75]
+        center, ja, ratio, offset = np.meshgrid(
+            centers, levels, saturation, np.linspace(-4., 4., 128), indexing="ij")
+        angle = np.deg2rad(center + offset)
+        fl, aw = modcam16.viewing(VIEWING_REFERENCE_NITS)
+        radius = ja * ratio * aw / (1204. * modcam16.eccentricity(angle))
+        achromatic = aw * (ja / 100.)**(1. / modcam16.GAMMA)
+        axes = np.stack((achromatic, radius * np.cos(angle), radius * np.sin(angle)), axis=-1)
+        response = axes.reshape(-1, 3) @ modcam16.INVERSE.T
+        pixels = _response_to_xyz_d65(response, np.linalg.inv(normalized_cat16), fl)
+        details = {
+            "name": "hue_transition_ramps", "samples_per_ramp": 128, "fit_parity": 0,
+            "distribution": "Linear modCAM16 hue sweeps across all six primaries and their midpoints",
+            "ramp_order": ["center_degrees", "j_a", "chroma_over_j_a"],
+            "center_degrees": centers.tolist(), "j_a": levels, "chroma_over_j_a": saturation,
+            "offset_degrees": [-4., 4.],
+        }
+    else:
+        # Keep both unswept channels inside the cube. Use distinct off-axis
+        # values for each face so two ramps never intersect at a sampled pixel.
+        u = qmc.Sobol(d=2, scramble=True, seed=seed).random_base2(7)
+        fixed = (.06 + .88 * u[:72]).reshape(6, 12, 2)
+        rgb = np.empty((6, 12, 128, 3))
+        for face in range(6):
+            axis, boundary = divmod(face, 2)
+            rgb[face, :, :, axis] = boundary + np.linspace(-.08, .08, 128)
+            rgb[face, :, :, (axis + 1) % 3] = fixed[face, :, 0, None]
+            rgb[face, :, :, (axis + 2) % 3] = fixed[face, :, 1, None]
+        rgb = rgb.reshape(-1, 3)
+        if index == 7:
+            pixels = rgb @ np.asarray(linear.rgb_to_xyz("Linear Rec.709")).T
+        else:
+            pixels = _ap1_to_xyz_d65(rgb)
+        details = {
+            "name": "rec709_edge_ramps" if index == 7 else "ap1_edge_ramps",
+            "samples_per_ramp": 128, "fit_parity": 0, "sobol_seed": seed, "sobol_dimensions": 2,
+            "distribution": ("Sweep one linear RGB channel through its unit cube face. "
+                             "The other two channels in cyclic order use .06 + .88 times a Sobol pair."),
+            "ramp_order": ["face", "direction"], "face": ["R0", "R1", "G0", "G1", "B0", "B1"],
+            "directions_per_face": 12, "offset_rgb": [-.08, .08],
+        }
+    parity = details["fit_parity"]
+    length = details["samples_per_ramp"]
+    details.update(count=count, ramp_count=count // length)
+    return np.vstack((pixels[parity::2], pixels[1 - parity::2])), details
 
 
 def _metadata(size, sample_count, sobol_power):
@@ -292,6 +391,35 @@ def _cube_sampling_metadata(sample_count, counts, region_details):
     }
 
 
+def _validation_sampling_metadata(counts, regions):
+    return {
+        "profile": "validation-regions",
+        "sequence": "scipy.stats.qmc.Sobol for random samples and edge directions, ordered ramps otherwise",
+        "scrambled": True,
+        "point_count": sum(counts),
+        "region_counts": counts,
+        "region_shares_target": [count / sum(counts) for count in counts],
+        "count_rounding": "Fixed even counts for 512×512",
+        "regions": regions,
+        "ap1_to_xyz_d65": "ACEScg RGB to XYZ D60, then Bradford adaptation D60 to D65",
+        "viewing_reference_nits": VIEWING_REFERENCE_NITS,
+        "pixel_shuffle": {
+            "algorithm": "numpy.random.Generator(PCG64).permutation",
+            "seed": VALIDATION_SHUFFLE_SEED,
+        },
+        "pixel_mapping": (
+            "Index the flat row-major XYZ image by permutation to recover regions in listed order. "
+            "Each region contains its fit block followed by its holdout block."
+        ),
+        "ramp_mapping": (
+            "In each ramp region, reshape each block to (ramp_count, samples_per_ramp / 2, 3). "
+            "Interleave the two blocks along the sample axis, placing fit samples at zero-based "
+            "positions of fit_parity. Ramps are in row-major ramp_order, with the last index varying "
+            "fastest. Linear sweeps include both endpoints."
+        ),
+    }
+
+
 def _appearance_summary(pixels, normalized_cat16, sample_count):
     ranges = {
         "j_a": [np.inf, -np.inf],
@@ -350,8 +478,11 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
     if sampling_profile not in SAMPLING_PROFILES:
         raise ValueError(f"Unknown sampling profile {sampling_profile!r}")
     shadows = sampling_profile == "shadow-regions"
+    validation = sampling_profile == "validation-regions"
     if shadows and size != 256:
         raise ValueError("The shadow-regions profile requires a 256×256 chart")
+    if validation and size != 512:
+        raise ValueError("The validation-regions profile requires a 512×512 chart")
     if fit_split and sampling_profile == "appearance-volume":
         raise ValueError("The fitting split requires a region profile")
     sample_count = size * size
@@ -361,7 +492,7 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
     output_metadata = output_dir / "metadata.json"
 
     permutation = np.random.Generator(
-        np.random.PCG64(SHUFFLE_SEED)
+        np.random.PCG64(VALIDATION_SHUFFLE_SEED if validation else SHUFFLE_SEED)
     ).permutation(sample_count)
     pixels = np.empty((sample_count, 3), dtype=np.float32)
 
@@ -371,8 +502,11 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
         / (np.asarray(linear.CAT16, dtype=np.float64) @ white_xyz)[:, None]
     )
     region_details = []
-    if sampling_profile == "cube-regions" or shadows:
-        counts = list(SHADOW_COUNTS) if shadows else _region_counts(sample_count)
+    if sampling_profile != "appearance-volume":
+        if validation:
+            counts = list(VALIDATION_COUNTS)
+        else:
+            counts = list(SHADOW_COUNTS) if shadows else _region_counts(sample_count)
         if fit_split:
             if any(count % 2 for count in counts):
                 raise ValueError("Every region must split into equal halves")
@@ -380,12 +514,15 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
             holdout = np.empty(sample_count, dtype=bool)
         start = 0
         for region_index, count in enumerate(counts):
-            sampler = _cube_region_samples if region_index < 3 else _shadow_samples
-            region_pixels, details = sampler(region_index, count)
+            if validation:
+                region_pixels, details = _validation_samples(region_index, count, normalized_cat16)
+            else:
+                sampler = _cube_region_samples if region_index < 3 else _shadow_samples
+                region_pixels, details = sampler(region_index, count)
             stop = start + count
             pixels[permutation[start:stop]] = region_pixels
             if fit_split:
-                # Split consecutive Sobol blocks before the shared pixel shuffle.
+                # Split balanced blocks before the pixel shuffle.
                 indices = permutation[start:stop]
                 region[indices] = region_index
                 holdout[indices] = np.arange(count) >= count // 2
@@ -440,7 +577,10 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
     coordinate_summary = _appearance_summary(pixels, normalized_cat16, sample_count)
     write_xyz(output_image, pixels, size)
     metadata = _metadata(size, sample_count, sobol_power)
-    if sampling_profile == "cube-regions" or shadows:
+    if validation:
+        metadata["dataset_name"] = "Independent Grade validation chart"
+        metadata["sampling"] = _validation_sampling_metadata(counts, region_details)
+    elif sampling_profile == "cube-regions" or shadows:
         sampling = _cube_sampling_metadata(sample_count, counts, region_details)
         if shadows:
             sampling.update(profile=sampling_profile,
@@ -459,6 +599,11 @@ def generate(output_dir, size, sampling_profile="appearance-volume", *, fit_spli
                            if shadows else "First half of each accepted Sobol region fits, second half tests"),
             "chart_sha256": fingerprint(pixels, region, holdout),
         }
+        if validation:
+            metadata["fit_split"]["assignment"] = (
+                "Consecutive Sobol halves or alternating samples of each ordered ramp. "
+                "The first block fits and the second tests. Exact black is held out."
+            )
     metadata["coordinate_summary"] = coordinate_summary
     output_metadata.write_text(
         json.dumps(metadata, indent=2) + "\n",

@@ -125,6 +125,7 @@ python_test(
     name = "cube_chart_tests",
     srcs = ["tests/test_cube_chart.py"],
     base_module = "",
+    env = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"},
     deps = [":appearance_chart_tool_sources"],
 )
 
@@ -170,6 +171,18 @@ generate(
 generate(
     name = "shadow_chart_256",
     args = ["--size", "256", "--sampling-profile", "shadow-regions", "--fit-split"],
+    outputs = {
+        "image": "appearance-space-volume.exr",
+        "metadata": "metadata.json",
+        "split": "split.npz",
+    },
+    tool = ":appearance_chart_tool",
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+generate(
+    name = "validation_chart_512",
+    args = ["--size", "512", "--sampling-profile", "validation-regions", "--fit-split"],
     outputs = {
         "image": "appearance-space-volume.exr",
         "metadata": "metadata.json",
