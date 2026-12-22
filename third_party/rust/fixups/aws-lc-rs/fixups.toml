@@ -1,0 +1,3 @@
+# Export the selected aws-lc-sys build outputs and target cfgs.
+overlay = "overlay"
+buildscript.run = true

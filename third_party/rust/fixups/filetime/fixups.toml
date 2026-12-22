@@ -1,0 +1,2 @@
+# Select the Rust 1.99 compatibility cfg used by filetime's platform APIs.
+buildscript.run = true

@@ -1,2 +1,3 @@
 # Select integer arithmetic width for the configured target.
 buildscript.run = true
+cargo_env = ["CARGO_PKG_VERSION_PATCH"]

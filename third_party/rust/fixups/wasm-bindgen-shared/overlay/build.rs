@@ -1,4 +1,4 @@
-// Overlay of wasm-bindgen-shared 0.2.128 build.rs (MIT OR Apache-2.0).
+// Overlay of wasm-bindgen-shared 0.2.130 build.rs (MIT OR Apache-2.0).
 // Only the optional Git revision lookup is removed; schema hashing is unchanged.
 use std::collections::hash_map::DefaultHasher;
 use std::env;

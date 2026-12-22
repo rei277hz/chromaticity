@@ -8,13 +8,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import tomllib
 
 
-REINDEER_REVISION = "ede87128a86b36aa04e625071f87f52f05c7a827"
+REINDEER_REVISION = "527d6fda1d052681d89c60025cf324ddfad7825b"
 REINDEER_REPOSITORY = "https://github.com/facebookincubator/reindeer"
 RUST_VERSION = "1.99.1"
 THIRD_PARTY = Path(__file__).resolve().parent
@@ -41,7 +42,7 @@ def toolchain(args: argparse.Namespace, env: dict[str, str]) -> tuple[Path, Path
         cargo, rustc = args.cargo.absolute(), args.rustc.absolute()
     else:
         output = run(
-            ["buck2", "build", "//tools/rust-build:distribution", "--show-full-simple-output"],
+            ["buck2", "build", "--remote-only", "//tools/rust-build:distribution", "--show-full-simple-output"],
             env=env,
             capture=True,
         ).strip().splitlines()
@@ -108,6 +109,102 @@ def tool_versions() -> str:
     ) + "\n"
 
 
+def notice_packages(lock: dict, root: Path, source_paths: list[Path]) -> dict[str, set[tuple[str, str]]]:
+    manifest = tomllib.loads((root / "third_party/rust/Cargo.toml").read_text())
+    aliases = set(manifest.get("dependencies", {}))
+    for target in manifest.get("target", {}).values():
+        aliases.update(target.get("dependencies", {}))
+    package_names = {}
+    for package in lock["package"]:
+        package_names.setdefault(package["name"], []).append(package)
+
+    def dependency_identity(value: str) -> tuple[str, str] | None:
+        parts = value.split()
+        if not parts:
+            return None
+        if len(parts) == 1:
+            candidates = package_names.get(parts[0], [])
+            return (parts[0], candidates[0]["version"]) if len(candidates) == 1 else None
+        if not re.fullmatch(r"\d+\.\d+\.\d+.*", parts[1]):
+            return None
+        return parts[0], parts[1]
+
+    groups = {}
+    for source_path in source_paths:
+        source = source_path.read_text()
+        roots = {
+            token
+            for token in re.findall(r'"([A-Za-z0-9_-]+)"', source)
+            if token in aliases
+        }
+        roots.update(re.findall(r"//third_party/rust:([A-Za-z0-9_-]+)", source))
+        selected = set()
+        pending = [package for name in roots for package in package_names.get(name, [])]
+        while pending:
+            package = pending.pop()
+            identity = (package["name"], package["version"])
+            if identity in selected or not package.get("source", "").startswith("registry+"):
+                continue
+            selected.add(identity)
+            for dependency in package.get("dependencies", []):
+                dependency = dependency_identity(dependency)
+                if dependency is None:
+                    continue
+                pending.extend(
+                    candidate
+                    for candidate in package_names.get(dependency[0], [])
+                    if candidate["version"] == dependency[1]
+                )
+        if selected:
+            groups[source_path.parent.name] = selected
+    return groups
+
+
+def rust_notice_rules(lock: dict, root: Path) -> str:
+    source_paths = [
+        root / "libraries/modcam16-color-core/BUCK",
+        root / "libraries/modcam16-decomposition/BUCK",
+        root / "libraries/perceptual-grade-lut-fit/profile/BUCK",
+        root / "products/perceptual-grade-lut-editor/BUCK",
+    ]
+    groups = notice_packages(lock, root, source_paths)
+    checksums = {
+        (package["name"], package["version"]): package.get("checksum")
+        for package in lock["package"]
+    }
+    packages = set().union(*groups.values())
+    lines = ["# Generated from third_party/rust/Cargo.lock by regenerate.py.", ""]
+    for name, version in sorted(packages):
+        checksum = checksums[(name, version)]
+        if checksum is None:
+            raise ValueError(f"missing Cargo.lock checksum for Rust notice package {name} {version}")
+        archive = f"{name}-{version}.crate"
+        lines.extend([
+            "http_archive(",
+            f'    name = "{archive}",',
+            f'    sha256 = "{checksum}",',
+            f'    strip_prefix = "{name}-{version}",',
+            f'    urls = ["https://static.crates.io/crates/{name}/{version}/download"],',
+            '    visibility = ["PUBLIC"],',
+            ")",
+            "",
+        ])
+    for group, identities in sorted(groups.items()):
+        lines.extend([
+            "filegroup(",
+            f'    name = "{group}",',
+            "    srcs = [",
+        ])
+        lines.extend(f'        ":{name}-{version}.crate",' for name, version in sorted(identities))
+        lines.extend([
+            "    ],",
+            '    visibility = ["PUBLIC"],',
+            ")",
+            "",
+        ])
+    return "\n".join(lines)
+
+
 def write_atomic(path: Path, contents: str) -> None:
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
@@ -121,9 +218,21 @@ def main() -> int:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="fail if checked-in generated files differ")
     modes.add_argument("--update", action="store_true", help="allow Cargo.lock to resolve changed manifest requirements")
+    modes.add_argument("--notices-only", action="store_true", help="regenerate Rust notice archive rules from Cargo.lock")
     parser.add_argument("--cargo", type=Path, help="explicit pinned Cargo, paired with --rustc (bootstrap only)")
     parser.add_argument("--rustc", type=Path, help="explicit pinned rustc, paired with --cargo (bootstrap only)")
     args = parser.parse_args()
+
+    if args.notices_only:
+        root = Path.cwd()
+        while not (root / "third_party/rust/Cargo.lock").is_file() and root.parent != root:
+            root = root.parent
+        if not (root / "third_party/rust/Cargo.lock").is_file():
+            raise ValueError("run this command from a chromaticity working copy")
+        lock = tomllib.loads((root / "third_party/rust/Cargo.lock").read_text())
+        write_atomic(root / "third_party/rust-notices/BUCK", rust_notice_rules(lock, root))
+        print("Generated Rust notice archive rules from Cargo.lock.")
+        return 0
 
     if any((THIRD_PARTY / path).exists() for path in ["vendor", ".cargo/config", ".cargo/config.toml"]):
         raise ValueError("remove local Reindeer vendor state before generating nonvendored rules")
@@ -151,9 +260,21 @@ def main() -> int:
         env=env,
         capture=True,
     )
+    generated += '''
+
+python_library(
+    name = "regeneration",
+    srcs = ["regenerate.py"],
+    base_module = "rust_dependency_maintenance",
+    visibility = ["PUBLIC"],
+)
+'''
     outputs = {
         THIRD_PARTY / "BUCK": generated,
         THIRD_PARTY / "tools/versions.json": tool_versions(),
+        ROOT / "third_party/rust-notices/BUCK": rust_notice_rules(
+            tomllib.loads((THIRD_PARTY / "Cargo.lock").read_text())
+        ),
     }
     changed = [path for path, content in outputs.items() if not path.is_file() or path.read_text() != content]
     if args.check:

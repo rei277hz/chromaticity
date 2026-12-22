@@ -32,6 +32,12 @@ after individual failures and cleans up on exit.
   The check downloads both platforms' files on Linux without mounting a DMG,
   unpacking an archive, or running Blender.
 
+Rust dependency versions are centralized in [`third_party/rust`](../../third_party/rust/README.md).
+There is not yet a safe live crates.io freshness check. Buck's current download
+API requires a known checksum, while sparse-index metadata changes as crate
+releases arrive. A pre-PR check must wait for a Buck-managed way to retrieve
+that metadata without requiring worker Internet access.
+
 ## Lint and local formatting
 
 The shared `//tools/ci:format` runner is the single formatting and Starlark lint

@@ -31,7 +31,7 @@ rust_library(
     srcs = _SOURCES,
     crate = "modcam16_color_core",
     crate_root = "src/lib.rs",
-    edition = "2021",
+    edition = "2024",
     env = _ENV,
     soname = select({
         "prelude//cpu:wasm32": "modcam16_color_core.wasm",
@@ -46,7 +46,7 @@ rust_test(
     srcs = _SOURCES,
     crate = "modcam16_color_core",
     crate_root = "src/lib.rs",
-    edition = "2021",
+    edition = "2024",
     env = _ENV,
     visibility = ["PUBLIC"],
     deps = _DEPS,
