@@ -30,9 +30,11 @@ def check_fit(record, fit):
         raise ValueError(f"Mismatched solver or iteration budget for {record['design']} start {record['start']}")
 
 
-def read_trials(root, batches, grade, source, profile, mode, *, starts=model.STARTS, fit=None):
+def read_trials(root, batches, grade, source, profile, mode, *, starts=model.STARTS, fit=None, offset=0):
     result, timing = {}, []
-    for i, batch in enumerate(batches):
+    for i, batch in enumerate(batches, start=offset):
+        if batch is None:
+            continue  # A display-only design has no corresponding open XYZ trial.
         path = root / f"{grade.stem}-{i}.json"
         data = json.loads(path.read_text())
         for field, expected in search.metadata(grade, source, profile, mode, batch, starts=starts, fit=fit).items():

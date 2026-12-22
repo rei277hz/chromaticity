@@ -1079,6 +1079,289 @@ Adding Chroma Retention to Black Level and tonal chroma moves the average improv
 
 The independent `audit-grades-shadow` and `audit-fits-shadow` targets describe the four 5219 grades. Neither study uses their findings to exclude samples or change the weights.
 
+### Control alternatives
+
+This fit-model study keeps the full nine-control Linear matrix first and Output last. The original six named Warp anchors, H–K Tone with Shadow Contrast at the lowest anchor, Squared Follow, a 65 J_A slope transition and maximum Compression Strength 8 remain fixed. The reference puts Toning after Black Level and uses seven Output controls. It is refitted on the same nine grades and masks at each comparison budget.
+
+All Tone variants use the same H–K brightness √(J_A² + 66 C). Three isolated Warp experiments measure the effects of changing Density compensation. They are diagnostic only and cannot enter combinations or recommendations.
+
+Use the [eight shadow grades](#shadow-lightness-and-chroma-studies) plus `grades/shadow-256/ev0-2383fix.exr`, a direct 2383fix display return without a negative stock. The two open grades compare scene-linear XYZ. The seven display comparisons use AP1 limiting and the ACES 2.0 Rec.709 BT.1886 output on the candidate. A display pixel is eligible only when all three **graded** linear Rec.709 channels are in [0, 1]. Convert the graded XYZ D65 to RGB before this test. Source XYZ may be negative or HDR. No value is clipped to pass the test. Keep the original photo weights for eligible pixels and renormalize each half independently. The two open grades retain their original photo weights.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-coverage \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-coverage
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-study-shadow \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-refined \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-refined
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:alt_study_browser_tests \
+  //libraries/perceptual-grade-lut-fit:alt_refined_browser_tests
+```
+
+| Stage | Initial comparisons | Changes |
+| --- | ---: | --- |
+| Warp | 19 | Exposure interpolation and range, Density gains and midpoint influence, hue splines and derivatives, brightness compensation, shared Neutral Protection |
+| Warp controls | 10 | Destination-hue lookup for Exposure, Density or both. Remove any nonempty subset of Exposure with Neutral Protection, Midpoint Hue and Midpoint Density |
+| Warp interpolation | 26 | Six Exposure kernels, five primary Density kernels, four Midpoint Density weights, three interleaved Density curves and eight angular maps |
+| Tone | 22 | Soft windows, exact rational and cubic interpolation, tangents, widths, slope floors, tails, peak luminance and minimum source gaps |
+| Tone sources | 2 | Shift both source anchors in EV with variable spacing of 0.125–14 EV or fixed spacing of 6.5 EV |
+| Black Level | 14 | Fade endpoints, join fractions, slope bounds, positive and negative branches |
+| Toning | 12 | Lightness coordinates, cubic interpolation, black fades, highlight continuation, cone opponents and reduced highlight controls |
+| Saturation and joint curves | 23 | Contrast laws, fixed and shared pivots, one-sided edits, global gain, two-gain alternatives, no Saturation controls and a unified curve |
+| Compression | 14 | Eight alternative shoulders, three fixed knees, zero Slope, Strength only and no Compression |
+| Appearance order | 1 | Apply Compression first, also covered by the order search as `WTBNCS` |
+| Output | 14 | Smooth reference, coupled deficits, fixed and extended shoulders, shared thresholds and limits, three-control layouts |
+| Output controls | 10 | Diagnostic hard clip and nine ACES-inspired fixed or linked layouts with zero to three controls |
+
+The simplified Output presets adapt the ACES 1.3 reference thresholds (0.815, 0.803, 0.880) and limits (1.147, 1.264, 1.312) to AP1 with a zero floor. The original preset power is 1.2. The other trials fix power at 0.5 or 1 and test preset distances, a master distance scale, shared threshold and limit, and C/M/Y scales. The separate ACES 2.0 display transform remains the same for every display candidate.
+
+The expanded Warp tests keep the six named primary anchors and the same slider units. Exposure can interpolate stops or the positive factor 2^EV before applying Neutral Protection. Density compares gain, reciprocal gain and log gain. Midpoint Density can act as a weighted log trim or as a knot at the geometric mean of its two neighbors times 2^trim. The latter uses the same six existing interval edits. For data-dependent cubic slopes the graph shows the response to one isolated +1 stop trim on neutral neighbors. The angle trials check piecewise linear, rational and cubic interpolation, different knot velocities and wider or narrower Midpoint Hue influence. Signed probes test the inverse, including the 360° seam.
+
+Within Warp, refit the best compatible interpolation changes at each combination of input and destination lookup for Exposure and Density. Test the strongest individual changes in those two gains, the midpoint weight and the angular map with both lookups at the destination. Also remove either midpoint group at the destination. Interleaved orders recompute hue and Neutral Protection locally with the original interpolation laws.
+
+#### Saturation and Compression
+
+The reference uses Saturation Contrast and Pivot, followed by Compression Strength, Knee and Slope. Fix Pivot at 0.02, 0.05, 0.10, 0.25, 0.50 or 0.75 on the compressed saturation scale, tie it to Knee or replace the pair with uniform gain or one-sided slope control. The two-slider replacements compare muted and vivid gains, independent end slopes at a fixed crossing and global gain paired with contrast or either end slope. Other curves work in log or compressed saturation, reflect a rational quadratic around the pivot or join the contrast and shoulder directly. The extra independent slope test uses a sixth control and is diagnostic.
+
+At the same signed 65 J_A transition, test shoulders with powers 0.5, 1.5 and 2, a lightness-dependent scale, square-root, logarithmic and asinh tails, and a rational shoulder retaining 10% of excess chroma. The physical Strength range stays at 0–8. Where the first departure from identity is proportional to Strength raised to a power, fit that power directly for a finite nonzero gradient at reset. Settings names identify the transformed value. Reduced versions of the reference shoulder fix Knee at 0, 0.25 or 0.65, fix Slope at zero, retain only Strength or bypass Compression.
+
+Use training loss to pick three alternative Saturation laws and three shoulders, including a full and a reduced slider set on each side. Cross compatible pairs and compare both orders, including reversing each selected law with its reference counterpart. Also remove all five sliders together. Compare with the isolated changes to distinguish a better curve from a better pairing. The 512 chart takes no part in these choices.
+
+The main comparison uses eight matched starts, four local and four wide, with up to 250 scaled L-BFGS iterations each. Choose a grade's winner by training loss including the design's own reset. Output-only changes reuse the open reference. Estimate a shared Tone peak and the Black Level endpoint, join fraction and both together from eight initial placements each. Placement fixes Linear and Warp at the reference training winners and jointly fits downstream settings. Refit the complete models independently once the constants are fixed.
+
+#### Stage order search
+
+The reference sequence between Linear and Output is `WTBNA`. Split operations use the hue, saturation and lightness at their own inputs.
+
+| Code | Operation |
+| --- | --- |
+| W | Whole Warp, including Exposure computed from the original Warp input |
+| X | Warp Hue and Density together, with Exposure moved elsewhere |
+| H, D, E | Individual Warp Hue, Density and protected Exposure |
+| T | H–K Tone and Squared Follow using the same local elasticity |
+| B, N | Black Level and Toning |
+| A | Appearance with Saturation followed by Compression |
+| S, C | Separate Saturation and Compression |
+
+1. Score every permutation of `WTBNSC` and `HDETBNSC` at the reference training winners on 512 training rows sampled in proportion to photo mass. These 720 + 40,320 schedules include all 120 whole-stage orders. Adjacent `DH` uses `X` and adjacent `SC` uses `A`. Multiple schedules can be mathematically equivalent. A pure hue rotation commutes with Tone, Black Level, Saturation and Compression.
+2. Take 768 orders, retaining all whole-stage arrangements, explicit reversals, separated Exposure placements, leaders from each family and individual-grade leaders. Use two starts per order and grade, the reference winner and reset, with 40 scaled iterations on the same sample and initial scales from the reference. Compare the fitted settings on the full supported training split.
+3. Promote 48 orders alongside the reference to eight-start full fits. Inspect `alternatives-order-short[selection]` for the 768 training loss vectors and the promoted orders. None of the screening scores enters the holdout ranking.
+
+The training shortlist tests five reduced Output layouts with the best alternative fixed shoulder alongside the square-root versions. It also combines compatible improvements within stages, then combines the best and simpler stage choices and drops one stage at a time from the best combination. The strongest two orders for each Warp grouping are crossed with compatible controls. Shared locations and all of these proposals use training data only.
+
+Open `index.html` for per-grade comparisons, paired starts, active controls, response curves, numerical checks and regional errors. `report.json` records all search settings, coverage, relative losses, contributions and sensitivity to omitting each start. Warp Exposure values in winner settings are physical stops. Trial vectors retain the normalized exposure range used by the Warp certificate. The full-resolution EXRs and residual arrays retain pixel order. Apply the per-display-grade `included.npy` when inspecting residuals.
+
+Rank by the equal-grade mean ratio of photo-weighted mean squared modCAM16 UCS ΔE to the reference on holdout. Extra per-grade controls are diagnostic only. A failed numerical screen or more than 5% regression on any grade excludes a design from recommendation. Within 3% of the best eligible normalized loss, prefer fewer display sliders, then fewer open sliders, lower estimated arithmetic cost and lower error. Cost is an ordinal estimate. No Blender kernel timing is inferred. The numerical checks cover measured settings and synthetic probes and do not establish a global inverse.
+
+The 256-chart holdout guides refinement. Refit up to nine models including the reference with 32 matched starts and up to 750 iterations. The shortlist includes the lowest eligible loss, the recommendation, isolated and combined order changes, Appearance alternatives and competitive control reductions when eligible. Compare models within each budget. Both rounds reuse the 256 holdout, so use the independent validation chart to assess generalization.
+
+The larger comparisons distribute solve batches over 32 CPU groups. Grades in one batch share a compiled transform and separate optimization states. The scheduler assigns jobs by the estimated work remaining in each group. CPU times attached to each grade describe the entire batch and include its grade count.
+
+### Stage order under photo and uniform weighting
+
+The second order study measures how much of a gain depends on the 26 weighting photos. Uniform means one vote for every eligible chart pixel, including colors that have no photo mass. Pixel density still depends on the chart design. The two objectives use the same train/holdout split and the same graded Rec.709 mask. Neither filters the source. Both minimize squared modCAM16 UCS ΔE.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-uniform \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-uniform
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-uniform-refined \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-uniform-refined
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-final \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-final
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-paired \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-paired
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-paired-refined \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-paired-refined
+```
+
+The two `uniform` reports remeasure every frozen photo winner in the original study. The `final` report also refits the nine original finalists with equal pixel weights at the same 32-start, 750-step budget. This comparison holds the photo-selected curves and constants fixed. The two `paired` reports separately fit each order with both objectives and learn a continuous layout per order. P→U means photo training followed by uniform scoring. U→P reverses those roles. Each cell compares the candidate with the original order trained and scored the same way. The joint score averages P→P and U→U with equal weight per grade. The maximum regression across all four cells measures sensitivity to changing the distribution after fitting.
+
+1. Fit the uniform reference and score all 41,040 ordinary orders at its training winners. Include every whole-stage order, the earlier 48 full fits plus reference, changes that move one operation around the five leading photo orders, and uniform and photo leaders in a 1,024-order shortlist.
+2. Add 512 schedules that split one or two operations across the pipeline. Include 46 schedules per split type and ten per compatible pairing. For each objective, fit from its reference training winner and reset on 512 sampled training colors for up to 40 steps. Rescore on the full training half. Identical photo trials from the first search are reused.
+3. Retain 36 ordinary orders including the reference and at least 18 new orders, plus 12 split schedules covering all seven types. Count orders that differ only by moving Hue across a radial operation or swapping Density with Tone as one alternative. Density scales saturation at fixed H–K brightness. Tone and Squared Follow use that brightness independently of Density. Run eight starts with a 250-step limit on each full training distribution. Reuse the earlier photo fits when the schedule and settings match.
+4. Learn a separate continuous layout for each of the 48 orders. Start from its own training winners. Share locations across the nine grades and both weighting schemes for that order. Fit the other downstream controls independently for each grade and weighting, holding Linear and Warp settings at their initial winners during this joint optimization. Minimize the mean of the 18 training losses divided by their respective starting losses. Keep full precision.
+5. Use the 256 holdout and signed numerical checks to shortlist eight orders, including the original. With each learned layout fixed, refit all active controls including Linear and Warp from 16 starts with up to 500 steps. Use the first eight local and first eight wide draws of the 32-start sequence. Evaluate the frozen settings on the independent 512 chart. `summary.md` lists relative losses and landmarks. `report.json` retains the full-precision positions, training losses, fitted controls, stage checks and all four comparisons per grade.
+
+In addition to the original order codes, lowercase letters repeat an operation with the same controls. The first pass uses a learned fraction of its strength and the second the remainder. At adjacent positions the pair recovers the original transform. When separated, each pass acts on its current inputs.
+
+| Codes | Meaning |
+| --- | --- |
+| e, d | Divide Exposure in stops or Density in log gain, including midpoint trims |
+| s, c | Divide log Saturation Contrast or rational Compression Strength |
+| n | Divide the a/b Toning offsets |
+| P, R | Separate the primary Density gains and the six midpoint trims |
+| L, U | Separate the lower three Toning pairs from White and Highlights |
+
+Each order learns eleven continuous constants. These include two nominal Tone destinations, three sub-white Toning anchors, Shadow Slope Transition (1–100 J_A), Black Level fade endpoint (35–80 J_A), Tone peak (500–2,500 nits), Toning Highlights (105–300 J_A) and independent Black Level join fractions on the positive and negative sides (0.25–0.75 each). Each repeated operation also learns its own division of strength (0–1). These are design constants. They add no per-grade sliders. Source nits remain adjustable per grade. Shadow Contrast follows the lowest Tone destination. The Black Level amplitude range scales with the fitted endpoint and positive join to preserve its minimum slope of 0.1. The negative join has no effect on pixels entering Black Level at nonnegative lightness or with zero lift. The numerical report includes the count on the active negative interval.
+
+The joint optimization has a 100-step budget. Inspect the placement ratios and stopping reasons before interpreting any location as settled. Both objectives influence the common locations and the shortlist. The uniform fits give equal weight to each eligible training pixel within that shared design.
+
+#### Comparison results
+
+The original study compared 283 designs including the reference. The paired order study tested 48 orders with their own learned locations, including 12 split schedules. Nineteen orders passed every numerical screen and seven also met the +5% per-grade holdout limit for both matched objectives. The 37 failed screens across the other orders involved Hue, Hue with Density, or the complete Warp. Some winning settings nearly collapsed a hue interval. Keep the 1e−8 round-trip tolerance when comparing alternatives.
+
+**The strongest order was `TDBLHUCSE`.** Apply the full Linear matrix, Tone with Squared Follow, Density, Black Level, the three sub-white Toning pairs, Hue, the White and Highlights Toning pairs, Compression, Saturation, protected Exposure and finally display Output. Both Toning groups interpolate on the same grid, with the other group's offsets set to zero. Hue rotates the lower offsets with the color. The upper offsets act in the destination hue space. The two Toning contributions can share interpolation weights because Hue leaves J_A unchanged. No slider is duplicated.
+
+The next tables use equal-grade percentage changes in mean squared modCAM16 UCS ΔE. Each model and its reference were fitted separately under both objectives. The 256 holdout selected the models and the independent 512 chart evaluated their frozen settings. The worst columns cover the 18 matched comparisons. Negative values mean the loss decreased. Each listed candidate passed the numerical screens.
+
+| Learned layout, 16 starts × 500 | 256 joint | 256 worst | 512 photo | 512 uniform | 512 joint | 512 worst |
+|---|---:|---:|---:|---:|---:|---:|
+| `TDBLHUCSE` with Hue between Toning groups | −15.78% | +0.90% | −21.02% | −14.61% | −17.81% | −1.34% |
+| `TDBNHCSE` with all Toning before Hue | −14.34% | +0.80% | −18.10% | −11.71% | −14.90% | +14.92% |
+| `DTHBCNSE` with Compression before Toning | −12.64% | +5.74% | −17.52% | −14.58% | −16.05% | +1.20% |
+| `HTDBNAE` with Hue first after Linear | −8.29% | +3.10% | −15.24% | −4.69% | −9.96% | +8.48% |
+
+The leading order improved every matched comparison on the 512 chart. Mean ΔE fell from 1.166 to 1.035 under photo weights and from 5.322 to 4.975 under uniform weights. Its largest measured hue round-trip error was 4.43e−13. Moving all of Toning before Hue simplifies the order but raised uniform error on direct 2383 by 14.92%.
+
+| Learned constant for `TDBLHUCSE` | Fitted value |
+|---|---|
+| Nominal Tone landmarks relative to white | −10.385, −2.436 EV |
+| Toning landmarks relative to white | −7.364, −3.731, −2.113 EV |
+| Tone peak | 1,091.46 nits |
+| Toning Highlights | 184.57 J_A |
+| Shadow Slope Transition | 65.14 J_A |
+| Black Level fade | 58.37 J_A |
+| Positive and negative Black Level join fractions | 0.2884 and 0.5000 |
+
+The report keeps full precision. All 48 placements improved training loss and reached the 100-step cap. The positive Black Level join reached the lower bound in 19 orders. The negative join stayed at its initial fraction in 20. The leading order had just one pixel occurrence on the negative branch across the 18 evaluations immediately after placement. That join remains poorly constrained. The two per-grade Tone source values can still nearly coincide in the photo fits for open Fuji (1.347 and 1.371 nits) and Fuji EV0 (5.619 and 5.655 nits).
+
+The original control combinations use their own 32-start reference and the original photo-selected constants. Compare rows within each table. The different budgets and layouts change the reference itself.
+
+| Original finalists, 32 starts × 750 | XYZ / display sliders | 256 joint | 256 worst | 512 photo | 512 uniform | 512 joint | 512 worst |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| F4, `DTHBCNSE`, order change alone | 62 / 69 | −11.94% | +4.76% | −18.44% | −13.28% | −15.86% | −0.35% |
+| F9, `XTBNAE`, revised curves and one Output Limit | 62 / 66 | −16.26% | +6.47% | −29.79% | −13.01% | −21.40% | +4.88% |
+| F8, `TBNWA`, no Midpoint Density, zero Knee, three Output thresholds | 55 / 58 | −7.62% | +20.82% | −19.05% | −3.53% | −11.29% | +8.64% |
+
+F4 alone passed the matched holdout guard among the original alternatives. F9 retained the largest photo gain among numerically passing combinations. Its uniform holdout loss rose 6.47% on Kodak EV0 and 5.08% on Kodak EV−1. F8 saved eleven display sliders, with the largest regression on direct 2383. In the initial eight-start photo study removing Saturation Contrast and Pivot cost 10.20%, dropping Compression cost 21.68%, and removing both cost 24.98%.
+
+No refined alternative passed the +5% guard when also switching weights **after** fitting. For `TDBLHUCSE`, photo-trained settings scored 11.43% better on average under uniform 512 scoring. Uniform-trained settings scored 2.64% worse under photo scoring, reaching +27.51% on direct 2383. The original order failed Warp inverse probes in both refinement studies on open Kodak under uniform training and Kodak EV−2 under photo training. It remains the common forward-loss denominator in each study. See `alternatives-paired-refined/summary.md` and `alternatives-final/summary.md` for the failures and the complete comparisons.
+
+### Late Exposure and Warp arithmetic
+
+This opt-in study compares five model families using the same nine private target pairs. The first and last operations are always full Linear and Output. The six named hue anchors remain 60° apart, starting at 30°. Hue uses rational quadratic half-sectors with harmonic derivatives. Density restores H–K brightness. Late Exposure reads the hue and rational Neutral Protection weight at its own input.
+
+| Family | Order between Linear and Output | Curves |
+|---|---|---|
+| `split` | `TDBLHUCSE` | Published paired-study winner and common denominator |
+| `together` | `TDBNHCSE` | Same stage laws, all five Toning pairs before Hue |
+| `f9` | `XTBNAE` | Original F9, including its four-control display limiter |
+| `hybrid-split` | `TDBLHUCSE` | F9 curves with split Toning |
+| `hybrid-together` | `TDBNHCSE` | F9 curves with all Toning before Hue |
+
+Two additional controls, `exact-split` and `exact-together`, replace only the corresponding paired model's Tone with F9's rational quadratic spline. All seven controls keep their starting design constants. The two hybrids start with F9's constants. Every model keeps Squared Follow.
+
+Each main family has eight Exposure choices and 24 Density choices, giving 960 combinations including five controls. Exposure interpolates linear EV, smoothstep EV, periodic monotone cubic EV or periodic monotone cubic gain with a ±0.5 or ±1 EV range. For gain interpolation, take the logarithm before applying Neutral Protection in stops.
+
+* Four Density choices interpolate log gain with linear or smoothstep weights and add a midpoint trim in stops with a quartic or triangular weight.
+* Sixteen interpolate direct gain with linear, smoothstep, rational or periodic monotone cubic weights. For each midpoint weight B and trim m, multiply by either `2^(m B)` or `1 + B (2^m − 1)`. The latter permits precomputation of the trim factor.
+* Four more interpolate the twelve interleaved gains with those same direct laws. A midpoint is the geometric mean of its adjacent primary gains times `2^m`. This keeps the six existing interval controls.
+
+The short screen fits two starts for 40 scaled L-BFGS steps on 512 sampled **training** colors under each weighting, then rescores on the full supported training split. Keep twelve distinct challengers per family covering joint, worst-grade, photo and uniform leaders, each Exposure law, interleaved gains, multiplicative trim and low CPU and GPU work. The 67 full models use eight matched starts of up to 250 steps. For each challenger, jointly fit continuous landmarks for up to 100 steps on the 18 normalized training losses with Linear and Warp frozen. The F9 curve families learn the compressed Saturation crossing in place of the unused negative Black Level join. Every model shares its design constants across grades and objectives.
+
+Use the 256 holdout to select four challengers per family. Refit them and the seven controls from 32 matched starts of up to 750 steps. The independent 512 chart evaluates frozen finalists. Compare results within each budget. Both photo and uniform scores use mean squared modCAM16 UCS ΔE with equal grade weight. Display fits filter only graded pixels, requiring all three linear Rec.709 channels in [0, 1].
+
+#### Operation counts and inverse checks
+
+Trace one AP1 pixel through Grade, including both chart conversions. Count the arithmetic in the JAX program before platform-specific compilation. Separate work that depends only on settings. Expand dot products, reductions and fixed loops, count both calculated sides of a selection, and omit unused outputs and shape-only views. Include the AP1 limiter only for display. ACES 2.0, EXR conversion, error measurement and optimizer derivatives are outside these counts.
+
+| Scalar operation | CPU weight | GPU weight |
+|---|---:|---:|
+| Basic arithmetic, comparisons and selects | 1 | 1 |
+| Indexed reads and writes | 2 | 4 |
+| Division, reciprocal and remainder | 6 | 4 |
+| Square root | 4 | 4 |
+| Exponential and logarithm | 12 | 4 |
+| General power | 24 | 10 |
+| Trigonometric | 16 | 8 |
+| Inverse trigonometric | 24 | 16 |
+
+The cost is the dot product of scalar counts and weights. These portable estimates describe arithmetic work. Actual throughput depends on hardware and compilation. The report also halves and doubles all non-unit weights. It shows four independent quality–cost frontiers for CPU and GPU, each for a display forward pass and an open forward plus inverse pass. The +5% worst matched grade limit rises to +10% only when that view saves **more than 20%** against `split`. Cross-weight scoring is diagnostic.
+
+The AP1 round trip excludes the clipping limiter. Integrated-window Tone alone uses root search, with all 62 bisection steps charged. Exact Tone and Hue invert quadratic segments analytically. Cubic Exposure and Density need only evaluate at a known or recovered hue. Both Black Level laws have closed-form inverses, including the increasing root of F9's negative cubic. Numerical checks include signed stage probes and the whole open AP1 round trip from the rendered result at a relative tolerance of `1e-8` using `|recovered − input| / (1 + |input|)`. A failed check excludes a model from every frontier.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:warp-arithmetic \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/warp-arithmetic
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:warp-screen \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/warp-screen
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:warp-placed \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/warp-placed
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:warp-study \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/warp-study
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:warp-study-browser[html]' \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/warp-study/index.html
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:warp_study_browser_tests
+```
+
+The arithmetic target runs without private images. The fitting targets require the same local files as the paired study. Keep all generated results in the ignored results directory. The `warp-screen/summary.md` table pairs the short training fits by Exposure interpolation, EV bound and Density recipe. Open `warp-study/index.html` offline to adjust the arithmetic weights, inspect each quality–cost frontier and compare fitted curves by grade. The raw counts, fitted settings and all four scoring combinations are in `report.json`. See `summary.md` for the default weight profiles, model definitions, numerical checks and placements.
+
+By default Buck2 derives the shortlist from the current fits. To resume a completed placement in a separate Buck2 isolation directory, use `-c lut_fit.warp_frozen_selection=true` on the final three commands. This reads only the 27 designs and their placements from `results/control-study/warp-placed/selection.json`. Use that option only with the same code and input data that generated the file.
+
+#### Warp results at 32 starts and 750 steps
+
+All four holdout frontiers contained the same two models, `split-163` and `split-044`. Halving or doubling the non-unit operation weights preserved both choices. Only `split`, `split-020`, `split-044`, `split-064` and `split-163` passed the numerical and matched-grade limits. None of the challengers kept every regression inside those same limits on independent validation. The independent chart did not change eligibility.
+
+| Model | 256 joint | 256 worst | 512 joint | 512 worst | Display operations | Display CPU / GPU | Open round trip CPU / GPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `split` | 0% | 0% | 0% | 0% | 1,502 | 3,120 / 2,338 | 32,035 / 22,819 |
+| `split-163` | −2.20% | +0.14% | +3.64% | +69.32% | 1,522 | 3,144 / 2,370 | 32,083 / 22,883 |
+| `split-044` | −1.00% | +1.41% | +0.68% | +12.40% | 1,492 | 3,098 / 2,322 | 31,991 / 22,787 |
+| `exact-split` | +0.56% | +10.14% | +4.03% | +34.28% | 1,216 | 2,330 / 1,860 | 4,147 / 3,499 |
+| `f9` | +4.72% | +24.36% | +3.09% | +46.74% | 1,292 | 2,169 / 1,843 | 4,254 / 3,614 |
+| `hybrid-split-111` | −3.36% | +21.00% | −5.28% | +37.27% | 1,479 | 2,445 / 2,099 | 4,806 / 4,126 |
+
+`split-163` uses cubic gain Exposure within ±0.5 EV, cubic direct Density and triangular multiplicative trim. `split-044` uses linear EV within ±1 EV and linear interpolation between twelve interleaved Density gains. Both improve photo-weighted validation by about 2%, but uniform validation regresses. Signed AP1 colors account for 68.66 of the 69.32 percentage points lost by `split-163` on uniform open Kodak and 13.35 points of the 12.40% loss by `split-044` on uniform direct print. Other regions together offset part of the direct print regression. Each matched evaluation's `validation_regions` records the retained count, mass and additive contribution to the full-grade loss.
+
+The 40-step screen favored cubic EV over linear EV in 152 of 240 paired refits. Increasing the range to ±1 EV won only 2 of 480 comparisons at that budget. The later success of `split-044` illustrates how short runs can miss slower-converging models. The two finalists also have different fitted landmarks, so their final scores describe whole models.
+
+Only `hybrid-split-096` failed the final round-trip checks. One of 64,469 retained direct print colors reached 1.38e−8 under uniform training. Inverse checks cover the 256 chart and synthetic stage probes. The 512 scores measure forward error. For `exact-split`, the largest holdout regression was uniform open Kodak at +10.136%, just above the relaxed limit. Its much lower round-trip work reflects the current integrated Tone implementation evaluating the entire curve, including Shadow Contrast, on every bisection step.
+
+**Open Kodak 5219** had different winners under the two training objectives. The following rows give mean squared modCAM16 UCS ΔE for the best holdout fit per objective and replay the same settings on the 512 chart.
+
+| Training and scoring | Model | Training | Holdout | Independent | Mean holdout ΔE |
+|---|---|---:|---:|---:|---:|
+| Photo | `hybrid-split-111` | 2.1195 | 2.1745 | 2.1743 | 1.1741 |
+| Uniform | `together-020` | 37.1720 | 36.4658 | 755.4071 | 3.9411 |
+
+Both exceed the all-grade holdout limits on other targets. Among eligible models, `split-163` gave the lowest photo holdout loss at 2.7107 and `split-020` the lowest uniform holdout loss at 54.3930.
+
+### Grading the independent validation chart
+
+Use [the 512×512 validation source](../grading-image-study/README.md#independent-validation-chart) for all nine returns. Generate it and its coverage audit with the following commands. The audit regenerates photo weights from the local photos.
+
+```sh
+buck2 build --remote-only //libraries/grading-image-study:validation_chart_512 \
+  --out libraries/perceptual-grade-lut-fit/results/validation-512
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:validation-chart-audit \
+  --out libraries/perceptual-grade-lut-fit/results/validation-audit
+```
+
+Read `results/validation-512/appearance-space-volume.exr` as linear XYZ D65, R = X, G = Y, B = Z, with Y = 1 at 203 nits. Preserve the full signed range through import. Process pixels independently without scaling the image, neighborhood operations, grain, dithering or automatic exposure. Use the same grade transforms as on the 256×256 source. Return finite, 32-bit float 512×512 EXRs in `grades/validation-512/` with the original orientation and pixel order.
+
+| Grade | Return filename |
+| --- | --- |
+| Direct print, no stock simulation | `ev0-2383fix.exr` |
+| Open Kodak and Fuji | `ev0-rgc-5219.exr`, `ev0-rgc-8547.exr` |
+| Print at EV0 | `ev0-rgc-5219-ev0-rgc-2383fix.exr`, `ev0-rgc-8547-ev0-rgc-2383fix.exr` |
+| −1 EV before stock, +1 EV before print | `evm1-rgc-5219-evp1-rgc-2383fix.exr`, `evm1-rgc-8547-evp1-rgc-2383fix.exr` |
+| −2 EV before stock, +2 EV before print | `evm2-rgc-5219-evp2-rgc-2383fix.exr`, `evm2-rgc-8547-evp2-rgc-2383fix.exr` |
+
+Open grades return scene-linear XYZ D65. Print grades return display-linear XYZ D65. Omit any additional display transform or final clamp. Only the candidate goes through the ACES output view. The display masks are recomputed for the new graded pixels. Both validation halves are reserved for frozen evaluation.
+
+With all nine local returns present, check the file layout and compare the looks with the earlier chart. The audit records each file's channel types, pixel counts, black and white probes, and median ΔE on nearest input colors in the AP1 unit cube. The nearest-color comparison helps spot switched filenames or a changed pixel order. Only the two canonical probes are exact repeats.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:validation-grade-audit \
+  --out libraries/perceptual-grade-lut-fit/results/validation-grade-audit
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-validation \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-validation
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-refined-validation \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/alternatives-refined-validation
+```
+
+The 26-photo validation profile gives positive weight to 204,137 of 262,144 samples before the per-grade masks. The full-chart effective sample size is 9,927. Separate unweighted results cover every retained stress sample, including ramps with no photo weight. The validation targets replay the reference, the overall and eligible winners, the recommendation, each eligible stage winner and all refined finalists. They use the winning starts and settings from the smaller chart without refitting. Read `validation.md` for the comparison and `validation.json` for the split scores, per-region statistics, file fingerprints and masks.
+
 ## Full Grade controls
 
 Both modes optimize 14 Linear and Tone controls, 31 Warp controls, and 17 Adaptance and Appearance controls. The display fit adds seven Output controls. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.

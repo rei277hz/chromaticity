@@ -60,7 +60,8 @@ def load_chart(directory):
     metadata = json.loads((root / "metadata.json").read_text())
     size = metadata["width"]
     sampling = metadata["sampling"]
-    if (sampling["profile"] not in ("cube-regions", "shadow-regions") or size != metadata["height"]
+    if (sampling["profile"] not in ("cube-regions", "shadow-regions", "validation-regions")
+            or size != metadata["height"]
             or metadata["viewing_reference_nits"] != VIEWING_REFERENCE):
         raise ValueError("Expected a square D65 region chart at 203 nits")
     pixels = read_image(root / metadata["image_file"], size)

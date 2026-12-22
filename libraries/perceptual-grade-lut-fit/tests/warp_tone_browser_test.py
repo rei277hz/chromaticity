@@ -25,10 +25,132 @@ try {
   page.on('pageerror', error => errors.push(error));
   await page.goto(process.argv[1]);
   await page.evaluate({tone: checkToning, warp: checkPlots, convergence: checkConvergence,
-                       appearance: checkAppearance, hue: checkHue}[process.argv[2]]);
+                       appearance: checkAppearance, hue: checkHue, alternatives: checkAlternatives}[process.argv[2]]);
   if (errors.length) throw errors[0];
 } finally {
   await browser.close();
+}
+
+function checkAlternatives() {
+  const get = id => document.getElementById(id);
+  const data = JSON.parse(get('study').textContent);
+  const change = (id, value, event='change') => {
+    get(id).value = value;
+    get(id).dispatchEvent(new Event(event));
+  };
+  const choices = () => [...get('list').querySelectorAll('button')].map(b=>b.dataset.design);
+  const selected = () => get('list').querySelector('[aria-pressed=true]').dataset.design;
+  const rows = id => get(id).querySelectorAll('tbody tr').length;
+  if (selected()!==data.recommended || choices().length!==data.ranking.length)
+    throw Error('Missing initial ranking');
+  const parent = {hue:'warp',density:'warp',exposure:'warp',hue_density:'warp',
+                  saturation:'appearance',compression:'appearance'};
+  function checkResponse() {
+    const stage = get('panel').value;
+    const {fits} = data.targets[get('grade').value];
+    const ref = fits.reference?.curves;
+    const valid = curve => curve && data.axes[curve[0]].every(Number.isFinite) && curve[1].every(Number.isFinite);
+    for (const item of [...get('series').options]) {
+      change('series',item.value);
+      const samples = (fits[selected()] || fits.reference).curves[stage][item.value];
+      if (!valid(samples)) {
+        if (!get('cursor').disabled || get('plot').querySelector('polyline')) throw Error('Invalid plot retained');
+        continue;
+      }
+      const other = parent[stage]==='warp' ? ref?.warp?.[item.value] :
+        stage==='saturation' && item.value==='Final chroma' ? ref?.appearance?.['Before compression'] :
+        ref?.[stage]?.[item.value];
+      change('cursor',0,'input');
+      const start = get('readout').textContent;
+      change('cursor',1000,'input');
+      const curves = get('plot').querySelectorAll('polyline');
+      if (get('readout').textContent===start || curves.length!==(valid(other) ? 2 : 1) ||
+          [...curves].some(line=>line.points.length<2) || /NaN|Infinity|undefined/.test(get('detail').innerHTML))
+        throw Error('Invalid response for '+stage);
+      change('cursor',500,'input');
+    }
+  }
+  const edited = data.stages.filter(s=>data.ranking.some(r=>s in data.designs[r.design].groups));
+  if (get('stage').length!==edited.length+1) throw Error('Missing edited stage');
+  for (const stage of edited) {
+    change('stage',stage);
+    if (!choices().length || choices().some(k=>!(stage in data.designs[k].groups)))
+      throw Error('Incorrect stage filter');
+    get('list').querySelector('button').click();
+    const panel = get('panel').value;
+    if (get('title').textContent!==data.designs[selected()].label || (parent[panel] || panel)!==stage)
+      throw Error('Stale stage selection');
+    checkResponse();
+  }
+  change('stage','');
+  const visited = new Set();
+  const orders = new Set(data.ranking.map(row=>data.designs[row.design].order));
+  if (orders.size>1 && orders.has(data.default_order)) {
+    change('order','changed');
+    if (!choices().length || choices().some(k=>data.designs[k].order===data.default_order))
+      throw Error('Incorrect changed order filter');
+  }
+  for (const order of orders) {
+    change('order',order);
+    if (!choices().length || choices().some(k=>data.designs[k].order!==order))
+      throw Error('Incorrect order filter');
+    if (selected()==='reordered') {
+      change('grade','open');
+      if (get('trial').textContent.includes('bypassed')) throw Error('Changed order reused reference');
+    }
+    const expected = [...order].flatMap(c=>c==='T' ? ['tone','follow'] : [data.parts[c]]);
+    if (data.targets[get('grade').value].mode==='aces') expected.push('output');
+    const path = [...get('pipeline').querySelectorAll('button')];
+    if (path.map(b=>b.dataset.panel).join()!==expected.join() ||
+        [...get('panel').options].map(o=>o.value).join()!==expected.join()) throw Error('Wrong processing order');
+    for (const button of path) {
+      if (visited.has(button.dataset.panel)) continue;
+      button.click();
+      if (get('panel').value!==button.dataset.panel || button.getAttribute('aria-pressed')!=='true')
+        throw Error('Stale pipeline selection');
+      checkResponse();
+      visited.add(button.dataset.panel);
+    }
+  }
+  change('order','');
+  for (const status of ['eligible','diagnostic','in_band','excluded']) {
+    change('status',status);
+    const expected = data.ranking.filter(row=>status==='diagnostic' ? data.designs[row.design].diagnostic :
+      status==='excluded' ? !row.eligible && !data.designs[row.design].diagnostic : row[status]);
+    if (choices().length!==expected.length) throw Error('Wrong eligibility filter');
+  }
+  change('status','');
+  for (const option of get('grade').options) {
+    change('scope',option.value);
+    const ranked = data.ranking.map(row=>row.changes_pct[option.value].holdout);
+    if (choices()[0]!==data.ranking[ranked.indexOf(Math.min(...ranked))].design)
+      throw Error('Ranking ignored grade');
+    change('grade',option.value);
+    const {fits,filter} = data.targets[option.value];
+    if (get('coverage').hidden !== !filter) throw Error('Wrong pixel coverage for grade');
+    if (filter) {
+      if ((option.value === 'ev0-2383fix' && option.text !== 'Direct 2383') || rows('mask')!==2 ||
+          !get('coverage').textContent.includes(filter.rule)) throw Error('Missing display grade mask');
+      for (const [i,part] of [filter.fit,filter.holdout].entries()) {
+        const row = get('mask').querySelectorAll('tbody tr')[i];
+        const expected = [part.pixels,part.retained,part.supported].map(x=>x.toLocaleString('en-US'));
+        expected.push((100*part.mass).toFixed(3)+'%');
+        if (expected.some((v,k)=>row.cells[k+1].textContent!==v)) throw Error('Incorrect retained pixels or mass');
+      }
+    }
+    const actual = fits[selected()] || fits.reference;
+    if (rows('starts')!==actual.starts.length || rows('grades')!==get('grade').length ||
+        rows('settings')<Object.keys(actual.settings).length || !rows('regions') || !rows('checks'))
+      throw Error('Missing grade diagnostics');
+  }
+  change('sort','cost');
+  if (data.ranking.find(r=>r.design===choices()[0]).cost!==Math.min(...data.ranking.map(r=>r.cost)))
+    throw Error('Incorrect cost ordering');
+  change('order',[...orders][0]);
+  for (const button of document.querySelectorAll('[data-pick]')) {
+    button.click();
+    if (selected()!==button.dataset.pick || get('order').value) throw Error('Stale study selection');
+  }
 }
 
 function checkHue() {
@@ -302,6 +424,15 @@ function checkPlots() {
 
 class WarpToneBrowserTest(unittest.TestCase):
     def test_toning(self):
+        if "ALT_REPORT" in os.environ:
+            self._check(Path(os.environ["ALT_REPORT"]).read_text(), "alternatives")
+            return
+        if "ALT_FIXTURE" in os.environ:
+            from color_tools.perceptual_grade_lut_fit import alt_html
+            from tests import alt_html_test
+            for refined in (False, True):
+                self._check(alt_html.explore(alt_html_test.example(refined=refined)), "alternatives")
+            return
         if "HUE_REPORT" in os.environ:
             self._check(Path(os.environ["HUE_REPORT"]).read_text(), "hue")
             return

@@ -1,4 +1,5 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
+load(":alternatives.bzl", "control_alternatives")
 load("//products/perceptual-grade-book/diagrams:native_packages.bzl", "BROWSER_PACKAGES")
 load("//products/perceptual-grade-book/print:native_packages.bzl", "NATIVE_PACKAGES")
 
@@ -11,6 +12,7 @@ python_library(
 
 _CHART = "//libraries/grading-image-study:appearance_space_volume_256"
 _SHADOW_CHART = "//libraries/grading-image-study:shadow_chart_256"
+_VALIDATION_CHART = "//libraries/grading-image-study:validation_chart_512"
 _CHART_MODULES = ["src/xyz.py", "src/chart_weights.py", "src/cpu.py"]
 
 python_library(
@@ -28,7 +30,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -185,6 +187,25 @@ export_file(name = "chart_profile", src = "chart_photo_weights.npz", mode = "ref
     args = ["--photos", "$(location :inputs-all-photos)", "--chart", "$(location " + _SHADOW_CHART + ")"],
     outputs = {"profile": "chart_photo_weights.npz"},
     tool = ":weight_generator",
+) for _ in [None] if _ALL_PHOTOS]
+
+[generate(
+    name = "weights-validation-chart",
+    args = ["--photos", "$(location :inputs-all-photos)", "--chart", "$(location " + _VALIDATION_CHART + ")"],
+    outputs = {"profile": "chart_photo_weights.npz"},
+    tool = ":weight_generator",
+) for _ in [None] if _ALL_PHOTOS]
+
+[generate(
+    name = "validation-chart-audit",
+    args = [
+        "--chart", "$(location " + _VALIDATION_CHART + ")",
+        "--shadow", "$(location " + _SHADOW_CHART + ")",
+        "--original", "$(location " + _CHART + ")",
+        "--profile", "$(location :weights-validation-chart[profile])",
+    ],
+    outputs = {"audit": "audit.json"},
+    tool = ":alt_chart_audit_runner",
 ) for _ in [None] if _ALL_PHOTOS]
 
 _GRADES = {p[len("grades/"):-4]: p for p in glob(["grades/*.[eE][xX][rR]"])}
@@ -598,6 +619,7 @@ python_binary(
 )
 
 _HUE_SEEDS = ["hue-anchor-seed-" + str(i) for i in range(8)]
+control_alternatives(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART, bool(_ALL_PHOTOS))
 _HUE_CACHE = ["--cache", "$(location :hue-anchor-training)"]
 
 [generate(
@@ -1627,7 +1649,9 @@ generate(
 
 [python_test(
     name = target,
-    srcs = ["tests/toning_example.py", "tests/warp_tone_browser_test.py"],
+    srcs = ["tests/toning_example.py", "tests/warp_tone_browser_test.py"] + (
+        ["tests/alt_html_test.py"] if target == "alt_fixture_browser_tests" else []
+    ),
     base_module = "",
     env = {
         "BROWSER": "$(location //tools/web-build:chromium)",
@@ -1639,8 +1663,11 @@ generate(
         "JAX_PLATFORMS": "cpu",
         "OPENBLAS_NUM_THREADS": "1",
     } | inputs,
-    deps = [":toning_report"],
-) for target, inputs in [("warp_tone_browser_tests", {})] + ([
+    deps = [":toning_report"] + ([":alt_html"] if target == "alt_fixture_browser_tests" else []),
+) for target, inputs in [
+    ("warp_tone_browser_tests", {}),
+    ("alt_fixture_browser_tests", {"ALT_FIXTURE": "1"}),
+] + ([
     ("toning_study_browser_tests", {"TONING_REPORT": "$(location :tone-toning-study-shadow[html])"}),
     ("landmark_study_browser_tests", {"TONING_REPORT": "$(location :landmark-study-shadow[html])"}),
     ("three_anchor_study_browser_tests", {"TONING_REPORT": "$(location :three-anchor-study-shadow[html])"}),
@@ -1650,7 +1677,10 @@ generate(
     ("appearance_follow_study_browser_tests", {"APPEARANCE_REPORT": "$(location :appearance-follow-study-shadow[html])"}),
     ("hue_anchor_study_browser_tests", {"HUE_REPORT": "$(location :hue-anchor-study-shadow[html])"}),
     ("convergence_study_browser_tests", {"CONVERGENCE_REPORT": "$(location :convergence-study-shadow[html])"}),
-] if _TONING_TARGETS else [])]
+] if _TONING_TARGETS else []) + ([
+    ("alt_study_browser_tests", {"ALT_REPORT": "$(location :alternatives-study-shadow[html])"}),
+    ("alt_refined_browser_tests", {"ALT_REPORT": "$(location :alternatives-refined[html])"}),
+] if _TONING_TARGETS and "grades/shadow-256/ev0-2383fix.exr" in _CONTROL_GRADES else [])]
 
 python_test(
     name = "control_study_tests",

@@ -21,6 +21,8 @@ from .control_trials import evaluate, load_records, select_parents
 
 def target_info(name, mode):
     """Identify a stock and its exposure pair from the canonical chart filename."""
+    if name == "ev0-2383fix" and mode == "aces":
+        return {"stock": "Direct", "exposure_ev": 0, "mode": mode}
     exposure, _, stock, *_ = name.split("-")
     ev, compensation = {"ev0": (0, "ev0"), "evm1": (-1, "evp1"), "evm2": (-2, "evp2")}[exposure]
     expected = f"ev0-rgc-{stock}"

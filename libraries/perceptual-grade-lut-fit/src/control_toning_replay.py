@@ -130,9 +130,10 @@ def diagnostics(theta, design, scene, mode, residual, weights, halves):
 
 
 def target(directory, output, phase, batches, grade, mode, source, profile, weights, groups, *,
-           model=model, measure=diagnostics):
+           model=model, measure=diagnostics, offset=0, budget=None, individual_reset=False):
+    count, fit = budget or (model.STARTS, getattr(model, "FULL_FIT", None))
     trials, timing = select.read_trials(directory, batches, grade, source, profile, mode,
-                                        starts=model.STARTS, fit=getattr(model, "FULL_FIT", None))
+                                        starts=count, fit=fit, offset=offset)
     target = chart_fit.target_coordinates(xyz.read_image(grade, source.size), mode)
     scene = source.pixels @ linear.XYZ_D65_TO_AP1.T
     halves = dict(zip(scores.PARTS, source.halves(), strict=True))
@@ -153,7 +154,11 @@ def target(directory, output, phase, batches, grade, mode, source, profile, weig
             trial["bounds"] = report.bounds(trial, active, names)
             if not np.isclose(trial["jax_loss"], trial["fit"]["loss"], rtol=1.e-6, atol=1.e-9):
                 raise ValueError(f"Training replay mismatch for {grade.name} / {design.key} / {trial['start']}")
-        best = report.select(reset, starts)
+        origin = reset
+        if individual_reset and design != baseline:
+            _, coords = model.render(design.reset, batch, mode=mode, design=design)
+            origin = {"start": None, **_stats(np.asarray(coords)[:len(scene)] - target, weights, halves)}
+        best = report.select(origin, starts)
         theta = np.asarray(best.get("settings", design.reset))
         pixels, coords = map(np.asarray, model.render(theta, batch, mode=mode, design=design))
         if not np.isfinite(pixels).all() or not np.isfinite(coords).all():
@@ -174,6 +179,7 @@ def target(directory, output, phase, batches, grade, mode, source, profile, weig
         designs[design.key] = {
             "active": [k for k, enabled in zip(names, active, strict=True) if enabled],
             "winner": winner, "starts": starts,
+            **({"reset": origin} if individual_reset else {}),
         }
     return {
         "name": grade.name, **report.target_info(grade.stem, mode),

@@ -225,7 +225,8 @@ def projected_share(vector, alternatives):
 def start_sensitivity(targets, design, baseline):
     """Reselect both winners on training after leaving out each matched start."""
     def score(target, key, omit):
-        choices = [target["reset"], *(r for r in target["designs"][key]["starts"] if r["start"] != omit)]
+        entry = target["designs"][key]
+        choices = [entry.get("reset", target["reset"]), *(r for r in entry["starts"] if r["start"] != omit)]
         return min(choices, key=lambda r: r["fit"]["loss"])["holdout"]["loss"]
 
     count = len(next(iter(targets.values()))["designs"][design]["starts"])
