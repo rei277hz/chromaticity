@@ -8,6 +8,13 @@ python_library(
     visibility = ["PUBLIC"],
 )
 
+python_library(
+    name = "site_publish",
+    srcs = ["site_publish.py"],
+    base_module = "web_build",
+    visibility = ["PUBLIC"],
+)
+
 python_binary(
     name = "builder",
     main_module = "web_build.build",

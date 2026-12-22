@@ -61,6 +61,7 @@ python_library(
     name = "publish_code",
     srcs = {"publish.py": "tools/publish.py"},
     base_module = "hdr_color_picker_publish",
+    deps = ["//tools/web-build:site_publish"],
 )
 
 python_library(
