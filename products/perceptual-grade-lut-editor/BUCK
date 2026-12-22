@@ -51,6 +51,19 @@ wasm_package(
 rust_notices(
     name = "rust_notices",
     library = ":lib",
+    sources = ["//third_party/rust-notices:" + name for name in [
+        "bumpalo",
+        "cfg-if",
+        "once_cell",
+        "proc-macro2",
+        "quote",
+        "syn",
+        "unicode-ident",
+        "wasm-bindgen",
+        "wasm-bindgen-macro",
+        "wasm-bindgen-macro-support",
+        "wasm-bindgen-shared",
+    ]],
 )
 
 source_tree(

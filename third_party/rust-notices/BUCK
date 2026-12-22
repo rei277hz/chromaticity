@@ -1,0 +1,100 @@
+# Pinned Rust source archives used to assemble product third-party notices.
+
+http_archive(
+    name = "bumpalo",
+    sha256 = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649",
+    size_bytes = 98671,
+    strip_prefix = "bumpalo-3.20.3",
+    urls = ["https://static.crates.io/crates/bumpalo/3.20.3/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "cfg-if",
+    sha256 = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801",
+    size_bytes = 9360,
+    strip_prefix = "cfg-if-1.0.4",
+    urls = ["https://static.crates.io/crates/cfg-if/1.0.4/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "once_cell",
+    sha256 = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+    size_bytes = 35010,
+    strip_prefix = "once_cell-1.21.4",
+    urls = ["https://static.crates.io/crates/once_cell/1.21.4/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "proc-macro2",
+    sha256 = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+    size_bytes = 59588,
+    strip_prefix = "proc-macro2-1.0.107",
+    urls = ["https://static.crates.io/crates/proc-macro2/1.0.107/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "quote",
+    sha256 = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+    size_bytes = 31622,
+    strip_prefix = "quote-1.0.47",
+    urls = ["https://static.crates.io/crates/quote/1.0.47/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "syn",
+    sha256 = "12df2e0110f65b775f769bb17ef989067a1d931b2eb822bd4346631eeada89f9",
+    size_bytes = 313222,
+    strip_prefix = "syn-3.0.5",
+    urls = ["https://static.crates.io/crates/syn/3.0.5/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "unicode-ident",
+    sha256 = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
+    size_bytes = 49298,
+    strip_prefix = "unicode-ident-1.0.24",
+    urls = ["https://static.crates.io/crates/unicode-ident/1.0.24/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "wasm-bindgen",
+    sha256 = "aecb87a33d3b0c5e3b7aa46336eaf486cffafbd281b195e4c8b80d50df2351bf",
+    size_bytes = 70345,
+    strip_prefix = "wasm-bindgen-0.2.128",
+    urls = ["https://static.crates.io/crates/wasm-bindgen/0.2.128/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "wasm-bindgen-macro",
+    sha256 = "a690d511e3c1a8b3a55e33511e3c2c00c78415cd23650f32b808627f5696b9ed",
+    size_bytes = 9595,
+    strip_prefix = "wasm-bindgen-macro-0.2.128",
+    urls = ["https://static.crates.io/crates/wasm-bindgen-macro/0.2.128/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "wasm-bindgen-macro-support",
+    sha256 = "411e4887f0071ef2d2164a9d5fdf2d20efbef78fccd3a78b0c10a1dc5295e48a",
+    size_bytes = 118512,
+    strip_prefix = "wasm-bindgen-macro-support-0.2.128",
+    urls = ["https://static.crates.io/crates/wasm-bindgen-macro-support/0.2.128/download"],
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "wasm-bindgen-shared",
+    sha256 = "81941cd78d0c92026c33e5e01312845a4cb1e9af3407f9134b100dd03144103e",
+    size_bytes = 12994,
+    strip_prefix = "wasm-bindgen-shared-0.2.128",
+    urls = ["https://static.crates.io/crates/wasm-bindgen-shared/0.2.128/download"],
+    visibility = ["PUBLIC"],
+)

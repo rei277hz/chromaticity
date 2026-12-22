@@ -73,13 +73,16 @@ wasm_package = rule(impl = _wasm_package_impl, attrs = {
 
 def _rust_notices_impl(ctx):
     output = ctx.actions.declare_output("rust-notices.txt")
+    sources = [ctx.attrs.library[RustSources].srcs] + [
+        library[RustSources].srcs for library in ctx.attrs.source_libraries
+    ] + ctx.attrs.sources
     ctx.actions.run(
         cmd_args(
             ctx.attrs._builder[RunInfo],
             "notices",
             "--output",
             output.as_output(),
-            ctx.attrs.library[RustSources].tset.project_as_args("artifacts"),
+            sources,
         ),
         category = "rust_notices",
     )
@@ -87,5 +90,7 @@ def _rust_notices_impl(ctx):
 
 rust_notices = rule(impl = _rust_notices_impl, attrs = {
     "library": attrs.transition_dep(cfg = _wasm_transition, providers = [RustSources]),
+    "source_libraries": attrs.list(attrs.dep(providers = [RustSources]), default = []),
+    "sources": attrs.list(attrs.source(), default = []),
     "_builder": attrs.exec_dep(default = "root//tools/rust-build:builder", providers = [RunInfo]),
 })

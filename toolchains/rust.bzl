@@ -1,8 +1,8 @@
 """Pinned Rust compiler and the CXX linker metadata needed for wasm cdylibs."""
 
 load("@prelude//cxx:cxx_toolchain_types.bzl", "CxxToolchainInfo", "LinkerInfo", "LinkerType", "ShlibInterfacesMode", "cxx_toolchain_infos")
-load("@prelude//linking:link_info.bzl", "LinkStyle")
-load("@prelude//linking:lto.bzl", "LtoMode")
+load("@prelude//linking:types.bzl", "LinkStyle")
+load("@prelude//linking:types.bzl", "LtoMode")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
 
 def _pinned_rust_toolchain_impl(ctx):
