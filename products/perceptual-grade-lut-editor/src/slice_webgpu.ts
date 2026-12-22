@@ -1,5 +1,3 @@
-const SIZE = 33;
-const ROWS = SIZE ** 3;
 const WORKGROUP_SIZE = 8;
 
 export type SlicePixels = { before: Float32Array; after: Float32Array };
@@ -81,9 +79,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
 type Lattice = Float32Array | Float64Array;
 
-function checkSlice(before: Lattice, after: Lattice, slice: number, width: number, height: number): void {
-  if (before.length !== 3 * ROWS || after.length !== 3 * ROWS) {
-    throw new Error("The preview requires two 33³ RGB lattices.");
+function checkSlice(before: Lattice, after: Lattice, latticeSize: number, slice: number, width: number, height: number): void {
+  if (![17, 33, 65].includes(latticeSize) || before.length !== 3 * latticeSize ** 3 || after.length !== 3 * latticeSize ** 3) {
+    throw new Error("The preview requires matching 17³, 33³, or 65³ RGB lattices.");
   }
   if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) {
     throw new Error("The preview dimensions must be positive integers.");
@@ -93,15 +91,19 @@ function checkSlice(before: Lattice, after: Lattice, slice: number, width: numbe
   }
 }
 
-function rgba(cube: Float32Array): Float32Array {
-  const result = new Float32Array(4 * ROWS);
-  for (let row = 0; row < ROWS; row += 1) {
-    result[4 * row] = cube[3 * row];
-    result[4 * row + 1] = cube[3 * row + 1];
-    result[4 * row + 2] = cube[3 * row + 2];
-    result[4 * row + 3] = 1;
+function rgba(cube: Float32Array, latticeSize: number): { data: Float32Array; bytesPerRow: number } {
+  const bytesPerRow = Math.ceil(latticeSize * 16 / 256) * 256;
+  const rowFloats = bytesPerRow / Float32Array.BYTES_PER_ELEMENT;
+  const result = new Float32Array(rowFloats * latticeSize * latticeSize);
+  for (let b = 0; b < latticeSize; b += 1) for (let g = 0; g < latticeSize; g += 1) for (let r = 0; r < latticeSize; r += 1) {
+    const source = 3 * (r + latticeSize * (g + latticeSize * b));
+    const target = rowFloats * (g + latticeSize * b) + 4 * r;
+    result[target] = cube[source];
+    result[target + 1] = cube[source + 1];
+    result[target + 2] = cube[source + 2];
+    result[target + 3] = 1;
   }
-  return result;
+  return { data: result, bytesPerRow };
 }
 
 export class SliceWebGpuRenderer {
@@ -140,8 +142,8 @@ export class SliceWebGpuRenderer {
     this.device.destroy();
   }
 
-  async render(before: Float32Array, after: Float32Array, slice: number, width: number, height: number): Promise<SlicePixels> {
-    checkSlice(before, after, slice, width, height);
+  async render(before: Float32Array, after: Float32Array, latticeSize: number, slice: number, width: number, height: number): Promise<SlicePixels> {
+    checkSlice(before, after, latticeSize, slice, width, height);
     if (!before.every(Number.isFinite) || !after.every(Number.isFinite)) {
       throw new Error("The lattice is outside WebGPU's finite float32 range.");
     }
@@ -149,7 +151,7 @@ export class SliceWebGpuRenderer {
     const { device } = this;
     const textures: Texture[] = [];
     const buffers: Buffer[] = [];
-    const size = { width: SIZE, height: SIZE, depthOrArrayLayers: SIZE };
+    const size = { width: latticeSize, height: latticeSize, depthOrArrayLayers: latticeSize };
     const pixelCount = width * height;
     const bytes = 2 * pixelCount * 4 * Float32Array.BYTES_PER_ELEMENT;
     let mapped = false;
@@ -158,7 +160,8 @@ export class SliceWebGpuRenderer {
       for (const cube of [before, after]) {
         const texture = device.createTexture({ size, dimension: "3d", format: "rgba32float", usage: 2 | 4 });
         textures.push(texture);
-        device.queue.writeTexture({ texture }, rgba(cube), { bytesPerRow: SIZE * 16, rowsPerImage: SIZE }, size);
+        const packed = rgba(cube, latticeSize);
+        device.queue.writeTexture({ texture }, packed.data, { bytesPerRow: packed.bytesPerRow, rowsPerImage: latticeSize }, size);
       }
       const settings = device.createBuffer({ size: 16, usage: 8 | 64 });
       buffers.push(settings);
@@ -205,23 +208,23 @@ export class SliceWebGpuRenderer {
 
 export const createSliceRenderer = () => SliceWebGpuRenderer.create();
 
-export function renderSliceCpu(before: Lattice, after: Lattice, slice: number, width: number, height: number): SlicePixels {
-  checkSlice(before, after, slice, width, height);
+export function renderSliceCpu(before: Lattice, after: Lattice, latticeSize: number, slice: number, width: number, height: number): SlicePixels {
+  checkSlice(before, after, latticeSize, slice, width, height);
   const pixels = { before: new Float32Array(width * height * 4), after: new Float32Array(width * height * 4) };
-  const z = slice * (SIZE - 1);
+  const z = slice * (latticeSize - 1);
   const z0 = Math.floor(z);
-  const z1 = Math.min(z0 + 1, SIZE - 1);
-  const offset = (r: number, g: number, b: number) => 3 * (r + SIZE * (g + SIZE * b));
+  const z1 = Math.min(z0 + 1, latticeSize - 1);
+  const offset = (r: number, g: number, b: number) => 3 * (r + latticeSize * (g + latticeSize * b));
   const mix = (lo: number, hi: number, t: number) => lo * (1 - t) + hi * t;
   const sample = (cube: Lattice, output: Float32Array) => {
     for (let y = 0; y < height; y += 1) {
-      const g = (height === 1 ? 0.5 : 1 - y / (height - 1)) * (SIZE - 1);
+      const g = (height === 1 ? 0.5 : 1 - y / (height - 1)) * (latticeSize - 1);
       const g0 = Math.floor(g);
-      const g1 = Math.min(g0 + 1, SIZE - 1);
+      const g1 = Math.min(g0 + 1, latticeSize - 1);
       for (let x = 0; x < width; x += 1) {
-        const r = (width === 1 ? 0.5 : x / (width - 1)) * (SIZE - 1);
+        const r = (width === 1 ? 0.5 : x / (width - 1)) * (latticeSize - 1);
         const r0 = Math.floor(r);
-        const r1 = Math.min(r0 + 1, SIZE - 1);
+        const r1 = Math.min(r0 + 1, latticeSize - 1);
         const channel = 4 * (x + y * width);
         const c000 = offset(r0, g0, z0);
         const c100 = offset(r1, g0, z0);

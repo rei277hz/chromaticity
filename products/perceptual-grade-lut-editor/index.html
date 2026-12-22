@@ -2,86 +2,123 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#111318" />
     <title>Perceptual Grade LUT Editor</title>
   </head>
   <body>
     <main class="app-shell">
       <header class="topbar">
-        <div>
-          <p class="eyebrow">PERCEPTUAL GRADE</p>
-          <h1>LUT editor</h1>
-        </div>
-        <div class="topbar-actions">
-          <span id="engine-badge" class="status-badge" data-state="idle">Starting WASM</span>
-          <button id="export-button" class="button primary" type="button" disabled>Export repaired cube</button>
-        </div>
+        <h1>LUT editor</h1>
+        <span id="engine-badge" class="status-badge" data-state="idle">Starting WASM</span>
       </header>
 
-      <section class="toolbar panel" aria-label="LUT setup">
-        <div class="file-control">
-          <input id="cube-input" type="file" accept=".cube,text/plain" hidden />
-          <button id="load-button" class="button" type="button">Load .cube</button>
-          <div class="file-copy">
-            <strong id="file-name">No LUT loaded</strong>
-            <span id="file-details">33³ red-fastest lattice · local processing</span>
-          </div>
-        </div>
-        <div class="mode-toggle" role="group" aria-label="Fit mode">
-          <span class="field-label">Fit mode</span><span id="mode-description" class="muted">Scene-linear fit</span>
-          <button class="mode-button selected" type="button" data-mode="open" aria-pressed="true">Open</button>
-          <button class="mode-button" type="button" data-mode="display" aria-pressed="false">Display</button>
-        </div>
-        <div id="range-notice" class="notice" role="status" hidden></div>
-      </section>
+      <nav id="page-nav" class="page-nav" aria-label="Editor pages">
+        <button class="nav-button" type="button" data-page-tab="setup" aria-controls="setup-page" aria-current="true">Setup</button>
+        <button class="nav-button" type="button" data-page-tab="grade" aria-controls="grade-page">Grade</button>
+        <button class="nav-button" type="button" data-page-tab="export" aria-controls="export-page">Export</button>
+      </nav>
 
-      <section class="codec-grid" aria-label="Input and output codecs">
-        <article class="panel codec-card">
-          <div class="panel-heading"><div><p class="eyebrow">SOURCE SIDE</p><h2>Input decode</h2></div><span id="input-warning" class="warning-dot" hidden title="Uncommon combination">!</span></div>
-          <div class="select-row"><label>Gamut<select id="input-gamut"></select></label><label>Transfer<select id="input-transfer"></select></label></div>
-          <label id="input-ei-wrap" class="ei-field" hidden>EI calibration <output id="input-ei-value">800</output><input id="input-ei" type="range" min="-3" max="3" step="0.01" value="0" /></label>
-        </article>
-        <article class="panel codec-card">
-          <div class="panel-heading"><div><p class="eyebrow">OUTPUT SIDE</p><h2>Output encode</h2></div><span id="output-warning" class="warning-dot" hidden title="Uncommon combination">!</span></div>
-          <div class="select-row"><label>Gamut<select id="output-gamut"></select></label><label>Transfer<select id="output-transfer"></select></label></div>
-          <label id="output-ei-wrap" class="ei-field" hidden>EI calibration <output id="output-ei-value">800</output><input id="output-ei" type="range" min="-3" max="3" step="0.01" value="0" /></label>
-        </article>
-      </section>
-
-      <section class="workbench">
-        <div class="visual-column">
-          <article class="panel preview-panel">
-            <div class="panel-heading"><div><p class="eyebrow">LUT SLICES</p><h2>Before and after</h2></div><span id="render-status" class="muted">Waiting for a LUT</span></div>
+      <div class="workbench">
+        <section id="editor-visuals" class="editor-visuals" aria-label="LUT preview and stage diagram">
+          <article class="panel preview-panel" aria-label="LUT slices in RGB code values">
             <div class="slice-grid">
-              <figure><canvas id="slice-before" width="512" height="512"></canvas><figcaption>Uploaded LUT</figcaption></figure>
-              <figure><canvas id="slice-after" width="512" height="512"></canvas><figcaption>Edited result</figcaption></figure>
+              <figure><div class="slice-image"><canvas id="slice-before" width="256" height="256" aria-label="Uploaded LUT slice"></canvas></div><figcaption>Before</figcaption></figure>
+              <figure><div class="slice-image"><canvas id="slice-after" width="256" height="256" aria-label="Edited LUT slice"></canvas></div><figcaption>After</figcaption></figure>
             </div>
-            <div class="slice-footer"><span title="Red and green vary across the preview. Colors show encoded RGB values.">Blue input slice</span><input id="slice-j" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Blue input slice" /><output id="slice-j-value">0.50</output></div>
-            <p class="muted">RGB code values · red across, green up</p>
+            <label class="slice-footer" title="Red and green vary across the preview. Colors show encoded RGB values.">
+              <span>Blue slice</span><input id="slice-j" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Blue input slice" /><output id="slice-j-value" for="slice-j">0.50</output>
+            </label>
           </article>
-          <article class="panel diagrams-panel">
-            <div class="panel-heading"><div><p class="eyebrow">VISUAL CONTROLS</p><h2>Stage diagrams</h2></div><span class="muted">Select a handle to focus its slider</span></div>
-            <div class="diagram-grid">
-              <div class="diagram-card"><div class="diagram-title"><span>Linear vectorscope</span><span class="diagram-value" id="linear-diagram-value">Neutral</span></div><canvas id="linear-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-card"><div class="diagram-title"><span>Warp plane</span><span class="diagram-value" id="warp-diagram-value">Red anchor</span></div><canvas id="warp-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-card"><div class="diagram-title"><span>Tone / Toning</span><span class="diagram-value" id="tone-diagram-value">Reset curve</span></div><canvas id="tone-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-card output-diagram" id="output-diagram-card"><div class="diagram-title"><span>Display output</span><span class="diagram-value" id="output-diagram-value">AP1 limits</span></div><canvas id="output-diagram" width="360" height="220"></canvas></div>
+          <article class="panel diagrams-panel" aria-label="Stage diagram">
+            <div class="diagram-card" data-diagram="linear">
+              <div class="diagram-title">Linear vectorscope</div>
+              <div class="diagram-plot"><canvas id="linear-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="linear-diagram-value">Neutral</div>
+            </div>
+            <div class="diagram-card" data-diagram="warp" hidden>
+              <div class="diagram-title">Warp plane</div>
+              <div class="diagram-plot"><canvas id="warp-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="warp-diagram-value">Red anchor</div>
+            </div>
+            <div class="diagram-card" data-diagram="tone" hidden>
+              <div class="diagram-title">Tone / Toning</div>
+              <div class="diagram-plot"><canvas id="tone-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="tone-diagram-value">Reset curve</div>
+            </div>
+            <div class="diagram-card" data-diagram="output" id="output-diagram-card" hidden>
+              <div class="diagram-title">Display output</div>
+              <div class="diagram-plot"><canvas id="output-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="output-diagram-value">AP1 limits</div>
             </div>
           </article>
-        </div>
-        <aside class="panel controls-panel" aria-label="Grade controls">
-          <div class="panel-heading"><div><p class="eyebrow">GRADE SETTINGS</p><h2 id="controls-heading">Open controls</h2></div><button id="reset-button" class="button subtle" type="button">Reset</button></div>
-          <div id="control-groups" class="control-groups"></div>
+        </section>
+
+        <section id="setup-page" class="panel editor-page setup-page" data-page-panel="setup" aria-label="Setup">
+          <nav class="setup-nav" aria-label="Setup pages">
+            <button class="nav-button" type="button" data-setup-tab="file" aria-controls="file-setup" aria-current="true">File</button>
+            <button class="nav-button" type="button" data-setup-tab="input" aria-controls="input-setup">Input</button>
+            <button class="nav-button" type="button" data-setup-tab="output" aria-controls="output-setup">Output</button>
+          </nav>
+          <div class="setup-content file-setup" id="file-setup" data-setup-panel="file">
+            <div class="file-control">
+              <!-- iOS Files may have no registered type for a .cube file. The parser checks its contents. -->
+              <input id="cube-input" type="file" hidden />
+              <button id="load-button" class="button" type="button" disabled>Load .cube</button>
+              <div class="file-copy"><strong id="file-name">No LUT loaded</strong><span id="file-details">Load a 3D or 1D .cube file · local processing</span></div>
+            </div>
+            <div class="mode-toggle" role="group" aria-label="Fit mode">
+              <span>Fit mode</span>
+              <button class="nav-button" type="button" data-mode="open" aria-pressed="true" disabled>Open</button>
+              <button class="nav-button" type="button" data-mode="display" aria-pressed="false" disabled>Display</button>
+            </div>
+            <div id="mode-description" class="muted">Scene-linear fit</div>
+            <label class="resolution-field">Working grid<select id="working-size" disabled><option value="17">17³</option><option value="33" selected>33³</option><option value="65">65³</option></select></label>
+            <div id="resolution-details" class="muted">Working grid is set after loading a LUT.</div>
+            <div id="range-notice" class="notice" role="status" hidden></div>
+          </div>
+          <div class="setup-content codec-card" id="input-setup" data-setup-panel="input" hidden>
+            <div class="panel-heading"><h2>Input decode</h2><span id="input-warning" class="warning-dot" hidden title="Uncommon combination">!</span></div>
+            <div class="select-row"><label>Gamut<select id="input-gamut"></select></label><label>Transfer<select id="input-transfer"></select></label></div>
+            <label id="input-ei-wrap" class="ei-field" hidden>EI calibration <output id="input-ei-value" for="input-ei">800</output><input id="input-ei" type="range" min="-3" max="3" step="0.01" value="0" /></label>
+          </div>
+          <div class="setup-content codec-card" id="output-setup" data-setup-panel="output" hidden>
+            <div class="panel-heading"><h2>Output encode</h2><span id="output-warning" class="warning-dot" hidden title="Uncommon combination">!</span></div>
+            <div class="select-row"><label>Gamut<select id="output-gamut"></select></label><label>Transfer<select id="output-transfer"></select></label></div>
+            <label id="output-ei-wrap" class="ei-field" hidden>EI calibration <output id="output-ei-value" for="output-ei">800</output><input id="output-ei" type="range" min="-3" max="3" step="0.01" value="0" /></label>
+          </div>
+        </section>
+
+        <section id="grade-page" class="panel editor-page grade-page" data-page-panel="grade" aria-labelledby="controls-heading" hidden>
+          <div class="panel-heading grade-heading">
+            <h2 id="controls-heading">Open controls</h2>
+            <select id="grade-stage" aria-label="Grade stage" disabled><option>Linear</option></select>
+            <button id="reset-button" class="button" type="button" disabled>Reset</button>
+          </div>
+          <div id="control-groups" class="control-groups" aria-label="Controls on this page"></div>
+          <div id="grade-pagination" class="grade-pagination" aria-label="Control pages">
+            <button id="grade-prev" class="button" type="button" disabled>Previous</button>
+            <output id="grade-page-number" aria-live="polite">1 / 1</output>
+            <button id="grade-next" class="button" type="button" disabled>Next</button>
+          </div>
+        </section>
+
+        <section id="export-page" class="panel editor-page export-page" data-page-panel="export" aria-labelledby="export-heading" hidden>
+          <h2 id="export-heading">Fit and export</h2>
+          <label class="resolution-field">Output grid<select id="output-size" disabled><option value="17">17³</option><option value="33" selected>33³</option><option value="65">65³</option></select></label>
           <div class="fit-box">
             <div class="fit-heading"><span id="fit-status">Ready to fit</span><span id="fit-percent">0%</span></div>
             <div class="progress-track" role="progressbar" aria-label="Fit progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="fit-progress"></span></div>
             <div class="fit-actions"><button id="fit-button" class="button primary" type="button" disabled>Fit controls</button><button id="cancel-button" class="button" type="button" disabled>Cancel</button></div>
           </div>
-        </aside>
-      </section>
+          <button id="export-button" class="button primary" type="button" disabled>Export repaired cube</button>
+        </section>
+      </div>
 
-      <footer class="app-footer"><span>Rust/WASM · WebGPU accelerated when available</span><span id="message" role="status">Load a 33³ cube to begin.</span></footer>
+      <footer class="app-footer">
+        <span id="render-status">Waiting for a LUT</span>
+        <span id="message" role="status">Load a .cube file to begin.</span>
+      </footer>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

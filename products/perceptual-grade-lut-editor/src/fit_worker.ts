@@ -22,6 +22,7 @@ function send(request: { id: number; revision: number }, payload: ResponsePayloa
 
 type ResponsePayload = Response extends infer Item ? Item extends Response ? Omit<Item, "id" | "revision"> : never : never;
 const controls = (): Control[] => JSON.parse(editor.controls_json());
+const resolution = (): CubeInfo => JSON.parse(editor.resolution_json());
 
 function reportControls(request: Request) {
   send(request, { type: "controls", controls: controls(), loss: editor.fit_loss() ?? null });
@@ -128,6 +129,7 @@ async function renderLattices(generation: number) {
 async function render(request: Request & { type: "render" }) {
   const generation = editor.generation();
   const { before, after, gradeBackend } = await renderLattices(generation);
+  const latticeSize = resolution().working_size;
   sliceRenderer ??= createSliceRenderer();
   const gpu = await sliceRenderer;
   requireGeneration(generation);
@@ -137,14 +139,14 @@ async function render(request: Request & { type: "render" }) {
     try {
       const gpuBefore = Float32Array.from(before);
       const gpuAfter = Float32Array.from(after);
-      result = await gpu.render(gpuBefore, gpuAfter, request.slice, request.side, request.side);
+      result = await gpu.render(gpuBefore, gpuAfter, latticeSize, request.slice, request.side, request.side);
       sliceBackend = "webgpu";
     } catch {
       gpu.destroy();
       sliceRenderer = Promise.resolve(undefined);
-      result = renderSliceCpu(before, after, request.slice, request.side, request.side);
+      result = renderSliceCpu(before, after, latticeSize, request.slice, request.side, request.side);
     }
-  } else result = renderSliceCpu(before, after, request.slice, request.side, request.side);
+  } else result = renderSliceCpu(before, after, latticeSize, request.slice, request.side, request.side);
   requireGeneration(generation);
   // Transfer each backing buffer once even when both views share one buffer.
   const transfers = [...new Set([result.before.buffer, result.after.buffer])] as ArrayBuffer[];
@@ -163,6 +165,11 @@ async function handle(request: Request) {
         send(request, { type: "loaded", info, name: request.name, controls: controls() });
         break;
       }
+      case "resolution":
+        editor.set_resolution(request.kind, request.size);
+        if (request.kind === "working") { cancelFit(); cache = null; }
+        send(request, { type: "resolution", kind: request.kind, info: resolution() });
+        break;
       case "mode":
         cancelFit(); editor.set_mode(request.mode); reportControls(request); break;
       case "codec":

@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::*;
 
 use codec::Codec;
-use cube::{Cube, ROWS, SIZE};
+use cube::{Cube, SUPPORTED_SIZES};
 use fit::{Fit, Sample, Triple};
 use model::{controls, safe_white, slope_bound, ucs, PreparedGrade};
 
@@ -39,6 +39,7 @@ pub struct LutEditor {
     input: Codec,
     output: Codec,
     cube: Option<Cube>,
+    output_size: usize,
     modes: [GradeState; 2],
     generation: u32,
     fit_serial: u32,
@@ -57,6 +58,7 @@ impl LutEditor {
             input: Codec::parse("Rec.709", "Cineon", 0.0).expect("built-in input codec"),
             output: Codec::parse("Rec.709", "Gamma 2.4", 0.0).expect("built-in output codec"),
             cube: None,
+            output_size: SUPPORTED_SIZES[1],
             modes: [GradeState::new(Mode::Open), GradeState::new(Mode::Display)],
             generation: 0,
             fit_serial: 0,
@@ -68,14 +70,49 @@ impl LutEditor {
         let cube = Cube::parse(text).map_err(js_error)?;
         let [range_min, range_max] = cube.range();
         let assumed_range = cube.declared_range.is_none();
+        let source_size = cube.source_size();
+        let source_1d_size = cube.source_1d_size();
+        let output_size = source_size.unwrap_or(cube.size);
         self.cube = Some(cube);
+        self.output_size = output_size;
         self.modes = [GradeState::new(Mode::Open), GradeState::new(Mode::Display)];
         self.changed();
         Ok(format!(
-            "{{\"size\":{SIZE},\"rows\":{ROWS},\"range_min\":{range_min},\"range_max\":{range_max},\"assumed_range\":{assumed_range},\"generation\":{}}}",
+            "{{\"size\":{},\"rows\":{},\"working_size\":{},\"working_rows\":{},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{output_size},\"range_min\":{range_min},\"range_max\":{range_max},\"assumed_range\":{assumed_range},\"one_d\":{},\"generation\":{}}}",
+            self.cube.as_ref().unwrap().size,
+            self.cube.as_ref().unwrap().values.len(),
+            self.cube.as_ref().unwrap().size,
+            self.cube.as_ref().unwrap().values.len(),
+            source_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
+            source_1d_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
+            self.cube.as_ref().unwrap().has_one_d(),
             self.generation
         ))
     }
+
+    pub fn set_resolution(&mut self, kind: &str, size: u32) -> Result<String, JsValue> {
+        let size = size as usize;
+        if !SUPPORTED_SIZES.contains(&size) { return Err(js_error("Resolution must be 17, 33, or 65")); }
+        match kind {
+            "working" => {
+                let changed = {
+                    let cube = self.cube.as_mut().ok_or_else(|| js_error("Load a cube before changing resolution"))?;
+                    if cube.size == size { false } else { cube.resample(size).map_err(js_error)?; true }
+                };
+                if changed {
+                    for mode in &mut self.modes { mode.loss = None; }
+                    self.changed();
+                }
+            }
+            "output" => {
+                self.output_size = size;
+            }
+            _ => return Err(js_error("Resolution kind must be working or output")),
+        }
+        Ok(self.resolution_json())
+    }
+
+    pub fn resolution_json(&self) -> String { self.resolution_metadata() }
 
     pub fn set_mode(&mut self, mode: &str) -> Result<(), JsValue> {
         let mode = match mode {
@@ -169,7 +206,7 @@ impl LutEditor {
 
     pub fn begin_fit(&mut self, starts: u32, max_steps: u32) -> Result<u32, JsValue> {
         let cube = self.cube()?;
-        let mut samples = Vec::with_capacity(ROWS);
+        let mut samples = Vec::with_capacity(cube.values.len());
         for (i, &target) in cube.values.iter().enumerate() {
             let scene = self.input.decode(cube.coordinate(i));
             let target = ucs(self.output.decode(target));
@@ -225,8 +262,8 @@ impl LutEditor {
 
     pub fn render_gpu_scene(&self) -> Result<Vec<f32>, JsValue> {
         let cube = self.cube()?;
-        let mut output = Vec::with_capacity(ROWS * 4);
-        for i in 0..ROWS {
+        let mut output = Vec::with_capacity(cube.values.len() * 4);
+        for i in 0..cube.values.len() {
             let xyz = self.input.decode(cube.coordinate(i)).map(|v| v as f32);
             if !xyz.iter().all(|v| v.is_finite()) {
                 return Err(js_error("Lattice cannot be represented by WebGPU float32"));
@@ -243,15 +280,17 @@ impl LutEditor {
 
     pub fn encode_gpu_render(&self, generation: u32, values: &[f32]) -> Result<Vec<f64>, JsValue> {
         if generation != self.generation { return Err(js_error("GPU render belongs to an older Grade")); }
-        if values.len() != ROWS * 4 { return Err(js_error("Expected one GPU result per LUT vertex")); }
         let cube = self.cube()?;
+        let rows = cube.values.len();
+        if values.len() != rows * 4 { return Err(js_error("Expected one GPU result per working LUT vertex")); }
         let grade = self.grade()?;
         // Check the corners and a regular grid of interior colors before publishing.
-        let last = SIZE - 1;
+        let size = cube.size;
+        let last = size - 1;
         for b in [0, last / 2, last] {
             for g in [0, last / 2, last] {
                 for r in [0, last / 2, last] {
-                    let row = r + SIZE * (g + SIZE * b);
+                    let row = r + size * (g + size * b);
                     let reference = grade.apply(self.input.decode(cube.coordinate(row)));
                     if !finite(reference) || reference.into_iter().enumerate().any(|(i, x)| {
                         (f64::from(values[4 * row + i]) - x).abs() > 2e-5 + 2e-3 * x.abs()
@@ -261,7 +300,7 @@ impl LutEditor {
                 }
             }
         }
-        let mut output = Vec::with_capacity(ROWS * 3);
+        let mut output = Vec::with_capacity(rows * 3);
         for v in values.chunks_exact(4) {
             let xyz = [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])];
             if v[3] != 1.0 || !finite(xyz) { return Err(js_error("WebGPU returned an incomplete or non-finite Grade lattice")); }
@@ -273,7 +312,7 @@ impl LutEditor {
     }
 
     pub fn export_cube(&self) -> Result<String, JsValue> {
-        let values = self.render()?;
+        let values = self.render_grid(self.output_size)?;
         let (input_gamut, input_transfer, input_ei) = self.input.metadata();
         let (output_gamut, output_transfer, output_ei) = self.output.metadata();
         let comments = [
@@ -281,7 +320,7 @@ impl LutEditor {
             format!("Input {input_gamut} / {input_transfer}, EI offset {input_ei} stops"),
             format!("Output {output_gamut} / {output_transfer}, EI offset {output_ei} stops"),
         ];
-        self.cube()?.export(&comments, &values).map_err(js_error)
+        self.cube()?.export(self.output_size, &comments, &values).map_err(js_error)
     }
 
     pub fn render_json(&self) -> Result<String, JsValue> { self.export_cube() }
@@ -289,6 +328,18 @@ impl LutEditor {
 
 impl LutEditor {
     fn state(&self) -> &GradeState { &self.modes[self.mode.index()] }
+
+    fn resolution_metadata(&self) -> String {
+        let (working_size, working_rows, source_size, source_1d_size, one_d, range) = self.cube.as_ref().map_or((0, 0, None, None, false, [0.0, 1.0]), |cube| {
+            (cube.size, cube.values.len(), cube.source_size(), cube.source_1d_size(), cube.has_one_d(), cube.range())
+        });
+        format!(
+            "{{\"size\":{working_size},\"rows\":{working_rows},\"working_size\":{working_size},\"working_rows\":{working_rows},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{},\"one_d\":{one_d},\"range_min\":{},\"range_max\":{},\"assumed_range\":{}}}",
+            source_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
+            source_1d_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
+            self.output_size, range[0], range[1], self.cube.as_ref().is_some_and(|cube| cube.declared_range.is_none())
+        )
+    }
 
     fn cube(&self) -> Result<&Cube, JsValue> {
         self.cube.as_ref().ok_or_else(|| js_error("Load a cube before fitting or rendering"))
@@ -321,12 +372,19 @@ impl LutEditor {
         Ok(fit.progress())
     }
 
-    fn render(&self) -> Result<Vec<Triple>, JsValue> {
+    fn render(&self) -> Result<Vec<Triple>, JsValue> { self.render_grid(self.cube()?.size) }
+
+    fn render_grid(&self, size: usize) -> Result<Vec<Triple>, JsValue> {
         let cube = self.cube()?;
         let grade = self.grade()?;
-        let mut out = Vec::with_capacity(ROWS);
-        for i in 0..ROWS {
-            let xyz = self.input.decode(cube.coordinate(i));
+        let mut out = Vec::with_capacity(size * size * size);
+        for i in 0..size * size * size {
+            let [min, max] = cube.range();
+            let coordinate = [i % size, (i / size) % size, i / (size * size)].map(|index| {
+                let t = index as f64 / (size - 1) as f64;
+                min * (1.0 - t) + max * t
+            });
+            let xyz = self.input.decode(coordinate);
             let graded = grade.apply(xyz);
             let output = self.output.encode(graded);
             if !finite(output) {
@@ -350,3 +408,19 @@ pub fn supported_gamuts_json() -> String { names_json(&codec::GAMUTS) }
 pub fn supported_transfers_json() -> String { names_json(&codec::TRANSFERS) }
 
 fn names_json(names: &[&str]) -> String { format!("[\"{}\"]", names.join("\",\"")) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_resolution_keeps_grade_generation_current_and_working_resolution_invalidates_it() {
+        let mut editor = LutEditor::new();
+        editor.load_cube("LUT_1D_SIZE 2\n0 0 0\n1 1 1\n").unwrap();
+        let generation = editor.generation();
+        editor.set_resolution("output", 17).unwrap();
+        assert_eq!(editor.generation(), generation);
+        editor.set_resolution("working", 17).unwrap();
+        assert_ne!(editor.generation(), generation);
+    }
+}

@@ -1,6 +1,6 @@
 import "./style.css";
 import { StageDiagrams } from "./stage_diagrams";
-import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Codec, type Control, type FitMode, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
+import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Codec, type Control, type CubeInfo, type FitMode, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
 
 function byId<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 const cubeInput = byId<HTMLInputElement>("cube-input");
@@ -19,9 +19,21 @@ const controlsRoot = byId("control-groups");
 const fitStatus = byId("fit-status");
 const fitPercent = byId("fit-percent");
 const progressBar = byId("fit-progress");
-const modeButtons = [...document.querySelectorAll<HTMLButtonElement>(".mode-button")];
-const outputDiagram = byId("output-diagram-card");
+const modeButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-mode]")];
+const pageButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-page-tab]")];
+const pagePanels = [...document.querySelectorAll<HTMLElement>("[data-page-panel]")];
+const setupButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-setup-tab]")];
+const setupPanels = [...document.querySelectorAll<HTMLElement>("[data-setup-panel]")];
+const diagramCards = [...document.querySelectorAll<HTMLElement>("[data-diagram]")];
+const gradeStage = byId<HTMLSelectElement>("grade-stage");
+const gradePrev = byId<HTMLButtonElement>("grade-prev");
+const gradeNext = byId<HTMLButtonElement>("grade-next");
+const gradePageNumber = byId<HTMLOutputElement>("grade-page-number");
+const shell = document.querySelector<HTMLElement>(".app-shell")!;
 const rangeNotice = byId("range-notice");
+const workingSize = byId<HTMLSelectElement>("working-size");
+const outputSize = byId<HTMLSelectElement>("output-size");
+const resolutionDetails = byId("resolution-details");
 const slice = byId<HTMLInputElement>("slice-j");
 const sliceValue = byId<HTMLOutputElement>("slice-j-value");
 const beforeCanvas = byId<HTMLCanvasElement>("slice-before");
@@ -32,7 +44,7 @@ const pixelSide = 256;
 beforeCanvas.width = beforeCanvas.height = afterCanvas.width = afterCanvas.height = pixelSide;
 
 let initialized = false;
-let loaded: { name: string; range: [number, number] } | null = null;
+let loaded: { name: string; range: [number, number]; info: CubeInfo } | null = null;
 let mode: FitMode = "open";
 let revision = 0;
 let sequence = 0;
@@ -46,8 +58,9 @@ let renderFrame = 0;
 let pendingEditFrame = 0;
 let loadRequest: number | null = null;
 let latestTrace: Float32Array | null = null;
+let gradeAnchor = 0;
 const pendingEdits = new Map<number, number>();
-const controlRows = new Map<number, { range: HTMLInputElement; number: HTMLInputElement; meta: Control }>();
+const controlRows = new Map<number, { row: HTMLElement; range: HTMLInputElement; number: HTMLInputElement; meta: Control }>();
 
 function send(action: Action) {
   const id = ++sequence;
@@ -56,7 +69,7 @@ function send(action: Action) {
 }
 
 function status(text: string, error = false) {
-  message.textContent = text;
+  if (message.textContent !== text) message.textContent = text;
   message.classList.toggle("error-message", error);
 }
 
@@ -79,6 +92,8 @@ function setBusyControls() {
   exportButton.disabled = !loaded || loadRequest !== null || activeFit !== null || pendingEdits.size > 0 || readyRender?.revision !== revision || readyRender?.slice !== Number(slice.value);
   loadButton.disabled = !initialized;
   const locked = !initialized || activeFit !== null || loadRequest !== null;
+  workingSize.disabled = !loaded || locked;
+  outputSize.disabled = !loaded || locked;
   resetButton.disabled = locked;
   for (const button of modeButtons) button.disabled = locked;
   for (const entry of Object.values(codecFields)) {
@@ -143,6 +158,13 @@ function updateFit(progress: number, label: string) {
 
 function lossLabel(loss: number | null) {
   return typeof loss === "number" && Number.isFinite(loss) ? `Fit complete · mean ΔE² ${loss.toPrecision(4)}` : "Fit complete";
+}
+
+function sourceDescription(info: CubeInfo) {
+  const parts: string[] = [];
+  if (info.source_1d_size !== null) parts.push(`1D ${info.source_1d_size}`);
+  if (info.source_size !== null) parts.push(`${info.source_size}³`);
+  return parts.length ? `${parts.join(" + ")} source` : "1D flattened";
 }
 
 function updateDiagrams() {
@@ -213,6 +235,12 @@ function unit(name: string) {
 
 function numeric(value: number) { return Number(value.toPrecision(7)).toString(); }
 
+function updateSliderFill(range: HTMLInputElement, control: Control, value: number) {
+  const span = control.max - control.min;
+  const fraction = span > 0 ? (value - control.min) / span : 0;
+  range.style.setProperty("--fill", `${Math.max(0, Math.min(100, 100 * fraction))}%`);
+}
+
 function flushEdits() {
   if (pendingEditFrame) cancelAnimationFrame(pendingEditFrame);
   pendingEditFrame = 0;
@@ -231,6 +259,7 @@ function queueEdits(edits: Array<{ index: number; value: number }>) {
     const value = Math.max(row.meta.min, Math.min(row.meta.max, entry.value));
     pendingEdits.set(entry.index, value);
     row.range.value = String(value);
+    updateSliderFill(row.range, row.meta, value);
     row.number.value = numeric(value);
   }
   if (!pendingEdits.size) return;
@@ -238,13 +267,53 @@ function queueEdits(edits: Array<{ index: number; value: number }>) {
   if (!pendingEditFrame) pendingEditFrame = requestAnimationFrame(flushEdits);
 }
 
-function focusControl(index: number) {
+function showPage(page: string) {
+  if (pagePanels.some(panel => !panel.hidden && panel.dataset.pagePanel !== page)) diagrams.cancelDrag();
+  for (const button of pageButtons) {
+    if (button.dataset.pageTab === page) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  for (const panel of pagePanels) panel.hidden = panel.dataset.pagePanel !== page;
+  if (page === "grade") showGradePage();
+}
+
+function showDiagram() {
+  const stage = gradeStage.value;
+  const name = stage === "Warp" ? "warp"
+    : ["Tone", "Toning", "Black Level"].includes(stage) ? "tone"
+      : stage === "Output" && mode === "display" ? "output" : "linear";
+  if (diagramCards.some(card => !card.hidden && card.dataset.diagram !== name)) diagrams.cancelDrag();
+  for (const card of diagramCards) card.hidden = card.dataset.diagram !== name;
+}
+
+function gradeBatch() {
+  const controls = latestControls.filter(control => control.stage === gradeStage.value);
+  const rowHeight = Number.parseFloat(getComputedStyle(controlsRoot).getPropertyValue("--control-row"));
+  const size = Math.max(1, Math.floor(controlsRoot.clientHeight / rowHeight));
+  const pages = Math.max(1, Math.ceil(controls.length / size));
+  const page = Math.min(pages - 1, Math.floor(gradeAnchor / size));
+  return { controls, size, page, pages };
+}
+
+function showGradePage() {
+  if (!controlsRoot.clientHeight) return;
+  const { controls, size, page, pages } = gradeBatch();
+  const shown = new Set(controls.slice(page * size, (page + 1) * size).map(control => control.index));
+  for (const [index, entry] of controlRows) entry.row.hidden = !shown.has(index);
+  gradePrev.disabled = page === 0;
+  gradeNext.disabled = page + 1 >= pages;
+  const label = `${page + 1} / ${pages}`;
+  if (gradePageNumber.value !== label) gradePageNumber.value = label;
+}
+
+function focusControl(index: number, touch: boolean) {
   const entry = controlRows.get(index);
   if (!entry) return;
-  const group = entry.range.closest("details");
-  if (group) group.open = true;
-  entry.number.focus({ preventScroll: true });
-  entry.range.closest(".control")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  gradeStage.value = entry.meta.stage;
+  gradeAnchor = latestControls.filter(control => control.stage === entry.meta.stage).findIndex(control => control.index === index);
+  showDiagram();
+  showPage("grade");
+  (touch ? entry.range : entry.number).focus({ preventScroll: true });
 }
 
 const diagrams = new StageDiagrams({ edit: queueEdits, focus: focusControl });
@@ -253,21 +322,18 @@ function showControls(controls: Control[]) {
   latestControls = controls;
   const same = controls.length === controlRows.size && controls.every(control => controlRows.get(control.index)?.meta.name === control.name);
   if (!same) {
-    const opened = new Map([...controlsRoot.querySelectorAll("details")].map(item => [item.dataset.stage, item.open]));
-    const groups = new Map<string, HTMLDetailsElement>();
+    const stages = [...new Set(controls.map(control => control.stage))];
+    const stage = gradeStage.value;
+    gradeStage.replaceChildren(...stages.map(name => new Option(name, name)));
+    gradeStage.value = stages.includes(stage) ? stage : stages[0];
+    gradeStage.disabled = !stages.length;
+    if (gradeStage.value !== stage) gradeAnchor = 0;
     controlsRoot.replaceChildren(); controlRows.clear();
     for (const control of controls) {
-      let section = groups.get(control.stage);
-      if (!section) {
-        section = document.createElement("details"); section.className = "control-group"; section.dataset.stage = control.stage;
-        const summary = document.createElement("summary"); summary.textContent = control.stage;
-        section.open = opened.get(control.stage) ?? control.stage === "Linear";
-        section.append(summary); groups.set(control.stage, section); controlsRoot.append(section);
-      }
       const label = title(control.name);
-      const row = document.createElement("div"); row.className = "control";
+      const row = document.createElement("div"); row.className = "control"; row.hidden = true;
       const text = document.createElement("label"); text.textContent = label; text.title = label; text.htmlFor = `number-${control.index}`;
-      const range = document.createElement("input"); range.type = "range"; range.step = String(control.step);
+      const range = document.createElement("input"); range.type = "range"; range.className = "value-slider"; range.step = String(control.step);
       const number = document.createElement("input"); number.type = "number"; number.step = "any"; number.inputMode = "decimal"; number.id = text.htmlFor;
       const suffix = unit(control.name);
       range.setAttribute("aria-label", `${label}${suffix ? ` (${suffix})` : ""}`);
@@ -275,9 +341,11 @@ function showControls(controls: Control[]) {
       number.title = suffix ? `${label} (${suffix})` : label;
       number.addEventListener("change", () => { if (number.value.trim() && Number.isFinite(Number(number.value))) queueEdits([{ index: control.index, value: Number(number.value) }]); else number.value = numeric(controlRows.get(control.index)!.meta.value); });
       range.addEventListener("input", () => queueEdits([{ index: control.index, value: Number(range.value) }]));
-      row.append(text, range, number); section.append(row);
-      controlRows.set(control.index, { range, number, meta: control });
+      row.append(text, range, number); controlsRoot.append(row);
+      controlRows.set(control.index, { row, range, number, meta: control });
     }
+    showDiagram();
+    showGradePage();
   }
   for (const control of controls) {
     const row = controlRows.get(control.index)!;
@@ -286,6 +354,7 @@ function showControls(controls: Control[]) {
     row.range.max = row.number.max = String(control.max);
     const value = pendingEdits.get(control.index) ?? control.value;
     row.range.value = String(value);
+    updateSliderFill(row.range, control, value);
     if (document.activeElement !== row.number || Number(row.number.value) !== value) row.number.value = numeric(value);
   }
   updateDiagrams();
@@ -327,15 +396,31 @@ function response(event: MessageEvent<Response>) {
     case "loaded":
       if (data.id !== loadRequest) return;
       loadRequest = null;
-      loaded = { name: data.name, range: [data.info.range_min, data.info.range_max] };
+      loaded = { name: data.name, range: [data.info.range_min, data.info.range_max], info: data.info };
       fileName.textContent = data.name;
-      fileDetails.textContent = `${data.info.size}³ red-fastest lattice · ${data.info.rows.toLocaleString()} vertices · input ${data.info.range_min}–${data.info.range_max}`;
+      workingSize.value = String(data.info.size);
+      outputSize.value = String(data.info.output_size);
+      fileDetails.textContent = `${sourceDescription(data.info)} · working ${data.info.size}³ · input ${data.info.range_min}–${data.info.range_max}`;
+      resolutionDetails.textContent = `Working ${data.info.size}³ · output ${data.info.output_size}³ · ${data.info.rows.toLocaleString()} working vertices`;
       rangeNotice.hidden = !data.info.assumed_range;
       rangeNotice.textContent = "No input range was declared. The editor uses 0 to 1.";
       updateSliceLabel(); drawPixels(beforeCanvas, null); drawPixels(afterCanvas, null);
       showControls(data.controls);
       updateFit(0, "Ready to fit"); status("LUT loaded. Fit the controls or start editing.");
       queueRender();
+      break;
+    case "resolution":
+      if (!loaded) return;
+      loaded.info = { ...loaded.info, ...data.info };
+      workingSize.value = String(data.info.working_size);
+      outputSize.value = String(data.info.output_size);
+      resolutionDetails.textContent = `Working ${data.info.working_size}³ · output ${data.info.output_size}³ · ${data.info.working_rows.toLocaleString()} working vertices`;
+      if (data.kind === "working") {
+        updateFit(0, "Working grid changed · ready to refit");
+        status("Working grid changed. Fit the controls or continue editing.");
+        invalidateRender();
+        queueRender();
+      } else status(`Output grid set to ${data.info.output_size}³.`);
       break;
     case "controls":
       showControls(data.controls);
@@ -353,6 +438,7 @@ function response(event: MessageEvent<Response>) {
         const step = Math.min(data.fit.step, data.fit.max_steps);
         const backend = data.backend === "webgpu" ? "WebGPU" : "WASM CPU";
         updateFit(data.fit.progress, `${backend} · start ${data.fit.start + 1} of ${data.fit.starts} · step ${step}/${data.fit.max_steps}`);
+        status(`Fitting · ${fitPercent.textContent} · start ${data.fit.start + 1} of ${data.fit.starts}`);
       }
       break;
     case "fitted":
@@ -362,7 +448,7 @@ function response(event: MessageEvent<Response>) {
       status("Fit applied. Adjust the controls or export the repaired cube."); queueRender();
       break;
     case "cancelled":
-      activeFit = null; updateFit(0, "Fit cancelled"); setBusyControls(); queueRender();
+      activeFit = null; updateFit(0, "Fit cancelled"); status("Fit cancelled."); setBusyControls(); queueRender();
       break;
     case "rendered":
       if (!render || pendingEdits.size || render.slice !== Number(slice.value)) { if (renderWanted) queueRender(); return; }
@@ -378,6 +464,7 @@ function response(event: MessageEvent<Response>) {
       if (data.operation === "render") { if (render?.slice === Number(slice.value)) renderError(data.message); }
       else if (data.operation === "fit") { if (data.id !== activeFit) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); queueRender(); }
       else if (data.operation === "load") { loadRequest = null; status(data.message, true); queueRender(); }
+      else if (data.operation === "resolution") status(data.message, true);
       else if (data.operation === "export") status(data.message, true);
       else renderError(data.message);
       setBusyControls();
@@ -393,6 +480,58 @@ worker.addEventListener("error", error => {
   renderError(error.message || "Could not start the Rust/WASM worker.");
 });
 
+for (const button of pageButtons) button.addEventListener("click", () => showPage(button.dataset.pageTab!));
+workingSize.addEventListener("change", () => {
+  flushEdits();
+  revision += 1;
+  invalidateRender();
+  updateFit(0, "Working grid changed · ready to refit");
+  status("Updating working grid…");
+  send({ type: "resolution", kind: "working", size: Number(workingSize.value) });
+});
+outputSize.addEventListener("change", () => {
+  send({ type: "resolution", kind: "output", size: Number(outputSize.value) });
+});
+for (const button of setupButtons) button.addEventListener("click", () => {
+  diagrams.cancelDrag();
+  for (const tab of setupButtons) {
+    if (tab === button) tab.setAttribute("aria-current", "true");
+    else tab.removeAttribute("aria-current");
+  }
+  for (const panel of setupPanels) panel.hidden = panel.dataset.setupPanel !== button.dataset.setupTab;
+});
+gradeStage.addEventListener("change", () => { gradeAnchor = 0; showDiagram(); showGradePage(); });
+function turnGradePage(offset: number) {
+  const { page, pages, size } = gradeBatch();
+  gradeAnchor = Math.max(0, Math.min(pages - 1, page + offset)) * size;
+  showGradePage();
+}
+gradePrev.addEventListener("click", () => turnGradePage(-1));
+gradeNext.addEventListener("click", () => turnGradePage(1));
+new ResizeObserver(() => {
+  const index = latestControls.filter(control => control.stage === gradeStage.value).findIndex(control => {
+    const entry = controlRows.get(control.index);
+    return entry?.number === document.activeElement || entry?.range === document.activeElement;
+  });
+  if (index !== -1) gradeAnchor = index;
+  showGradePage();
+}).observe(controlsRoot);
+window.addEventListener("resize", () => diagrams.cancelDrag());
+
+// Safari can shrink the visual viewport for the keyboard without resizing CSS viewport units.
+const visualViewport = window.visualViewport;
+function fitKeyboardViewport() {
+  const editing = document.activeElement instanceof HTMLInputElement && document.activeElement.type === "number";
+  const reduced = visualViewport && editing && visualViewport.scale === 1 && visualViewport.height + 1 < window.innerHeight;
+  shell.toggleAttribute("data-keyboard", Boolean(reduced));
+  if (reduced) shell.style.setProperty("--visible-height", `${visualViewport.height}px`);
+  else shell.style.removeProperty("--visible-height");
+}
+visualViewport?.addEventListener("resize", () => { diagrams.cancelDrag(); fitKeyboardViewport(); });
+shell.addEventListener("focusin", fitKeyboardViewport);
+shell.addEventListener("focusout", () => requestAnimationFrame(fitKeyboardViewport));
+shell.addEventListener("gesturestart", event => event.preventDefault());
+
 loadButton.addEventListener("click", () => cubeInput.click());
 cubeInput.addEventListener("change", () => {
   const file = cubeInput.files?.[0];
@@ -403,6 +542,7 @@ cubeInput.addEventListener("change", () => {
     try {
       const contents = await file.text();
       if (selection !== uploadSequence) return;
+      diagrams.cancelDrag();
       flushEdits(); activeFit = null; revision += 1;
       loadRequest = send({ type: "load", name: file.name, text: contents });
       invalidateRender(); status("Opening LUT…");
@@ -413,12 +553,13 @@ cubeInput.addEventListener("change", () => {
 for (const button of modeButtons) button.addEventListener("click", () => {
   const next = button.dataset.mode as FitMode;
   if (next === mode) return;
+  diagrams.cancelDrag();
   flushEdits(); mode = next;
   modeButtons.forEach(item => {
-    const selected = item === button;
-    item.classList.toggle("selected", selected); item.setAttribute("aria-pressed", String(selected));
+    item.setAttribute("aria-pressed", String(item === button));
   });
-  outputDiagram.hidden = mode === "open";
+  if (mode === "open" && gradeStage.value === "Output") { gradeStage.value = "Linear"; gradeAnchor = 0; }
+  showDiagram();
   controlsHeading.textContent = `${mode === "open" ? "Open" : "Display"} controls`;
   byId("mode-description").textContent = mode === "open" ? "Scene-linear fit" : "AP1 limiting · ACES 2.0 Rec.709 BT.1886";
   updateFit(0, "Ready to fit");
@@ -428,6 +569,7 @@ for (const button of modeButtons) button.addEventListener("click", () => {
 slice.addEventListener("input", () => { updateSliceLabel(); invalidateRender(); queueRender(); });
 fitButton.addEventListener("click", () => {
   if (!loaded || activeFit !== null) return;
+  diagrams.cancelDrag();
   flushEdits(); revision += 1;
   activeFit = send({ type: "fit" });
   invalidateRender(); updateFit(0, "Starting fit…"); status("Fitting the selected mode.");
@@ -435,11 +577,11 @@ fitButton.addEventListener("click", () => {
 cancelButton.addEventListener("click", () => {
   if (activeFit === null) return;
   revision += 1; send({ type: "cancel" });
-  updateFit(0, "Cancelling…"); cancelButton.disabled = true;
+  updateFit(0, "Cancelling…"); status("Cancelling fit…"); cancelButton.disabled = true;
 });
-resetButton.addEventListener("click", () => { flushEdits(); updateFit(0, "Controls reset"); changeGrade({ type: "reset" }); });
+resetButton.addEventListener("click", () => { diagrams.cancelDrag(); flushEdits(); updateFit(0, "Controls reset"); changeGrade({ type: "reset" }); });
 exportButton.addEventListener("click", () => { if (readyRender?.revision === revision) send({ type: "export" }); });
 
-updateSliceLabel(); outputDiagram.hidden = true;
+updateSliceLabel(); showDiagram();
 drawPixels(beforeCanvas, null); drawPixels(afterCanvas, null);
 updateDiagrams(); setBusyControls();

@@ -4,6 +4,8 @@ declare module "*perceptual_grade_lut_editor_wasm.js" {
   export class LutEditor {
     constructor();
     load_cube(text: string): string;
+    set_resolution(kind: string, size: number): string;
+    resolution_json(): string;
     set_mode(mode: string): void;
     set_codec(side: string, gamut: string, transfer: string, eiStops: number): void;
     controls_json(): string;

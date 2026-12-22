@@ -98,6 +98,44 @@ static_site(
     visibility = ["PUBLIC"],
 )
 
+python_library(
+    name = "publish_code",
+    srcs = {"publish.py": "tools/publish.py"},
+    base_module = "perceptual_grade_lut_editor_publish",
+    deps = ["//tools/web-build:site_publish"],
+)
+
+python_library(
+    name = "publish_resources",
+    base_module = "perceptual_grade_lut_editor_publish",
+    resources = {
+        _ARCHIVE: ":site",
+        "manifest.json": ":site[manifest]",
+    },
+)
+
+# Build the completed ZIP through remote execution, then replace the local
+# website checkout's editor directory on the client.
+python_binary(
+    name = "publish",
+    main_module = "perceptual_grade_lut_editor_publish.publish",
+    visibility = ["PUBLIC"],
+    deps = [
+        ":publish_code",
+        ":publish_resources",
+    ],
+)
+
+python_test(
+    name = "publish_test",
+    srcs = {"test_publish.py": "tests/test_publish.py"},
+    base_module = "tests.perceptual_grade_lut_editor_publish",
+    deps = [
+        ":publish_code",
+        ":publish_resources",
+    ],
+)
+
 [python_test(
     name = name,
     srcs = {"test_browser.py": "tests/test_browser.py"},

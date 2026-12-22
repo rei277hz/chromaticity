@@ -2,7 +2,7 @@ import type { Control } from "./wasm_bridge";
 
 type Point = [number, number];
 type Edit = { index: number; value: number };
-type Hooks = { edit: (edits: Edit[]) => void; focus: (index: number) => void };
+type Hooks = { edit: (edits: Edit[]) => void; focus: (index: number, touch: boolean) => void };
 type Handle = { point: Point; name: string; indices: number[]; drag: (point: Point) => Edit[]; radius?: number };
 const DEG = Math.PI / 180;
 const WHITE = [0.3127, 0.3290] as const;
@@ -45,7 +45,7 @@ export class StageDiagrams {
   private settings = new Map<string, Control>();
   private trace: Float32Array | null = null;
   private selected = [-1, -1, -1, -1];
-  private drag: { canvas: HTMLCanvasElement; stage: number; id: number; press: Point; handle: Handle; original: Edit[]; moved: boolean } | null = null;
+  private drag: { canvas: HTMLCanvasElement; stage: number; id: number; press: Point; handle: Handle; original: Edit[]; moved: boolean; touch: boolean } | null = null;
 
   constructor(private readonly hooks: Hooks) {
     this.canvases.forEach((canvas, stage) => {
@@ -53,19 +53,20 @@ export class StageDiagrams {
       canvas.addEventListener("pointerdown", event => this.press(event, stage));
       canvas.addEventListener("pointermove", event => this.move(event, stage));
       canvas.addEventListener("pointerup", event => { if (this.drag?.id === event.pointerId) this.finish(false); });
-      canvas.addEventListener("pointercancel", event => { if (this.drag?.id === event.pointerId) this.finish(true); });
-      canvas.addEventListener("lostpointercapture", event => { if (this.drag?.id === event.pointerId) this.finish(true); });
+      canvas.addEventListener("pointercancel", event => { if (this.drag?.id === event.pointerId) this.cancelDrag(); });
+      canvas.addEventListener("lostpointercapture", event => { if (this.drag?.id === event.pointerId) this.cancelDrag(); });
+      canvas.addEventListener("contextmenu", event => event.preventDefault());
       canvas.tabIndex = 0;
       canvas.addEventListener("keydown", event => {
         if (event.key === "Enter" || event.key === " ") {
           const handle = this.handles[stage].find(item => item.indices.includes(this.selected[stage])) ?? this.handles[stage][0];
-          if (handle) { event.preventDefault(); this.hooks.focus(handle.indices[0]); }
+          if (handle) { event.preventDefault(); this.hooks.focus(handle.indices[0], false); }
         }
       });
     });
     window.addEventListener("keydown", event => {
       if (!this.drag) return;
-      if (event.key === "Escape") { event.preventDefault(); this.finish(true); }
+      if (event.key === "Escape") { event.preventDefault(); this.cancelDrag(); }
     });
   }
 
@@ -74,6 +75,8 @@ export class StageDiagrams {
     this.trace = trace;
     this.canvases.forEach((canvas, stage) => this.draw(canvas, stage));
   }
+
+  cancelDrag() { this.finish(true); }
 
   private value(name: string, fallback = 0) { return this.settings.get(name)?.value ?? fallback; }
 
@@ -99,7 +102,7 @@ export class StageDiagrams {
     const handle = this.nearest(stage, press);
     if (!handle) return;
     const original = [...this.settings.values()].filter(control => handle.indices.includes(control.index)).map(control => ({ index: control.index, value: control.value }));
-    this.drag = { canvas, stage, id: event.pointerId, press, handle, original, moved: false };
+    this.drag = { canvas, stage, id: event.pointerId, press, handle, original, moved: false, touch: event.pointerType === "touch" };
     this.selected[stage] = handle.indices[0];
     this.readouts[stage].textContent = handle.name;
     canvas.setPointerCapture(event.pointerId);
@@ -130,7 +133,7 @@ export class StageDiagrams {
     if (drag.canvas.hasPointerCapture(drag.id)) drag.canvas.releasePointerCapture(drag.id);
     drag.canvas.style.cursor = "default";
     if (restore && drag.moved) this.hooks.edit(drag.original);
-    else if (!restore && !drag.moved) this.hooks.focus(drag.handle.indices[0]);
+    else if (!restore && !drag.moved) this.hooks.focus(drag.handle.indices[0], drag.touch);
   }
 
   private handle(stage: number, context: CanvasRenderingContext2D, point: Point, caption: string, names: string[], update: (point: Point) => number[], shape: "circle" | "diamond" = "circle") {
