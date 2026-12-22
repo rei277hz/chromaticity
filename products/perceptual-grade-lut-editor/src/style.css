@@ -18,8 +18,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
-body { touch-action: none; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: var(--bg); touch-action: none; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .45; }
@@ -73,7 +72,7 @@ figure { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 2px; min-w
   min-width: 0;
   min-height: 0;
 }
-.slice-image canvas { display: block; width: min(100cqw, 100cqh); height: auto; aspect-ratio: 1; border-radius: 3px; background: #0d0f13; }
+.slice-image img { display: block; width: min(100cqw, 100cqh); height: auto; aspect-ratio: 1; border-radius: 3px; background: #0d0f13; }
 figcaption { color: var(--muted); font-size: 11px; }
 .slice-footer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px; }
 .slice-footer output { color: var(--text); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; max-width: 8ch; }

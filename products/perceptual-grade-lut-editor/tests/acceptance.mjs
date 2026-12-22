@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { inflateSync } from "node:zlib";
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -54,6 +55,50 @@ async function setControls(page, values) {
   }, values);
 }
 const currentRender = page => page.waitForFunction(() => document.querySelector("#export-button")?.disabled === false);
+
+async function displayedPng(page, id) {
+  const bytes = await page.locator(`#${id}`).evaluate(async image => {
+    const response = await fetch(image.currentSrc || image.src);
+    return Array.from(new Uint8Array(await response.arrayBuffer()));
+  });
+  const png = Buffer.from(bytes);
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `${id} PNG signature`);
+  const chunks = new Map();
+  let offset = 8;
+  while (offset < png.length) {
+    const length = png.readUInt32BE(offset);
+    const name = png.toString("ascii", offset + 4, offset + 8);
+    chunks.set(name, Buffer.concat([chunks.get(name) ?? Buffer.alloc(0), png.subarray(offset + 8, offset + 8 + length)]));
+    offset += length + 12;
+  }
+  const ihdr = chunks.get("IHDR");
+  assert.ok(ihdr, `${id} PNG IHDR`);
+  const width = ihdr.readUInt32BE(0), height = ihdr.readUInt32BE(4), depth = ihdr[8], colorType = ihdr[9];
+  assert.deepEqual([width, height, depth, colorType], [256, 256, 16, 2], `${id} Rec.2020/PQ format`);
+  assert.deepEqual([...chunks.get("cICP")], [9, 16, 0, 1], `${id} Rec.2020 cICP`);
+  assert.equal(chunks.has("iCCP"), false, `${id} HDR PNG must not carry an ICC profile`);
+  const raw = inflateSync(chunks.get("IDAT"));
+  const stride = 1 + width * 3 * 2;
+  assert.equal(raw.length, stride * height, `${id} PNG payload length`);
+  for (let y = 0; y < height; y += 1) assert.equal(raw[y * stride], 0, `${id} PNG filter`);
+  return {
+    generation: await page.locator(`#${id}`).getAttribute("data-image-generation"),
+    src: await page.locator(`#${id}`).getAttribute("src"),
+    samples: Array.from({ length: width * height * 3 }, (_, index) => raw.readUInt16BE(
+      Math.floor(index / (width * 3)) * stride + 1 + (index % (width * 3)) * 2,
+    )),
+    pixel(x, y) {
+      const start = y * stride + 1 + x * 6;
+      return [raw.readUInt16BE(start), raw.readUInt16BE(start + 2), raw.readUInt16BE(start + 4)];
+    },
+  };
+}
+function pqSample(value) {
+  const linear = Math.max(0, Math.min(10, value * 2.03)) * 100 / 10000;
+  const powered = linear ** (2610 / 16384);
+  const encoded = ((3424 / 4096 + (2413 / 128) * powered) / (1 + (2392 / 128) * powered)) ** (2523 / 32);
+  return Math.round(encoded * 65535);
+}
 function identityCube(size = 33) {
   const cube = ["TITLE identity", `LUT_3D_SIZE ${size}`, "LUT_3D_INPUT_RANGE -0.125 1.125"];
   for (let b = 0; b < size; b += 1) {
@@ -78,6 +123,23 @@ function combinedCube() {
   }
   return Buffer.from(rows.join("\n"));
 }
+function vectorDomainCube() {
+  const rows = [
+    'TITLE "Independent channel domains"',
+    "DOMAIN_MIN 0 -1 0",
+    "DOMAIN_MAX 1 2 1",
+    "LUT_3D_SIZE 2",
+    "VENDOR_METADATA tolerated before data",
+    "LUT_IN_VIDEO_RANGE",
+    "LUT_OUT_VIDEO_RANGE",
+  ];
+  for (let b = 0; b < 2; b += 1) {
+    for (let g = 0; g < 2; g += 1) {
+      for (let r = 0; r < 2; r += 1) rows.push(`${r} ${g} ${b}`);
+    }
+  }
+  return Buffer.from(rows.join("\n"));
+}
 
 async function assertFixedViewport(page, mobile) {
   const layout = await page.evaluate(() => {
@@ -87,9 +149,11 @@ async function assertFixedViewport(page, mobile) {
     const visuals = document.querySelector("#editor-visuals").getBoundingClientRect();
     const canvases = [...document.querySelectorAll("#editor-visuals canvas")]
       .filter(canvas => canvas.getClientRects().length);
+    const slices = [...document.querySelectorAll("#editor-visuals img")]
+      .filter(image => image.getClientRects().length);
     const activePanels = [...document.querySelectorAll("[data-page-panel]")]
       .filter(panel => panel.getClientRects().length);
-    const content = [document.querySelector("#page-nav"), ...canvases, ...activePanels,
+    const content = [document.querySelector("#page-nav"), ...canvases, ...slices, ...activePanels,
       ...document.querySelectorAll("[data-setup-panel], #control-groups .control, #grade-pagination")]
       .filter(element => element.getClientRects().length);
     const outside = content.filter(element => {
@@ -108,7 +172,7 @@ async function assertFixedViewport(page, mobile) {
       width: innerWidth, height: innerHeight, scale: visualViewport.scale,
       docWidth: documentBox.scrollWidth, docHeight: documentBox.scrollHeight,
       shell: shell.getBoundingClientRect().height,
-      canvases: canvases.map(canvas => canvas.id), activePanels: activePanels.length,
+      canvases: canvases.map(canvas => canvas.id), slices: slices.map(image => image.id), activePanels: activePanels.length,
       navAbove: nav.bottom <= visuals.top + 1, navBelow: nav.top >= visuals.bottom - 1,
       outside, scrollable,
     };
@@ -121,8 +185,173 @@ async function assertFixedViewport(page, mobile) {
   assert.deepEqual(layout.outside, [], description);
   assert.deepEqual(layout.scrollable, [], description);
   assert.equal(mobile ? layout.navBelow : layout.navAbove, true, description);
-  assert.ok(layout.canvases.includes("slice-before") && layout.canvases.includes("slice-after"), description);
+  assert.deepEqual(layout.slices.sort(), ["slice-after", "slice-before"], description);
   assert.equal(layout.canvases.filter(id => id.endsWith("-diagram")).length, 1, description);
+}
+
+async function assertDisplayedPair(page, expectedGeneration) {
+  const before = await displayedPng(page, "slice-before");
+  const after = await displayedPng(page, "slice-after");
+  assert.ok(before.src && after.src, "Both current slices should be visible PNG images");
+  assert.equal(before.generation, after.generation, "Before and After must publish atomically");
+  if (expectedGeneration !== undefined)
+    assert.equal(before.generation, String(expectedGeneration), "The displayed pair should match the requested render generation");
+  return { before, after };
+}
+
+async function checkSliceReplacement(page) {
+  const oldPair = await assertDisplayedPair(page);
+  await page.evaluate(generation => { window.__sliceOldGeneration = generation; }, oldPair.before.generation);
+  await page.evaluate(() => {
+    const nativeDecode = HTMLImageElement.prototype.decode;
+    const pending = [];
+    window.__sliceDecodeGate = {
+      started: 0,
+      pending,
+      nativeDecode,
+      release(index) {
+        const item = pending[index];
+        if (!item || item.released) throw new Error(`No pending image decode ${index}`);
+        item.released = true;
+        void nativeDecode.call(item.image).then(item.resolve, item.reject);
+      },
+    };
+    HTMLImageElement.prototype.decode = function () {
+      const gate = window.__sliceDecodeGate;
+      if (!gate || !gate.hold) return nativeDecode.call(this);
+      gate.started += 1;
+      return new Promise((resolve, reject) => pending.push({ image: this, resolve, reject, released: false }));
+    };
+    window.__sliceDecodeGate.hold = true;
+  });
+
+  await setRange(page.locator("#slice-j"), 0.41);
+  await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 2, null, { timeout: 10000 });
+  assert.equal(await page.locator(".preview-panel").getAttribute("aria-busy"), "true");
+  const pendingPair = await assertDisplayedPair(page, oldPair.before.generation);
+  assert.deepEqual([pendingPair.before.src, pendingPair.after.src], [oldPair.before.src, oldPair.after.src],
+    "The last fully decoded pair must remain visible while replacement images decode");
+
+  await page.evaluate(() => window.__sliceDecodeGate.release(0));
+  await page.waitForFunction(() => window.__sliceDecodeGate.pending[0]?.released, null, { timeout: 10000 });
+  assert.deepEqual(await page.locator("#slice-before").getAttribute("src"), oldPair.before.src,
+    "One decoded replacement must not publish half of the new pair");
+  assert.deepEqual(await page.locator("#slice-after").getAttribute("src"), oldPair.after.src,
+    "One decoded replacement must not publish half of the new pair");
+
+  await page.evaluate(() => window.__sliceDecodeGate.release(1));
+  await page.waitForFunction(() => {
+    const before = document.querySelector("#slice-before");
+    const after = document.querySelector("#slice-after");
+    return before.dataset.imageGeneration && before.dataset.imageGeneration === after.dataset.imageGeneration &&
+      before.dataset.imageGeneration !== window.__sliceOldGeneration;
+  }, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false");
+  const newPair = await assertDisplayedPair(page);
+  assert.notEqual(newPair.before.src, oldPair.before.src);
+  assert.notEqual(newPair.after.src, oldPair.after.src);
+
+  // A superseding slice request must prevent a late pair from the first
+  // request from becoming visible. Release the first pair, then hold the
+  // second pair until its two replacements are ready.
+  await page.evaluate(() => {
+    const gate = window.__sliceDecodeGate;
+    gate.pending.splice(0);
+    gate.started = 0;
+    gate.hold = true;
+  });
+  await setRange(page.locator("#slice-j"), 0.2);
+  await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 2, null, { timeout: 10000 });
+  await setRange(page.locator("#slice-j"), 0.8);
+  await page.evaluate(() => { window.__sliceDecodeGate.release(0); window.__sliceDecodeGate.release(1); });
+  await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 4, null, { timeout: 10000 });
+  const stalePair = await assertDisplayedPair(page, newPair.before.generation);
+  await page.evaluate(() => { window.__sliceDecodeGate.release(2); window.__sliceDecodeGate.release(3); });
+  await page.waitForFunction(() => document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false", null, { timeout: 10000 });
+  const latestPair = await assertDisplayedPair(page);
+  assert.notEqual(latestPair.before.generation, stalePair.before.generation,
+    "A late decode from an obsolete slice request must not publish as current");
+
+  const failedPair = latestPair;
+  await page.evaluate(() => {
+    const gate = window.__sliceDecodeGate;
+    gate.hold = false;
+    const nativeDecode = gate.nativeDecode;
+    let rejected = false;
+    let decodeCount = 0;
+    HTMLImageElement.prototype.decode = function () {
+      decodeCount += 1;
+      if (decodeCount === 2 && !rejected) {
+        rejected = true;
+        return Promise.reject(new Error("acceptance decode failure"));
+      }
+      return nativeDecode.call(this);
+    };
+  });
+  await setRange(page.locator("#slice-j"), 0.63);
+  await page.waitForFunction(() => document.querySelector("#message")?.classList.contains("error-message"), null, { timeout: 10000 });
+  await page.waitForFunction(generation => document.querySelector("#slice-after")?.dataset.imageGeneration !== generation,
+    failedPair.after.generation, { timeout: 10000 });
+  const decodeErrorBefore = await displayedPng(page, "slice-before");
+  const decodeErrorAfter = await displayedPng(page, "slice-after");
+  assert.equal(decodeErrorBefore.src, failedPair.before.src, "A decode error keeps the last Before image");
+  assert.notEqual(decodeErrorAfter.src, failedPair.after.src, "A decode error publishes the magenta After diagnostic");
+  const diagnostic = decodeErrorAfter.pixel(0, 0);
+  assert.equal(diagnostic[1], 0, "The decode error diagnostic is magenta");
+  assert.ok(diagnostic[0] > 0 && diagnostic[2] > 0, "The decode error diagnostic preserves red and blue");
+  assert.deepEqual(diagnostic, [pqSample(10), pqSample(0), pqSample(10)], "The diagnostic uses the HDR color picker PQ sample mapping");
+
+  await page.evaluate(() => {
+    window.__sliceDecodeGate.hold = false;
+    HTMLImageElement.prototype.decode = window.__sliceDecodeGate.nativeDecode;
+  });
+  await setRange(page.locator("#slice-j"), 0.64);
+  await currentRender(page);
+  return await assertDisplayedPair(page);
+}
+
+async function checkDoubleTapDoesNotZoom(page) {
+  const gradeTab = pageButton(page, "grade");
+  const gradeBounds = await gradeTab.boundingBox();
+  assert.ok(gradeBounds, "The Grade tab should be available for touch input");
+  const x = gradeBounds.x + gradeBounds.width / 2;
+  const y = gradeBounds.y + gradeBounds.height / 2;
+  await gradeTab.evaluate(button => { button.dataset.acceptanceClicks = "0"; });
+  await gradeTab.evaluate(button => button.addEventListener("click", () => {
+    button.dataset.acceptanceClicks = String(Number(button.dataset.acceptanceClicks) + 1);
+  }));
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await page.touchscreen.tap(x, y);
+    assert.equal(await page.locator('[data-page-panel="grade"]').isVisible(), true, "A single tap should activate the Grade tab");
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => visualViewport.scale), 1, `Double tap ${attempt + 1} should not zoom the mobile viewport`);
+    assert.equal(await page.locator('[data-page-panel="grade"]').isVisible(), true, `Double tap ${attempt + 1} should preserve tab activation`);
+    assert.equal(await gradeTab.getAttribute("data-acceptance-clicks"), String(attempt + 1), `Only the first tap of pair ${attempt + 1} should activate the target`);
+    await page.waitForTimeout(350);
+  }
+
+  const client = await page.context().newCDPSession(page);
+  try {
+    await client.send("Input.synthesizePinchGesture", {
+      x: page.viewportSize().width / 2,
+      y: page.viewportSize().height / 2,
+      scaleFactor: 2,
+      relativeSpeed: 400,
+      gestureSourceType: "touch",
+    });
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => visualViewport.scale), 1, "Pinch gestures should not zoom the mobile viewport");
+  } finally {
+    await client.detach();
+  }
+
+  const setupBounds = await pageButton(page, "setup").boundingBox();
+  assert.ok(setupBounds, "The Setup tab should remain available after a double tap");
+  await page.touchscreen.tap(setupBounds.x + setupBounds.width / 2, setupBounds.y + setupBounds.height / 2);
+  assert.equal(await page.locator('[data-page-panel="setup"]').isVisible(), true, "Ordinary tab activation should still work after a double tap");
+  assert.equal(await page.evaluate(() => visualViewport.scale), 1);
 }
 
 async function assertOpenSlidersReachable(page) {
@@ -228,12 +457,15 @@ async function checkMobile(browserInstance, siteUrl) {
       const viewportRules = await mobile.locator('meta[name="viewport"]').getAttribute("content");
       assert.match(viewportRules, /\bwidth=device-width\b/);
       assert.match(viewportRules, /\binitial-scale=1(?:\.0)?\b/);
+      assert.match(viewportRules, /\bminimum-scale=1(?:\.0)?\b/);
       assert.match(viewportRules, /\bmaximum-scale=1(?:\.0)?\b/);
       assert.match(viewportRules, /\buser-scalable=no\b/);
+      assert.equal(await mobile.evaluate(() => getComputedStyle(document.documentElement).touchAction), "none");
       assert.equal(await mobile.locator('[data-page-panel="setup"]').isVisible(), true);
       assert.equal(await mobile.locator('[data-setup-panel="file"]').isVisible(), true);
       assert.equal(await mobile.locator("#cube-input").getAttribute("accept"), null);
       await assertFixedViewport(mobile, true);
+      if (viewport.width === 360) await checkDoubleTapDoesNotZoom(mobile);
       for (const side of ["input", "output"]) {
         await goSetup(mobile, side);
         await mobile.locator(`#${side}-transfer`).selectOption("ARRI LogC3");
@@ -286,7 +518,11 @@ async function captureIdentity(browserInstance, siteUrl, targetMode, expectedBac
     await currentRender(samplePage);
     assert.equal(await samplePage.locator("#render-status").getAttribute("data-grade-backend"), expectedBackend);
     assert.equal(await samplePage.locator("#render-status").getAttribute("data-slice-backend"), expectedBackend);
-    return await samplePage.locator("#slice-after").evaluate(canvas => Array.from(canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data));
+    const pair = await assertDisplayedPair(samplePage);
+    assert.equal(pair.before.samples.length, 256 * 256 * 3);
+    assert.equal(pair.after.samples.length, 256 * 256 * 3);
+    assert.notDeepEqual(pair.before.samples, pair.after.samples, `${targetMode} edits should change the After slice`);
+    return { before: pair.before.samples, after: pair.after.samples };
   } finally {
     await samplePage.close();
   }
@@ -348,6 +584,8 @@ try {
   assert.match(await page.locator("#range-notice").textContent(), /declared|uses|assum/i);
   assert.equal(await page.locator("#fit-button").isEnabled(), true);
   assert.equal(await page.locator("#fit-status").textContent(), "Ready to fit");
+  await currentRender(page);
+  await checkSliceReplacement(page);
 
   if (webgpuMode) {
     const cpuBrowser = await chromium.launch({
@@ -359,17 +597,21 @@ try {
       for (const targetMode of ["open", "display"]) {
         const cpu = await captureIdentity(cpuBrowser, siteUrl, targetMode, "wasm");
         const gpu = await captureIdentity(browser, siteUrl, targetMode, "webgpu");
-        assert.equal(gpu.length, cpu.length);
-        let maximumDifference = 0;
-        let totalDifference = 0;
-        for (let i = 0; i < cpu.length; i += 1) {
-          const difference = Math.abs(gpu[i] - cpu[i]);
-          maximumDifference = Math.max(maximumDifference, difference);
-          totalDifference += difference;
+        for (const image of ["before", "after"]) {
+          assert.equal(gpu[image].length, cpu[image].length);
+          let maximumDifference = 0;
+          let totalDifference = 0;
+          for (let i = 0; i < cpu[image].length; i += 1) {
+            const difference = Math.abs(gpu[image][i] - cpu[image][i]);
+            maximumDifference = Math.max(maximumDifference, difference);
+            totalDifference += difference;
+          }
+          const meanDifference = totalDifference / cpu[image].length;
+          // PQ expands small float32 differences near black into a few 16 bit
+          // code values. Keep the parity bound tight while allowing that transfer.
+          assert.ok(maximumDifference <= 8, `${targetMode} ${image} WebGPU pixel mismatch: max ${maximumDifference}, mean ${meanDifference}`);
+          assert.ok(meanDifference < 0.5, `${targetMode} ${image} WebGPU pixel mean error ${meanDifference}`);
         }
-        const meanDifference = totalDifference / cpu.length;
-        assert.ok(maximumDifference <= 2, `${targetMode} WebGPU pixel mismatch: max ${maximumDifference}, mean ${meanDifference}`);
-        assert.ok(meanDifference < 0.05, `${targetMode} WebGPU pixel mean error ${meanDifference}`);
       }
     } finally {
       await cpuBrowser.close();
@@ -527,7 +769,37 @@ try {
   assert.equal(await page.locator("#output-size").inputValue(), "17");
   await currentRender(page);
 
+  await page.locator("#cube-input").setInputFiles({
+    name: "vector-domain.cube", mimeType: "text/plain", buffer: vectorDomainCube(),
+  });
+  await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "vector-domain.cube");
+  assert.equal(await page.locator("#working-size").inputValue(), "33");
+  assert.equal(await page.locator("#output-size").inputValue(), "33");
+  assert.match(await page.locator("#file-details").textContent(), /R 0.*G -1.*B 0/);
+  assert.match(await page.locator("#range-notice").textContent(), /preserved as metadata/);
+  await currentRender(page);
+  await goPage(page, "export");
+  const [domainDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#export-button").click(),
+  ]);
+  const domainExport = await readFile(await domainDownload.path(), "utf8");
+  assert.match(domainExport, /DOMAIN_MIN 0 -1 0/);
+  assert.match(domainExport, /DOMAIN_MAX 1 2 1/);
+  assert.match(domainExport, /LUT_IN_VIDEO_RANGE/);
+  assert.match(domainExport, /LUT_OUT_VIDEO_RANGE/);
+
   // A 65³ source can use a smaller fit/preview grid and a separate export grid.
+  await goSetup(page, "file");
+  await page.locator("#cube-input").setInputFiles({
+    name: "identity-8.cube", mimeType: "text/plain", buffer: identityCube(8),
+  });
+  await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "identity-8.cube");
+  assert.equal(await page.locator("#working-size").inputValue(), "33");
+  assert.equal(await page.locator("#output-size").inputValue(), "33");
+  assert.match(await page.locator("#file-details").textContent(), /8³ source/);
+  await currentRender(page);
+
   await page.locator("#cube-input").setInputFiles({
     name: "identity-65.cube", mimeType: "text/plain", buffer: identityCube(65),
   });

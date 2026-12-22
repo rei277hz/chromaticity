@@ -17,6 +17,13 @@ pub(crate) const TRANSFERS: [&str; 7] = [
 const D65: [f64; 2] = [0.3127, 0.3290];
 const ACES_WHITE: [f64; 2] = [0.32168, 0.33767];
 
+// XYZ-D65 to linear BT.2020 RGB, shared with the color-core output path.
+const XYZ_TO_REC2020: Mat = [
+    [1.7166511879712680, -0.3556707837763925, -0.2533662813736599],
+    [-0.6666843518324890, 1.6164812366349388, 0.0157685458139111],
+    [0.0176398574453108, -0.0427706132578085, 0.9421031212354739],
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Gamut { Rec709, Ap1, Arri3, Davinci, Sony3, Sony3Cine }
 
@@ -134,6 +141,10 @@ impl Codec {
         mat(self.to_xyz, encoded.map(|v| self.decode_channel(v)))
     }
 
+    pub(crate) fn decode_to_rec2020(self, encoded: Rgb) -> Rgb {
+        mat(XYZ_TO_REC2020, self.decode(encoded))
+    }
+
     pub(crate) fn encode(self, xyz: Rgb) -> Rgb {
         mat(self.from_xyz, xyz).map(|v| self.encode_channel(v))
     }
@@ -239,6 +250,16 @@ mod tests {
             let [x, y] = D65;
             for (actual, expected) in codec.decode([1.0; 3]).into_iter().zip([x / y, 1.0, (1.0 - x - y) / y]) {
                 assert!((actual - expected).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn d65_neutral_codes_remain_neutral_in_rec2020() {
+        let codec = Codec::parse("Rec.709", "Linear", 0.0).unwrap();
+        for gray in [0.0, 0.18, 1.0] {
+            for channel in codec.decode_to_rec2020([gray; 3]) {
+                assert!((channel - gray).abs() < 1e-12, "gray {gray} became {channel}");
             }
         }
     }

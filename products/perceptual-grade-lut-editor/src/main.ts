@@ -1,5 +1,6 @@
 import "./style.css";
 import { StageDiagrams } from "./stage_diagrams";
+import { magentaRec2020PqPng } from "./slice_png";
 import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Codec, type Control, type CubeInfo, type FitMode, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
 
 function byId<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
@@ -36,28 +37,31 @@ const outputSize = byId<HTMLSelectElement>("output-size");
 const resolutionDetails = byId("resolution-details");
 const slice = byId<HTMLInputElement>("slice-j");
 const sliceValue = byId<HTMLOutputElement>("slice-j-value");
-const beforeCanvas = byId<HTMLCanvasElement>("slice-before");
-const afterCanvas = byId<HTMLCanvasElement>("slice-after");
-const editedFigure = afterCanvas.closest("figure")!;
+const beforeImage = byId<HTMLImageElement>("slice-before");
+const afterImage = byId<HTMLImageElement>("slice-after");
+const editedFigure = afterImage.closest("figure")!;
+const previewPanel = document.querySelector<HTMLElement>(".preview-panel")!;
 const worker = new Worker(new URL("./fit_worker.ts", import.meta.url), { type: "module" });
 const pixelSide = 256;
-beforeCanvas.width = beforeCanvas.height = afterCanvas.width = afterCanvas.height = pixelSide;
 
 let initialized = false;
-let loaded: { name: string; range: [number, number]; info: CubeInfo } | null = null;
+let loaded: { name: string; range: { min: CubeInfo["range_min"]; max: CubeInfo["range_max"] }; info: CubeInfo } | null = null;
 let mode: FitMode = "open";
 let revision = 0;
 let sequence = 0;
 let uploadSequence = 0;
 let latestControls: Control[] = [];
 let activeFit: number | null = null;
-let lastRender: { id: number; revision: number; slice: number } | null = null;
+let lastRender: { id: number; revision: number; slice: number; serial: number } | null = null;
+let latestRenderSerial = 0;
 let readyRender: { revision: number; slice: number } | null = null;
 let renderWanted = false;
 let renderFrame = 0;
 let pendingEditFrame = 0;
 let loadRequest: number | null = null;
 let latestTrace: Float32Array | null = null;
+let imageGeneration = 0;
+let imageUrls: { before: string | null; after: string } | null = null;
 let gradeAnchor = 0;
 const pendingEdits = new Map<number, number>();
 const controlRows = new Map<number, { row: HTMLElement; range: HTMLInputElement; number: HTMLInputElement; meta: Control }>();
@@ -73,17 +77,58 @@ function status(text: string, error = false) {
   message.classList.toggle("error-message", error);
 }
 
-function drawPixels(canvas: HTMLCanvasElement, pixels: Float32Array | null, failure = false) {
-  const context = canvas.getContext("2d");
-  if (!context) return;
-  const image = context.createImageData(canvas.width, canvas.height);
-  for (let i = 0; i < image.data.length; i += 4) {
-    image.data[i] = failure ? 255 : pixels ? 255 * pixels[i] : 17;
-    image.data[i + 1] = failure ? 0 : pixels ? 255 * pixels[i + 1] : 19;
-    image.data[i + 2] = failure ? 255 : pixels ? 255 * pixels[i + 2] : 23;
-    image.data[i + 3] = pixels && Number.isFinite(pixels[i + 3]) ? 255 * pixels[i + 3] : 255;
+function imageBlob(bytes: Uint8Array) {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return new Blob([copy], { type: "image/png" });
+}
+
+async function decodeImage(url: string) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+}
+
+async function swapSliceImages(before: Uint8Array, after: Uint8Array, serial: number, coordinate: number): Promise<boolean> {
+  const next = { before: URL.createObjectURL(imageBlob(before)), after: URL.createObjectURL(imageBlob(after)) };
+  try {
+    await Promise.all([decodeImage(next.before), decodeImage(next.after)]);
+    if (serial !== latestRenderSerial || !loaded || Number(slice.value) !== coordinate) {
+      URL.revokeObjectURL(next.before); URL.revokeObjectURL(next.after);
+      return false;
+    }
+    beforeImage.src = next.before;
+    afterImage.src = next.after;
+    const generation = String(++imageGeneration);
+    beforeImage.dataset.imageGeneration = generation;
+    afterImage.dataset.imageGeneration = generation;
+    const old = imageUrls;
+    imageUrls = next;
+    if (old) {
+      queueMicrotask(() => { if (old.before) URL.revokeObjectURL(old.before); URL.revokeObjectURL(old.after); });
+    }
+    return true;
+  } catch (error) {
+    URL.revokeObjectURL(next.before); URL.revokeObjectURL(next.after);
+    throw error;
   }
-  context.putImageData(image, 0, 0);
+}
+
+async function replaceAfterWithMagenta(serial: number): Promise<void> {
+  const url = URL.createObjectURL(imageBlob(magentaRec2020PqPng(pixelSide, pixelSide)));
+  try {
+    await decodeImage(url);
+    if (serial !== latestRenderSerial) { URL.revokeObjectURL(url); return; }
+    afterImage.src = url;
+    const generation = String(++imageGeneration);
+    beforeImage.dataset.imageGeneration = generation;
+    afterImage.dataset.imageGeneration = generation;
+    const old = imageUrls;
+    imageUrls = { before: old?.before ?? null, after: url };
+    if (old) queueMicrotask(() => URL.revokeObjectURL(old.after));
+  } catch {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function setBusyControls() {
@@ -103,12 +148,19 @@ function setBusyControls() {
 }
 
 function updateSliceLabel() {
-  const [low, high] = loaded?.range ?? [0, 1];
+  const low = loaded?.range.min[2] ?? 0;
+  const high = loaded?.range.max[2] ?? 1;
   const value = low * (1 - Number(slice.value)) + high * Number(slice.value);
   sliceValue.value = `${Number(value.toPrecision(4))}`;
 }
 
+function formatRange(values: [number, number, number]) {
+  return values.map((value, channel) => `${["R", "G", "B"][channel]} ${Number(value.toPrecision(5))}`).join(" · ");
+}
+
 function invalidateRender() {
+  latestRenderSerial += 1;
+  previewPanel.setAttribute("aria-busy", "true");
   readyRender = null;
   delete renderStatus.dataset.gradeBackend;
   delete renderStatus.dataset.sliceBackend;
@@ -128,7 +180,8 @@ function queueRender() {
     if (!renderWanted || !loaded || lastRender || activeFit !== null || loadRequest !== null) return;
     renderWanted = false;
     const coordinate = Number(slice.value);
-    lastRender = { id: send({ type: "render", side: pixelSide, slice: coordinate }), revision, slice: coordinate };
+    latestRenderSerial += 1;
+    lastRender = { id: send({ type: "render", side: pixelSide, slice: coordinate }), revision, slice: coordinate, serial: latestRenderSerial };
   });
 }
 
@@ -139,10 +192,15 @@ function changeGrade(action: Action) {
   send(action);
 }
 
-function renderError(text: string) {
+function renderError(text: string, serial = latestRenderSerial) {
   readyRender = null;
+  latestTrace = null;
+  updateDiagrams();
   editedFigure.classList.remove("updating");
-  drawPixels(afterCanvas, null, true);
+  previewPanel.setAttribute("aria-busy", "true");
+  void replaceAfterWithMagenta(serial).finally(() => {
+    if (serial === latestRenderSerial) previewPanel.setAttribute("aria-busy", "false");
+  });
   renderStatus.textContent = "Render failed";
   status(text, true);
   setBusyControls();
@@ -371,6 +429,27 @@ function download(contents: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+async function presentRendered(data: Extract<Response, { type: "rendered" }>, render: NonNullable<typeof lastRender>) {
+  try {
+    const swapped = await swapSliceImages(data.before, data.after, render.serial, render.slice);
+    if (!swapped || render.serial !== latestRenderSerial || render.revision !== revision || pendingEdits.size) {
+      if (renderWanted) queueRender();
+      return;
+    }
+    latestTrace = data.trace;
+    readyRender = { revision: render.revision, slice: render.slice };
+    previewPanel.setAttribute("aria-busy", "false");
+    editedFigure.classList.remove("updating");
+    updateDiagrams();
+    renderStatus.dataset.gradeBackend = data.gradeBackend;
+    renderStatus.dataset.sliceBackend = data.sliceBackend;
+    renderStatus.textContent = `${data.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${data.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · current`;
+    setBusyControls();
+  } catch (error) {
+    if (render.serial === latestRenderSerial) renderError(error instanceof Error ? `Could not decode the new slice images: ${error.message}` : "Could not decode the new slice images.", render.serial);
+  }
+}
+
 function response(event: MessageEvent<Response>) {
   const data = event.data;
   if (data.type === "ready") {
@@ -396,15 +475,18 @@ function response(event: MessageEvent<Response>) {
     case "loaded":
       if (data.id !== loadRequest) return;
       loadRequest = null;
-      loaded = { name: data.name, range: [data.info.range_min, data.info.range_max], info: data.info };
+      loaded = { name: data.name, range: { min: data.info.range_min, max: data.info.range_max }, info: data.info };
       fileName.textContent = data.name;
       workingSize.value = String(data.info.size);
       outputSize.value = String(data.info.output_size);
-      fileDetails.textContent = `${sourceDescription(data.info)} · working ${data.info.size}³ · input ${data.info.range_min}–${data.info.range_max}`;
+      fileDetails.textContent = `${sourceDescription(data.info)} · working ${data.info.size}³ · input ${formatRange(data.info.range_min)}–${formatRange(data.info.range_max)}`;
       resolutionDetails.textContent = `Working ${data.info.size}³ · output ${data.info.output_size}³ · ${data.info.rows.toLocaleString()} working vertices`;
-      rangeNotice.hidden = !data.info.assumed_range;
-      rangeNotice.textContent = "No input range was declared. The editor uses 0 to 1.";
-      updateSliceLabel(); drawPixels(beforeCanvas, null); drawPixels(afterCanvas, null);
+      rangeNotice.hidden = !data.info.assumed_range && !data.info.video_in && !data.info.video_out;
+      rangeNotice.textContent = [
+        data.info.assumed_range ? "No input range was declared. The editor uses 0 to 1." : "",
+        data.info.video_in || data.info.video_out ? "Video-range flags are preserved as metadata. The editor does not apply their conversion." : "",
+      ].filter(Boolean).join(" ");
+      updateSliceLabel();
       showControls(data.controls);
       updateFit(0, "Ready to fit"); status("LUT loaded. Fit the controls or start editing.");
       queueRender();
@@ -452,16 +534,11 @@ function response(event: MessageEvent<Response>) {
       break;
     case "rendered":
       if (!render || pendingEdits.size || render.slice !== Number(slice.value)) { if (renderWanted) queueRender(); return; }
-      drawPixels(beforeCanvas, data.before); drawPixels(afterCanvas, data.after);
-      latestTrace = data.after; readyRender = render; editedFigure.classList.remove("updating"); updateDiagrams();
-      renderStatus.dataset.gradeBackend = data.gradeBackend;
-      renderStatus.dataset.sliceBackend = data.sliceBackend;
-      renderStatus.textContent = `${data.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${data.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · current`;
-      setBusyControls();
+      void presentRendered(data, render);
       break;
     case "exported": download(data.contents); status("Repaired cube exported."); break;
     case "error":
-      if (data.operation === "render") { if (render?.slice === Number(slice.value)) renderError(data.message); }
+      if (data.operation === "render") { if (render?.slice === Number(slice.value)) renderError(data.message, render.serial); }
       else if (data.operation === "fit") { if (data.id !== activeFit) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); queueRender(); }
       else if (data.operation === "load") { loadRequest = null; status(data.message, true); queueRender(); }
       else if (data.operation === "resolution") status(data.message, true);
@@ -530,7 +607,30 @@ function fitKeyboardViewport() {
 visualViewport?.addEventListener("resize", () => { diagrams.cancelDrag(); fitKeyboardViewport(); });
 shell.addEventListener("focusin", fitKeyboardViewport);
 shell.addEventListener("focusout", () => requestAnimationFrame(fitKeyboardViewport));
-shell.addEventListener("gesturestart", event => event.preventDefault());
+const preventBrowserGesture = (event: Event) => event.preventDefault();
+for (const type of ["gesturestart", "gesturechange", "gestureend"] as const) {
+  document.addEventListener(type, preventBrowserGesture, { capture: true, passive: false });
+}
+const preventMultiTouchZoom = (event: TouchEvent) => {
+  if (event.touches.length > 1) {
+    lastTouchTap = null;
+    event.preventDefault();
+  }
+};
+let lastTouchTap: { target: EventTarget; time: number } | null = null;
+document.addEventListener("touchstart", preventMultiTouchZoom, { capture: true, passive: false });
+document.addEventListener("touchmove", preventMultiTouchZoom, { capture: true, passive: false });
+document.addEventListener("touchcancel", () => { lastTouchTap = null; }, { capture: true, passive: true });
+document.addEventListener("touchend", event => {
+  const now = performance.now();
+  const previous = lastTouchTap;
+  if (previous && previous.target === event.target && now - previous.time < 350) {
+    event.preventDefault();
+    lastTouchTap = null;
+    return;
+  }
+  lastTouchTap = { target: event.target!, time: now };
+}, { capture: true, passive: false });
 
 loadButton.addEventListener("click", () => cubeInput.click());
 cubeInput.addEventListener("change", () => {
@@ -583,5 +683,4 @@ resetButton.addEventListener("click", () => { diagrams.cancelDrag(); flushEdits(
 exportButton.addEventListener("click", () => { if (readyRender?.revision === revision) send({ type: "export" }); });
 
 updateSliceLabel(); showDiagram();
-drawPixels(beforeCanvas, null); drawPixels(afterCanvas, null);
 updateDiagrams(); setBusyControls();

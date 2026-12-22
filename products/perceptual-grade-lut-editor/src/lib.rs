@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::*;
 
 use codec::Codec;
-use cube::{Cube, SUPPORTED_SIZES};
+use cube::{Cube, Domain, SUPPORTED_SIZES};
 use fit::{Fit, Sample, Triple};
 use model::{controls, safe_white, slope_bound, ucs, PreparedGrade};
 
@@ -68,23 +68,26 @@ impl LutEditor {
 
     pub fn load_cube(&mut self, text: &str) -> Result<String, JsValue> {
         let cube = Cube::parse(text).map_err(js_error)?;
-        let [range_min, range_max] = cube.range();
+        let range = cube.range();
         let assumed_range = cube.declared_range.is_none();
         let source_size = cube.source_size();
         let source_1d_size = cube.source_1d_size();
-        let output_size = source_size.unwrap_or(cube.size);
+        let output_size = source_size.filter(|size| SUPPORTED_SIZES.contains(size)).unwrap_or(cube.size);
+        let (video_in, video_out) = cube.video_flags();
         self.cube = Some(cube);
         self.output_size = output_size;
         self.modes = [GradeState::new(Mode::Open), GradeState::new(Mode::Display)];
         self.changed();
         Ok(format!(
-            "{{\"size\":{},\"rows\":{},\"working_size\":{},\"working_rows\":{},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{output_size},\"range_min\":{range_min},\"range_max\":{range_max},\"assumed_range\":{assumed_range},\"one_d\":{},\"generation\":{}}}",
+            "{{\"size\":{},\"rows\":{},\"working_size\":{},\"working_rows\":{},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{output_size},\"range_min\":{},\"range_max\":{},\"assumed_range\":{assumed_range},\"one_d\":{},\"video_in\":{video_in},\"video_out\":{video_out},\"generation\":{}}}",
             self.cube.as_ref().unwrap().size,
             self.cube.as_ref().unwrap().values.len(),
             self.cube.as_ref().unwrap().size,
             self.cube.as_ref().unwrap().values.len(),
             source_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
             source_1d_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
+            array_json(range.min),
+            array_json(range.max),
             self.cube.as_ref().unwrap().has_one_d(),
             self.generation
         ))
@@ -260,6 +263,25 @@ impl LutEditor {
         self.render().map(|v| v.into_iter().flatten().collect())
     }
 
+    pub fn preview_rec2020(&self, encoded_rgb: &[f32]) -> Result<Vec<f32>, JsValue> {
+        if encoded_rgb.len() % 3 != 0 {
+            return Err(js_error("Preview colors must contain complete RGB triples"));
+        }
+        let mut output = Vec::with_capacity(encoded_rgb.len());
+        for color in encoded_rgb.chunks_exact(3) {
+            let encoded = [f64::from(color[0]), f64::from(color[1]), f64::from(color[2])];
+            if !finite(encoded) {
+                return Err(js_error("Preview contains a non-finite encoded RGB value"));
+            }
+            let rec2020 = self.output.decode_to_rec2020(encoded);
+            if !finite(rec2020) || rec2020.iter().any(|&v| !(v as f32).is_finite()) {
+                return Err(js_error("Output codec cannot represent a preview color"));
+            }
+            output.extend(rec2020.into_iter().map(|v| v as f32));
+        }
+        Ok(output)
+    }
+
     pub fn render_gpu_scene(&self) -> Result<Vec<f32>, JsValue> {
         let cube = self.cube()?;
         let mut output = Vec::with_capacity(cube.values.len() * 4);
@@ -330,14 +352,15 @@ impl LutEditor {
     fn state(&self) -> &GradeState { &self.modes[self.mode.index()] }
 
     fn resolution_metadata(&self) -> String {
-        let (working_size, working_rows, source_size, source_1d_size, one_d, range) = self.cube.as_ref().map_or((0, 0, None, None, false, [0.0, 1.0]), |cube| {
-            (cube.size, cube.values.len(), cube.source_size(), cube.source_1d_size(), cube.has_one_d(), cube.range())
+        let (working_size, working_rows, source_size, source_1d_size, one_d, range, video_in, video_out) = self.cube.as_ref().map_or((0, 0, None, None, false, Domain::unit(), false, false), |cube| {
+            let (video_in, video_out) = cube.video_flags();
+            (cube.size, cube.values.len(), cube.source_size(), cube.source_1d_size(), cube.has_one_d(), cube.range(), video_in, video_out)
         });
         format!(
-            "{{\"size\":{working_size},\"rows\":{working_rows},\"working_size\":{working_size},\"working_rows\":{working_rows},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{},\"one_d\":{one_d},\"range_min\":{},\"range_max\":{},\"assumed_range\":{}}}",
+            "{{\"size\":{working_size},\"rows\":{working_rows},\"working_size\":{working_size},\"working_rows\":{working_rows},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{},\"one_d\":{one_d},\"range_min\":{},\"range_max\":{},\"assumed_range\":{},\"video_in\":{video_in},\"video_out\":{video_out}}}",
             source_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
             source_1d_size.map_or_else(|| "null".to_owned(), |size| size.to_string()),
-            self.output_size, range[0], range[1], self.cube.as_ref().is_some_and(|cube| cube.declared_range.is_none())
+            self.output_size, array_json(range.min), array_json(range.max), self.cube.as_ref().is_some_and(|cube| cube.declared_range.is_none())
         )
     }
 
@@ -379,11 +402,7 @@ impl LutEditor {
         let grade = self.grade()?;
         let mut out = Vec::with_capacity(size * size * size);
         for i in 0..size * size * size {
-            let [min, max] = cube.range();
-            let coordinate = [i % size, (i / size) % size, i / (size * size)].map(|index| {
-                let t = index as f64 / (size - 1) as f64;
-                min * (1.0 - t) + max * t
-            });
+            let coordinate = cube.coordinate_for(size, i);
             let xyz = self.input.decode(coordinate);
             let graded = grade.apply(xyz);
             let output = self.output.encode(graded);
@@ -395,6 +414,8 @@ impl LutEditor {
         Ok(out)
     }
 }
+
+fn array_json(values: [f64; 3]) -> String { format!("[{}, {}, {}]", values[0], values[1], values[2]) }
 
 #[wasm_bindgen]
 pub fn aces_gpu_parameters() -> Vec<f32> {

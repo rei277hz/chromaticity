@@ -1,17 +1,18 @@
 # Perceptual Grade LUT Editor
 
-In **Setup**, load a `.cube` file, choose Open or Display mode, and set the input and output gamut and transfer. The editor accepts 17³, 33³, and 65³ 3D lattices, 1D LUTs, and combined 1D-plus-3D LUTs. The file stays in the browser. The working grid controls fitting and preview. It defaults to the uploaded 3D size, or 33³ for 1D-only input. Use **Fit controls** on the **Export** page, then open **Grade** to adjust the fitted values. Choose an independent output grid on **Export**. **Export repaired cube** evaluates the current Grade on that grid and writes a flattened 3D LUT.
+In **Setup**, load a `.cube` file, choose Open or Display mode, and set the input and output gamut and transfer. The parser accepts 1D tables from 2 through 65,536 rows, 3D lattices from 2³ through 256³, and combined 1D-plus-3D LUTs. Source grids outside the editor presets are resampled to 33³. The working and output grids can be set to 17³, 33³, or 65³. The file stays in the browser. Use **Fit controls** on the **Export** page, then open **Grade** to adjust the fitted values. Choose an independent output grid on **Export**. **Export repaired cube** evaluates the current Grade on that grid and writes a flattened 3D LUT.
 
 The Before and After LUT slices and the selected stage diagram stay visible on every page. In **Grade**, select a stage and use **Previous** and **Next** to step through its sliders. Tap a diagram handle to reach its slider directly, or drag it to edit the Grade. On phones, the page navigator sits at the bottom of the screen.
 
 ## Color and file conventions
 
-- The editor reads red-fastest 3D lattices and retains finite signed values. It composes a 1D shaper before a 3D lattice, or expands a 1D-only LUT to a neutral 3D target. Resampling uses linear interpolation for 1D tables and trilinear interpolation for 3D tables, with endpoint clamping. The outer input range is retained on export. An omitted outer range means 0 to 1.
+- The editor reads red-fastest 3D lattices and retains finite signed values. It supports Adobe/Iridas vector `DOMAIN_MIN` and `DOMAIN_MAX`, plus Resolve scalar `LUT_1D_INPUT_RANGE` and `LUT_3D_INPUT_RANGE`. Independent channel domains are applied per axis and retained in the repaired export. It composes a 1D shaper before a 3D lattice, or expands a 1D-only LUT to a neutral 3D target. Resampling uses linear interpolation for 1D tables and trilinear interpolation for 3D tables, with endpoint clamping. An omitted outer range means 0 to 1.
+- Resolve `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE` flags are retained in repaired exports and shown in Setup. Their numerical conversion is not applied by the editor.
 - Changing working resolution resamples the composed input LUT, updates the preview, and clears the fit score while retaining Grade settings. Changing output resolution leaves fitting and preview unchanged. A 1D-only input defaults to 33³ for both working and output grids.
 - Rec.709/Cineon input and Rec.709/Gamma 2.4 output are the initial selections. Set them to match the file's actual encoding. Sony S-Gamut3 and Sony S-Gamut3.Cine are separate gamut options.
 - Open mode fits the scene-referred result. Display mode applies the Grade's AP1 Output controls and the ACES 2.0 100-nit Rec.709 BT.1886 view. The selected output encoding applies to the result of that view. Mode changes preserve the controls for each mode separately.
 - The Grade reference is `alt_model.BASELINE` and its parent `control_hue.BASELINE` in [the fitting library](../../libraries/perceptual-grade-lut-fit/README.md). The editor weights every working-grid vertex equally in both modes. The study's photo weights and Display target masks are outside this fit, and DCTL and Blender clipboard handoff are deferred.
-- The preview shows RGB code values from the imported LUT and the current Grade. Use the blue input slider to move through the lattice. The Tone diagram shows the input landmarks and the Toning control profile.
+- The preview is a 16 bit RGB PNG in Rec.2020 with ST 2084 PQ encoding. It decodes each interpolated LUT sample with the selected output codec, converts XYZ-D65 to linear Rec.2020, and applies the HDR color picker PNG contract. The encoded After values remain available to the stage diagrams. Use the blue input slider to move through the lattice. The Tone diagram shows the input landmarks and the Toning control profile.
 
 ## Fitting and rendering
 
@@ -38,7 +39,7 @@ buck2 test --remote-only \
   //products/perceptual-grade-lut-editor:browser_gpu
 ```
 
-The GPU browser check runs Chromium with SwiftShader and compares the Open and Display previews with the WASM fallback. The CPU browser check also covers 1D and combined LUT flattening, 17³/33³/65³ grids, independent working and output resolutions, fixed-height navigation, generic-type `.cube` uploads, and touch diagram gestures in phone-sized viewports.
+The GPU browser check runs Chromium with SwiftShader and compares the Open and Display previews with the WASM fallback. The CPU browser check also covers vector and scalar input domains, header-first combined LUTs, non-preset source sizes, video-flag preservation, 1D flattening, 17³/33³/65³ working and output grids, fixed-height navigation, generic-type `.cube` uploads, touch diagram gestures, and double-tap zoom prevention in phone-sized viewports.
 
 ## Commit this product
 

@@ -4,7 +4,7 @@ export type Transfer = "Linear" | "Gamma 2.4" | "Cineon" | "S-Log3" | "ARRI LogC
 export type Codec = { gamut: Gamut; transfer: Transfer; eiStops: number };
 export type Side = "input" | "output";
 export type Control = { index: number; name: string; value: number; min: number; max: number; step: number; stage: string; default_value: number };
-export type CubeInfo = { size: number; rows: number; source_size: number | null; source_1d_size: number | null; output_size: number; working_size: number; working_rows: number; one_d: boolean; range_min: number; range_max: number; assumed_range: boolean };
+export type CubeInfo = { size: number; rows: number; source_size: number | null; source_1d_size: number | null; output_size: number; working_size: number; working_rows: number; one_d: boolean; range_min: [number, number, number]; range_max: [number, number, number]; assumed_range: boolean; video_in: boolean; video_out: boolean };
 export type FitProgress = { progress: number; step: number; max_steps: number; starts: number; start: number; done: boolean; loss: number | null };
 export type Backend = "webgpu" | "wasm";
 export type Action =
@@ -28,7 +28,7 @@ export type Response = (
   | { type: "progress"; fit: FitProgress; backend: Backend }
   | { type: "fitted"; controls: Control[]; loss: number | null; backend: Backend }
   | { type: "cancelled" }
-  | { type: "rendered"; gradeBackend: Backend; sliceBackend: Backend; before: Float32Array; after: Float32Array }
+  | { type: "rendered"; gradeBackend: Backend; sliceBackend: Backend; before: Uint8Array; after: Uint8Array; trace: Float32Array }
   | { type: "exported"; contents: string }
   | { type: "error"; operation: "init" | Action["type"]; message: string }
 ) & { id: number; revision: number };

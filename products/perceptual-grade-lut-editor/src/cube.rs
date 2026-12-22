@@ -1,158 +1,220 @@
-//! Parsing, resampling, and encoding of red-fastest .cube LUT files.
+//! Parsing, resampling, and encoding of red-fastest `.cube` LUT files.
 
 use std::fmt::Write as _;
 
 pub(crate) const DEFAULT_SIZE: usize = 33;
 pub(crate) const SUPPORTED_SIZES: [usize; 3] = [17, 33, 65];
+const MAX_1D_SIZE: usize = 65_536;
+const MAX_3D_SIZE: usize = 256;
 
-fn supported_3d_size(size: usize) -> bool { SUPPORTED_SIZES.contains(&size) }
-fn rows(size: usize) -> usize { size * size * size }
-
-#[derive(Debug, Clone)]
-struct OneD {
-    range: [f64; 2],
-    values: Vec<[f64; 3]>,
+fn rows(size: usize) -> Result<usize, String> {
+    size.checked_mul(size).and_then(|value| value.checked_mul(size))
+        .ok_or_else(|| format!("LUT size {size} is too large to represent"))
 }
 
-#[derive(Debug, Clone)]
-struct ThreeD {
-    size: usize,
-    range: [f64; 2],
-    values: Vec<[f64; 3]>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Domain {
+    pub(crate) min: [f64; 3],
+    pub(crate) max: [f64; 3],
 }
+
+impl Domain {
+    pub(crate) fn unit() -> Self { Self { min: [0.0; 3], max: [1.0; 3] } }
+    fn scalar(min: f64, max: f64) -> Self { Self { min: [min; 3], max: [max; 3] } }
+    fn valid(self) -> bool {
+        self.min.into_iter().zip(self.max).all(|(min, max)| min.is_finite() && max.is_finite() && min < max)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeStyle { Assumed, Scalar, Domain }
+
+#[derive(Debug, Clone)]
+struct OneD { range: Domain, values: Vec<[f64; 3]> }
+
+#[derive(Debug, Clone)]
+struct ThreeD { size: usize, range: Domain, values: Vec<[f64; 3]> }
 
 #[derive(Debug, Clone)]
 struct Source {
     one_d: Option<OneD>,
     three_d: Option<ThreeD>,
-    outer_range: [f64; 2],
+    outer_range: Domain,
+    range_style: RangeStyle,
+    video_in: bool,
+    video_out: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Cube {
     pub(crate) size: usize,
-    pub(crate) declared_range: Option<[f64; 2]>,
+    pub(crate) declared_range: Option<Domain>,
     pub(crate) values: Vec<[f64; 3]>,
     source: Source,
 }
 
 impl Cube {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let mut title = false;
-        let mut section = Section::None;
-        let mut one_d_size = None;
-        let mut one_d_range = None;
-        let mut one_d_values = Vec::new();
-        let mut three_d_size = None;
-        let mut three_d_range = None;
-        let mut three_d_values = Vec::new();
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let mut one_d_size = None;
+        let mut three_d_size = None;
+        let mut one_d_range = None;
+        let mut three_d_range = None;
+        let mut domain_min = None;
+        let mut domain_max = None;
+        let mut rows_data = Vec::new();
+        let mut rows_started = false;
+        let mut legacy_three_d_boundary = None;
+        let mut video_in = false;
+        let mut video_out = false;
+        let mut end_line = 1;
 
-        for (line_index, line) in text.lines().enumerate() {
-            let line_number = line_index + 1;
+        let mut lines = CubeLines::new(text);
+        while let Some((line_number, line)) = lines.next() {
+            end_line = line_number + 1;
             let body = line.trim();
             if body.is_empty() || body.starts_with('#') { continue; }
-            if let Some(value) = body.strip_prefix("TITLE").filter(|s| s.starts_with(char::is_whitespace)) {
-                if title || !matches!(section, Section::None) || value.trim().is_empty() {
-                    return Err(format!("Invalid or misplaced TITLE at line {line_number}"));
+
+            let mut tokens = body.split_whitespace();
+            let first = tokens.next().unwrap_or_default();
+            if first.eq_ignore_ascii_case("TITLE") {
+                if rows_started {
+                    return Err(format!("Misplaced TITLE at line {line_number}"));
                 }
-                title = true;
                 continue;
             }
-            let mut fields = body.split('#').next().unwrap_or_default().split_whitespace();
+
+            let code = body.split('#').next().unwrap_or_default();
+            let mut fields = code.split_whitespace();
             let Some(first) = fields.next() else { continue; };
-            let float = |value: Option<&str>| -> Result<f64, String> {
-                value.and_then(|s| s.parse().ok()).filter(|v: &f64| v.is_finite())
-                    .ok_or_else(|| format!("Expected a finite number at line {line_number}"))
-            };
-            match first {
+            let keyword = first.to_ascii_uppercase();
+            match keyword.as_str() {
                 "LUT_1D_SIZE" => {
-                    finish_section(&section, one_d_size, one_d_values.len(), three_d_size, three_d_values.len(), line_number)?;
-                    if !matches!(section, Section::None) || one_d_size.is_some() || three_d_size.is_some() {
-                        return Err(format!("LUT_1D_SIZE is duplicated or out of order at line {line_number}"));
-                    }
-                    let size = fields.next().and_then(|s| s.parse::<usize>().ok())
-                        .filter(|size| *size >= 2).ok_or_else(|| format!("Expected LUT_1D_SIZE of at least 2 at line {line_number}"))?;
+                    if rows_started || one_d_size.is_some() { return Err(format!("LUT_1D_SIZE is duplicated or misplaced at line {line_number}")); }
+                    let size = parse_size(&mut fields, 2, MAX_1D_SIZE, "LUT_1D_SIZE", line_number)?;
                     one_d_size = Some(size);
-                    section = Section::OneD;
-                }
-                "LUT_1D_INPUT_RANGE" => {
-                    if !matches!(section, Section::OneD) || one_d_range.is_some() || !one_d_values.is_empty() {
-                        return Err(format!("Invalid LUT_1D_INPUT_RANGE at line {line_number}"));
-                    }
-                    one_d_range = Some(parse_range(&mut fields, &float, line_number)?);
                 }
                 "LUT_3D_SIZE" => {
-                    if matches!(section, Section::OneD) {
-                        finish_section(&section, one_d_size, one_d_values.len(), three_d_size, three_d_values.len(), line_number)?;
+                    if three_d_size.is_some() { return Err(format!("LUT_3D_SIZE is duplicated at line {line_number}")); }
+                    if rows_started {
+                        let expected_one_d = one_d_size.ok_or_else(|| format!("LUT_3D_SIZE is misplaced at line {line_number}"))?;
+                        if rows_data.len() != expected_one_d { return Err(format!("Expected {expected_one_d} 1D rows before line {line_number}, found {}", rows_data.len())); }
+                        legacy_three_d_boundary = Some(rows_data.len());
                     }
-                    if !matches!(section, Section::None | Section::OneD) || three_d_size.is_some() {
-                        return Err(format!("LUT_3D_SIZE is duplicated or out of order at line {line_number}"));
-                    }
-                    let size = fields.next().and_then(|s| s.parse::<usize>().ok())
-                        .filter(|size| supported_3d_size(*size))
-                        .ok_or_else(|| format!("Supported LUT_3D_SIZE values are 17, 33, and 65 at line {line_number}"))?;
+                    let size = parse_size(&mut fields, 2, MAX_3D_SIZE, "LUT_3D_SIZE", line_number)?;
                     three_d_size = Some(size);
-                    section = Section::ThreeD;
+                }
+                "LUT_1D_INPUT_RANGE" => {
+                    if rows_started || one_d_range.is_some() { return Err(format!("LUT_1D_INPUT_RANGE is duplicated or misplaced at line {line_number}")); }
+                    one_d_range = Some(parse_scalar_range(&mut fields, line_number)?);
                 }
                 "LUT_3D_INPUT_RANGE" => {
-                    if !matches!(section, Section::ThreeD) || three_d_range.is_some() || !three_d_values.is_empty() {
-                        return Err(format!("Invalid LUT_3D_INPUT_RANGE at line {line_number}"));
-                    }
-                    three_d_range = Some(parse_range(&mut fields, &float, line_number)?);
+                    let legacy_header = legacy_three_d_boundary.is_some_and(|boundary| boundary == rows_data.len());
+                    if rows_started && !legacy_header { return Err(format!("LUT_3D_INPUT_RANGE is misplaced at line {line_number}")); }
+                    if three_d_range.is_some() { return Err(format!("LUT_3D_INPUT_RANGE is duplicated at line {line_number}")); }
+                    three_d_range = Some(parse_scalar_range(&mut fields, line_number)?);
                 }
-                _ => match section {
-                    Section::OneD => {
-                        let size = one_d_size.ok_or_else(|| format!("Expected LUT_1D_SIZE before data at line {line_number}"))?;
-                        if one_d_values.len() == size { return Err(format!("More than {size} 1D rows at line {line_number}")); }
-                        one_d_values.push([float(Some(first))?, float(fields.next())?, float(fields.next())?]);
-                    }
-                    Section::ThreeD => {
-                        let size = three_d_size.ok_or_else(|| format!("Expected LUT_3D_SIZE before data at line {line_number}"))?;
-                        let expected = rows(size);
-                        if three_d_values.len() == expected { return Err(format!("More than {expected} RGB rows at line {line_number}")); }
-                        three_d_values.push([float(Some(first))?, float(fields.next())?, float(fields.next())?]);
-                    }
-                    Section::None => return Err(format!("Expected a LUT section before data at line {line_number}")),
-                },
+                "DOMAIN_MIN" => {
+                    if rows_started { return Err(format!("DOMAIN_MIN is misplaced at line {line_number}")); }
+                    if domain_min.is_some() { return Err(format!("DOMAIN_MIN is duplicated at line {line_number}")); }
+                    domain_min = Some(parse_vector(&mut fields, "DOMAIN_MIN", line_number)?);
+                }
+                "DOMAIN_MAX" => {
+                    if rows_started { return Err(format!("DOMAIN_MAX is misplaced at line {line_number}")); }
+                    if domain_max.is_some() { return Err(format!("DOMAIN_MAX is duplicated at line {line_number}")); }
+                    domain_max = Some(parse_vector(&mut fields, "DOMAIN_MAX", line_number)?);
+                }
+                "LUT_IN_VIDEO_RANGE" => {
+                    if rows_started || fields.next().is_some() { return Err(format!("Invalid LUT_IN_VIDEO_RANGE at line {line_number}")); }
+                    video_in = true;
+                }
+                "LUT_OUT_VIDEO_RANGE" => {
+                    if rows_started || fields.next().is_some() { return Err(format!("Invalid LUT_OUT_VIDEO_RANGE at line {line_number}")); }
+                    video_out = true;
+                }
+                _ => {
+                    if !rows_started && !looks_numeric(first) { continue; }
+                    if one_d_size.is_none() && three_d_size.is_none() { return Err(format!("Expected a LUT size before data at line {line_number}")); }
+                    let expected = match (one_d_size, three_d_size) {
+                        (Some(one), Some(three)) => one.checked_add(rows(three)?).ok_or_else(|| "Combined LUT row count is too large".to_owned())?,
+                        (Some(one), None) => one,
+                        (None, Some(three)) => rows(three)?,
+                        (None, None) => unreachable!(),
+                    };
+                    if rows_data.len() >= expected { return Err(format!("More than {expected} RGB rows at line {line_number}")); }
+                    rows_started = true;
+                    let row = parse_vector_values(first, &mut fields, line_number)?;
+                    rows_data.try_reserve(1).map_err(|_| "The LUT is too large for this browser".to_owned())?;
+                    rows_data.push(row);
+                }
             }
-            if fields.next().is_some() { return Err(format!("Unexpected trailing field at line {line_number}")); }
+            if fields.next().is_some() {
+                return Err(format!("Unexpected trailing field at line {line_number}"));
+            }
         }
 
-        finish_section(&section, one_d_size, one_d_values.len(), three_d_size, three_d_values.len(), text.lines().count() + 1)?;
-        if one_d_size.is_none() && three_d_size.is_none() {
-            return Err("The file contains no LUT section".into());
-        }
-        let one_d = one_d_size.map(|_| OneD { range: one_d_range.unwrap_or([0.0, 1.0]), values: one_d_values });
-        let three_d = three_d_size.map(|size| ThreeD { size, range: three_d_range.unwrap_or([0.0, 1.0]), values: three_d_values });
-        let (outer_range, range_declared) = if let Some(table) = &one_d {
-            (table.range, one_d_range.is_some())
-        } else {
-            let table = three_d.as_ref().expect("one section was checked");
-            (table.range, three_d_range.is_some())
+        if one_d_size.is_none() && three_d_size.is_none() { return Err("The file contains no LUT section".into()); }
+        if one_d_range.is_some() && one_d_size.is_none() { return Err("LUT_1D_INPUT_RANGE requires LUT_1D_SIZE".into()); }
+        if three_d_range.is_some() && three_d_size.is_none() { return Err("LUT_3D_INPUT_RANGE requires LUT_3D_SIZE".into()); }
+        if domain_min.is_some() != domain_max.is_some() { return Err("DOMAIN_MIN and DOMAIN_MAX must be declared together".into()); }
+        let global_domain = match (domain_min, domain_max) {
+            (Some(min), Some(max)) => Some(Domain { min, max }),
+            _ => None,
         };
-        let source = Source { one_d, three_d, outer_range };
-        let size = source.three_d.as_ref().map_or(DEFAULT_SIZE, |table| table.size);
-        let mut cube = Self {
-            size,
-            declared_range: range_declared.then_some(outer_range),
-            values: Vec::new(),
-            source,
+        if global_domain.is_some_and(|domain| !domain.valid()) { return Err("DOMAIN_MIN/MAX must be finite and strictly increasing".into()); }
+
+        let one_d_domain = resolve_domain(one_d_range, global_domain, "1D")?;
+        let three_d_domain = resolve_domain(three_d_range, global_domain, "3D")?;
+        let (one_d_values, three_d_values) = match (one_d_size, three_d_size) {
+            (Some(one_size), Some(three_size)) => {
+                let split = legacy_three_d_boundary.unwrap_or(one_size);
+                if split != one_size { return Err(format!("Expected {one_size} 1D rows before line {end_line}")); }
+                let expected = rows(three_size)?;
+                if rows_data.len() != split + expected {
+                    return Err(format!("Expected {one_size} 1D rows and {expected} RGB rows before line {end_line}, found {} total rows", rows_data.len()));
+                }
+                let three = rows_data.split_off(split);
+                (Some(rows_data), Some(three))
+            }
+            (Some(one_size), None) => {
+                if rows_data.len() != one_size { return Err(format!("Expected {one_size} 1D rows before line {end_line}, found {}", rows_data.len())); }
+                (Some(rows_data), None)
+            }
+            (None, Some(three_size)) => {
+                let expected = rows(three_size)?;
+                if rows_data.len() != expected { return Err(format!("Expected {expected} RGB rows before line {end_line}, found {}", rows_data.len())); }
+                (None, Some(rows_data))
+            }
+            (None, None) => unreachable!(),
         };
-        cube.resample(size)?;
+
+        let one_d = one_d_values.map(|values| OneD { range: one_d_domain, values });
+        let three_d = three_d_values.map(|values| ThreeD { size: three_d_size.expect("3D size exists"), range: three_d_domain, values });
+        let outer_range = if let Some(table) = one_d.as_ref() { table.range } else { three_d.as_ref().expect("one section exists").range };
+        let range_style = if global_domain.is_some() { RangeStyle::Domain } else if one_d_range.is_some() || three_d_range.is_some() { RangeStyle::Scalar } else { RangeStyle::Assumed };
+        let outer_range_declared = if one_d.is_some() { global_domain.is_some() || one_d_range.is_some() } else { global_domain.is_some() || three_d_range.is_some() };
+        let declared_range = outer_range_declared.then_some(outer_range);
+        let source_size = three_d.as_ref().map_or(DEFAULT_SIZE, |table| table.size);
+        let working_size = SUPPORTED_SIZES.iter().copied().find(|size| *size == source_size).unwrap_or(DEFAULT_SIZE);
+        let source = Source { one_d, three_d, outer_range, range_style, video_in, video_out };
+        let mut cube = Self { size: working_size, declared_range, values: Vec::new(), source };
+        cube.resample(working_size)?;
         Ok(cube)
     }
 
-    pub(crate) fn range(&self) -> [f64; 2] { self.source.outer_range }
+    pub(crate) fn range(&self) -> Domain { self.source.outer_range }
     pub(crate) fn source_size(&self) -> Option<usize> { self.source.three_d.as_ref().map(|table| table.size) }
     pub(crate) fn source_1d_size(&self) -> Option<usize> { self.source.one_d.as_ref().map(|table| table.values.len()) }
     pub(crate) fn has_one_d(&self) -> bool { self.source.one_d.is_some() }
+    pub(crate) fn video_flags(&self) -> (bool, bool) { (self.source.video_in, self.source.video_out) }
 
     pub(crate) fn resample(&mut self, size: usize) -> Result<(), String> {
-        let values: Vec<[f64; 3]> = (0..rows(size)).map(|i| self.sample_coordinate(self.coordinate_for(size, i))).collect();
-        if !values.iter().flatten().all(|value| value.is_finite()) {
-            return Err("The composed LUT cannot be represented with finite values".into());
-        }
+        if !SUPPORTED_SIZES.contains(&size) { return Err("Working resolution must be 17, 33, or 65".into()); }
+        let count = rows(size)?;
+        let mut values = Vec::new();
+        values.try_reserve(count).map_err(|_| "The LUT is too large for this browser".to_owned())?;
+        for i in 0..count { values.push(self.sample_coordinate(self.coordinate_for(size, i))); }
+        if !values.iter().flatten().all(|value| value.is_finite()) { return Err("The composed LUT cannot be represented with finite values".into()); }
         self.size = size;
         self.values = values;
         Ok(())
@@ -160,11 +222,12 @@ impl Cube {
 
     pub(crate) fn coordinate(&self, i: usize) -> [f64; 3] { self.coordinate_for(self.size, i) }
 
-    fn coordinate_for(&self, size: usize, i: usize) -> [f64; 3] {
-        let [min, max] = self.range();
-        [i % size, (i / size) % size, i / (size * size)].map(|index| {
+    pub(crate) fn coordinate_for(&self, size: usize, i: usize) -> [f64; 3] {
+        let range = self.range();
+        [0, 1, 2].map(|channel| {
+            let index = match channel { 0 => i % size, 1 => (i / size) % size, _ => i / (size * size) };
             let t = index as f64 / (size - 1) as f64;
-            min * (1.0 - t) + max * t
+            range.min[channel] * (1.0 - t) + range.max[channel] * t
         })
     }
 
@@ -176,54 +239,105 @@ impl Cube {
     }
 
     pub(crate) fn export(&self, size: usize, comments: &[String], values: &[[f64; 3]]) -> Result<String, String> {
-        if values.len() != rows(size) || !values.iter().flatten().all(|v| v.is_finite()) {
-            return Err("The current Grade cannot produce a finite full cube".into());
-        }
+        if values.len() != rows(size)? || !values.iter().flatten().all(|v| v.is_finite()) { return Err("The current Grade cannot produce a finite full cube".into()); }
         let mut result = String::with_capacity(values.len() * 32);
         for line in comments { let _ = writeln!(result, "# {line}"); }
         let _ = writeln!(result, "TITLE \"Perceptual Grade repaired LUT\"");
         let _ = writeln!(result, "LUT_3D_SIZE {size}");
-        let [min, max] = self.range();
-        let _ = writeln!(result, "LUT_3D_INPUT_RANGE {min:e} {max:e}");
+        let range = self.range();
+        match self.source.range_style {
+            RangeStyle::Domain => {
+                let _ = writeln!(result, "DOMAIN_MIN {} {} {}", range.min[0], range.min[1], range.min[2]);
+                let _ = writeln!(result, "DOMAIN_MAX {} {} {}", range.max[0], range.max[1], range.max[2]);
+            }
+            RangeStyle::Assumed | RangeStyle::Scalar => { let _ = writeln!(result, "LUT_3D_INPUT_RANGE {} {}", range.min[0], range.max[0]); }
+        }
+        if self.source.video_in { let _ = writeln!(result, "LUT_IN_VIDEO_RANGE"); }
+        if self.source.video_out { let _ = writeln!(result, "LUT_OUT_VIDEO_RANGE"); }
         for &[r, g, b] in values { let _ = writeln!(result, "{r:e} {g:e} {b:e}"); }
         Ok(result)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Section { None, OneD, ThreeD }
+struct CubeLines<'a> { text: &'a str, offset: usize, line: usize }
 
-fn parse_range<'a>(fields: &mut impl Iterator<Item = &'a str>, float: &impl Fn(Option<&str>) -> Result<f64, String>, line: usize) -> Result<[f64; 2], String> {
-    let min = float(fields.next())?;
-    let max = float(fields.next())?;
-    if min >= max { return Err(format!("Input range must be strictly increasing at line {line}")); }
+impl<'a> CubeLines<'a> {
+    fn new(text: &'a str) -> Self { Self { text, offset: 0, line: 1 } }
+}
+
+impl<'a> Iterator for CubeLines<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.offset >= self.text.len() { return None; }
+        let remaining = &self.text[self.offset..];
+        let end = remaining.find(|character| character == '\n' || character == '\r').unwrap_or(remaining.len());
+        let line = &remaining[..end];
+        let next_offset = if end == remaining.len() {
+            self.text.len()
+        } else if remaining.as_bytes()[end] == b'\r' && remaining.as_bytes().get(end + 1) == Some(&b'\n') {
+            self.offset + end + 2
+        } else {
+            self.offset + end + 1
+        };
+        let current = self.line;
+        self.line += 1;
+        self.offset = next_offset;
+        Some((current, line))
+    }
+}
+
+fn parse_size<'a>(fields: &mut impl Iterator<Item = &'a str>, min: usize, max: usize, name: &str, line: usize) -> Result<usize, String> {
+    let size = fields.next().and_then(|value| value.parse::<usize>().ok()).ok_or_else(|| format!("Expected {name} size at line {line}"))?;
+    if fields.next().is_some() || !(min..=max).contains(&size) { return Err(format!("{name} must be between {min} and {max} at line {line}")); }
+    Ok(size)
+}
+
+fn parse_finite(value: Option<&str>, line: usize) -> Result<f64, String> {
+    value.and_then(|value| value.parse::<f64>().ok()).filter(|value| value.is_finite()).ok_or_else(|| format!("Expected a finite number at line {line}"))
+}
+
+fn parse_scalar_range<'a>(fields: &mut impl Iterator<Item = &'a str>, line: usize) -> Result<[f64; 2], String> {
+    let min = parse_finite(fields.next(), line)?;
+    let max = parse_finite(fields.next(), line)?;
+    if fields.next().is_some() || min >= max { return Err(format!("Input range must be strictly increasing at line {line}")); }
     Ok([min, max])
 }
 
-fn finish_section(section: &Section, one_d_size: Option<usize>, one_d_rows: usize, three_d_size: Option<usize>, three_d_rows: usize, line: usize) -> Result<(), String> {
-    match section {
-        Section::OneD => {
-            let expected = one_d_size.expect("one-dimensional section has a size");
-            if one_d_rows != expected { return Err(format!("Expected {expected} 1D rows, found {one_d_rows} before line {line}")); }
-        }
-        Section::ThreeD => {
-            let expected = rows(three_d_size.expect("three-dimensional section has a size"));
-            if three_d_rows != expected { return Err(format!("Expected {expected} RGB rows, found {three_d_rows} before line {line}")); }
-        }
-        Section::None => {}
-    }
-    Ok(())
+fn parse_vector<'a>(fields: &mut impl Iterator<Item = &'a str>, name: &str, line: usize) -> Result<[f64; 3], String> {
+    let values = [parse_finite(fields.next(), line)?, parse_finite(fields.next(), line)?, parse_finite(fields.next(), line)?];
+    if fields.next().is_some() { return Err(format!("{name} must contain three values at line {line}")); }
+    Ok(values)
 }
 
-fn normalized(value: f64, [min, max]: [f64; 2]) -> f64 {
+fn parse_vector_values<'a>(first: &str, fields: &mut impl Iterator<Item = &'a str>, line: usize) -> Result<[f64; 3], String> {
+    let values = [parse_finite(Some(first), line)?, parse_finite(fields.next(), line)?, parse_finite(fields.next(), line)?];
+    if fields.next().is_some() { return Err(format!("RGB rows must contain three values at line {line}")); }
+    Ok(values)
+}
+
+fn resolve_domain(scalar: Option<[f64; 2]>, global: Option<Domain>, name: &str) -> Result<Domain, String> {
+    let scalar_domain = scalar.map(|[min, max]| Domain::scalar(min, max));
+    if let (Some(section), Some(global)) = (scalar_domain, global) {
+        if section != global { return Err(format!("{name} range conflicts with DOMAIN_MIN/MAX")); }
+    }
+    Ok(scalar_domain.or(global).unwrap_or_else(Domain::unit))
+}
+
+fn looks_numeric(value: &str) -> bool {
+    if value.parse::<f64>().is_ok() || value.as_bytes().first().is_some_and(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.')) { return true; }
+    let without_sign = value.strip_prefix('+').or_else(|| value.strip_prefix('-')).unwrap_or(value);
+    matches!(without_sign.to_ascii_lowercase().as_str(), "nan" | "inf" | "infinity")
+}
+
+fn normalized(value: f64, min: f64, max: f64) -> f64 {
     if value <= min { return 0.0; }
     if value >= max { return 1.0; }
-    let scale = min.abs().max(max.abs());
-    ((value / scale - min / scale) / (max / scale - min / scale)).clamp(0.0, 1.0)
+    ((value - min) / (max - min)).clamp(0.0, 1.0)
 }
 
 fn sample_1d(table: &OneD, value: f64, channel: usize) -> f64 {
-    let t = normalized(value, table.range) * (table.values.len() - 1) as f64;
+    let t = normalized(value, table.range.min[channel], table.range.max[channel]) * (table.values.len() - 1) as f64;
     let lo = t.floor() as usize;
     let hi = (lo + 1).min(table.values.len() - 1);
     table.values[lo][channel] * (1.0 - t.fract()) + table.values[hi][channel] * t.fract()
@@ -231,27 +345,20 @@ fn sample_1d(table: &OneD, value: f64, channel: usize) -> f64 {
 
 fn sample_3d(table: &ThreeD, coordinate: [f64; 3]) -> [f64; 3] {
     let last = table.size - 1;
-    let position = coordinate.map(|value| normalized(value, table.range) * last as f64);
+    let position = [0, 1, 2].map(|channel| normalized(coordinate[channel], table.range.min[channel], table.range.max[channel]) * last as f64);
     let lo = position.map(|value| value.floor() as usize);
     let hi = lo.map(|value| (value + 1).min(last));
     let weight = position.map(f64::fract);
     let at = |r: usize, g: usize, b: usize| table.values[r + table.size * (g + table.size * b)];
     let mut output = [0.0; 3];
     for channel in 0..3 {
-        let c000 = at(lo[0], lo[1], lo[2])[channel];
-        let c100 = at(hi[0], lo[1], lo[2])[channel];
-        let c010 = at(lo[0], hi[1], lo[2])[channel];
-        let c110 = at(hi[0], hi[1], lo[2])[channel];
-        let c001 = at(lo[0], lo[1], hi[2])[channel];
-        let c101 = at(hi[0], lo[1], hi[2])[channel];
-        let c011 = at(lo[0], hi[1], hi[2])[channel];
-        let c111 = at(hi[0], hi[1], hi[2])[channel];
-        let x00 = c000 * (1.0 - weight[0]) + c100 * weight[0];
-        let x10 = c010 * (1.0 - weight[0]) + c110 * weight[0];
-        let x01 = c001 * (1.0 - weight[0]) + c101 * weight[0];
-        let x11 = c011 * (1.0 - weight[0]) + c111 * weight[0];
-        output[channel] = (x00 * (1.0 - weight[1]) + x10 * weight[1]) * (1.0 - weight[2])
-            + (x01 * (1.0 - weight[1]) + x11 * weight[1]) * weight[2];
+        let c000 = at(lo[0], lo[1], lo[2])[channel]; let c100 = at(hi[0], lo[1], lo[2])[channel];
+        let c010 = at(lo[0], hi[1], lo[2])[channel]; let c110 = at(hi[0], hi[1], lo[2])[channel];
+        let c001 = at(lo[0], lo[1], hi[2])[channel]; let c101 = at(hi[0], lo[1], hi[2])[channel];
+        let c011 = at(lo[0], hi[1], hi[2])[channel]; let c111 = at(hi[0], hi[1], hi[2])[channel];
+        let x00 = c000 * (1.0 - weight[0]) + c100 * weight[0]; let x10 = c010 * (1.0 - weight[0]) + c110 * weight[0];
+        let x01 = c001 * (1.0 - weight[0]) + c101 * weight[0]; let x11 = c011 * (1.0 - weight[0]) + c111 * weight[0];
+        output[channel] = (x00 * (1.0 - weight[1]) + x10 * weight[1]) * (1.0 - weight[2]) + (x01 * (1.0 - weight[1]) + x11 * weight[1]) * weight[2];
     }
     output
 }
@@ -274,40 +381,79 @@ mod tests {
         let parsed = Cube::parse(&cube(17)).unwrap();
         assert_eq!(parsed.size, 17);
         assert_eq!(parsed.values.len(), 17usize.pow(3));
-        let mut resized = parsed.clone();
-        resized.resample(65).unwrap();
+        let mut resized = parsed.clone(); resized.resample(65).unwrap();
         assert_eq!(resized.values.len(), 65usize.pow(3));
         assert_eq!(resized.coordinate(0), [-0.125; 3]);
         assert_eq!(Cube::parse(&cube(65)).unwrap().values.len(), 65usize.pow(3));
-        assert!(Cube::parse("LUT_3D_SIZE 18\n").unwrap_err().contains("17, 33, and 65"));
     }
 
     #[test]
-    fn flattens_one_d_channelwise_and_keeps_its_outer_range() {
-        let one_d = "LUT_1D_SIZE 2\nLUT_1D_INPUT_RANGE -1 1\n0 0.2 0.4\n1 0.8 0.6\n";
-        let parsed = Cube::parse(one_d).unwrap();
-        assert!(parsed.has_one_d());
-        assert_eq!(parsed.values.len(), DEFAULT_SIZE.pow(3));
-        assert_eq!(parsed.range(), [-1.0, 1.0]);
-        assert_eq!(parsed.values[0], [0.0, 0.2, 0.4]);
-        assert_eq!(parsed.values[DEFAULT_SIZE.pow(3) - 1], [1.0, 0.8, 0.6]);
+    fn parses_domain_vectors_and_resolve_headers_before_rows() {
+        let text = "\u{feff}title vector # title comment\rDOMAIN_MIN -1 -2 -3\rDOMAIN_MAX 1 2 3\rLUT_3D_SIZE 2\rVENDOR_TAG arbitrary metadata\r0 0 0 # first\r1 0 0\r0 1 0\r1 1 0\r0 0 1\r1 0 1\r0 1 1\r1 1 1\r";
+        let parsed = Cube::parse(text).unwrap();
+        assert_eq!(parsed.range(), Domain { min: [-1.0, -2.0, -3.0], max: [1.0, 2.0, 3.0] });
+        assert_eq!(parsed.source_size(), Some(2));
+        assert_eq!(parsed.size, DEFAULT_SIZE);
+        assert_eq!(parsed.coordinate(0), [-1.0, -2.0, -3.0]);
+        assert_eq!(parsed.values[0], [0.0; 3]);
+        assert_eq!(parsed.values[DEFAULT_SIZE.pow(3) - 1], [1.0; 3]);
+        let exported = parsed.export(17, &[], &vec![[0.0; 3]; 17usize.pow(3)]).unwrap();
+        assert!(exported.contains("DOMAIN_MIN -1 -2 -3"));
+        assert!(exported.contains("DOMAIN_MAX 1 2 3"));
     }
 
     #[test]
-    fn composes_shaper_before_three_d_and_exports_flattened_rows() {
-        let mut combined = String::from("LUT_1D_SIZE 2\n0 0 0\n1 1 1\nLUT_3D_SIZE 17\n");
-        combined.push_str(&cube(17).lines().skip(3).collect::<Vec<_>>().join("\n"));
+    fn accepts_arbitrary_stock_sizes_and_rejects_only_above_stock_bounds() {
+        let parsed = Cube::parse(&cube(8)).unwrap();
+        assert_eq!(parsed.source_size(), Some(8));
+        assert_eq!(parsed.size, DEFAULT_SIZE);
+        assert!(Cube::parse("LUT_1D_SIZE 65537\n").unwrap_err().contains("65536"));
+        assert!(Cube::parse("LUT_3D_SIZE 257\n").unwrap_err().contains("256"));
+    }
+
+    #[test]
+    fn uses_independent_input_ranges_for_each_axis() {
+        let mut text = String::from("LUT_3D_SIZE 2\nDOMAIN_MIN -1 -2 -3\nDOMAIN_MAX 1 2 3\n");
+        for b in 0..2 { for g in 0..2 { for r in 0..2 { let _ = writeln!(text, "{r} {g} {b}"); }}}
+        let parsed = Cube::parse(&text).unwrap();
+        assert_eq!(parsed.coordinate(DEFAULT_SIZE - 1), [1.0, -2.0, -3.0]);
+        assert_eq!(parsed.coordinate(DEFAULT_SIZE * (DEFAULT_SIZE - 1)), [-1.0, 2.0, -3.0]);
+        assert_eq!(parsed.coordinate(DEFAULT_SIZE * DEFAULT_SIZE * (DEFAULT_SIZE - 1)), [-1.0, -2.0, 3.0]);
+        assert_eq!(parsed.values[DEFAULT_SIZE - 1], [1.0, 0.0, 0.0]);
+        assert_eq!(parsed.values[DEFAULT_SIZE * (DEFAULT_SIZE - 1)], [0.0, 1.0, 0.0]);
+        assert_eq!(parsed.values[DEFAULT_SIZE * DEFAULT_SIZE * (DEFAULT_SIZE - 1)], [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn composes_legacy_and_header_first_combined_luts() {
+        let mut combined = String::from("LUT_1D_SIZE 2\nLUT_1D_INPUT_RANGE 0 1\nLUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 1\n0 0 0\n1 1 1\n");
+        combined.push_str(&"0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
         let parsed = Cube::parse(&combined).unwrap();
         assert_eq!(parsed.source_1d_size(), Some(2));
-        assert_eq!(parsed.source_size(), Some(17));
-        assert_eq!(parsed.values[0], [-0.125; 3]);
-        assert_eq!(parsed.values[17usize.pow(3) - 1], [1.125; 3]);
-        let exported = parsed.export(33, &[], &vec![[0.0; 3]; 33usize.pow(3)]).unwrap();
-        assert!(exported.contains("LUT_3D_SIZE 33"));
-        assert!(!exported.contains("LUT_1D_SIZE"));
-        assert_eq!(exported.lines().filter(|line| {
-            let fields = line.split_whitespace().collect::<Vec<_>>();
-            fields.len() == 3 && fields.iter().all(|field| field.parse::<f64>().is_ok())
-        }).count(), 33usize.pow(3));
+        assert_eq!(parsed.source_size(), Some(2));
+        let legacy = "LUT_1D_SIZE 2\n0 0 0\n1 1 1\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+        assert!(Cube::parse(legacy).is_ok());
+    }
+
+    #[test]
+    fn rejects_conflicting_ranges_and_preserves_video_flags() {
+        let conflict = "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\nLUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE -1 1\n";
+        assert!(Cube::parse(conflict).unwrap_err().contains("conflicts"));
+        let mut text = String::from("LUT_3D_SIZE 2\nLUT_IN_VIDEO_RANGE\nLUT_OUT_VIDEO_RANGE\n");
+        text.push_str(&cube(2).lines().skip(3).collect::<Vec<_>>().join("\n"));
+        let parsed = Cube::parse(&text).unwrap();
+        assert_eq!(parsed.video_flags(), (true, true));
+        let exported = parsed.export(17, &[], &vec![[0.0; 3]; 17usize.pow(3)]).unwrap();
+        assert!(exported.contains("LUT_IN_VIDEO_RANGE"));
+        assert!(exported.contains("LUT_OUT_VIDEO_RANGE"));
+    }
+
+    #[test]
+    fn requires_complete_ranges_and_exact_row_counts() {
+        assert!(Cube::parse("DOMAIN_MIN 0 0 0\nLUT_3D_SIZE 2\n").unwrap_err().contains("together"));
+        assert!(Cube::parse("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 1 1\n").unwrap_err().contains("strictly increasing"));
+        assert!(Cube::parse("LUT_3D_SIZE 2\n0 0 0\n").unwrap_err().contains("Expected 8 RGB rows"));
+        assert!(Cube::parse("LUT_3D_SIZE 2\n0 0 0 1\n").unwrap_err().contains("three values"));
+        assert!(Cube::parse("LUT_3D_SIZE 2\nNaN 0 0\n").unwrap_err().contains("finite number"));
     }
 }

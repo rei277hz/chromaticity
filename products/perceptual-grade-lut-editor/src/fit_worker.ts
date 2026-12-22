@@ -1,6 +1,7 @@
 import initialize, { aces_gpu_parameters, LutEditor } from "./wasm/grade_pkg/perceptual_grade_lut_editor_wasm.js";
 import { FitWebGpuScorer } from "./fit_webgpu";
 import { createSliceRenderer, renderSliceCpu, type SliceWebGpuRenderer } from "./slice_webgpu";
+import { rec2020PqPng } from "./slice_png";
 import type { Backend, Control, CubeInfo, FitProgress, Request, Response } from "./wasm_bridge";
 
 const worker = self as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: Response, transfer?: Transferable[]): void };
@@ -148,9 +149,21 @@ async function render(request: Request & { type: "render" }) {
     }
   } else result = renderSliceCpu(before, after, latticeSize, request.slice, request.side, request.side);
   requireGeneration(generation);
-  // Transfer each backing buffer once even when both views share one buffer.
-  const transfers = [...new Set([result.before.buffer, result.after.buffer])] as ArrayBuffer[];
-  send(request, { type: "rendered", ...result, gradeBackend, sliceBackend }, transfers);
+  const toRgb = (pixels: Float32Array) => {
+    const rgb = new Float32Array((pixels.length / 4) * 3);
+    for (let source = 0, target = 0; source < pixels.length; source += 4, target += 3) {
+      rgb[target] = pixels[source];
+      rgb[target + 1] = pixels[source + 1];
+      rgb[target + 2] = pixels[source + 2];
+    }
+    return rgb;
+  };
+  const beforeRgb = editor.preview_rec2020(toRgb(result.before));
+  const afterRgb = editor.preview_rec2020(toRgb(result.after));
+  const beforePng = rec2020PqPng(beforeRgb, request.side, request.side);
+  const afterPng = rec2020PqPng(afterRgb, request.side, request.side);
+  const transfers = [beforePng.buffer, afterPng.buffer, result.after.buffer] as ArrayBuffer[];
+  send(request, { type: "rendered", before: beforePng, after: afterPng, trace: result.after, gradeBackend, sliceBackend }, transfers);
 }
 
 function describe(error: unknown) { return error instanceof Error ? error.message : String(error); }

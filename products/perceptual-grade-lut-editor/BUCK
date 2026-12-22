@@ -21,7 +21,7 @@ rust_library(
     srcs = _RUST_SOURCES,
     crate = _CRATE,
     crate_root = "src/lib.rs",
-    edition = "2021",
+    edition = "2024",
     env = _RUST_ENV,
     soname = select({
         "prelude//cpu:wasm32": _CRATE + ".wasm",
@@ -35,7 +35,7 @@ rust_test(
     srcs = _RUST_SOURCES,
     crate = _CRATE,
     crate_root = "src/lib.rs",
-    edition = "2021",
+    edition = "2024",
     env = _RUST_ENV,
     deps = _RUST_DEPS,
     visibility = ["PUBLIC"],
@@ -51,19 +51,7 @@ wasm_package(
 rust_notices(
     name = "rust_notices",
     library = ":lib",
-    sources = ["//third_party/rust-notices:" + name for name in [
-        "bumpalo",
-        "cfg-if",
-        "once_cell",
-        "proc-macro2",
-        "quote",
-        "syn",
-        "unicode-ident",
-        "wasm-bindgen",
-        "wasm-bindgen-macro",
-        "wasm-bindgen-macro-support",
-        "wasm-bindgen-shared",
-    ]],
+    sources = ["//third_party/rust-notices:perceptual-grade-lut-editor"],
 )
 
 source_tree(
