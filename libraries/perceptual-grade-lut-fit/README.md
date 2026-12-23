@@ -1326,6 +1326,60 @@ Only `hybrid-split-096` failed the final round-trip checks. One of 64,469 retain
 
 Both exceed the all-grade holdout limits on other targets. Among eligible models, `split-163` gave the lowest photo holdout loss at 2.7107 and `split-020` the lowest uniform holdout loss at 54.3930.
 
+### One-pass Toning and reversible Tone
+
+The `balance` study compares simpler models with the full-precision `f9-044` layout. It keeps the 3×3 Linear stage first, Output last, six named hue anchors, H–K brightness, rational Neutral Protection and Squared Follow. Exposure interpolates linearly over ±1 EV. Density interpolates gain linearly through six primary knots and six editable midpoints. Hue compares rational and piecewise linear interpolation. The report measures the angular velocity jump at every knot, including Red at the wrap.
+
+Each Tone family starts with 24 designs. Combine each of `XTBN`, `HDTBN`, `TDBNH`, `TBHDN`, `TBXN` and `TBDNH` with `SC` or `CS`, followed by `E`, and both Hue laws. X applies Density and Hue together. H and D apply them separately. T is Tone with Follow, B Black Level, N one Toning pass, S Saturation, C Compression and E late protected Exposure. Adjacent Tone and Density commute.
+
+1. Fit every design to the same nine grades under both photographic and uniform training. Allow signed and HDR source pixels. On the seven ACES display grades, exclude only graded colors outside the linear Rec.709 unit cube. Optimize mean squared modCAM16 UCS ΔE on the 256 training half using eight starts of up to 250 scaled L-BFGS iterations. Keep the published landmarks for the exact reference. Learn a continuous shared layout for every challenger using up to 100 joint steps on its 18 relative training losses with Linear and Warp frozen.
+2. Select four parents independently per family. Refit all 22 reductions per parent. The reductions cover removing Exposure, either or both midpoint groups, simplifying Tone, Black Level, Toning, Saturation, Compression and the ACES-inspired limiter. Removing the Tone shape slider fixes Remap Fit at reset for the original curve. Try successful changes cumulatively in order of display sliders saved, relative arithmetic saved and joint loss. Retain a cumulative change only if it qualifies. Also test the compatible union independently, reusing duplicate measurements.
+3. Freeze 12 distinct designs per family and refit each from 32 starts of up to 750 iterations. Diagnostic selections fill spare slots when too few qualify. The 256 holdout determines the ranking and choices. The independent 512 chart measures forward generalization with the frozen settings. The historical split Toning model is a separate comparison.
+
+The exact family uses a rational quadratic Tone spline with an algebraic inverse. The integrated family trains the original analytic logistic-window mapping with extended Remap Fit and independent Shadow Contrast. Replay each integrated fit twice with unchanged settings. The inverse-only table preserves the analytic forward and recomputes the original slope for Follow. The paired table uses the same interpolant and derivative in both directions. Each deployment counts as one implementation, so the final report contains 36 ranked rows.
+
+Tabulate the integrated remap before Shadow Contrast. Each uniform input cell shares its endpoint values and positive slopes with its neighbors. A rational quadratic interpolates each cell. The inverse uses a directory of output bins no wider than the smallest output interval, one boundary comparison and a quadratic root. Construct the directory by counting boundaries and taking a prefix sum. Shadow Contrast has its own arithmetic inverse. Neither setup nor evaluation requires a root search. The linear tail continues above the table domain.
+
+Test powers of two from 256 through 16,384 cells. Pick the smallest passing size per implementation across all 18 fitted settings. Check scalar error divided by max(1, |reference|) against 1e−5 in FP32, full open round trips against 1e−8 in FP64, monotonicity, joins, zero, signed rays and tails. Measure elasticity separately. Paired forward scores use the FP32 table with the rest of the model in FP64. The report also measures a forward-only Blender-style quintic interpolant. The historical bisection estimate is excluded from selection.
+
+The joint loss ratio averages equally over the nine grades and both matched training and scoring weights. Each of four views must stay within 105% of the reference’s cached per-pixel work. These are CPU and GPU estimates for display forward and open forward plus inverse. A matched grade may regress by at most 5% in each view, relaxed to 10% only where work drops by more than 20%. The balanced choice minimizes display sliders within 3% of the best qualifying joint loss ratio. Inspect setup cost, table bytes, lookup weight sensitivity and amortized work separately. The operation weights estimate arithmetic and memory work without predicting device timings.
+
+The arithmetic matrix is public. All fits and the offline browser require the local private inputs used by the paired study. Buck2 builds the intermediate reports automatically. Use the same isolation directory for all stages to reuse the work.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:balance-arithmetic \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/balance-arithmetic
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:balance-study \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/balance-study
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:balance-study-browser[html]' \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/balance-study/index.html
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:balance_study_browser_tests
+```
+
+Open `index.html` locally for per-grade scores, interpolation curves and CPU/GPU comparisons. Read `summary.md` for the recommendations, worst regressions and cost tables. The JSON includes stage checks, learned constants, fitted settings, per-start losses and validation contributions. The intermediate targets `balance-orders`, `balance-singles`, `balance-finalists` and their `balance-integrated-*` counterparts retain the earlier comparisons and combination decisions.
+
+#### One-pass results at 32 starts and 750 iterations
+
+The search measured 48 parent designs, 176 individual reductions and five new combinations. No individual reduction of the integrated family passed all the initial guards, so there were no qualifying edits to combine for those four parents. Both families advanced twelve distinct fits to the longer run. Eight exact implementations including the reference qualified. All eight have 62 open and 66 display sliders. Every finalist with fewer sliders missed the matched-grade limit.
+
+The table shows changes in mean squared modCAM16 UCS ΔE relative to the matched `f9-044` fit. Negative changes improve on the reference. The last two columns give cached per-pixel estimates.
+
+| Model | 256 joint | 256 worst | 512 joint | 512 worst | Display CPU / GPU | Open round trip CPU / GPU |
+|---|---:|---:|---:|---:|---:|---:|
+| `f9-044` | 0% | 0% | 0% | 0% | 2,147 / 1,827 | 4,210 / 3,582 |
+| `XTBNSCE-linear-tint-linear-fade` | −1.03% | +1.70% | −0.21% | +5.06% | 2,065 / 1,733 | 4,009 / 3,355 |
+| `TDBNHSCE-rational-tint-linear` | −3.82% | +3.94% | +2.23% | +46.45% | 2,187 / 1,857 | 4,290 / 3,642 |
+| `TBDNHSCE-linear-threshold-only` | −3.85% | +5.99% | +0.27% | +47.35% | 2,125 / 1,781 | 4,129 / 3,451 |
+| `integrated-TBDNHCSE-rational-comp-rational-paired-table` | −5.75% | +11.73% | −2.01% | +42.37% | 2,229 / 1,883 | 4,321 / 3,637 |
+
+**Balanced and simplest** is `XTBNSCE-linear-tint-linear-fade`. It keeps the order and exact Tone of F9-044, interpolates Hue linearly and removes the smoothstep from the first Toning interval in √|J_A|. The largest angular speed jump at a hue knot was 3.94. All four work estimates fall by 3.8–6.3%. On uniform Kodak EV−1, signed AP1 inputs contributed +5.16 percentage points to its +5.06% validation regression. No qualifying challenger stayed within 5% on every independent grade.
+
+**Lowest qualifying holdout loss** went to `TDBNHSCE-rational-tint-linear`, which uses |J_A| to interpolate Toning and retains the smooth black fade. Its validation regression on uniform open Fuji came mainly from signed AP1 inputs. The 65-slider threshold-only model missed the holdout limit on uniform Fuji EV−2.
+
+**Original Tone** reached the lowest joint holdout loss with rational Compression. Photo-weighted Kodak EV−2 regressed 11.73% and direct print regressed 5.07%. Its paired table used 1,024 cells and at most 61,800 bytes including the reverse directory. The single-precision lookup changed joint holdout loss by +0.000023% against the analytic forward and changed validation colors by 0.0000124 ΔE on average, with a maximum of 0.00760. The estimated setup break-even against analytic forward was 1,087 CPU or 1,096 GPU pixels. Inverse-only lookup took 4,096 cells and up to 247,104 bytes for this fit. The analytic slope for Follow raised the open round trip to 5,919 / 4,633 units.
+
+Across the twelve integrated fits, ten passed with 1,024 paired cells and one needed 2,048. Inverse-only lookup needed 4,096 cells for ten fits and 8,192 for one. Both deployments of `integrated-f9-044-comp-rational` failed full open round trips on uniform open Kodak even at 16,384 cells. The exact `XTBNSCE-linear` model also failed round trips at a nearly collapsed hue interval on photo-weighted Kodak EV−2. These rows remain visible as diagnostics.
+
 ### Grading the independent validation chart
 
 Use [the 512×512 validation source](../grading-image-study/README.md#independent-validation-chart) for all nine returns. Generate it and its coverage audit with the following commands. The audit regenerates photo weights from the local photos.

@@ -30,7 +30,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",

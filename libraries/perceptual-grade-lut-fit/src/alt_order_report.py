@@ -74,7 +74,7 @@ def score(args):
 
 
 def replay(args, source, design, placement_info, units, entries, *, backend=model, screens=model.screen,
-           physical=None, curves=None, region_stats=None):
+           physical=None, curves=None, region_stats=None, compare=None):
     """Score fixed settings across both training distributions, with optional independent replay."""
     code = design.key
     refined = args.validation is not None
@@ -112,13 +112,15 @@ def replay(args, source, design, placement_info, units, entries, *, backend=mode
                            "passed": all(c["passed"] for c in checks.values()), "screens": checks}
             if curves is not None:
                 outcomes[k]["curves"] = curves(design, theta)
+            if compare is not None:
+                compare(grade, k, mode, source, scene, keep, weights["photo"], target, coords, validation=False)
         result["targets"][grade] = {"mode": mode, "values": outcomes}
     if refined:
-        validate(args, result, design, frozen, backend=backend, region_stats=region_stats)
+        validate(args, result, design, frozen, backend=backend, region_stats=region_stats, compare=compare)
     return result
 
 
-def validate(args, result, design, frozen, *, backend=model, region_stats=None):
+def validate(args, result, design, frozen, *, backend=model, region_stats=None, compare=None):
     source = xyz.load_chart(args.validation)
     if source.digest == result["chart"] or source.size != 512:
         raise ValueError("Expected an independent chart")
@@ -141,6 +143,8 @@ def validate(args, result, design, frozen, *, backend=model, region_stats=None):
             if region_stats is not None:
                 mass = weights if k == "photo" else keep
                 row["values"][k]["validation_regions"] = region_stats(source, error, keep, mass)
+            if compare is not None:
+                compare(name, k, mode, source, scene, keep, weights, target, coords, validation=True)
 
 
 def collect(rows, selection):

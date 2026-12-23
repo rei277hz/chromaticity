@@ -13,7 +13,7 @@ from . import alt_order_run as run, control_convergence as solver, control_tonin
 from . import control_toning_select as trials, optimizer, warp_model as model, xyz
 
 
-def fit(design, data, mode, workers, starts, limit):
+def fit(design, data, mode, workers, starts, limit, *, model=model):
     jobs = search.tasks([design], mode, starts=starts)
     runs = {key: solver.worker(rows, jobs, mode, "scaled", limit, trace=False, model=model)[0]
             for key, rows in data.items()}

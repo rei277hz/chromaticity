@@ -38,21 +38,21 @@ def _direction(rows):
 
 
 @lru_cache(maxsize=1)
-def _programs(design):
+def _programs(design, backend=model):
     """Keep a single model's executables across all grades and training objectives."""
     @jax.jit
-    def forward(theta, rows):
-        return model.grade(theta, rows, design=design)
+    def forward(theta, rows, *prepared):
+        return backend.grade(theta, rows, *prepared, design=design)
 
     @jax.jit
-    def backward(theta, result):
-        return model.grade(theta, result, design=design, inverse=True)
+    def backward(theta, result, *prepared):
+        return backend.grade(theta, result, *prepared, design=design, inverse=True)
 
     @partial(jax.jit, static_argnums=0)
-    def stage(token, theta, rows):
+    def stage(token, theta, rows, *prepared):
         knots = laws.knots(design.locations)
-        moved = model.advance(token, theta, rows, knots, design, design.choice)
-        back = model.advance(token, theta, moved, knots, design, design.choice, inverse=True)
+        moved = backend.advance(token, theta, rows, knots, design, design.choice, *prepared)
+        back = backend.advance(token, theta, moved, knots, design, design.choice, *prepared, inverse=True)
         if token == "E":
             drift = jnp.max(jnp.abs(_direction(rows) - _direction(moved)), axis=1)
         elif token in "HDX":
@@ -87,7 +87,7 @@ def _summary(rows, count, error, *, tolerance=slope.TOLERANCE, extra=False):
     return result
 
 
-def _stress(token, design, theta):
+def _stress(token, design, theta, *, negative_join=None):
     if token in "HDXE":
         return _SIGNED
     if token in "SC":
@@ -97,6 +97,8 @@ def _stress(token, design, theta):
         return slope.stress(design.locations[5], float(position))
     a, b, x, y, z, _, endpoint, peak, high, q, r = design.locations
     if token == "B":
+        if negative_join is not None:
+            r = negative_join
         joins = endpoint * np.array([-1., -r, 0., q, 1.])
         levels = np.linspace(-1.1 * endpoint, 1.1 * endpoint, 1025)
     elif token == "T":
@@ -124,8 +126,8 @@ def _ramp(design, theta):
     return tuple(map(np.asarray, (h, dest, gain, stops)))
 
 
-def _interpolation(design, theta, screens):
-    h, dest, gain, ev = _ramp(design, theta)
+def _interpolation(design, theta, screens, *, ramp=_ramp):
+    h, dest, gain, ev = ramp(design, theta)
     rates = np.diff(dest) / np.diff(h)
     hue = screens["hue" if "hue" in screens else "hue_density"]
     density = screens.get("density", hue)
@@ -150,9 +152,10 @@ def _output(options, theta, rgb):
     return moved, finite
 
 
-def _display(design, theta, rgb):
+def _display(design, theta, rgb, *, options=None):
     rows = np.vstack((rgb, alt_output_checks._probes()))
-    options = model._OUTPUT if design.f9 else ()
+    if options is None:
+        options = model._OUTPUT if design.f9 else ()
     moved, finite = _blocks(partial(_output, options, theta), rows)
     hard = np.maximum(rows, 0.)
     peak = hard.max(axis=1)
@@ -166,7 +169,8 @@ def _display(design, theta, rgb):
     return result
 
 
-def screen(design, theta, scene, mode, weights):
+def screen(design, theta, scene, mode, weights, *, backend=model, ramp=_ramp, output=None, stress=_stress,
+           prepared=()):
     """Test all supplied chart colors, including those without photographic support."""
     scene = np.asarray(scene, dtype=np.float64)
     count = len(scene)
@@ -174,19 +178,19 @@ def screen(design, theta, scene, mode, weights):
             or weights is not None and np.shape(weights) != (count,)):
         raise ValueError("Expected a nonempty chart with a weight per row")
     theta = jnp.asarray(theta)
-    forward, backward, stage = _programs(design)
+    forward, backward, stage = _programs(design, backend)
 
     def roundtrip(rows):
-        result = forward(theta, rows)
-        return result, _error(backward(theta, result), rows)
+        result = forward(theta, rows, *prepared)
+        return result, _error(backward(theta, result, *prepared), rows)
 
     rgb, error = _blocks(roundtrip, scene)
     screens = {"open_roundtrip": _summary(scene, count, error)}
     points, = _blocks(lambda rows: (_ENTER(theta, rows),), scene)
     effective = laws.settings(theta, laws.knots(design.locations))
     for token in design.order.replace("A", "SC"):
-        rows = np.vstack((points, _stress(token, design, effective)))
-        moved, error, drift = _blocks(partial(stage, token, effective), rows)
+        rows = np.vstack((points, stress(token, design, effective)))
+        moved, error, drift = _blocks(lambda block: stage(token, effective, block, *prepared), rows)
         failed = ~np.isfinite(drift) | (drift > 1.e-10)
         if token != "B":
             failed |= np.sign(rows[:, 0]) != np.sign(moved[:, 0])
@@ -203,15 +207,15 @@ def screen(design, theta, scene, mode, weights):
             result["passed"] &= bool(level >= 0. and minimum >= result["slope_bound"] - 1.e-10)
         screens[_NAMES[token]] = result
         points = moved[:count]
-    _interpolation(design, theta, screens)
+    _interpolation(design, theta, screens, ramp=ramp)
     if mode == "aces":
-        screens["output"] = _display(design, theta, rgb)
+        screens["output"] = _display(design, theta, rgb, options=output)
     return {stage: alt_diagnostics._safe(check, {})[0] for stage, check in screens.items()}
 
 
-def curves(design, theta):
+def curves(design, theta, *, ramp=_ramp):
     """Sample each interpolation against its own input hue before neutral protection."""
-    h, dest, gain, stops = _ramp(design, jnp.asarray(theta))
+    h, dest, gain, stops = ramp(design, jnp.asarray(theta))
     shift = dest - h
     shift -= 360. * np.rint(np.median(shift) / 360.)
     rate = np.gradient(dest, h)

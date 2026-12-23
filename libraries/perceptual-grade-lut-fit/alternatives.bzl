@@ -3,6 +3,7 @@ load("@prelude//:prelude.bzl", "native")
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
 load(":order_study.bzl", "order_study")
 load(":warp_study.bzl", "warp_libraries", "warp_study")
+load(":balance_study.bzl", "balance_libraries", "balance_study")
 
 _PACKAGE = "color_tools.perceptual_grade_lut_fit"
 _ENV = {"JAX_ENABLE_X64": "1", "JAX_PLATFORMS": "cpu", "OPENBLAS_NUM_THREADS": "1"}
@@ -124,6 +125,7 @@ def _search(stage, count, targets, chart, lanes, selection = None, start = 0, st
 
 def control_alternatives(targets, chart, validation_chart, photos):
     warp_libraries()
+    balance_libraries()
     for name, deps in {
         "alt_order_pool": [":alt_orders"],
         "alt_creative_pool": [":alt_order_pool"],
@@ -320,6 +322,7 @@ def control_alternatives(targets, chart, validation_chart, photos):
             return
         order_study(targets, chart, validation_chart)
         warp_study(targets, chart, validation_chart)
+        balance_study(targets, chart, validation_chart)
         for name, report in [("alternatives-validation", "alternatives-study-shadow"),
                              ("alternatives-refined-validation", "alternatives-refined")]:
             generate(
