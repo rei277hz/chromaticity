@@ -54,7 +54,12 @@ async function setControls(page, values) {
     }
   }, values);
 }
-const currentRender = page => page.waitForFunction(() => document.querySelector("#export-button")?.disabled === false);
+const currentRender = page => page.waitForFunction(() => {
+  const status = document.querySelector("#render-status");
+  return document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false" &&
+    status?.dataset.renderRevision === status?.dataset.targetRevision &&
+    status?.dataset.displayedSlice === document.querySelector("#slice-j")?.value;
+});
 
 async function displayedPng(page, id) {
   const bytes = await page.locator(`#${id}`).evaluate(async image => {
@@ -201,6 +206,13 @@ async function assertDisplayedPair(page, expectedGeneration) {
 
 async function checkSliceReplacement(page) {
   const oldPair = await assertDisplayedPair(page);
+  const sliderWidth = await page.locator("#slice-j").evaluate(element => element.getBoundingClientRect().width);
+  const originalReadout = await page.locator("#slice-j-value").textContent();
+  await page.locator("#slice-j-value").evaluate(element => { element.textContent = "-123.456"; });
+  assert.equal(await page.locator("#slice-j").evaluate(element => element.getBoundingClientRect().width), sliderWidth,
+    "Changing the readout length must not resize the blue slice track");
+  await page.locator("#slice-j-value").evaluate((element, value) => { element.textContent = value; }, originalReadout);
+  const traceBefore = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
   await page.evaluate(generation => { window.__sliceOldGeneration = generation; }, oldPair.before.generation);
   await page.evaluate(() => {
     const nativeDecode = HTMLImageElement.prototype.decode;
@@ -226,6 +238,8 @@ async function checkSliceReplacement(page) {
   });
 
   await setRange(page.locator("#slice-j"), 0.41);
+  assert.equal(await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL()), traceBefore,
+    "The vectorscope keeps showing the latest finished trace while slice work is pending");
   await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 2, null, { timeout: 10000 });
   assert.equal(await page.locator(".preview-panel").getAttribute("aria-busy"), "true");
   const pendingPair = await assertDisplayedPair(page, oldPair.before.generation);
@@ -265,12 +279,15 @@ async function checkSliceReplacement(page) {
   await setRange(page.locator("#slice-j"), 0.8);
   await page.evaluate(() => { window.__sliceDecodeGate.release(0); window.__sliceDecodeGate.release(1); });
   await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 4, null, { timeout: 10000 });
-  const stalePair = await assertDisplayedPair(page, newPair.before.generation);
+  // The first completed pair may be published while the latest request is
+  // still rendering. It must remain an atomic, visible pair during that lag.
+  const laggingPair = await assertDisplayedPair(page);
+  assert.equal(await page.locator(".preview-panel").getAttribute("aria-busy"), "true");
   await page.evaluate(() => { window.__sliceDecodeGate.release(2); window.__sliceDecodeGate.release(3); });
   await page.waitForFunction(() => document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false", null, { timeout: 10000 });
   const latestPair = await assertDisplayedPair(page);
-  assert.notEqual(latestPair.before.generation, stalePair.before.generation,
-    "A late decode from an obsolete slice request must not publish as current");
+  assert.notEqual(latestPair.before.generation, laggingPair.before.generation,
+    "The released slider position should eventually replace the lagging pair");
 
   const failedPair = latestPair;
   await page.evaluate(() => {
@@ -565,6 +582,37 @@ try {
   assert.equal(await page.locator("#output-transfer").inputValue(), "Gamma 2.4");
   await page.waitForFunction(() => document.querySelector("#engine-badge")?.dataset.state === "ready");
   await assertFixedViewport(page, false);
+
+  // The editor starts with a 33³ identity source. Grade edits, slices, and
+  // export are available before a source cube is uploaded, while fitting stays
+  // reserved for an uploaded LUT.
+  await currentRender(page);
+  assert.equal(await page.locator("#fit-button").isEnabled(), false);
+  await goPage(page, "export");
+  assert.equal(await page.locator("#export-button").isEnabled(), true);
+  const [identityResetDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#export-button").click(),
+  ]);
+  const identityResetExport = await readFile(await identityResetDownload.path(), "utf8");
+  await goPage(page, "grade");
+  await setRange(page.locator("#control-groups input[type=range]").first(), 0.25);
+  await currentRender(page);
+  await goPage(page, "export");
+  await page.locator("#output-size").selectOption("17");
+  await page.waitForFunction(() => document.querySelector("#message")?.textContent === "Output grid set to 17³.");
+  const [identityDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#export-button").click(),
+  ]);
+  const identityExport = await readFile(await identityDownload.path(), "utf8");
+  assert.match(identityExport, /LUT_3D_SIZE 17/);
+  const identityRows = identityExport.trim().split(/\r?\n/).filter(line => /^[-+0-9.eE]+\s+[-+0-9.eE]+\s+[-+0-9.eE]+$/.test(line));
+  const resetIdentityRows = identityResetExport.trim().split(/\r?\n/).filter(line => /^[-+0-9.eE]+\s+[-+0-9.eE]+\s+[-+0-9.eE]+$/.test(line));
+  assert.equal(identityRows.length, 17 ** 3);
+  assert.equal(resetIdentityRows.length, 33 ** 3);
+  assert.notEqual(identityRows[8 + 17 * (8 + 17 * 8)], resetIdentityRows[16 + 33 * (16 + 33 * 16)],
+    "Exported identity LUT values should reflect the pre-upload Grade edit");
 
   // Use the linear codec pair for deterministic code-value fixtures.
   await useLinearCodecs(page);

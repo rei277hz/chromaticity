@@ -54,6 +54,31 @@ pub(crate) struct Cube {
 }
 
 impl Cube {
+    pub(crate) fn identity(size: usize) -> Self {
+        let range = Domain::unit();
+        let source_values = (0..size * size * size)
+            .map(|i| {
+                let r = i % size;
+                let g = (i / size) % size;
+                let b = i / (size * size);
+                [r, g, b].map(|index| index as f64 / (size - 1) as f64)
+            })
+            .collect::<Vec<_>>();
+        Self {
+            size,
+            declared_range: Some(range),
+            values: source_values.clone(),
+            source: Source {
+                one_d: None,
+                three_d: Some(ThreeD { size, range, values: source_values }),
+                outer_range: range,
+                range_style: RangeStyle::Domain,
+                video_in: false,
+                video_out: false,
+            },
+        }
+    }
+
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut one_d_size = None;

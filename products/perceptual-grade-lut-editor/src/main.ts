@@ -54,11 +54,13 @@ let latestControls: Control[] = [];
 let activeFit: number | null = null;
 let lastRender: { id: number; revision: number; slice: number; serial: number } | null = null;
 let latestRenderSerial = 0;
+let publishedRenderSerial = 0;
 let readyRender: { revision: number; slice: number } | null = null;
 let renderWanted = false;
 let renderFrame = 0;
 let pendingEditFrame = 0;
 let loadRequest: number | null = null;
+let gradePending = false;
 let latestTrace: Float32Array | null = null;
 let imageGeneration = 0;
 let imageUrls: { before: string | null; after: string } | null = null;
@@ -89,11 +91,11 @@ async function decodeImage(url: string) {
   await image.decode();
 }
 
-async function swapSliceImages(before: Uint8Array, after: Uint8Array, serial: number, coordinate: number): Promise<boolean> {
+async function swapSliceImages(before: Uint8Array, after: Uint8Array, serial: number, renderRevision: number): Promise<boolean> {
   const next = { before: URL.createObjectURL(imageBlob(before)), after: URL.createObjectURL(imageBlob(after)) };
   try {
     await Promise.all([decodeImage(next.before), decodeImage(next.after)]);
-    if (serial !== latestRenderSerial || !loaded || Number(slice.value) !== coordinate) {
+    if (renderRevision !== revision || serial < publishedRenderSerial) {
       URL.revokeObjectURL(next.before); URL.revokeObjectURL(next.after);
       return false;
     }
@@ -102,6 +104,7 @@ async function swapSliceImages(before: Uint8Array, after: Uint8Array, serial: nu
     const generation = String(++imageGeneration);
     beforeImage.dataset.imageGeneration = generation;
     afterImage.dataset.imageGeneration = generation;
+    publishedRenderSerial = serial;
     const old = imageUrls;
     imageUrls = next;
     if (old) {
@@ -134,11 +137,11 @@ async function replaceAfterWithMagenta(serial: number): Promise<void> {
 function setBusyControls() {
   fitButton.disabled = !loaded || activeFit !== null || loadRequest !== null;
   cancelButton.disabled = activeFit === null;
-  exportButton.disabled = !loaded || loadRequest !== null || activeFit !== null || pendingEdits.size > 0 || readyRender?.revision !== revision || readyRender?.slice !== Number(slice.value);
+  exportButton.disabled = !initialized || loadRequest !== null || activeFit !== null || pendingEdits.size > 0 || gradePending;
   loadButton.disabled = !initialized;
   const locked = !initialized || activeFit !== null || loadRequest !== null;
   workingSize.disabled = !loaded || locked;
-  outputSize.disabled = !loaded || locked;
+  outputSize.disabled = locked;
   resetButton.disabled = locked;
   for (const button of modeButtons) button.disabled = locked;
   for (const entry of Object.values(codecFields)) {
@@ -160,6 +163,7 @@ function formatRange(values: [number, number, number]) {
 
 function invalidateRender() {
   latestRenderSerial += 1;
+  renderStatus.dataset.targetRevision = String(revision);
   previewPanel.setAttribute("aria-busy", "true");
   readyRender = null;
   delete renderStatus.dataset.gradeBackend;
@@ -172,24 +176,38 @@ function invalidateRender() {
 }
 
 function queueRender() {
-  if (!loaded) return;
+  if (!initialized) return;
+  const coordinate = Number(slice.value);
+  if (lastRender) {
+    renderWanted = lastRender.revision !== revision || lastRender.slice !== coordinate;
+    return;
+  }
+  if (readyRender?.revision === revision && readyRender.slice === coordinate && pendingEdits.size === 0 && !gradePending) {
+    renderWanted = false;
+    previewPanel.setAttribute("aria-busy", "false");
+    editedFigure.classList.remove("updating");
+    renderStatus.textContent = `${renderStatus.dataset.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${renderStatus.dataset.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · current`;
+    return;
+  }
   renderWanted = true;
-  if (renderFrame || lastRender || activeFit !== null || loadRequest !== null) return;
+  if (renderFrame || activeFit !== null || loadRequest !== null || gradePending) return;
   renderFrame = requestAnimationFrame(() => {
     renderFrame = 0;
-    if (!renderWanted || !loaded || lastRender || activeFit !== null || loadRequest !== null) return;
+    if (!renderWanted || lastRender || activeFit !== null || loadRequest !== null || gradePending) return;
+    const requestedSlice = Number(slice.value);
     renderWanted = false;
-    const coordinate = Number(slice.value);
     latestRenderSerial += 1;
-    lastRender = { id: send({ type: "render", side: pixelSide, slice: coordinate }), revision, slice: coordinate, serial: latestRenderSerial };
+    lastRender = { id: send({ type: "render", side: pixelSide, slice: requestedSlice }), revision, slice: requestedSlice, serial: latestRenderSerial };
   });
 }
 
 function changeGrade(action: Action) {
   revision += 1;
+  gradePending = true;
   invalidateRender();
   if (loaded && message.classList.contains("error-message")) status("Updating Grade settings.");
   send(action);
+  setBusyControls();
 }
 
 function renderError(text: string, serial = latestRenderSerial) {
@@ -431,22 +449,30 @@ function download(contents: string) {
 
 async function presentRendered(data: Extract<Response, { type: "rendered" }>, render: NonNullable<typeof lastRender>) {
   try {
-    const swapped = await swapSliceImages(data.before, data.after, render.serial, render.slice);
-    if (!swapped || render.serial !== latestRenderSerial || render.revision !== revision || pendingEdits.size) {
+    const swapped = await swapSliceImages(data.before, data.after, render.serial, render.revision);
+    if (!swapped || render.revision !== revision || pendingEdits.size) {
       if (renderWanted) queueRender();
       return;
     }
     latestTrace = data.trace;
     readyRender = { revision: render.revision, slice: render.slice };
-    previewPanel.setAttribute("aria-busy", "false");
-    editedFigure.classList.remove("updating");
+    const currentSlice = render.slice === Number(slice.value) && !renderWanted;
+    renderStatus.dataset.displayedSlice = String(render.slice);
+    renderStatus.dataset.renderRevision = String(render.revision);
+    previewPanel.setAttribute("aria-busy", String(!currentSlice));
+    if (currentSlice) editedFigure.classList.remove("updating");
     updateDiagrams();
     renderStatus.dataset.gradeBackend = data.gradeBackend;
     renderStatus.dataset.sliceBackend = data.sliceBackend;
-    renderStatus.textContent = `${data.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${data.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · current`;
+    renderStatus.textContent = `${data.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${data.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · ${currentSlice ? "current" : "latest finished slice · updating"}`;
     setBusyControls();
   } catch (error) {
-    if (render.serial === latestRenderSerial) renderError(error instanceof Error ? `Could not decode the new slice images: ${error.message}` : "Could not decode the new slice images.", render.serial);
+    if (render.revision !== revision || render.slice !== Number(slice.value) || renderWanted) {
+      renderWanted = true;
+      queueRender();
+    } else if (render.serial === latestRenderSerial) {
+      renderError(error instanceof Error ? `Could not decode the new slice images: ${error.message}` : "Could not decode the new slice images.", render.serial);
+    }
   }
 }
 
@@ -454,9 +480,11 @@ function response(event: MessageEvent<Response>) {
   const data = event.data;
   if (data.type === "ready") {
     initialized = true;
+    renderStatus.dataset.targetRevision = String(revision);
     engineBadge.textContent = "WASM ready";
     engineBadge.dataset.state = "ready";
     showControls(data.controls);
+    queueRender();
     return;
   }
   const matchesRender = (data.type === "rendered" || (data.type === "error" && data.operation === "render")) && data.id === lastRender?.id;
@@ -475,6 +503,7 @@ function response(event: MessageEvent<Response>) {
     case "loaded":
       if (data.id !== loadRequest) return;
       loadRequest = null;
+      gradePending = false;
       loaded = { name: data.name, range: { min: data.info.range_min, max: data.info.range_max }, info: data.info };
       fileName.textContent = data.name;
       workingSize.value = String(data.info.size);
@@ -492,8 +521,7 @@ function response(event: MessageEvent<Response>) {
       queueRender();
       break;
     case "resolution":
-      if (!loaded) return;
-      loaded.info = { ...loaded.info, ...data.info };
+      if (loaded) loaded.info = { ...loaded.info, ...data.info };
       workingSize.value = String(data.info.working_size);
       outputSize.value = String(data.info.output_size);
       resolutionDetails.textContent = `Working ${data.info.working_size}³ · output ${data.info.output_size}³ · ${data.info.working_rows.toLocaleString()} working vertices`;
@@ -505,14 +533,18 @@ function response(event: MessageEvent<Response>) {
       } else status(`Output grid set to ${data.info.output_size}³.`);
       break;
     case "controls":
+      gradePending = false;
       showControls(data.controls);
       if (data.loss !== null) updateFit(1, lossLabel(data.loss));
+      setBusyControls();
       queueRender();
       break;
     case "edit-rejected":
+      gradePending = false;
       showControls(data.controls);
       updateFit(data.loss === null ? 0 : 1, data.loss === null ? "Edit rejected" : lossLabel(data.loss));
       status(data.message, true);
+      setBusyControls();
       queueRender();
       break;
     case "progress":
@@ -525,7 +557,7 @@ function response(event: MessageEvent<Response>) {
       break;
     case "fitted":
       if (data.id !== activeFit) return;
-      activeFit = null; showControls(data.controls);
+      activeFit = null; gradePending = false; showControls(data.controls);
       updateFit(1, `${lossLabel(data.loss)} · ${data.backend === "webgpu" ? "WebGPU" : "WASM CPU"}`);
       status("Fit applied. Adjust the controls or export the repaired cube."); queueRender();
       break;
@@ -533,17 +565,25 @@ function response(event: MessageEvent<Response>) {
       activeFit = null; updateFit(0, "Fit cancelled"); status("Fit cancelled."); setBusyControls(); queueRender();
       break;
     case "rendered":
-      if (!render || pendingEdits.size || render.slice !== Number(slice.value)) { if (renderWanted) queueRender(); return; }
+      if (!render || pendingEdits.size) { if (pendingEdits.size) renderWanted = true; if (renderWanted) queueRender(); return; }
       void presentRendered(data, render);
       break;
     case "exported": download(data.contents); status("Repaired cube exported."); break;
     case "error":
-      if (data.operation === "render") { if (render?.slice === Number(slice.value)) renderError(data.message, render.serial); }
+      if (data.operation === "render") {
+        if (render && (render.slice !== Number(slice.value) || renderWanted || pendingEdits.size)) {
+          renderWanted = true;
+          queueRender();
+        } else if (render) renderError(data.message, render.serial);
+      }
       else if (data.operation === "fit") { if (data.id !== activeFit) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); queueRender(); }
-      else if (data.operation === "load") { loadRequest = null; status(data.message, true); queueRender(); }
+      else if (data.operation === "load") { loadRequest = null; gradePending = false; status(data.message, true); setBusyControls(); queueRender(); }
       else if (data.operation === "resolution") status(data.message, true);
       else if (data.operation === "export") status(data.message, true);
-      else renderError(data.message);
+      else {
+        if (["mode", "codec", "edit", "reset"].includes(data.operation)) gradePending = false;
+        renderError(data.message);
+      }
       setBusyControls();
       break;
   }
@@ -666,7 +706,19 @@ for (const button of modeButtons) button.addEventListener("click", () => {
   changeGrade({ type: "mode", mode });
 });
 
-slice.addEventListener("input", () => { updateSliceLabel(); invalidateRender(); queueRender(); });
+slice.addEventListener("input", () => {
+  updateSliceLabel();
+  queueRender();
+  const current = readyRender?.revision === revision && readyRender.slice === Number(slice.value) && !renderWanted;
+  previewPanel.setAttribute("aria-busy", String(!current));
+  if (readyRender?.revision === revision && !current)
+    renderStatus.textContent = "Updating slice · showing latest finished result";
+  else if (current) editedFigure.classList.remove("updating");
+});
+slice.addEventListener("change", () => {
+  updateSliceLabel();
+  if (readyRender?.revision !== revision || readyRender.slice !== Number(slice.value)) queueRender();
+});
 fitButton.addEventListener("click", () => {
   if (!loaded || activeFit !== null) return;
   diagrams.cancelDrag();
@@ -677,10 +729,11 @@ fitButton.addEventListener("click", () => {
 cancelButton.addEventListener("click", () => {
   if (activeFit === null) return;
   revision += 1; send({ type: "cancel" });
+  renderStatus.dataset.targetRevision = String(revision);
   updateFit(0, "Cancelling…"); status("Cancelling fit…"); cancelButton.disabled = true;
 });
 resetButton.addEventListener("click", () => { diagrams.cancelDrag(); flushEdits(); updateFit(0, "Controls reset"); changeGrade({ type: "reset" }); });
-exportButton.addEventListener("click", () => { if (readyRender?.revision === revision) send({ type: "export" }); });
+exportButton.addEventListener("click", () => { if (!exportButton.disabled) send({ type: "export" }); });
 
 updateSliceLabel(); showDiagram();
 updateDiagrams(); setBusyControls();

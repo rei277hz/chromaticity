@@ -37,7 +37,7 @@ def _destination(archive, manifest, destination, protected_paths):
     return destination
 
 
-def _archive_contents(bundle, expected, site_name):
+def _archive_contents(bundle, expected, site_name, *, standalone_html):
     """Validate paths, CRCs, and the complete file inventory before removal."""
     contents = {}
     directories = set()
@@ -70,11 +70,15 @@ def _archive_contents(bundle, expected, site_name):
     for path in paths:
         if any(parent in contents for parent in path.parents):
             raise ValueError("ZIP file/directory conflict: " + str(path))
-    required = {PurePosixPath("index.html"), PurePosixPath("THIRD_PARTY_NOTICES.txt")}
-    if not required <= contents.keys() or any(
-            not any(path.parts[0] == "assets" and path.suffix == suffix for path in contents)
-            for suffix in (".js", ".css", ".wasm")):
-        raise ValueError(f"Site ZIP is missing required {site_name} publication files")
+    if standalone_html:
+        if paths != {PurePosixPath("index.html")} or directories:
+            raise ValueError(f"{site_name} must contain only index.html")
+    else:
+        required = {PurePosixPath("index.html"), PurePosixPath("THIRD_PARTY_NOTICES.txt")}
+        if not required <= contents.keys() or any(
+                not any(path.parts[0] == "assets" and path.suffix == suffix for path in contents)
+                for suffix in (".js", ".css", ".wasm")):
+            raise ValueError(f"Site ZIP is missing required {site_name} publication files")
     if set(expected) != {str(path) for path in contents}:
         raise ValueError("Site ZIP contents do not match its inventory")
     for path, entry in contents.items():
@@ -85,7 +89,7 @@ def _archive_contents(bundle, expected, site_name):
 
 
 def publish_archive(archive_path, manifest_path, destination, *, site_name="HDR Color Picker",
-                    protected_paths=()):
+                    protected_paths=(), standalone_html=False):
     """Replace one site directory with exact bytes from its validated ZIP."""
     archive = Path(archive_path).expanduser().resolve(strict=True)
     manifest_path = Path(manifest_path).expanduser().resolve(strict=True)
@@ -99,7 +103,8 @@ def publish_archive(archive_path, manifest_path, destination, *, site_name="HDR 
             raise ValueError("Site ZIP checksum does not match its manifest")
         source.seek(0)
         with zipfile.ZipFile(source) as bundle:
-            contents, directories = _archive_contents(bundle, manifest["files"], site_name)
+            contents, directories = _archive_contents(bundle, manifest["files"], site_name,
+                                                       standalone_html=standalone_html)
             destination.mkdir(exist_ok=True)
             # Unlink stale symlinks instead of following them into another site.
             for path in destination.iterdir():

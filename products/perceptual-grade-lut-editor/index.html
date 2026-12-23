@@ -65,7 +65,7 @@
               <!-- iOS Files may have no registered type for a .cube file. The parser checks its contents. -->
               <input id="cube-input" type="file" hidden />
               <button id="load-button" class="button" type="button" disabled>Load .cube</button>
-              <div class="file-copy"><strong id="file-name">No LUT loaded</strong><span id="file-details">Load a 3D or 1D .cube file · local processing</span></div>
+              <div class="file-copy"><strong id="file-name">Identity preview</strong><span id="file-details">Grade and export an identity LUT, or load a .cube file</span></div>
             </div>
             <div class="mode-toggle" role="group" aria-label="Fit mode">
               <span>Fit mode</span>
@@ -74,7 +74,7 @@
             </div>
             <div id="mode-description" class="muted">Scene-linear fit</div>
             <label class="resolution-field">Working grid<select id="working-size" disabled><option value="17">17³</option><option value="33" selected>33³</option><option value="65">65³</option></select></label>
-            <div id="resolution-details" class="muted">Working grid is set after loading a LUT.</div>
+            <div id="resolution-details" class="muted">Working 33³ · output 33³ · identity source</div>
             <div id="range-notice" class="notice" role="status" hidden></div>
           </div>
           <div class="setup-content codec-card" id="input-setup" data-setup-panel="input" hidden>

@@ -39,6 +39,7 @@ pub struct LutEditor {
     input: Codec,
     output: Codec,
     cube: Option<Cube>,
+    source_uploaded: bool,
     output_size: usize,
     modes: [GradeState; 2],
     generation: u32,
@@ -57,7 +58,8 @@ impl LutEditor {
             mode: Mode::Open,
             input: Codec::parse("Rec.709", "Cineon", 0.0).expect("built-in input codec"),
             output: Codec::parse("Rec.709", "Gamma 2.4", 0.0).expect("built-in output codec"),
-            cube: None,
+            cube: Some(Cube::identity(SUPPORTED_SIZES[1])),
+            source_uploaded: false,
             output_size: SUPPORTED_SIZES[1],
             modes: [GradeState::new(Mode::Open), GradeState::new(Mode::Display)],
             generation: 0,
@@ -75,6 +77,7 @@ impl LutEditor {
         let output_size = source_size.filter(|size| SUPPORTED_SIZES.contains(size)).unwrap_or(cube.size);
         let (video_in, video_out) = cube.video_flags();
         self.cube = Some(cube);
+        self.source_uploaded = true;
         self.output_size = output_size;
         self.modes = [GradeState::new(Mode::Open), GradeState::new(Mode::Display)];
         self.changed();
@@ -208,6 +211,7 @@ impl LutEditor {
     pub fn fit_loss(&self) -> Option<f64> { self.state().loss }
 
     pub fn begin_fit(&mut self, starts: u32, max_steps: u32) -> Result<u32, JsValue> {
+        if !self.source_uploaded { return Err(js_error("Load a source LUT before fitting controls")); }
         let cube = self.cube()?;
         let mut samples = Vec::with_capacity(cube.values.len());
         for (i, &target) in cube.values.iter().enumerate() {
@@ -443,5 +447,15 @@ mod tests {
         assert_eq!(editor.generation(), generation);
         editor.set_resolution("working", 17).unwrap();
         assert_ne!(editor.generation(), generation);
+    }
+
+    #[test]
+    fn new_editor_uses_a_renderable_and_exportable_identity_cube() {
+        let editor = LutEditor::new();
+        assert_eq!(editor.render_values().unwrap().len(), 33usize.pow(3) * 3);
+        let exported = editor.export_cube().unwrap();
+        assert!(exported.contains("LUT_3D_SIZE 33"));
+        assert!(exported.contains("DOMAIN_MIN 0 0 0"));
+        assert!(exported.contains("DOMAIN_MAX 1 1 1"));
     }
 }
