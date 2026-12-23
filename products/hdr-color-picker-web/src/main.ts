@@ -386,6 +386,9 @@ function currentBackgroundJ() {
 function jMaximum(view = selectedView) {
   return lightnessMaxima.get(view) ?? J_HK_PEAK;
 }
+function formatJHk(value: number) {
+  return value > 100 ? String(Math.round(value)) : value.toFixed(1);
+}
 function lightnessPosition(value: number, view = selectedView) {
   return jHkPosition(value, jMaximum(view));
 }
@@ -400,16 +403,17 @@ function backgroundSnapTarget() {
 }
 function updateLightnessRuler() {
   const maximum = jMaximum();
+  jNumber.disabled = !lightnessMaxima.has(selectedView);
   jTrackwheel.setAttribute("aria-valuemax", String(maximum));
   jTrackwheel.setAttribute("aria-valuenow", String(Math.min(code.j, maximum)));
   jTrackwheel.dataset.maximum = String(maximum);
   jReferenceTick.style.bottom = `${lightnessPosition(J_REFERENCE_WHITE) * 100}%`;
-  jReferenceTick.title = "J_HK 100 — 203-nit reference white";
+  jReferenceTick.title = `J_HK ${formatJHk(J_REFERENCE_WHITE)} — 203-nit reference white`;
   const ticks = Array.from({ length: 5 }, (_, index) => {
     const position = index / 4;
     const tick = document.createElement("span");
     tick.style.setProperty("--tick", String(position));
-    tick.textContent = String(Math.round(jHkFromPosition(position, maximum)));
+    tick.textContent = formatJHk(jHkFromPosition(position, maximum));
     return tick;
   });
   jTicks.replaceChildren(...ticks);
@@ -424,7 +428,7 @@ function updateBackground(projectSnap = false, clearSnap = false) {
   }
   backgroundStick.hidden = false;
   backgroundStick.style.bottom = `${lightnessPosition(backgroundJ) * 100}%`;
-  backgroundStick.title = `Background J_HK ${backgroundJ.toFixed(3)}`;
+  backgroundStick.title = `Background J_HK ${formatJHk(backgroundJ)}`;
   backgroundStick.dataset.realValue = realBackgroundJ.toFixed(6);
   backgroundStick.dataset.displayValue = backgroundJ.toFixed(6);
   backgroundStick.dataset.snapTarget = backgroundSnap?.kind ?? "none";
@@ -469,9 +473,9 @@ function setDisplayedCode(next: Code) {
   };
   updatePlotLabel();
   jTrackwheel.setAttribute("aria-valuenow", String(Math.min(code.j, jMaximum())));
-  jTrackwheel.setAttribute("aria-valuetext", code.j.toFixed(3));
+  jTrackwheel.setAttribute("aria-valuetext", formatJHk(code.j));
   jTrackwheel.dataset.value = code.j.toFixed(6);
-  if (document.activeElement !== jNumber) jNumber.value = code.j.toFixed(3);
+  if (document.activeElement !== jNumber) jNumber.value = formatJHk(code.j);
   renderPolarReadout();
   jCurrentIndicator.style.bottom = `${lightnessPosition(code.j) * 100}%`;
   colorTrackpad.dataset.realJ = realCode.j.toFixed(6);
@@ -1922,7 +1926,7 @@ function finishJTrackwheelInteraction(scheduleFinal = true) {
   jTrackwheelBody.classList.remove("is-tracking");
   if (!wasActive) return;
   activeAxis = null;
-  jNumber.value = code.j.toFixed(3);
+  jNumber.value = formatJHk(code.j);
   if (scheduleFinal) schedule();
 }
 jTrackwheelBody.addEventListener("pointerdown", (event) => {
@@ -2024,22 +2028,24 @@ jTrackwheel.addEventListener("keydown", (event) => {
 function applyJNumber(format = false) {
   const value = jNumber.valueAsNumber;
   if (!Number.isFinite(value)) {
-    if (format) jNumber.value = code.j.toFixed(3);
+    if (format) jNumber.value = formatJHk(realCode.j);
     return;
   }
   finishJTrackwheelInteraction(false);
   invalidatePendingSet();
   activeAxis = "j";
-  setRealCode("j", value);
+  // Clamp edits only. Rounding and view changes can put the displayed
+  // number above this view's exact limit.
+  setRealCode("j", clamp(value, 0, jMaximum()));
   updatePatchCandidate();
   activeAxis = null;
-  if (format) jNumber.value = code.j.toFixed(3);
+  if (format) jNumber.value = formatJHk(realCode.j);
   schedule();
 }
 jNumber.addEventListener("input", () => applyJNumber());
 jNumber.addEventListener("change", () => applyJNumber(true));
 jNumber.addEventListener("blur", () => {
-  jNumber.value = code.j.toFixed(3);
+  jNumber.value = formatJHk(realCode.j);
 });
 
 function applyTrackpadPointer(event: PointerEvent) {

@@ -15,6 +15,20 @@ degrees and saturation as `s = C/|J_A|` before compression to the finite unit
 disk. At neutral, hue is unavailable and saturation is zero. The view switch
 preserves XYZ-D65 and refreshes the slice and references for the selected cube.
 
+The ACES 2.0 ruler ends at 4110.2 for SDR Rec.709, 4110.4 for SDR P3-D65,
+14090.6 for HDR P3-D65, and 14090.0 for HDR Rec.2020. Direct RGB views retain
+their selected cube limits. Edits stop at the ruler limit. Switching views
+preserves the selected color even above the new limit. The UI shows one
+decimal place through J_HK 100 and whole numbers above 100. Calculations
+retain the full precision of the selection.
+
+For each ACES view, the core test bisects rays from black to the outer AP1
+cube faces to find where all three target channels reach peak white. The
+ruler limit rounds the highest sampled crossing up to the next tenth and
+adds 0.1 J_HK. A separate 129³ AP1 grid checks colors at and above that
+rounded crossing. These numerical checks cannot prove the exact threshold
+over the continuous cube.
+
 ACES views show linear ACEScg/AP1 values. Direct views show linear values in
 the selected display gamut. The output PNG still uses the existing SDR ICC or
 HDR PQ encoding for the selected view.

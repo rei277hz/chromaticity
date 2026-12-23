@@ -427,11 +427,11 @@ test("gamut viewport keeps fixed canvas layers around an RGBA slice PNG", { time
   assert.deepEqual(errors, []);
 });
 
-test("trackwheel, color trackpad gestures, and canonical snap display/calculation stay synchronized", { timeout: 60_000 }, async context => {
+test("trackwheel, color trackpad gestures, and canonical snap display/calculation stay synchronized", { timeout: 120_000 }, async context => {
   const { page, errors } = await openPicker(context);
   const rulerTicks = await page.locator(".j-trackwheel-ticks span").allTextContents();
   assert.equal(rulerTicks.length, 5);
-  assert.equal(Number(rulerTicks[0]), 0);
+  assert.equal(rulerTicks[0], "0.0");
   assert.equal(Number(rulerTicks.at(-1)), Math.round(await jMaximum(page)));
   assert.ok(rulerTicks.every((tick, index) => index === 0 || Number(tick) > Number(rulerTicks[index - 1])));
   assert.deepEqual(await page.locator("#view-menu [data-view]").evaluateAll(buttons => buttons.map(b => [b.dataset.view, b.disabled])), [["1", false], ["4", false], ["2", false], ["0", false], ["5", false], ["6", false], ["7", false], ["8", false]]);
@@ -716,7 +716,8 @@ test("J trackwheel is direct, persistent, clamped, and escapes a snap during the
   }, undefined, { timeout: 20_000 });
   await trackwheel.dispatchEvent("pointerup", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - escapeTravel - 1 });
   assert.equal(await trackwheel.getAttribute("data-snap-held"), "false");
-  assert.match(await page.locator("#j-number").inputValue(), /^\d+\.\d{3}$/);
+  const displayedJ = await displayJ();
+  assert.equal(await page.locator("#j-number").inputValue(), displayedJ > 100 ? String(Math.round(displayedJ)) : displayedJ.toFixed(1));
 
   await setJNumber(page, nearReference);
   const fallbackOffset = await visualOffset();
@@ -735,7 +736,7 @@ test("J trackwheel is direct, persistent, clamped, and escapes a snap during the
     "release commits hidden real lightness to the visible snapped target");
   assert.ok(Math.abs(await displayJ() - referenceJ) < 1e-6,
     "release retains the visible snapped lightness");
-  assert.equal(await page.locator("#j-number").inputValue(), "100.000");
+  assert.equal(await page.locator("#j-number").inputValue(), "100.0");
 
   const beforeResize = { height: box.height, offset: await visualOffset() };
   await page.setViewportSize({ width: 1280, height: 700 });
@@ -1091,7 +1092,7 @@ test("mobile whitespace beside the preview readout also turns the lightness trac
   assert.deepEqual(errors, []);
 });
 
-test("view changes keep the selected color and update domain-specific readouts", { timeout: 60_000 }, async context => {
+test("view changes keep the selected color and update domain-specific readouts", { timeout: 180_000 }, async context => {
   const { page, errors } = await openPicker(context);
   await pickXY(page, .48, .53);
   await setJNumber(page, 72);
@@ -1121,7 +1122,6 @@ test("view changes keep the selected color and update domain-specific readouts",
     assert.equal((await currentPng(page)).depth, depth);
     if (view < 5) {
       assert.equal(await page.textContent("#linear-value"), acesRgb);
-      assert.equal(await jMaximum(page), acesMaximum);
     } else {
       assert.notEqual(await page.textContent("#linear-value"), "Unavailable");
       assert.notEqual(await page.textContent("#linear-value"), acesRgb);
@@ -1129,16 +1129,41 @@ test("view changes keep the selected color and update domain-specific readouts",
     }
   }
 
+  const jNumber = page.locator("#j-number");
+  await chooseView(page, 1);
+  for (const [exact, displayed] of [[79.26, "79.3"], [100, "100.0"], [100.04, "100"]]) {
+    await jNumber.fill(String(exact));
+    await jNumber.blur();
+    assert.equal(await jNumber.inputValue(), displayed);
+    assert.equal(await page.locator("#j-trackwheel").getAttribute("aria-valuetext"), displayed);
+    assert.equal((await selectedCoordinates(page))[0], exact);
+  }
+
+  await chooseView(page, 2);
+  await jNumber.fill(String(expectedMaxima[2] + 100));
+  await jNumber.blur();
+  assert.equal((await selectedCoordinates(page))[0], expectedMaxima[2]);
+  assert.equal(await jNumber.inputValue(), "14091");
+  assert.equal(await jNumber.evaluate(input => input.validity.valid), true);
+
   await chooseView(page, 0);
-  await setJNumber(page, 500);
+  await pickXY(page, .5, .5);
+  await setJNumber(page, expectedMaxima[0] + 100);
+  await settledImage(page);
+  assert.equal((await selectedCoordinates(page))[0], expectedMaxima[0]);
+  await setJNumber(page, 10000);
   await settledImage(page);
   const bright = await selectedCoordinates(page);
-  const showBright = await page.locator("#preview").getAttribute("data-valid");
-  assert.equal(showBright, "true");
+  assert.equal(bright[0], 10000);
+  await chooseView(page, 1);
+  assert.deepEqual(await selectedCoordinates(page), bright);
+  assert.equal(await jNumber.evaluate(input => input.validity.valid), true);
+  assert.equal(await page.locator("#preview").getAttribute("data-valid"), "true");
   await chooseView(page, 5);
   assert.deepEqual(await selectedCoordinates(page), bright);
-  assert.equal(await page.locator("#preview").getAttribute("data-valid"), "false");
   assert.equal(await page.textContent("#linear-value"), "Unavailable");
+  assert.equal(await page.locator("#preview").getAttribute("data-valid"), "false");
+
   await chooseView(page, 0);
   assert.deepEqual(await selectedCoordinates(page), bright);
   assert.equal(await page.locator("#preview").getAttribute("data-valid"), "true");

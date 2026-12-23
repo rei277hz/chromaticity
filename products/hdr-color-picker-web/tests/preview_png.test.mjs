@@ -93,7 +93,7 @@ test("gamut membership follows the selected primaries and channel range", () => 
     const acesWhite = picker_evaluate(view, oracle.aces_cube_white_jhk, 0, 0, 0);
     assert.equal(acesWhite[0], view < 5 ? 1 : 0, `AP1 cube white in view ${view}`);
     if (view < 5) {
-      assert.ok(picker_j_hk_max(view) >= oracle.aces_cube_white_jhk);
+      assert.ok(picker_j_hk_max(view) < oracle.aces_cube_white_jhk);
       for (const channel of acesWhite.slice(23, 26)) close(channel, 1024, 1e-3, `AP1 cube ceiling in view ${view}`);
       assert.equal(picker_evaluate(view, oracle.aces_cube_white_jhk * 1.001, 0, 0, 0)[0], 0);
     }

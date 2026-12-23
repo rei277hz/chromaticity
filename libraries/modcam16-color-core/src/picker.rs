@@ -97,9 +97,18 @@ fn linear_interval_max_abs(lo: [f64; 3], hi: [f64; 3], weights: [f64; 3]) -> f64
     min.abs().max(max.abs())
 }
 
-/// Bound the maximum J_HK over a view's full cube for the lightness ruler.
+/// Return the usable J_HK maximum for the selected view's lightness ruler.
 #[wasm_bindgen]
 pub fn picker_j_hk_max(view: u32) -> f64 {
+    // Round the highest measured AP1 peak-white crossing up to a tenth
+    // and add 0.1 J_HK. Only the ruler stops here, not AP1 membership.
+    match view {
+        0 => return 14090.0, // HDR Rec.2020
+        1 => return 4110.2,  // SDR Rec.709
+        2 => return 14090.6, // HDR P3-D65
+        4 => return 4110.4,  // SDR P3-D65
+        _ => {}
+    }
     let gamut = view_gamut(view);
     let model = normalized_model(2);
     let mut lo = [f64::INFINITY; 3];
@@ -602,13 +611,90 @@ mod tests {
         let (code, valid) = solve_code(0, peak, xyz_d65_from_ap1(peak));
         assert!(valid && code[0] > PICKER_J_HK_1000_NITS);
         for view in [0, 1, 2, 4] {
-            assert!(code[0] <= picker_j_hk_max(view));
+            assert!(code[0] > picker_j_hk_max(view), "the AP1 cube corner can exceed the ruler cap");
             assert!(source_sample(view, code).valid);
             let outside = [AP1_CUBE_MAX + 1.0; 3];
             assert!(!solve_code(view, outside, xyz_d65_from_ap1(outside)).1);
             let mask = |id| picker_render_linear_rows(id, 67.0, 15, 15, 0, 15)
                 .into_iter().skip(3).step_by(4).collect::<Vec<_>>();
             assert_eq!(mask(view), mask(0));
+        }
+    }
+
+    const ACES_PEAKS: [(u32, f64); 4] = [(0, 10.0), (1, 1.0), (2, 10.0), (4, 1.0)];
+
+    fn at_peak(view: u32, ap1: [f64; 3], peak: f64) -> bool {
+        // Compare after ACES target clipping, before the round trip through XYZ.
+        aces_output::forward_target_rgb_from_ap0(view, aces_output::acescg_to_ap0(ap1)) == [peak; 3]
+    }
+
+    #[test]
+    fn aces_ruler_caps_reach_peak_white_on_neutral() {
+        for (view, peak) in ACES_PEAKS {
+            let cap = picker_j_hk_max(view);
+            let neutral = picker_evaluate(view, cap, 0.0, 0.0, 0.0);
+            assert_eq!(neutral[0], 1.0, "neutral is valid in view {view}");
+            for channel in &neutral[26..29] {
+                assert!((*channel - peak).abs() < 1.0e-6, "view {view} channel {channel}");
+            }
+        }
+    }
+
+    #[test]
+    fn aces_ruler_caps_include_a_tenth_above_ap1_peak_crossings() {
+        // Sample rays from black through the three outer cube faces. Bisect
+        // in scene-linear RGB so the test also reaches the pure primaries.
+        let model = normalized_model(2);
+        for (view, peak) in ACES_PEAKS {
+            let mut highest: f64 = 0.0;
+            let mut witness = [0.0; 3];
+            for axis in 0..3 {
+                for u in 0..=32 {
+                    for v in 0..=32 {
+                        let mut direction = [1.0, u as f64 / 32.0, v as f64 / 32.0];
+                        direction.rotate_left(axis);
+                        let ray = |scale: f64| direction.map(|x| x * scale);
+                        let (mut lo, mut hi) = (0.0, AP1_CUBE_MAX);
+                        for _ in 0..40 {
+                            let mid = (lo + hi) / 2.0;
+                            if at_peak(view, ray(mid), peak) {
+                                hi = mid;
+                            } else {
+                                lo = mid;
+                            }
+                        }
+                        let j = attributes(model, xyz_d65_from_ap1(ray(lo))).3;
+                        if j > highest {
+                            highest = j;
+                            witness = ray(lo);
+                        }
+                    }
+                }
+            }
+            let cap = picker_j_hk_max(view);
+            assert_eq!(cap, ((highest * 10.0).ceil() + 1.0) / 10.0,
+                "view {view} highest nonwhite J_HK {highest} at {witness:?}");
+        }
+    }
+
+    #[test]
+    fn aces_peak_white_j_caps_cover_a_dense_ap1_cube_grid() {
+        const GRID_SIZE: usize = 129;
+        let model = normalized_model(2);
+        for red in 0..GRID_SIZE {
+            for green in 0..GRID_SIZE {
+                for blue in 0..GRID_SIZE {
+                    let ap1 = [red, green, blue].map(|x| x as f64 * AP1_CUBE_MAX / (GRID_SIZE - 1) as f64);
+                    let j = attributes(model, xyz_d65_from_ap1(ap1)).3;
+                    for (view, peak) in ACES_PEAKS {
+                        let cap = picker_j_hk_max(view);
+                        assert!(
+                            j < cap - 0.1 || at_peak(view, ap1, peak),
+                            "view {view}, source {ap1:?} at J_HK {j} did not reach peak {peak}, cap {cap}"
+                        );
+                    }
+                }
+            }
         }
     }
 

@@ -76,9 +76,29 @@ test("WebGPU image and slice appearance matches the official-table WASM path", {
       }
       sliceResults.push({ view, j, maximum: sliceMaximum, alphaMismatches, mismatchSamples, visible });
     }
-    return { images: results, sceneImages: sceneResults, slices: sliceResults };
+    const caps = [];
+    for (const view of [0, 1, 2, 4]) {
+      const j = core.picker_j_hk_max(view);
+      const peak = view === 0 || view === 2 ? 10 : 1;
+      const gpu = await renderer.render(parameters, view, j, width, height);
+      const cpu = core.picker_render_linear_rows(view, j, width, height, 0, height);
+      for (const [backend, pixels] of [["WebGPU", gpu], ["WASM", cpu]]) {
+        let visible = 0, nonwhite = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] === 0) continue;
+          visible++;
+          if (pixels[i] !== peak || pixels[i + 1] !== peak || pixels[i + 2] !== peak) nonwhite++;
+        }
+        caps.push({ view, j, backend, visible, nonwhite });
+      }
+    }
+    return { images: results, sceneImages: sceneResults, slices: sliceResults, caps };
   });
   assert.ok(parity, "SwiftShader WebGPU adapter is required for parity coverage");
+  for (const cap of parity.caps) {
+    assert.ok(cap.visible > 0, JSON.stringify(cap));
+    assert.equal(cap.nonwhite, 0, JSON.stringify(cap));
+  }
   assert.equal(parity.images.length, 16);
   for (const result of parity.images) {
     assert.equal(result.length, 12);

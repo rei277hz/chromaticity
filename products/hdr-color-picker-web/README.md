@@ -6,7 +6,9 @@ The HDR Color Picker tool is published at
 This repository contains a local browser picker for modCAM16-HK coordinates. The
 visible lightness control uses the actual J_HK scale. J_HK=100 is the 203-nit
 reference white. The ruler uses `log1p(J_HK / 100)` up to a conservative bound
-for the selected cube.
+for the selected cube. Each ACES view rounds its measured peak-white
+threshold up to a tenth and adds a 0.1 J_HK safety margin. Values at or
+below 100 display one decimal place, and values above 100 display as integers.
 The slice surface keeps its centered Cartesian disk internally, while the UI
 shows read-only hue in degrees and uncompressed saturation `s = C / |J_A|`.
 The unit-circle rim represents infinite saturation and is invalid.
