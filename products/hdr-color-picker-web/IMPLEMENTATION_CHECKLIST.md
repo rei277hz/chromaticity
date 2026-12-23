@@ -6,7 +6,7 @@
 - [x] Document ACEScg/AP0 as scene-reference-only formats.
 - [x] Document `inverse_from_xyz_d65` as the sole canonical inverse entry.
 - [x] Document RGB→XYZ-D65 adapters and the DNG linear-1.0 reference-white policy.
-- [x] Use Color trackpad and J′ trackwheel consistently for the related
+- [x] Use Color trackpad and J_HK trackwheel consistently for the related
       track-motion controls.
 - [x] Check in the official post-November-2014 X-Rite 24-patch Lab D50 file
       with source, checksum, measurement, format, and active-subset metadata.
@@ -28,6 +28,8 @@
 - [x] Add regression coverage for primaries and neutral XYZ-D65 conversion.
 - [x] Replace the project-owned D65↔ACES-white Bradford matrix pair with
       mutually inverse CAT02 matrices.
+- [x] Keep the picker’s D65→AP1 boundary as a separate Bradford adaptation to
+      the ACES white.
 
 ## Canonical inverse and scene paths
 
@@ -43,12 +45,27 @@
       AP0/AP1 roundtrip matrices.
 - [x] Expose forward target RGB for output clipping instead of converting
       XYZ→RGB→XYZ.
-- [x] Retain the picker's intentional nonlinear inverse/forward reconstruction;
-      it applies the selected ACES view's gamut mapping and is not a redundant
-      color-space matrix roundabout.
+- [x] Keep picker coordinates on absolute J_HK with J_HK=100 at the 203-nit
+      reference white.
+- [x] Show read-only hue in degrees and raw saturation s=C/|J_A|.
+- [x] Show ACEScg linear values in ACES views and selected-gamut linear values
+      in direct views.
+- [x] Restrict editable sRGB Encoded Rec.709 to view IDs 1 and 5.
 - [x] Add same-profile conversion fast paths and complete the production
       A→B→A audit.
-- [ ] Verify CPU/WASM/WebGPU parity after the direct-path changes.
+- [x] Compare the direct paths with the WASM implementation on SwiftShader.
+
+## Picker presentation choices
+
+- [x] Keep four ACES/AP1 views and add RGB Rec.709 SDR, P3-D65 SDR/HDR, and
+      Rec.2020 HDR choices.
+- [x] Use the Bradford-adapted AP1 `[0,1024]` cube for all ACES slice masks.
+- [x] Use each direct view gamut and its declared cube range for direct masks.
+- [x] Preserve XYZ-D65 across view switches and reproject reference points.
+- [x] Preserve the existing ACES PNG encodings and add per-view SDR/PQ RGB
+      metadata.
+- [x] Verify matching WebGPU and WASM masks across all eight views at sampled
+      slice lightness values.
 
 ## RAW/DNG
 
@@ -61,7 +78,7 @@
 - [x] Apply the same CAT02 XYZ-D50→XYZ-D65 boundary after either DNG branch.
 - [x] Preserve signed and above-one XYZ-D65 values without clamping.
 - [x] Diagnostics, metadata, and source modes identify XYZ-D65.
-- [x] Route DNG through inverse HDR Rec.2020 with linear 1.0 as reference white.
+- [x] Route DNG through the Bradford AP1 path with linear 1.0 as reference white.
 - [x] Force the DNG 2.03-encoded reference-white option unchecked and disabled.
 - [x] Show helper text explaining the fixed DNG reference-white convention.
 - [x] Use the same XYZ-D65 path for preview, loupe, and sampling.

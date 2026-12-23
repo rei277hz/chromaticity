@@ -1,11 +1,13 @@
-export const PATCH_ENTRY_RADIUS = 0.02;
-export const PATCH_SNAP_DISTANCE = 0.005;
+// Preserve the on-screen pickup halos after doubling the coordinate span from
+// [0, 1] to [-1, 1].
+export const PATCH_ENTRY_RADIUS = 0.04;
+export const PATCH_SNAP_DISTANCE = 0.01;
 export const J_SNAP_DISTANCE = 0.005;
 export const BACKGROUND_J_SNAP_DISTANCE = 0.01;
-// Background is a normalized J' neutral coordinate.
-export const BACKGROUND_MAX = 1.0;
 export const J_HK_PEAK = 217.2768649129496;
-export const J_REFERENCE_WHITE = 100 / J_HK_PEAK;
+// J_HK is shown in its appearance-model units.  The 203-nit reference white
+// is exactly 100, while the existing 1000-nit anchor is J_HK_PEAK.
+export const J_REFERENCE_WHITE = 100;
 export const TRACK_SENSITIVITY = 0.25;
 export const TRACK_MAX_ACCELERATION = 4;
 export const TRACK_ACCELERATION_SPEED = 2.5;
@@ -45,6 +47,10 @@ export function clamp01(value: number): number {
   return clamp(value, 0, 1);
 }
 
+export function clampCentered(value: number): number {
+  return clamp(value, -1, 1);
+}
+
 export function slicePoint(
   clientX: number,
   clientY: number,
@@ -53,8 +59,8 @@ export function slicePoint(
   const width = Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 1;
   const height = Number.isFinite(rect.height) && rect.height > 0 ? rect.height : 1;
   return {
-    x: clamp01((clientX - rect.left) / width),
-    y: clamp01(1 - (clientY - rect.top) / height),
+    x: clampCentered(2 * (clientX - rect.left) / width - 1),
+    y: clampCentered(1 - 2 * (clientY - rect.top) / height),
   };
 }
 
@@ -64,6 +70,7 @@ export function trackwheelDelta(
   height: number,
   sensitivity = TRACK_SENSITIVITY,
   acceleration = 1,
+  maximum = 1,
 ): number {
   const scale = Number.isFinite(height) && height > 0 ? height : 1;
   const factor = Number.isFinite(sensitivity)
@@ -72,7 +79,45 @@ export function trackwheelDelta(
   const speedFactor = Number.isFinite(acceleration)
     ? Math.max(0, Math.min(TRACK_MAX_ACCELERATION, acceleration))
     : 1;
-  return clamp01(j - (deltaY / scale) * factor * speedFactor);
+  return clamp(j - (deltaY / scale) * factor * speedFactor, 0, maximum);
+}
+
+/** Move an absolute J_HK value through the nonlinear ruler coordinate. */
+export function trackwheelJHkDelta(
+  jHk: number,
+  deltaY: number,
+  height: number,
+  sensitivity = TRACK_SENSITIVITY,
+  acceleration = 1,
+  maximum = J_HK_PEAK,
+): number {
+  const position = jHkPosition(jHk, maximum);
+  return jHkFromPosition(trackwheelDelta(position, deltaY, height, sensitivity, acceleration), maximum);
+}
+
+/** Nonlinear lightness ruler used by the J_HK trackwheel. */
+export function jHkPosition(value: number, maximum = J_HK_PEAK): number {
+  const max = Math.max(100, Number.isFinite(maximum) ? maximum : J_HK_PEAK);
+  const current = Math.max(0, Number.isFinite(value) ? value : 0);
+  return clamp01(Math.log1p(current / 100) / Math.log1p(max / 100));
+}
+
+export function jHkFromPosition(position: number, maximum = J_HK_PEAK): number {
+  const max = Math.max(100, Number.isFinite(maximum) ? maximum : J_HK_PEAK);
+  return Math.max(0, Math.min(max, 100 * Math.expm1(clamp01(position) * Math.log1p(max / 100))));
+}
+
+export function rawSaturationFromDisk(x: number, y: number): number {
+  const radius = Math.hypot(x, y);
+  if (!Number.isFinite(radius) || radius >= 1) return Number.NaN;
+  const denominator = Math.sqrt(Math.max(0, (1 - radius) * (1 + radius)));
+  return (34.09902169100728 / 75) * radius / denominator;
+}
+
+export function hueFromDisk(x: number, y: number): number | undefined {
+  const saturation = rawSaturationFromDisk(x, y);
+  if (!Number.isFinite(saturation) || saturation === 0) return undefined;
+  return ((Math.atan2(-x, y) * 180 / Math.PI) + 360) % 360;
 }
 
 export function trackpadDelta(
@@ -92,8 +137,8 @@ export function trackpadDelta(
     ? Math.max(0, Math.min(TRACK_MAX_ACCELERATION, acceleration))
     : 1;
   return {
-    x: clamp01(x + (deltaX / scaleX) * factor * speedFactor),
-    y: clamp01(y - (deltaY / scaleY) * factor * speedFactor),
+    x: clampCentered(x + 2 * (deltaX / scaleX) * factor * speedFactor),
+    y: clampCentered(y - 2 * (deltaY / scaleY) * factor * speedFactor),
   };
 }
 
@@ -125,8 +170,10 @@ export function trackMotionVelocity(
       : TRACK_VELOCITY_SMOOTHING_MS,
   );
   const alpha = 1 - Math.exp(-elapsed / smoothing);
-  const rawX = (deltaX / scaleX) * (1000 / elapsed);
-  const rawY = (deltaY / scaleY) * (1000 / elapsed);
+  // Centered disk coordinates span two units across the viewport, so express
+  // pointer velocity in those units for the existing acceleration curve.
+  const rawX = 2 * (deltaX / scaleX) * (1000 / elapsed);
+  const rawY = 2 * (deltaY / scaleY) * (1000 / elapsed);
   return {
     x: previous.x + (rawX - previous.x) * alpha,
     y: previous.y + (rawY - previous.y) * alpha,
@@ -139,7 +186,9 @@ export function canvasPoint(
   size: number,
 ): [number, number] {
   const extent = Math.max(0, size - 1);
-  return [clamp01(x) * extent, (1 - clamp01(y)) * extent];
+  const centeredX = clampCentered(x);
+  const centeredY = clampCentered(y);
+  return [((centeredX + 1) / 2) * extent, ((1 - centeredY) / 2) * extent];
 }
 
 export function patchCandidate(
@@ -178,7 +227,7 @@ export function nearestSnapTarget(
   x: number,
   y: number,
   patches: readonly Point[],
-  neutral: Point = { x: 0.5, y: 0.5 },
+  neutral: Point = { x: 0, y: 0 },
   average?: Point,
 ): SnapCandidate | null {
   const nearestPatch = nearestPoint(x, y, patches);
@@ -212,7 +261,9 @@ export function nearestJSnapTarget(
   referenceJ = J_REFERENCE_WHITE,
   threshold = J_SNAP_DISTANCE,
   averageJ?: number,
+  maximum?: number,
 ): JSnapTarget | null {
+  if (maximum !== undefined && j > maximum) return null;
   const candidates: JSnapTarget[] = [];
   if (Number.isFinite(patchJ)) candidates.push({ kind: "patch", value: patchJ as number });
   if (Number.isFinite(averageJ)) candidates.push({ kind: "average", value: averageJ as number });
@@ -220,7 +271,10 @@ export function nearestJSnapTarget(
   let nearest: JSnapTarget | null = null;
   let nearestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of candidates) {
-    const distance = Math.abs(j - candidate.value);
+    if (maximum !== undefined && candidate.value > maximum) continue;
+    const distance = maximum === undefined
+      ? Math.abs(j - candidate.value)
+      : Math.abs(jHkPosition(j, maximum) - jHkPosition(candidate.value, maximum));
     // Keep patch-first ordering on an exact tie.
     if (distance < nearestDistance) {
       nearest = candidate;
@@ -235,12 +289,15 @@ export function nearestBackgroundJSnapTarget(
   foregroundJ: number,
   referenceJ = J_REFERENCE_WHITE,
   threshold = BACKGROUND_J_SNAP_DISTANCE,
+  maximum?: number,
 ): BackgroundJSnapTarget | null {
   const target = nearestJSnapTarget(
     backgroundJ,
     foregroundJ,
     referenceJ,
     threshold,
+    undefined,
+    maximum,
   );
   if (target?.kind === "patch")
     return { kind: "foreground", value: target.value };
@@ -268,6 +325,7 @@ export function projectSnapCode(
   previous = real,
   averageJ?: number,
   allowJSnap = true,
+  maximum?: number,
 ): { j: number; x: number; y: number } {
   const projected = axis === null ? { ...real } : { ...previous };
   if (axis === "j") projected.j = real.j;
@@ -282,6 +340,7 @@ export function projectSnapCode(
       J_REFERENCE_WHITE,
       J_SNAP_DISTANCE,
       averageJ,
+      maximum,
     );
     if (jTarget) projected.j = jTarget.value;
   }
@@ -476,10 +535,3 @@ export function decodeSrgb(value: number): number {
     : ((encoded + 0.055) / 1.055) ** 2.4;
 }
 
-export function backgroundSliderPosition(value: number): number {
-  return clamp(value, 0, BACKGROUND_MAX);
-}
-
-export function backgroundFromSlider(position: number): number {
-  return clamp01(position);
-}

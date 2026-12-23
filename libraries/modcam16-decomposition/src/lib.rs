@@ -2483,12 +2483,14 @@ pub fn picker_analyze_xyz_d65_with_reference_white_encoded_as_linear_203(
     y: f64,
     z: f64,
     reference_white_encoded_as_linear_203: bool,
+    view: u32,
 ) -> Vec<f64> {
     modcam16_color_core::picker::picker_analyze_xyz_d65_with_reference_white_encoded_as_linear_203(
         x,
         y,
         z,
         reference_white_encoded_as_linear_203,
+        view,
     )
 }
 
@@ -2498,23 +2500,25 @@ pub fn picker_analyze_xyz_d65_with_display_linear_one_as_hdr203_white(
     y: f64,
     z: f64,
     reference_white_encoded_as_linear_203: bool,
+    view: u32,
 ) -> Vec<f64> {
     picker_analyze_xyz_d65_with_reference_white_encoded_as_linear_203(
         x,
         y,
         z,
         reference_white_encoded_as_linear_203,
+        view,
     )
 }
 
 #[wasm_bindgen(js_name = image_picker_analyze_scene_ap0)]
-pub fn picker_analyze_scene_ap0(red: f64, green: f64, blue: f64) -> Vec<f64> {
-    modcam16_color_core::picker::picker_analyze_scene_ap0(red, green, blue)
+pub fn picker_analyze_scene_ap0(red: f64, green: f64, blue: f64, view: u32) -> Vec<f64> {
+    modcam16_color_core::picker::picker_analyze_scene_ap0(red, green, blue, view)
 }
 
 #[wasm_bindgen(js_name = image_picker_code_from_acescg)]
-pub fn picker_code_from_acescg(red: f64, green: f64, blue: f64) -> Vec<f64> {
-    modcam16_color_core::picker::picker_code_from_acescg(red, green, blue)
+pub fn picker_code_from_acescg(red: f64, green: f64, blue: f64, view: u32) -> Vec<f64> {
+    modcam16_color_core::picker::picker_code_from_acescg(red, green, blue, view)
 }
 
 #[wasm_bindgen(js_name = image_picker_display_rgb_xyz_d65_batch)]

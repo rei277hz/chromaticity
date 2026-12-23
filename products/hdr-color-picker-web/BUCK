@@ -1,6 +1,12 @@
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
 load("//build_defs:web.bzl", "static_site")
 
+_BROWSER_RESOURCES = {
+    "browser": "//tools/web-build:chromium",
+    "browser-libraries": "//products/perceptual-grade-book/diagrams:native_runtime[libraries]",
+    "browser-fonts": "//products/perceptual-grade-book/print:pdf_fonts",
+}
+
 source_tree(
     name = "sources",
     srcs = {p: p for p in glob(
@@ -105,7 +111,7 @@ python_test(
             "core_wasm": "//libraries/modcam16-color-core:wasm",
             "decomposition_wasm": "//libraries/modcam16-decomposition:wasm",
             "references": "//libraries/modcam16-color-core:references",
-        } | ({"browser": "//tools/web-build:chromium"} if mode == "browser" else {}),
+        } | (_BROWSER_RESOURCES if mode in ["browser", "browser_gpu"] else {}),
         target_compatible_with = [
             "prelude//os:linux",
             "prelude//cpu:x86_64",
@@ -123,6 +129,7 @@ python_test(
         "png",
         "ocio",
         "browser",
+        "browser_gpu",
     ]
 ]
 
@@ -135,9 +142,8 @@ python_test(
         "site.zip": ":site",
         "node": "//tools/web-build:node",
         "npm": "//tools/web-build:npm",
-        "browser": "//tools/web-build:chromium",
         "acceptance.mjs": "//tools/web-build/tests:acceptance_source",
-    },
+    } | _BROWSER_RESOURCES,
     target_compatible_with = [
         "prelude//os:linux",
         "prelude//cpu:x86_64",

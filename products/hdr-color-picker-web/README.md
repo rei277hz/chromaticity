@@ -3,40 +3,42 @@
 The HDR Color Picker tool is published at
 [rei277hz.github.io/color-picker/](https://rei277hz.github.io/color-picker/).
 
-This repository contains a local browser picker for normalized
-modCAM16-HK coordinates:
+This repository contains a local browser picker for modCAM16-HK coordinates. The
+visible lightness control uses the actual J_HK scale. J_HK=100 is the 203-nit
+reference white. The ruler uses `log1p(J_HK / 100)` up to a conservative bound
+for the selected cube.
+The slice surface keeps its centered Cartesian disk internally, while the UI
+shows read-only hue in degrees and uncompressed saturation `s = C / |J_A|`.
+The unit-circle rim represents infinite saturation and is invalid.
 
-```text
-(J', x', y') ∈ [0, 1]^3
-```
+The selected preview view determines the slice gamut. ACES 2.0 views use the
+Bradford-adapted ACEScg/AP1 cube `[0,1024]^3` and render that slice through the
+selected ACES 2.0 forward transform. Direct Rec.709 and P3-D65 SDR views use
+their `[0,1]^3` cubes. Direct P3-D65 HDR and Rec.2020 HDR views use their
+`[0,10/2.03]^3` cubes. Switching views preserves the selected XYZ-D65 color
+and refreshes the slice and its reference points. The RGB readout shows
+Unavailable outside the selected cube.
 
-The `x'` and `y'` channels are Cartesian coordinates around `0.5`; they encode
-the shader's logarithmic saturation radius using
-`(x, y) = (-R(s) sin(h), R(s) cos(h))`, where
-`s = 5.977038579617132 * expm1(3.557365336640551 * R)`.
-The constants contain the Rec.2020 pure-blue endpoint
-`s_max = 203.64174424420062` at `R = 1`; the valid domain is their unit disk.
 The square viewport has four aligned layers: a checkerboard canvas, a
 selected-view RGBA PNG gamut slice, a transparent 1024x1024 ColorChecker-dot
 PNG, and a transparent overlay canvas containing rings, the neutral cross, and
-the picked marker. WebGPU computes
-only the slice pixel field when available; a WASM batch path provides the
-deterministic fallback. Both canvases always use 512x512 backing stores. A
-confirmed WebGPU renderer keeps the slice PNG at 512x512; only the CPU/WASM
-fallback may use a temporary 64x64 slice during J' interaction. Coordinates
-always determine Rec.2020 authoring display-linear RGB where `(1, 1, 1)` is the
-203-nit reference white. That value enters the inverse **ACES 2.0 HDR
-1000 nits (Rec.2020)** view directly to produce scene-linear ACEScg. The
-selected forward view supplies the slice's internal display-linear pixels; HDR
-PQ PNG encoding applies the viewer-convention 2.03 upscale at the final encoder
-boundary. A view change does not change coordinates, ACEScg, Background, or
-snapping.
+the picked marker. WebGPU computes the slice pixels when available. A WASM batch
+path provides the fallback. Both canvases use 512x512 backing stores. WebGPU
+renders the slice PNG at 512x512. The WASM path may display a temporary 64x64
+slice during J_HK interaction.
+
+ACES modes show linear ACEScg values. Direct modes show linear values in the
+selected display gamut. An editable sRGB Encoded Rec.709 field appears only
+for ACES 2.0 SDR Rec.709 and direct Rec.709. In direct Rec.709 it imports the
+hex as a Rec.709 color. In ACES SDR Rec.709, Set uses the ACES inverse and
+accepts a result only if it belongs to the AP1 cube and reproduces the entered
+8-bit hex through the forward transform.
 
 ColorChecker dots use the official post-November-2014 X-Rite ColorChecker24
 Lab/D50 reference. The complete 24-patch source file and provenance metadata
 are checked in under [`libraries/modcam16-color-core/references/colorchecker/`](../../libraries/modcam16-color-core/references/colorchecker/); the UI retains its established
 18 chromatic patches. Each patch is converted through direct CAT02
-D50→ACES-white adaptation into ACEScg. No RICD flare/scale, inverse ACES view
+D50→ACES-white adaptation into ACEScg. No RICD flare/scale, output inverse
 transform, or HDR placement gain is applied to ColorChecker patches.
 
 DNG development keeps the camera-profile boundary explicit. A valid
@@ -47,37 +49,30 @@ Bradford from the selected camera white to D50. Both paths then use the common
 CAT02 D50→D65 boundary before the prepared raster enters the application.
 Embedded ICC XYZ-PCS/D50 values use Bradford for their D50→D65 conversion.
 
-The Rec.2020 authoring mode defaults to `Rec.2020 (P3-D65 Limited)`, which adds a P3
-`[0, 10 / 2.03]` per-channel cube requirement to Rec.2020-authored picker/slice
-availability. Clicking the in-slice mode switch changes it to full `Rec.2020`,
-and clicking again returns to the limited mode. The selected ACES 2.0 view transform is solely responsible for
-adapting the canonical Rec.2020-authored scene value to the chosen output gamut
-and dynamic range.
+Click the preview to select any of eight views. Four ACES 2.0 choices use the
+selected forward transform, while four RGB choices use direct Rec.709, P3-D65,
+or Rec.2020 conversion from XYZ-D65. The RGB choices are SDR Rec.709, SDR
+P3-D65, HDR P3-D65, and HDR Rec.2020. The whole swatch/surround is one
+locally generated 256×256 PNG: 8-bit with the matching ICC profile for SDR;
+16-bit PQ with P3/Rec.2020 cICP metadata for HDR. All eight views are
+selectable, independently of display capabilities. Actual HDR appearance
+depends on the browser, OS, and display.
 
-Click the preview to select SDR Rec.709, SDR P3-D65, HDR P3-D65, or HDR
-Rec.2020. The whole swatch/surround is one locally generated 256×256 PNG:
-8-bit with the matching ICC profile for SDR; 16-bit PQ with P3/Rec.2020 cICP
-metadata for HDR. All four views are selectable, independently of display
-capabilities. Actual HDR appearance depends on the browser, OS, and display.
-There is no separate Mode row or direct Rec.709 mode.
-
-The appearance context uses a 203-nit diffuse white. J' maps linearly as
-`J_HK = J' * 217.2768649129496`, ending at physical 1000-nit white. The fixed
-203-nit locator is `J' = 0.4602422813863053`; Rec.2020 authoring `(1,1,1)` is
-that 203-nit neutral. The fitted-radius X/Y channels use the orientation and
-meaning defined above.
+The appearance context uses a 203-nit diffuse white. J_HK=100 marks that
+reference white. The current slice keeps the centered disk mapping internally,
+with `R = s / sqrt(k² + s²)` and `(x,y)=(-R sin(h), R cos(h))`, where
+`k = 34.09902169100728 / 75`. The UI displays hue and raw saturation instead
+of x and y.
 
 Image Options contains `Image reference white is encoded as linear 2.03`.
 Checked means the decoded display-linear source stores the 203-nit reference
-white as `2.03`; the image path divides by 2.03 before the inverse view
-transform. Unchecked means decoded display-linear `1.0` already represents the
-203-nit reference white. The dynamic helper below the checkbox states the
-active behavior exactly.
+white as `2.03`; the image path divides by 2.03 before picker analysis.
+Unchecked means decoded display-linear `1.0` already represents the 203-nit
+reference white. The dynamic helper below the checkbox states the active
+behavior exactly.
 
-Background is a normalized surround J' value in `0..1`, shown beside the
-label and routed through the same inverse/forward pipeline. The default is
-`0.150`; `1.000` is the 1000-nit neutral. Over-peak foreground picks are
-marked unavailable.
+Background uses the same absolute J_HK scale. J_HK=100 is the 203-nit
+neutral surround. Over-peak foreground picks are marked unavailable.
 
 See [FINAL_BEHAVIOR.md](./FINAL_BEHAVIOR.md) for the current behavior contract
 and [IMPLEMENTATION_CHECKLIST.md](./IMPLEMENTATION_CHECKLIST.md) for live
@@ -88,7 +83,7 @@ implementation and release checks.
 Run from the monorepo root:
 
 ```sh
-buck2 build //:hdr_color_picker_web --show-output
+buck2 build --remote-only //:hdr_color_picker_web --show-output
 ```
 
 The default output is `hdr-color-picker-web.zip`. Extract it into a static
@@ -101,8 +96,7 @@ supports environments without WebGPU. No application backend is required.
 The product owns the TypeScript UI, workers, Vite configuration, behavior
 contract, and browser acceptance. Reusable Rust code lives in
 [`modcam16-color-core`](../../libraries/modcam16-color-core/) and
-[`modcam16-decomposition`](../../libraries/modcam16-decomposition/). Their crate
-names and exported Wasm APIs are preserved. Buck stages the generated packages
+[`modcam16-decomposition`](../../libraries/modcam16-decomposition/). Buck stages the generated packages
 at `src/wasm/pkg/` and `src/wasm/decomposition_pkg/` inside its build tree; those
 paths are generated inputs, not checked-in copies of the libraries.
 
@@ -130,11 +124,12 @@ Run the product, library, archive and dependency-manifest tests from the monorep
 root:
 
 ```sh
-buck2 test \
+buck2 test --remote-only \
   //products/hdr-color-picker-web:math \
   //products/hdr-color-picker-web:png \
   //products/hdr-color-picker-web:ocio \
   //products/hdr-color-picker-web:browser \
+  //products/hdr-color-picker-web:browser_gpu \
   //products/hdr-color-picker-web:acceptance \
   //libraries/modcam16-color-core:test \
   //libraries/modcam16-decomposition:test \
@@ -144,9 +139,11 @@ buck2 test \
 
 The product's Buck tests retain the source-based UI, PNG/ICC and independent
 PyOpenColorIO ACES validation. Production archive acceptance checks extracted
-root and subdirectory hosting, image workers, and the Wasm fallback. Native
-and browser checks do not establish physical HDR-display appearance or GPU
-parity on untested hardware.
+root and subdirectory hosting, image workers, and the Wasm fallback. Browser
+checks use pinned Chromium libraries and fonts. WebGPU parity also runs on its
+own with `buck2 test --remote-only //products/hdr-color-picker-web:browser_gpu`
+and compares SwiftShader with the WASM path. Physical HDR-display appearance
+and other GPUs require device testing.
 
 ## Publish to the local website checkout
 
@@ -172,7 +169,7 @@ The destination must be a direct child of an existing Git worktree and must not
 contain its own `.git`. Committing and pushing the website are separate steps.
 
 ```sh
-buck2 test //products/hdr-color-picker-web:publish_test
+buck2 test --remote-only //products/hdr-color-picker-web:publish_test
 ```
 
 ## Reindeer migration validation recorded on 2026-11-01
@@ -237,27 +234,27 @@ the ColorChecker reference's provenance metadata when distributing build outputs
 
 ## Interaction
 
-Snapped coordinates drive the picker marker, its accessible x'/y' values, and
-the values sent to evaluation. The unsnapped pointer coordinates are kept
-internally only so a gesture can escape a snap. The nearest ColorChecker dot
-or neutral cross is selected within a `0.020` halo; projection onto that
-target uses a `0.005` whole-vector band. J' snapping uses the same `0.005`
-band and chooses the nearest active ColorChecker patch or the fixed 203-nit
-reference locator, with patches winning exact ties.
+Snapped coordinates drive the picker marker, read-only hue and raw saturation,
+and evaluation. The unsnapped pointer coordinates remain available internally
+so a gesture can escape a snap. The nearest ColorChecker dot or neutral cross
+is selected within a `0.04` halo. Projection onto that target uses a `0.01`
+whole-vector band. J_HK snapping compares positions on the nonlinear ruler.
+Its `0.005` band chooses the nearest active ColorChecker patch or the fixed
+J_HK 100 reference locator, with patches winning exact ties.
 
 For mouse input at any viewport width, click the Color trackpad once to arm live
 tracking. The selected point follows the cursor, clamps to the slice edge
 outside the square, and a second primary click anywhere commits the point.
 Press Escape to cancel. Touch and pen input swipe directly on the slice using
-relative movement; contact does not jump the point, and the established
-quarter-speed sensitivity, smoothed velocity, acceleration, snapping, and
-pointer capture are retained. The J′ trackwheel is a persistent, flat control whose
-texture follows raw vertical movement one pixel per pixel. Its J' value uses
-the same smoothed 1x..4x pointer-speed acceleration as X/Y on top of the base
-quarter-J'-per-trackwheel-height response. Mouse input uses click, document-level
-follow, then an anywhere confirmation click; touch and pen drag directly.
-Its separate ruler shows the displayed (possibly snapped) J' value, the
-203-nit reference, and the active patch.
+relative movement. Contact keeps the point in place until the gesture moves.
+The J_HK trackwheel keeps its texture position between gestures, and its
+texture follows raw vertical movement one pixel per pixel. Its lightness
+value moves through a nonlinear ruler using the same smoothed 1x to 4x
+pointer-speed acceleration as the color trackpad. Its maximum J_HK is derived
+from the Bradford-adapted AP1 cube for ACES views or the specific RGB cube for
+each direct gamut and SDR/HDR range. Mouse, touch, and pen inputs drag the
+wheel directly. The ruler shows the displayed J_HK value, the 203-nit J_HK 100
+reference, and the active patch when available.
 
 The narrow layout does not scroll. Its minimum acceptance viewport is `360x645`
 CSS pixels at `devicePixelRatio = 3`; overflow checks are performed in CSS

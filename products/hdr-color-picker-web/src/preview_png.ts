@@ -1,12 +1,16 @@
 import { zlibSync } from "fflate";
 
-export const VIEW_IDS = [1, 4, 2, 0] as const;
+export const VIEW_IDS = [1, 4, 2, 0, 5, 6, 7, 8] as const;
 export type ViewId = (typeof VIEW_IDS)[number];
 export const VIEW_NAMES: Record<ViewId, string> = {
   1: "ACES 2.0 - SDR 100 nits (Rec.709)",
   4: "ACES 2.0 - SDR 100 nits (P3 D65)",
   2: "ACES 2.0 - HDR 1000 nits (P3 D65)",
   0: "ACES 2.0 - HDR 1000 nits (Rec.2020)",
+  5: "RGB - SDR (Rec.709)",
+  6: "RGB - SDR (P3 D65)",
+  7: "RGB - HDR 1000 nits (P3 D65)",
+  8: "RGB - HDR 1000 nits (Rec.2020)",
 };
 export const PREVIEW_SIZE = 256;
 export const SWATCH_INSET = 35;
@@ -119,6 +123,20 @@ function sample(value: number, hdr: boolean): number {
   return Math.round((l <= 0.0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - 0.055) * 255);
 }
 
+function viewEncoding(view: ViewId): { hdr: boolean; primaries: number; space?: "srgb" | "p3" } {
+  switch (view) {
+    case 0: return { hdr: true, primaries: 9 };
+    case 1: return { hdr: false, primaries: 1, space: "srgb" };
+    case 2: return { hdr: true, primaries: 12 };
+    case 4: return { hdr: false, primaries: 12, space: "p3" };
+    case 5: return { hdr: false, primaries: 1, space: "srgb" };
+    case 6: return { hdr: false, primaries: 12, space: "p3" };
+    case 7: return { hdr: true, primaries: 12 };
+    case 8: return { hdr: true, primaries: 9 };
+    default: throw new Error(`Unknown view ID ${view}`);
+  }
+}
+
 /** Encode row-major display-linear RGB using the selected view's transfer and metadata. */
 export function encodeLinearRgbPng(
   view: ViewId,
@@ -130,7 +148,8 @@ export function encodeLinearRgbPng(
     throw new RangeError("PNG dimensions must be positive integers.");
   if (linear.length !== width * height * 3)
     throw new RangeError("Linear RGB payload has the wrong length.");
-  const hdr = view === 0 || view === 2;
+  const encoding = viewEncoding(view);
+  const { hdr } = encoding;
   const bytesPerSample = hdr ? 2 : 1;
   const stride = 1 + width * 3 * bytesPerSample;
   const pixels = new Uint8Array(height * stride);
@@ -147,10 +166,9 @@ export function encodeLinearRgbPng(
   }
   const ihdr = join([u32(width), u32(height), new Uint8Array([hdr ? 16 : 8, 2, 0, 0, 0])]);
   const chunks = [chunk("IHDR", ihdr)];
-  const primaries = view === 0 ? 9 : view === 1 ? 1 : 12;
-  chunks.push(chunk("cICP", new Uint8Array([primaries, hdr ? 16 : 13, 0, 1])));
-  if (!hdr) {
-    const space = view === 1 ? "srgb" : "p3";
+  chunks.push(chunk("cICP", new Uint8Array([encoding.primaries, hdr ? 16 : 13, 0, 1])));
+  if (encoding.space) {
+    const space = encoding.space;
     chunks.push(chunk("iCCP", join([ascii(space === "srgb" ? "sRGB\0" : "Display P3\0"), new Uint8Array([0]), zlibSync(displayIcc(space), { level: 1 })])));
   }
   chunks.push(chunk("IDAT", zlibSync(pixels, { level: 1 })), chunk("IEND", new Uint8Array()));
@@ -168,7 +186,8 @@ export function encodeLinearRgbaPng(
     throw new RangeError("PNG dimensions must be positive integers.");
   if (rgba.length !== width * height * 4)
     throw new RangeError("Linear RGBA payload has the wrong length.");
-  const hdr = view === 0 || view === 2;
+  const encoding = viewEncoding(view);
+  const { hdr } = encoding;
   const bytesPerSample = hdr ? 2 : 1;
   const stride = 1 + width * 4 * bytesPerSample;
   const pixels = new Uint8Array(height * stride);
@@ -187,10 +206,9 @@ export function encodeLinearRgbaPng(
   }
   const ihdr = join([u32(width), u32(height), new Uint8Array([hdr ? 16 : 8, 6, 0, 0, 0])]);
   const chunks = [chunk("IHDR", ihdr)];
-  const primaries = view === 0 ? 9 : view === 1 ? 1 : 12;
-  chunks.push(chunk("cICP", new Uint8Array([primaries, hdr ? 16 : 13, 0, 1])));
-  if (!hdr) {
-    const space = view === 1 ? "srgb" : "p3";
+  chunks.push(chunk("cICP", new Uint8Array([encoding.primaries, hdr ? 16 : 13, 0, 1])));
+  if (encoding.space) {
+    const space = encoding.space;
     chunks.push(chunk("iCCP", join([ascii(space === "srgb" ? "sRGB\0" : "Display P3\0"), new Uint8Array([0]), zlibSync(displayIcc(space), { level: 1 })])));
   }
   chunks.push(chunk("IDAT", zlibSync(pixels, { level: 1 })), chunk("IEND", new Uint8Array()));

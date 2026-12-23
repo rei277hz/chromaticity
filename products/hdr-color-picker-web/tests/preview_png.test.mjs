@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { initSync, picker_evaluate, picker_evaluate_mode, picker_colorchecker, picker_from_encoded } from "../src/wasm/pkg/modcam16_color_core.js";
-import { encodeLinearRgbaPng, encodePreview, encodePq, displayIcc } from "../src/preview_png.ts";
-import { J_HK_PEAK, J_REFERENCE_WHITE } from "../src/picker_math.ts";
+import { initSync, picker_evaluate, picker_colorchecker_mode, picker_from_rec709_encoded, picker_j_hk_max, picker_render_linear_rows } from "../src/wasm/pkg/modcam16_color_core.js";
+import { encodeLinearRgbaPng, encodePreview, encodePq, displayIcc, VIEW_IDS, VIEW_NAMES } from "../src/preview_png.ts";
+import { J_REFERENCE_WHITE } from "../src/picker_math.ts";
 import { readPng } from "./png_reader.mjs";
 
 initSync({ module: new WebAssembly.Module(readFileSync(new URL("../src/wasm/pkg/modcam16_color_core_bg.wasm", import.meta.url))) });
@@ -52,78 +52,70 @@ test("generated ICC chad tags contain the D50-to-D65 Bradford adaptation", () =>
 });
 
 test("physical white anchors are independently derived with the 203-nit appearance context", () => {
-  close(J_HK_PEAK, oracle.peak_jhk, 1e-9, "1000-nit JHK");
-  close(J_REFERENCE_WHITE, 100 / J_HK_PEAK, 1e-12, "203-nit reference locator");
+  close(J_REFERENCE_WHITE, oracle.reference_j, 1e-12, "203-nit reference locator");
+  assert.equal(J_REFERENCE_WHITE, 100);
   close(encodePq(100), 0.5080784215, 1e-10, "ST2084 100 nits");
   close(encodePq(1000), 0.7518270962, 1e-10, "ST2084 1000 nits");
 });
 
-test("fixed Rec.2020 authoring inverse and all forward views agree with Python OpenColorIO", () => {
+test("Bradford AP1 coordinates and four ACES views agree with Python OpenColorIO", () => {
   for (const [index, code] of oracle.codes.entries()) {
-    const canonical = picker_evaluate(2, ...code, .15);
+    const canonical = picker_evaluate(2, ...code, 32.6);
     for (const view of [1, 4, 2, 0]) {
-      const values = picker_evaluate(view, ...code, .15);
+      const values = picker_evaluate(view, ...code, 32.6);
       assert.equal(values[0], 1, `valid code ${code}`);
       assert.deepEqual(values.slice(0, 26), canonical.slice(0, 26));
       for (let c = 0; c < 3; c++) {
-        close(values[23 + c], oracle.source_rec2020[index][c], 1e-8, `Rec.2020 authoring ${index}/${c}`);
-        // At the 1000-nit endpoint the inverse shoulder is ill-conditioned:
-        // OCIO float32 RGB/XYZ rounding amplifies into ~3.5e-5 relative AP1.
-        const sceneTolerance = code[0] === 1 ? 1e-4 : 3e-5;
-        close(values[1 + c], oracle.scene[index][c], sceneTolerance * Math.max(1, Math.abs(oracle.scene[index][c])), `scene ${index}/${c}`);
+        close(values[23 + c], oracle.scene[index][c], 3e-5 * Math.max(1, Math.abs(oracle.scene[index][c])), `AP1 readout ${index}/${c}`);
+        close(values[1 + c], oracle.scene[index][c], 3e-5 * Math.max(1, Math.abs(oracle.scene[index][c])), `Bradford AP1 ${index}/${c}`);
         close(values[26 + c], oracle.views[view].rgb[index][c], 8e-5, `view ${view}/${index}/${c}`);
       }
     }
   }
 });
 
-test("HDR Rec.2020 reference white maps to an ACEScg neutral near one", () => {
-  const evaluated = picker_evaluate(0, J_REFERENCE_WHITE, .5, .5, 0);
-  assert.equal(evaluated[0], 1);
-  for (let c = 0; c < 3; c++) {
-    close(evaluated[1 + c], .939756, 2e-5, `ACEScg diffuse white ${c}`);
-    close(evaluated[23 + c], 1, 3e-5, `Rec.2020 reference white ${c}`);
+test("203-nit reference white is linear neutral in every selected cube", () => {
+  for (const view of VIEW_IDS) {
+    const evaluated = picker_evaluate(view, J_REFERENCE_WHITE, 0, 0, 0);
+    assert.equal(evaluated[0], 1, `reference white is available in view ${view}`);
+    for (const channel of evaluated.slice(23, 26)) close(channel, 1, 3e-5, `reference white in view ${view}`);
   }
 });
 
-test("Rec.2020 authoring gamut accepts colors outside P3 and rejects outside Rec.2020", () => {
-  const wider = picker_evaluate(2, .12, .35, .1875, 0);
-  assert.equal(wider[0], 1);
-  assert.ok(wider[23] >= 0 && wider[24] >= 0 && wider[25] >= 0);
-  const rec2020ToXyz = [
-    .636958048301291, .144616903586208, .168880975164172,
-    .262700212011267, .677998071518871, .059301716469862,
-    0, .0280726930490874, 1.06098505771079,
-  ];
-  const xyzToP3 = [2.493496911941425, -0.931383617919124, -0.402710784450717,
-    -0.829488969561575, 1.762664060318347, .023624685841944,
-    .035845830243784, -.076172389268042, .956884524007687];
-  const xyz = [0, 1, 2].map(row => rec2020ToXyz[row * 3] * wider[23] + rec2020ToXyz[row * 3 + 1] * wider[24] + rec2020ToXyz[row * 3 + 2] * wider[25]);
-  const p3Rgb = [0, 1, 2].map(row => xyzToP3[row * 3] * xyz[0] + xyzToP3[row * 3 + 1] * xyz[1] + xyzToP3[row * 3 + 2] * xyz[2]);
-  assert.ok(Math.min(...p3Rgb) < 0, `expected the sample to be outside P3: ${p3Rgb}`);
-  const outside = picker_evaluate(2, .2, 0, 0, 0);
-  assert.equal(outside[0], 0);
-  assert.ok(outside.slice(1, 4).every(Number.isNaN));
+test("gamut membership follows the selected primaries and channel range", () => {
+  const outsideP3 = [.12 * oracle.peak_jhk, -.3824558, -.79678294];
+  assert.equal(picker_evaluate(8, ...outsideP3, 0)[0], 1, "Rec.2020 HDR accepts a color beyond P3");
+  assert.equal(picker_evaluate(7, ...outsideP3, 0)[0], 0, "P3 HDR rejects a color beyond P3");
+  assert.equal(picker_evaluate(6, ...outsideP3, 0)[0], 0, "P3 SDR rejects a color beyond P3");
+  for (const view of VIEW_IDS) {
+    const neutralAboveSdr = picker_evaluate(view, 150, 0, 0, 0);
+    assert.equal(neutralAboveSdr[0], view === 5 || view === 6 ? 0 : 1, `above SDR range in view ${view}`);
+    const acesWhite = picker_evaluate(view, oracle.aces_cube_white_jhk, 0, 0, 0);
+    assert.equal(acesWhite[0], view < 5 ? 1 : 0, `AP1 cube white in view ${view}`);
+    if (view < 5) {
+      assert.ok(picker_j_hk_max(view) >= oracle.aces_cube_white_jhk);
+      for (const channel of acesWhite.slice(23, 26)) close(channel, 1024, 1e-3, `AP1 cube ceiling in view ${view}`);
+      assert.equal(picker_evaluate(view, oracle.aces_cube_white_jhk * 1.001, 0, 0, 0)[0], 0);
+    }
+  }
 });
 
-test("Full Rec.2020 off requires P3 containment for limited Rec.2020 authoring", () => {
-  const wider = picker_evaluate_mode(0, .12, .35, .1875, 0, true);
-  const restricted = picker_evaluate_mode(0, .12, .35, .1875, 0, false);
-  assert.equal(wider[0], 1);
-  assert.equal(restricted[0], 0);
-  const aboveP3Peak = [.624, .9125, .55];
-  assert.equal(picker_evaluate_mode(0, ...aboveP3Peak, 0, true)[0], 1);
-  assert.equal(picker_evaluate_mode(0, ...aboveP3Peak, 0, false)[0], 0);
-  const brightNeutral = picker_evaluate_mode(0, .8, .5, .5, 0, false);
-  assert.equal(brightNeutral[0], 1);
-  assert.ok(brightNeutral.slice(23, 26).every(value => value > 1));
+test("all four ACES displays share a slice mask and direct modes use their own cubes", () => {
+  const alphaAt = (view, j) => picker_render_linear_rows(view, j, 33, 33, 0, 33).filter((_, index) => index % 4 === 3);
+  const baseline = alphaAt(0, 150);
+  assert.ok(baseline.some(alpha => alpha === 0));
+  assert.ok(baseline.some(alpha => alpha === 1));
+  for (const view of [1, 2, 4]) assert.deepEqual(alphaAt(view, 150), baseline);
+  assert.ok(alphaAt(5, 150).every(alpha => alpha === 0));
+  assert.ok(alphaAt(6, 150).every(alpha => alpha === 0));
+  assert.notDeepEqual(alphaAt(7, 150), alphaAt(8, 150));
 });
 
 test("PNG formats, metadata, and pixel samples match independent OCIO presentation values", () => {
   for (const view of [1, 4, 2, 0]) {
     const hdr = view === 0 || view === 2;
     for (const [index, code] of oracle.codes.entries()) {
-      const values = picker_evaluate(view, ...code, 1);
+      const values = picker_evaluate(view, ...code, oracle.backgrounds[3]);
       const png = readPng(encodePreview(view, values.slice(26, 29), values.slice(29, 32)));
       assert.deepEqual([png.width, png.height, png.depth], [256, 256, hdr ? 16 : 8]);
       assert.deepEqual([...png.chunks.get("cICP")], [view === 0 ? 9 : view === 1 ? 1 : 12, hdr ? 16 : 13, 0, 1]);
@@ -157,35 +149,80 @@ test("RGBA slice encoding preserves selected-view metadata and linear alpha", ()
   }
 });
 
-test("background uses normalized surround J' and shares the fixed source path", () => {
+test("picker exposes four RGB outputs with explicit range and PNG metadata", () => {
+  assert.deepEqual(VIEW_IDS, [1, 4, 2, 0, 5, 6, 7, 8]);
+  assert.match(VIEW_NAMES[5], /Rec\.709/);
+  assert.match(VIEW_NAMES[6], /P3 D65/);
+  assert.match(VIEW_NAMES[7], /P3 D65/);
+  assert.match(VIEW_NAMES[8], /Rec\.2020/);
+
+  const profiles = [
+    { view: 5, hdr: false, primaries: 1, space: "srgb" },
+    { view: 6, hdr: false, primaries: 12, space: "p3" },
+    { view: 7, hdr: true, primaries: 12 },
+    { view: 8, hdr: true, primaries: 9 },
+  ];
+  for (const { view, hdr, primaries, space } of profiles) {
+    const ceiling = hdr ? 10 / 2.03 : 1;
+    const linear = [0.25, ceiling, ceiling * 1.5, 0.5];
+    const png = readPng(encodeLinearRgbaPng(view, 1, 1, new Float32Array([
+      linear[0], linear[1], linear[2], linear[3],
+    ])));
+    assert.deepEqual([png.width, png.height, png.depth, png.colorType], [1, 1, hdr ? 16 : 8, 6]);
+    assert.deepEqual([...png.chunks.get("cICP")], [primaries, hdr ? 16 : 13, 0, 1]);
+    assert.equal(!!png.icc, !hdr);
+    if (space) assert.deepEqual(png.icc, Buffer.from(displayIcc(space)));
+    assert.deepEqual(png.pixel(0, 0), [
+      expectedSample(linear[0], hdr),
+      expectedSample(linear[1], hdr),
+      expectedSample(linear[2], hdr),
+    ]);
+    assert.equal(png.alpha(0, 0), Math.round(linear[3] * (hdr ? 65535 : 255)));
+  }
+});
+
+test("background uses absolute surround lightness through the selected ACES view", () => {
   for (const view of [1, 4, 2, 0]) {
     oracle.backgrounds.forEach((background, index) => {
-      const values = picker_evaluate(view, .3, .5, .5, background);
+      const values = picker_evaluate(view, 65, 0, 0, background);
       for (let c = 0; c < 3; c++) close(values[29 + c], oracle.views[view].background_rgb[index][c], 8e-5, `background ${view}/${index}/${c}`);
       assert.equal(values[32], 0);
     });
-    const j = .42, marker = picker_evaluate(view, j, .5, .5, 0)[19];
-    const values = picker_evaluate(view, j, .5, .5, j);
+    const j = 90;
+    const values = picker_evaluate(view, j, 0, 0, j);
     const png = readPng(encodePreview(view, values.slice(26, 29), values.slice(29, 32)));
     assert.deepEqual(png.pixel(128, 128), png.pixel(0, 0));
   }
 });
 
-test("ColorChecker anchors and encoded AP1 imports round trip in canonical source space", () => {
-  const patches = picker_colorchecker();
-  assert.equal(patches.length, 180);
-  for (let i = 0; i < 18; i++) {
-    const code = patches.slice(i * 10, i * 10 + 3);
-    const picked = picker_evaluate(2, ...code, 0);
-    assert.equal(picked[0], 1);
-    const imported = picker_from_encoded(...picked.slice(10, 13));
-    assert.equal(imported[0], 1);
-    for (let c = 0; c < 3; c++) close(imported[1 + c], code[c], 3e-5, `patch ${i} coordinate ${c}`);
+test("ColorChecker keeps the same color coordinates and updates cube eligibility by mode", () => {
+  const aces = picker_colorchecker_mode(0);
+  const rec709 = picker_colorchecker_mode(5);
+  assert.equal(aces.length, 18 * 7);
+  assert.equal(rec709.length, 18 * 7);
+  for (let i = 0; i < aces.length; i += 7) {
+    assert.deepEqual(rec709.slice(i, i + 3), aces.slice(i, i + 3));
+    assert.equal(aces[i + 6], 1);
+    const evaluated = picker_evaluate(5, ...rec709.slice(i, i + 3), 0);
+    assert.equal(rec709[i + 6], evaluated[0]);
   }
 });
 
+test("explicit Rec.709 imports reproduce the encoded swatch in both available views", () => {
+  for (const view of [1, 5]) {
+    const encoded = new Array(3).fill(128 / 255);
+    const imported = picker_from_rec709_encoded(view, ...encoded);
+    assert.equal(imported[0], 1, `view ${view}`);
+    const evaluated = picker_evaluate(view, ...imported.slice(1, 4), 0);
+    assert.equal(evaluated[0], 1);
+    assert.deepEqual(Array.from(evaluated.slice(26, 29), value => expectedSample(value, false)), [128, 128, 128]);
+  }
+  assert.equal(picker_from_rec709_encoded(8, .5, .5, .5)[0], 0);
+  assert.equal(picker_from_rec709_encoded(1, NaN, .5, .5)[0], 0);
+});
+
 test("invalid pick PNG carries a diagnostic cross, without making a clipped scene color", () => {
-  const values = picker_evaluate(2, .5, 0, 0, .15);
+  const values = picker_evaluate(2, 100, 1, 0, 32.6);
   assert.equal(values[0], 0);
   assert.ok(values.slice(1, 4).every(Number.isNaN));
   const png = readPng(encodePreview(2, values.slice(26, 29), values.slice(29, 32), false));

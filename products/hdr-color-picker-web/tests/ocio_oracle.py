@@ -75,6 +75,20 @@ def _rgb_to_xyz_matrix(primaries, white: np.ndarray) -> np.ndarray:
 
 
 AP1_TO_XYZ = _rgb_to_xyz_matrix(AP1_PRIMARIES, ACES_WHITE)
+BRADFORD = np.array(
+    [
+        [0.8951, 0.2664, -0.1614],
+        [-0.7502, 1.7135, 0.0367],
+        [0.0389, -0.0685, 1.0296],
+    ]
+)
+D65_WHITE = _white_xyz(0.3127, 0.3290)
+D65_TO_ACES_WHITE = (
+    np.linalg.inv(BRADFORD)
+    @ np.diag((BRADFORD @ ACES_WHITE) / (BRADFORD @ D65_WHITE))
+    @ BRADFORD
+)
+XYZ_D65_TO_AP1 = np.linalg.inv(AP1_TO_XYZ) @ D65_TO_ACES_WHITE
 
 
 def _lab_d50_to_xyz(lab: np.ndarray) -> np.ndarray:
@@ -175,7 +189,6 @@ def main() -> None:
             "forward_xyz": _apply(forward, VECTORS),
             "inverse_acescg": _apply(inverse, VECTORS),
         }
-    hdr_inverse = config.getProcessor(_view_group(config, PROFILES["0"]), ocio.TRANSFORM_DIR_INVERSE).getDefaultCPUProcessor()
     colorchecker_names, colorchecker_scene = _colorchecker_scene_targets()
     records["colorchecker"] = {
         "names": colorchecker_names,
@@ -190,17 +203,18 @@ def main() -> None:
         records["colorchecker"]["views"][profile_id] = (
             np.asarray(_apply(forward, colorchecker_scene)) @ inverse_matrix.T
         ).tolist()
-    codes = [[0, .5, .5], [REFERENCE_J, .5, .5], [100 / PEAK, .5, .5],
-             [1, .5, .5], [.38, .86, .62], [.3, .38, .65], [.6, .55, .53], [.1, .48, .52]]
+    codes = [[0, 0, 0], [REFERENCE_J, 0, 0], [neutral_jhk(100), 0, 0],
+             [PEAK, 0, 0], [.38 * PEAK, .72, .24], [.3 * PEAK, -.24, .3],
+             [.6 * PEAK, .1, .06], [.1 * PEAK, -.04, .04]]
     xyz = np.array([code_xyz(code) for code in codes])
-    scene = _apply(hdr_inverse, xyz)
-    backgrounds = [0, REFERENCE_J, neutral_jhk(203) / PEAK, 1]
-    bg_xyz = np.array([code_xyz([v, .5, .5]) for v in backgrounds])
-    bg_scene = _apply(hdr_inverse, bg_xyz)
+    scene = (xyz @ XYZ_D65_TO_AP1.T).tolist()
+    backgrounds = [0, neutral_jhk(100), REFERENCE_J, PEAK]
+    bg_xyz = np.array([code_xyz([v, 0, 0]) for v in backgrounds])
+    bg_scene = bg_xyz @ XYZ_D65_TO_AP1.T
     records["picker"] = {
         "peak_jhk": PEAK, "reference_j": REFERENCE_J,
-        "reference_100_jhk": neutral_jhk(100), "codes": codes,
-        "source_rec2020": (xyz @ np.linalg.inv(REC2020).T).tolist(),
+        "reference_100_jhk": neutral_jhk(100), "aces_cube_white_jhk": neutral_jhk(1024 * 203),
+        "codes": codes,
         "scene": scene, "backgrounds": backgrounds, "views": {},
     }
     for profile_id, view_name in PROFILES.items():

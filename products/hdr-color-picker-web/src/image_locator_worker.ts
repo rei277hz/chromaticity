@@ -146,7 +146,7 @@ async function displayRgbBatch(pixels: Float32Array, view: ViewId, sourceMode: I
   if (!imageGpuDisabled && imageGpu.available) {
     try {
       imageGpuParameters ??= picker_gpu_parameters();
-      return await imageGpu.renderImage(imageGpuParameters, viewIndex(view), sourceMode, referenceWhiteEncodedAsLinear203, pixels);
+      return await imageGpu.renderImage(imageGpuParameters, view, sourceMode, referenceWhiteEncodedAsLinear203, pixels);
     } catch {
       imageGpuDisabled = true;
     }
@@ -158,10 +158,6 @@ async function displayRgbBatch(pixels: Float32Array, view: ViewId, sourceMode: I
   } catch {
     return wasmDisplayRgbBatch(pixels, view, sourceMode, referenceWhiteEncodedAsLinear203);
   }
-}
-
-function viewIndex(view: ViewId): number {
-  return view === 0 ? 0 : view === 1 ? 1 : view === 2 ? 2 : 3;
 }
 
 function textHasGainMap(bytes: Uint8Array): boolean {
@@ -482,6 +478,8 @@ async function previewLatest(): Promise<void> {
 async function sampleImage(message: ImageRequest): Promise<void> {
   const prepared = preparedById.get(message.id);
   if (!prepared) throw new Error("The image is not prepared; load it again.");
+  const view = message.view ?? 0;
+  const referenceWhiteEncodedAsLinear203 = message.referenceWhiteEncodedAsLinear203 ?? false;
   const cx = Math.max(0, Math.min(prepared.width - 1, Math.round(message.x ?? 0)));
   const cy = Math.max(0, Math.min(prepared.height - 1, Math.round(message.y ?? 0)));
   const radius = Math.max(0, Number.isFinite(message.radius) ? Number(message.radius) : 3);
@@ -506,11 +504,11 @@ async function sampleImage(message: ImageRequest): Promise<void> {
       // in the clipped square, including pixels just outside the sampling
       // circle, so the UI can render a stable grid without holes.
       loupe.push(...Array.from(source));
-      const converted = prepared.sourceMode === "scene-reference-aces"
-        ? image_picker_analyze_scene_ap0(source[0], source[1], source[2])
-        : image_picker_analyze_xyz_d65_with_reference_white_encoded_as_linear_203(source[0], source[1], source[2], message.referenceWhiteEncodedAsLinear203 ?? false);
       const inCircle = Math.hypot(x - cx, y - cy) <= radius + 1e-12;
       if (!inCircle) continue;
+      const converted = prepared.sourceMode === "scene-reference-aces"
+        ? image_picker_analyze_scene_ap0(source[0], source[1], source[2], view)
+        : image_picker_analyze_xyz_d65_with_reference_white_encoded_as_linear_203(source[0], source[1], source[2], referenceWhiteEncodedAsLinear203, view);
       if (converted[0] > 0.5) {
         points.push({ j: converted[4], x: converted[5], y: converted[6] });
         acescg.push([converted[1], converted[2], converted[3]]);
@@ -526,7 +524,7 @@ async function sampleImage(message: ImageRequest): Promise<void> {
     for (let c = 0; c < 3; c += 1) meanAcescg[c] /= points.length;
   }
   const meanCode = points.length
-    ? image_picker_code_from_acescg(meanAcescg[0], meanAcescg[1], meanAcescg[2])
+    ? image_picker_code_from_acescg(meanAcescg[0], meanAcescg[1], meanAcescg[2], view)
     : new Float64Array([0, 0, 0, 0]);
   // Render the interpreted XYZ-D65 or scene-AP0 samples into display RGB for a direct loupe
   // image. CSS pixelated scaling preserves one sharp square per source pixel
@@ -534,13 +532,13 @@ async function sampleImage(message: ImageRequest): Promise<void> {
   const loupeWidth = maxX - minX + 1;
   const loupeHeight = maxY - minY + 1;
   const loupeRgb = loupe.length
-    ? await displayRgbBatch(new Float32Array(loupe), message.view ?? 0, prepared.sourceMode, message.referenceWhiteEncodedAsLinear203 ?? false)
+    ? await displayRgbBatch(new Float32Array(loupe), view, prepared.sourceMode, referenceWhiteEncodedAsLinear203)
     : new Float32Array();
   const loupePng = loupeRgb.length
-    ? encodeLinearRgbPng(message.view ?? 0, loupeWidth, loupeHeight, loupeRgb)
+    ? encodeLinearRgbPng(view, loupeWidth, loupeHeight, loupeRgb)
     : new Uint8Array();
   if ((latestSampleTokenById.get(message.id) ?? message.token ?? 0) !== (message.token ?? 0)) return;
-  scope.postMessage({ kind: "sample", id: message.id, generation: message.generation ?? 0, token: message.token ?? 0, x: cx, y: cy, minX, minY, width: loupeWidth, height: loupeHeight, loupe: loupePng.buffer, points, mean, meanAcescg, meanCode, rejected, total: points.length + rejected, view: message.view ?? 0, sourceMode: prepared.sourceMode, referenceWhiteEncodedAsLinear203: message.referenceWhiteEncodedAsLinear203 ?? false }, [loupePng.buffer]);
+  scope.postMessage({ kind: "sample", id: message.id, generation: message.generation ?? 0, token: message.token ?? 0, x: cx, y: cy, minX, minY, width: loupeWidth, height: loupeHeight, loupe: loupePng.buffer, points, mean, meanAcescg, meanCode, rejected, total: points.length + rejected, view, sourceMode: prepared.sourceMode, referenceWhiteEncodedAsLinear203 }, [loupePng.buffer]);
 }
 
 async function sampleLatest(): Promise<void> {

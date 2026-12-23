@@ -511,11 +511,22 @@ fn unit_cube_valid(value: [f64; 3]) -> bool {
 // Normalized modCAM16-HK channel API. These constants are shared with the
 // modCAM16-HK view shader and intentionally live beside the f64 reference
 // implementation so browser controls and shader-authored Rec.2020 values agree.
+// J′ remains normalized to [0, 1]. x′ and y′ are centered Cartesian channels
+// in [-1, 1], with the unit-circle rim reserved for infinite saturation.
 const J_HK_PEAK: f64 = 183.7488220212894;
-// Calculated to contain the Rec.2020 pure-blue endpoint
-// s_max=203.64174424420062 while retaining smooth logarithmic interpolation.
-const FITTED_RADIUS_K: f64 = 5.977038579617132;
-const FITTED_RADIUS_D: f64 = 3.557365336640551;
+// Shared with the Blender Appearance Distribution panel. The raw saturation
+// is C / |J_A|, and finite saturation maps to the open unit disk.
+const SATURATION_AXIS_SCALE: f64 = 34.09902169100728 / 75.0;
+const UNIT_DISK_LIMIT: f64 = f64::from_bits(0x3fefffffffffffff);
+
+fn saturation_value(position: f64) -> f64 {
+    let denominator = ((1.0 - position) * (1.0 + position)).sqrt();
+    SATURATION_AXIS_SCALE * position / denominator
+}
+
+fn saturation_position(saturation: f64) -> f64 {
+    (saturation / SATURATION_AXIS_SCALE.hypot(saturation)).min(UNIT_DISK_LIMIT)
+}
 
 fn normalized_j_scale(_profile: u32) -> f64 {
     J_HK_PEAK
@@ -541,25 +552,21 @@ fn decode_normalized_jhk(profile: u32, code: [f64; 3]) -> Option<(f64, f64, f64)
 }
 
 fn decode_scaled_jhk(code: [f64; 3], j_scale: f64) -> Option<(f64, f64, f64)> {
-    if !finite3(code)
-        || code[0] < 0.0
-        || code[0] > 1.0
-        || code[1] < 0.0
-        || code[1] > 1.0
-        || code[2] < 0.0
-        || code[2] > 1.0
-    {
+    if !(0.0..=1.0).contains(&code[0]) {
         return None;
     }
-    let x = 2.0 * code[1] - 1.0;
-    let y = 2.0 * code[2] - 1.0;
+    decode_cartesian_jhk([code[0] * j_scale, code[1], code[2]])
+}
+
+fn decode_cartesian_jhk([h, x, y]: [f64; 3]) -> Option<(f64, f64, f64)> {
+    if !h.is_finite() || h < 0.0 {
+        return None;
+    }
     let radius = x.hypot(y);
-    if !radius.is_finite() || radius > 1.0 + 1.0e-12 {
+    if !radius.is_finite() || radius >= 1.0 {
         return None;
     }
-    let saturation = FITTED_RADIUS_K * FITTED_RADIUS_D.mul_add(radius, 0.0).exp_m1();
-    let h = code[0] * j_scale;
-    let u = (0.007 / SURROUND_C) * saturation;
+    let u = saturation_value(radius);
     let denominator = h.hypot(33.0 * u) + 33.0 * u;
     let j_a = if denominator > 0.0 {
         h * h / denominator
@@ -567,8 +574,7 @@ fn decode_scaled_jhk(code: [f64; 3], j_scale: f64) -> Option<(f64, f64, f64)> {
         0.0
     };
     let chroma = u * j_a;
-    if !h.is_finite()
-        || !saturation.is_finite()
+    if !u.is_finite()
         || !j_a.is_finite()
         || !chroma.is_finite()
         || chroma < 0.0
@@ -595,35 +601,40 @@ fn scaled_jhk_from_xyz_with_tolerance(
     scale: f64,
     tolerance: f64,
 ) -> ([f64; 3], bool) {
+    let (mut code, cartesian_valid) = cartesian_jhk_from_xyz(model_xyz, tolerance);
+    let raw_j = code[0] / scale;
+    code[0] = raw_j.clamp(0.0, 1.0);
+    let valid = cartesian_valid && raw_j.is_finite() && raw_j >= -tolerance && raw_j <= 1.0 + tolerance;
+    (code, valid)
+}
+
+fn cartesian_jhk_from_xyz(model_xyz: [f64; 3], tolerance: f64) -> ([f64; 3], bool) {
     let (_, chroma, hue, j_hk) = attributes(normalized_model(2), model_xyz);
     let j_a = (j_hk * j_hk - HK_COEFFICIENT * chroma).max(0.0).sqrt();
     let raw_saturation = if j_a > 0.0 && chroma.is_finite() {
-        (SURROUND_C * chroma / (0.007 * j_a)).max(0.0)
+        (chroma / j_a).max(0.0)
     } else {
         0.0
     };
-    let raw_j = j_hk / scale;
     let raw_radius = if raw_saturation.is_finite() {
-        (1.0 + raw_saturation / FITTED_RADIUS_K).ln() / FITTED_RADIUS_D
+        saturation_position(raw_saturation)
     } else {
         f64::NAN
     };
-    let radius = raw_radius.clamp(0.0, 1.0);
+    let radius = raw_radius.clamp(0.0, UNIT_DISK_LIMIT);
     let radians = hue.to_radians();
     let code = [
-        raw_j.clamp(0.0, 1.0),
-        0.5 - 0.5 * radius * radians.sin(),
-        0.5 + 0.5 * radius * radians.cos(),
+        j_hk,
+        -radius * radians.sin(),
+        radius * radians.cos(),
     ];
-    let valid = raw_j.is_finite()
-        && raw_j >= -tolerance
-        && raw_j <= 1.0 + tolerance
+    let valid = j_hk.is_finite()
         && raw_saturation.is_finite()
         && raw_saturation >= 0.0
         && chroma.is_finite()
         && chroma >= -1.0e-10
         && raw_radius.is_finite()
-        && raw_radius <= 1.0 + tolerance;
+        && raw_radius < 1.0 + tolerance;
     (code, valid)
 }
 
@@ -681,7 +692,8 @@ fn normalized_coordinates_from_xyz(profile: u32, xyz: [f64; 3]) -> Vec<f64> {
     vec![if valid { 1.0 } else { 0.0 }, code[0], code[1], code[2]]
 }
 
-/// Evaluate normalized `(J_HK, fitted-radius-x, fitted-radius-y)` controls.
+/// Evaluate normalized `(J′, x′, y′)` controls. J′ is in [0, 1], and x′/y′
+/// are centered Cartesian channels in [-1, 1].
 /// Layout: `[valid, linear0..2, displayP3 RGB, display-sRGB RGB,
 /// encoded-linear RGB, backgroundDisplayP3 RGB, backgroundDisplaySrgb RGB,
 /// backgroundNeutral, j, x, y]`.
@@ -689,11 +701,11 @@ fn normalized_coordinates_from_xyz(profile: u32, xyz: [f64; 3]) -> Vec<f64> {
 pub fn evaluate_normalized(
     profile: u32,
     j: f64,
-    fitted_radius_x: f64,
-    fitted_radius_y: f64,
+    x: f64,
+    y: f64,
     background: f64,
 ) -> Vec<f64> {
-    let code = [j, fitted_radius_x, fitted_radius_y];
+    let code = [j, x, y];
     let result = normalized_sample(profile, code);
     let background_value = if background.is_finite() {
         background.clamp(0.0, BACKGROUND_MAX)
@@ -736,8 +748,8 @@ pub fn evaluate_normalized(
         background_srgb[2],
         background_neutral,
         j,
-        fitted_radius_x,
-        fitted_radius_y,
+        x,
+        y,
     ];
     if !result.valid {
         out[0] = 0.0;
@@ -795,7 +807,7 @@ pub fn convert_normalized_profile(
 ) -> Vec<f64> {
     let retained = [red, green, blue];
     if !finite3(retained) {
-        return vec![0.0, 0.0, 0.5, 0.5];
+        return vec![0.0, 0.0, 0.0, 0.0];
     }
     let (xyz, canonical) = if source_profile == 3 {
         if target_profile == 3 {
@@ -875,14 +887,14 @@ pub fn render_rows_normalized(
     for y in start..end {
         for x in 0..width {
             let sx = if width <= 1 {
-                0.5
+                0.0
             } else {
-                x as f64 / (width - 1) as f64
+                2.0 * x as f64 / (width - 1) as f64 - 1.0
             };
             let sy = if height <= 1 {
-                0.5
+                0.0
             } else {
-                1.0 - y as f64 / (height - 1) as f64
+                1.0 - 2.0 * y as f64 / (height - 1) as f64
             };
             let sample = normalized_sample(profile, [j, sx, sy]);
             let index = ((y - start) * width + x) * 4;
@@ -2943,7 +2955,7 @@ mod tests {
     #[test]
     fn normalized_jhk_neutral_and_disk_contract() {
         for profile in [0, 1, 2, 3, 4] {
-            let values = evaluate_normalized(profile, 0.3, 0.5, 0.5, 0.2);
+            let values = evaluate_normalized(profile, 0.3, 0.0, 0.0, 0.2);
             assert!(values.len() >= 23, "profile={profile}");
             assert!(
                 values[1..4].iter().all(|value| value.is_finite()),
@@ -2964,10 +2976,10 @@ mod tests {
     }
 
     #[test]
-    fn normalized_fitted_radius_round_trips_and_stays_fixed_as_j_changes() {
+    fn normalized_compressed_saturation_round_trips_and_stays_fixed_as_j_changes() {
         for profile in [0, 1, 2, 3, 4] {
             for j in [0.15, 0.35, 0.7] {
-                let expected = [j, 0.54, 0.47];
+                let expected = [j, 0.08, -0.06];
                 let sample = normalized_sample(profile, expected);
                 let (actual, domain_valid) = normalized_jhk_from_xyz(profile, sample.xyz);
                 assert!(domain_valid, "profile={profile}, j={j}");
@@ -2979,17 +2991,17 @@ mod tests {
     }
 
     #[test]
-    fn normalized_fitted_radius_matches_shader_encoding() {
-        let code = [0.3, 0.57, 0.46];
-        let (j_hk, chroma, hue) = decode_normalized_jhk(3, code).expect("valid fitted radius");
-        let radius = (2.0 * code[1] - 1.0).hypot(2.0 * code[2] - 1.0);
-        let saturation = FITTED_RADIUS_K * (FITTED_RADIUS_D * radius).exp_m1();
-        let u = (0.007 / SURROUND_C) * saturation;
+    fn normalized_compressed_saturation_matches_shader_encoding() {
+        let code = [0.3, 0.14, -0.08];
+        let (j_hk, chroma, hue) = decode_normalized_jhk(3, code).expect("valid compressed saturation");
+        let radius = code[1].hypot(code[2]);
+        let saturation = saturation_value(radius);
+        let u = saturation;
         let expected_j_a = j_hk * j_hk / (j_hk.hypot(33.0 * u) + 33.0 * u);
         assert!((chroma - u * expected_j_a).abs() < 1.0e-12);
         assert!(
-            (hue - (-(2.0 * code[1] - 1.0))
-                .atan2(2.0 * code[2] - 1.0)
+            (hue - (-code[1])
+                .atan2(code[2])
                 .to_degrees()
                 .rem_euclid(360.0))
             .abs()
@@ -3009,16 +3021,17 @@ mod tests {
     }
 
     #[test]
-    fn fitted_radius_unit_boundary_contains_rec2020_blue_endpoint() {
-        let saturation = FITTED_RADIUS_K * FITTED_RADIUS_D.exp_m1();
-        assert!((saturation - 203.64174424420062).abs() < 1.0e-12);
-        let radius = (1.0 + saturation / FITTED_RADIUS_K).ln() / FITTED_RADIUS_D;
-        assert!((radius - 1.0).abs() < 1.0e-15);
+    fn compressed_saturation_keeps_rec2020_blue_inside_the_open_disk() {
+        let saturation = 203.64174424420062 / 75.0;
+        let radius = saturation_position(saturation);
+        assert!(radius < 1.0);
+        assert!((radius - 0.986268976596606).abs() < 1.0e-15);
+        assert!((saturation_value(radius) - saturation).abs() < 1.0e-12);
     }
 
     #[test]
     fn normalized_hdr_xyz_scale_matches_sdr_reference_scale() {
-        let code = [0.3, 0.54, 0.47];
+        let code = [0.3, 0.08, -0.06];
         let sdr = normalized_sample(1, code);
         let hdr = normalized_sample(2, code);
         for channel in 0..3 {
@@ -3029,22 +3042,22 @@ mod tests {
     }
 
     #[test]
-    fn normalized_unit_disk_includes_its_axis_boundary() {
-        assert!(decode_normalized_jhk(3, [0.3, 1.0, 0.5]).is_some());
-        assert!(decode_normalized_jhk(3, [0.3, 0.5, 0.0]).is_some());
+    fn normalized_unit_disk_rejects_its_infinite_saturation_rim() {
+        assert!(decode_normalized_jhk(3, [0.3, 1.0, 0.0]).is_none());
+        assert!(decode_normalized_jhk(3, [0.3, 0.0, -1.0]).is_none());
         assert!(decode_normalized_jhk(3, [0.3, 1.0, 1.0]).is_none());
         assert!(decode_normalized_jhk(3, [0.3, f64::NAN, 0.5]).is_none());
     }
 
     #[test]
     fn normalized_coordinates_round_trip_direct_workflow() {
-        let values = evaluate_normalized(3, 0.3, 0.62, 0.47, 0.2);
+        let values = evaluate_normalized(3, 0.3, 0.24, -0.06, 0.2);
         assert!(values[0] > 0.5);
         let xyz = source_to_xyz(3, [values[1], values[2], values[3]]);
         let coordinates = normalized_coordinates_from_xyz(3, xyz);
         assert!(coordinates[0] > 0.5);
         for index in 1..4 {
-            assert!((coordinates[index] - [0.3, 0.62, 0.47][index - 1]).abs() < 2.0e-4);
+            assert!((coordinates[index] - [0.3, 0.24, -0.06][index - 1]).abs() < 2.0e-4);
         }
     }
 
@@ -3086,9 +3099,10 @@ mod tests {
         let converted = convert_normalized_profile(1, 0, 20.0, 0.05, 0.05);
         assert_eq!(converted.len(), 7);
         assert!(converted[1..4].iter().all(|value| value.is_finite()));
-        assert!(converted[1..4]
+        assert!((0.0..=1.0).contains(&converted[1]));
+        assert!(converted[2..4]
             .iter()
-            .all(|value| (0.0..=1.0).contains(value)));
+            .all(|value| (-1.0..=1.0).contains(value)));
     }
 
     #[test]
@@ -3097,7 +3111,8 @@ mod tests {
             let points = colorchecker_points_normalized(profile);
             assert_eq!(points.len(), COLORCHECKER_LAB_D50.len() * 10);
             for record in points.chunks_exact(10) {
-                assert!(record[..3].iter().all(|value| (0.0..=1.0).contains(value)));
+                assert!((0.0..=1.0).contains(&record[0]));
+                assert!(record[1..3].iter().all(|value| (-1.0..=1.0).contains(value)));
             }
         }
     }
