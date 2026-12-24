@@ -15,18 +15,6 @@ python_test(
 )
 
 python_test(
-    name = "bake_correspondence",
-    srcs = ["test_bake_correspondence.py"],
-    base_module = "tests.bake_correspondence",
-    resources = {
-        "bake_image.py": "//libraries/perceptual-grade-core:bake_image_source",
-        "bake_image.inv": "//libraries/perceptual-grade-core:bake_image_requirements",
-    },
-    visibility = ["PUBLIC"],
-    deps = ["//libraries/invariant:verification"],
-)
-
-python_test(
     name = "archive",
     srcs = ["test_archive.py"],
     base_module = "tests.verification_picker",
@@ -44,9 +32,9 @@ python_test(
     srcs = ["test_archive.py"],
     base_module = "tests.verification_grade",
     resources = {
-        "product.zip": "//products/perceptual-grade-blender:extension[zip]",
-        "tree": "//products/perceptual-grade-blender:extension_tree",
-        "package_inventory.json": "//products/perceptual-grade-blender:package_inventory",
+        "product.zip": "//products/perceptual-grade-next-blender:extension[zip]",
+        "tree": "//products/perceptual-grade-next-blender:extension_tree",
+        "package_inventory.json": "//products/perceptual-grade-next-blender:package_inventory",
     },
     visibility = ["PUBLIC"],
     deps = ["//tools/verification:packaging"],

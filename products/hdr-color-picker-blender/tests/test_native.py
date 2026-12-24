@@ -12,8 +12,6 @@ import unittest
 import zipfile
 
 def virtual_display(resources, root, env):
-    # Load the shared fixture as a resource so unittest does not collect its
-    # Perceptual Grade test class as part of this extension's suite.
     spec = importlib.util.spec_from_file_location('hdr_picker_display_fixture', str(resources/'gui_display.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

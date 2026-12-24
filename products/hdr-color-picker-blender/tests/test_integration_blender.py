@@ -122,50 +122,43 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotEqual(service.helpers['bulk'].process.pid, __import__('os').getpid())
 
     def test_private_arenas_and_disable_do_not_touch_peer(self):
+        from bl_ext.picker_tests.hdr_color_picker import color_core
+        from bl_ext.picker_tests.hdr_color_picker.blender_runtime import ForeignOwnerError
+
         peer = importlib.import_module('bl_ext.picker_tests.perceptual_grade')
         peer.register()
-        from bl_ext.picker_tests.perceptual_grade.perceptual_grade_blender.integration import lifecycle
-        from bl_ext.picker_tests.hdr_color_picker.blender_runtime import ForeignOwnerError
-        from bl_ext.picker_tests.perceptual_grade.blender_runtime import ForeignOwnerError as PeerForeignOwnerError
-        peer_nodes = lifecycle.registered_session().component('graph.nodes')
-        peer_app = lifecycle.registered_session().app
-        picker_app = registered_session().app
-        picker_arena, peer_arena = picker_app.ownership, peer_app.ownership
         try:
-            self.assertEqual(type(picker_app).__module__,
-                             'bl_ext.picker_tests.hdr_color_picker.blender_runtime.app')
-            self.assertEqual(type(peer_app).__module__,
-                             'bl_ext.picker_tests.perceptual_grade.blender_runtime.app')
-            self.assertIsNot(type(picker_app), type(peer_app))
-            self.assertIsNot(ForeignOwnerError, PeerForeignOwnerError)
+            from bl_ext.picker_tests.perceptual_grade import color_core as peer_core
+            from bl_ext.picker_tests.perceptual_grade.features.grade import host
+            self.assertIsNot(color_core, peer_core)
             self.assertFalse(any(name.startswith((
                 'bl_ext.picker_tests.hdr_color_picker._vendor',
                 'bl_ext.picker_tests.perceptual_grade._vendor')) for name in sys.modules))
-            first, second = object(), object()
-            a = picker_arena.retain(first, 'test')
-            b = peer_arena.retain(second, 'test')
-            with self.assertRaises(ForeignOwnerError):
-                picker_arena.resolve(b)
-            with self.assertRaises(PeerForeignOwnerError):
-                peer_arena.resolve(a)
-            with self.assertRaises(ForeignOwnerError):
-                picker_arena.release(b)
-            self.assertIs(peer_arena.resolve(b), second)
+            picker_app = registered_session().app
+            old_token = picker_app.ownership.retain(object(), 'test')
             hdr_color_picker.unregister()
             self.assertTrue(picker_app.closed)
-            self.assertIs(peer_arena.resolve(b), second)
-            self.assertTrue(peer_nodes.PGToneSettings.is_registered)
+            self.assertTrue(host.PGShaderGrade.is_registered)
             hdr_color_picker.register()
-            self.assertIsNot(registered_session().app, picker_app)
-            self.assertIsNot(registered_session().app.execution.get_runtime(), peer_app.execution.get_runtime())
+            new_app = registered_session().app
+            self.assertIsNot(new_app, picker_app)
+            with self.assertRaises(ForeignOwnerError):
+                new_app.ownership.resolve(old_token)
+            with self.assertRaises(ForeignOwnerError):
+                new_app.ownership.release(old_token)
+            retained = object()
+            new_token = new_app.ownership.retain(retained, 'test')
+            runtime = new_app.execution.get_runtime()
             peer.unregister()
-            self.assertFalse(registered_session().app.execution.get_runtime().closed)
+            self.assertFalse(host.PGShaderGrade.is_registered)
+            self.assertIs(new_app.ownership.resolve(new_token), retained)
+            self.assertFalse(runtime.closed)
             peer.register()
-            peer.unregister()
+            self.assertTrue(host.PGShaderGrade.is_registered)
             self.assertTrue(hasattr(bpy.types.WindowManager, 'hdr_color_picker_settings'))
+            new_app.ownership.release(new_token)
         finally:
-            if lifecycle.registered_session() is not None:
-                peer.unregister()
+            peer.unregister()
 
     def test_controller_cpu_fallback_and_boundary_release(self):
         gpu.init()

@@ -6,13 +6,13 @@ alias(
 NATIVE_RESOURCES = {
     "blender": "//third_party:blender_native",
     "hdr_color_picker.zip": "//products/hdr-color-picker-blender:extension[zip]",
-    "perceptual_grade.zip": "//products/perceptual-grade-blender:extension[zip]",
+    "perceptual_grade.zip": "//products/perceptual-grade-next-blender:extension[zip]",
     "native_runner.py": "native_runner.py",
     "gui_runner.py": "gui_runner.py",
     "test_display_blender.py": "test_display_blender.py",
     "test_gpu_blender.py": "test_gpu_blender.py",
     "test_integration_blender.py": "test_integration_blender.py",
-    "gui_display.py": "//products/perceptual-grade-blender/tests/installed:gui_display_source",
+    "gui_display.py": "//products/perceptual-grade-next-blender/tests:gui_display_source",
 }
 
 # The display and native preview checks install the picker on its own.
@@ -71,7 +71,7 @@ python_test(
     base_module = "tests.hdr_picker",
     resources = {
         "hdr_color_picker.zip": "//products/hdr-color-picker-blender:extension[zip]",
-        "perceptual_grade.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "perceptual_grade.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "color_core": "//libraries/color-core:sources",
     },
 )
@@ -80,7 +80,7 @@ VIEWPORT_RESOURCES = {
     "blender": "//third_party:blender_native",
     "hdr_color_picker.zip": "//products/hdr-color-picker-blender:extension[zip]",
     "viewport_runner.py": "viewport_runner.py",
-    "gui_display.py": "//products/perceptual-grade-blender/tests/installed:gui_display_source",
+    "gui_display.py": "//products/perceptual-grade-next-blender/tests:gui_display_source",
 }
 
 python_test(
@@ -99,24 +99,9 @@ python_test(
     }),
 )
 
-NATIVE_RESOURCES_LTS = {
-    "blender": "//third_party:blender_native",
-    "hdr_color_picker.zip": "//products/hdr-color-picker-blender:extension[zip]",
-    "perceptual_grade.zip": "//products/perceptual-grade-blender:extension[zip]",
-    "native_runner.py": "native_runner.py",
-    "gui_runner.py": "gui_runner.py",
-    "test_display_blender.py": "test_display_blender.py",
-    "test_gpu_blender.py": "test_gpu_blender.py",
-    "test_integration_blender.py": "test_integration_blender.py",
-    "gui_display.py": "//products/perceptual-grade-blender/tests/installed:gui_display_source",
-} | {"blender": "//third_party:blender_native_lts"}
+NATIVE_RESOURCES_LTS = NATIVE_RESOURCES | {"blender": "//third_party:blender_native_lts"}
 
-VIEWPORT_RESOURCES_LTS = {
-    "blender": "//third_party:blender_native",
-    "hdr_color_picker.zip": "//products/hdr-color-picker-blender:extension[zip]",
-    "viewport_runner.py": "viewport_runner.py",
-    "gui_display.py": "//products/perceptual-grade-blender/tests/installed:gui_display_source",
-} | {"blender": "//third_party:blender_native_lts"}
+VIEWPORT_RESOURCES_LTS = VIEWPORT_RESOURCES | {"blender": "//third_party:blender_native_lts"}
 
 # Installed compatibility coverage on Blender 5.2.6.
 python_test(
