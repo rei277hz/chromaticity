@@ -27,11 +27,17 @@ const pagePanels = [...document.querySelectorAll<HTMLElement>("[data-page-panel]
 const setupButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-setup-tab]")];
 const setupPanels = [...document.querySelectorAll<HTMLElement>("[data-setup-panel]")];
 const diagramCards = [...document.querySelectorAll<HTMLElement>("[data-diagram]")];
+const diagramsPanel = byId("diagrams-panel");
+const diagramToggle = byId<HTMLButtonElement>("diagram-toggle");
 const gradeStage = byId<HTMLSelectElement>("grade-stage");
 const gradePrev = byId<HTMLButtonElement>("grade-prev");
 const gradeNext = byId<HTMLButtonElement>("grade-next");
 const gradePageNumber = byId<HTMLOutputElement>("grade-page-number");
 const shell = document.querySelector<HTMLElement>(".app-shell")!;
+const workbench = document.querySelector<HTMLElement>(".workbench")!;
+workbench.addEventListener("scroll", () => {
+  if (workbench.scrollLeft !== 0) workbench.scrollLeft = 0;
+}, { passive: true });
 const rangeNotice = byId("range-notice");
 const workingSize = byId<HTMLSelectElement>("working-size");
 const outputSize = byId<HTMLSelectElement>("output-size");
@@ -78,6 +84,7 @@ let viewportDrag: { id: number; x: number; y: number } | null = null;
 const viewportPointers = new Map<number, { x: number; y: number }>();
 let viewportPinchDistance: number | null = null;
 let gradeAnchor = 0;
+let gradeView: "controls" | "diagram" = "controls";
 const pendingEdits = new Map<number, number>();
 const controlRows = new Map<number, { row: HTMLElement; range: HTMLInputElement; number: HTMLInputElement; meta: Control }>();
 
@@ -478,8 +485,14 @@ function showPage(page: string) {
     if (button.dataset.pageTab === page) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
   }
-  for (const panel of pagePanels) panel.hidden = panel.dataset.pagePanel !== page;
-  if (page === "grade") showGradePage();
+  for (const panel of pagePanels) {
+    panel.hidden = panel.dataset.pagePanel !== page;
+    if (panel.dataset.pagePanel === page) panel.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  // Page activation is vertical. Keep the workbench at its horizontal origin.
+  workbench.scrollLeft = 0;
+  if (page === "grade") { gradeView = "controls"; showGradePage(); }
+  else { diagramsPanel.hidden = false; for (const card of diagramCards) card.hidden = false; showDiagram(); }
 }
 
 function showDiagram() {
@@ -502,7 +515,16 @@ function gradeBatch() {
 }
 
 function showGradePage() {
-  if (!controlsRoot.clientHeight) return;
+  const showingDiagram = gradeView === "diagram";
+  const gradeActive = !pagePanels.find(panel => panel.dataset.pagePanel === "grade")?.hidden;
+  diagramToggle.setAttribute("aria-pressed", String(showingDiagram));
+  diagramToggle.textContent = showingDiagram ? "Show sliders" : "Show diagram";
+  controlsRoot.hidden = gradeActive && showingDiagram;
+  diagramsPanel.hidden = gradeActive && !showingDiagram;
+  gradePrev.hidden = gradeActive && showingDiagram;
+  gradeNext.hidden = gradeActive && showingDiagram;
+  gradePageNumber.hidden = gradeActive && showingDiagram;
+  for (const panel of diagramCards) panel.hidden = gradeActive ? !showingDiagram || panel.dataset.diagram !== stageDiagramName() : false;
   const { controls, size, page, pages } = gradeBatch();
   const shown = new Set(controls.slice(page * size, (page + 1) * size).map(control => control.index));
   for (const [index, entry] of controlRows) entry.row.hidden = !shown.has(index);
@@ -510,6 +532,16 @@ function showGradePage() {
   gradeNext.disabled = page + 1 >= pages;
   const label = `${page + 1} / ${pages}`;
   if (gradePageNumber.value !== label) gradePageNumber.value = label;
+  workbench.scrollLeft = 0;
+  requestAnimationFrame(() => { workbench.scrollLeft = 0; });
+}
+
+function stageDiagramName() {
+  const stage = gradeStage.value;
+  return stage === "Warp" ? "warp"
+    : ["Tone", "Toning", "Black Level"].includes(stage) ? "tone"
+      : stage === "Output" && mode === "display" ? "output"
+        : ["Saturation", "Compression"].includes(stage) ? null : "linear";
 }
 
 function focusControl(index: number, touch: boolean) {
@@ -551,6 +583,7 @@ function showControls(controls: Control[]) {
       controlRows.set(control.index, { row, range, number, meta: control });
     }
     showDiagram();
+    requestAnimationFrame(showDiagram);
     showGradePage();
   }
   for (const control of controls) {
@@ -742,6 +775,7 @@ worker.addEventListener("error", error => {
 });
 
 viewport.addEventListener("pointerdown", event => {
+  event.preventDefault();
   viewport.setPointerCapture(event.pointerId);
   viewportPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   viewportDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -750,6 +784,7 @@ viewport.addEventListener("pointerdown", event => {
 });
 viewport.addEventListener("pointermove", event => {
   if (!viewportPointers.has(event.pointerId)) return;
+  event.preventDefault();
   const previous = viewportPointers.get(event.pointerId)!;
   viewportPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   const pair = [...viewportPointers.values()];
@@ -766,6 +801,9 @@ viewport.addEventListener("pointermove", event => {
   viewportDrag.x = event.clientX; viewportDrag.y = event.clientY;
   viewportYaw += dx * 0.008;
   viewportPitch = Math.max(-1.45, Math.min(1.45, viewportPitch + dy * 0.008));
+  viewport.dataset.yaw = String(viewportYaw);
+  viewport.dataset.pitch = String(viewportPitch);
+  viewport.dataset.zoom = String(viewportZoom);
   drawViewport();
 });
 const finishViewportDrag = (event: PointerEvent) => {
@@ -819,7 +857,12 @@ for (const button of setupButtons) button.addEventListener("click", () => {
   }
   for (const panel of setupPanels) panel.hidden = panel.dataset.setupPanel !== button.dataset.setupTab;
 });
-gradeStage.addEventListener("change", () => { gradeAnchor = 0; showDiagram(); showGradePage(); });
+gradeStage.addEventListener("change", () => { gradeAnchor = 0; showGradePage(); });
+diagramToggle.addEventListener("click", () => {
+  diagrams.cancelDrag();
+  gradeView = gradeView === "controls" ? "diagram" : "controls";
+  showGradePage();
+});
 function turnGradePage(offset: number) {
   const { page, pages, size } = gradeBatch();
   gradeAnchor = Math.max(0, Math.min(pages - 1, page + offset)) * size;

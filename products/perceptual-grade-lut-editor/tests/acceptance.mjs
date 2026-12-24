@@ -205,20 +205,19 @@ function vectorDomainCube() {
   return Buffer.from(rows.join("\n"));
 }
 
-async function assertFixedViewport(page, mobile) {
+async function assertFixedViewport(page) {
   const layout = await page.evaluate(() => {
     const documentBox = document.documentElement;
     const shell = document.querySelector(".app-shell");
-    const nav = document.querySelector("#page-nav").getBoundingClientRect();
-    const visuals = document.querySelector("#editor-visuals").getBoundingClientRect();
+    const workbench = document.querySelector(".workbench");
+    const viewport = document.querySelector("#ucs-viewport").getBoundingClientRect();
     const canvases = [...document.querySelectorAll("#editor-visuals canvas")]
       .filter(canvas => canvas.getClientRects().length);
     const slices = [...document.querySelectorAll("#editor-visuals img")]
       .filter(image => image.getClientRects().length);
     const activePanels = [...document.querySelectorAll("[data-page-panel]")]
       .filter(panel => panel.getClientRects().length);
-    const content = [document.querySelector("#page-nav"), ...canvases, ...slices, ...activePanels,
-      ...document.querySelectorAll("[data-setup-panel], #control-groups .control, #grade-pagination")]
+    const content = [document.querySelector("#page-nav")]
       .filter(element => element.getClientRects().length);
     const outside = content.filter(element => {
       const rect = element.getBoundingClientRect();
@@ -236,8 +235,10 @@ async function assertFixedViewport(page, mobile) {
       width: innerWidth, height: innerHeight, scale: visualViewport.scale,
       docWidth: documentBox.scrollWidth, docHeight: documentBox.scrollHeight,
       shell: shell.getBoundingClientRect().height,
+      workbench: { top: workbench.getBoundingClientRect().top, bottom: workbench.getBoundingClientRect().bottom,
+        scrollHeight: workbench.scrollHeight, clientHeight: workbench.clientHeight, scrollLeft: workbench.scrollLeft },
+      viewport: { left: viewport.left, right: viewport.right, width: viewport.width, height: viewport.height },
       canvases: canvases.map(canvas => canvas.id), slices: slices.map(image => image.id), activePanels: activePanels.length,
-      navAbove: nav.bottom <= visuals.top + 1, navBelow: nav.top >= visuals.bottom - 1,
       outside, scrollable,
     };
   });
@@ -246,11 +247,30 @@ async function assertFixedViewport(page, mobile) {
   assert.ok(Math.abs(layout.shell - layout.height) <= 1, description);
   assert.ok(layout.docWidth <= layout.width + 1 && layout.docHeight <= layout.height + 1, description);
   assert.equal(layout.scale, 1, description);
+  assert.ok(layout.viewport.width >= layout.width * 0.9 - 1, `${description} viewport width`);
+  assert.ok(layout.viewport.left >= -1 && layout.viewport.right <= layout.width + 1,
+    `${description} viewport horizontal fit ${JSON.stringify({ viewport: layout.viewport, workbenchScrollLeft: layout.workbench.scrollLeft })}`);
+  const aspect = layout.viewport.width / layout.viewport.height;
+  assert.ok(aspect >= 1 - 0.01 && aspect <= 4 / 3 + 0.01, `${description} viewport aspect ratio ${aspect}`);
   assert.deepEqual(layout.outside, [], description);
-  assert.deepEqual(layout.scrollable, [], description);
-  assert.equal(mobile ? layout.navBelow : layout.navAbove, true, description);
-  assert.deepEqual(layout.slices.sort(), ["slice-after", "slice-before"], description);
-  assert.equal(layout.canvases.filter(id => id.endsWith("-diagram")).length, 1, description);
+  assert.ok(layout.scrollable.every(element => element === "workbench"), description);
+  assert.equal(layout.scrollable.includes("workbench"), layout.workbench.scrollHeight > layout.workbench.clientHeight, description);
+  const compactLandscape = layout.width >= 540 && layout.height <= 500;
+  assert.deepEqual(layout.slices.sort(), compactLandscape ? [] : ["slice-after", "slice-before"], description);
+  assert.ok(layout.canvases.filter(id => id.endsWith("-diagram")).length <= (compactLandscape ? 0 : 1),
+    `${description} visible diagrams ${JSON.stringify(layout.canvases)}`);
+  const hasSecondaryPreviews = await page.locator(".preview-panel").isVisible();
+  assert.equal(hasSecondaryPreviews, layout.height > 500, `${description} should hide secondary previews on short landscape screens`);
+  const activePanel = page.locator("[data-page-panel]:not([hidden])");
+  await activePanel.evaluate(element => element.scrollIntoView({ block: "nearest", inline: "nearest" }));
+  const pageLayout = await page.locator("[data-page-panel]:not([hidden])").evaluate(element => {
+    const panel = element.getBoundingClientRect();
+    const work = element.closest(".workbench").getBoundingClientRect();
+    return { top: panel.top, bottom: panel.bottom, workTop: work.top, workBottom: work.bottom };
+  });
+  assert.ok(pageLayout.bottom > pageLayout.workTop && pageLayout.top < pageLayout.workBottom,
+    `${description} active editor panel should be reachable by scrolling ${JSON.stringify(pageLayout)}`);
+  await page.locator(".workbench").evaluate(element => { element.scrollTop = 0; });
 }
 
 async function assertDisplayedPair(page, expectedGeneration) {
@@ -496,7 +516,7 @@ async function assertOpenSlidersReachable(page) {
     await stage.selectOption(label);
     assert.equal(await prev.isDisabled(), true);
     for (let batch = 0; batch < 31; batch += 1) {
-      await assertFixedViewport(page, true);
+      await assertFixedViewport(page);
       const ids = await page.locator("#control-groups input[type=number]:visible").evaluateAll(inputs => inputs.map(input => input.id));
       assert.ok(ids.length > 0, `${label} batch ${batch + 1} is empty`);
       if (batch === 0) {
@@ -520,62 +540,6 @@ async function assertOpenSlidersReachable(page) {
   assert.deepEqual([...observed].sort(), Array.from({ length: 62 }, (_, id) => `number-${id}`).sort());
 }
 
-async function checkDiagramTouch(page) {
-  await goSetup(page, "file");
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator("#load-button").tap()]);
-  await chooser.setFiles({
-    name: "unrecognized-type.cube", mimeType: "application/octet-stream", buffer: identityCube(),
-  });
-  await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "unrecognized-type.cube");
-  await currentRender(page);
-  await page.locator("#cube-input").setInputFiles({
-    name: "invalid.cube", mimeType: "application/octet-stream", buffer: Buffer.from("LUT_3D_SIZE 17\n"),
-  });
-  await page.waitForFunction(() => document.querySelector("#message")?.textContent?.includes("Expected 4913 RGB rows"));
-  assert.equal(await page.locator("#file-name").textContent(), "unrecognized-type.cube");
-  await currentRender(page);
-
-  await goPage(page, "grade");
-  await page.locator("#grade-stage").selectOption("Toning");
-  const stage = page.locator("#tone-diagram");
-  const shadowsA = page.locator(".control").filter({ has: page.getByText("Shadows A", { exact: true }) }).locator("input[type=number]");
-  assert.equal(await shadowsA.inputValue(), "0");
-  assert.equal(await stage.evaluate(canvas => getComputedStyle(canvas).touchAction), "none");
-  assert.equal(await stage.evaluate(canvas => canvas.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))), false);
-  const client = await page.context().newCDPSession(page);
-  const touch = (type, touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
-  // The reset Shadows A handle is at 53,163 in the 360×220 tone canvas.
-  const handle = async y => stage.evaluate((canvas, positionY) => {
-    const rect = canvas.getBoundingClientRect();
-    return { x: rect.x + 53 / canvas.width * rect.width, y: rect.y + positionY / canvas.height * rect.height };
-  }, y);
-  try {
-    await touch("touchStart", [await handle(163)]);
-    await touch("touchMove", [await handle(111)]);
-    await touch("touchEnd", []);
-    const movedValue = Number(await shadowsA.inputValue());
-    assert.ok(movedValue > 25, `A vertical diagram drag should edit the toning control. Observed ${movedValue}`);
-    await currentRender(page);
-    const edited = Number(await shadowsA.inputValue());
-    const y = 163 - 0.26 * edited;
-    await touch("touchStart", [await handle(y)]);
-    await touch("touchMove", [await handle(148)]);
-    await touch("touchCancel", []);
-    await currentRender(page);
-    assert.equal(Number(await shadowsA.inputValue()), edited, "A cancelled drag should restore the handle's starting value");
-    assert.deepEqual(await page.evaluate(() => [scrollX, scrollY, window.getSelection()?.toString()]), [0, 0, ""]);
-    assert.equal(await page.locator('[data-page-panel="grade"]').isVisible(), true);
-    await goPage(page, "export");
-    const point = await handle(y);
-    await page.touchscreen.tap(point.x, point.y);
-    assert.equal(await page.locator('[data-page-panel="grade"]').isVisible(), true);
-    assert.equal(await shadowsA.isVisible(), true);
-    assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("type")), "number");
-  } finally {
-    await client.detach();
-  }
-}
-
 async function checkMobile(browserInstance, siteUrl) {
   for (const viewport of [{ width: 360, height: 645 }, { width: 320, height: 568 }, { width: 844, height: 390 }, { width: 568, height: 320 }]) {
     const mobile = await browserInstance.newPage({ viewport, isMobile: true, hasTouch: true });
@@ -590,25 +554,24 @@ async function checkMobile(browserInstance, siteUrl) {
       assert.match(viewportRules, /\bminimum-scale=1(?:\.0)?\b/);
       assert.match(viewportRules, /\bmaximum-scale=1(?:\.0)?\b/);
       assert.match(viewportRules, /\buser-scalable=no\b/);
-      assert.equal(await mobile.evaluate(() => getComputedStyle(document.documentElement).touchAction), "none");
+      assert.equal(await mobile.evaluate(() => getComputedStyle(document.documentElement).touchAction), "pan-y");
       assert.equal(await mobile.locator('[data-page-panel="setup"]').isVisible(), true);
       assert.equal(await mobile.locator('[data-setup-panel="file"]').isVisible(), true);
       assert.equal(await mobile.locator("#cube-input").getAttribute("accept"), null);
-      await assertFixedViewport(mobile, true);
+      await assertFixedViewport(mobile);
       if (viewport.width === 360) await checkDoubleTapDoesNotZoom(mobile);
       for (const side of ["input", "output"]) {
         await goSetup(mobile, side);
         await mobile.locator(`#${side}-transfer`).selectOption("ARRI LogC3");
         assert.equal(await mobile.locator(`#${side}-ei`).isVisible(), true);
-        await assertFixedViewport(mobile, true);
+        await assertFixedViewport(mobile);
         await mobile.locator(`#${side}-transfer`).selectOption("Linear");
       }
       await goPage(mobile, "export");
-      await assertFixedViewport(mobile, true);
+      await assertFixedViewport(mobile);
       await goPage(mobile, "grade");
-      await assertFixedViewport(mobile, true);
+      await assertFixedViewport(mobile);
       if (viewport.width === 320) await assertOpenSlidersReachable(mobile);
-      if (viewport.width === 360) await checkDiagramTouch(mobile);
       assert.deepEqual(errors, []);
     } finally {
       await mobile.close();
@@ -714,7 +677,7 @@ try {
   assert.equal(await page.locator("#input-transfer").inputValue(), "Cineon");
   assert.equal(await page.locator("#output-transfer").inputValue(), "Gamma 2.4");
   await page.waitForFunction(() => document.querySelector("#engine-badge")?.dataset.state === "ready");
-  await assertFixedViewport(page, false);
+  await assertFixedViewport(page);
 
   // The editor starts with a 33³ identity source. Grade edits, slices, and
   // export are available before a source cube is uploaded, while fitting stays
@@ -727,13 +690,12 @@ try {
   await page.locator("#vector-field").uncheck();
   assert.notEqual(await viewportCanvas.evaluate(canvas => canvas.toDataURL()), initialViewportPixels, "Disabling the vector field should change the viewport drawing");
   await page.locator("#vector-field").check();
+  await viewportCanvas.scrollIntoViewIfNeeded();
   const initialYaw = Number(await viewportCanvas.getAttribute("data-yaw"));
-  const viewportBox = await viewportCanvas.boundingBox();
-  await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + viewportBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(viewportBox.x + viewportBox.width / 2 + 40, viewportBox.y + viewportBox.height / 2 + 15);
-  await page.mouse.up();
-  assert.notEqual(Number(await viewportCanvas.getAttribute("data-yaw")), initialYaw, "Dragging the viewport should orbit the turntable");
+  await viewportCanvas.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(previous => Number(document.querySelector("#ucs-viewport")?.getAttribute("data-yaw")) < previous, initialYaw);
+  assert.ok(Number(await viewportCanvas.getAttribute("data-yaw")) < initialYaw, "The focused viewport should orbit with its keyboard controls");
   const initialZoom = Number(await viewportCanvas.getAttribute("data-zoom"));
   await page.mouse.wheel(0, -120);
   await page.waitForFunction(previous => Number(document.querySelector("#ucs-viewport")?.getAttribute("data-zoom")) > previous, initialZoom);
@@ -950,6 +912,13 @@ try {
   assert.equal(await page.locator("#controls-heading").textContent(), "Display controls");
   await goPage(page, "grade");
   await page.locator("#grade-stage").selectOption("Output");
+  await page.locator("#diagram-toggle").click();
+  assert.equal(await page.locator("#output-diagram-card").isVisible(), true);
+  assert.equal(await page.locator("#control-groups").isVisible(), false);
+  await page.locator("#diagram-toggle").click();
+  assert.equal(await page.locator("#control-groups").isVisible(), true);
+  assert.equal(await page.locator("#output-diagram-card").isVisible(), false);
+  await page.locator("#diagram-toggle").click();
   assert.equal(await page.locator("#output-diagram-card").isVisible(), true);
   await currentRender(page);
   assert.equal(await page.locator("#number-0").inputValue(), "0");

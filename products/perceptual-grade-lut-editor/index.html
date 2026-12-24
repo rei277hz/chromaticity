@@ -36,7 +36,7 @@
               <small class="slice-note">a′ → · b′ ↑ · shaded area = outside input domain</small>
             </label>
           </article>
-          <article class="panel diagrams-panel" aria-label="Stage diagram">
+          <article id="diagrams-panel" class="panel diagrams-panel" aria-label="Stage diagram">
             <div class="diagram-card" data-diagram="linear">
               <div class="diagram-title">Linear vectorscope</div>
               <div class="diagram-plot"><canvas id="linear-diagram" width="360" height="220"></canvas></div>
@@ -99,6 +99,7 @@
           <div class="panel-heading grade-heading">
             <h2 id="controls-heading">Open controls</h2>
             <select id="grade-stage" aria-label="Grade stage" disabled><option>Linear</option></select>
+            <button id="diagram-toggle" class="button" type="button" aria-pressed="false">Show diagram</button>
             <button id="reset-button" class="button" type="button" disabled>Reset</button>
           </div>
           <div id="control-groups" class="control-groups" aria-label="Controls on this page"></div>
