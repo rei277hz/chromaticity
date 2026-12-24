@@ -5,12 +5,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from color_tools.perceptual_grade_reference.appearance import response_constants
-from color_tools.perceptual_grade_reference.dctl_stages import (
+from .appearance import response_constants
+from .history.stages import (
     INPUT_WHITE_NITS, TONE_MIN_NITS, TONE_MAX_NITS, ToneStage, ToneStageSettings,
 )
-from color_tools.perceptual_grade_reference.responses import GAMMA, HK
-from color_tools.perceptual_grade_reference.unified_chroma import _UnifiedTone
+from .responses import GAMMA, HK
+from .history.tone import _UnifiedTone
 
 
 _CANONICAL = ToneStageSettings(peak_nits=1000)
@@ -188,12 +188,12 @@ def apply(chart, theta, *, black_j=None, with_slope=False, ja_driver=None):
 
 
 def reference_apply(chart, theta):
-    """Independent float64 Tone replay with the shipped H–K term and fractional Fit."""
+    """Independent float64 Tone replay with the study H–K term and fractional Fit."""
     theta = np.asarray(theta, dtype=np.float64)
     if (theta.shape != (len(NAMES),) or not np.isfinite(theta).all() or np.any(theta < LOWER)
             or np.any(theta > UPPER)):
         raise ValueError("Invalid Tone slider vector")
-    # The shipped stage validates integer Fit. Its underlying Tone evaluator
+    # The archived stage validates integer Fit. Its underlying Tone evaluator
     # already accepts a real fit and calculates the same width continuously.
     settings = ToneStageSettings(input_nits=theta[:BLACK_INDEX], black_compression_nits=theta[BLACK_INDEX])
     curve = _UnifiedTone(SimpleNamespace(black_compression_nits=settings.black_compression_nits,

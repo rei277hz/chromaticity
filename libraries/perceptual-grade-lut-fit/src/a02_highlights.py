@@ -4,15 +4,18 @@ from dataclasses import replace
 import json
 from pathlib import Path
 
-from . import control_landmarks
+from . import a02_spec, control_landmarks
 from .a02_model import A02
 
 
 # A deliberate physical landmark, outside the study's half-stop rounding grid.
-HIGHLIGHTS_NITS = 1000.
+HIGHLIGHTS_NITS = a02_spec.DESTINATIONS["highlights"]
 ROUNDTRIP_TOLERANCE = 2.e-8
-_HIGH = float(control_landmarks.neutral(HIGHLIGHTS_NITS))
-A02_1000 = replace(A02, locations=(*A02.locations[:7], _HIGH, _HIGH, *A02.locations[9:]))
+# Retain the fitter's FP64 nits conversion, including its exact archived rounding.
+_TONE = tuple(map(control_landmarks.neutral, a02_spec.DESTINATIONS.values()))
+_TINT = tuple(map(control_landmarks.neutral, a02_spec.TONING_NITS))
+A02_1000 = replace(A02, floor=a02_spec.MIN_SLOPE, locations=(
+    *_TONE[:2], *_TINT[:3], a02_spec.TRANSITION, _TONE[1], _TONE[2], _TINT[4], 0., a02_spec.PIVOT))
 CODE = "A02-1000"
 
 

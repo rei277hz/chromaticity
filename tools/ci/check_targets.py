@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require next-blender proofs and keep CI validation within that product."""
+"""Require Perceptual Grade proofs and keep CI validation within that product."""
 
 import argparse
 import json
@@ -10,13 +10,12 @@ import sys
 
 
 MANIFEST = Path(__file__).with_name("targets.json")
-PRODUCT = "//products/perceptual-grade-next-blender"
+PRODUCT = "//products/perceptual-grade-blender"
 REQUIRED_PROOFS = PRODUCT + ":verify_policies"
 REFERENCE_PROOFS = "//libraries/perceptual-grade-reference/proofs"
 VALIDATION_KINDS = frozenset({"invariant_proof", "invariant_bundle", "verification_group"})
 EXCLUDED_PROJECTS = (
     "//libraries/perceptual-grade-core",
-    "//products/perceptual-grade-blender",
 )
 
 
@@ -44,7 +43,7 @@ def requested(selection):
             raise ValueError(f"CI {group} selection contains duplicates")
         outside = [label for label in labels if not within(label, PRODUCT)]
         if outside:
-            raise ValueError("CI may select only next-blender targets: " + ", ".join(outside))
+            raise ValueError("CI may select only Perceptual Grade targets: " + ", ".join(outside))
         result.extend(labels)
     if REQUIRED_PROOFS not in selection["builds"]:
         raise ValueError("CI builds must include " + REQUIRED_PROOFS)
@@ -81,7 +80,7 @@ def inspect_closure(data, labels):
         raise ValueError("The required product proof gate must be a verification_group")
     if not any(kind == "invariant_proof" and within(label, PRODUCT)
                for label, kind in closure.items()):
-        raise ValueError("The CI dependency closure contains no next-blender policy proofs")
+        raise ValueError("The CI dependency closure contains no Perceptual Grade policy proofs")
     return closure, forbidden
 
 
@@ -94,20 +93,20 @@ def check(selection):
             "buck2", "uquery", query, "--json", "--output-attribute", r"^buck\.type$",
         ], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         if result.returncode:
-            print("Cannot verify next-blender CI targets: Buck dependency query failed.", file=sys.stderr)
+            print("Cannot verify Perceptual Grade CI targets: Buck dependency query failed.", file=sys.stderr)
             if result.stderr:
                 print(result.stderr.rstrip(), file=sys.stderr)
             return 1
         closure, forbidden = inspect_closure(json.loads(result.stdout), labels)
         if forbidden:
-            print("CI selection includes validation outside next-blender:", file=sys.stderr)
+            print("CI selection includes validation outside Perceptual Grade:", file=sys.stderr)
             for label, kind in forbidden:
                 print(f"  {label} ({kind})", file=sys.stderr)
             return 1
-        print(f"Next-blender CI selection (including policy proofs): {len(labels)} requested targets, {len(closure)} dependency targets.")
+        print(f"Perceptual Grade CI selection (including policy proofs): {len(labels)} requested targets, {len(closure)} dependency targets.")
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        print(f"Cannot verify next-blender CI targets: {error}", file=sys.stderr)
+        print(f"Cannot verify Perceptual Grade CI targets: {error}", file=sys.stderr)
         return 1
 
 

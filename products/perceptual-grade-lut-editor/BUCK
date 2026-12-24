@@ -1,10 +1,10 @@
-load("//build_defs:artifacts.bzl", "generate", "source_tree")
+load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
 load("//build_defs:rust.bzl", "rust_notices", "wasm_package")
 load("//build_defs:web.bzl", "static_site")
 
 _CRATE = "perceptual_grade_lut_editor_wasm"
 _ARCHIVE = "perceptual-grade-lut-editor.zip"
-_RUST_SOURCES = glob(["src/**/*.rs", "src/**/*.wgsl"])
+_RUST_SOURCES = glob(["src/**/*.rs"])
 _LINUX_HOST = ["prelude//os:linux", "prelude//cpu:x86_64"]
 _RUST_ENV = {
     "CARGO_MANIFEST_DIR": ".",
@@ -15,9 +15,32 @@ _RUST_DEPS = [
     "//third_party/rust:wasm-bindgen",
 ]
 
+python_tool(
+    name = "editor_generator",
+    srcs = {"a02_editor.py": "tools/a02_editor.py"},
+    main_module = "a02_editor",
+    deps = [
+        "//libraries/perceptual-grade-lut-fit:a02_linear",
+        "//libraries/perceptual-grade-lut-fit:a02_spec",
+    ],
+)
+
+export_file(
+    name = "grade_shader",
+    src = "src/grade.wgsl",
+)
+
+generate(
+    name = "a02",
+    args = ["--shader", "$(location :grade_shader)"],
+    outputs = {"rs": "a02.rs", "ts": "a02.ts", "wgsl": "a02.wgsl"},
+    tool = ":editor_generator",
+)
+
 rust_library(
     name = "lib",
     srcs = _RUST_SOURCES,
+    mapped_srcs = {":a02[rs]": "src/a02.rs"},
     crate = _CRATE,
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -29,15 +52,43 @@ rust_library(
     deps = _RUST_DEPS,
 )
 
+# Generate public reference cases for tests only, outside the WASM and site graphs.
+generate(
+    name = "a02_cases",
+    args = ["--fixtures", "$(location //libraries/perceptual-grade-lut-fit:a02_fixtures[json])"],
+    outputs = {"rs": "a02_cases.rs"},
+    tool = ":editor_generator",
+)
+
+_TEST_SOURCES = {
+    ":a02[rs]": "src/a02.rs",
+    ":a02_cases[rs]": "src/a02_cases.rs",
+}
+
 rust_test(
     name = "test",
     srcs = _RUST_SOURCES,
+    mapped_srcs = _TEST_SOURCES,
     crate = _CRATE,
     crate_root = "src/lib.rs",
     edition = "2024",
     env = _RUST_ENV,
     deps = _RUST_DEPS,
     visibility = ["PUBLIC"],
+)
+
+rust_binary(
+    name = "gpu_case_packer",
+    srcs = ["src/model.rs", "tests/gpu_cases.rs"],
+    mapped_srcs = _TEST_SOURCES,
+    crate_root = "tests/gpu_cases.rs",
+    edition = "2024",
+)
+
+genrule(
+    name = "gpu_cases",
+    out = "gpu_cases.json",
+    cmd = "$(exe :gpu_case_packer) > $OUT",
 )
 
 wasm_package(
@@ -60,10 +111,13 @@ source_tree(
         "package.json",
         "src/**/*.css",
         "src/**/*.ts",
-        "src/**/*.wgsl",
         "tsconfig.json",
         "vite.config.ts",
-    ])} | {"src/wasm/grade_pkg": ":wasm"},
+    ])} | {
+        "src/a02.ts": ":a02[ts]",
+        "src/a02.wgsl": ":a02[wgsl]",
+        "src/wasm/grade_pkg": ":wasm",
+    },
 )
 
 export_file(
@@ -140,7 +194,10 @@ python_test(
     name = name,
     srcs = {"test_browser.py": "tests/test_browser.py"},
     base_module = "perceptual_grade_lut_editor_browser",
-    env = {"PG_LUT_EDITOR_GPU_TEST": "1"} if name == "browser_gpu" else {},
+    env = {
+        "PG_LUT_EDITOR_GPU_CASES": "$(location :gpu_cases)",
+        "PG_LUT_EDITOR_GPU_SHADER": "$(location :a02[wgsl])",
+    } if name == "browser_gpu" else {},
     resources = {
         "site.zip": ":site",
         "node": "//tools/web-build:node",

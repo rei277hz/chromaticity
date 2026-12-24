@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import warp
-from color_tools.perceptual_grade_reference.warp6 import Warp6, Warp6Settings
+from color_tools.perceptual_grade_lut_fit.history.warp import Warp6, Warp6Settings
 
 
 class WarpTests(unittest.TestCase):

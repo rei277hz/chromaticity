@@ -8,7 +8,7 @@
 - [Grade in Blender or Resolve](guide/workflow.md)
   - [Linear](guide/linear.md)
   - [Tone](guide/tone.md)
-  - [Warp, Adaptance, Appearance, and Output](guide/color.md)
+  - [Warp, Toning, Appearance, and Output](guide/color.md)
 - [Share and animate Grades](guide/shared-grades.md)
 - [Scene working spaces](guide/working-white.md)
 - [Grade Stacks](guide/inverse-stack.md)

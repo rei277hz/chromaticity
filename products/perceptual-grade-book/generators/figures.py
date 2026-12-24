@@ -2,14 +2,18 @@
 
 import argparse
 from pathlib import Path
+import os
 import shutil
+
+os.environ.update(JAX_ENABLE_X64="1", JAX_PLATFORMS="cpu", OPENBLAS_NUM_THREADS="1")
 
 import numpy as np
 
-from color_tools.color_core import rgb_output
-from color_tools.perceptual_grade_reference import appearance, warp6
-from color_tools.perceptual_grade_reference import dctl_stages as ds
-from color_tools.perceptual_grade_reference import model as rm, output as ro, responses as rr
+from color_tools.color_core import linear as color
+from color_tools.perceptual_grade_lut_fit import (
+    a02_linear, a02_reference as ref, a02_spec as spec, alt_output,
+    chart, control_protection, f9_model, linear, warp_kernels, warp_pipeline,
+)
 from color_tools.kernel import lut
 from pg_book_generators.figure_common import manifest, write_json
 
@@ -75,28 +79,21 @@ def panel(options):
 
 
 def numeric_figures(author):
-    tone_settings = ds.ToneStageSettings()
-    tone = ds.ToneStage(tone_settings)
-    tone_example_settings = ds.ToneStageSettings(
-        input_nits=(ds.LOW_Y * 203., 55., 1400.))
-    tone_example = ds.ToneStage(tone_example_settings)
-    H = np.linspace(0, 100 * float(tone_example.nits_to_j(4000.)), 600)
+    def axis(ja, chroma=0.):
+        return np.stack(np.broadcast_arrays(ja, chroma, 0.), axis=-1)
 
     x = np.linspace(-1, 1, 301)
     columns = {"x": x}
-    white_xy = np.asarray(rm.WHITES["D65"])
-    white = rm.xyz_from_xy(white_xy)
-    anchors = white_xy + .3 * (np.array([[.64, .33], [.15, .06]]) - white_xy)
-    for index, reference in enumerate(anchors):
-        vector = rm.xyz_from_xy(reference) - white
+    white = linear.WHITE_XYZ
+    for index, reference in enumerate(a02_linear.references()):
+        vector = np.asarray(color.xyz(reference)) - white
         columns[f"default{index}"] = 1 + x * vector[1]
-        parameters = rm.LinearSettings(balance=(.4, 0.) if index == 0 else (0., .4))
-        matrix = rm.linear_matrix(parameters, white)
         samples = white[None, :] + x[:, None] * vector
-        columns[f"balanced{index}"] = (samples @ matrix.T)[:, 1]
+        settings = {("cr_balance" if index == 0 else "yb_balance"): .4}
+        columns[f"balanced{index}"] = ref.evaluate_stage("linear", samples, settings)[:, 1]
     basis = author.table("linear-basis", **columns)
-    adaptation = rm.adaptation(rm.xyz_from_xy((0.38, 0.35)), white)
-    cone = rm.CAT16 @ adaptation @ np.linalg.inv(rm.CAT16)
+    adaptation = ref.evaluate_stage("linear", np.eye(3), dict(source_x=.38, source_y=.35)).T
+    cone = color.CAT16 @ adaptation @ np.linalg.inv(color.CAT16)
     gains = author.table("linear-cone-gains", x=np.arange(1, 4), y=np.diag(cone))
     body = [GROUP_BEGIN, panel(r"xlabel={Position around white},ylabel={Relative $Y$},"
                              r"title={Balance response}," + LEGEND_BELOW)]
@@ -110,32 +107,34 @@ def numeric_figures(author):
     author.plot("linear-basis", "White-fixed directional basis and CAT16 gains",
                 "Balance changes colored-pixel luminance around an unchanged white. CAT16 independently adapts the source white to D65.", body)
 
-    columns = {"x": H / 100, "identity": H / 100}
+    example = [.5, 85., 1400.]
+    tone_edits = {"input_" + key + "_ev": np.log2(nits / dest)
+                  for (key, dest), nits in zip(spec.DESTINATIONS.items(), example, strict=True)}
+    sources = np.array([0., *(spec.neutral(x) for x in example[:2]), 100., spec.neutral(example[2])])
+    targets = np.array([0., *spec.TONE_J[:2], 100., spec.TONE_J[2]])
+    H = np.unique(np.r_[np.linspace(0., spec.neutral(4000.), 600), sources])
+    columns = {"x": H / 100., "identity": H / 100.}
     for index, fit in enumerate(FIT_VALUES):
-        model = ds.ToneStage(ds.ToneStageSettings(
-            input_nits=tone_example_settings.input_nits, fit=fit))
-        columns[f"fit{index}"] = model.remap(H) / 100
+        controls = tone_edits | {"tone_tangent_stops": fit}
+        columns[f"fit{index}"] = ref.evaluate_stage("tone", axis(H), controls)[:, 0] / 100.
     curves = author.table("tone-curves", **columns)
-    landmarks = author.table("tone-landmarks", x=tone_example.source, y=tone_example.target)
+    landmarks = author.table("tone-landmarks", x=sources / 100., y=targets / 100.)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input $H/100$},"
-            r"ylabel={Output $H/100$},title={Monotone tone curve and adjustable Fit},"
+            r"ylabel={Output $H/100$},title={Monotone tone curve and Tangent},"
             r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]"]
-    body.extend(line(curves, f"fit{index}", f"Fit {fit}", SERIES[index]) for index, fit in enumerate(FIT_VALUES))
+    body.extend(line(curves, f"fit{index}", f"Tangent {fit}", SERIES[index]) for index, fit in enumerate(FIT_VALUES))
     body.extend((line(curves, "identity", "Identity", "bookgray,dashed"),
-                 line(landmarks, label="Soft targets", options="black,only marks,mark=x,mark size=3pt"),
+                 line(landmarks, label="Exact anchors", options="black,only marks,mark=x,mark size=3pt"),
                  coordinates(((1, 0), (1, float(max(columns["fit3"])))), "bookgray,dotted,no marks"),
                  coordinates(((0, 1), (float(max(H / 100)), 1)), "bookgray,dotted,no marks,forget plot"), r"\end{axis}"))
-    author.plot("tone-curves", "Monotone tone curves and adjustable Fit",
-                "Four Fit settings use the same editable input anchors and soft targets. Dashed identity and unit reference lines show the tone remapping.", body)
+    author.plot("tone-curves", "Monotone tone curves and Tangent",
+                "Four tangent settings pass through the same anchors. Dashed identity and unit reference lines show the tone remapping.", body)
 
     chroma = np.linspace(0, 160, 400)
     input_ja = 50.0
-    q = np.stack((rr.signed_hk(input_ja, chroma), chroma, np.zeros_like(chroma)), axis=-1)
-    state = rr.State(q, np.full_like(chroma, input_ja * input_ja))
-    tone_state = tone_example.apply_state(state)
-    output_chroma = np.hypot(tone_state.q[:, 1], tone_state.q[:, 2])
-    output_saturation = np.divide(output_chroma, np.abs(tone_state.ja),
-                                  out=np.zeros_like(output_chroma), where=np.abs(tone_state.ja) > 0)
+    tone_state = ref.evaluate_stage("tone", axis(input_ja, chroma), tone_edits)
+    output_chroma = np.hypot(tone_state[:, 1], tone_state[:, 2])
+    output_saturation = output_chroma / np.abs(tone_state[:, 0])
     input_saturation = chroma / input_ja
     saturation = author.table("tone-saturation", x=chroma, output_chroma=output_chroma,
                                input_saturation=input_saturation,
@@ -147,36 +146,30 @@ def numeric_figures(author):
             line(saturation, "input_saturation", "Input", "bookgray,dashed"),
             line(saturation, "output_saturation", "Output", "bookorange"), GROUP_END]
     author.plot("tone-saturation", "Tone ray chroma and saturation response",
-                "The current Tone stage remaps H-K magnitude and scales signed J_A and opponent chroma together along each ray, preserving C/|J_A|.", body)
+                "With Color Follows Contrast at zero, Tone remaps H-K magnitude and scales signed J_A and opponent chroma together along each ray, preserving C/|J_A|.", body)
 
-    tone = ds.ToneStage(ds.ToneStageSettings())
-    anchors = tone.target[1:] * 100
-    adaptance_settings = ds.AdaptanceSettings(
-        targets=((-12., -6.), (-5., -2.), (6., 3.), (12., 6.)))
-    adaptance = ds.AdaptanceStage(adaptance_settings, tone)
-    heights = np.unique(np.concatenate((
-        np.linspace(0, anchors[-1] + 20., 400), anchors)))
-    neutral = np.stack((rr.signed_hk(heights, np.zeros_like(heights)),
-                        np.zeros_like(heights), np.zeros_like(heights)), axis=-1)
-    neutral_state = rr.State(neutral, heights * np.abs(heights))
-    targets = adaptance.apply_state(neutral_state).q[:, 1:]
-    adaptation = author.table("adaptance-targets", x=heights, a=targets[:, 0], b=targets[:, 1])
-    body = [GROUP_BEGIN, panel(r"xlabel={$|J_A|$},ylabel={Target $a$},title={Tone-anchored neutral targets}," + LEGEND_BELOW),
+    anchors = np.asarray(spec.TONING_J)
+    pairs = [(-12., -6.), (-8., -4.), (-5., -2.), (6., 3.), (12., 6.)]
+    settings = {"toning_" + name + "_" + channel: value
+                for name, pair in zip(spec.TONING_NAMES, pairs, strict=True)
+                for channel, value in zip("ab", pair, strict=True)}
+    heights = np.unique(np.r_[np.linspace(0., anchors[-1] + 20., 400), anchors])
+    shifted = ref.evaluate_stage("toning", axis(heights), settings)
+    adaptation = author.table("toning-targets", x=heights, a=shifted[:, 1], b=shifted[:, 2])
+    body = [GROUP_BEGIN, panel(r"xlabel={$|J_A|$},ylabel={Target $a$},title={Neutral targets}," + LEGEND_BELOW),
             line(adaptation, "a", "$a$ target", "bookblue"),
-            panel(r"xlabel={$|J_A|$},ylabel={Target $b$},title={Piecewise-linear target path}," + LEGEND_BELOW),
+            panel(r"xlabel={$|J_A|$},ylabel={Target $b$},title={Five Toning anchors}," + LEGEND_BELOW),
             line(adaptation, "b", "$b$ target", "bookorange"), GROUP_END]
-    author.plot("adaptance-targets", "Adaptance targets across Tone anchors",
-                "Adaptance adds the same a/b shift to every color at a given lightness. The shift starts at zero at black and stays constant above Highlights.", body)
+    author.plot("toning-targets", "Toning across five lightness anchors",
+                "Toning fades smoothly from black and continues the last segment above Highlights.", body)
 
     chroma = np.linspace(0, 150, 400)
-    appearance_settings = ds.AppearanceSettings(saturation_contrast=.7,
-                                                 shadow_chroma=.5, highlight_chroma=-.35)
-    appearance = ds.AppearanceStage(appearance_settings)
+    appearance = dict(saturation_contrast=.7, sqrt_chroma_compression_strength=.5)
     appearance_columns = {"x": chroma}
     for height in (25., 100., 180.):
-        q = np.stack((rr.signed_hk(height, chroma), chroma, np.zeros_like(chroma)), axis=-1)
-        mapped = appearance.apply_state(rr.State(q, np.full_like(chroma, height * height)))
-        appearance_columns[f"height{int(height)}"] = np.hypot(mapped.q[:, 1], mapped.q[:, 2])
+        adjusted = ref.evaluate_stage("saturation", axis(height, chroma), appearance)
+        mapped = ref.evaluate_stage("compression", adjusted, appearance)
+        appearance_columns[f"height{int(height)}"] = np.hypot(mapped[:, 1], mapped[:, 2])
     appearance_table = author.table("appearance-chroma", **appearance_columns)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma $C$},ylabel={Output chroma $C$},"
             r"title={Appearance chroma controls},legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]",
@@ -184,13 +177,12 @@ def numeric_figures(author):
             line(appearance_table, "height25", "$|J_A|=25$", "bookblue"),
             line(appearance_table, "height100", "$|J_A|=100$", "bookorange"),
             line(appearance_table, "height180", "$|J_A|=180$", "bookgreen"), r"\end{axis}"]
-    author.plot("appearance-chroma", "Appearance saturation contrast and tonal shaping",
-                "Saturation Contrast and the shadow/highlight controls combine with a soft Tone Crossover at three absolute lightness values.", body)
+    author.plot("appearance-chroma", "Appearance contrast and compression",
+                "Saturation Contrast followed by Compression at three absolute lightness values.", body)
 
     saturation = np.linspace(0., 2., 401)
-    chart = np.column_stack((np.ones_like(saturation), saturation, np.zeros_like(saturation)))
-    settings = warp6.Warp6Settings(exposure_stops=(.5,) * 6)
-    _, gain = warp6.Warp6(settings).map(chart)
+    edits = {"warp_exposure_stops_" + hue: .5 for hue in spec.HUES}
+    gain = ref.evaluate_stage("exposure", axis(1., saturation), edits)[:, 0]
     effectiveness = np.log2(gain) / .5
     warp_table = author.table("warp-exposure-effectiveness", saturation=saturation,
                               effectiveness=effectiveness)
@@ -206,12 +198,12 @@ def numeric_figures(author):
     rgb = np.column_stack((1. - input_ratio, np.ones_like(input_ratio), np.ones_like(input_ratio)))
 
     def output_ratio(controls):
-        return 1. - ro.output_rgb(rgb, controls)[:, 0]
+        xyz = ref.evaluate_stage("output", rgb @ linear.AP1_TO_XYZ_D65.T, controls, gamut="ap1")
+        return 1. - (xyz @ linear.XYZ_D65_TO_AP1.T)[:, 0]
 
-    output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio(ro.OutputSettings())}
+    output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio({})}
     for threshold in (.4, .6, .8):
-        controls = ro.OutputSettings(
-            cyan_threshold=threshold, cyan_limit=1.25, roll_off=1.2)
+        controls = dict(output_cyan_threshold=threshold, output_shared_limit=1.25)
         output_columns[f"threshold{int(threshold * 100)}"] = output_ratio(controls)
     output_table = author.table("output-rgb-compression", **output_columns)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input red deficit},"
@@ -222,7 +214,7 @@ def numeric_figures(author):
             line(output_table, "threshold60", "Threshold = 0.6", "bookgreen", x="input_ratio"),
             line(output_table, "threshold80", "Default Threshold = 0.8", "bookblue", x="input_ratio"), r"\end{axis}"]
     author.plot("output-rgb-compression", "RGB Output compression controls",
-                "The red channel varies while green and blue stay at one. Cyan Limit is 1.25 and Roll-off is 1.2 for the three Cyan Threshold curves. The hard clip uses Limit 1.0.", body)
+                "The red channel varies while green and blue stay at one. Shared Limit is 1.25 for the three Cyan Threshold curves. The hard clip uses Limit 1.0.", body)
 
     grid_values = lut.axis()
     preview_values = lut.axis(lut.PREVIEW_SIZE)
@@ -266,20 +258,16 @@ def numeric_figures(author):
                         "bookgray,dotted,no marks,forget plot"), GROUP_END]
     author.plot("lut-interpolation", "Blender Stack address and tetrahedral interpolation",
                 "The logarithmic address selects a nonuniform cell while tetrahedral interpolation uses physical input fractions. Blender retains the boundary cell and lets its fraction extrapolate outside 0 to 1 at either domain boundary.", body)
-    return {"model": "perceptual-grade-reference", "reference_nits": tone.reference,
-            "peak_nits": tone.peak, "tone_input_nits": list(tone_settings.input_nits),
-            "tone_fit_values": list(FIT_VALUES), "tone_targets": tone.target.tolist(),
-            "adaptance_target_anchors": anchors.tolist(),
-            "tone_example_input_nits": list(tone_example_settings.input_nits),
-            "adaptance": {"targets": [list(row) for row in adaptance_settings.targets]},
-            "appearance_example": {"saturation_contrast": .7,
-                                   "shadow_chroma": .5, "highlight_chroma": -.35},
+    return {"model": spec.MODEL, "reference_nits": spec.REFERENCE,
+            "peak_nits": spec.DESTINATIONS["highlights"], "tone_input_nits": list(spec.DESTINATIONS.values()),
+            "tone_tangent_values": list(FIT_VALUES), "tone_targets": (targets / 100.).tolist(),
+            "toning_target_anchors": anchors.tolist(), "tone_example_input_nits": example,
+            "toning": {"targets": pairs}, "appearance_example": appearance,
             "warp_exposure_effectiveness": {
-                "neutral_protection": settings.neutral_protection},
+                "neutral_protection": spec.DEFAULTS["warp_neutral_protection"]},
             "output_rgb_compression": {
                 "channel": "red", "peak": 1., "gamut": "ap1",
-                "thresholds": [.4, .6, .8], "limit": 1.25, "roll_off": 1.2,
-                "hard_limit": 1.0},
+                "thresholds": [.4, .6, .8], "limit": 1.25, "hard_limit": 1.0},
             "lut_size": lut.SIZE, "lut_preview_size": lut.PREVIEW_SIZE,
             "lut_minimum": lut.MINIMUM, "lut_maximum": lut.MAXIMUM, "lut_kappa": lut.KAPPA}
 
@@ -296,13 +284,13 @@ def main(argv=None):
     write_json(args.output_dir / "figures.json", {"figures": author.figures})
     manifest(args.output_dir,
              [args.style, Path(__file__),
-              *(Path(module.__file__) for module in (ds, rm, ro, rr, appearance, rgb_output, warp6, lut)),
-              Path(ds.__file__).with_name("unified_chroma.py"),
-              Path(ds.__file__).with_name("grading.py")],
-             "Perceptual Grade reference stages and Blender LUT figures and PGFPlots sources",
+              *(Path(module.__file__) for module in (
+                  ref, spec, linear, a02_linear, f9_model, alt_output, chart,
+                  control_protection, warp_kernels, warp_pipeline, color, lut))],
+             "A02_1000 and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
-              "reference": Path(ds.__file__).parent,
-              "color-core": Path(rgb_output.__file__).parent,
+              "lut-fit": Path(ref.__file__).parent,
+              "color-core": Path(color.__file__).parent,
               "blender-kernel": Path(lut.__file__).parent})
 
 

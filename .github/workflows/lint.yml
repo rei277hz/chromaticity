@@ -1,4 +1,4 @@
-name: Next Blender lint
+name: Perceptual Grade lint
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   formatting:
-    name: Next Blender formatting
+    name: Perceptual Grade formatting
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -34,7 +34,7 @@ jobs:
           fi
 
   graph:
-    name: Next Blender target selection
+    name: Perceptual Grade target selection
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -46,5 +46,5 @@ jobs:
         run: python3 tools/ci/select_local.py .
       - name: Enforce the product-only CI selection
         run: python3 tools/ci/check_targets.py
-      - run: buck2 uquery //products/perceptual-grade-next-blender/...
-      - run: buck2 cquery //products/perceptual-grade-next-blender/...
+      - run: buck2 uquery //products/perceptual-grade-blender/...
+      - run: buck2 cquery //products/perceptual-grade-blender/...

@@ -76,8 +76,7 @@ Blender's CPU and GPU Stack bakers evaluate preview and final resolutions
 separately. A matching preview is identified as incomplete until the final
 cube is ready. An inverse entry may yield a finite approximation. Blender
 reports the count of affected vertices and the largest error in multiples
-of tolerance. A nonfinite solution fails the bake. The reference
-`BakeStack` supports CPU only and requires a verified root for every inverse
-entry. See the
+of tolerance. A nonfinite solution fails the bake. The reference evaluator
+computes the ordered grades directly in float64. See the
 [forward and inverse specification](../development/forward-inverse-math.md)
 and [Grade Stack guide](../guide/inverse-stack.md) for their contracts.

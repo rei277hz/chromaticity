@@ -22,8 +22,8 @@ and Rec.2020 HDR colors rather than unreachable model-coordinate samples.
   HDR. Cap each HDR RGB channel at 1000 nits.
 - Keep the Python picker and Blender GLSL decoder numerically consistent.
 - Keep this work documented and tracked within `hdr-color-picker-core`; the
-  Perceptual Grade Next [goal](../../products/perceptual-grade-next-blender/GOAL.md)
-  and [checklist](../../products/perceptual-grade-next-blender/CHECKLIST.md) are not part of this change.
+  Perceptual Grade [goal](../../products/perceptual-grade-blender/GOAL.md)
+  and [checklist](../../products/perceptual-grade-blender/CHECKLIST.md) are not part of this change.
 
 ## Tool status
 

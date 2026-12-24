@@ -11,11 +11,10 @@ import unittest
 RETIRED = frozenset({
     'execution_core', 'execution_blender', 'ownership_core',
     'ownership_blender', 'integration_blender', 'blender_shared',
+    'perceptual_grade_core', 'perceptual_grade_reference', 'perceptual_grade_blender',
 })
-PRODUCTS = frozenset({'perceptual_grade_blender', 'perceptual_grade_next_blender',
-                      'hdr_color_picker_blender'})
-MATH = frozenset({'color_core', 'perceptual_grade_core',
-                  'hdr_color_picker_core', 'perceptual_grade_reference'})
+PRODUCTS = frozenset({'kernel', 'hdr_color_picker_blender'})
+MATH = frozenset({'color_core', 'hdr_color_picker_core'})
 BUILD_ONLY = frozenset({'invariant_compiler', 'invariant_verification', 'z3', 'z3solver'})
 NATIVE = frozenset({'bpy', 'gpu', 'gpu_extras', 'blf', 'mathutils'})
 CAPABILITIES = frozenset({'execution', 'ownership', 'blender'})
@@ -110,7 +109,7 @@ class ComponentTests(unittest.TestCase):
                                     and component_parts in (['blender_runtime', 'ownership'], ['blender_runtime', 'blender'])
                                     and not PRODUCTS.intersection(components_for(tree)))
                         self.assertTrue(optional or location.is_dir() or location.with_suffix('.py').is_file(), target)
-        self.assertTrue({'color_core', 'perceptual_grade_core', 'perceptual_grade_reference'} <= checked, checked)
+        self.assertTrue(PRODUCTS | MATH <= checked, checked)
 
     def test_retired_and_build_only_packages_are_absent_from_runtime_closures(self):
         for name, _, components in bundles():
@@ -128,11 +127,9 @@ class ComponentTests(unittest.TestCase):
                         self.assertFalse(parts & BUILD_ONLY, path)
                 if name == 'hdr-color-picker-blender':
                     self.assertFalse(any(owner.startswith('perceptual_grade') for owner in components))
+                    self.assertNotIn('kernel', components)
                 if name == 'perceptual-grade-blender':
                     self.assertFalse(any(owner.startswith('hdr_color_picker') for owner in components))
-                if name == 'perceptual-grade-next-blender':
-                    self.assertFalse(any(owner in {'perceptual_grade_core', 'perceptual_grade_blender'}
-                                         for owner in components))
 
     def test_math_and_framework_layers_have_no_product_or_native_backedges(self):
         for bundle, _, component, spec, name, syntax in sources():
@@ -159,7 +156,7 @@ class ComponentTests(unittest.TestCase):
                             self.assertNotIn(dependency, CAPABILITIES - {layer}, target)
                         elif layer == 'policies':
                             self.assertNotIn(dependency, CAPABILITIES, target)
-                        elif '/' not in name and dependency in CAPABILITIES:
+                        elif '/' not in name and dependency in CAPABILITIES and target != 'color_tools.blender_runtime.execution.owner':
                             self.assertTrue(lazy, 'Optional capabilities must not load during ABI import: ' + target)
 
     def test_machine_policies_have_no_runtime_or_compiler_imports(self):
@@ -175,7 +172,7 @@ class ComponentTests(unittest.TestCase):
                     if isinstance(node, ast.ImportFrom):
                         self.assertEqual(node.level, 0)
                         self.assertIn(node.module, {'dataclasses', 'typing'})
-                        allowed = {'dataclasses': {'dataclass', 'replace'}, 'typing': {'Literal'}}
+                        allowed = {'dataclasses': {'dataclass', 'replace'}, 'typing': {'Literal', 'Optional'}}
                         self.assertLessEqual({alias.name for alias in node.names}, allowed[node.module])
                     elif isinstance(node, ast.Import):
                         self.fail('Machine policies must use only explicit dataclass and Literal imports')

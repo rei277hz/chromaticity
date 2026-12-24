@@ -10,12 +10,16 @@ products work with signed modCAM16 coordinates and a 203-nit D65 reference.
 
 ## Model boundaries
 
-`libraries/perceptual-grade-reference` defines the model for Blender. Its
-forward path evaluates Linear, cone encoding, Warp, Tone, Adaptance and
-Appearance before decoding. Blender uses a native Grade graph or a complete
-Stack LUT. The DCTL follows the 1,000-nit A02 model in
-`libraries/perceptual-grade-lut-fit`. Each product tests its implementation
-against the corresponding model.
+`libraries/perceptual-grade-lut-fit` owns A02_1000. Its `a02_spec` declares
+physical controls and landmarks. Its float64 `a02_reference` maps physical
+settings to the same grading functions used by the fitter. Public probes
+include isolated stage edits, hue seams, signed HDR colors, forward and
+inverse grades and all three Output gamuts. They require no training images.
+
+The [operation order](#resolve-dctl-product) applies to both products.
+Blender uses a native Grade graph or a complete Stack LUT. The DCTL
+evaluates the equations directly. Parity checks compare each implementation
+with the common float64 model.
 
 Blender applies Output in the scene working space. Stack entries exchange
 open-range RGB and apply the Stack's Output settings once to the final result.
@@ -100,7 +104,8 @@ following operations execute within one transform.
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL
-fragments and UI specification. The generator combines them into Resolve's
+fragments and localized labels. The generator combines them with the shared
+control specification to produce Resolve's
 entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.

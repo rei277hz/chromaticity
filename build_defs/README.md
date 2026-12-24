@@ -44,10 +44,10 @@ existing Python development namespace remains `color_tools`.
 
 ```text
 Development                            Installed extension (example)
-color_tools.invariant                  bl_ext.repo.grade.invariant
-color_tools.blender_runtime            bl_ext.repo.grade.blender_runtime
-color_tools.perceptual_grade_core       bl_ext.repo.grade.perceptual_grade_core
-color_tools.perceptual_grade_blender    bl_ext.repo.grade.perceptual_grade_blender
+color_tools.color_core                  bl_ext.repo.perceptual_grade.color_core
+color_tools.kernel                      bl_ext.repo.perceptual_grade.kernel
+color_tools.blender_runtime             bl_ext.repo.hdr_color_picker.blender_runtime
+color_tools.hdr_color_picker_core       bl_ext.repo.hdr_color_picker.hdr_color_picker_core
 ```
 
 ## Installed extension packages
@@ -55,9 +55,9 @@ color_tools.perceptual_grade_blender    bl_ext.repo.grade.perceptual_grade_blend
 `extension_tree` combines component bundles with product entrypoints and rejects
 entrypoints that shadow dependency files. Each extension ZIP places intact
 component packages directly beneath its root, next to the thin `__init__.py`
-entrypoint and Blender manifest. In the preserved Grade product, physical `src/`
-files form the `perceptual_grade_blender` package, and product `entrypoint.py`
-becomes the ZIP's root `__init__.py`.
+entrypoint and Blender manifest. Perceptual Grade places its host, runtime and
+feature packages under the ZIP root. Its kernel includes the A02_1000 control
+specification from the fitting library.
 
 There is no source rewriting, `sys.path` overlay, or global application alias.
 Separate ZIPs have separate Python module state and App domains. Blender supplies
@@ -65,11 +65,9 @@ NumPy at installation. Product resources, including runtime JSON where used,
 remain explicitly inventoried.
 
 Packaging compares the final archive's inventory and bytes with declared inputs
-and rejects unsafe or conflicting paths. Preserved Grade and Picker packages
-require applicable machine proof bundles bound to the shipped policies and
-generated validators, plus the exact requirements, checker, and solver inputs.
-Of the verification machinery, only generated contracts and their solver-free
-evaluator enter the runtime; build and proof payloads remain outside the ZIP. See the
+and rejects unsafe or conflicting paths. Grade and Picker require machine
+proof bundles bound to their shipped policy sources, requirements, checker and
+solver inputs. Build and proof payloads stay outside the ZIP. See the
 [archive integrity requirements](../tools/verification/README.md#archive-integrity).
 
 Product-specific upgrade steps and data-format compatibility are documented in

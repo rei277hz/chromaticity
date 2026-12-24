@@ -213,12 +213,8 @@ both Wasm modules and all image workers with WebGPU disabled, and checked the
 360×645 DPR-3 layout. A separate fresh checkout reused the remote cache for all
 eight dependency/compilation/bundle actions and reproduced the exact ZIP hash.
 
-The broader existing `//tools/architecture/tests:components` gate reports ten
-assertion failures in untouched Next Python bundles: absolute fallback imports
-in `_shared.py` and `project_readiness.py`, and the missing Next `model/cube.py`
-module imported by `model/grading.py`. That gate does not consume the new web
-or Rust components. These failures are separate from the passing web targets;
-the full repository suite is not claimed green.
+These results cover the web targets and their dependencies. The separate
+`//tools/architecture/tests:components` gate checks Blender extension bundles.
 
 ## Imported source and exclusions
 

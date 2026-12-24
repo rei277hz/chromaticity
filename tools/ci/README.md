@@ -1,6 +1,6 @@
 # GitHub CI and formatting
 
-CI checks only `products/perceptual-grade-next-blender`, including its policy
+CI checks only `products/perceptual-grade-blender`, including its policy
 proofs. [Lint](../../.github/workflows/lint.yml) and
 [Build and badges](../../.github/workflows/build.yml) run for pull requests
 targeting `main` and for pushes to `main`. Topic-branch commits are checked in
@@ -49,7 +49,7 @@ repository-wide formatting or npm/Rust dependency freshness checks.
 
 **Formatting does not cover Rust, Python, or other program source files.** The
 maintained `BUCK`, `PACKAGE`, `.bzl`, and `.bxl` files, TOML configuration, and
-`.inv` requirements under `products/perceptual-grade-next-blender` are included.
+`.inv` requirements under `products/perceptual-grade-blender` are included.
 The shared `products/versions.toml` registry and the product's `.toml.in`
 templates are checked with the same pinned Taplo version.
 Requirements use two-space JSON indentation and a trailing newline; invalid JSON
@@ -61,18 +61,33 @@ resolves checksum-pinned Buildifier and Taplo inputs for the shared runner.
 
 ```sh
 buck2 run //tools/ci:format --
-# Apply Buck/Starlark, TOML, and .inv formatting within next-blender:
+# Apply Buck/Starlark, TOML, and .inv formatting for the extension:
 buck2 run //tools/ci:format -- --fix
 ```
 
 ## Product builds, proofs, and tests
 
-[The CI selection](targets.json) builds `:verify_policies`, `:warp6_proof`, and `:extension` and
-runs the selected test suites from next-blender. These cover policy decisions, runtime
-preparation, numerical and GPU behavior, packaging and installation, and native
-Blender acceptance. The native suites include render preflight, continuous
-slider dragging, undo, image saving, and Stack preparation. Run timing and
-benchmark reports on demand using the product's Buck targets.
+[The CI selection](targets.json) builds `:verify_policies`, `:a02_proof`
+and `:extension`. The first two check the runtime policies and the Lean
+proofs for the A02_1000 equations. The selected tests cover Grade preparation,
+CPU and GPU behavior, packaging and installation. Native Blender tests
+exercise render preflight, continuous slider dragging, undo, image saving
+and Stack preparation.
+
+`:preparation` and `:stack_cpu` use synthetic colors and controls evaluated
+by the [A02_1000 reference](../../libraries/perceptual-grade-lut-fit/src/a02_reference.py).
+The prepared Grade checks cover the open forward and inverse transforms,
+all three Output gamuts and alpha preservation. The CPU Stack checks compare
+open forward and inverse results at LUT vertices. `:persistent` renders the
+same synthetic mixed Grade through both the native Compositor and Shader.
+It compares the open and AP1-limited results directly in XYZ and checks alpha.
+
+`:package` counts nodes in the generated Shader and Compositor Grade graphs.
+It also counts scalar operations that depend on pixel data and applies
+separate CPU and GPU weights. Each graph must improve on all four counts
+from revision `867be55facef`, measured with the same Blender 5.2.6 counter.
+These are static estimates before backend fusion. Run timing and benchmark
+reports on demand using the product's Buck targets.
 
 The release suite `:dctl_a02_parity` checks the DCTL shipped with the
 extension. Buck generates a [precision report](../../products/perceptual-grade-dctl/README.md#build-and-verify)
@@ -82,14 +97,12 @@ reference round trip on 2,190 synthetic colors per case. It also checks
 that both localized files have the same numerical code and controls.
 No private LUTs, photos or graded EXRs are required.
 
-Every selected label belongs to `products/perceptual-grade-next-blender`.
-The dependency-graph guard rejects tests and proofs outside that product,
-including those in `libraries/perceptual-grade-core` and
-`products/perceptual-grade-blender`. The
-`libraries/perceptual-grade-reference/proofs` namespace is also excluded,
-including generic build rules and proof subtargets. Ordinary shared source,
-resource, and toolchain dependencies may still build as prerequisites for
-next-blender; their own validation targets are not run.
+Every selected label belongs to `products/perceptual-grade-blender`.
+The [dependency guard](check_targets.py) rejects external validation
+targets and retired proof namespaces. The extension owns the Lean check
+and reads its [source files](../../libraries/perceptual-grade-lut-fit/proofs)
+from the fitter. Shared sources, resources and toolchain dependencies may
+build as prerequisites.
 
 CI uses its [Debian runtime](Dockerfile)
 with local execution in a disposable checkout, without requiring a remote

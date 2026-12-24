@@ -8,7 +8,7 @@ Color grading, HDR color pickers, and reusable color-science libraries for
 Blender, DaVinci Resolve, and the web.
 
 Build/test badges update automatically from the latest published default-branch
-push run and cover the selected Next Blender builds and tests. They become
+push run and cover the selected Perceptual Grade builds and tests. They become
 available after the first publication; see [CI and badge reporting](tools/ci/README.md).
 
 ## Products
@@ -18,17 +18,17 @@ extensions bundle private dependencies and have independent lifecycles.
 
 | Product | Description |
 | --- | --- |
-| [Perceptual Grade](products/perceptual-grade-blender/README.md) | Preserved Blender grading, analytic baking, and scopes |
-| [Perceptual Grade Next](products/perceptual-grade-next-blender/README.md) | New Blender grading implementation; delivery and acceptance remain incomplete |
+| [Perceptual Grade](products/perceptual-grade-blender/README.md) | Native grading, baking and scopes in Blender |
+| [Perceptual Grade LUT Editor](products/perceptual-grade-lut-editor/README.md) | Fit and edit the A02_1000 Open Forward grade in the browser |
 | [HDR Color Picker for Blender](products/hdr-color-picker-blender/README.md) | HDR color authoring for Grease Pencil |
 | [HDR Color Picker for the web](products/hdr-color-picker-web/README.md) | Browser picker and image processing with WebGPU/Wasm |
 | [Perceptual Grade DCTL](products/perceptual-grade-dctl/README.md) | Single-node A02 grading for DaVinci Resolve |
 | [Perceptual Grade handbook](products/perceptual-grade-book/README.md) | Maintained English/Chinese handbook for the latest reference model, with identified historical and lagging material; HTML, PDF, and EPUB |
 
-The preserved Grade product and the rebuilt Blender product have separate
-contracts and evidence. The rebuilt product owns its state-machine policies,
-requirements, proofs, and installed acceptance tests. Consult their READMEs for
-current status, build commands, and installation.
+[Perceptual Grade LUT Fit](libraries/perceptual-grade-lut-fit/README.md) defines
+the A02_1000 reference model. Blender, DCTL and the LUT Editor share its control
+specification and check their results against its numerical evaluator. The
+Blender product owns its state-machine policies, proofs and installed tests.
 
 ## Libraries
 
@@ -41,9 +41,8 @@ behavior and installed acceptance remain with the products.
 | [Blender runtime](libraries/blender-runtime/README.md) | App lifecycles, execution helpers, native ownership, and registration |
 | [Color core](libraries/color-core/README.md) | Shared Python color mathematics, ACES 2, and Grade modCAM16 |
 | [Color DCTL](libraries/color-dctl/README.md) | Reusable DCTL matrix, chromaticity, and transfer helpers |
-| [Perceptual Grade core](libraries/perceptual-grade-core/README.md) | Preserved grading mathematics, scopes, catalogs, and policies |
-| [Perceptual Grade kernel](products/perceptual-grade-next-blender/docs/kernel/README.md) | Native Linear/Tone/Color graphs and guarded export, owned by the rebuilt Blender product |
-| [Perceptual Grade reference](libraries/perceptual-grade-reference/README.md) | Reference algorithms and numerical investigation |
+| [Perceptual Grade LUT Fit](libraries/perceptual-grade-lut-fit/README.md) | A02_1000 reference implementation, conformance probes and fitting experiments |
+| [Perceptual Grade kernel](products/perceptual-grade-blender/docs/kernel/README.md) | Native Blender graphs and parameter preparation |
 | [Grading image study](libraries/grading-image-study/README.md) | Study image changes across a series of grading control values |
 | [HDR Color Picker core](libraries/hdr-color-picker-core/README.md) | Picker coordinates, controls, and authoring rules |
 | [modCAM16 color core](libraries/modcam16-color-core/README.md) | Rust picker appearance model, ACES kernels, and reference fixtures |

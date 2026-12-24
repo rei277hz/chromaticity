@@ -19,7 +19,7 @@ generate(
         "--versions-file",
         "$(location :product_versions)",
         "--template",
-        "$(location //products/perceptual-grade-next-blender:manifest_template)",
+        "$(location //products/perceptual-grade-blender:manifest_template)",
         "blender/blender_manifest.toml",
         "--template",
         "$(location //products/perceptual-grade-dctl:metadata_template)",
@@ -59,12 +59,6 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-alias(
-    name = "perceptual_grade_next",
-    actual = "//products/perceptual-grade-next-blender:extension",
-    visibility = ["PUBLIC"],
-)
-
 python_library(
     name = "perceptual_grade_release_archiver_lib",
     srcs = {"perceptual_grade_release.py": "build_defs/perceptual_grade_release.py"},
@@ -75,7 +69,7 @@ python_binary(
     name = "perceptual_grade_release_archiver",
     main_module = "perceptual_grade_release",
     deps = [":perceptual_grade_release_archiver_lib"],
-    visibility = ["//products/perceptual-grade-next-blender/tests:release_bundle_fixture"],
+    visibility = ["//products/perceptual-grade-blender/tests:release_bundle_fixture"],
 )
 
 perceptual_grade_release(
@@ -107,25 +101,24 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# Retained color mathematics and all source-bound shared machine requirements.
+# A02 mathematics and source-bound shared machine requirements.
 verification_group(
     name = "verify",
     visibility = ["PUBLIC"],
     deps = [
         "//libraries/blender-runtime:verify",
         "//libraries/invariant:verify",
-        "//libraries/perceptual-grade-reference/proofs:color_model",
-        "//libraries/perceptual-grade-core/proofs:verify",
+        "//products/perceptual-grade-blender:a02_proof",
     ],
 )
 
 # Product-owned policies and the extension's delivery receipt.
 verification_group(
-    name = "verify_next",
+    name = "verify_perceptual_grade",
     visibility = ["PUBLIC"],
     deps = [
-        "//products/perceptual-grade-next-blender:extension",
-        "//products/perceptual-grade-next-blender:verify_policies",
+        "//products/perceptual-grade-blender:extension",
+        "//products/perceptual-grade-blender:verify_policies",
     ],
 )
 

@@ -1,289 +1,679 @@
-# Perceptual Grade for Blender
+# Perceptual Grade
 
-This is the **preserved implementation**. Its source, tests, Buck targets and
-package behavior remain the baseline; the commands below still build this
-product. The replacement is planned separately in
-[`perceptual-grade-next-blender`](../perceptual-grade-next-blender/README.md), with
-its audited [state-machine design](../perceptual-grade-next-blender/STATE_MACHINE_DESIGN.md).
-That documentation does not implement fixes in this product or certify new
-behavior here. [GOAL.md](../perceptual-grade-next-blender/GOAL.md) and [CHECKLIST.md](../perceptual-grade-next-blender/CHECKLIST.md)
-separate the new implementation plan from historical delivery evidence.
+Install the extension ZIP with **Install from Disk** in Blender's Extensions
+preferences. In the Shader Editor or Compositor, choose **Add → Color → Grade**
+and connect scene-linear RGB. Choose an existing Grade or click **New Grade**.
+Select the node, press **N**, and open **Perceptual Grade** to edit the Grade
+or open its [Gizmo](docs/GIZMO_DESIGN.md). The supported scene working spaces
+are Linear Rec.709, Linear Rec.2020 and ACEScg.
 
-This product contains the extension manifest, registration entrypoint, package
-builder and installed acceptance tests. Implementations belong to
-`products/perceptual-grade-blender`, `libraries/perceptual-grade-core` and their
-explicit generic dependencies. The numerical reference and DCTL are separate
-library/product owners.
+The [A02_1000 reference](../../libraries/perceptual-grade-lut-fit/src/a02_reference.py)
+in LUT-fit defines the transform shared with the [Resolve DCTL](../perceptual-grade-dctl/README.md).
+Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/a02_spec.py)
+in the extension. Blender evaluates the Grade with native Shader and Compositor
+nodes. The extension needs no fitter, training images or private LUTs at runtime.
 
-## Build and installation
+- Use a **Grade** datablock to share the same 62 numeric controls across nodes.
+  Right-click a Grade node and choose **Convert to Node-Owned Grade** for
+  [independent settings and animation](#animated-grades).
+- Use **Grade Stack** to compose forward and inverse entries. Each entry
+  processes open color. The Stack samples the composition into a LUT, so its
+  interpolated result can differ slightly from a direct Grade.
+- Each node owns **Limit to Gamut** and four numeric Output controls. They
+  apply once in the scene working space, including on an empty Stack or an
+  unlinked Grade. Turn limiting off to retain negative values.
 
-Run from the monorepo root:
+This is an alpha extension. Back up projects before upgrading. Controls,
+animation paths and saved settings can change without migration. See the
+[bilingual User Manual and English Technical Report](https://rei277hz.github.io/perceptual-grade/)
+for workflows and implementation details. For links to source files, open
+[this guide in the repository](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/README.md).
+
+## Grading controls
+
+The [kernel](docs/kernel/README.md) runs Linear → Warp Hue and Density →
+Tone → Black Level → Toning → Saturation → Chroma Compression → Warp
+Exposure → Output. The sidebar groups all Warp controls together, even
+though Exposure uses the hue after compression.
+
+### Linear
+
+**Exposure** ranges from −6 to +6 stops. At +1 it doubles linear RGB.
+Set the source white with its CIE x/y coordinates or drag a neutral target
+in the [Linear vectorscope](docs/GIZMO_DESIGN.md#linear-vectorscope).
+**Balance**, **Spread** and **Heading** adjust the Cyan–Red and Yellow–Blue
+axes of the Linear matrix. An axis at −100% spread collapses to white and
+prevents inverse grading.
+
+### Warp
+
+The six anchors are Red, Yellow, Green, Cyan, Blue and Magenta at 30°, 90°,
+150°, 210°, 270° and 330°. In the [Warp scope](docs/GIZMO_DESIGN.md#warp-saturation-scope),
+drag a circle to edit an anchor or a diamond to shape the transition to
+its next neighbor. For example, pull the Red–Yellow diamond inward to
+desaturate orange while leaving Red and Yellow unchanged.
+
+| Control | Range | Effect |
+| --- | --- | --- |
+| Hue | ±180° | Rotate the anchor while keeping the six destinations in circular order. |
+| Density | −95% to +150% | Scale chroma while preserving H–K brightness. |
+| Midpoint Hue | ±90% | Shift the midpoint by this fraction of half the destination gap. |
+| Midpoint Density | ±1 stop | Adjust the geometric mean of the two neighboring gains. |
+| Exposure | ±1 stop | Interpolate stops between the six fixed hues using the final hue. |
+| Neutral Protection | 0.05–1 | Set the raw saturation `C / \|J_A\|` at which half the interpolated Exposure applies. |
+
+Hue follows a monotone rational quadratic spline. Density gain varies
+linearly on each side of a midpoint. **Neutral Protection** defaults to
+0.25 and applies to all six Exposure controls. Raise it to protect more
+low-saturation colors. Neutrals receive zero Warp Exposure.
+
+### Tone and Black Level
+
+Drag a circle horizontally in the Tone Curve or edit **Input Shadows EV**,
+**Input Midtones EV** or **Input Highlights EV**. Each source level is
+`destination × 2^EV` in nits. At +1 EV, Midtones maps a 101.5-nit neutral
+to 50.75 nits before later adjustments. Keep Shadows below Midtones.
+
+| Landmark | Destination in nits | Source range in nits |
+| --- | ---: | ---: |
+| Shadows | 203 / 1,024 | 0.01–50 |
+| Midtones | 50.75 | 0.1–202.4 |
+| White | 203 | Fixed |
+| Highlights | 1,000 | 203.6–10,000 |
+
+Tone maps H–K brightness with a rational quadratic spline and continues
+linearly above Highlights. **Tone Tangent** (±4 stops) adjusts the interior
+slopes where neighboring intervals differ. **Shadow Contrast** (±2 stops)
+adjusts the slope at Shadows. **Color Follows Contrast** (±1 stop) makes
+saturation respond to the squared local log slope. Positive values boost
+color where contrast rises and reduce it where contrast falls.
+
+**Black Level** raises black by up to about 39.92 Jₐ. The lift fades
+out at the 50.75-nit Midtones landmark.
+
+### Toning and Appearance
+
+After Black Level, **Toning** offsets the two opponent coordinates at five
+levels. Edit each a/b pair in the sidebar or select a band in Warp and drag
+the cyan center. Shadows, Low Midtones and Midtones are −7, −3.5 and −2 EV
+relative to 203-nit White. Highlights is fixed at 1,000 nits. Toning fades
+smoothly from black, interpolates in absolute achromatic lightness, then
+continues the final interval linearly above Highlights.
+
+| Appearance control | Default | Range | Effect |
+| --- | ---: | ---: | --- |
+| Saturation Contrast | 1 | 0.1–4 | Adjust contrast around the fixed compressed saturation pivot of 0.5. |
+| Saturation | 0 | ±2 stops | Scale chroma before compression. |
+| Chroma Compression Strength | 0 | 0–√8 | Compress chroma above the knee using the square-root strength scale. Zero disables compression. |
+| Saturation Knee | 0.65 | 0–0.95 | Set the onset on the compressed saturation axis of Appearance Distribution. |
+| Compression Slope | 0 | −1 to 1 | Positive values lower absolute lightness during compression. Negative values raise it. |
+
+The slope fades toward black below 80 Jₐ. The magnitude of the slope
+times the decoded knee must stay at or below 0.90. Check interpolated
+values when animating these controls. Invalid settings put the Grade in
+its error state.
+
+In [Appearance Distribution](docs/GIZMO_DESIGN.md#tone-appearance-distribution),
+drag the cyan guide to adjust the knee. Drag the left half of the plot to
+scale both Linear axes together, or the right half to adjust Saturation
+Contrast. The scopes analyze the selected node's final result.
+
+### Output
+
+**Limit to Gamut** starts on. The [limiter](docs/kernel/OUTPUT.md) preserves
+a positive peak, maps a nonpositive peak to black and leaves HDR peaks
+above 1 available. At the defaults it clips negative channels to zero.
+
+Each **Threshold** ranges from 0 to 1 and defaults to 0.8. Cyan controls
+the red channel, Magenta controls green and Yellow controls blue. Raise
+**Shared Limit** from 1 toward 2 to soften the transition for all channels
+whose Threshold is below 1. With Cyan Threshold at 0.8 and Shared Limit at
+1.25, red starts to lift below 20% of the peak and reaches zero at −25% of
+that peak. The individual channel changes can shift hue and lightness.
+
+In the [Output Gizmo](docs/GIZMO_DESIGN.md#output-chromaticity-diagram),
+drag a short tick to edit one Threshold. Drag any long tick or the
+horizontal slider to edit Shared Limit. Hovering underlines the value.
+During a drag, **R** resets the held control. Release to confirm or press
+Escape or right-click to cancel.
+
+**Affected Only** isolates the pixels that limiting would change in the
+diagram and live preview. With limiting off, it shows their original
+colors. The other preview pixels appear black with their alpha preserved.
+
+Output stays on the node through Grade selection, unlinking and ownership
+conversion. Its controls remain static with Auto Key enabled. Editing
+Output leaves the shared Grade and Stack LUT unchanged. A bake records
+the node's Output settings.
+
+## Preparation and publication
+
+Preparation derives a complete kernel from one frozen settings snapshot.
+Each Grade has two [parameter banks](docs/kernel/COLOR_TABLES.md), each a
+512 × 1 RGBA32F image containing spline coefficients, matrices, stage
+flags and grading controls. Shader and Compositor nodes sharing a Grade
+use the same banks. Publication validates the inactive bank before
+switching the selector. File-load reconciliation checks the bindings,
+reader markers, selector and kernel schema.
+
+The private preparation loop retains one active preparation and one latest
+pending settings snapshot for each shared Grade. Publications process one source
+per timer turn. Renders, bakes, interface locks, and active compositor evaluation
+defer ordinary bank writes. Render preflight reconciles the exact current Grade
+before allowing rendering to continue.
+
+A complete previous result can remain visible with an amber `Updating` indication.
+Only the exact current kernel is ready for rendering. Render reconciliation joins
+preparations asynchronously, then installs and validates kernels on the main thread.
+Preparation never waits for graph installation. Current failures produce a visible
+error and magenta output with alpha preserved. File load, working-space changes,
+and Grade reassignment fence obsolete source subscriptions and reconcile kernels.
+Shutdown withdraws pending demand and waits for active physical work to retire.
+
+## Baking Grade Output
+
+Shared Grade and Grade Stack nodes expose a Bake control in both Shader and
+Compositor trees. A bake captures the current native node-tree result into a
+managed packed 32-bit float RGBA Image and switches the node to that reader.
+Use Bake switches between the live output and the bound Image. A valid Image
+stays available when the Grade, Stack, render engine, or source changes. The
+node displays a warning with the reason when the bake may be outdated. A
+managed Image may be selected by multiple nodes, so a rebake updates every
+reader of that Image.
+
+The generated wrapper connects only the selected live or baked branch. This
+keeps the inactive Grade kernel or Image reader out of compositor and shader
+evaluation while preserving the same public node sockets. Existing wrappers
+with both branches connected are normalized during reconciliation.
+
+Bakes created before source Image identity was verified remain usable and show
+a warning until a successful rebake verifies their captured sources.
+
+Shader Image and UV bakes run on Cycles CPU in a private copy of the scene.
+You can request either bake directly in EEVEE. Switching the scene engine or
+Cycles device keeps a current Shader bake current and lets a pending bake
+finish. A pointwise graph with one still Image source uses the Image route and
+evaluates one output pixel per source texel. A value-only graph produces a 1x1
+Image.
+Linked coordinates, surface-dependent nodes, an upstream managed UV bake, or
+multiple source Images use the UV route and require a mesh with a
+non-overlapping render UV map.
+
+Compositor bakes use Blender's full-precision CPU compositor and retain its
+output dimensions. A constant uses the scene canvas at the render resolution
+percentage. If its pixel dimensions change, a pending constant bake is
+discarded. An existing bake stays usable with a canvas-size warning that
+clears when its dimensions match again. For Render Layers inputs, the scene's
+chosen render engine produces the pixels supplied to the compositor.
+
+The Shader Vector input controls only baked sampling. When unlinked, it uses
+the recorded bake UV map (or the active render UV map for Image bakes).
+Blender evaluates Grade parameters through the native Grade tree and Grade
+Stack parameters through its full 65³ LUT. Per-Node Grades have no Bake control.
+
+Bake rejects UDIM/tiled Images, movie or sequence sources, multiview or
+multilayer data, Shader to RGB, movie-clip and mask inputs, linked or animated
+cache/Alembic geometry, missing UVs, degenerate or overlapping UV islands,
+unsupported group occurrences, and dimensions outside the bounded pixel
+budget. Apply unsupported modifiers before a UV bake, including Array, Mirror,
+Subdivision, Geometry Nodes, Armature, Curve, Lattice, and Displace. The supported
+unapplied modifiers are Cast, Corrective Smooth, Laplacian Smooth, Normal Edit,
+Simple Deform, Smooth, Warp, Wave, and Weighted Normal. Requests are serialized through one
+helper lane and capture a frozen click-time snapshot; an edit, frame change, or
+invalidated source discards the in-flight result rather than publishing stale
+pixels.
+
+Bake freshness uses small graph/settings digests, cheap Image metadata, and
+per-ID change generations for referenced Images, Meshes, and Objects. The
+metadata includes dimensions, channels, color/alpha modes, packed status and
+size, plus external-file device, inode,
+size, mtime, and ctime facts when available. Source pixels, packed/external
+Image bytes, and `.blend`, `.npy`, or EXR bake payloads are never hashed.
+Accepting a request copies each unique source Image once to freeze its
+click-time state. Request, publication, and render boundaries compare receipts
+and tokens without image-sized hashing. File load and undo rebaseline transient
+generations against the saved receipt. Settings warnings clear when their
+recorded values return. Detected source updates are recorded on the
+receipt, including while Use Bake is off. A successful rebake creates a new
+receipt and clears the source warning.
+
+Grade and Grade Stack receipts identify their sockets by public names, so
+generated socket identifiers can change during live/wrapper/fallback kernel
+recovery without invalidating unchanged settings and connections. Dependency
+tracking invalidates on Image updates, Mesh geometry updates, and Object
+transform updates. It ignores Object geometry-only or shading notifications
+from material/node changes and Mesh shading-only notifications; Mesh data and
+Object metadata are observed separately.
+
+Scripts that modify an Image must call
+`bpy.ops.perceptual_grade.invalidate_image(image=...)` to notify dependent bakes;
+use the operator's `image="Image Name"` argument or the extension's exported
+`invalidate_image(image)` Python function. `image.update()` alone is
+insufficient. Unnotified pixel changes that preserve cheap metadata can be
+missed, including edits made while the add-on is inactive or external-file
+replacements with unchanged recorded metadata.
+
+The Technical Report documents the [bake request policy and native evaluation
+contracts](../perceptual-grade-book/docs/book/src/development/policies.md#grade-policy.bake),
+including queue bounds, signature fencing, publication admission, and rollback.
+Keep observable behavior changes consistent with that report and its
+[`technical-report-audit.json`](../perceptual-grade-book/technical-report-audit.json)
+evidence inventory. The `tests:technical_report_audit` Buck target checks
+chapter coverage, policy references and evidence paths. Reviewers must also
+compare the prose with the implementation. The audit tooling is build-only.
+
+## Animated Grades
+
+Add a regular Grade node, then right-click it and choose **Convert to Node-Owned
+Grade** in either the Shader or Compositor editor. This copies the selected
+Grade's 62 controls. An empty Grade node starts with their defaults. The
+converted node and the original Grade datablock can then be edited independently.
+
+To return to shared settings, right-click the node and choose **Convert to
+Datablock-Owned Grade**. This creates a new Grade datablock from the current frame's
+values, including subframe evaluation. The new Grade is static, and the converted
+node's Grade keyframes and drivers are removed. Undo restores the animated node.
+Converting back to node-owned later starts with the static values and no Grade
+animation. Both conversions preserve the node's connections, layout and Output.
+
+Per-Node Grade settings animate on the scene timeline. Hover a numeric control in the
+Shader or Compositor sidebar and press `I` to insert a keyframe, or use its right-click
+menu. With Blender Auto Key enabled, changed settings are keyed when the slider gesture
+ends. The curves belong to the containing Shader or Compositor node tree and appear in
+the native Dope Sheet and Graph Editor when that tree is reachable from the scene.
+Each Grade node has its own channels in the tree Action. Reusing a material
+or node group shares those curves across its users and instances.
+During forward or reverse playback, a Per-Node Grade can display a
+completed kernel from an earlier frame in the same playback session. The node
+shows `Updating` while its kernel lags the playhead. Stopping playback or
+scrubbing requests the exact settings at the selected frame. Native animation
+renders require the exact full kernel for every output frame.
+Regular Grade and Grade Stack controls do not support keyframes. Output
+also stays static on Per-Node Grades. Use Blender's F-curve controls to
+choose interpolation and edit keyframes.
+
+Use Blender's **Render Animation** command with Ctrl+F12 or F3 search.
+The per-frame render handler prepares and verifies the full Grade
+result before Blender continues each frame, for either image-sequence or movie
+output. Shader Grade uses the evaluated Grade settings at the output frame's
+exact time and holds that Grade fixed across the frame's motion-blur shutter
+samples. Scene motion still receives Blender's native motion blur.
+Compositor Grade runs once after the
+scene render and motion blur, using the exact output-frame time. The render
+returns to the starting frame, subframe, and frame range when it finishes or
+stops.
+
+## Native interaction checks
+
+The installed motion-blur test compares animated Grade with a static copy made
+from the same fractional output time. It checks both Shader and Compositor Grade
+while confirming that scene motion still produces visible blur. It runs on each
+available EEVEE or Cycles engine. Stable Blender 5.3.1 and LTS Blender 5.2.6
+installed targets currently expose EEVEE only. Cycles coverage remains
+outstanding.
 
 ```sh
-buck2 build //:perceptual_grade //:verify --show-output
-buck2 test //products/perceptual-grade-blender/tests/packaging:architecture
-buck2 test //products/perceptual-grade-blender/tests/installed:standalone
+buck2 test --remote-only //products/perceptual-grade-blender/tests:installed_motion_blur_conformance //products/perceptual-grade-blender/tests:installed_motion_blur_conformance_lts
 ```
 
-Install the resulting `perceptual_grade.zip` through Blender's **Install from
-Disk**. This product and [HDR Color Picker](../hdr-color-picker-blender/README.md)
-can be enabled together; compare preserved Grade and Next in separate Blender
-profiles/processes. Installed acceptance runs on stable Blender 5.3.1 and LTS
-Blender 5.2.6; the `bpy` test wheel uses 5.3.1. Buck downloads pinned
-dependencies and generates numerical resources without sibling source
-repositories.
-
-When replacing an installation that uses the old `_vendor` package layout,
-disable it before replacement and restart Blender before enabling the new
-version. Persisted node IDs, settings and Image bindings do not contain those
-Python package paths; this namespace relocation does not provide data-schema
-migration. The extension is in unpublished rapid development: only the current
-data and kernel layouts are supported. There is no old-schema repair or
-compatibility conversion.
-Existing development projects, including `train-model.blend`, are preserved as
-files and are not upgraded automatically. Complete component packages live
-directly beneath the extension root. Implementation files live in `src/`;
-`entrypoint.py` supplies the ZIP root bootstrap.
-
-The scheduling and output policies are handwritten Python modules in the core
-library. The shared Invariant framework proves their separate `.inv` requirements
-and supplies runtime contracts to actor-owned Stores. `//:verify` checks all leaf
-machines, workflow coordinators and retained Lean color-model theorems. Packaging
-binds the proofs to the exact shipped policies and generated contracts. Native
-tests separately cover Blender effects; Z3 and proof payloads stay outside the
-extension.
-
-Packaging compares the archive's inventory and bytes against declared inputs,
-rejects unsafe or conflicting paths, and explicitly inventories runtime JSON.
-Packages retain their source without `sys.path` overlays or global import aliases;
-each extension has separate module state and an App domain. Blender supplies
-NumPy at installation. See the [component and packaging guide](../../build_defs/README.md)
-for shared dependency and archive rules.
-
-## Saved state, scopes and Bake
-
-New saves retain the Grade/Stack editor controls and their selected Grade and Bake
-Image when reopened with the extension enabled. The save format still uses native
-Blender groups; explicit wrapper metadata restores the registered editor controls
-during recovery while preserving the saved output. Existing unmarked development
-files and missing selections are not repaired or inferred.
-
-An unfinished Bake interrupts when its selected Grade, grading parameters, Stack
-contents or effective upstream inputs change. The Bake request observes those
-dependencies itself. Its previous baked Image remains available, and another Bake
-click starts a fresh request. Selecting another node, arranging the graph and
-editing unrelated inputs leave the request running.
-
-Scopes automatically read original Image/Image Texture pixels, independently of
-scene geometry, lighting, UV placement and viewport framing. Constants, reroutes,
-muted bypasses, exact group occurrences, Baked Color and upstream analytical
-Grades / exact Grade Stacks retain this route. A compositor Transform on that
-route deliberately ignores placement and resampling. Simple movies and image
-sequences follow the current scene frame, including source offset and cyclic
-settings, even when the source's Auto Refresh control is off.
-
-Complex processing such as HSL, Curves, Color Balance, Mix and Blur uses Blender's
-native evaluator. Opening a visible scope automatically requests its processed
-inputs. Foreground discovery observes source, frame, view and occurrence changes;
-drawing and hovering only consume status and accepted results. Primary and
-reference inputs form one coherent batch, including a direct Image or constant
-companion when the other input needs native evaluation. A replacement retains the
-previous coherent pair until both new members are ready.
-
-Selected Grade edits reuse accepted input and update analysis throughout a drag.
-An active compatible capture can complete while a newer source request is pending;
-only the newest successor is retained. Native capture materializes frozen managed
-PG models in its private helper graph. It never completes a live pending LUT or
-changes the selected bank in the project. Adopted native output keeps its authored
-meaning and carries no invented numerical provenance.
-
-Foreground adapters freeze Blender scene/resource snapshots and publish native
-UI/output state. General scope evaluation uses an isolated Blender helper on a
-dedicated capture lane; only immutable values and captured arrays reach the
-host-free numerical helpers. Physical occupancy and snapshot leases survive
-cancellation until terminal acknowledgement or confirmed process exit. An active
-CPU crash spends only that attempt's retry budget; queued peers retain theirs.
-The [shared runtime guide](../../libraries/blender-runtime/README.md) describes
-helper namespaces, dependency fingerprints and process lifecycles.
-
-Stored UDIM tiles are sampled together, weighted by pixel count; waveforms retain
-logical tile columns, including gaps. References follow the primary tile/local-UV
-grid. Existing Image controls select multilayer passes and views; ALL uses the
-first configured view and reports its name. Save painted UDIM tiles and edited animated multiview Images before sampling.
-Tiled multilayer/multiview combinations report an explicit unsupported-format
-error instead of selecting an arbitrary pass or eye. Native graph snapshots
-also require saving edited tiled/multiview/multilayer resources before capture. Image
-samples use deterministic nearest decoded pixel centers, scene-linear RGB, source
-alpha semantics and a 256×192 sample budget. Squeezed stereo movie eyes first
-use Blender-matching interpolation; movie decoding requires a visible Blender
-window. Pixel mass remains separate from alpha.
-
-Timeline playback pauses automatic acquisition and scope publication. The last
-accepted display remains visible with paused status. On stop, foreground work
-waits for acknowledged native evaluation completion, then requests the final
-stopped frame. Playback epochs prevent a pre-playback completion from publishing
-later. Source and numerical caches can be shared across equivalent consumers;
-publication retains exact node, occurrence, editor, lifecycle and presentation
-identity. The source-bound `scope_demand`, `scope_input`, `scope` and channel
-machines govern demand, immutable acquisition, physical retirement and analysis.
-Native tests separately establish Blender's frame, pixel and graph behavior.
-
-The installed native regression exercises automatic acquisition, arbitrary native
-color/spatial operations, references, Material/World inputs, and orthographic,
-asymmetric and perspective views in Eevee and Cycles. Automatic-source fixtures
-cover occurrence walking, shared models, color/alpha, sequence/movie frames,
-UDIM and selected pass/view reads. Fixtures are generated scenes; the temporary
-manual input `train-model.blend` is neither required by Buck nor shipped.
+The native regression pauses a real compositor worker, verifies that both banks
+and the selector stay unchanged during the lease, then checks that publication
+uses the same two image identities after the reader exits. It also verifies
+intermediate Viewer output and final-value convergence during a CPU Compositor
+slider drag. The dedicated vectorscope test exercises the Linear balance
+rails, Warp transitions, Toning, Tone Tangent, resetting Highlights to
+0 EV, and editing Thresholds and Shared Limit on Output.
 
 ```sh
-buck2 test //products/perceptual-grade-blender/tests/blender:scope_sources //products/perceptual-grade-blender/tests/blender:scope_images
-buck2 test //products/perceptual-grade-blender/tests/installed:scope_images //products/perceptual-grade-blender/tests/installed:native_scope_capture
+buck2 test --remote-only //products/perceptual-grade-blender/tests:vectorscope_native
 ```
 
-See [GOAL.md](../perceptual-grade-next-blender/GOAL.md) for validation and measured latency, and the
-[acquisition contract](ARCHITECTURE.md#source-acquisition) for identity, authority
-and sampling details. The earlier 2026-10-25 measurements (10.695 s Shading and
-3.332 s Compositing first Linear draw) describe an earlier automatic native
-capture implementation, not the current coordinator. Linux software-rendering measurements do not establish
-macOS/Metal or physical display latency.
+The default native fixtures are 128 × 96. To assess behavior on macOS Metal,
+repeat the continuous-drag acceptance run there. The Linux fixtures use
+software rendering.
 
-Bake captures the pixels entering a Grade or Grade Stack at the current frame
-and native image dimensions,
-then evaluates the selected node's production grading model directly. It uses
-the kernels that calculate LUT samples without interpolating a LUT for that
-selected node. Upstream nodes still use Blender's native evaluation.
-
-The packed float RGBA Image supplies a separate Baked Color output. Existing
-Color connections keep their live grading behavior; connect Baked Color to use
-the snapshot in place. Each Shader or Compositor Grade and Grade Stack has a
-native Blender Image selector with search, New and unlink controls for local,
-packed float Perceptual Grade Images. Its saved `pg_bake_image` pointer is the
-authority for the selected destination and derived native image source.
-Leave it empty to create and bind a new Image on a successful Bake; clear it to
-unbind without deleting the Image. Baked Color is transparent black while no
-Image is selected.
-
-Bake evaluates only the initiating node and writes only its selected Image.
-Progress and errors appear on that node. Two independent bakes can calculate at
-once, with up to eight accepted requests. Only the initiating node's Bake controls
-are disabled. Each click freezes its source frame and model immediately; queued
-work uses that snapshot even if the live graph changes. Requests sharing a
-destination run in click order, after the preceding publication or rollback.
-Selecting the same Image on multiple
-nodes intentionally shares its pixels: rebaking it updates every consumer,
-including standalone Perceptual Grade Bake nodes, without baking those nodes.
-One Undo/Redo action covers the completed pixels, metadata and binding; redo
-restores the saved result without calculating it again.
-
-The result is a finite current-frame raster, so later spatial operations can
-differ when the original graph relied on off-canvas values. Baking applies only
-to the initiating Grade or Stack; arbitrary-node baking and automatic rewiring
-are not supported.
-
-Shader Grade and Grade Stack choose between Image and UV baking and display
-the chosen route and its reason. An ordinary still Image Texture with an
-unconnected Vector input, followed by supported pointwise color/alpha nodes,
-uses the source Image's full dimensions, independent of render resolution.
-This Image route works while the scene stays in Eevee or Cycles; an isolated
-helper uses Cycles to evaluate the source pixels.
-
-Any explicit connection to the source Image Texture's Vector input selects UV
-baking to preserve its placement, including a direct Texture Coordinate UV or
-UV Map connection. Other surface-dependent inputs and multiple source textures
-also use UV baking. This route requires the scene to use Cycles and bakes the
-active mesh, active render UV map and selected material slot. New UV Images
-default to 2048×2048; width and height controls appear for this route. An
-existing selected UV Bake Image keeps its dimensions and keeps the node on the
-UV route even after its source becomes a simple Image graph. Clear the binding
-to let the graph choose a new destination's route.
-
-Shader Grade/Stack expose Baked Color and Baked Alpha. Their Vector input
-controls how these outputs sample the stored Image in **both** bake routes;
-it does not affect live Color/Alpha, choose the bake route, or select the mesh UV
-map used to bake. An unconnected Vector uses the active UV map. For an
-Image bake, connect a coordinate or mapping chain to place the graded texture.
-For a UV bake, use the UV map that produced the atlas, either through the
-fallback or an explicit matching UV Map connection. Reapplying the original
-source Mapping to that atlas can transform its placement twice.
-
-The standalone Shader Bake node offers Vector with the same UV fallback and
-separate Color and Alpha outputs. It can be added to editable Material and
-World shader trees. The standalone Compositor Bake reader remains available.
-Connecting these outputs is manual.
-
-One packed float Non-Color RGBA Image stores graded RGB and the terminal Shader
-Alpha. Flat image-domain Images can be shared by Shader and Compositor readers.
-A valid local, packed Compositor bake appears in the Shader Grade/Stack Bake
-Image selector; selecting it binds the same Image, so rebaking updates its
-other consumers too. Arbitrary Images and exported/reloaded files without the
-managed bake metadata are not offered as Bake destinations. UV-domain Images
-are restricted to Shader readers. UDIM, movie/image-sequence,
-multiview and multilayer texture sources, Alembic/cache-dependent geometry,
-overlapping or multi-tile UVs, Shader to RGB and texture-range outputs are
-unsupported. These cases should use the 65³ LUT workflow where it fits.
-UV baking requires Cycles and does not switch the scene's render engine.
-
-Starting timeline playback cancels every unfinished explicit Bake, including
-queued requests and completed results waiting for publication. Previous bound
-Images remain intact and the initiating node reports the interruption. Playback
-disables Bake actions, and an already committed Image remains published. After
-stop, the button stays disabled until native evaluation leases and their queued
-completion observations are acknowledged. Foreground route preflight publishes
-an immutable eligibility receipt; drawing, polling and hover never start capture
-or wait for policy actors. A race at click safely defers without a native popup.
-
-Image recovery after Undo/Redo follows a finite revision automaton. A changed,
-known completed publication can authorize invalidating a clean decoded buffer
-backed by packed data; dirty, unknown or unpacked output is preserved. The native
-adapter fences Image identity, completed operation ID and observation generation
-around `buffers_free()` without reading pixels or hashing packed bytes. Only the
-current operation's completion receipt settles invalidation. Neither preservation
-nor invalidation certifies numerical contents. The source-bound Z3 target requires
-nine properties, two positive witnesses and three detected source mutations with
-Python counterexample replay. Native fixtures separately check pixels, Blender's
-buffer behavior and receipt fences; the policy proof does not establish those
-native observations or eventual recovery.
-
-Recorded Linux Blender 5.2.2 acceptance covers analytic Grade/Stack pixels, shared
-Image rebakes with unchanged or changed dimensions, native Undo/Redo without
-recapture, failed recovery retry, dirty-buffer preservation, packed save/reopen,
-cancellation, load and disable. Focused bake coverage also checks independent
-destinations, selector filtering and binding, node-specific progress/errors,
-bounded concurrency, destination ordering and physical retirement. Installed
-concurrency coverage uses separate native helpers and individual Undo records.
-Final evidence is retained in the historical sections of
-[GOAL.md](../perceptual-grade-next-blender/GOAL.md); macOS/Metal remains a separate
-acceptance gate.
+The file-load regression reopens a saved file before real sidebar drags in
+Material Preview, EEVEE Rendered, and Compositor. It checks that gesture observers
+recover, complete lagging preparations publish during dragging, and release
+converges to the final settings. It also covers deferred load recovery and
+extension disable/re-enable. These checks cover gesture tracking and parameter
+publication. The benchmarks below measure visible changes separately.
 
 ```sh
-buck2 build //libraries/perceptual-grade-core/proofs:bake_image
-buck2 test //libraries/perceptual-grade-core/tests/policies:bake_image
-buck2 test //products/perceptual-grade-blender/tests/installed:compositor_bake
+buck2 test --remote-only //products/perceptual-grade-blender/tests:gesture_reload_gui
 ```
 
-Grade/Stack public interfaces expose only their useful inputs and live/baked
-results. Six matrix rows and the LUT bank selector are private kernel constants;
-intermediate pending/final LUT results are internal links. Save/Undo preserve
-current public links, socket visibility, canonical Image pointers and native
-output. Registered controls, operators, handlers and timers report failures as
-localized inline outcomes; diagnostic details go to logs.
+## Performance reports
 
-## Application ownership
+For a per-setting comparison of the installed Shader and Compositor Grade trees,
+build the benchmark from the repository root. Each run ID requests fresh samples.
 
-Grade constructs an explicit `blender_runtime.App` and product Session. Stateful
-modules expose `create(session)` factories; the Session caches their instances
-and resolves peer components through ordinary imported factories. Exports read
-live closure state, so replacing a Store or registry does not leave a stale
-namespace snapshot. Registration classes, callbacks, transaction registries,
-output operations and cleanup handles belong to that Session. A fresh enable
-creates a fresh Session; native registration identity locates the exact existing
-Session for cleanup. Shared framework code does not share state between Apps.
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:grade_tree_benchmark \
+  -c "grade_tree_benchmark.run_id=$(date -u +%s%N)" --out /tmp/pg-grade-tree
+```
 
-## Native acceptance limits
+Open `/tmp/pg-grade-tree/report.md` for node counts by stage and auxiliary
+function, helper image sizes, per-setting writes, and edit-to-publication costs
+with scheduler waits excluded. The [benchmark guide](docs/performance/grade-tree.md)
+describes the workload and how to update the baseline.
 
-See the [application architecture](ARCHITECTURE.md) for lifecycle and native-reader
-boundaries. Native coverage remains incomplete (`coverage_complete=false`).
-USD/Alembic export can start a private native job before setting the interface
-lock, leaving an unestablished reader-exclusion interval. Main-thread admission
-and public job queries do not close it. macOS/Metal and physical HDR display
-acceptance remain separate gates.
+Measure full-image evaluation of the installed Grade and a matching passthrough
+on five float32 Linear Rec.2020 image sizes, from 1024×1024 to 4096×4096.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:full_image_grade_timing \
+  -c "full_image_grade_timing.run_id=$(date -u +%s%N)" --out /tmp/pg-full-image
+```
+
+Open `report.md` for first and warm timings for Eevee Shading and the live
+Compositor on CPU full, GPU full, and GPU half. `report.json` includes the
+individual trials, output verification, and the execution worker's Blender,
+CPU, and llvmpipe configuration. Each case has one first evaluation and three
+warm evaluations with fresh input pixels. Timings cover the Eevee render call
+or the live Compositor request through completion. The report also includes
+the Compositor callback interval. Image setup, Grade preparation, and output
+verification occur outside those timings. Set `full_image_grade_timing.profile=smoke`
+with `-c` to exercise the same modes at 64×48. Full-image and preview
+measurements share a fixed A02_1000 Grade with −0.5 EV Exposure, +0.25 EV
+Input Midtones and active Warp Exposure, Toning and Saturation controls.
+The reports check that the graded pixels differ from bypassed ones.
+
+Measure interactive preview FPS during native Timeline playback with a static
+Per-Node Grade enabled and with the same node muted through Blender's bypass.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:preview_fps_timing \
+  -c "preview_fps_timing.run_id=$(date -u +%s%N)" --out /tmp/pg-preview-fps
+```
+
+The benchmark plays numbered float32 Linear Rec.2020 EXRs at 1080p and 4K UHD
+with 30 and 60 FPS demand. Each case uses three seconds of warm-up and a
+30-second measurement. It covers Material Preview, Eevee Rendered viewport,
+and the Compositor Image Editor Viewer on CPU Full, GPU Full, and GPU Auto.
+The Linux worker uses a 1920×1080 Xvfb display and Mesa llvmpipe. The report
+includes actual preview dimensions, visibly delivered FPS, frame gaps, and
+capture limits. Playback includes Blender's sequence loading and decoding. It
+also times five complete writes of the inactive Grade helper bank using five
+distinct settings snapshots, including numerical preparation, all role payloads,
+image packing, signatures, and verification. The report derives a preparation rate
+from the p95 bank duration and marks whether it reaches at least half of every
+measured Grade playback rate. A rate shortfall remains in the report with its
+complete preview matrix for diagnosis. Kernel rebuilding, selector delivery,
+and scheduler waiting are outside that duration.
+Set `preview_fps_timing.profile=smoke` with `-c` for a short 320×180
+check of every preview mode at 30 FPS demand.
+Set `preview_fps_timing.profile=focused` to measure only 4K CPU Full and GPU
+Full Compositor Viewer playback at 30 and 60 FPS. It retains the 30-second
+windows, paired bypassed and Grade-connected cases, and full-bank timing.
+
+The A02_1000 smoke run on Blender 5.3.1 with Mesa llvmpipe confirmed these
+distinct source frames per second over four seconds at 320 × 180. The
+short windows include scheduling variation. Use the full profile for
+resolution and throughput comparisons.
+
+| Mode | Bypassed FPS | Grade FPS |
+| --- | ---: | ---: |
+| Material Preview | 11.50 | 11.50 |
+| Eevee Rendered | 14.00 | 13.50 |
+| Compositor CPU Full | 18.25 | 21.25 |
+| Compositor GPU Full | 19.25 | 18.25 |
+| Compositor GPU Auto | 14.75 | 18.50 |
+
+The full bank took 11.3 ms at p95 across five distinct edits. Its derived
+rate of 88.44 preparations per second passed the half-rate check in every
+mode.
+
+Measure visible white-point drag updates in Shading Material Preview using
+the extension built from this checkout. Supply a fresh run ID for each
+independent measurement.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:white_drag_timing \
+  -c "white_drag_timing.run_id=$(date -u +%s%N)" \
+  -c "white_drag_timing.revision=$(sl log -r . -T '{node}')" --out /tmp/pg-white-drag
+```
+
+The full run uses a static 4K Linear Rec.2020 EXR and a software-rendered
+viewport. It records five native drags and two instrumented traces, each
+lasting ten seconds. The first valid trace supplies the source whites and
+timing for two replay pairs. Each pair runs with the Gizmo open and closed,
+alternating order between pairs. Replays submit delayed edits in order and
+record actual input times. The FPS window stays fixed even when Blender
+falls behind. Add `-c white_drag_timing.profile=smoke`
+for one three-second drag, one trace and one replay pair.
+
+Read `report.md` for median and range by mode, release settling and paired
+differences (open minus closed). Preview FPS measures intervals between
+distinct confirmed X11 pixel updates. Delivery FPS counts those updates over
+the whole drag. The schema 2 `report.json` includes the extension hash,
+revision, worker, accepted edits, superseded updates, preparation and
+publication timings, and pixel evidence. Raw logs and traces are in
+`sessions/`. Check `completed` before using a result. Missing final pixels
+or a mismatch between replay and trace makes the run incomplete.
+
+To record a white-point drag in your project, select the live Grade in the
+Shading workspace and open the Shader Editor sidebar with **N**. In
+**Perceptual Grade → Timing Recording**, click **Start Recording**, drag the
+white point in the Linear Gizmo, then click **Stop & Save Recording**. The
+recording includes Grade and Gizmo timings and the first Blender viewport draw
+after publication. For compositor playback, select a compositor Grade in the
+Compositor Node Editor and use the same controls while playing the timeline.
+That recording includes frame callback cadence, add-on timing spans, any
+compositor evaluation callbacks Blender emits, dependency-graph observations,
+and the selected Grade's Bake and wrapper state. The frame residual indicates
+work outside the measured add-on spans. It does not measure displayed-frame
+rate. Compositor recordings include graph topology, node and image
+datablock names, labels, image file paths, dimensions, and relevant node settings.
+Review these project-specific details before sharing a recording.
+If you cancel the save dialog, use **Save Recording** to export the same capture
+later.
+
+With a current compositor Grade and valid Bake Image, **Run Compositor Branch
+Probe** compares live and baked output with both wrapper branches connected and
+with the inactive input disconnected. It replays the same 35-frame range from
+the current frame, skips five warm-up frames, records 30 measured frames per
+condition, and rotates condition order across three passes. Playback and the
+scene frame range are restored when the probe completes or is canceled. The
+probe reports whole-compositor evaluation times when Blender emits evaluation
+callbacks. Blender does not expose per-node compositor timings through the Python
+API, and playback may provide no whole-compositor callbacks. Frame residuals and
+dependency-graph observations remain recorded in that case.
+
+Measure Grade preparation, texture upload and node-tree construction for
+reset and adjusted Exposure and Input Midtones EV settings.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:grade_preparation_timing_report --out /tmp/perceptual-grade-preparation
+```
+
+Measure installed Grade publications during continuous changes in a Shading
+workspace with a sidebar and rendered viewport.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:grade_update_timing_report --out /tmp/perceptual-grade-updates
+```
+
+This report records preparation, publication, UI heartbeat, and viewport draw
+rates, plus resource identity checks and final settling. It has no performance
+gate. Uploads exceeding 60/s do not by themselves establish visible 60 fps; the
+report distinguishes these measurements. The bundled Linux display fixture
+uses Mesa llvmpipe, so its GPU work executes on CPU cores.
+
+Use `-c grade_update_timing.viewport=solid` to isolate publication and UI
+work. The following regression test requests a native GUI render with a
+pending adjustment.
+
+```sh
+buck2 test --remote-only //products/perceptual-grade-blender/tests:grade_render_preflight
+```
+
+Measure actual Shader slider updates against captured viewport pixels.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:shader_display_timing_report --out /tmp/pg-shader-display
+```
+
+This on-demand benchmark drives the Exposure and Input Midtones EV sidebar widgets and
+matches graded swatches in an external X11 capture. It records five fresh Blender
+sessions, 100 isolated updates per control per session, and continuous drags.
+It also applies synthetic scheduler plot pressure in Grade-only and dependent
+Grade Stack fixtures. Those runs measure request replacement and Grade-to-pixel
+latency, without calculating a vectorscope. The 100 ms scheduler service turn
+does not promise Grade publication or matching pixels within 100 ms. The
+[measurement contract](docs/performance/shader-display.md) explains timing
+uncertainty and comparison against a compatible external report. Both native
+slider tests require successful endpoint calibration and matching pixels from
+the independent lut-fit A02_1000 evaluator.
+
+Measure Appearance Distribution's warmed calculation cost separately from its
+full update latency.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:appearance_distribution_timing_report --out /tmp/pg-appearance-calculation
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:appearance_distribution_e2e_timing_report --out /tmp/pg-appearance-e2e
+```
+
+The end-to-end report times each Input Midtones EV change through the first draw of
+the matching current Appearance Distribution trace. Grade edits use the cached
+pre-Grade input capture and bounded GPU evaluation, so the report requires zero
+appearance capture jobs after each edit. It compares a Grade-only scene with one
+containing a dependent Grade Stack and records source-capture and derived
+evaluation timing separately. Capture worker timing spans are recorded in JSON,
+and no performance threshold is applied.
+
+The Blender 5.3.1 Linux worker used an AMD EPYC 7763 and Mesa llvmpipe for
+the following A02_1000 measurements. Calculation includes the cached-pixel
+transform, histogram and distribution. Edit-to-draw includes scheduling
+and drawing on the software renderer.
+
+| Workload | Samples | p50 (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Calculation, 96 × 64 | 100 | 21.9 | 24.7 |
+| Calculation, 512 × 512 | 100 | 373.6 | 456.5 |
+| Edit to current plot, Grade alone | 10 | 587.7 | 643.0 |
+| Edit to current plot, dependent Stack | 10 | 629.0 | 683.0 |
+
+Measure comparable Compositor dragging against the live Viewer display.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:compositor_display_timing_report --out /tmp/pg-compositor-display
+```
+
+This drag-only benchmark uses a 438 × 841 image, GPU/AUTO Compositor, and the
+same controls and timing definitions. Its [measurement contract](docs/performance/compositor-display.md)
+describes the workload and how to supply a compatible Compositor report.
+
+Check native timeline playback and exact convergence on stop for Exposure and
+Input Midtones EV in the Shader viewport and Compositor Viewer.
+
+```sh
+buck2 test --remote-only //products/perceptual-grade-blender/tests:playback_display_native
+```
+
+The `shader_playback_timing` and `compositor_playback_timing` targets under
+`tools/reports` build JSON reports with visible update rates from playback and
+slider drags through the same Grade values.
+
+Check interactive compositor pixels and automatic refresh on the installed
+extension with:
+
+```sh
+buck2 test --remote-only //products/perceptual-grade-blender/tests:compositor_gui
+```
+
+This test uses a varying image and the live Viewer; final renders alone do not
+exercise Auto's half-precision path. It checks CPU, GPU Full, and GPU Auto,
+including signed/HDR colors and alpha. Auto uses the pixel-normalized error
+`max(abs(actual - expected)) / (1 + max(abs(expected)))` with a 0.01 limit.
+
+Measure continuous Input Midtones EV edits on a three-Grade Stack. The
+report tracks preview and full LUT computation, helper submission, and
+kernel publication through the final settings.
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender/tools/reports:stack_lut_timing_report --out /tmp/perceptual-grade-stack-timing
+```
+
+## Build and verify
+
+The extension ZIP uses `src/__init__.py` directly as its root entrypoint.
+`application.py` composes the host callback router with Grade lifecycle, while
+feature packages own Grade, Bake, interaction, and Vectorscope functionality.
+Feature-owned runtime code and state-machine policies are packaged alongside
+those features. Shared kernel and runtime dependencies remain separate
+root-level packages in the archive. See [ARCHITECTURE.md](ARCHITECTURE.md) for
+the ownership map and the development path for new feature work.
+
+The `node_templates` Buck target runs the canonical emitters in pinned Blender
+5.2.6 and produces `kernel/node_templates.blend` and its runtime index
+`kernel/node_templates.json`. Its 12 groups are
+Shader and Compositor Grade kernels, one Stack topology per tree type, two
+private bake wrappers, and six pending/error fallbacks for the supported
+interfaces. Node-owned Grades use the same Grade templates with independent
+parameter banks. Working-space-dependent Grade conversion rows and Stack basis
+matrices are bound through runtime images alongside Stack LUT pixels and its
+resolution configuration. Stack quality selects 33³ or 65³ runtime LUT/config
+data without changing template topology. Live kernels and bake Images remain
+runtime resources. Missing or incompatible assets produce a visible error and
+the existing alpha-preserving magenta output.
+
+The build-only structure report counts nodes and links for each generated
+Grade and Stack kernel. The package test also checks pixel-dependent
+scalar operations and weighted CPU and GPU costs for both Grade graphs.
+These [static estimates](../../tools/ci/README.md#product-builds-proofs-and-tests)
+describe the graph before backend optimization.
+
+The installed product and installed tests consume those exact generated
+resources. The long graph emitters live under `tools/template_build/` and are
+available only to build tools and native emitter tests; they are absent from
+the extension ZIP. The runtime keeps numerical preparation, resource loading,
+binding, and existing publication policies. Template instantiation executes
+inside the existing authorized publication effects and adds no policy machine.
+
+To build just the shared template artifact, run
+
+```sh
+buck2 build --remote-only //products/perceptual-grade-blender:node_templates
+```
+
+Build the ZIP and run the policy and A02_1000 proof checks from the
+repository root. The tests below cover packaging, installed behavior,
+numerical agreement with LUT-fit and the DCTL parity report.
+
+```sh
+buck2 build --remote-only --show-output '//products/perceptual-grade-blender:extension[zip]' \
+  //products/perceptual-grade-blender:{verify_policies,a02_proof}
+buck2 test --remote-only --keep-going \
+  //products/perceptual-grade-blender/tests:{package,installed,preparation,stack_cpu,dctl_a02_parity}
+```
+
+For downstream development, `:install_workspace` replaces the contents of
+the Git worktree at `~/workspace/perceptual-grade`, preserving only `.git`.
+Use a dedicated worktree with no files you need to keep. To specify another
+worktree, append `-- --destination PATH`.
+
+```sh
+buck2 run --remote-only //products/perceptual-grade-blender:install_workspace
+```
+
+## Sync the Blender extension downstream
+
+Run the checked-in publisher from the Chromaticity checkout:
+
+```sh
+products/perceptual-grade-blender/tools/sync_downstream.sh
+```
+
+The script compares Chromaticity's latest GitHub `main` with the source SHA in
+the latest downstream sync commit. It rejects an already-synced or divergent
+source. It builds from the pinned upstream SHA, derives the package version
+from that revision, installs into a temporary downstream clone, creates a
+GPG-signed sync commit, and pushes it to downstream `main`. A newer upstream
+SHA is recorded even when the resulting extension files are identical.
+
+The script uses `gh` authentication and the GPG key configured in Sapling's
+default signing settings. It requires `buck2`, `gh` authenticated as
+`rei277hz`, Sapling, Git, GPG, and a terminal for pinentry. It does not use or
+modify a separate downstream worktree. Downstream `main` must end at a sync
+commit. A manual commit there stops the script for review.

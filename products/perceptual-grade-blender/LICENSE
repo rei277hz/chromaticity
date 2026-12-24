@@ -1,39 +1,3 @@
-Perceptual Grade — Blender extension distribution
-Copyright © 2026 Rei277Hz.
-
-The original code in this packaged Blender extension and its Corresponding
-Source are offered under the GNU General Public License, version 3 or any later
-version (GPL-3.0-or-later). The full GPLv3 text follows below.
-
-The original monorepo source code is separately available under either the MIT
-License or the Apache License, Version 2.0, at your option (MIT OR Apache-2.0).
-This additional GPL grant does not withdraw those permissive permissions.
-In the source repository, this file is a ZIP packaging input and an additional
-grant for the extension release and its Corresponding Source; it does not
-replace the root source-code licenses or apply GPL to unrelated products.
-
-Corresponding Source includes the preferred inputs and scripts needed to modify
-and rebuild the release, including inputs to generated code and data. Use the
-exact source revision or source archive supplied with the release.
-
-Source repository: https://github.com/rei277hz/perceptual-grade
-Licensing explanation:
-https://github.com/rei277hz/perceptual-grade/blob/main/products/perceptual-grade-book/docs/book/src/reference/license.md
-
-Bundled assets
---------------
-To the extent of Rei277Hz's copyright and related rights, the generated assets
-listed below are dedicated to the public domain under CC0-1.0:
-https://creativecommons.org/publicdomain/zero/1.0/legalcode
-
-- perceptual_grade_blender/assets/ab_background.png
-- perceptual_grade_blender/assets/cie_1931_xy_locus.png
-- perceptual_grade_core/model/d65_boundary.npz
-
-The spectral-locus illustration uses the CIE 1931 2-degree Standard Observer
-data provided by colour-science. This dedication covers the original artwork
-and generated assets; it does not assert ownership of upstream reference data.
-
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
 

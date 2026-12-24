@@ -30,7 +30,7 @@ XHTML_NS = "http://www.w3.org/1999/xhtml"
 CHART_PATHS = {
     name: f"assets/{directory}/{name}.svg"
     for directory, names in (
-        ("figures", ("linear-basis", "tone-curves", "tone-saturation", "adaptance-targets",
+        ("figures", ("linear-basis", "tone-curves", "tone-saturation", "toning-targets",
                      "appearance-chroma", "warp-exposure-effectiveness", "output-rgb-compression", "lut-input-grid",
                      "lut-interpolation")),
     )

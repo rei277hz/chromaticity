@@ -23,7 +23,7 @@ def _release_impl(ctx):
 perceptual_grade_release = rule(
     impl = _release_impl,
     attrs = {
-        "blender_zip": attrs.source(default = "//products/perceptual-grade-next-blender:extension[zip]"),
+        "blender_zip": attrs.source(default = "//products/perceptual-grade-blender:extension[zip]"),
         "dctl_zip": attrs.source(default = "//products/perceptual-grade-dctl:release_archive[zip]"),
         "source_epoch": attrs.string(default = read_root_config("perceptual_grade_release", "source_epoch", "")),
         "_versions": attrs.source(default = "//:product_versions"),

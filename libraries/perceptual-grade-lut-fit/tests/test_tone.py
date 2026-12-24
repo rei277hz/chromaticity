@@ -6,9 +6,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import tone
-from color_tools.perceptual_grade_reference.appearance import Appearance
-from color_tools.perceptual_grade_reference.dctl_stages import ToneStage, ToneStageSettings
-from color_tools.perceptual_grade_reference.responses import HK, signed_hk
+from color_tools.perceptual_grade_lut_fit.appearance import Appearance
+from color_tools.perceptual_grade_lut_fit.history.stages import ToneStage, ToneStageSettings
+from color_tools.perceptual_grade_lut_fit.responses import HK, signed_hk
 
 
 class ToneTests(unittest.TestCase):

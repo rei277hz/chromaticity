@@ -2,9 +2,10 @@
 
 Begin with the model or product boundary that owns the behavior. The
 [architecture chapter](architecture.md) maps the reference, Blender runtime,
-and Resolve DCTL layers. Check Blender against `libraries/perceptual-grade-reference`
-and Resolve against the 1,000-nit A02 model in `libraries/perceptual-grade-lut-fit`.
-Implement host integration in the corresponding product.
+and Resolve DCTL layers. Change the shared physical settings in
+`libraries/perceptual-grade-lut-fit/src/a02_spec.py` and the equations in
+the fitter. Check both products with the `:a02_reference` evaluator and its
+public fixtures. Implement host integration in the corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.
 With neutral controls, check identity on signed inputs with gamut limiting
@@ -19,7 +20,7 @@ Update the reference's numerical tests and proof requirements when a model
 equation or guarantee changes.
 
 Blender changes belong to their feature owner under
-`products/perceptual-grade-next-blender/src/features/`. Keep derived settings
+`products/perceptual-grade-blender/src/features/`. Keep derived settings
 and prepared resources tied to authoritative Grade state. Put shared
 host-neutral lifecycle or capture primitives in `src/runtime/` only when
 multiple features use the same contract. Policy effects authorize external

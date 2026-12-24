@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.color_core import chroma_slope
-from color_tools.perceptual_grade_reference.dctl_stages import (
+from .history.stages import (
     AdaptanceSettings, AdaptanceStage, AppearanceSettings, AppearanceStage,
     ToneStage, ToneStageSettings,
 )
@@ -199,7 +199,7 @@ def apply(open_chart, theta, *, retention=None):
 
 
 def reference_apply(open_chart, theta):
-    """Independent replay using the reference model's prepared stage classes."""
+    """Independent NumPy replay of the original study stages."""
     theta = np.asarray(theta, dtype=np.float64)
     adapted = AdaptanceStage(AdaptanceSettings(theta[_ADAPTANCE].reshape(4, 2)), _TONE)
     appearance_fields = dict(zip(NAMES[_APPEARANCE], theta[_APPEARANCE], strict=True))

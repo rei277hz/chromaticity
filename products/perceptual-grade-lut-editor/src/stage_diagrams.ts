@@ -1,3 +1,4 @@
+import { ANCHORS, TONE_EV } from "./a02";
 import type { Control } from "./wasm_bridge";
 
 type Point = [number, number];
@@ -5,12 +6,11 @@ type Edit = { index: number; value: number };
 type Hooks = { edit: (edits: Edit[]) => void; focus: (index: number, touch: boolean) => void };
 type Handle = { point: Point; name: string; indices: number[]; drag: (point: Point) => Edit[]; radius?: number };
 const DEG = Math.PI / 180;
-const ANCHORS = ["red", "yellow", "green", "cyan", "blue", "magenta"];
 const INK = "#cbd0da";
 const MUTED = "#858c98";
 const GRID = "#2b3038";
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
-const wrapAngle = (degrees: number) => ((degrees + 540) % 360) - 180;
+const wrapAngle = (degrees: number) => ((degrees % 360 + 540) % 360) - 180;
 const plus = (a: Point, b: Point): Point => [a[0] + b[0], a[1] + b[1]];
 const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
 const position = (origin: Point, degrees: number, radius: number) => plus(origin, [Math.cos(degrees * DEG) * radius, -Math.sin(degrees * DEG) * radius]);
@@ -215,9 +215,13 @@ export class StageDiagrams {
       this.handle(1, context, end, `${name} · density and hue`, [densityName, hueName], point => [100 * ((Math.hypot(...minus(point, center)) - 23) / 30 - 1), wrapAngle(graphHue(point) - baseHue)]);
       const midHueName = `warp_midpoint_hue_${name}_${other}`;
       const midDensityName = `warp_midpoint_density_${name}_${other}`;
-      const baseline = baseHue + 30 + (this.value(hueName) + this.value(`warp_radial_hue_offset_${other}`)) * 0.5;
-      const midpoint = ringAt(baseline + this.value(midHueName), 38 + this.value(midDensityName) * 14);
-      this.handle(1, context, midpoint, `${name}–${other} midpoint`, [midDensityName, midHueName], point => [(Math.hypot(...minus(point, center)) - 38) / 14, wrapAngle(graphHue(point) - baseline)], "diamond");
+      const gap = (60 + this.value(`warp_radial_hue_offset_${other}`) - this.value(hueName) + 360) % 360;
+      const baseline = hue + gap * 0.5;
+      const midpoint = ringAt(baseline + gap * 0.005 * this.value(midHueName), 38 + this.value(midDensityName) * 14);
+      this.handle(1, context, midpoint, `${name}–${other} midpoint`, [midDensityName, midHueName], point => [
+        (Math.hypot(...minus(point, center)) - 38) / 14,
+        gap > 0 ? wrapAngle(graphHue(point) - baseline) / (gap * 0.005) : this.value(midHueName),
+      ], "diamond");
     }
     line(context, [...primary, primary[0]], "#7c8491", 0.9);
     label(context, [15, 204], "Circle · anchor"); label(context, [254, 204], "Diamond · midpoint");
@@ -225,22 +229,22 @@ export class StageDiagrams {
 
   private tone(context: CanvasRenderingContext2D) {
     const left = 23, top = 17, width = 315, plotHeight = 86;
-    const nitsToX = (nits: number) => left + width * clamp((Math.log10(nits) + 2) / 6);
-    const xToNits = (x: number) => 10 ** (6 * clamp((x - left) / width) - 2);
-    grid(context, left, top, width, plotHeight, 6, 3);
+    const evToX = (ev: number) => left + width * clamp((ev + 15) / 21);
+    const xToEV = (x: number) => 21 * clamp((x - left) / width) - 15;
+    grid(context, left, top, width, plotHeight, 7, 3);
     const tone = [
-      { name: "input_shadows_nits", label: "Shadows", fallback: 203 / 512, y: 88 },
-      { name: "input_midtones_nits", label: "Midtones", fallback: 203 * 2 ** -2.5, y: 64 },
-      { name: "white", label: "White", fallback: 203, y: 42 },
-      { name: "input_highlights_nits", label: "Highlights", fallback: 1000, y: 24 },
+      { name: "input_shadows_ev", label: "Shadows", base: TONE_EV.shadows, y: 88 },
+      { name: "input_midtones_ev", label: "Midtones", base: TONE_EV.midtones, y: 64 },
+      { name: "white", label: "White", base: 0, y: 42 },
+      { name: "input_highlights_ev", label: "Highlights", base: TONE_EV.highlights, y: 24 },
     ];
-    const points: Point[] = tone.map(item => [nitsToX(this.value(item.name, item.fallback)), item.y]);
+    const points: Point[] = tone.map(item => [evToX(item.base + this.value(item.name)), item.y]);
     line(context, [[left, top + plotHeight], ...points], INK, 1.35);
     tone.forEach((item, i) => {
       if (item.name === "white") ring(context, points[i], 4, MUTED, true);
-      else this.handle(2, context, points[i], `${item.label} input nits`, [item.name], point => [xToNits(point[0])]);
+      else this.handle(2, context, points[i], `${item.label} input EV`, [item.name], point => [xToEV(point[0]) - item.base]);
     });
-    label(context, [left, 117], "Tone landmarks · input nits (log)");
+    label(context, [left, 117], "Tone · EV relative to white");
     const black = this.settings.get("merged_black_level");
     if (black) {
       const blackLeft = 178, blackRight = 335, blackY = 119;

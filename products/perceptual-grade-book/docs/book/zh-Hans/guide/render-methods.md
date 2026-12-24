@@ -15,7 +15,7 @@
 重新烘焙共享的受管理图像会更新所有读取节点。
 
 设置跟踪包含目标节点、已启用 Stack 条目和实时上游 Grade／Stack 节点中的 Linear、
-Warp、Tone、Adaptance、Appearance 和 Output 设置。
+Warp、Tone、Black Level、Toning、Appearance 和 Output 设置。
 
 可选的 Shader **Vector** 输入只控制烘焙采样。未连接时，使用记录的烘焙 UV 图，
 Image 烘焙则使用当前活动渲染 UV 图。

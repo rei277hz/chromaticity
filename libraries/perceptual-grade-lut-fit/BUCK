@@ -3,6 +3,83 @@ load(":alternatives.bzl", "control_alternatives")
 load("//products/perceptual-grade-book/diagrams:native_packages.bzl", "BROWSER_PACKAGES")
 load("//products/perceptual-grade-book/print:native_packages.bzl", "NATIVE_PACKAGES")
 
+_PACKAGE = "color_tools.perceptual_grade_lut_fit"
+_ORACLE_ENV = {"JAX_ENABLE_X64": "1", "JAX_PLATFORMS": "cpu", "OPENBLAS_NUM_THREADS": "1"}
+
+export_file(name = "a02_spec_source", src = "src/a02_spec.py", visibility = ["PUBLIC"])
+
+source_tree(
+    name = "a02_sources",
+    srcs = {p[len("src/"):]: p for p in glob(["src/**/*.py"])},
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "a02_spec",
+    srcs = {"a02_spec.py": "src/a02_spec.py"},
+    base_module = _PACKAGE,
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "a02_linear",
+    srcs = {"a02_linear.py": "src/a02_linear.py"},
+    base_module = _PACKAGE,
+    visibility = ["PUBLIC"],
+    deps = [":a02_spec", "//libraries/color-core:runtime"],
+)
+
+python_library(
+    name = "a02_reference",
+    srcs = {"a02_reference.py": "src/a02_reference.py"},
+    base_module = _PACKAGE,
+    visibility = ["PUBLIC"],
+    deps = [":a02_final", ":a02_spec", ":f9_model"],
+)
+
+python_binary(
+    name = "evaluate",
+    main_module = _PACKAGE + ".a02_reference",
+    visibility = ["PUBLIC"],
+    deps = [":a02_reference"],
+)
+
+python_library(
+    name = "a02_fixtures_code",
+    srcs = {"a02_fixtures.py": "src/a02_fixtures.py"},
+    base_module = _PACKAGE,
+    visibility = ["//products/perceptual-grade-dctl/tests:a02_reference"],
+    deps = [":a02_reference"],
+)
+
+python_binary(
+    name = "a02_fixtures_runner",
+    main_module = _PACKAGE + ".a02_fixtures",
+    deps = [":a02_fixtures_code"],
+)
+
+generate(
+    name = "a02_fixtures",
+    outputs = {"json": "fixtures.json"},
+    tool = ":a02_fixtures_runner",
+    visibility = ["PUBLIC"],
+)
+
+python_test(
+    name = "a02_reference_tests",
+    srcs = ["tests/a02_reference_test.py"],
+    base_module = "",
+    env = _ORACLE_ENV | {"A02_FIXTURES": "$(location :a02_fixtures[json])"},
+    deps = [":a02_reference"],
+)
+
+python_library(
+    name = "appearance",
+    srcs = {p[len("src/"):]: p for p in ["src/appearance.py", "src/responses.py"]},
+    base_module = _PACKAGE,
+    deps = ["//libraries/color-core:runtime", "//third_party:colour-science", "//third_party:numpy"],
+)
+
 python_library(
     name = "weights",
     srcs = {"weights.py": "src/weights.py"},
@@ -20,29 +97,29 @@ python_library(
     srcs = {p[len("src/"):]: p for p in _CHART_MODULES},
     base_module = "color_tools.perceptual_grade_lut_fit",
     deps = [
+        ":appearance",
         ":weights",
         "//libraries/color-core:runtime",
         "//libraries/grading-image-study:chart_io",
-        "//libraries/perceptual-grade-reference:model_code",
         "//third_party:numpy",
     ],
 )
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
         "sdr_profile.bin": "//libraries/perceptual-grade-lut-fit/profile:sdr_profile",
     },
     deps = [
+        ":a02_linear",
+        ":appearance",
         ":chart_inputs",
         ":weights",
         "//libraries/color-core:runtime",
         "//libraries/grading-image-study:chart_io",
-        "//libraries/perceptual-grade-core:model_code",
-        "//libraries/perceptual-grade-reference:model_code",
         "//third_party:colour-science",
         "//third_party:numpy",
         "//third_party/lut-fit:jax",

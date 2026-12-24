@@ -5,13 +5,13 @@ import jax.numpy as jnp
 from colour.models import log_decoding_Cineon
 
 from color_tools.color_core import linear as color
-from color_tools.perceptual_grade_core.model import linear as controls
-from color_tools.perceptual_grade_reference import model as reference
+from . import a02_linear as controls
+from .history import linear as reference
 
 
 NAMES = controls.PARAM_NAMES
 LOWER, UPPER = np.asarray([controls.LIMITS[name] for name in NAMES]).T
-DEFAULTS = np.array([getattr(controls.Parameters(), name) for name in NAMES])
+DEFAULTS = np.asarray(controls.DEFAULTS)
 
 REC709_TO_XYZ_D65 = np.asarray(color.rgb_to_xyz("Linear Rec.709"))
 AP1_TO_XYZ_D65 = np.asarray(color.bradford(color.ACES_WHITE, color.D65)) @ color.rgb_to_xyz("ACEScg")
@@ -22,7 +22,7 @@ WHITE_XYZ = np.asarray(color.xyz(color.D65))
 _CAT = np.asarray(color.CAT16)
 _WHITE_CONES = _CAT @ WHITE_XYZ
 _INV_CAT = np.asarray(color.ICAT16)
-_ANCHORS = np.asarray(controls.references(controls.GradeSpace()))
+_ANCHORS = np.asarray(controls.references())
 _BASIS = np.stack([WHITE_XYZ, *(color.xyz(anchor) for anchor in _ANCHORS)], axis=1)
 _INV_BASIS = np.linalg.inv(_BASIS)
 

@@ -1,1 +1,1 @@
-"""Product workflow composition over the shared actor and Blender host runtimes."""
+"""Generic asynchronous preparation and helper-process runtime."""

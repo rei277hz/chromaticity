@@ -16,7 +16,7 @@ from pg_book_build import assemble, languages, parts, site, zip_utils
 
 
 NUMERICAL_CHARTS = {
-    'linear-basis', 'tone-curves', 'tone-saturation', 'adaptance-targets',
+    'linear-basis', 'tone-curves', 'tone-saturation', 'toning-targets',
     'appearance-chroma', 'warp-exposure-effectiveness', 'output-rgb-compression', 'lut-input-grid',
     'lut-interpolation',
 }
@@ -168,14 +168,14 @@ class BookTests(unittest.TestCase):
 
     def test_core_chinese_workflow_chapters_are_complete_translations(self):
         controls = {
-            'workflow': ('Linear', 'Warp', 'Tone', 'Adaptance', 'Appearance', 'Output'),
+            'workflow': ('Linear', 'Warp', 'Tone', 'Toning', 'Appearance', 'Output'),
             'linear': ('Exposure', 'Match White', 'Working White', 'Balance', 'Spread',
                        'Heading', 'ACEScg'),
             'tone': ('Black', 'Shadows', 'Midtones', 'White', 'Highlights',
-                     'Peak', 'Node-Owned Grade'),
-            'color': ('扭曲', '白偏', '外观', '输出', '饱和度对比度',
-                      '影调交叉宽度', '限制到色域', '仅显示受影响的像素', 'C / |J_A|',
-                      '品红阈值', '黄色阈值', '青色阈值', '滚降'),
+                     'Tone Tangent', 'Node-Owned Grade'),
+            'color': ('扭曲', '分区调色', '外观', '输出', '饱和度对比度',
+                      '中点密度', '限制到色域', '饱和度膝点', 'C / |J_A|',
+                      '品红色阈值', '黄色阈值', '青色阈值', '共享上限'),
         }
         for name, required in controls.items():
             with self.subTest(chapter=name):
@@ -348,7 +348,7 @@ class BookTests(unittest.TestCase):
         color = (source / 'theory/color.md').read_text()
         guard = (source / 'theory/hk-guard.md').read_text()
         tone = (source / 'theory/tone.md').read_text()
-        self.assertIn('libraries/perceptual-grade-reference', intro)
+        self.assertIn('A02_1000', intro)
         self.assertIn('libraries/perceptual-grade-lut-fit', intro)
         resolve = architecture.split('## Resolve DCTL product', 1)[1].split('\n## ', 1)[0]
         stage_names = (
@@ -358,18 +358,18 @@ class BookTests(unittest.TestCase):
         self.assertEqual(re.findall(r'^\| ([^|]+?) \|', resolve, re.M),
                          ['Operation', *stage_names])
         self.assertIn('Open Inverse', resolve)
-        self.assertIn('## Resolve A02', color)
+        self.assertIn('## Warp Exposure', color)
         self.assertIn('## Six-anchor Warp', color)
-        self.assertIn('## Adaptance', color)
+        self.assertIn('## Toning', color)
         self.assertIn('## Appearance', color)
         self.assertIn('## Measure each channel against the peak', guard)
-        self.assertIn('## Resolve A02 shoulder', guard)
-        self.assertIn('## Blender and analytic reference shoulder', guard)
+        self.assertIn('## Shared A02 shoulder', guard)
+        self.assertIn('evaluate_stage("output"', guard)
         self.assertIn('## Apply Output once', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
-        self.assertIn('0.015507796089266005', tone)
-        self.assertIn('Black Compression', tone)
+        self.assertIn('## Color Follows Contrast', tone)
+        self.assertIn('## Black Level', tone)
         self.assertIn('203/1024, 50.75, 203 and 1,000', tone)
         rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())
         positions = [rendered.index(f'<td>{name}</td>') for name in stage_names]

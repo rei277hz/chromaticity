@@ -2,7 +2,7 @@
 import jax.numpy as jnp
 import numpy as np
 
-from color_tools.perceptual_grade_reference.warp6 import (
+from .history.warp import (
     ANCHOR_DEGREES, Warp6, Warp6Settings, certificate,
 )
 
@@ -113,7 +113,7 @@ def apply(open_chart, theta, *, ja_only=None):
 
 
 def reference_apply(open_chart, theta):
-    """Independent NumPy replay using the product reference's certified Warp."""
+    """Independent NumPy replay for the historical matrix Warp."""
     stage = Warp6(_settings(theta))
     if not stage.settings.active:
         return np.asarray(open_chart, dtype=np.float64)

@@ -1,88 +1,50 @@
-# Warp, Adaptance and Appearance
+# Warp, Toning and Appearance
 
-Blender and the analytic reference apply Warp before Tone, then Adaptance
-and Appearance. They operate on the opened appearance chart with signed
-achromatic lightness \(J_A\) and opponent coordinates \((a,b)\).
-The [Resolve DCTL](../development/architecture.md#resolve-dctl-product) uses
-the A02 operations described below.
-
-## Resolve A02
-
-Hue uses a monotone rational quadratic through six primary hues and the
-six intervening midpoints. Density interpolates gain linearly on each half
-of a sector. A midpoint trim of \(m\) stops sets the gain to
-\(2^m\sqrt{g_0g_1}\) between primary gains \(g_0,g_1\). A ray adjustment
-restores H–K brightness.
-
-After Tone and Black Level, Toning interpolates offsets in cone opponent
-coordinates before eccentricity correction. The five anchors are −7, −3.5,
-−2 and 0 stops relative to 203 nits, followed by 1,000 nits. The offsets
-fade smoothly to zero at black and extrapolate linearly above Highlights.
-Saturation Contrast uses a fixed compressed pivot of 0.50, followed by an
-overall gain in stops. Chroma compression uses a half-power shoulder and a
-shadow slope transition at \(|J_A|=80\). Warp Exposure comes last and
-uses the hue and saturation at that point. The remaining sections describe
-the Blender and analytic reference equations.
+The A02_1000 reference and both host implementations operate in the open
+chart \((J_A,a,b)\). Warp has two positions in the sequence. Hue and
+Density precede [Tone](tone.md). Exposure follows chroma compression.
 
 ## Six-anchor Warp
 
-Warp uses six fixed input hue anchors at 30°, 90°, 150°, 210°, 270° and
-330°. At each anchor, radial and perpendicular Spread and Hue Offset form a
-2×2 matrix. Neighboring matrices and Exposure stops interpolate linearly by
-input hue, including across the 330°–30° boundary. The matrix acts on the
-opponent pair. Exposure scales \(J_A\), \(a\), and \(b\) together using
-pre-matrix saturation \(S=C/|J_A|\).
+The input hue anchors are Red, Yellow, Green, Cyan, Blue and Magenta at
+30°, 90°, 150°, 210°, 270° and 330°. Add each Hue offset to its anchor.
+Successive destinations must be distinct and their positive wrapped gaps
+must total 360°. Each midpoint subdivides one gap, with the destination
+fraction ranging from 0.05 to 0.95. The monotone rational quadratic through
+the twelve hues uses harmonic means of adjacent angular rates as its knot
+derivatives. Its inverse solves one quadratic in the destination half-sector.
 
-$$
-w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.
-$$
+Density uses positive anchor gains \(g=1+p/100\) for percentage \(p\).
+A midpoint adjustment of \(m\) stops sets the gain between two primary
+anchors to \(2^m\sqrt{g_0g_1}\). Interpolate gain linearly on each half of
+the source sector. Rotate the opponent pair, scale by this gain, then
+restore the original H–K magnitude along the new ray. The inverse recovers
+the source angle first, so it can use the same density interpolation.
+See the [Warp certificate](../development/policies.md#warp-projection-certify-each-complete-grade).
 
-Here \(e\) is the interpolated Exposure in stops and \(h\) is the shared
-Neutral Protection setting, which defaults to 0.25. At \(S=h\), half the
-selected exposure applies. The curve starts at zero for neutral colors and
-approaches one as saturation increases. At zero lightness, chromatic colors
-receive the full exposure. Exact neutrals receive unit gain. The common scale
-preserves the post-matrix chroma-to-lightness ratio.
+## Toning
 
-![Warp Exposure effectiveness across saturation](../assets/figures/warp-exposure-effectiveness.svg)
+Black Level precedes Toning. The five anchors are −7, −3.5, −2 and 0 stops
+relative to 203 nits, then 1,000 nits. Convert these to neutral lightness.
+Remove the hue-dependent eccentricity gain from each target pair and from
+the pixel's opponent coordinates. Interpolate the resulting offsets in
+\(|J_A|\) and add the offset to the pixel. Then reapply eccentricity at
+the resulting hue.
 
-<p class="figure-caption">Exposure effectiveness fades from zero at neutral to one at high saturation, with half influence at the selected saturation.</p>
+From black to Shadows the interpolation fraction \(u\) becomes
+\(u^2(3-2u)\). The remaining segments are linear, including extrapolation
+above Highlights. The inverse subtracts the same offset because Toning
+leaves signed \(J_A\) unchanged.
 
-Every accepted Warp must have positive sector determinants, positive angular
-derivative and one turn around the hue circle. Blender projects edits onto
-its certified reachable region. A conservative exact-real witness
-covers all anchors simultaneously with spreads within ±10%, hue offsets
-within ±12°, and the full Exposure and Neutral Protection ranges. The
-wider runtime checks use sector-specific bounds. See the
-[Warp projection policy](../development/policies.md#warp-projection-certify-each-complete-grade)
-and [forward and inverse mathematics](../development/forward-inverse-math.md).
+![Toning destinations across lightness](../assets/figures/toning-targets.svg)
 
-## Adaptance
-
-After Tone, Adaptance interpolates four a/b destinations at the output
-Shadows, Midtones, White and Highlights anchors using \(|J_A|\). Below the
-first anchor the destination fades linearly to zero at black. Above the last
-anchor it remains constant. For opponent coordinates \(p=(a,b)\) and
-interpolated target \(T(|J_A|)\), the forward and inverse steps are
-
-$$
-p'=p+T(|J_A|),\qquad p=p'-T(|J_A|).
-$$
-
-Signed achromatic lightness and energy stay fixed, so the inverse uses the
-same target. A neutral moves to \(T\) and \(-T\) moves to neutral.
-At a given lightness, the distance between any two opponent vectors stays
-constant even when their individual hues and chromas change.
-
-![Adaptance destinations across tone](../assets/figures/adaptance-targets.svg)
-
-<p class="figure-caption">Four destinations interpolate by post-Tone absolute achromatic lightness and fade toward zero below Shadows.</p>
+<p class="figure-caption">Five Toning targets shift neutral colors. The first segment fades smoothly to black and the final segment extends beyond Highlights.</p>
 
 ## Appearance
 
 Appearance preserves hue. Its first two adjustments hold \(J_A\) fixed.
 The last adjustment can also change lightness. First, apply
-**Saturation Contrast** around the **Saturation Pivot**. Contrast holds the
+**Saturation Contrast** around the fixed compressed pivot of 0.50. Contrast holds the
 pivot fixed and defaults to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
 chroma is
 
@@ -101,34 +63,15 @@ g(C-C_p)+C_p, & C\ge C_p.
 \end{cases}
 $$
 
-Shadow and Highlight Chroma act on \(C_c\).
-Let \(m\) be the Tone Crossover in normalized lightness (default 0.45)
-and \(w\) its width multiplier (default 1). The offset \(z\) selects the
-Shadow setting below the crossover and the Highlight setting above it.
-For the selected stop setting \(T\), the effective amount \(t\) is
-
-$$
-z=\frac{j/(100m)-1}{w},\qquad v=\min(1,|z|),\qquad
-t=T\,v^2(3-2v).
-$$
-
-The resulting chroma is
-
-$$
-k=\frac{35}{75\cdot9}j,\qquad
-C_t=C_c\,2^{t\,C_c/(C_c+k)}.
-$$
-
-At nonzero lightness this adjustment fades near gray and approaches the
-selected stop gain at high chroma. At \(C_c=k>0\), a +2-stop setting
-at full tonal influence gives +1 stop. Exact neutrals stay neutral. Both tonal
-adjustments default to zero.
+**Saturation** applies the global stop gain \(C_t=C_c\,2^t\).
+Inverting the operation removes this gain before applying reciprocal
+contrast at the same pivot.
 
 ![Appearance chroma mapping](../assets/figures/appearance-chroma.svg)
 
-<p class="figure-caption">Saturation Contrast shapes the radius before the tonal chroma adjustment.</p>
+<p class="figure-caption">Saturation Contrast of 0.7 followed by Compression with a strength control of 0.5.</p>
 
-### Rational chroma slope
+### Half-power chroma shoulder
 
 The final shoulder starts at the **Saturation Knee**. Decode its compressed
 position \(u\) to a raw saturation \(s\) using the same scale as the pivot.
@@ -137,9 +80,9 @@ $$
 s=\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
 $$
 
-For \(C_t\le s j\), or strength \(q=0\), the shoulder is the identity.
+For \(C_t\le s j\), or square-root strength control \(q=0\), the shoulder is the identity.
 Otherwise, let \(r\) be **Compression Slope**. For \(j>0\), the path holds
-\(F(j)-r C\) constant, with a fixed join at \(A=60\).
+\(F(j)-r C\) constant, with a fixed join at \(A=80\).
 
 $$
 F(j)=\begin{cases}
@@ -161,15 +104,34 @@ take \(j_0=j_{\rm out}=0\) and change only chroma.
 With \(C_0=s j_0\), compress the excess \(e=C_t-C_0\) and recover lightness.
 
 $$
-C_{\rm out}=C_0+\frac{e}{1+q e/100},\qquad
+C_{\rm out}=C_0+\frac{e}{(1+q\sqrt{e/100})^2},\qquad
 F(j_{\rm out})=F(j)+r(C_{\rm out}-C_t)\quad(j>0).
 $$
 
 Restore the input sign of \(J_A\) and scale the opponent coordinates by
 the chroma ratio. Inverse Appearance finds the same intersection and
-recovers \(e=e_{\rm out}/(1-q e_{\rm out}/100)\) before undoing the
-two earlier adjustments. A nonpositive denominator means the requested
+recovers \(e=e_{\rm out}/(1-q\sqrt{e_{\rm out}/100})^2\) before undoing the
+two earlier adjustments. A nonpositive factor before squaring means the requested
 chroma lies outside the shoulder’s range.
 
-After the chart closes, Blender and the analytic reference can apply
+## Warp Exposure
+
+Use the final hue to interpolate Exposure stops linearly between the six
+primary angles. The weighting depends on saturation after compression,
+\(S=C/|J_A|\). For interpolated stops \(e\) and Neutral Protection \(h\),
+
+$$
+w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.
+$$
+
+Scale all three open coordinates by \(g\). At \(S=h\), half the selected
+stops apply. The default \(h\) is 0.25. With zero lightness a chromatic
+color receives full exposure, while neutrals always receive unit gain.
+The scale preserves hue and saturation so the inverse can divide by it.
+
+![Warp Exposure effectiveness across saturation](../assets/figures/warp-exposure-effectiveness.svg)
+
+<p class="figure-caption">Exposure effectiveness rises from zero at neutral to one at high saturation.</p>
+
+After closing and decoding the chart, a forward grade may apply
 [RGB Output compression](hk-guard.md).

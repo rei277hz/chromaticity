@@ -1,4 +1,4 @@
-//! F9-044 forward model used by the LUT-fit study.
+//! A02_1000 Open Forward in scene-linear XYZ D65.
 //! Linear, hue and density Warp, H–K Tone and Follow, Black Level, Toning,
 //! Saturation, Compression, and late Warp Exposure.
 pub(crate) const CONTROL_COUNT: usize = 62;
@@ -6,29 +6,20 @@ pub(crate) const GPU_STRIDE: usize = 139;
 type Triple = [f64; 3];
 type Matrix = [Triple; 3];
 
-const CAT: Matrix = [
-    [0.401288, 0.650173, -0.051461],
-    [-0.250268, 1.204414, 0.045854],
-    [-0.002079, 0.048952, 0.953127],
-];
+include!("a02.rs");
 const BRADFORD: Matrix = [
     [0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296],
 ];
-const WHITE: [f64; 2] = [0.3127, 0.3290];
-const FL: f64 = 0.46646834500532247;
-const WHITE_RESPONSE: f64 = 10.424311198861508;
-const GAMMA: f64 = 0.9430195771588399; // .525 * (1.48 + sqrt(.1))
-const HK: f64 = 66.0;
-const BLACK_SLOPE_FLOOR: f64 = 0.1;
-const F9_LOCATIONS: [f64; 11] = [
-    8.625254207195436, 54.66723157442984, 17.358071626463676, 36.09475060661091,
-    57.33572571312268, 70.32616262775511, 60.72045744564676, 166.50835599593208,
-    144.64581164113795, 0.25, 0.4974710985563657,
-];
 const IDENTITY: Matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
 
-fn black_limit() -> f64 {
-    F9_LOCATIONS[6] * (1. - BLACK_SLOPE_FLOOR) / (2. / (1. + F9_LOCATIONS[9]))
+// Tone offsets use separate EV origins. Keep source shadows below source
+// midtones even when rounding the sum of an offset and its reference EV.
+pub(crate) fn midtones_min(shadows: f64) -> f64 {
+    (shadows.next_up() - MIDTONE_GAP).next_up()
+}
+
+pub(crate) fn shadows_max(midtones: f64) -> f64 {
+    (midtones.next_down() + MIDTONE_GAP).next_down()
 }
 
 #[derive(Clone, Copy)]
@@ -42,67 +33,7 @@ pub(crate) struct Control {
     pub stage: &'static str,
 }
 
-pub(crate) fn controls() -> Vec<Control> {
-    let mut list = Vec::with_capacity(CONTROL_COUNT);
-    let mut add = |stage, name, value, min, max, step| {
-        list.push(Control { index: list.len(), name, value, min, max, step, stage });
-    };
-    for (name, value, min, max, step) in [
-        ("exposure", 0., -6., 6., 0.01),
-        ("source_x", WHITE[0], 0., 0.9, 0.0001),
-        ("source_y", WHITE[1], 0.002, 0.9, 0.0001),
-        ("cr_balance", 0., -2., 2., 0.01),
-        ("yb_balance", 0., -2., 2., 0.01),
-        ("cr_spread", 0., -100., 150., 0.1),
-        ("yb_spread", 0., -100., 150., 0.1),
-        ("cr_heading", 0., -180., 180., 0.1),
-        ("yb_heading", 0., -180., 180., 0.1),
-    ] {
-        add("Linear", name, value, min, max, step);
-    }
-    for (name, value, min, max, step) in [
-        ("input_shadows_nits", neutral_nits(F9_LOCATIONS[0]), 0.01, 50., 0.001),
-        ("input_midtones_nits", neutral_nits(F9_LOCATIONS[1]), 0.1, 202.4, 0.01),
-        ("input_highlights_nits", neutral_nits(F9_LOCATIONS[7]), 203.6, 10000., 0.1),
-        ("tone_tangent_stops", 0., -2., 2., 0.01),
-        ("shadow_contrast", 0., -2., 2., 0.01),
-        ("color_follows_contrast", 0., -1., 1., 0.01),
-    ] {
-        add("Tone", name, value, min, max, step);
-    }
-    for names in [
-        ["warp_exposure_stops_red", "warp_radial_density_red", "warp_radial_hue_offset_red", "warp_midpoint_density_red_yellow", "warp_midpoint_hue_red_yellow"],
-        ["warp_exposure_stops_yellow", "warp_radial_density_yellow", "warp_radial_hue_offset_yellow", "warp_midpoint_density_yellow_green", "warp_midpoint_hue_yellow_green"],
-        ["warp_exposure_stops_green", "warp_radial_density_green", "warp_radial_hue_offset_green", "warp_midpoint_density_green_cyan", "warp_midpoint_hue_green_cyan"],
-        ["warp_exposure_stops_cyan", "warp_radial_density_cyan", "warp_radial_hue_offset_cyan", "warp_midpoint_density_cyan_blue", "warp_midpoint_hue_cyan_blue"],
-        ["warp_exposure_stops_blue", "warp_radial_density_blue", "warp_radial_hue_offset_blue", "warp_midpoint_density_blue_magenta", "warp_midpoint_hue_blue_magenta"],
-        ["warp_exposure_stops_magenta", "warp_radial_density_magenta", "warp_radial_hue_offset_magenta", "warp_midpoint_density_magenta_red", "warp_midpoint_hue_magenta_red"],
-    ] {
-        for (name, (min, max, step)) in names.into_iter().zip([
-            (-0.5, 0.5, 0.01), (-95., 150., 0.1), (-180., 180., 0.1),
-            (-1., 1., 0.01), (-90., 90., 0.1),
-        ]) {
-            add("Warp", name, 0., min, max, step);
-        }
-    }
-    add("Warp", "warp_neutral_protection", 0.25, 0.05, 1., 0.01);
-    add("Black Level", "merged_black_level", 0., 0., black_limit(), 0.01);
-    for name in [
-        "toning_shadows_a", "toning_shadows_b", "toning_low_midtones_a", "toning_low_midtones_b",
-        "toning_midtones_a", "toning_midtones_b", "toning_white_a", "toning_white_b",
-        "toning_highlights_a", "toning_highlights_b",
-    ] {
-        add("Toning", name, 0., -100., 100., 0.1);
-    }
-    for (name, value, min, max) in [
-        ("saturation_contrast", 1., 0.1, 4.), ("saturation_stops", 0., -2., 2.),
-        ("sqrt_chroma_compression_strength", 0., 0., 8_f64.sqrt()), ("saturation_knee", 0.65, 0., 0.95),
-        ("compression_slope", 0., -1., 1.),
-    ] {
-        add("Appearance", name, value, min, max, 0.01);
-    }
-    list
-}
+pub(crate) fn controls() -> Vec<Control> { SLIDERS.to_vec() }
 
 fn dot(p: Triple, q: Triple) -> f64 { (0..3).map(|i| p[i] * q[i]).sum() }
 
@@ -146,27 +77,10 @@ fn adapt(matrix: Matrix, source: [f64; 2], destination: [f64; 2]) -> Matrix {
 }
 
 pub(crate) fn safe_white(point: [f64; 2]) -> [f64; 2] {
-    let point = [point[0].clamp(0., 0.9), point[1].clamp(0.002, 0.9)];
-    let planes = CAT.map(|[a, b, c]| {
-        let (dx, dy) = (a - c, b - c);
-        [dx, dy, c - 0.002 * dx.hypot(dy)]
-    });
-    let eval = |[a, b, c]: Triple, [x, y]: [f64; 2]| a * x + b * y + c;
-    if planes.iter().all(|&p| eval(p, point) >= 0.) { return point; }
-    let mut poly = vec![[0., 0.002], [0.9, 0.002], [0.9, 0.9], [0., 0.9]];
-    for p in planes {
-        let mut next = Vec::new();
-        for i in 0..poly.len() {
-            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-            let (f, g) = (eval(p, a), eval(p, b));
-            if f >= 0. { next.push(a); }
-            if (f >= 0.) != (g >= 0.) {
-                let t = f / (f - g);
-                next.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
-            }
-        }
-        poly = next;
-    }
+    let [x, y] = point.map(|v| v.clamp(0., 0.9));
+    if WHITE_PLANES.iter().all(|[a, b, c]| a*x + b*y + c >= 0.) { return [x, y]; }
+    let point = [x, y];
+    let poly = WHITE_POLYGON;
     let mut best = WHITE;
     let mut distance = f64::INFINITY;
     for i in 0..poly.len() {
@@ -182,10 +96,8 @@ pub(crate) fn safe_white(point: [f64; 2]) -> [f64; 2] {
 
 fn linear(t: &[f64]) -> Matrix {
     let cat = if t[1..3] == WHITE { IDENTITY } else { adapt(CAT, safe_white([t[1], t[2]]), WHITE) };
-    let anchors = [[0.64, 0.33], [0.15, 0.06]].map(|p| {
-        [(p[0] - WHITE[0]) * 0.3, (p[1] - WHITE[1]) * 0.3]
-    });
-    let reference = anchors.map(|p| xyz([WHITE[0] + p[0], WHITE[1] + p[1]]));
+    let anchors = ANCHORS.map(|p| [p[0] - WHITE[0], p[1] - WHITE[1]]);
+    let reference = ANCHORS.map(xyz);
     let basis = columns(xyz(WHITE), reference[0], reference[1]);
     let targets: [Triple; 2] = std::array::from_fn(|i| {
         let [x, y] = anchors[i];
@@ -205,13 +117,7 @@ fn response(x: f64, extended: bool) -> f64 {
 }
 
 fn neutral_j(nits: f64) -> f64 {
-    100. * (response(nits / 203., false) / WHITE_RESPONSE).powf(GAMMA)
-}
-
-fn neutral_nits(j: f64) -> f64 {
-    let r = (j / 100.).powf(1. / GAMMA) * WHITE_RESPONSE;
-    let p = 27.13 * r / (400. - r);
-    203. / FL * p.powf(1. / 0.42)
+    100. * (response(nits / REFERENCE, false) / WHITE_RESPONSE).powf(GAMMA)
 }
 
 fn eccentricity(a: f64, b: f64) -> f64 {
@@ -348,8 +254,12 @@ struct Tone {
 
 impl Tone {
     fn new(t: &[f64]) -> Self {
-        let dest = [0., F9_LOCATIONS[0], F9_LOCATIONS[1], 100., F9_LOCATIONS[7]];
-        let mut source = [0., neutral_j(t[9]), neutral_j(t[10]), 100., neutral_j(t[11])];
+        let dest = [0., TONE_J[0], TONE_J[1], 100., TONE_J[2]];
+        let input = |i: usize| {
+            let offset = t[9 + i];
+            if offset == 0. { TONE_J[i] } else { neutral_j(TONE_NITS[i] * offset.exp2()) }
+        };
+        let mut source = [0., input(0), input(1), 100., input(2)];
         source[2] = source[2].max(source[1] + 0.1);
         let rates: [f64; 4] = std::array::from_fn(|i| {
             (dest[i + 1] - dest[i]) / (source[i + 1] - source[i])
@@ -360,7 +270,7 @@ impl Tone {
         for i in 1..4 {
             let a = rates[i - 1];
             let b = rates[i];
-            tangents[i] = harmonic(a, b) * 2_f64.powf(t[12] * ((a - b) / (a + b)).powi(2));
+            tangents[i] = harmonic(a, b) * 2_f64.powf(t[12] * ((a - b) / (a + b)).abs());
         }
         tangents[1] *= 2_f64.powf(t[13]);
         Self { dest, source, rates, tangents, follow: t[14] }
@@ -403,7 +313,7 @@ impl Warp {
     fn new(t: &[f64]) -> Option<Self> {
         let controls: [[f64; 5]; 6] = std::array::from_fn(|i| std::array::from_fn(|k| t[15 + 5 * i + k]));
         let gap: [f64; 6] = std::array::from_fn(|i| (60. + controls[(i + 1) % 6][2] - controls[i][2]).rem_euclid(360.));
-        if gap.iter().any(|&g| g < 1.0e-4) || (gap.iter().sum::<f64>() - 360.).abs() >= 1.0e-8 { return None; }
+        if gap.iter().any(|&g| g < MIN_HUE_GAP) || (gap.iter().sum::<f64>() - 360.).abs() >= 1.0e-8 { return None; }
         let tangents = std::array::from_fn(|i| harmonic(gap[(i + 5) % 6], gap[i]) / 60.);
         let density = controls.map(|r| 1. + r[1] * 0.01);
         Some(Self { gap, tangents, density, controls, protection: t[45] })
@@ -449,8 +359,7 @@ impl Warp {
         let chroma = p[1].hypot(p[2]);
         if chroma == 0. { return p; }
         let (i, k, t) = self.sector(p[2].atan2(p[1]).to_degrees());
-        // Choice 44 applies linear exposure at twice each slider value.
-        let exposure = 2. * (self.controls[i][0] * (1. - t) + self.controls[k][0] * t);
+        let exposure = self.controls[i][0] * (1. - t) + self.controls[k][0] * t;
         let protection = (chroma / chroma.hypot(self.protection * p[0])).powi(2);
         p.map(|v| v * (protection * exposure).exp2())
     }
@@ -458,9 +367,9 @@ impl Warp {
 
 fn raw_saturation(x: f64) -> f64 { (34.09902169100728 / 75.) * x / ((1. - x) * (1. + x)).sqrt() }
 
-fn saturation_decode(position: f64) -> f64 { raw_saturation(position) }
-
-pub(crate) fn slope_bound(knee: f64) -> f64 { 0.9 / 0.45_f64.max(raw_saturation(knee)) }
+pub(crate) fn slope_bound(knee: f64) -> f64 {
+    MAX_SLOPE_KNEE / MAX_SLOPE_KNEE.max(raw_saturation(knee))
+}
 
 fn opponent_scale([a, b]: [f64; 2], inverse: bool) -> [f64; 2] {
     let aw = 3.05 * WHITE_RESPONSE;
@@ -480,7 +389,7 @@ fn opponent_scale([a, b]: [f64; 2], inverse: bool) -> [f64; 2] {
 }
 
 fn tint([j, a, b]: Triple, knots: &[f64; 6], values: &[[f64; 2]; 6]) -> Triple {
-    let height = j.abs().sqrt();
+    let height = j.abs();
     let mut weights = [0.; 5];
     for i in 0..5 {
         let u = (height - knots[i]) / (knots[i + 1] - knots[i]);
@@ -502,16 +411,16 @@ fn tint([j, a, b]: Triple, knots: &[f64; 6], values: &[[f64; 2]; 6]) -> Triple {
 }
 
 fn black_level(j: f64, amount: f64) -> f64 {
-    let t = (j / F9_LOCATIONS[6]).clamp(-1., 1.);
-    let q = F9_LOCATIONS[9];
-    let k = 2. / (1. + q);
-    let shape = if t >= 0. {
-        if t < q { 1. - k * t }
-        else { (1. - t).powi(2) / (1. - q.powi(2)) }
+    let endpoint = TONE_J[1];
+    if j.abs() >= endpoint || amount == 0. { return j; }
+    let t = j / endpoint;
+    let b = amount / endpoint;
+    let shape = if t < 0. {
+        (1. + t).powi(2) * (1. - (4. - b) * t)
     } else {
-        (1. + t).powi(2) * (1. - (2. + k) * t)
+        (1. - t).powi(2) / (1. - b * t)
     };
-    if j.abs() >= F9_LOCATIONS[6] { j } else { j + amount * shape }
+    j + amount * shape
 }
 
 fn saturation(p: Triple, contrast: f64, pivot: f64, stops: f64) -> Triple {
@@ -576,7 +485,7 @@ impl PreparedGrade {
         let warp = Warp::new(t)?;
         let white = mat(CAT, xyz(WHITE));
         let [contrast, _, strength, knee, slope] = <[f64; 5]>::try_from(&t[57..62]).ok()?;
-        let appearance = [contrast, raw_saturation(F9_LOCATIONS[10]), strength, raw_saturation(knee),
+        let appearance = [contrast, raw_saturation(PIVOT), strength, raw_saturation(knee),
             slope.clamp(-slope_bound(knee), slope_bound(knee))];
         Some(Self {
             linear: linear(t),
@@ -584,7 +493,7 @@ impl PreparedGrade {
             tone: Tone::new(t),
             warp,
             black: t[46],
-            tint_knots: [0., F9_LOCATIONS[2], F9_LOCATIONS[3], F9_LOCATIONS[4], 100., F9_LOCATIONS[8]].map(f64::sqrt),
+            tint_knots: TONING_J,
             tint: std::array::from_fn(|i| if i == 0 { [0., 0.] } else {
                 let index = 47 + (i - 1) * 2;
                 opponent_scale([t[index], t[index + 1]], true)
@@ -615,12 +524,12 @@ impl PreparedGrade {
         put(63, &self.warp.tangents);
         put(69, &self.warp.density);
         for (i, controls) in self.warp.controls.iter().enumerate() { put(75 + 5 * i, controls); }
-        put(105, &[self.warp.protection, F9_LOCATIONS[6], F9_LOCATIONS[9], self.black]);
+        put(105, &[self.warp.protection, TONE_J[1], self.black / TONE_J[1], self.black]);
         put(109, &self.tint_knots);
         for (i, tint) in self.tint.iter().enumerate() { put(115 + 2 * i, tint); }
         put(127, &self.appearance);
         put(136, &[self.saturation_stops]);
-        put(137, &[F9_LOCATIONS[5]]);
+        put(137, &[TRANSITION]);
         put(138, &[1.]);
         out
     }
@@ -633,7 +542,7 @@ impl PreparedGrade {
         let p = tint([j, a, b], &self.tint_knots, &self.tint);
         let [contrast, pivot, strength, knee, slope] = self.appearance;
         let p = saturation(p, contrast, pivot, self.saturation_stops);
-        let p = compression(p, strength, knee, slope, F9_LOCATIONS[5]);
+        let p = compression(p, strength, knee, slope, TRANSITION);
         let p = self.warp.apply_e(p);
         let v = mat(self.cones_to_xyz, chart_to_cones(p));
         if !v.iter().all(|x| x.is_finite()) { return [f64::NAN; 3]; }
@@ -644,6 +553,22 @@ impl PreparedGrade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    include!("a02_cases.rs");
+
+    #[test]
+    fn a02_open_forward_matches_live_fp64_reference() {
+        for &(name, ref settings, inputs, outputs) in CASES {
+            let grade = PreparedGrade::new(settings).expect(name);
+            for (&input, &expected) in inputs.iter().zip(outputs) {
+                let actual = grade.apply(input);
+                for (a, b) in actual.into_iter().zip(expected) {
+                    assert!((a - b).abs() <= 2.0e-8 * (1. + b.abs()),
+                            "{name} at {input:?} got {actual:?}, expected {expected:?}");
+                }
+            }
+        }
+    }
 
     fn reset() -> Vec<f64> {
         controls().into_iter().map(|c| c.value).collect()
@@ -699,11 +624,24 @@ mod tests {
     }
 
     #[test]
+    fn tone_ev_offsets_map_each_own_source_to_its_destination() {
+        let mut values = reset();
+        assert_eq!(values[9..12], [0.; 3]);
+        values[9..12].copy_from_slice(&[1., -1., 1.]);
+        let tone = Tone::new(&values);
+        for (source, dest) in [(203. / 512., TONE_J[0]), (203. / 8., TONE_J[1]), (2000., TONE_J[2])] {
+            for sign in [-1., 1.] {
+                close(tone.apply([sign * neutral_j(source), 0., 0.]), [sign * dest, 0., 0.], 1.0e-12);
+            }
+        }
+    }
+
+    #[test]
     fn tone_elasticity_uses_the_analytic_derivative() {
         let mut values = reset();
         values[9] = 0.9;
-        values[10] = 20.;
-        values[12] = 2.;
+        values[10] = -1.;
+        values[12] = 4.;
         values[13] = -0.45;
         let tone = Tone::new(&values);
         for h in [0.5, 5., 20., 100., 250.] {
@@ -732,7 +670,7 @@ mod tests {
 
     #[test]
     fn black_level_uses_learned_endpoint_and_signed_shape() {
-        let endpoint = F9_LOCATIONS[6];
+        let endpoint = TONE_J[1];
         assert!((black_level(0., 1.) - 1.).abs() < 1.0e-12);
         assert!(black_level(-endpoint * 0.5, 1.) > -endpoint * 0.5);
         assert!(black_level(endpoint, 1.).to_bits() == endpoint.to_bits());
@@ -752,18 +690,18 @@ mod tests {
 
         let exposure_point = [12., 3. * 3_f64.sqrt() / 2., 1.5];
         let protection = (3. / 3_f64.hypot(0.25 * 12.)).powi(2);
-        let expected = exposure_point.map(|v| v * (protection * 0.4).exp2());
+        let expected = exposure_point.map(|v| v * (protection * 0.2).exp2());
         close(warp.apply_e(exposure_point), expected, 1.0e-12);
     }
 
     #[test]
     fn tone_compression_uses_square_root_strength_and_decoded_knee() {
         let point = [40., 5., 3.];
-        let unchanged = compression(saturation(point, 1., raw_saturation(F9_LOCATIONS[10]), 0.),
-            0., raw_saturation(0.65), 0., F9_LOCATIONS[5]);
+        let unchanged = compression(saturation(point, 1., raw_saturation(PIVOT), 0.),
+            0., raw_saturation(0.65), 0., TRANSITION);
         close(unchanged, point, 1.0e-12);
-        let compressed = compression(saturation(point, 1., raw_saturation(F9_LOCATIONS[10]), 0.),
-            0.6, raw_saturation(0.2), 0., F9_LOCATIONS[5]);
+        let compressed = compression(saturation(point, 1., raw_saturation(PIVOT), 0.),
+            0.6, raw_saturation(0.2), 0., TRANSITION);
         assert_eq!(compressed[0], point[0]);
         assert!(compressed[1].hypot(compressed[2]) < point[1].hypot(point[2]));
     }
@@ -774,10 +712,10 @@ mod tests {
         values[57] = 0.2;
         values[58] = 0.4;
         let packed = PreparedGrade::new(&values).unwrap().gpu_parameters();
-        assert_eq!(packed[128], raw_saturation(F9_LOCATIONS[10]) as f32);
+        assert_eq!(packed[128], raw_saturation(PIVOT) as f32);
         assert_eq!(packed[136], 0.4);
-        let decoded = raw_saturation(0.8);
-        assert!((slope_bound(0.8) - 0.9 / 0.45_f64.max(decoded)).abs() < 1.0e-12);
+        assert_eq!(slope_bound(0.8), 1.);
+        assert!((slope_bound(0.95) * raw_saturation(0.95) - 0.9).abs() < 1.0e-12);
     }
 
     #[test]
@@ -790,8 +728,8 @@ mod tests {
         }
         let neutral = tint([0., 0., 0.], &knots, &values);
         close(neutral, [0., 0., 0.], 1.0e-12);
-        let before_tail = tint([knots[5].powi(2), 0., 0.], &knots, &values);
-        let beyond_tail = tint([(knots[5] + 0.5).powi(2), 0., 0.], &knots, &values);
+        let before_tail = tint([knots[5], 0., 0.], &knots, &values);
+        let beyond_tail = tint([knots[5] + 0.5, 0., 0.], &knots, &values);
         let delta = [beyond_tail[1] - before_tail[1], beyond_tail[2] - before_tail[2]];
         assert!(delta[0].is_finite() && delta[1].is_finite());
         assert!(delta[0].abs() + delta[1].abs() > 0.);
@@ -807,11 +745,11 @@ mod tests {
         assert_eq!(&packed[27..32], &grade.tone.dest.map(|v| v as f32));
         assert_eq!(&packed[32..37], &grade.tone.source.map(|v| v as f32));
         assert_eq!(packed[105], grade.warp.protection as f32);
-        assert_eq!(packed[106], F9_LOCATIONS[6] as f32);
-        assert_eq!(packed[107], F9_LOCATIONS[9] as f32);
+        assert_eq!(packed[106], TONE_J[1] as f32);
+        assert_eq!(packed[107], (grade.black / TONE_J[1]) as f32);
         assert_eq!(packed[108], 0.2);
         assert_eq!(packed[136], 1.25);
-        assert_eq!(packed[137], F9_LOCATIONS[5] as f32);
+        assert_eq!(packed[137], TRANSITION as f32);
         assert_eq!(packed[138], 1.);
     }
 }

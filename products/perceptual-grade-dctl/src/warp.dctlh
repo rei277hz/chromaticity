@@ -29,7 +29,7 @@ __DEVICE__ PGWarp pg_wheel(PGSettings s) {
         int wrap = (d >= 360.0f) - (d < 0.0f);
         wraps += wrap;
         wheel.gap[i] = d - 360.0f * (float)wrap;
-        wheel.valid &= wheel.gap[i] >= .0001f;
+        wheel.valid &= wheel.gap[i] >= PG_MIN_HUE_GAP;
     }
     wheel.valid &= wraps == 0;
     return wheel;

@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::model::{controls, slope_bound, ucs, Control, PreparedGrade, GPU_STRIDE};
+use crate::model::{controls, midtones_min, slope_bound, ucs, Control, PreparedGrade, GPU_STRIDE};
 
 const HISTORY: usize = 8;
 const EPS: f64 = 0.001;
@@ -497,28 +497,19 @@ fn difference(a: &[f64], b: &[f64]) -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a
 fn dot(a: &[f64], b: &[f64]) -> f64 { a.iter().zip(b).map(|(a, b)| a * b).sum() }
 
 fn tone_min(spec: Control, shadows: f64) -> f64 {
-    if spec.index == 10 { spec.min.max(shadows.next_up()) } else { spec.min }
+    if spec.index == 10 { spec.min.max(midtones_min(shadows)) } else { spec.min }
 }
 
 fn unit(x: f64, spec: Control, shadows: f64) -> f64 {
-    if matches!(spec.index, 9..=11) {
-        let min = tone_min(spec, shadows);
-        (x / min).ln() / (spec.max / min).ln()
-    } else {
-        (x - spec.min) / (spec.max - spec.min)
-    }
+    let min = tone_min(spec, shadows);
+    (x - min) / (spec.max - min)
 }
 
 fn settings(point: &[f64], specs: &[Control]) -> Vec<f64> {
     let mut native: Vec<f64> = Vec::with_capacity(specs.len());
     for (&z, &spec) in point.iter().zip(specs) {
-        let value = if matches!(spec.index, 9..=11) {
-            let min = tone_min(spec, native.get(9).copied().unwrap_or(0.));
-            (min * (z * (spec.max / min).ln()).exp()).clamp(min, spec.max)
-        } else {
-            spec.min + z * (spec.max - spec.min)
-        };
-        native.push(value.clamp(spec.min, spec.max));
+        let min = if spec.index == 10 { tone_min(spec, native[9]) } else { spec.min };
+        native.push((min + z * (spec.max - min)).clamp(min, spec.max));
     }
     // Decode slope in its signed, knee-dependent admissible interval.
     native[61] *= slope_bound(native[60]);
@@ -571,8 +562,9 @@ mod tests {
         point[9] = 1.0;
         point[10] = 0.0;
         let actual = settings(&point, &specs);
-        assert_eq!(actual[9], 50.);
-        assert_eq!(actual[10], 50_f64.next_up());
+        assert_eq!(actual[9], specs[9].max);
+        assert_eq!(actual[10], midtones_min(actual[9]));
+        assert!(actual[10] + 8. > actual[9]);
     }
 
     #[test]

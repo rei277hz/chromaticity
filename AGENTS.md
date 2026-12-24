@@ -16,15 +16,15 @@
 
 # Validation Scope
 
-- Do not run tests, proofs, lint, formatting checks, or other validation for `libraries/perceptual-grade-core` or `products/perceptual-grade-blender`.
-- CI checks only `products/perceptual-grade-next-blender`, including its policy proofs. Shared build and tool dependencies are permitted, but unrelated validation targets are not.
+- Do not run tests, proofs, lint, formatting checks, or other validation for `libraries/perceptual-grade-core`.
+- CI checks only `products/perceptual-grade-blender`, including its policy proofs. Shared build and tool dependencies are permitted, but unrelated validation targets are not.
 - Keep CI target selection and formatting scoped to that product; do not use repository-wide validation selectors.
 
 # Development Execution
 
 - Run builds, tests, proofs, and other executable validation only through Buck2 with remote execution (`--remote-only`). Do not run test modules, build scripts, proof scripts, or other validation directly from the local shell.
-- The shared `//tools/ci:format` runner may check and format files in its fixed next-blender scope. Other local formatter use is permitted only for a specifically identified code range; keep it scoped to `products/perceptual-grade-next-blender`.
-- The shared formatter runner is the specific exception to remote execution. Use `buck2 run //tools/ci:format --` to check formatting and `buck2 run //tools/ci:format -- --fix` to format the selected next-blender files and run Starlark lint. Buck2 builds its pinned formatter tools, then the runner edits or inspects the checkout because formatting operates on working files.
+- The shared `//tools/ci:format` runner may check and format files in its fixed extension scope. Other local formatter use is permitted only for a specifically identified code range within `products/perceptual-grade-blender`.
+- The shared formatter runner is the specific exception to remote execution. Use `buck2 run //tools/ci:format --` to check formatting and `buck2 run //tools/ci:format -- --fix` to format the selected files and run Starlark lint. Buck2 builds its pinned formatter tools, then the runner edits or inspects the checkout because formatting operates on working files.
 - Non-Buck2 build and validation scripts are strictly forbidden. Configure or deploy a compatible remote execution environment as needed, then use Buck2 for the actual build and validation work.
 - Fetch external dependencies through Buck-managed client/daemon download actions such as `http_file`/`ctx.actions.download_file`. Verify pinned checksums before supplying artifacts to remote actions through CAS.
 - Remote execution workers must not require external Internet access. Do not move downloads into ordinary `ctx.actions.run` commands or enable worker DNS/Internet access to make builds pass. Mirror fallback must preserve the client/daemon download boundary; if the pinned Buck API cannot express it, report that limitation instead of bypassing the boundary.

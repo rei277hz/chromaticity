@@ -4,10 +4,11 @@
     {
       "path": "README.md",
       "scope": "shared",
-      "review": "Introduces the Blender reference and the Resolve A02 DCTL, and links both language editions of the Blender and Resolve manual.",
+      "review": "Introduces the shared A02_1000 reference, Blender and Resolve, and both manual editions.",
       "evidence": [
-        "products/perceptual-grade-next-blender/README.md",
-        "products/perceptual-grade-next-blender/src/features/grade/host.py"
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "products/perceptual-grade-blender/README.md",
+        "products/perceptual-grade-blender/src/features/grade/host.py"
       ]
     },
     {
@@ -15,11 +16,12 @@
       "scope": "shared",
       "review": "Specifies Linear correction in the analytic model and documents its Blender controls and matrix preparation.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
+        "libraries/perceptual-grade-lut-fit/src/linear.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_linear.py",
         "products/perceptual-grade-dctl/src/linear.dctlh",
-        "products/perceptual-grade-next-blender/src/kernel/prepare.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/src/kernel/prepare.py",
+        "products/perceptual-grade-blender/tests/numerical/test_preparation.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -27,41 +29,48 @@
       "scope": "reference",
       "review": "Defines the signed appearance coordinates and the reference state carried between grading stages.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
-        "libraries/perceptual-grade-reference/src/appearance.py",
-        "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py"
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Chart.lean",
+        "libraries/perceptual-grade-lut-fit/src/chart.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
+        "products/perceptual-grade-blender/tests/numerical/test_preparation.py"
       ]
     },
     {
       "path": "theory/tone.md",
       "scope": "shared",
-      "review": "Explains the reference Tone curve, the A02 exact spline and the different handling of black levels and saturation.",
+      "review": "Explains the exact Tone spline, Color Follows Contrast and the signed Black Level lift.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "libraries/perceptual-grade-reference/src/unified_chroma.py",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Curves.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/BlackLevel.lean",
+        "libraries/perceptual-grade-lut-fit/src/f9_model.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_highlights.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
         "products/perceptual-grade-dctl/src/tone.dctlh",
         "products/perceptual-grade-dctl/src/chart.dctlh",
-        "products/perceptual-grade-next-blender/src/kernel/tone_ui.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_tone_ui.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/src/kernel/tone_ui.py",
+        "products/perceptual-grade-blender/tests/numerical/test_tone_ui.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
       "path": "theory/color.md",
       "scope": "shared",
-      "review": "Distinguishes A02 hue, density, toning and exposure from Blender Warp, Adaptance, Appearance and the certified invertibility witness.",
+      "review": "Describes six primary hue anchors and their midpoints, five Toning offsets, saturation, compression and final Warp Exposure.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "libraries/perceptual-grade-reference/src/warp6.py",
-        "products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean",
-        "products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Compression.lean",
+        "libraries/perceptual-grade-lut-fit/src/f9_model.py",
+        "libraries/perceptual-grade-lut-fit/src/warp_kernels.py",
+        "libraries/perceptual-grade-lut-fit/src/control_protection.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Curves.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Appearance.lean",
         "products/perceptual-grade-dctl/src/grade.dctlh",
         "products/perceptual-grade-dctl/src/appearance.dctlh",
         "products/perceptual-grade-dctl/src/warp.dctlh",
-        "products/perceptual-grade-next-blender/src/kernel/warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/src/kernel/warp6.py",
+        "products/perceptual-grade-blender/tests/numerical/test_warp6.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -69,36 +78,36 @@
       "scope": "shared",
       "review": "Describes Blender Stack handoffs and the open and gamut-limited A02 paths through the DCTL.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
-        "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "libraries/perceptual-grade-reference/src/stack.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "libraries/perceptual-grade-lut-fit/src/f9_model.py",
         "products/perceptual-grade-dctl/src/chart.dctlh",
         "products/perceptual-grade-dctl/src/output.dctlh",
-        "products/perceptual-grade-next-blender/src/kernel/prepare.py",
-        "products/perceptual-grade-next-blender/src/features/grade/stack/lut_cpu.py",
-        "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
-        "products/perceptual-grade-next-blender/src/policy/render_preflight.py",
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_render_preflight.py",
-        "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py",
-        "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/src/kernel/prepare.py",
+        "products/perceptual-grade-blender/src/features/grade/stack/lut_cpu.py",
+        "products/perceptual-grade-blender/src/features/grade/stack/lut_gpu.py",
+        "products/perceptual-grade-blender/src/policy/render_preflight.py",
+        "products/perceptual-grade-blender/tests/policy/test_policy_render_preflight.py",
+        "products/perceptual-grade-blender/tools/template_build/grade_graph.py",
+        "products/perceptual-grade-blender/tests/native/test_node_templates.py",
+        "products/perceptual-grade-blender/tests/numerical/test_preparation.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies RGB deficits, the A02 quadratic shoulder with shared Limit, the reference power shoulder and hard clipping.",
+      "review": "Specifies RGB deficits, the shared quadratic shoulder and the hard clip at Shared Limit one.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
-        "libraries/perceptual-grade-reference/src/output.py",
-        "products/perceptual-grade-next-blender/src/kernel/output.py",
-        "products/perceptual-grade-next-blender/src/kernel/prepare.py",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean",
+        "libraries/perceptual-grade-lut-fit/src/alt_output.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "products/perceptual-grade-blender/src/kernel/output.py",
+        "products/perceptual-grade-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/output.dctlh",
-        "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py",
-        "products/perceptual-grade-next-blender/tools/template_build/output_graph.py",
-        "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/tools/template_build/grade_graph.py",
+        "products/perceptual-grade-blender/tools/template_build/output_graph.py",
+        "products/perceptual-grade-blender/tests/native/test_compositor_validity.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -106,14 +115,14 @@
       "scope": "shared",
       "review": "Describes the Blender Grade Stack grid, tetrahedral interpolation, prepared resources, and approximation reporting.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/cube.py",
-        "products/perceptual-grade-next-blender/src/kernel/lut.py",
-        "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
-        "products/perceptual-grade-next-blender/src/kernel/layouts.py",
-        "products/perceptual-grade-next-blender/src/kernel/grade_parameters.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parameters.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_lut.py",
-        "products/perceptual-grade-next-blender/tests/gpu/test_stack_gpu.py"
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "products/perceptual-grade-blender/src/kernel/lut.py",
+        "products/perceptual-grade-blender/src/features/grade/stack/lut_gpu.py",
+        "products/perceptual-grade-blender/src/kernel/grade_bindings.py",
+        "products/perceptual-grade-blender/src/kernel/grade_parameters.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parameters.py",
+        "products/perceptual-grade-blender/tests/numerical/test_lut.py",
+        "products/perceptual-grade-blender/tests/gpu/test_stack_gpu.py"
       ]
     },
     {
@@ -121,22 +130,23 @@
       "scope": "shared",
       "review": "Documents the A02 transform in one Resolve DCTL and Blender runtime ownership, lifecycle and publication boundaries.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
         "products/perceptual-grade-dctl/src/grade.dctlh",
         "products/perceptual-grade-dctl/src/warp.dctlh",
         "products/perceptual-grade-dctl/src/tone.dctlh",
         "products/perceptual-grade-dctl/src/appearance.dctlh",
         "products/perceptual-grade-dctl/src/output.dctlh",
-        "products/perceptual-grade-next-blender/src/features/grade/host.py",
-        "products/perceptual-grade-next-blender/src/runtime/scheduler.py",
-        "products/perceptual-grade-next-blender/src/features/vectorscope/runtime.py",
-        "products/perceptual-grade-next-blender/src/runtime/preparation.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_preparation_runtime.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_scheduler.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_grade_transactions.py",
-        "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/src/features/grade/host.py",
+        "products/perceptual-grade-blender/src/runtime/scheduler.py",
+        "products/perceptual-grade-blender/src/features/vectorscope/runtime.py",
+        "products/perceptual-grade-blender/src/runtime/preparation.py",
+        "products/perceptual-grade-blender/tests/runtime/test_preparation_runtime.py",
+        "products/perceptual-grade-blender/tests/runtime/test_scheduler.py",
+        "products/perceptual-grade-blender/tests/runtime/test_vectorscope.py",
+        "products/perceptual-grade-blender/tests/runtime/test_grade_transactions.py",
+        "products/perceptual-grade-blender/tests/native/test_node_templates.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -144,27 +154,27 @@
       "scope": "blender",
       "review": "Documents the Blender runtime and publication policies, including certified Warp handle projection and final-result scopes.",
       "evidence": [
-        "products/perceptual-grade-next-blender/src/features/bake/policy/bake.py",
-        "products/perceptual-grade-next-blender/src/features/bake/routes.py",
-        "products/perceptual-grade-next-blender/src/features/bake/worker.py",
-        "products/perceptual-grade-next-blender/src/kernel/layouts.py",
-        "products/perceptual-grade-next-blender/src/kernel/grade_parameters.py",
-        "products/perceptual-grade-next-blender/src/features/grade/resources.py",
-        "products/perceptual-grade-next-blender/src/features/grade/bank_publication.py",
-        "products/perceptual-grade-next-blender/tools/template_build/compositor_output.py",
-        "products/perceptual-grade-next-blender/tools/template_build/output_graph.py",
-        "products/perceptual-grade-next-blender/tools/generate_node_templates.py",
-        "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
-        "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_parameter_publication.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_routes.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_manager.py",
-        "products/perceptual-grade-next-blender/src/features/vectorscope/runtime.py",
-        "products/perceptual-grade-next-blender/src/features/vectorscope/capture.py",
-        "products/perceptual-grade-next-blender/src/features/vectorscope/analysis.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py",
-        "products/perceptual-grade-next-blender/src/kernel/warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py"
+        "products/perceptual-grade-blender/src/features/bake/policy/bake.py",
+        "products/perceptual-grade-blender/src/features/bake/routes.py",
+        "products/perceptual-grade-blender/src/features/bake/worker.py",
+        "products/perceptual-grade-blender/src/kernel/grade_bindings.py",
+        "products/perceptual-grade-blender/src/kernel/grade_parameters.py",
+        "products/perceptual-grade-blender/src/features/grade/resources.py",
+        "products/perceptual-grade-blender/src/features/grade/bank_publication.py",
+        "products/perceptual-grade-blender/tools/template_build/compositor_output.py",
+        "products/perceptual-grade-blender/tools/template_build/output_graph.py",
+        "products/perceptual-grade-blender/tools/generate_node_templates.py",
+        "products/perceptual-grade-blender/tests/native/test_template_receipts.py",
+        "products/perceptual-grade-blender/tests/native/test_compositor_validity.py",
+        "products/perceptual-grade-blender/tests/runtime/test_parameter_publication.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_routes.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_manager.py",
+        "products/perceptual-grade-blender/src/features/vectorscope/runtime.py",
+        "products/perceptual-grade-blender/src/features/vectorscope/capture.py",
+        "products/perceptual-grade-blender/src/features/vectorscope/analysis.py",
+        "products/perceptual-grade-blender/tests/runtime/test_vectorscope.py",
+        "products/perceptual-grade-blender/src/kernel/warp6.py",
+        "products/perceptual-grade-blender/tests/numerical/test_warp6.py"
       ]
     },
     {
@@ -172,9 +182,9 @@
       "scope": "shared",
       "review": "Documents Buck2 build targets, remote execution, and scoped validation workflows for the book and products.",
       "evidence": [
-        "products/perceptual-grade-next-blender/BUCK",
-        "products/perceptual-grade-next-blender/README.md",
-        "products/perceptual-grade-next-blender/tests/BUCK"
+        "products/perceptual-grade-blender/BUCK",
+        "products/perceptual-grade-blender/README.md",
+        "products/perceptual-grade-blender/tests/BUCK"
       ]
     },
     {
@@ -182,8 +192,8 @@
       "scope": "shared",
       "review": "Explains repository ownership, contribution flow, review expectations, and documentation authority.",
       "evidence": [
-        "products/perceptual-grade-next-blender/README.md",
-        "products/perceptual-grade-next-blender/tests/packaging/test_policy_coverage.py",
+        "products/perceptual-grade-blender/README.md",
+        "products/perceptual-grade-blender/tests/packaging/test_policy_coverage.py",
         "products/perceptual-grade-book/tools/book_refs.py"
       ]
     },
@@ -192,13 +202,13 @@
       "scope": "shared",
       "review": "Explains the model and test boundaries for Blender and the Resolve A02 DCTL.",
       "evidence": [
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
         "products/perceptual-grade-dctl/src/grade.dctlh",
-        "libraries/perceptual-grade-reference/src/model.py",
-        "products/perceptual-grade-next-blender/src/kernel/prepare.py",
-        "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
+        "products/perceptual-grade-blender/src/kernel/prepare.py",
+        "products/perceptual-grade-blender/tests/numerical/test_preparation.py",
+        "products/perceptual-grade-blender/tests/numerical/test_warp6.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -207,11 +217,11 @@
       "review": "Documents Blender locale sources, Resolve control types and labels, and matching chapters in the bilingual manual.",
       "evidence": [
         "products/perceptual-grade-dctl/src/cone-locales.json",
-        "products/perceptual-grade-dctl/src/ui-spec.json",
-        "products/perceptual-grade-next-blender/src/locales/en.json",
-        "products/perceptual-grade-next-blender/src/locales/zh_HANS.json",
-        "products/perceptual-grade-next-blender/tests/installed/test_localization_installed.py",
-        "products/perceptual-grade-next-blender/tests/packaging/test_localization.py"
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
+        "products/perceptual-grade-blender/src/locales/en.json",
+        "products/perceptual-grade-blender/src/locales/zh_HANS.json",
+        "products/perceptual-grade-blender/tests/installed/test_localization_installed.py",
+        "products/perceptual-grade-blender/tests/packaging/test_localization.py"
       ]
     },
     {
@@ -221,33 +231,35 @@
       "evidence": [
         "products/perceptual-grade-book/tools/book_refs.py",
         "products/perceptual-grade-book/tools/assemble.py",
-        "products/perceptual-grade-next-blender/tools/handbook_audit.py",
-        "products/perceptual-grade-next-blender/tests/packaging/test_handbook_audit.py",
-        "products/perceptual-grade-next-blender/README.md",
-        "products/perceptual-grade-next-blender/tests/packaging/test_handbook_browser.py"
+        "products/perceptual-grade-blender/tools/handbook_audit.py",
+        "products/perceptual-grade-blender/tests/packaging/test_handbook_audit.py",
+        "products/perceptual-grade-blender/README.md",
+        "products/perceptual-grade-blender/tests/packaging/test_handbook_browser.py"
       ]
     },
     {
       "path": "development/testing.md",
       "scope": "shared",
-      "review": "Documents Resolve DCTL checks for the RGB Output shoulder and Warp exposure response, LUT fitter checks, and reference-model checks, alongside separate Blender test groups.",
+      "review": "Documents shared model tests, public probes, product parity and separate image-weighted research.",
       "evidence": [
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_fixtures.py",
         "products/perceptual-grade-dctl/src/grade.dctlh",
         "products/perceptual-grade-dctl/src/output.dctlh",
-        "products/perceptual-grade-next-blender/tests/BUCK",
-        "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
-        "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_routes.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_worker.py",
-        "products/perceptual-grade-next-blender/tests/installed/test_gesture_drag_gui.py",
-        "products/perceptual-grade-next-blender/tests/installed/test_bake_installed.py",
-        "products/perceptual-grade-next-blender/tests/packaging/test_handbook_browser.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
-        "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_grade_transactions.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py"
+        "products/perceptual-grade-blender/tests/BUCK",
+        "products/perceptual-grade-blender/tests/native/test_template_receipts.py",
+        "products/perceptual-grade-blender/tests/native/test_compositor_validity.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_routes.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_worker.py",
+        "products/perceptual-grade-blender/tests/installed/test_gesture_drag_gui.py",
+        "products/perceptual-grade-blender/tests/installed/test_bake_installed.py",
+        "products/perceptual-grade-blender/tests/packaging/test_handbook_browser.py",
+        "products/perceptual-grade-blender/tests/numerical/test_preparation.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py",
+        "products/perceptual-grade-blender/tests/numerical/test_warp6.py",
+        "products/perceptual-grade-blender/tests/native/test_node_templates.py",
+        "products/perceptual-grade-blender/tests/runtime/test_grade_transactions.py",
+        "products/perceptual-grade-blender/tests/runtime/test_vectorscope.py"
       ]
     },
     {
@@ -257,36 +269,43 @@
       "evidence": [
         "products/perceptual-grade-book/tools/publish.py",
         "products/perceptual-grade-book/tools/assemble.py",
-        "products/perceptual-grade-next-blender/tools/handbook_audit.py",
-        "products/perceptual-grade-next-blender/tests/packaging/test_handbook_audit.py",
-        "products/perceptual-grade-next-blender/README.md"
+        "products/perceptual-grade-blender/tools/handbook_audit.py",
+        "products/perceptual-grade-blender/tests/packaging/test_handbook_audit.py",
+        "products/perceptual-grade-blender/README.md"
       ]
     },
     {
       "path": "development/forward-inverse-math.md",
       "scope": "shared",
-      "review": "Specifies reference composition, Warp exposure gain, forward-only RGB Output, and the distinct Blender, reference and DCTL inverse boundaries.",
+      "review": "Specifies arithmetic inversion, open stack composition, forward-only clipping and approximate Blender Stack vertices.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
-        "libraries/perceptual-grade-reference/src/inverse.py",
-        "libraries/perceptual-grade-reference/src/dctl_stages.py",
-        "libraries/perceptual-grade-reference/src/output.py",
-        "products/perceptual-grade-next-blender/src/kernel/output.py",
-        "libraries/perceptual-grade-reference/src/stack.py",
-        "libraries/perceptual-grade-reference/src/unified_chroma.py",
-        "products/perceptual-grade-next-blender/src/kernel/prepare.py",
-        "libraries/perceptual-grade-reference/src/warp6.py",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Linear.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Spline.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Stages.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Grade.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Chart.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/BlackLevel.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Compression.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean",
+        "libraries/perceptual-grade-lut-fit/src/a02_reference.py",
+        "libraries/perceptual-grade-lut-fit/src/warp_kernels.py",
+        "libraries/perceptual-grade-lut-fit/src/f9_model.py",
+        "libraries/perceptual-grade-lut-fit/src/alt_compression.py",
+        "libraries/perceptual-grade-lut-fit/src/alt_output.py",
+        "products/perceptual-grade-blender/src/kernel/output.py",
+        "products/perceptual-grade-blender/src/kernel/prepare.py",
         "products/perceptual-grade-dctl/src/chart.dctlh",
         "products/perceptual-grade-dctl/src/output.dctlh",
-        "products/perceptual-grade-next-blender/src/features/grade/stack/lut_cpu.py",
-        "products/perceptual-grade-next-blender/tools/template_build/stack_inverse_shader.py",
-        "products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean",
-        "products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean",
-        "products/perceptual-grade-next-blender/src/kernel/warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py",
-        "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py"
+        "products/perceptual-grade-blender/src/features/grade/stack/lut_cpu.py",
+        "products/perceptual-grade-blender/tools/template_build/stack_inverse_shader.py",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Curves.lean",
+        "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Appearance.lean",
+        "products/perceptual-grade-blender/src/kernel/warp6.py",
+        "products/perceptual-grade-blender/tests/numerical/test_warp6.py",
+        "products/perceptual-grade-blender/tests/numerical/test_preparation.py",
+        "products/perceptual-grade-blender/tests/numerical/test_grade_parity.py",
+        "products/perceptual-grade-blender/tools/template_build/grade_graph.py"
       ]
     },
     {
@@ -294,8 +313,9 @@
       "scope": "shared",
       "review": "Credits the appearance model, host integrations, technical references, and media sources used by Perceptual Grade.",
       "evidence": [
-        "libraries/perceptual-grade-reference/src/model.py",
-        "products/perceptual-grade-next-blender/README.md",
+        "libraries/perceptual-grade-lut-fit/src/chart.py",
+        "libraries/perceptual-grade-lut-fit/src/a02_spec.py",
+        "products/perceptual-grade-blender/README.md",
         "products/perceptual-grade-book/tools/assemble.py"
       ]
     },
@@ -306,7 +326,7 @@
       "evidence": [
         "products/perceptual-grade-book/tools/assemble.py",
         "products/perceptual-grade-book/tools/publish.py",
-        "products/perceptual-grade-next-blender/README.md"
+        "products/perceptual-grade-blender/README.md"
       ]
     }
   ],
@@ -327,170 +347,170 @@
       "anchor": "grade-policy.preparation",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/policy/preparation.py",
-        "products/perceptual-grade-next-blender/src/runtime/preparation.py"
+        "products/perceptual-grade-blender/src/policy/preparation.py",
+        "products/perceptual-grade-blender/src/runtime/preparation.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_preparation.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_preparation_runtime.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_preparation.py",
+        "products/perceptual-grade-blender/tests/runtime/test_preparation_runtime.py"
       ]
     },
     {
       "anchor": "grade-policy.warp-projection",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/kernel/warp6.py"
+        "products/perceptual-grade-blender/src/kernel/warp6.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py"
+        "products/perceptual-grade-blender/tests/numerical/test_warp6.py"
       ]
     },
     {
       "anchor": "grade-policy.preparation-join",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/grade/preparation.py"
+        "products/perceptual-grade-blender/src/features/grade/preparation.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/runtime/test_grade_preparation.py"
+        "products/perceptual-grade-blender/tests/runtime/test_grade_preparation.py"
       ]
     },
     {
       "anchor": "grade-policy.scheduler",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/policy/scheduler.py"
+        "products/perceptual-grade-blender/src/policy/scheduler.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/runtime/test_scheduler.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_scheduler_render.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_preparation_runtime.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py"
+        "products/perceptual-grade-blender/tests/runtime/test_scheduler.py",
+        "products/perceptual-grade-blender/tests/runtime/test_scheduler_render.py",
+        "products/perceptual-grade-blender/tests/runtime/test_preparation_runtime.py",
+        "products/perceptual-grade-blender/tests/runtime/test_vectorscope.py"
       ]
     },
     {
       "anchor": "grade-policy.node-output",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/grade/policy/node.py",
-        "products/perceptual-grade-next-blender/src/features/grade/host.py"
+        "products/perceptual-grade-blender/src/features/grade/policy/node.py",
+        "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_node_readiness.py",
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_node_stack.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_node_readiness.py",
+        "products/perceptual-grade-blender/tests/policy/test_policy_node_stack.py"
       ]
     },
     {
       "anchor": "grade-policy.helper",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/policy/helper.py",
-        "products/perceptual-grade-next-blender/src/runtime/execution.py"
+        "products/perceptual-grade-blender/src/policy/helper.py",
+        "products/perceptual-grade-blender/src/runtime/execution.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_helper.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_helper_runtime.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_helper.py",
+        "products/perceptual-grade-blender/tests/runtime/test_helper_runtime.py"
       ]
     },
     {
       "anchor": "grade-policy.bank-publication",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/grade/policy/bank_publication.py",
-        "products/perceptual-grade-next-blender/src/features/grade/bank_publication.py",
-        "products/perceptual-grade-next-blender/src/runtime/image_publication.py"
+        "products/perceptual-grade-blender/src/features/grade/policy/bank_publication.py",
+        "products/perceptual-grade-blender/src/features/grade/bank_publication.py",
+        "products/perceptual-grade-blender/src/runtime/image_publication.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_bank_publication.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bank_publication.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_grade_transactions.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_parameter_publication.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_bank_publication.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bank_publication.py",
+        "products/perceptual-grade-blender/tests/runtime/test_grade_transactions.py",
+        "products/perceptual-grade-blender/tests/runtime/test_parameter_publication.py"
       ]
     },
     {
       "anchor": "grade-policy.bake",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/grade/host.py",
-        "products/perceptual-grade-next-blender/src/features/bake/policy/bake.py",
-        "products/perceptual-grade-next-blender/src/features/bake/freshness.py",
-        "products/perceptual-grade-next-blender/src/features/bake/manager.py",
-        "products/perceptual-grade-next-blender/src/features/bake/controller.py",
-        "products/perceptual-grade-next-blender/src/runtime/capture_helper.py",
-        "products/perceptual-grade-next-blender/src/features/bake/graph.py",
-        "products/perceptual-grade-next-blender/src/features/bake/routes.py",
-        "products/perceptual-grade-next-blender/src/features/bake/worker.py",
-        "products/perceptual-grade-next-blender/src/runtime/image_publication.py"
+        "products/perceptual-grade-blender/src/features/grade/host.py",
+        "products/perceptual-grade-blender/src/features/bake/policy/bake.py",
+        "products/perceptual-grade-blender/src/features/bake/freshness.py",
+        "products/perceptual-grade-blender/src/features/bake/manager.py",
+        "products/perceptual-grade-blender/src/features/bake/controller.py",
+        "products/perceptual-grade-blender/src/runtime/capture_helper.py",
+        "products/perceptual-grade-blender/src/features/bake/graph.py",
+        "products/perceptual-grade-blender/src/features/bake/routes.py",
+        "products/perceptual-grade-blender/src/features/bake/worker.py",
+        "products/perceptual-grade-blender/src/runtime/image_publication.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_bake.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_freshness.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_manager.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_routes.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_bake_worker.py",
-        "products/perceptual-grade-next-blender/tests/installed/test_bake_installed.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_bake.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_freshness.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_manager.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_routes.py",
+        "products/perceptual-grade-blender/tests/runtime/test_bake_worker.py",
+        "products/perceptual-grade-blender/tests/installed/test_bake_installed.py"
       ]
     },
     {
       "anchor": "grade-policy.resources",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/policy/resources.py",
-        "products/perceptual-grade-next-blender/src/runtime/resource_lifecycle.py",
-        "products/perceptual-grade-next-blender/src/runtime/lifecycle.py",
-        "products/perceptual-grade-next-blender/src/features/grade/host.py"
+        "products/perceptual-grade-blender/src/policy/resources.py",
+        "products/perceptual-grade-blender/src/runtime/resource_lifecycle.py",
+        "products/perceptual-grade-blender/src/runtime/lifecycle.py",
+        "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_resources.py",
-        "products/perceptual-grade-next-blender/tests/native/test_fallback_pool.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_resources.py",
+        "products/perceptual-grade-blender/tests/native/test_fallback_pool.py"
       ]
     },
     {
       "anchor": "grade-policy.observer",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/interaction/policy/gesture.py"
+        "products/perceptual-grade-blender/src/features/interaction/policy/gesture.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_gesture_decisions.py",
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_gesture.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_gesture_decisions.py",
+        "products/perceptual-grade-blender/tests/policy/test_policy_gesture.py"
       ]
     },
     {
       "anchor": "grade-policy.gesture",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/interaction/policy/gesture.py",
-        "products/perceptual-grade-next-blender/src/features/interaction/runtime.py",
-        "products/perceptual-grade-next-blender/src/features/grade/host.py"
+        "products/perceptual-grade-blender/src/features/interaction/policy/gesture.py",
+        "products/perceptual-grade-blender/src/features/interaction/runtime.py",
+        "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_gesture.py",
-        "products/perceptual-grade-next-blender/tests/installed/test_gesture_drag_gui.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_gesture.py",
+        "products/perceptual-grade-blender/tests/installed/test_gesture_drag_gui.py"
       ]
     },
     {
       "anchor": "grade-policy.render-preflight",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/policy/render_preflight.py",
-        "products/perceptual-grade-next-blender/src/runtime/publication.py",
-        "products/perceptual-grade-next-blender/src/features/grade/host.py"
+        "products/perceptual-grade-blender/src/policy/render_preflight.py",
+        "products/perceptual-grade-blender/src/runtime/publication.py",
+        "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/policy/test_policy_render_preflight.py",
-        "products/perceptual-grade-next-blender/tests/runtime/test_publication.py"
+        "products/perceptual-grade-blender/tests/policy/test_policy_render_preflight.py",
+        "products/perceptual-grade-blender/tests/runtime/test_publication.py"
       ]
     },
     {
       "anchor": "grade-policy.vectorscope",
       "kind": "production",
       "sources": [
-        "products/perceptual-grade-next-blender/src/features/vectorscope/runtime.py",
-        "products/perceptual-grade-next-blender/src/features/vectorscope/policy/scope.py"
+        "products/perceptual-grade-blender/src/features/vectorscope/runtime.py",
+        "products/perceptual-grade-blender/src/features/vectorscope/policy/scope.py"
       ],
       "evidence": [
-        "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py"
+        "products/perceptual-grade-blender/tests/runtime/test_vectorscope.py"
       ]
     }
   ]

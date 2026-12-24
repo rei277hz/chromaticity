@@ -8,7 +8,7 @@ import numpy as np
 
 from color_tools.color_core import linear
 from color_tools.grading_image_study.chart_io import fingerprint, read_rgb
-from color_tools.perceptual_grade_reference import appearance
+from . import appearance
 
 WHITE = np.asarray(linear.xyz(linear.D65))
 VIEWING_REFERENCE = 203.

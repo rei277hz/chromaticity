@@ -1,7 +1,7 @@
 
 __DEVICE__ float pg_source_j(float ev, float destination, float nits) {
     if (ev == 0.0f) return destination;
-    float r = pg_response((nits / 203.0f) * _exp2f(ev));
+    float r = pg_response((nits / PG_REFERENCE) * _exp2f(ev));
     return 100.0f * _powf(3.05f * r / PG_AW, PG_GAMMA);
 }
 
@@ -12,9 +12,9 @@ __DEVICE__ float pg_tangent(float a, float b, float stops) {
 // Return the input H-K magnitude, output magnitude and local log slope.
 // A shared derivative at each interior knot makes Follow continuous.
 __DEVICE__ float3 pg_tone_curve(float h, PGSettings s, int inverse) {
-    float a = pg_source_j(s.sourceEV.x, PG_SHADOW_J, .1982421875f);
-    float b = pg_source_j(s.sourceEV.y, PG_MID_J, 50.75f);
-    float c = pg_source_j(s.sourceEV.z, PG_HIGH_J, 1000.0f);
+    float a = pg_source_j(s.sourceEV.x, PG_SHADOW_J, PG_SHADOW_NITS);
+    float b = pg_source_j(s.sourceEV.y, PG_MID_J, PG_MID_NITS);
+    float c = pg_source_j(s.sourceEV.z, PG_HIGH_J, PG_HIGH_NITS);
     b = _fmaxf(b, a + .1f);
     float src[5] = {0.0f, a, b, 100.0f, c};
     float dst[5] = {0.0f, PG_SHADOW_J, PG_MID_J, 100.0f, PG_HIGH_J};

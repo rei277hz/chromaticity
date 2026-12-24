@@ -5,8 +5,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.color_core.linear import CAT16
-from color_tools.perceptual_grade_reference.appearance import response_constants, viewing
-from color_tools.perceptual_grade_reference.responses import GAMMA
+from .appearance import response_constants, viewing
+from .responses import GAMMA
 from .linear import REC709_TO_XYZ_D65, WHITE_XYZ
 from .xyz import VIEWING_REFERENCE
 

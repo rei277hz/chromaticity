@@ -117,8 +117,8 @@ class TargetGuardTests(unittest.TestCase):
 
     def test_out_of_scope_or_missing_proofs_never_invokes_buck(self):
         for label in ("//:verify", "//libraries/invariant:tests",
-                      "//products/perceptual-grade-next-blender-old:verify",
-                      "//products/perceptual-grade-blender:verify"):
+                      check_targets.PRODUCT + "-backup:verify",
+                      "//products/hdr-color-picker-blender:verify"):
             for group in ("builds", "tests"):
                 with self.subTest(label=label, group=group):
                     selection = {key: list(value) for key, value in self.selection.items()}

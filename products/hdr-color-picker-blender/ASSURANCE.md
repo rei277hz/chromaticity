@@ -1,7 +1,7 @@
 # Picker assurance boundaries
 
-Each extension installs private copies of reusable libraries and owns an explicit
-App. Shared source does not create shared live state. See
+The picker installs private copies of reusable libraries and owns its own App.
+It shares color mathematics with Perceptual Grade and has an independent lifecycle. See
 [the shared App runtime](../../libraries/blender-runtime/README.md).
 
 The picker uses handwritten Python policies for attempt, GPU health, retry,
@@ -25,8 +25,7 @@ lightness independence, the D65 center, and the Buck2 fit report. GPU
 conformance and installed Blender tests separately exercise display conversion,
 brush writes, workers and independent extension lifecycles. Driver lifetimes,
 Python finalizer scheduling and Blender internals remain beyond those finite
-tests. The retained Grade Lean color-model theorems do not certify the picker's
-different color model.
+tests. Grade's Lean proofs apply to A02_1000. The picker uses a separate color model.
 
 The picker ships the Blender host's private actor runtime. Its lifecycle
 coordinator runs the policy in `blender_runtime/coordinators/lifecycle.py`.
@@ -34,10 +33,10 @@ The packager checks the source-bound proof for that coordinator. The standalone
 lifecycle example in the verifier library has a separate model and proof.
 
 ```sh
-buck2 test //tools/verification/tests:archive //products/hdr-color-picker-blender/tests:packaging
-buck2 test //libraries/hdr-color-picker-core/tests:math
-buck2 test //products/hdr-color-picker-blender/tests:native
-buck2 test //libraries/blender-runtime/tests:app //libraries/blender-runtime/tests:physical_ownership
+buck2 test --remote-only //tools/verification/tests:archive //products/hdr-color-picker-blender/tests:packaging
+buck2 test --remote-only //libraries/hdr-color-picker-core/tests:math
+buck2 test --remote-only //products/hdr-color-picker-blender/tests:native
+buck2 test --remote-only //libraries/blender-runtime/tests:app //libraries/blender-runtime/tests:physical_ownership
 ```
 
 [Display limits](DISPLAY.md) retain the physical HDR, manual painting and

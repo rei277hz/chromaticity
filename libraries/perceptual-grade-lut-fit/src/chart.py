@@ -3,25 +3,17 @@
 All chart triples carry signed achromatic lightness J_A and the two Cartesian
 opponent coordinates. Reconstruct H only for reference calls.
 """
-from functools import lru_cache
-
 import jax.numpy as jnp
 import numpy as np
 
-from color_tools.perceptual_grade_reference import Model
-from color_tools.perceptual_grade_reference import appearance, responses
-from color_tools.perceptual_grade_reference.responses import GAMMA, INVERSE
+from . import appearance, responses
+from .responses import GAMMA, INVERSE
 
 from .metric import _eccentricity
 
 
-@lru_cache(maxsize=1)
-def reference_model():
-    return Model()
-
-
 FL, AW = appearance.response_constants(203.)
-CONES_TO_AP1 = reference_model().native_matrix
+CONES_TO_AP1 = appearance.cones_to_ap1()
 _AP1_TO_CONES = np.linalg.inv(CONES_TO_AP1)
 # Limiting Cartesian derivatives at a neutral use the approach from hue zero.
 _E0 = 1. - .0582 - .0258 - .1347 + .0289
@@ -103,12 +95,13 @@ def _pack(state):
 
 
 def reference_enter(graded_ap1):
-    return _pack(reference_model().enter_native(graded_ap1))
+    native = np.asarray(graded_ap1, dtype=np.float64)
+    cones = native[..., 1, None] + (native - native[..., 1, None]) @ _AP1_TO_CONES.T
+    wire = appearance.open_wire(appearance.cone_wire(cones, FL))
+    return _pack(appearance.state_from_response(wire, AW))
 
 
 def reference_close(opened_chart):
     state = reference_state(np.asarray(opened_chart, dtype=np.float64))
     wire = appearance.close_chart(appearance.response_from_state(state, AW))
     return _pack(appearance.state_from_response(wire, AW))
-
-

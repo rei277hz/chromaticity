@@ -1,11 +1,12 @@
 COMPONENTS = {
-    "perceptual-grade-reference": "//libraries/perceptual-grade-reference",
+    "perceptual-grade-blender": "//products/perceptual-grade-blender:kernel_code_bundle",
+    "hdr-color-picker-blender": "//products/hdr-color-picker-blender:runtime_bundle",
 }
 
 python_test(
     name = "components",
     srcs = ["test_components.py"],
     base_module = "architecture_tests",
-    resources = {name + ".json": target + ":runtime_bundle[manifest]" for name, target in COMPONENTS.items()} |
-                {name: target + ":runtime_bundle" for name, target in COMPONENTS.items()},
+    resources = {name + ".json": target + "[manifest]" for name, target in COMPONENTS.items()} |
+                {name: target for name, target in COMPONENTS.items()},
 )

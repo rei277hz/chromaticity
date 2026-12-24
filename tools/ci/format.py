@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check or fix next-blender formatting, then lint the product's Starlark."""
+"""Check or fix Perceptual Grade formatting, then lint the product's Starlark."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-PRODUCT = Path("products/perceptual-grade-next-blender")
+PRODUCT = Path("products/perceptual-grade-blender")
 VERSION_REGISTRY = Path("products/versions.toml")
 TAPLO_CONFIG = Path(__file__).resolve().with_name("taplo.toml")
 EXCLUDED_DIRECTORIES = {
