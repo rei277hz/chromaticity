@@ -5,8 +5,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from color_tools.color_core import linear as color_linear
-from color_tools.perceptual_grade_reference import appearance, OutputSettings, output_rgb
-from . import chart, linear
+from color_tools.color_core.rgb_output import compress_rgb
+from . import appearance, chart, linear
 
 _POWER = 1 / .42
 _MATRIX = np.asarray(chart.CONES_TO_AP1)
@@ -70,8 +70,7 @@ def apply(physical_chart, gamut="ap1", thresholds=(.8, .8, .8),
 def reference_apply(physical_chart, gamut="ap1", thresholds=(.8, .8, .8),
                     limits=(1., 1., 1.), roll_off=1.2):
     ap1 = reference_decode(physical_chart)
-    settings = OutputSettings(True, gamut, *thresholds, *limits, roll_off)
     if gamut == "ap1":
-        return output_rgb(ap1, settings)
+        return compress_rgb(ap1, thresholds, limits, roll_off)
     transform = gamut_matrix(gamut) @ linear.AP1_TO_XYZ_D65
-    return output_rgb(ap1 @ transform.T, settings) @ np.linalg.inv(transform).T
+    return compress_rgb(ap1 @ transform.T, thresholds, limits, roll_off) @ np.linalg.inv(transform).T

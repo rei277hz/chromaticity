@@ -6,8 +6,7 @@ _PACKAGE = "color_tools.perceptual_grade_lut_fit"
 
 def f9_libraries():
     _library("a02_model", ["f9_layout"])
-    _library("a02_highlights", ["a02_model"], runner = True,
-             visibility = ["//products/perceptual-grade-dctl/tests:a02_reference"])
+    _library("a02_highlights", ["a02_model", "a02_spec"], runner = True)
     _library("a02_validation", ["a02_highlights", "f9_collect", "f9_replay"], runner = True)
     _library("a02_recheck", ["a02_validation"], runner = True)
     _test("a02_validation", ["a02_final", "a02_recheck"])

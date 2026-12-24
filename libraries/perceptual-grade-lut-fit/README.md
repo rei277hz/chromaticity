@@ -7,6 +7,74 @@ applications. Validation uses nine looks, each fitted with photographic
 and uniform weights. Run Buck2
 commands from the repository root.
 
+## Evaluate the reference grade
+
+The [A02_1000 evaluator](src/a02_reference.py) defines numerical behavior
+for Blender Next, the Resolve DCTL and the LUT Editor's open grade.
+It calls the same float64 grading
+functions as the fitter. It requires no chart, photographs or optimizer run.
+The [physical specification](src/a02_spec.py) owns the control names, defaults,
+ranges and fixed landmarks. Use `parameters` and `slider_values` to translate
+between physical settings and the fitter's internal vector.
+
+Depend on `//libraries/perceptual-grade-lut-fit:a02_reference` and set
+`JAX_ENABLE_X64=1` before importing JAX. Inputs and outputs are finite
+arrays of shape `(..., 3)`. The open grade preserves signed scene-linear
+colors with reference white at 203 nits.
+
+```python
+from color_tools.perceptual_grade_lut_fit import a02_reference as grade
+
+settings = grade.Settings(input_highlights_ev=1., toning_white_b=.25)
+forward = grade.evaluate_xyz([[.2, .18, .15]], settings)
+recovered = grade.evaluate_xyz(forward, settings, inverse=True)
+```
+
+- `evaluate_xyz` takes XYZ D65. `evaluate_ap1` takes ACEScg. `evaluate_rgb`
+  also accepts `space="Linear Rec.709"` or `"Linear Rec.2020"`.
+- `evaluate_stage` takes XYZ D65 for `linear` and `output`. It takes open
+  signed `(J_A, a, b)` triples for `hue_density`, `tone`, `black`, `toning`,
+  `saturation`, `compression` and `exposure`, in that order.
+- `evaluate_stack(values, grades, directions)` takes a list of settings and
+  optional per-entry `"forward"` or `"inverse"` directions. Inverting the
+  stack reverses the order and flips each direction. Forward stacks apply
+  optional Output once with the final entry’s controls, even if that entry
+  runs in reverse.
+- Omit `gamut` for an open grade. A final `"ap1"`, `"rec709"` or
+  `"rec2020"` shoulder is forward-only. It preserves the input encoding.
+  The ACES view transform belongs only to display scoring. Invalid settings,
+  nonfinite inputs, singular Linear inverses and unreachable Compression
+  inverses raise errors.
+
+The `:evaluate` binary reads one JSON object on stdin. It accepts `values`,
+`controls`, `inverse`, `space` (default `"XYZ D65"`) and `gamut`. Supply
+`grades` and optional `directions` for a stack, or `stage` for an isolated
+operation. This request returns graded `values` and model ID `A02-1000`.
+A malformed request returns a JSON error on stderr and exits with code 2.
+
+```json
+{"values":[[0.2,0.18,0.15]],"controls":{"exposure":-1.0}}
+```
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:evaluate
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:a02_fixtures[json]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:a02_reference_tests
+```
+
+The generated synthetic probes include mixed grades, isolated edits,
+hue seams, signed and HDR colors, a reachable inverse and all three gamut
+limits. Product parity on these public probes is separate from the
+[nine-look numerical verdict](#numerical-soundness). The `src/history`
+helpers only support older research comparisons.
+
+The [Lean proofs](proofs/PerceptualGrade/Grade.lean) show that every
+reachable open Grade or Stack target has a unique inverse under the stated
+parameter and domain conditions. They cover real arithmetic. The native
+products use independent implementations, so their floating-point results
+are measured against the evaluator. Next Blender's `:a02_proof` CI target
+checks the theorems and audits their transitive axioms.
+
 ## Grade a chart in another application
 
 Use both sources below for the nine-look studies. Generate them with the

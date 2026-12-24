@@ -44,6 +44,11 @@ def maximum(design):
     return _bound(design.black, design.floor, design.locations[6], design.locations[9])
 
 
+def lift_scale(design):
+    """Physical Black Level per unit of the fitter's nominal lift coordinate."""
+    return maximum(design) / _NOMINAL_LIFT
+
+
 def minimum(design, level):
     b = level / design.locations[6]
     if design.black == "spline":

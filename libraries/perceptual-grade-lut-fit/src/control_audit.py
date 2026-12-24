@@ -15,7 +15,7 @@ from colour.models import log_encoding_Cineon
 from scipy.spatial import cKDTree
 
 from color_tools.color_core import linear
-from color_tools.perceptual_grade_reference import appearance
+from . import appearance
 from . import chart_weights, control_scores, cube, xyz
 
 

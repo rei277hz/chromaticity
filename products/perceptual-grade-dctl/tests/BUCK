@@ -48,7 +48,8 @@ python_library(
     visibility = ["PUBLIC"],
     deps = [
         ":support",
-        "//libraries/perceptual-grade-lut-fit:a02_highlights",
+        "//libraries/perceptual-grade-lut-fit:a02_fixtures_code",
+        "//libraries/perceptual-grade-lut-fit:a02_reference",
     ],
 )
 
