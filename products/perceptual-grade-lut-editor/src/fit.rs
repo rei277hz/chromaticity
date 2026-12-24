@@ -37,8 +37,8 @@ fn sample_error(grade: &PreparedGrade, sample: &Sample) -> f64 {
 }
 
 impl Candidate {
-    fn new(point: Vec<f64>, specs: &[Control], display: bool) -> Self {
-        let grade = PreparedGrade::new(&settings(&point, specs), display);
+    fn new(point: Vec<f64>, specs: &[Control]) -> Self {
+        let grade = PreparedGrade::new(&settings(&point, specs));
         let loss = grade.is_none().then_some(f64::INFINITY);
         Self { point, grade, cursor: 0, sum: 0.0, loss }
     }
@@ -87,7 +87,6 @@ struct Pair {
 pub(crate) struct Fit {
     pub(crate) token: u32,
     pub(crate) generation: u32,
-    display: bool,
     samples: Vec<Sample>,
     expected_samples: usize,
     specs: Vec<Control>,
@@ -109,14 +108,14 @@ pub(crate) struct Fit {
 
 impl Fit {
     pub(crate) fn new(
-        token: u32, generation: u32, display: bool, samples: Vec<Sample>, step_limit: u32,
+        token: u32, generation: u32, samples: Vec<Sample>, step_limit: u32,
     ) -> Self {
         let expected_samples = samples.len();
-        let specs = controls(display);
+        let specs = controls();
         let reset = specs.iter().map(|c| unit(c.value, *c, specs[9].value)).collect::<Vec<_>>();
-        let initial = Candidate::new(reset.clone(), &specs, display);
+        let initial = Candidate::new(reset.clone(), &specs);
         Self {
-            token, generation, display, samples, expected_samples, specs,
+            token, generation, samples, expected_samples, specs,
             step_limit: step_limit.clamp(1, 250),
             step: 0, best: None, point: reset, loss: f64::INFINITY, gradient: Vec::new(),
             direction: Vec::new(), scale: Vec::new(), step_size: 1.0, prior_gradient: None,
@@ -126,9 +125,9 @@ impl Fit {
     }
 
     pub(crate) fn preparing(
-        token: u32, generation: u32, display: bool, expected_samples: usize, step_limit: u32,
+        token: u32, generation: u32, expected_samples: usize, step_limit: u32,
     ) -> Self {
-        let mut fit = Self::new(token, generation, display, Vec::with_capacity(expected_samples), step_limit);
+        let mut fit = Self::new(token, generation, Vec::with_capacity(expected_samples), step_limit);
         fit.expected_samples = expected_samples;
         fit
     }
@@ -233,7 +232,7 @@ impl Fit {
             packed.extend(grade.gpu_parameters());
         }
         // A single batch may be outstanding. Switching to CPU invalidates it
-        // and prohibits opening a second GPU batch within this job.
+        // and prohibits starting another GPU batch within this job.
         self.backend = Backend::Pending { indices, initial_loss: None };
         Ok(packed)
     }
@@ -303,7 +302,7 @@ impl Fit {
         // f64 CPU losses inside one finite-difference stencil or line search.
         if matches!(self.backend, Backend::Gpu | Backend::Pending { .. }) {
             let samples = std::mem::take(&mut self.samples);
-            *self = Self::new(self.token, self.generation, self.display, samples, self.step_limit);
+            *self = Self::new(self.token, self.generation, samples, self.step_limit);
         }
         self.backend = Backend::Cpu;
         let mut budget = budget.clamp(1, 65_536);
@@ -374,7 +373,7 @@ impl Fit {
         self.phase = Phase::Done;
         self.probes.clear();
         if let (Backend::Gpu, Some((_, point))) = (&self.backend, &self.best) {
-            self.probes.push(Candidate::new(point.clone(), &self.specs, self.display));
+            self.probes.push(Candidate::new(point.clone(), &self.specs));
             self.phase = Phase::Verifying;
         }
     }
@@ -387,7 +386,7 @@ impl Fit {
                 if new == z { return None; }
                 let mut point = self.point.clone();
                 point[i] = new;
-                let candidate = Candidate::new(point, &self.specs, self.display);
+                let candidate = Candidate::new(point, &self.specs);
                 let index = candidates.len();
                 candidates.push(candidate);
                 Some(index)
@@ -482,7 +481,7 @@ impl Fit {
             let point = self.point.iter().zip(&self.direction)
                 .map(|(&x, &d)| (x + self.step_size * d).clamp(0.0, 1.0)).collect::<Vec<_>>();
             if point == self.point { break; }
-            let next = Candidate::new(point, &self.specs, self.display);
+            let next = Candidate::new(point, &self.specs);
             if next.grade.is_some() {
                 self.probes = vec![next];
                 self.phase = Phase::Search;
@@ -534,11 +533,11 @@ mod tests {
 
     #[test]
     fn exact_reset_remains_a_candidate_and_can_stop_early() {
-        let t = controls(false).into_iter().map(|c| c.value).collect::<Vec<_>>();
-        let model = PreparedGrade::new(&t, false).unwrap();
+        let t = controls().into_iter().map(|c| c.value).collect::<Vec<_>>();
+        let model = PreparedGrade::new(&t).unwrap();
         let scene = [0.2, 0.1, 0.4];
         let samples = vec![Sample { scene, target: ucs(model.apply(scene)) }];
-        let mut fit = Fit::new(1, 1, false, samples, 250);
+        let mut fit = Fit::new(1, 1, samples, 250);
         assert!(fit.progress().contains("\"max_steps\":250"));
         fit.cpu_batch(1);
         assert!(fit.done());
@@ -547,7 +546,7 @@ mod tests {
 
     #[test]
     fn preparation_is_bounded_and_creates_only_the_reset_candidate() {
-        let mut fit = Fit::preparing(1, 1, false, 3, 4);
+        let mut fit = Fit::preparing(1, 1, 3, 4);
         assert!(!fit.ready());
         assert!(fit.gpu_samples().is_err());
         assert!(fit.progress().contains("\"phase\":\"preparing\""));
@@ -567,7 +566,7 @@ mod tests {
 
     #[test]
     fn tone_midpoint_lower_bound_follows_the_shadow_setting() {
-        let specs = controls(false);
+        let specs = controls();
         let mut point = specs.iter().map(|c| unit(c.value, *c, specs[9].value)).collect::<Vec<_>>();
         point[9] = 1.0;
         point[10] = 0.0;
@@ -579,7 +578,7 @@ mod tests {
     #[test]
     fn gpu_batch_shape_and_error_are_checked_before_publication() {
         let samples = vec![Sample { scene: [0.1; 3], target: [10.0, 0.0, 0.0] }];
-        let mut fit = Fit::new(1, 1, false, samples, 1);
+        let mut fit = Fit::new(1, 1, samples, 1);
         assert_eq!(fit.gpu_samples().unwrap().len(), 8);
         assert_eq!(fit.gpu_candidates(4).unwrap().len(), GPU_STRIDE);
         assert!(fit.gpu_candidates(4).is_err());
@@ -598,7 +597,7 @@ mod tests {
             Sample { scene: [0.2; 3], target: [1.0; 3] },
             Sample { scene: [0.3; 3], target: [2.0; 3] },
         ];
-        let mut fit = Fit::new(1, 1, false, samples, 1);
+        let mut fit = Fit::new(1, 1, samples, 1);
         fit.gpu_candidates(4).unwrap();
         let grade = fit.probes[0].grade.as_ref().unwrap();
         let reference = fit.samples.iter().map(|sample| sample_error(grade, sample)).sum::<f64>()
@@ -616,11 +615,11 @@ mod tests {
 
     #[test]
     fn final_gpu_winner_verification_is_bounded_and_required_for_publication() {
-        let values = controls(false).into_iter().map(|c| c.value).collect::<Vec<_>>();
-        let reset = PreparedGrade::new(&values, false).unwrap();
+        let values = controls().into_iter().map(|c| c.value).collect::<Vec<_>>();
+        let reset = PreparedGrade::new(&values).unwrap();
         let scene = [0.2, 0.4, 0.6];
         let samples = vec![Sample { scene, target: ucs(reset.apply(scene)) }; 2];
-        let mut fit = Fit::new(1, 1, false, samples, 1);
+        let mut fit = Fit::new(1, 1, samples, 1);
         fit.gpu_candidates(4).unwrap();
         assert!(fit.verify_gpu_batch(0.0, 2).unwrap());
         fit.gpu_results(&[0.0]).unwrap();
@@ -641,7 +640,7 @@ mod tests {
     #[test]
     fn gpu_winner_requires_reference_parity_and_cpu_can_recover() {
         let samples = vec![Sample { scene: [0.; 3], target: [10., 0., 0.] }];
-        let mut fit = Fit::new(1, 1, false, samples, 1);
+        let mut fit = Fit::new(1, 1, samples, 1);
         assert_eq!(fit.gpu_candidates(4).unwrap().len(), GPU_STRIDE);
         let reference = sample_error(fit.probes[0].grade.as_ref().unwrap(), &fit.samples[0]);
         assert!(fit.verify_gpu_batch(reference, 1).unwrap());
@@ -656,19 +655,19 @@ mod tests {
 
     #[test]
     fn projected_fit_improves_a_nonzero_exposure_fixture() {
-        let specs = controls(false);
+        let specs = controls();
         let mut truth = specs.iter().map(|c| c.value).collect::<Vec<_>>();
         truth[0] = 0.6;
-        let target = PreparedGrade::new(&truth, false).unwrap();
+        let target = PreparedGrade::new(&truth).unwrap();
         let neutral = [0.9504559270516716, 1.0, 1.0890577507598784];
         let samples: Vec<_> = (1..=8).map(|i| {
             let p = neutral.map(|x| x * f64::from(i) * 0.05);
             Sample { scene: p, target: ucs(target.apply(p)) }
         }).collect();
-        let reference = PreparedGrade::new(&specs.iter().map(|c| c.value).collect::<Vec<_>>(), false)
+        let reference = PreparedGrade::new(&specs.iter().map(|c| c.value).collect::<Vec<_>>())
             .unwrap();
         let initial = samples.iter().map(|s| sample_error(&reference, s)).sum::<f64>() / samples.len() as f64;
-        let mut fit = Fit::new(1, 1, false, samples, 16);
+        let mut fit = Fit::new(1, 1, samples, 16);
         for _ in 0..200 {
             if fit.done() { break; }
             fit.cpu_batch(257);
@@ -679,6 +678,6 @@ mod tests {
         for (value, spec) in values.iter().zip(specs) {
             assert!(value.is_finite() && *value >= spec.min - 1e-9 && *value <= spec.max + 1e-9);
         }
-        assert!(PreparedGrade::new(&values, false).is_some());
+        assert!(PreparedGrade::new(&values).is_some());
     }
 }

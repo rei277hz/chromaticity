@@ -2,17 +2,14 @@
  *
  * The Rust worker supplies two vec4 values per lattice row. The first contains
  * the scene XYZ sample and the second contains the target UCS J′a′b′. Candidate
- * records use the 140-float layout documented by the worker bridge. The shader
+ * records use the 139-float layout from PreparedGrade.gpu_parameters. The shader
  * sums squared losses within each workgroup. The worker accumulates those
  * partial sums in Float64 and checks that every lattice vertex contributed.
  */
 
-import { ACES_SHADER } from "./aces_webgpu";
-
-const CANDIDATE_STRIDE = 140;
+const CANDIDATE_STRIDE = 139;
 const WORKGROUP = 64;
 const ROW_CHUNK = 8192;
-const MIN_ACES_FLOATS = 224 + 4 * 1815;
 
 type Buffer = { destroy(): void; mapAsync(mode: number): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void };
 type Pass = { setPipeline(pipeline: object): void; setBindGroup(index: number, group: object): void; dispatchWorkgroups(x: number, y: number): void; end(): void };
@@ -58,13 +55,13 @@ fn row(base: u32, p: vec3<f32>) -> vec3<f32> {
     candidates[base + 3u] * p.x + candidates[base + 4u] * p.y + candidates[base + 5u] * p.z,
     candidates[base + 6u] * p.x + candidates[base + 7u] * p.y + candidates[base + 8u] * p.z);
 }
-fn response(x: f32, open: bool) -> f32 {
+fn response(x: f32, extended: bool) -> f32 {
   let p = pow(abs(FL * x), 0.42);
-  if (open && p > 27.13) { return sign(x) * 100.0 * (1.0 + p / 27.13); }
+  if (extended && p > 27.13) { return sign(x) * 100.0 * (1.0 + p / 27.13); }
   return sign(x) * 400.0 * p / (27.13 + p);
 }
-fn response3(c: vec3<f32>, open: bool) -> vec3<f32> {
-  return vec3<f32>(response(c.x, open), response(c.y, open), response(c.z, open));
+fn response3(c: vec3<f32>, extended: bool) -> vec3<f32> {
+  return vec3<f32>(response(c.x, extended), response(c.y, extended), response(c.z, extended));
 }
 fn normalizedCones(x: vec3<f32>) -> vec3<f32> {
   let d = x - x.y * WHITE;
@@ -295,37 +292,14 @@ fn apply(scene: vec3<f32>, base: u32) -> vec3<f32> {
   let saturated = saturation(vec3<f32>(j, response_ab), base);
   let compressed = compression(saturated, base);
   let point = warpExposure(compressed, base);
-  let xyz = row(base+9u, chartToCones(point));
-  if (candidates[base+138u] < 0.5 || !finite3(xyz)) { return xyz; }
-  let ap1 = row(base+18u, xyz); let peak = max(0.0, max(max(ap1.x, ap1.y), ap1.z));
-  if (!finite3(ap1)) { return ap1; }
-  // Match the two-piece quadratic shoulder used by PreparedGrade::apply.
-  let limit = candidates[base+135u];
-  var rgb = max(ap1, vec3<f32>(0.0));
-  for (var i = 0u; i < 3u; i++) {
-    let threshold = candidates[base+132u+i];
-    let x = ap1[i]; let width = 1.0-threshold; let reach = limit-1.0;
-    if (peak > 0.0 && width > 0.0 && reach > 0.0 && x < peak*width && x > -peak*reach) {
-      let excess = width-x/peak;
-      let h = width/(width+reach);
-      var shoulder: f32;
-      if (excess <= width) {
-        shoulder = excess*(1.0-0.5*(1.0-h)*excess/width);
-      } else {
-        let b = (width+reach-excess)/reach;
-        shoulder = width*(1.0-0.5*(1.0-h)*b*b);
-      }
-      rgb[i] = max(rgb[i], peak*(width-shoulder));
-    }
-  }
-  return acesDisplayXyz(min(rgb, vec3<f32>(1024.0)));
+  return row(base+9u, chartToCones(point));
 }
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3<u32>,
     @builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
-  let base = id.y*140u;
+  let base = id.y*139u;
   var partial = vec2<f32>(0.0);
-  if (id.x < settings.rows && candidates[base+139u] >= 0.5) {
+  if (id.x < settings.rows && candidates[base+138u] >= 0.5) {
     let sample_index = id.x + settings.padding0;
     let scene = samples[sample_index*2u].xyz;
     let target_value = samples[sample_index*2u+1u].xyz;
@@ -345,23 +319,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
   }
   if (lane == 0u) { losses[group.y*settings.groups+group.x] = vec4<f32>(partials[0], 0.0, 1.0); }
 }
-@compute @workgroup_size(${WORKGROUP})
-fn render_main(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (id.x >= settings.rows) { return; }
-  let value = apply(samples[id.x].xyz, 0u);
-  losses[id.x] = select(vec4<f32>(0.0), vec4<f32>(value, 1.0), finite3(value));
-}
-` + ACES_SHADER;
+`;
 
 export class FitWebGpuScorer {
   private valid = true;
-  private constructor(private readonly device: Device, private readonly layout: object, private readonly pipeline: object, private readonly renderPipeline: object, private readonly samplesBuffer: Buffer, private readonly acesBuffer: Buffer, private readonly sampleRows: number) {
+  private constructor(private readonly device: Device, private readonly layout: object, private readonly pipeline: object, private readonly samplesBuffer: Buffer, private readonly sampleRows: number) {
     void device.lost.then(() => { this.valid = false; });
   }
 
-  static async create(samples: Float32Array | undefined, aces: Float32Array): Promise<FitWebGpuScorer | undefined> {
-    if ((samples !== undefined && (samples.length === 0 || samples.length % 8 !== 0
-        || !samples.every(Number.isFinite))) || aces.length < MIN_ACES_FLOATS || !aces.every(Number.isFinite)) return undefined;
+  static async create(samples: Float32Array): Promise<FitWebGpuScorer | undefined> {
+    if (samples.length === 0 || samples.length % 8 !== 0 || !samples.every(Number.isFinite)) return undefined;
     const gpu = (globalThis.navigator as (Navigator & { gpu?: Gpu }) | undefined)?.gpu;
     let device: Device | undefined;
     try {
@@ -372,19 +339,13 @@ export class FitWebGpuScorer {
         { binding: 1, visibility: 4, buffer: { type: "read-only-storage" } },
         { binding: 2, visibility: 4, buffer: { type: "read-only-storage" } },
         { binding: 3, visibility: 4, buffer: { type: "storage" } },
-        { binding: 4, visibility: 4, buffer: { type: "read-only-storage" } },
       ] });
       const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
       const module = device.createShaderModule({ code: SHADER });
-      const [pipeline, renderPipeline] = await Promise.all([
-        device.createComputePipelineAsync({ layout: pipelineLayout, compute: { module, entryPoint: "main" } }),
-        device.createComputePipelineAsync({ layout: pipelineLayout, compute: { module, entryPoint: "render_main" } }),
-      ]);
-      const sampleBuffer = device.createBuffer({ size: Math.max(samples?.byteLength ?? 0, 16), usage: 8 | 128 });
-      if (samples) device.queue.writeBuffer(sampleBuffer, 0, samples);
-      const acesBuffer = device.createBuffer({ size: aces.byteLength, usage: 8 | 128 });
-      device.queue.writeBuffer(acesBuffer, 0, aces);
-      return new FitWebGpuScorer(device, layout, pipeline, renderPipeline, sampleBuffer, acesBuffer, samples ? samples.length / 8 : 0);
+      const pipeline = await device.createComputePipelineAsync({ layout: pipelineLayout, compute: { module, entryPoint: "main" } });
+      const sampleBuffer = device.createBuffer({ size: samples.byteLength, usage: 8 | 128 });
+      device.queue.writeBuffer(sampleBuffer, 0, samples);
+      return new FitWebGpuScorer(device, layout, pipeline, sampleBuffer, samples.length / 8);
     } catch {
       device?.destroy(); return undefined;
     }
@@ -393,7 +354,6 @@ export class FitWebGpuScorer {
   destroy(): void {
     this.valid = false;
     this.samplesBuffer.destroy();
-    this.acesBuffer.destroy();
     this.device.destroy();
   }
 
@@ -426,7 +386,7 @@ export class FitWebGpuScorer {
     }
     const result = new Float64Array(count);
     for (let i = 0; i < count; i += 1) {
-      if (candidates[i * CANDIDATE_STRIDE + 139] < 0.5) {
+      if (candidates[i * CANDIDATE_STRIDE + 138] < 0.5) {
         result[i] = 1.0e30;
       } else if (validRows[i] !== rows || !Number.isFinite(totals[i]) || totals[i] < 0) {
         throw new Error("The WebGPU fit did not produce a finite loss for each sample");
@@ -435,28 +395,6 @@ export class FitWebGpuScorer {
       }
     }
     return result;
-  }
-
-  async render(candidate: Float32Array, scene: Float32Array): Promise<Float32Array> {
-    if (!this.valid || candidate.length !== CANDIDATE_STRIDE || candidate[139] < 0.5
-        || !candidate.every(Number.isFinite) || scene.length === 0 || scene.length % 4 !== 0
-        || !scene.every(Number.isFinite)) {
-      throw new Error("Invalid GPU render buffers");
-    }
-    const rows = scene.length / 4;
-    const sceneBuffer = this.device.createBuffer({ size: scene.byteLength, usage: 8 | 128 });
-    try {
-      this.device.queue.writeBuffer(sceneBuffer, 0, scene);
-      const values = await this.dispatch(this.renderPipeline, sceneBuffer, candidate, rows, 1, rows);
-      for (let i = 0; i < values.length; i += 4) {
-        if (values[i + 3] !== 1 || !Number.isFinite(values[i]) || !Number.isFinite(values[i + 1]) || !Number.isFinite(values[i + 2])) {
-          throw new Error("The WebGPU Grade did not produce a finite full lattice");
-        }
-      }
-      return values;
-    } finally {
-      sceneBuffer.destroy();
-    }
   }
 
   private async dispatch(pipeline: object, input: Buffer, candidates: Float32Array, rows: number, count: number, resultRows: number, rowOffset = 0): Promise<Float32Array> {
@@ -487,7 +425,6 @@ export class FitWebGpuScorer {
         { binding: 1, resource: { buffer: input } },
         { binding: 2, resource: { buffer: candidateBuffer } },
         { binding: 3, resource: { buffer: output } },
-        { binding: 4, resource: { buffer: this.acesBuffer } },
       ] });
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();

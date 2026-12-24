@@ -1,10 +1,8 @@
 //! F9-044 forward model used by the LUT-fit study.
 //! Linear, hue and density Warp, H–K Tone and Follow, Black Level, Toning,
-//! Saturation, Compression, late Warp Exposure, and (Display only) the shared
-//! AP1 Output limiter and ACES 2.0 SDR view.
-pub(crate) const OPEN_COUNT: usize = 62;
-pub(crate) const CONTROL_COUNT: usize = 66;
-pub(crate) const GPU_STRIDE: usize = 140;
+//! Saturation, Compression, and late Warp Exposure.
+pub(crate) const CONTROL_COUNT: usize = 62;
+pub(crate) const GPU_STRIDE: usize = 139;
 type Triple = [f64; 3];
 type Matrix = [Triple; 3];
 
@@ -44,7 +42,7 @@ pub(crate) struct Control {
     pub stage: &'static str,
 }
 
-pub(crate) fn controls(display: bool) -> Vec<Control> {
+pub(crate) fn controls() -> Vec<Control> {
     let mut list = Vec::with_capacity(CONTROL_COUNT);
     let mut add = |stage, name, value, min, max, step| {
         list.push(Control { index: list.len(), name, value, min, max, step, stage });
@@ -103,12 +101,6 @@ pub(crate) fn controls(display: bool) -> Vec<Control> {
     ] {
         add("Appearance", name, value, min, max, 0.01);
     }
-    if display {
-        for name in ["output_cyan_threshold", "output_magenta_threshold", "output_yellow_threshold"] {
-            add("Output", name, 0.8, 0., 1., 0.01);
-        }
-        add("Output", "output_shared_limit", 1., 1., 2., 0.01);
-    }
     list
 }
 
@@ -151,10 +143,6 @@ fn adapt(matrix: Matrix, source: [f64; 2], destination: [f64; 2]) -> Matrix {
     let a = mat(matrix, xyz(source));
     let b = mat(matrix, xyz(destination));
     mul(inverse(matrix), mul(diagonal(std::array::from_fn(|i| b[i] / a[i])), matrix))
-}
-
-fn ap1_to_xyz() -> Matrix {
-    rgb_to_xyz([[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]], [0.32168, 0.33767])
 }
 
 pub(crate) fn safe_white(point: [f64; 2]) -> [f64; 2] {
@@ -210,9 +198,9 @@ fn linear(t: &[f64]) -> Matrix {
         .map(|row| row.map(|v| v * t[0].exp2()))
 }
 
-fn response(x: f64, open: bool) -> f64 {
+fn response(x: f64, extended: bool) -> f64 {
     let p = (FL * x.abs()).powf(0.42);
-    let y = if open && p > 27.13 { 100. * (1. + p / 27.13) } else { 400. * p / (27.13 + p) };
+    let y = if extended && p > 27.13 { 100. * (1. + p / 27.13) } else { 400. * p / (27.13 + p) };
     y.copysign(x)
 }
 
@@ -290,7 +278,7 @@ pub(crate) fn xyz_from_ucs([j_prime, a_prime, b_prime]: Triple) -> Option<Triple
         (a_prime * scale, b_prime * scale)
     };
 
-    // chart_to_cones has an extended open-view branch. Fitting UCS uses the
+    // chart_to_cones has an extended wide-range response branch. Fitting UCS uses the
     // closed response in `ucs`, so reconstruct its chart response directly.
     let neutral = WHITE_RESPONSE * (j.abs() / 100.).powf(1. / GAMMA).copysign(j);
     let opponent = (3.05 * WHITE_RESPONSE) / (1204. * eccentricity(a, b) * 1403.);
@@ -571,7 +559,6 @@ fn compression(p: Triple, strength: f64, knee: f64, slope: f64, transition: f64)
 pub(crate) struct PreparedGrade {
     linear: Matrix,
     cones_to_xyz: Matrix,
-    xyz_to_ap1: Matrix,
     tone: Tone,
     warp: Warp,
     black: f64,
@@ -579,13 +566,11 @@ pub(crate) struct PreparedGrade {
     tint: [[f64; 2]; 6],
     appearance: [f64; 5],
     saturation_stops: f64,
-    output: Option<[f64; 4]>,
 }
 
 impl PreparedGrade {
-    pub(crate) fn new(t: &[f64], display: bool) -> Option<Self> {
-        let count = if display { CONTROL_COUNT } else { OPEN_COUNT };
-        if t.len() != count || t.iter().any(|v| !v.is_finite()) {
+    pub(crate) fn new(t: &[f64]) -> Option<Self> {
+        if t.len() != CONTROL_COUNT || t.iter().any(|v| !v.is_finite()) {
             return None;
         }
         let warp = Warp::new(t)?;
@@ -596,7 +581,6 @@ impl PreparedGrade {
         Some(Self {
             linear: linear(t),
             cones_to_xyz: mul(inverse(CAT), diagonal(white)),
-            xyz_to_ap1: inverse(ap1_to_xyz()),
             tone: Tone::new(t),
             warp,
             black: t[46],
@@ -607,7 +591,6 @@ impl PreparedGrade {
             }),
             appearance,
             saturation_stops: t[58],
-            output: if display { <[f64; 4]>::try_from(&t[62..]).ok() } else { None },
         })
     }
 
@@ -620,7 +603,7 @@ impl PreparedGrade {
                 *slot = value as f32;
             }
         };
-        for (i, matrix) in [self.linear, self.cones_to_xyz, self.xyz_to_ap1].into_iter().enumerate() {
+        for (i, matrix) in [self.linear, self.cones_to_xyz].into_iter().enumerate() {
             for (j, row) in matrix.iter().enumerate() { put(9 * i + 3 * j, row); }
         }
         put(27, &self.tone.dest);
@@ -636,13 +619,9 @@ impl PreparedGrade {
         put(109, &self.tint_knots);
         for (i, tint) in self.tint.iter().enumerate() { put(115 + 2 * i, tint); }
         put(127, &self.appearance);
-        if let Some(output) = self.output {
-            put(132, &output);
-            put(138, &[1.]);
-        }
         put(136, &[self.saturation_stops]);
         put(137, &[F9_LOCATIONS[5]]);
-        put(139, &[1.]);
+        put(138, &[1.]);
         out
     }
 
@@ -658,29 +637,7 @@ impl PreparedGrade {
         let p = self.warp.apply_e(p);
         let v = mat(self.cones_to_xyz, chart_to_cones(p));
         if !v.iter().all(|x| x.is_finite()) { return [f64::NAN; 3]; }
-        if let Some(controls) = &self.output {
-            let ap1 = mat(self.xyz_to_ap1, v);
-            let peak = ap1.into_iter().fold(0., f64::max);
-            let rgb = std::array::from_fn(|i| {
-                let x = ap1[i];
-                let width = 1. - controls[i];
-                let reach = controls[3] - 1.;
-                let mut y = x.max(0.);
-                if peak > 0. && width > 0. && reach > 0. && x < peak * width && x > -peak * reach {
-                    let excess = width - x / peak;
-                    let h = width / (width + reach);
-                    let shoulder = if excess <= width {
-                        excess * (1. - 0.5 * (1. - h) * excess / width)
-                    } else {
-                        let b = (width + reach - excess) / reach;
-                        width * (1. - 0.5 * (1. - h) * b * b)
-                    };
-                    y = y.max(peak * (width - shoulder));
-                }
-                y.min(1024.)
-            });
-            modcam16_color_core::aces_output::forward(1, rgb)
-        } else { v }
+        v
     }
 }
 
@@ -688,8 +645,8 @@ impl PreparedGrade {
 mod tests {
     use super::*;
 
-    fn reset(display: bool) -> Vec<f64> {
-        controls(display).into_iter().map(|c| c.value).collect()
+    fn reset() -> Vec<f64> {
+        controls().into_iter().map(|c| c.value).collect()
     }
 
     fn close(actual: Triple, expected: Triple, tolerance: f64) {
@@ -717,72 +674,33 @@ mod tests {
     }
 
     #[test]
-    fn reset_preserves_signed_open_values() {
-        let grade = PreparedGrade::new(&reset(false), false).unwrap();
+    fn grade_controls_have_contiguous_indices() {
+        let specs = controls();
+        assert_eq!(specs.len(), 62);
+        assert!(specs.iter().enumerate().all(|(i, control)| control.index == i));
+    }
+
+    #[test]
+    fn reset_preserves_signed_values() {
+        let grade = PreparedGrade::new(&reset()).unwrap();
         for point in [[0.; 3], [0.05, 0.1, 0.3], [-0.4, 0.2, -0.25], [2000., 500., 300.]] {
             close(grade.apply(point), point, 1.0e-10);
         }
     }
 
     #[test]
-    fn output_is_display_only_and_uses_the_rec709_view() {
-        let open = reset(false);
-        let display = reset(true);
-        assert_eq!(open.len(), 62);
-        assert_eq!(&display[..62], open);
-        assert_eq!(display.len(), 66);
-        let output = controls(true);
-        assert_eq!(output[62].name, "output_cyan_threshold");
-        assert_eq!(output[63].name, "output_magenta_threshold");
-        assert_eq!(output[64].name, "output_yellow_threshold");
-        assert_eq!(output[65].name, "output_shared_limit");
-        assert!(PreparedGrade::new(&display, false).is_none());
-        let ap1 = [0.5, 0.18, 0.2];
-        let fixture = mat(ap1_to_xyz(), ap1);
-        let grade = PreparedGrade::new(&display, true).unwrap();
-        close(grade.apply(fixture), modcam16_color_core::aces_output::forward(1, ap1), 1.0e-11);
-
-        let ap1 = [-0.04, 0.01, 0.2];
-        let fixture = mat(ap1_to_xyz(), ap1);
-        let mut limited = display.clone();
-        limited[65] = 1.25;
-        let expected = [0, 1, 2].map(|i| {
-            let x = ap1[i];
-            let peak = 0.2_f64;
-            let width = 1. - limited[62 + i];
-            let reach = limited[65] - 1.;
-            if x < peak * width && x > -peak * reach {
-                let excess = width - x / peak;
-                let h = width / (width + reach);
-                let shoulder = if excess <= width {
-                    excess * (1. - 0.5 * (1. - h) * excess / width)
-                } else {
-                    let b = (width + reach - excess) / reach;
-                    width * (1. - 0.5 * (1. - h) * b * b)
-                };
-                (peak * (width - shoulder)).max(x.max(0.))
-            } else {
-                x.max(0.)
-            }
-        });
-        let actual = PreparedGrade::new(&limited, true).unwrap().apply(fixture);
-        close(actual, modcam16_color_core::aces_output::forward(1, expected), 1.0e-11);
-    }
-
-    #[test]
     fn rejects_warp_fold_and_exposes_matching_gpu_layout() {
-        let mut open = reset(false);
-        let packed = PreparedGrade::new(&open, false).unwrap().gpu_parameters();
+        let mut values = reset();
+        let packed = PreparedGrade::new(&values).unwrap().gpu_parameters();
         assert_eq!(packed[57..63], [60.; 6]);
-        assert_eq!(packed[138..140], [0., 1.]);
-        assert_eq!(PreparedGrade::new(&reset(true), true).unwrap().gpu_parameters()[138..140], [1., 1.]);
-        open[17] = 90.;
-        assert!(PreparedGrade::new(&open, false).is_none());
+        assert_eq!(packed[138], 1.);
+        values[17] = 90.;
+        assert!(PreparedGrade::new(&values).is_none());
     }
 
     #[test]
     fn tone_elasticity_uses_the_analytic_derivative() {
-        let mut values = reset(false);
+        let mut values = reset();
         values[9] = 0.9;
         values[10] = 20.;
         values[12] = 2.;
@@ -798,7 +716,7 @@ mod tests {
 
     #[test]
     fn learned_tone_knots_and_highlight_tail_are_exact() {
-        let values = reset(false);
+        let values = reset();
         let tone = Tone::new(&values);
         for i in 0..5 {
             let expected = (tone.dest[i], if i == 4 { tone.rates[3] } else { tone.tangents[i] });
@@ -823,7 +741,7 @@ mod tests {
 
     #[test]
     fn warp_midpoint_and_late_exposure_use_choice_44_laws() {
-        let mut values = reset(false);
+        let mut values = reset();
         values[15 + 3] = 0.5;
         values[15] = 0.2;
         let warp = Warp::new(&values).unwrap();
@@ -852,10 +770,10 @@ mod tests {
 
     #[test]
     fn saturation_pivot_is_fixed_and_slope_bound_uses_decoded_knee() {
-        let mut values = reset(false);
+        let mut values = reset();
         values[57] = 0.2;
         values[58] = 0.4;
-        let packed = PreparedGrade::new(&values, false).unwrap().gpu_parameters();
+        let packed = PreparedGrade::new(&values).unwrap().gpu_parameters();
         assert_eq!(packed[128], raw_saturation(F9_LOCATIONS[10]) as f32);
         assert_eq!(packed[136], 0.4);
         let decoded = raw_saturation(0.8);
@@ -864,7 +782,7 @@ mod tests {
 
     #[test]
     fn tint_uses_response_plane_smooth_black_fade_and_linear_tail() {
-        let grade = PreparedGrade::new(&reset(false), false).unwrap();
+        let grade = PreparedGrade::new(&reset()).unwrap();
         let knots = grade.tint_knots;
         let mut values = [[0.; 2]; 6];
         for i in 1..6 {
@@ -881,10 +799,10 @@ mod tests {
 
     #[test]
     fn gpu_pack_contains_the_cpu_stage_operands() {
-        let mut values = reset(false);
+        let mut values = reset();
         values[46] = 0.2;
         values[58] = 1.25;
-        let grade = PreparedGrade::new(&values, false).unwrap();
+        let grade = PreparedGrade::new(&values).unwrap();
         let packed = grade.gpu_parameters();
         assert_eq!(&packed[27..32], &grade.tone.dest.map(|v| v as f32));
         assert_eq!(&packed[32..37], &grade.tone.source.map(|v| v as f32));
@@ -894,7 +812,6 @@ mod tests {
         assert_eq!(packed[108], 0.2);
         assert_eq!(packed[136], 1.25);
         assert_eq!(packed[137], F9_LOCATIONS[5] as f32);
-        assert_eq!(packed[138], 0.);
-        assert_eq!(packed[139], 1.);
+        assert_eq!(packed[138], 1.);
     }
 }

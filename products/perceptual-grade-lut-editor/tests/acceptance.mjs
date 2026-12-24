@@ -3,7 +3,6 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inflateSync } from "node:zlib";
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -44,6 +43,7 @@ async function setRange(locator, value) {
     return document.querySelector("#export-button").disabled;
   }, value);
 }
+
 async function setControls(page, values) {
   await page.evaluate(edits => {
     for (const [label, value] of Object.entries(edits)) {
@@ -54,56 +54,14 @@ async function setControls(page, values) {
     }
   }, values);
 }
+
 const currentRender = page => page.waitForFunction(() => {
   const status = document.querySelector("#render-status");
-  return document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false" &&
+  return document.querySelector(".viewport-panel")?.getAttribute("aria-busy") === "false" &&
     status?.dataset.renderRevision === status?.dataset.targetRevision &&
-    status?.dataset.displayedSlice === document.querySelector("#slice-j")?.value;
+    Number(document.querySelector("#ucs-viewport")?.dataset.pointCount) > 0;
 });
 
-async function displayedPng(page, id) {
-  const bytes = await page.locator(`#${id}`).evaluate(async image => {
-    const response = await fetch(image.currentSrc || image.src);
-    return Array.from(new Uint8Array(await response.arrayBuffer()));
-  });
-  const png = Buffer.from(bytes);
-  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `${id} PNG signature`);
-  const chunks = new Map();
-  let offset = 8;
-  while (offset < png.length) {
-    const length = png.readUInt32BE(offset);
-    const name = png.toString("ascii", offset + 4, offset + 8);
-    chunks.set(name, Buffer.concat([chunks.get(name) ?? Buffer.alloc(0), png.subarray(offset + 8, offset + 8 + length)]));
-    offset += length + 12;
-  }
-  const ihdr = chunks.get("IHDR");
-  assert.ok(ihdr, `${id} PNG IHDR`);
-  const width = ihdr.readUInt32BE(0), height = ihdr.readUInt32BE(4), depth = ihdr[8], colorType = ihdr[9];
-  assert.deepEqual([width, height, depth, colorType], [256, 256, 16, 2], `${id} Rec.2020/PQ format`);
-  assert.deepEqual([...chunks.get("cICP")], [9, 16, 0, 1], `${id} Rec.2020 cICP`);
-  assert.equal(chunks.has("iCCP"), false, `${id} HDR PNG must not carry an ICC profile`);
-  const raw = inflateSync(chunks.get("IDAT"));
-  const stride = 1 + width * 3 * 2;
-  assert.equal(raw.length, stride * height, `${id} PNG payload length`);
-  for (let y = 0; y < height; y += 1) assert.equal(raw[y * stride], 0, `${id} PNG filter`);
-  return {
-    generation: await page.locator(`#${id}`).getAttribute("data-image-generation"),
-    src: await page.locator(`#${id}`).getAttribute("src"),
-    samples: Array.from({ length: width * height * 3 }, (_, index) => raw.readUInt16BE(
-      Math.floor(index / (width * 3)) * stride + 1 + (index % (width * 3)) * 2,
-    )),
-    pixel(x, y) {
-      const start = y * stride + 1 + x * 6;
-      return [raw.readUInt16BE(start), raw.readUInt16BE(start + 2), raw.readUInt16BE(start + 4)];
-    },
-  };
-}
-function pqSample(value) {
-  const linear = Math.max(0, Math.min(10, value * 2.03)) * 100 / 10000;
-  const powered = linear ** (2610 / 16384);
-  const encoded = ((3424 / 4096 + (2413 / 128) * powered) / (1 + (2392 / 128) * powered)) ** (2523 / 32);
-  return Math.round(encoded * 65535);
-}
 function identityCube(size = 33) {
   const cube = ["TITLE identity", `LUT_3D_SIZE ${size}`, "LUT_3D_INPUT_RANGE -0.125 1.125"];
   for (let b = 0; b < size; b += 1) {
@@ -205,259 +163,71 @@ function vectorDomainCube() {
   return Buffer.from(rows.join("\n"));
 }
 
+async function viewportOutputs(page) {
+  await currentRender(page);
+  const { revision, points } = await page.evaluate(() => window.__latestViewport);
+  assert.equal(String(revision), await page.locator("#render-status").getAttribute("data-render-revision"));
+  assert.ok(points.length && points.length % 6 === 0 && points.every(Number.isFinite));
+  return {
+    lut: points.filter((_, i) => i % 6 < 3),
+    grade: points.filter((_, i) => i % 6 >= 3),
+  };
+}
+
 async function assertFixedViewport(page) {
+  await currentRender(page);
   const layout = await page.evaluate(() => {
-    const documentBox = document.documentElement;
+    const root = document.documentElement;
     const shell = document.querySelector(".app-shell");
     const workbench = document.querySelector(".workbench");
-    const viewport = document.querySelector("#ucs-viewport").getBoundingClientRect();
-    const canvases = [...document.querySelectorAll("#editor-visuals canvas")]
-      .filter(canvas => canvas.getClientRects().length);
-    const slices = [...document.querySelectorAll("#editor-visuals img")]
-      .filter(image => image.getClientRects().length);
-    const activePanels = [...document.querySelectorAll("[data-page-panel]")]
-      .filter(panel => panel.getClientRects().length);
-    const content = [document.querySelector("#page-nav")]
-      .filter(element => element.getClientRects().length);
-    const outside = content.filter(element => {
-      const rect = element.getBoundingClientRect();
-      return rect.left < -1 || rect.right > innerWidth + 1 || rect.top < -1 || rect.bottom > innerHeight + 1;
-    }).map(element => element.id || element.className);
-    const scrollable = [documentBox, document.body, shell, ...shell.querySelectorAll("*")]
-      .filter(element => element.getClientRects().length)
-      .filter(element => {
-        const style = getComputedStyle(element);
-        const scrollX = /^(auto|scroll)$/.test(style.overflowX) && element.scrollWidth > element.clientWidth + 1;
-        const scrollY = /^(auto|scroll)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight + 1;
-        return scrollX || scrollY;
-      }).map(element => element.id || element.className);
+    const viewportPanel = document.querySelector(".viewport-panel").getBoundingClientRect();
+    const canvas = document.querySelector("#ucs-viewport").getBoundingClientRect();
+    const nav = document.querySelector("#page-nav").getBoundingClientRect();
+    const panel = document.querySelector("[data-page-panel]:not([hidden])");
+    const lower = panel.getBoundingClientRect();
+    const center = document.elementFromPoint(canvas.left + canvas.width / 2, canvas.top + canvas.height / 2);
     return {
       width: innerWidth, height: innerHeight, scale: visualViewport.scale,
-      docWidth: documentBox.scrollWidth, docHeight: documentBox.scrollHeight,
-      shell: shell.getBoundingClientRect().height,
-      workbench: { top: workbench.getBoundingClientRect().top, bottom: workbench.getBoundingClientRect().bottom,
-        scrollHeight: workbench.scrollHeight, clientHeight: workbench.clientHeight, scrollLeft: workbench.scrollLeft },
-      viewport: { left: viewport.left, right: viewport.right, width: viewport.width, height: viewport.height },
-      canvases: canvases.map(canvas => canvas.id), slices: slices.map(image => image.id), activePanels: activePanels.length,
-      outside, scrollable,
+      docWidth: root.scrollWidth, docHeight: root.scrollHeight,
+      shell: shell.getBoundingClientRect(),
+      workScroll: [workbench.scrollLeft, workbench.scrollTop],
+      viewportPanel: { top: viewportPanel.top, bottom: viewportPanel.bottom, height: viewportPanel.height },
+      canvas: { left: canvas.left, right: canvas.right, top: canvas.top, bottom: canvas.bottom, width: canvas.width, height: canvas.height },
+      lower: { top: lower.top, bottom: lower.bottom, height: lower.height },
+      nav: { left: nav.left, right: nav.right, top: nav.top, bottom: nav.bottom },
+      hit: center?.id, panelWidth: panel.clientWidth, contentWidth: panel.scrollWidth,
+      scrollRange: panel.scrollHeight - panel.clientHeight,
     };
   });
   const description = `Layout at ${layout.width}×${layout.height}`;
-  assert.equal(layout.activePanels, 1, description);
-  assert.ok(Math.abs(layout.shell - layout.height) <= 1, description);
-  assert.ok(layout.docWidth <= layout.width + 1 && layout.docHeight <= layout.height + 1, description);
   assert.equal(layout.scale, 1, description);
-  assert.ok(layout.viewport.width >= layout.width * 0.9 - 1, `${description} viewport width`);
-  assert.ok(layout.viewport.left >= -1 && layout.viewport.right <= layout.width + 1,
-    `${description} viewport horizontal fit ${JSON.stringify({ viewport: layout.viewport, workbenchScrollLeft: layout.workbench.scrollLeft })}`);
-  const aspect = layout.viewport.width / layout.viewport.height;
-  assert.ok(aspect >= 1 - 0.01 && aspect <= 4 / 3 + 0.01, `${description} viewport aspect ratio ${aspect}`);
-  assert.deepEqual(layout.outside, [], description);
-  assert.ok(layout.scrollable.every(element => element === "workbench"), description);
-  assert.equal(layout.scrollable.includes("workbench"), layout.workbench.scrollHeight > layout.workbench.clientHeight, description);
-  const compactLandscape = layout.width >= 540 && layout.height <= 500;
-  assert.deepEqual(layout.slices.sort(), compactLandscape ? [] : ["slice-after", "slice-before"], description);
-  assert.ok(layout.canvases.filter(id => id.endsWith("-diagram")).length <= (compactLandscape ? 0 : 1),
-    `${description} visible diagrams ${JSON.stringify(layout.canvases)}`);
-  const hasSecondaryPreviews = await page.locator(".preview-panel").isVisible();
-  assert.equal(hasSecondaryPreviews, layout.height > 500, `${description} should hide secondary previews on short landscape screens`);
-  const activePanel = page.locator("[data-page-panel]:not([hidden])");
-  await activePanel.evaluate(element => element.scrollIntoView({ block: "nearest", inline: "nearest" }));
-  const pageLayout = await page.locator("[data-page-panel]:not([hidden])").evaluate(element => {
-    const panel = element.getBoundingClientRect();
-    const work = element.closest(".workbench").getBoundingClientRect();
-    return { top: panel.top, bottom: panel.bottom, workTop: work.top, workBottom: work.bottom };
+  assert.ok(layout.docWidth <= layout.width + 1 && layout.docHeight <= layout.height + 1, description);
+  assert.ok(Math.abs(layout.shell.height - layout.height) <= 1, description);
+  assert.ok(layout.canvas.width >= 200 && layout.canvas.height >= 90, `${description} usable canvas size`);
+  assert.ok(layout.contentWidth <= layout.panelWidth + 1, `${description} editor should fit horizontally`);
+  assert.ok(Math.abs(layout.viewportPanel.height - layout.lower.height) <= 1, `${description} workbench sections should remain balanced`);
+  assert.ok(layout.canvas.left >= -1 && layout.canvas.right <= layout.width + 1, `${description} viewport horizontal fit`);
+  assert.ok(layout.viewportPanel.bottom <= layout.lower.top + 1, `${description} panels should stay in separate halves`);
+  assert.ok(layout.canvas.top >= layout.viewportPanel.top && layout.canvas.bottom <= layout.viewportPanel.bottom, description);
+  assert.equal(layout.hit, "ucs-viewport", `${description} the canvas should receive pointer input`);
+  assert.ok(layout.nav.left >= -1 && layout.nav.right <= layout.width + 1 && layout.nav.top >= -1 && layout.nav.bottom <= layout.height + 1, description);
+  assert.deepEqual(layout.workScroll, [0, 0], `${description} workbench must not scroll`);
+  assert.equal(await page.locator(".viewport-panel").getAttribute("aria-busy"), "false", description);
+
+  const viewportBefore = layout.canvas;
+  const pagePanel = page.locator("[data-page-panel]:not([hidden])");
+  const scrollTop = await pagePanel.evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
   });
-  assert.ok(pageLayout.bottom > pageLayout.workTop && pageLayout.top < pageLayout.workBottom,
-    `${description} active editor panel should be reachable by scrolling ${JSON.stringify(pageLayout)}`);
-  await page.locator(".workbench").evaluate(element => { element.scrollTop = 0; });
-}
-
-async function assertDisplayedPair(page, expectedGeneration) {
-  const before = await displayedPng(page, "slice-before");
-  const after = await displayedPng(page, "slice-after");
-  assert.ok(before.src && after.src, "Both current slices should be visible PNG images");
-  assert.equal(before.generation, after.generation, "Before and After must publish atomically");
-  const statusLayout = await page.locator("#render-status").evaluate(element => {
-    const style = getComputedStyle(element);
-    return { whiteSpace: style.whiteSpace };
+  assert.ok(Math.abs(scrollTop - layout.scrollRange) <= 1, `${description} editor should scroll to the end`);
+  const afterScroll = await page.locator("#ucs-viewport").evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
   });
-  assert.equal(statusLayout.whiteSpace, "nowrap", "The render status should stay on one line");
-  if (expectedGeneration !== undefined)
-    assert.equal(before.generation, String(expectedGeneration), "The displayed pair should match the requested render generation");
-  return { before, after };
-}
-
-async function assertUcsPreview(page, pair, previousLayout) {
-  assert.match(await page.locator(".slice-footer span").textContent(), /J′ slice/);
-  const readout = Number(await page.locator("#slice-j-value").textContent());
-  assert.ok(Number.isFinite(readout), "The slice readout should show a finite J′ value");
-  const layout = await page.locator(".preview-panel").evaluate(element => ({
-    jMin: Number(element.dataset.jMin),
-    jMax: Number(element.dataset.jMax),
-    abExtent: Number(element.dataset.abExtent),
-  }));
-  assert.ok(layout.jMin <= 0 && layout.jMax >= 100, "The linear unit cube should cover black through white");
-  assert.ok(Number.isFinite(layout.abExtent) && layout.abExtent > 0, "The preview should expose its fixed a′/b′ extent");
-  const slider = Number(await page.locator("#slice-j").inputValue());
-  const expectedJ = layout.jMin + slider * (layout.jMax - layout.jMin);
-  assert.ok(Math.abs(readout - expectedJ) <= Math.max(0.01, Math.abs(expectedJ) * 5e-4),
-    `The readout should map the slider to J′, got ${readout} for ${expectedJ}`);
-  if (previousLayout) assert.deepEqual(layout, previousLayout, "Moving J′ must keep UCS plane bounds fixed");
-
-  // The 256² preview places the achromatic axis between four pixels.
-  const center = [[127, 127], [128, 127], [127, 128], [128, 128]].map(([x, y]) => pair.before.pixel(x, y));
-  const neutral = [0, 1, 2].map(channel => center.reduce((sum, sample) => sum + sample[channel], 0) / center.length);
-  const j = expectedJ / (1.7 - 0.007 * expectedJ);
-  const response = 10.424311198861508 * (j / 100) ** (1 / 0.9430195771588399);
-  const gray = (27.13 * response / (400 - response)) ** (1 / 0.42) / 0.46646834500532247;
-  assert.ok(neutral.every(channel => Math.abs(channel - pqSample(gray)) <= 48),
-    `The UCS origin at J′ ${expectedJ} should render neutral ${pqSample(gray)}, got ${neutral}`);
-  const positiveA = pair.before.pixel(160, 128);
-  assert.ok(positiveA[0] > positiveA[1], `Positive a′ should move toward red, got ${positiveA}`);
-  const positiveB = pair.before.pixel(128, 96);
-  assert.ok(positiveB[0] > positiveB[2] && positiveB[1] > positiveB[2],
-    `Positive b′ should move toward yellow, got ${positiveB}`);
-  const hatch = new Set();
-  for (let x = 0; x < 16; x += 1) {
-    const outside = pair.before.pixel(x, 0);
-    assert.deepEqual(outside, pair.after.pixel(x, 0), "Both views should mark the same invalid inputs");
-    assert.ok(outside.every(channel => channel === outside[0]) && outside[0] < neutral[0],
-      `Out-of-domain samples should use a dark neutral mask, got ${outside}`);
-    hatch.add(outside[0]);
-  }
-  assert.ok(hatch.size > 1, "The outside-domain mask should have a visible hatch");
-  return layout;
-}
-
-async function checkSliceReplacement(page) {
-  const oldPair = await assertDisplayedPair(page);
-  const sliderWidth = await page.locator("#slice-j").evaluate(element => element.getBoundingClientRect().width);
-  const originalReadout = await page.locator("#slice-j-value").textContent();
-  await page.locator("#slice-j-value").evaluate(element => { element.textContent = "-123.456"; });
-  assert.equal(await page.locator("#slice-j").evaluate(element => element.getBoundingClientRect().width), sliderWidth,
-    "Changing the readout length must not resize the J′ slice track");
-  await page.locator("#slice-j-value").evaluate((element, value) => { element.textContent = value; }, originalReadout);
-  const traceBefore = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
-  await page.evaluate(generation => { window.__sliceOldGeneration = generation; }, oldPair.before.generation);
-  await page.evaluate(() => {
-    const nativeDecode = HTMLImageElement.prototype.decode;
-    const pending = [];
-    window.__sliceDecodeGate = {
-      started: 0,
-      pending,
-      nativeDecode,
-      release(index) {
-        const item = pending[index];
-        if (!item || item.released) throw new Error(`No pending image decode ${index}`);
-        item.released = true;
-        void nativeDecode.call(item.image).then(item.resolve, item.reject);
-      },
-    };
-    HTMLImageElement.prototype.decode = function () {
-      const gate = window.__sliceDecodeGate;
-      if (!gate || !gate.hold) return nativeDecode.call(this);
-      gate.started += 1;
-      return new Promise((resolve, reject) => pending.push({ image: this, resolve, reject, released: false }));
-    };
-    window.__sliceDecodeGate.hold = true;
-  });
-
-  await setRange(page.locator("#slice-j"), 0.41);
-  assert.equal(await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL()), traceBefore,
-    "The vectorscope keeps showing the latest finished trace while slice work is pending");
-  await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 2, null, { timeout: 10000 });
-  assert.equal(await page.locator(".preview-panel").getAttribute("aria-busy"), "true");
-  const pendingPair = await assertDisplayedPair(page, oldPair.before.generation);
-  assert.deepEqual([pendingPair.before.src, pendingPair.after.src], [oldPair.before.src, oldPair.after.src],
-    "The last fully decoded pair must remain visible while replacement images decode");
-
-  await page.evaluate(() => window.__sliceDecodeGate.release(0));
-  await page.waitForFunction(() => window.__sliceDecodeGate.pending[0]?.released, null, { timeout: 10000 });
-  assert.deepEqual(await page.locator("#slice-before").getAttribute("src"), oldPair.before.src,
-    "One decoded replacement must not publish half of the new pair");
-  assert.deepEqual(await page.locator("#slice-after").getAttribute("src"), oldPair.after.src,
-    "One decoded replacement must not publish half of the new pair");
-
-  await page.evaluate(() => window.__sliceDecodeGate.release(1));
-  await page.waitForFunction(() => {
-    const before = document.querySelector("#slice-before");
-    const after = document.querySelector("#slice-after");
-    return before.dataset.imageGeneration && before.dataset.imageGeneration === after.dataset.imageGeneration &&
-      before.dataset.imageGeneration !== window.__sliceOldGeneration;
-  }, null, { timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false");
-  const newPair = await assertDisplayedPair(page);
-  assert.notEqual(newPair.before.src, oldPair.before.src);
-  assert.notEqual(newPair.after.src, oldPair.after.src);
-  const traceAfter = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
-  assert.notEqual(traceAfter, traceBefore, "The vectorscope should replace its trace with the finished J′ slice");
-
-  // Hold the second pair to observe the first finished slice while the
-  // latest slider request is still pending.
-  await page.evaluate(() => {
-    const gate = window.__sliceDecodeGate;
-    gate.pending.splice(0);
-    gate.started = 0;
-    gate.hold = true;
-  });
-  await setRange(page.locator("#slice-j"), 0.2);
-  await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 2, null, { timeout: 10000 });
-  await setRange(page.locator("#slice-j"), 0.8);
-  await page.evaluate(() => { window.__sliceDecodeGate.release(0); window.__sliceDecodeGate.release(1); });
-  await page.waitForFunction(() => window.__sliceDecodeGate?.started >= 4, null, { timeout: 10000 });
-  // The first completed pair may be published while the latest request is
-  // still rendering. It must remain an atomic, visible pair during that lag.
-  const laggingPair = await assertDisplayedPair(page);
-  const laggingTrace = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
-  assert.equal(await page.locator("#render-status").getAttribute("data-displayed-slice"), "0.2");
-  assert.notEqual(laggingTrace, traceAfter, "The trace should advance with the first completed pair");
-  assert.equal(await page.locator(".preview-panel").getAttribute("aria-busy"), "true");
-  await page.evaluate(() => { window.__sliceDecodeGate.release(2); window.__sliceDecodeGate.release(3); });
-  await page.waitForFunction(() => document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false", null, { timeout: 10000 });
-  const latestPair = await assertDisplayedPair(page);
-  assert.equal(await page.locator("#render-status").getAttribute("data-displayed-slice"), "0.8");
-  assert.notEqual(latestPair.before.generation, laggingPair.before.generation,
-    "The released slider position should eventually replace the lagging pair");
-  assert.notEqual(await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL()), laggingTrace,
-    "The vectorscope should update with the latest finished slice after the older pair");
-
-  const failedPair = latestPair;
-  await page.evaluate(() => {
-    const gate = window.__sliceDecodeGate;
-    gate.hold = false;
-    const nativeDecode = gate.nativeDecode;
-    let rejected = false;
-    let decodeCount = 0;
-    HTMLImageElement.prototype.decode = function () {
-      decodeCount += 1;
-      if (decodeCount === 2 && !rejected) {
-        rejected = true;
-        return Promise.reject(new Error("acceptance decode failure"));
-      }
-      return nativeDecode.call(this);
-    };
-  });
-  await setRange(page.locator("#slice-j"), 0.63);
-  await page.waitForFunction(() => document.querySelector("#message")?.classList.contains("error-message"), null, { timeout: 10000 });
-  await page.waitForFunction(generation => document.querySelector("#slice-after")?.dataset.imageGeneration !== generation,
-    failedPair.after.generation, { timeout: 10000 });
-  const decodeErrorBefore = await displayedPng(page, "slice-before");
-  const decodeErrorAfter = await displayedPng(page, "slice-after");
-  assert.equal(decodeErrorBefore.src, failedPair.before.src, "A decode error keeps the last Before image");
-  assert.notEqual(decodeErrorAfter.src, failedPair.after.src, "A decode error publishes the magenta After diagnostic");
-  const diagnostic = decodeErrorAfter.pixel(0, 0);
-  assert.equal(diagnostic[1], 0, "The decode error diagnostic is magenta");
-  assert.ok(diagnostic[0] > 0 && diagnostic[2] > 0, "The decode error diagnostic preserves red and blue");
-  assert.deepEqual(diagnostic, [pqSample(10), pqSample(0), pqSample(10)], "The diagnostic uses the HDR color picker PQ sample mapping");
-
-  await page.evaluate(() => {
-    window.__sliceDecodeGate.hold = false;
-    HTMLImageElement.prototype.decode = window.__sliceDecodeGate.nativeDecode;
-  });
-  await setRange(page.locator("#slice-j"), 0.64);
-  await currentRender(page);
-  return await assertDisplayedPair(page);
+  assert.deepEqual(afterScroll, { left: viewportBefore.left, top: viewportBefore.top, width: viewportBefore.width, height: viewportBefore.height },
+    `${description} lower-panel scrolling must not move or cover the viewport`);
+  await pagePanel.evaluate(element => { element.scrollTop = 0; });
 }
 
 async function checkDoubleTapDoesNotZoom(page) {
@@ -504,44 +274,58 @@ async function checkDoubleTapDoesNotZoom(page) {
   assert.equal(await page.evaluate(() => visualViewport.scale), 1);
 }
 
-async function assertOpenSlidersReachable(page) {
+async function assertSlidersReachable(page) {
   const stage = page.locator("#grade-stage");
   const stages = await stage.locator("option").evaluateAll(options => options.map(option => option.value));
-  assert.deepEqual([...stages].sort(), ["Appearance", "Black Level", "Linear", "Tone", "Toning", "Warp"]);
-  const next = page.locator("#grade-next");
-  const prev = page.locator("#grade-prev");
+  assert.deepEqual(stages, ["Linear", "Tone", "Warp", "Black Level", "Toning", "Appearance"]);
   const observed = new Set();
-  let warpPages = 0;
   for (const label of stages) {
     await stage.selectOption(label);
-    assert.equal(await prev.isDisabled(), true);
-    for (let batch = 0; batch < 31; batch += 1) {
+    assert.equal(await page.locator("#grade-prev").isDisabled(), true);
+    await assertFixedViewport(page);
+    if (["Linear", "Tone", "Warp", "Black Level", "Toning"].includes(label)) {
+      await page.locator("#diagram-toggle").click();
+      assert.equal(await page.locator("#diagrams-panel").isVisible(), true);
+      assert.equal(await page.locator("#control-groups").isVisible(), false);
       await assertFixedViewport(page);
-      const ids = await page.locator("#control-groups input[type=number]:visible").evaluateAll(inputs => inputs.map(input => input.id));
+      await page.locator("#diagram-toggle").click();
+    } else {
+      assert.equal(await page.locator("#diagram-toggle").isVisible(), false);
+    }
+    for (let batch = 0; batch < 62; batch += 1) {
+      const ids = await page.locator(".control:not([hidden])").evaluateAll(rows => rows.map(row => {
+        for (const input of row.querySelectorAll("input")) {
+          const rect = input.getBoundingClientRect();
+          if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== input) {
+            throw new Error(`Unreachable control: ${row.querySelector("label").textContent} (${input.type})`);
+          }
+        }
+        return row.querySelector("input[type=number]").id;
+      }));
       assert.ok(ids.length > 0, `${label} batch ${batch + 1} is empty`);
-      if (batch === 0) {
-        const fill = await page.locator("#control-groups input[type=range]:visible").first().evaluate(input => input.style.getPropertyValue("--fill"));
-        assert.match(fill, /^\d+(?:\.\d+)?%$/, "The mobile slider track should show its left-to-right fill");
-      }
       for (const id of ids) {
-        assert.ok(!observed.has(id), `Duplicate ${id} in ${label} batch ${batch + 1}`);
+        assert.ok(!observed.has(id), `Duplicate ${id} in ${label}`);
         observed.add(id);
       }
-      if (label === "Warp") warpPages += 1;
-      if (await next.isDisabled()) break;
-      await next.click();
-    }
-    if (label === "Warp") {
-      assert.ok(warpPages > 1, "Warp controls need multiple pages on a small phone");
-      await prev.click();
-      assert.equal(await next.isEnabled(), true);
+      if (await page.locator("#grade-next").isDisabled()) {
+        const last = page.locator(`#${ids.at(-1)}`);
+        await last.focus();
+        assert.equal(await last.evaluate(element => document.activeElement === element), true);
+        break;
+      }
+      await page.locator("#grade-next").click();
+      await assertFixedViewport(page);
     }
   }
+  assert.equal(observed.size, 62);
   assert.deepEqual([...observed].sort(), Array.from({ length: 62 }, (_, id) => `number-${id}`).sort());
 }
 
 async function checkMobile(browserInstance, siteUrl) {
-  for (const viewport of [{ width: 360, height: 645 }, { width: 320, height: 568 }, { width: 844, height: 390 }, { width: 568, height: 320 }]) {
+  for (const viewport of [
+    { width: 360, height: 645 }, { width: 320, height: 568 }, { width: 390, height: 844 },
+    { width: 844, height: 390 }, { width: 568, height: 320 }, { width: 390, height: 320 },
+  ]) {
     const mobile = await browserInstance.newPage({ viewport, isMobile: true, hasTouch: true });
     const errors = [];
     mobile.on("pageerror", error => errors.push(error.message));
@@ -564,14 +348,17 @@ async function checkMobile(browserInstance, siteUrl) {
         await goSetup(mobile, side);
         await mobile.locator(`#${side}-transfer`).selectOption("ARRI LogC3");
         assert.equal(await mobile.locator(`#${side}-ei`).isVisible(), true);
+        await currentRender(mobile);
         await assertFixedViewport(mobile);
         await mobile.locator(`#${side}-transfer`).selectOption("Linear");
+        await currentRender(mobile);
       }
       await goPage(mobile, "export");
       await assertFixedViewport(mobile);
       await goPage(mobile, "grade");
       await assertFixedViewport(mobile);
-      if (viewport.width === 320) await assertOpenSlidersReachable(mobile);
+      await assertKeyboardViewport(mobile);
+      await assertSlidersReachable(mobile);
       assert.deepEqual(errors, []);
     } finally {
       await mobile.close();
@@ -579,49 +366,39 @@ async function checkMobile(browserInstance, siteUrl) {
   }
 }
 
-async function captureIdentity(browserInstance, siteUrl, targetMode, expectedBackend) {
-  const samplePage = await browserInstance.newPage({ viewport: { width: 1280, height: 900 } });
-  try {
-    await samplePage.goto(siteUrl, { waitUntil: "networkidle" });
-    await samplePage.waitForFunction(() => document.querySelector("#engine-badge")?.dataset.state === "ready");
-    await useLinearCodecs(samplePage);
-    await samplePage.locator("#cube-input").setInputFiles({
-      name: "identity.cube", mimeType: "text/plain", buffer: identityCube(),
-    });
-    await samplePage.waitForFunction(() => document.querySelector("#file-name")?.textContent === "identity.cube");
-    if (targetMode === "display") await samplePage.locator('[data-mode="display"]').click();
-    await currentRender(samplePage);
-    await setControls(samplePage, {
-      "Exposure": 0.35,
-      "Input Midtones Nits": 40,
-      "Color Follows Contrast": 0.2,
-      "Radial Density Red": 20,
-      "Merged Black Level": 2,
-      "Shadows A": 6,
-      "Saturation Contrast": 1.15,
-      "Sqrt Chroma Compression Strength": 0.4,
-      "Saturation Stops": 0.25,
-      ...(targetMode === "display" ? {
-        "Cyan Threshold": 0.85,
-        "Shared Limit": 1.2,
-      } : {}),
-    });
-    await currentRender(samplePage);
-    await setRange(samplePage.locator("#slice-j"), 0.68);
-    await currentRender(samplePage);
-    assert.equal(await samplePage.locator("#render-status").getAttribute("data-grade-backend"), expectedBackend);
-    assert.equal(await samplePage.locator("#render-status").getAttribute("data-slice-backend"), expectedBackend);
-    const pair = await assertDisplayedPair(samplePage);
-    assert.equal(pair.before.samples.length, 256 * 256 * 3);
-    assert.equal(pair.after.samples.length, 256 * 256 * 3);
-    assert.notDeepEqual(pair.before.samples, pair.after.samples, `${targetMode} edits should change the After slice`);
-    assert.deepEqual(pair.before.pixel(0, 0), pair.after.pixel(0, 0),
-      "The out-of-domain mask should stay identical through Grade edits");
-    return { before: pair.before.samples, after: pair.after.samples };
-  } finally {
-    await samplePage.close();
-  }
+async function assertKeyboardViewport(page) {
+  // Headless Chromium has no virtual keyboard. Simulate the visual viewport
+  // shrinking and then panning while the layout viewport stays the same size.
+  const layout = await page.locator("#control-groups input[type=number]:visible").last().evaluate(async field => {
+    field.focus();
+    Object.defineProperty(visualViewport, "height", { configurable: true, value: innerHeight / 2 });
+    visualViewport.dispatchEvent(new Event("resize"));
+    Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 42 });
+    visualViewport.dispatchEvent(new Event("scroll"));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const canvas = document.querySelector("#ucs-viewport").getBoundingClientRect();
+    const editor = document.querySelector("#grade-page").getBoundingClientRect();
+    const input = field.getBoundingClientRect();
+    const shell = document.querySelector(".app-shell").getBoundingClientRect();
+    const result = {
+      top: shell.top, bottom: shell.bottom, visibleBottom: visualViewport.offsetTop + visualViewport.height,
+      canvas: canvas.toJSON(), editor: editor.toJSON(), input: input.toJSON(), focused: document.activeElement === field,
+    };
+    delete visualViewport.height;
+    delete visualViewport.offsetTop;
+    visualViewport.dispatchEvent(new Event("resize"));
+    field.blur();
+    return result;
+  });
+  assert.equal(layout.top, 42);
+  assert.equal(layout.bottom, layout.visibleBottom);
+  assert.ok(layout.canvas.top >= layout.top && layout.canvas.height >= layout.editor.height / 2 && layout.canvas.bottom <= layout.editor.top,
+    `The viewport must stay visible above the editor while typing at ${JSON.stringify(page.viewportSize())}: ${JSON.stringify(layout)}`);
+  assert.ok(layout.focused && layout.input.top >= layout.editor.top && layout.input.bottom <= layout.editor.bottom &&
+    layout.editor.bottom <= layout.visibleBottom, `The edited field must stay above the keyboard at ${JSON.stringify(page.viewportSize())}: ${JSON.stringify(layout)}`);
+  await assertFixedViewport(page);
 }
+
 const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
@@ -651,15 +428,15 @@ try {
   const siteUrl = `http://127.0.0.1:${address.port}${sitePrefix}`;
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => requests.push(request.url()));
-  // Deliver a real Cancel click before the editor handles a completed score.
   await page.addInitScript(() => {
     window.Worker = class extends Worker {
       constructor(...args) {
         super(...args);
         this.addEventListener("message", ({ data }) => {
           if (data.type === "rendered") {
-            const copies = window.__viewportResponses ??= [];
-            if (copies.length < 2) copies.push(Array.from(data.viewport));
+            const latest = window.__latestViewport ??= {};
+            latest.revision = data.revision;
+            latest.points = Array.from(data.viewport);
           }
           if (window.__cancelFinishedFit && data.type === "fit-ready") {
             window.__cancelFinishedFit = false;
@@ -671,48 +448,40 @@ try {
   });
   await page.goto(siteUrl, { waitUntil: "networkidle" });
   assert.equal(await page.locator("h1").textContent(), "LUT editor");
-  assert.equal(await page.locator("#controls-heading").textContent(), "Open controls");
+  assert.equal(await page.locator("#controls-heading").textContent(), "Grade");
+  await currentRender(page);
+  assert.equal(await page.locator("#grade-stage option").count(), 6);
+  assert.equal(await page.locator("#control-groups .control").count(), 62);
+  assert.equal(await page.locator('[data-diagram="output"]').count(), 0);
   assert.equal(await page.locator('#input-gamut option[value="Sony S-Gamut3"]').count(), 1);
   assert.equal(await page.locator('#input-gamut option[value="Sony S-Gamut3.Cine"]').count(), 1);
+  assert.equal(await page.locator('#input-gamut option[value="ACES AP1"]').count(), 1);
+  assert.equal(await page.locator('#input-transfer option[value="ACEScct"]').count(), 1);
   assert.equal(await page.locator("#input-transfer").inputValue(), "Cineon");
   assert.equal(await page.locator("#output-transfer").inputValue(), "Gamma 2.4");
   await page.waitForFunction(() => document.querySelector("#engine-badge")?.dataset.state === "ready");
-  await assertFixedViewport(page);
-
-  // The editor starts with a 33³ identity source. Grade edits, slices, and
-  // export are available before a source cube is uploaded, while fitting stays
-  // reserved for an uploaded LUT.
   await currentRender(page);
+  await assertFixedViewport(page);
   const viewportCanvas = page.locator("#ucs-viewport");
   const viewportCount = Number(await viewportCanvas.getAttribute("data-point-count"));
-  assert.ok(viewportCount > 100 && viewportCount <= 9 * (1 + 8 + 16 + 16 + 32 + 32 + 32 + 64 + 64 + 64), "Viewport should show the clipped cylindrical UCS grid and gamut boundary points");
+  assert.ok(viewportCount > 100 && viewportCount <= 9 * (1 + 8 + 16 + 16 + 32 + 32 + 32 + 64 + 64 + 64));
+  const initial = await viewportOutputs(page);
   const initialViewportPixels = await viewportCanvas.evaluate(canvas => canvas.toDataURL());
   await page.locator("#vector-field").uncheck();
-  assert.notEqual(await viewportCanvas.evaluate(canvas => canvas.toDataURL()), initialViewportPixels, "Disabling the vector field should change the viewport drawing");
+  assert.notEqual(await viewportCanvas.evaluate(canvas => canvas.toDataURL()), initialViewportPixels);
   await page.locator("#vector-field").check();
-  await viewportCanvas.scrollIntoViewIfNeeded();
   const initialYaw = Number(await viewportCanvas.getAttribute("data-yaw"));
   await viewportCanvas.focus();
   await page.keyboard.press("ArrowLeft");
   await page.waitForFunction(previous => Number(document.querySelector("#ucs-viewport")?.getAttribute("data-yaw")) < previous, initialYaw);
-  assert.ok(Number(await viewportCanvas.getAttribute("data-yaw")) < initialYaw, "The focused viewport should orbit with its keyboard controls");
   const initialZoom = Number(await viewportCanvas.getAttribute("data-zoom"));
+  const canvasBounds = await viewportCanvas.boundingBox();
+  await page.mouse.move(canvasBounds.x + canvasBounds.width / 2, canvasBounds.y + canvasBounds.height / 2);
   await page.mouse.wheel(0, -120);
   await page.waitForFunction(previous => Number(document.querySelector("#ucs-viewport")?.getAttribute("data-zoom")) > previous, initialZoom);
-  assert.ok(Number(await viewportCanvas.getAttribute("data-zoom")) > initialZoom, "Scrolling should zoom the viewport");
-  await page.locator('[data-mode="display"]').click();
-  await currentRender(page);
-  assert.equal(Number(await viewportCanvas.getAttribute("data-point-count")), viewportCount, "Both modes should use the same clipped source positions");
-  const viewportPayloads = await page.evaluate(() => window.__viewportResponses);
-  assert.ok(viewportPayloads.length >= 2);
-  for (let i = 0; i < viewportPayloads[0].length; i += 6) {
-    for (let axis = 0; axis < 3; axis += 1) {
-      assert.ok(Math.abs(viewportPayloads[0][i + 3 + axis] - viewportPayloads[1][i + axis]) < 1e-4,
-        "Display comparison origins should be the LUT-transformed Open destinations");
-    }
-  }
-  await page.locator('[data-mode="open"]').click();
-  await currentRender(page);
+  await page.locator("#viewport-reset").click();
+  assert.equal(Number(await viewportCanvas.getAttribute("data-zoom")), initialZoom);
+  assert.equal(Number(await viewportCanvas.getAttribute("data-yaw")), initialYaw);
   assert.equal(await page.locator("#fit-button").isEnabled(), false);
   await goPage(page, "export");
   assert.equal(await page.locator("#export-button").isEnabled(), true);
@@ -724,6 +493,10 @@ try {
   await goPage(page, "grade");
   await setRange(page.locator("#control-groups input[type=range]").first(), 0.25);
   await currentRender(page);
+  const edited = await viewportOutputs(page);
+  assert.deepEqual(edited.lut, initial.lut);
+  assert.notDeepEqual(edited.grade, initial.grade);
+  await assertFixedViewport(page);
   await goPage(page, "export");
   await page.locator("#output-size").selectOption("17");
   await page.waitForFunction(() => document.querySelector("#message")?.textContent === "Output grid set to 17³.");
@@ -743,22 +516,11 @@ try {
   // Use the linear codec pair for deterministic code-value fixtures.
   await useLinearCodecs(page);
   await currentRender(page);
-  const editedPair = await assertDisplayedPair(page);
-  const initialLayout = await assertUcsPreview(page, editedPair);
-  assert.notDeepEqual(editedPair.before.pixel(128, 128), editedPair.after.pixel(128, 128),
-    "Exposure should change the edited in-domain color");
   await goPage(page, "grade");
   await page.locator("#reset-button").click();
-  await setRange(page.locator("#slice-j"), 0.65);
-  await currentRender(page);
-  const resetPair = await assertDisplayedPair(page);
-  await assertUcsPreview(page, resetPair, initialLayout);
-  assert.notDeepEqual(editedPair.before.pixel(128, 128), resetPair.before.pixel(128, 128),
-    "Moving J′ should change the identity slice's neutral lightness");
-  for (const [x, y] of [[128, 128], [160, 128], [128, 96]]) {
-    assert.ok(resetPair.before.pixel(x, y).every((v, i) => Math.abs(v - resetPair.after.pixel(x, y)[i]) <= 8),
-      `Linear identity colors should match the reset Grade at ${x}, ${y}`);
-  }
+  const identity = await viewportOutputs(page);
+  const identityError = Math.max(...identity.lut.map((value, i) => Math.abs(value - identity.grade[i])));
+  assert.ok(identityError < 1e-4, `With matching linear codecs, an identity LUT and reset Grade should agree at every input (max Δ=${identityError})`);
   await goSetup(page, "file");
 
   const cube = ["LUT_3D_SIZE 33"];
@@ -777,44 +539,34 @@ try {
   assert.equal(await page.locator("#fit-button").isEnabled(), true);
   assert.equal(await page.locator("#fit-status").textContent(), "Ready to fit");
   await currentRender(page);
-  await checkSliceReplacement(page);
+  const uploaded = await viewportOutputs(page);
+  assert.notDeepEqual(uploaded.lut, identity.lut);
+  assert.deepEqual(uploaded.grade, identity.grade, "Uploading a LUT must not transform the inputs to the Grade");
+  await goPage(page, "grade");
+  await page.locator("#diagram-toggle").click();
+  const diagram = page.locator("#linear-diagram");
+  const linearTrace = await diagram.evaluate(canvas => canvas.toDataURL());
+  await setControls(page, {
+    "Exposure": 0.35, "Input Midtones Nits": 40, "Color Follows Contrast": 0.2,
+    "Radial Density Red": 20, "Merged Black Level": 2, "Shadows A": 6,
+    "Saturation Contrast": 1.15, "Sqrt Chroma Compression Strength": 0.4, "Saturation Stops": 0.25,
+  });
+  const multiEdit = await viewportOutputs(page);
+  assert.deepEqual(multiEdit.lut, uploaded.lut);
+  assert.notDeepEqual(multiEdit.grade, uploaded.grade);
+  assert.notEqual(await diagram.evaluate(canvas => canvas.toDataURL()), linearTrace);
+  await assertFixedViewport(page);
+  await page.locator("#diagram-toggle").click();
+  await page.locator("#reset-button").click();
+  await currentRender(page);
+  const firstControl = page.locator("#control-groups input[type=range]").first();
+  assert.equal(await setRange(firstControl, 0.25), true);
+  const afterSlider = await viewportOutputs(page);
+  assert.deepEqual(afterSlider.lut, uploaded.lut);
+  assert.notDeepEqual(afterSlider.grade, uploaded.grade);
+  assert.equal(await page.locator("#number-0").inputValue(), "0.25");
 
   if (webgpuMode) {
-    const cpuBrowser = await chromium.launch({
-      executablePath: chromiumPath,
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-webgpu"],
-    });
-    try {
-      for (const targetMode of ["open", "display"]) {
-        const cpu = await captureIdentity(cpuBrowser, siteUrl, targetMode, "wasm");
-        const gpu = await captureIdentity(browser, siteUrl, targetMode, "webgpu");
-        for (const image of ["before", "after"]) {
-          assert.equal(gpu[image].length, cpu[image].length);
-          let maximumDifference = 0;
-          let totalDifference = 0;
-          for (let i = 0; i < cpu[image].length; i += 1) {
-            const difference = Math.abs(gpu[image][i] - cpu[image][i]);
-            maximumDifference = Math.max(maximumDifference, difference);
-            totalDifference += difference;
-          }
-          const meanDifference = totalDifference / cpu[image].length;
-          // PQ expands small float32 differences near black into a few 16 bit
-          // code values. Keep the parity bound tight while allowing that transfer.
-          assert.ok(maximumDifference <= 8, `${targetMode} ${image} WebGPU pixel mismatch: max ${maximumDifference}, mean ${meanDifference}`);
-          assert.ok(meanDifference < 0.5, `${targetMode} ${image} WebGPU pixel mean error ${meanDifference}`);
-        }
-      }
-    } finally {
-      await cpuBrowser.close();
-    }
-
-    // The signed color fixture requires optimization after the initial GPU
-    // loss check. Cancel that job after it has reported its backend.
-    await currentRender(page);
-    await goPage(page, "grade");
-    await setRange(page.locator("#control-groups input[type=range]").first(), 0.25);
-    await currentRender(page);
     await goPage(page, "export");
     await cancelDuringGradient(page, "WebGPU");
     assert.equal(await page.locator("#number-0").inputValue(), "0.25");
@@ -830,103 +582,76 @@ try {
     await currentRender(page);
     await checkFullGridFit(page, "WebGPU");
   } else {
-  // Slider edits are reflected in the shared numeric control and invalidate
-  // the current render generation before the next fit.
-  await goPage(page, "grade");
-  const firstControl = page.locator("#control-groups input[type=range]").first();
-  await currentRender(page);
-  assert.equal(await setRange(firstControl, 0.25), true);
-  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.includes("edited"));
-  assert.equal(await page.locator("#number-0").inputValue(), "0.25");
-
-  // Reload an exact identity cube so the Grade reset is an exact fit winner.
-  await goSetup(page, "file");
-  await page.locator("#cube-input").setInputFiles({
-    name: "identity.cube",
-    mimeType: "text/plain",
-    buffer: identityCube(),
-  });
-  await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "identity.cube");
-  assert.equal(await page.locator("#range-notice").isHidden(), true);
-
-  // A fit from the identity reset converges on the first exact probe. This
-  // covers the CPU fitter response, current render publication, and export.
-  await goPage(page, "export");
-  await page.locator("#fit-button").click();
-  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.startsWith("Fit complete"));
-  assert.match(await page.locator("#fit-status").textContent(), /WASM CPU/);
-  assert.equal(await page.locator("#fit-percent").textContent(), "100%");
-  await currentRender(page);
-
-  await goPage(page, "grade");
-  await page.locator("#number-0").fill("1");
-  await page.locator("#number-0").press("Tab");
-  await currentRender(page);
-  await goPage(page, "export");
-  // The export below must still have one stop of exposure, even though the
-  // worker already finished scoring the exact reset candidate before Cancel.
-  await page.evaluate(() => { window.__cancelFinishedFit = true; });
-  await page.locator("#fit-button").click();
-  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent === "Fit cancelled");
-  assert.equal(await page.locator("#number-0").inputValue(), "1");
-  await currentRender(page);
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.locator("#export-button").click(),
-  ]);
-  const exportedPath = await download.path();
-  assert.ok(exportedPath, "The repaired cube should be downloadable");
-  const exported = await readFile(exportedPath, "utf8");
-  assert.match(exported, /LUT_3D_SIZE 33/);
-  const range = exported.match(/^LUT_3D_INPUT_RANGE\s+(\S+)\s+(\S+)$/m).slice(1).map(Number);
-  assert.deepEqual(range, [-0.125, 1.125]);
-  const rows = exported.trim().split(/\r?\n/).filter(line => /^[-+0-9.eE]+\s+[-+0-9.eE]+\s+[-+0-9.eE]+$/.test(line));
-  assert.equal(rows.length, 33 ** 3);
-  for (const i of [0, 1, 32, 33, 1089, rows.length - 1]) {
-    const input = [i % 33, Math.floor(i / 33) % 33, Math.floor(i / 1089)].map(index => -0.125 + 1.25 * index / 32);
-    rows[i].split(/\s+/).map(Number).forEach((actual, channel) => {
-      assert.ok(Math.abs(actual - 2 * input[channel]) < 1e-8, `Row ${i} channel ${channel} should honor exposure and red-fastest ordering`);
+    // Reload an exact identity cube so the Grade reset is an exact fit winner.
+    await goSetup(page, "file");
+    await page.locator("#cube-input").setInputFiles({
+      name: "identity.cube",
+      mimeType: "text/plain",
+      buffer: identityCube(),
     });
-  }
+    await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "identity.cube");
+    assert.equal(await page.locator("#range-notice").isHidden(), true);
 
-  // Reopening the exported artifact resets the authoritative generation and
-  // proves the repaired file remains a valid 33³ input.
-  await goSetup(page, "file");
-  await page.locator("#cube-input").setInputFiles({
-    name: "repaired.cube",
-    mimeType: "text/plain",
-    buffer: Buffer.from(exported),
-  });
-  await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "repaired.cube");
-  assert.equal(await page.locator("#number-0").inputValue(), "0");
+    // A fit from the identity reset converges on the first exact probe. This
+    // covers the CPU fitter response, current render publication, and export.
+    await goPage(page, "export");
+    await page.locator("#fit-button").click();
+    await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.startsWith("Fit complete"));
+    assert.match(await page.locator("#fit-status").textContent(), /WASM CPU/);
+    assert.equal(await page.locator("#fit-percent").textContent(), "100%");
+    await currentRender(page);
 
-  // Cancel after the first gradient starts and keep the current edit.
-  await goPage(page, "grade");
-  await setRange(page.locator("#control-groups input[type=range]").first(), 0.5);
-  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.includes("edited"));
-  await goPage(page, "export");
-  await cancelDuringGradient(page, "WASM CPU");
-  assert.equal(await page.locator("#number-0").inputValue(), "0.5");
-  await goSetup(page, "file");
-  await page.locator('[data-mode="display"]').click();
-  assert.equal(await page.locator("#controls-heading").textContent(), "Display controls");
-  await goPage(page, "grade");
-  await page.locator("#grade-stage").selectOption("Output");
-  await page.locator("#diagram-toggle").click();
-  assert.equal(await page.locator("#output-diagram-card").isVisible(), true);
-  assert.equal(await page.locator("#control-groups").isVisible(), false);
-  await page.locator("#diagram-toggle").click();
-  assert.equal(await page.locator("#control-groups").isVisible(), true);
-  assert.equal(await page.locator("#output-diagram-card").isVisible(), false);
-  await page.locator("#diagram-toggle").click();
-  assert.equal(await page.locator("#output-diagram-card").isVisible(), true);
-  await currentRender(page);
-  assert.equal(await page.locator("#number-0").inputValue(), "0");
-  await goSetup(page, "file");
-  await page.locator('[data-mode="open"]').click();
-  await page.locator("#output-diagram-card").waitFor({ state: "hidden" });
-  await currentRender(page);
-  assert.equal(await page.locator("#number-0").inputValue(), "0.5");
+    await goPage(page, "grade");
+    await page.locator("#number-0").fill("1");
+    await page.locator("#number-0").press("Tab");
+    await currentRender(page);
+    await goPage(page, "export");
+    // The export below must still have one stop of exposure, even though the
+    // worker already finished scoring the exact reset candidate before Cancel.
+    await page.evaluate(() => { window.__cancelFinishedFit = true; });
+    await page.locator("#fit-button").click();
+    await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent === "Fit cancelled");
+    assert.equal(await page.locator("#number-0").inputValue(), "1");
+    await currentRender(page);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator("#export-button").click(),
+    ]);
+    const exportedPath = await download.path();
+    assert.ok(exportedPath, "The repaired cube should be downloadable");
+    const exported = await readFile(exportedPath, "utf8");
+    assert.match(exported, /LUT_3D_SIZE 33/);
+    const range = exported.match(/^LUT_3D_INPUT_RANGE\s+(\S+)\s+(\S+)$/m).slice(1).map(Number);
+    assert.deepEqual(range, [-0.125, 1.125]);
+    const rows = exported.trim().split(/\r?\n/).filter(line => /^[-+0-9.eE]+\s+[-+0-9.eE]+\s+[-+0-9.eE]+$/.test(line));
+    assert.equal(rows.length, 33 ** 3);
+    for (const i of [0, 1, 32, 33, 1089, rows.length - 1]) {
+      const input = [i % 33, Math.floor(i / 33) % 33, Math.floor(i / 1089)].map(index => -0.125 + 1.25 * index / 32);
+      rows[i].split(/\s+/).map(Number).forEach((actual, channel) => {
+        assert.ok(Math.abs(actual - 2 * input[channel]) < 1e-8, `Row ${i} channel ${channel} should honor exposure and red-fastest ordering`);
+      });
+    }
+
+    // Reloading the exported artifact resets the authoritative generation and
+    // proves the repaired file remains a valid 33³ input.
+    await goSetup(page, "file");
+    await page.locator("#cube-input").setInputFiles({
+      name: "repaired.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(exported),
+    });
+    await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "repaired.cube");
+    assert.equal(await page.locator("#number-0").inputValue(), "0");
+
+    // Cancel after the first gradient starts and keep the current edit.
+    await goPage(page, "grade");
+    await setRange(page.locator("#control-groups input[type=range]").first(), 0.5);
+    await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.includes("edited"));
+    await goPage(page, "export");
+    await cancelDuringGradient(page, "WASM CPU");
+    assert.equal(await page.locator("#number-0").inputValue(), "0.5");
+    await currentRender(page);
+    await assertFixedViewport(page);
   }
 
   // Standalone and combined 1D inputs flatten to the working 3D grid.

@@ -1,7 +1,6 @@
 import "./style.css";
 import { StageDiagrams } from "./stage_diagrams";
-import { magentaRec2020PqPng } from "./slice_png";
-import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Backend, type Codec, type Control, type CubeInfo, type FitMode, type FitProgress, type Gamut, type Request, type Response, type Side, type SliceLayout, type Transfer } from "./wasm_bridge";
+import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Backend, type Codec, type Control, type CubeInfo, type FitProgress, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
 
 function byId<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 const cubeInput = byId<HTMLInputElement>("cube-input");
@@ -15,13 +14,13 @@ const resetButton = byId<HTMLButtonElement>("reset-button");
 const message = byId("message");
 const engineBadge = byId("engine-badge");
 const renderStatus = byId("render-status");
-const controlsHeading = byId("controls-heading");
+const gradePage = byId("grade-page");
+const gradePagination = byId("grade-pagination");
 const controlsRoot = byId("control-groups");
 const fitStatus = byId("fit-status");
 const fitPercent = byId("fit-percent");
 const progressBar = byId("fit-progress");
 const progressTrack = progressBar.parentElement!;
-const modeButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-mode]")];
 const pageButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-page-tab]")];
 const pagePanels = [...document.querySelectorAll<HTMLElement>("[data-page-panel]")];
 const setupButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-setup-tab]")];
@@ -34,47 +33,27 @@ const gradePrev = byId<HTMLButtonElement>("grade-prev");
 const gradeNext = byId<HTMLButtonElement>("grade-next");
 const gradePageNumber = byId<HTMLOutputElement>("grade-page-number");
 const shell = document.querySelector<HTMLElement>(".app-shell")!;
-const workbench = document.querySelector<HTMLElement>(".workbench")!;
-workbench.addEventListener("scroll", () => {
-  if (workbench.scrollLeft !== 0) workbench.scrollLeft = 0;
-}, { passive: true });
 const rangeNotice = byId("range-notice");
 const workingSize = byId<HTMLSelectElement>("working-size");
 const outputSize = byId<HTMLSelectElement>("output-size");
 const resolutionDetails = byId("resolution-details");
-const slice = byId<HTMLInputElement>("slice-j");
-const sliceValue = byId<HTMLOutputElement>("slice-j-value");
-const beforeImage = byId<HTMLImageElement>("slice-before");
-const afterImage = byId<HTMLImageElement>("slice-after");
-const editedFigure = afterImage.closest("figure")!;
-const previewPanel = document.querySelector<HTMLElement>(".preview-panel")!;
+const viewportPanel = document.querySelector<HTMLElement>(".viewport-panel")!;
 const viewport = byId<HTMLCanvasElement>("ucs-viewport");
 const vectorField = byId<HTMLInputElement>("vector-field");
 const viewportReset = byId<HTMLButtonElement>("viewport-reset");
 const worker = new Worker(new URL("./fit_worker.ts", import.meta.url), { type: "module" });
-const pixelSide = 256;
 
 let initialized = false;
-let loaded: { name: string; range: { min: CubeInfo["range_min"]; max: CubeInfo["range_max"] }; info: CubeInfo } | null = null;
-let currentSliceLayout: SliceLayout = { jMin: 0, jMax: 100, abExtent: 80 };
-let mode: FitMode = "open";
+let loadedName: string | null = null;
 let revision = 0;
 let sequence = 0;
 let uploadSequence = 0;
 let latestControls: Control[] = [];
 let activeFit: { id: number; state: "running" | "cancelling" | "publishing" } | null = null;
-let lastRender: { id: number; revision: number; slice: number; serial: number } | null = null;
-let latestRenderSerial = 0;
-let publishedRenderSerial = 0;
-let readyRender: { revision: number; slice: number } | null = null;
-let renderWanted = false;
-let renderFrame = 0;
+let renderRequest: number | null = null;
 let pendingEditFrame = 0;
 let loadRequest: number | null = null;
 let gradePending = false;
-let latestTrace: Float32Array | null = null;
-let imageGeneration = 0;
-let imageUrls: { before: string | null; after: string } | null = null;
 let viewportPoints: Float32Array = new Float32Array(0);
 let viewportFailed = false;
 let viewportYaw = -0.65;
@@ -109,11 +88,11 @@ function drawViewport() {
   if (!context) return;
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   context.clearRect(0, 0, bounds.width, bounds.height);
-  context.fillStyle = "#101319";
+  context.fillStyle = viewportFailed ? "#ff00ff" : "#101319";
   context.fillRect(0, 0, bounds.width, bounds.height);
   if (viewportPoints.length < 6) {
     delete viewport.dataset.pointCount;
-    context.fillStyle = viewportFailed ? "#ef8795" : "#a0a8b5";
+    context.fillStyle = viewportFailed ? "#101319" : "#a0a8b5";
     context.font = "12px system-ui, sans-serif";
     context.textAlign = "center";
     context.fillText(viewportFailed ? "Viewport render failed" : "Waiting for LUT preview", bounds.width / 2, bounds.height / 2);
@@ -128,16 +107,18 @@ function drawViewport() {
     const destination = [viewportPoints[i + 3], viewportPoints[i + 4], viewportPoints[i + 5]] as [number, number, number];
     points.push({ source, destination });
   }
-  const low = [0, 1, 2].map(axis => Math.min(...points.map(point => point.source[axis])));
-  const high = [0, 1, 2].map(axis => Math.max(...points.map(point => point.source[axis])));
+  // Frame both sets, even when the entire LUT maps to a single color.
+  const low = [0, 1, 2].map(axis => Math.min(...points.map(p => Math.min(p.source[axis], p.destination[axis]))));
+  const high = [0, 1, 2].map(axis => Math.max(...points.map(p => Math.max(p.source[axis], p.destination[axis]))));
   const center = low.map((value, axis) => (value + high[axis]) * 0.5) as [number, number, number];
-  const span = Math.max(...high.map((value, axis) => value - low[axis]), 1e-6);
+  const radius = (point: number[]) => Math.hypot(...point.map((value, axis) => value - center[axis]));
+  const span = Math.max(...points.map(p => Math.max(radius(p.source), radius(p.destination))), 1e-6);
   const project = (point: [number, number, number]) => project3d(point.map((value, axis) => (value - center[axis]) / span) as [number, number, number], bounds.width, bounds.height);
   context.font = "11px system-ui, sans-serif";
   context.textAlign = "left";
   const origin = project(center);
   for (let axis = 0; axis < 3; axis += 1) {
-    const end = [...center]; end[axis] += span * 0.48;
+    const end = [...center]; end[axis] += span * 0.9;
     const [x1, y1] = project(end as [number, number, number]);
     context.strokeStyle = ["#e5a5a5", "#a7c9a8", "#a6b9e2"][axis];
     context.lineWidth = 1.25;
@@ -148,7 +129,7 @@ function drawViewport() {
   const sorted = points.map(point => ({ ...point, sourceScreen: project(point.source), destinationScreen: project(point.destination) })).sort((a, b) => a.destinationScreen[2] - b.destinationScreen[2]);
   for (const point of sorted) {
     const [sx, sy] = point.sourceScreen; const [dx, dy] = point.destinationScreen;
-    if (vectorField.checked) {
+    if (vectorField.checked && Math.hypot(dx - sx, dy - sy) > 2) {
       context.strokeStyle = "rgba(224,230,240,.34)"; context.lineWidth = 0.8;
       context.beginPath(); context.moveTo(sx, sy); context.lineTo(dx, dy); context.stroke();
       const angle = Math.atan2(dy - sy, dx - sx);
@@ -177,162 +158,57 @@ function drawViewport() {
   }
 }
 
-function imageBlob(bytes: Uint8Array) {
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  return new Blob([copy], { type: "image/png" });
-}
-
-async function decodeImage(url: string) {
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-}
-
-async function swapSliceImages(before: Uint8Array, after: Uint8Array, serial: number, renderRevision: number): Promise<boolean> {
-  const next = { before: URL.createObjectURL(imageBlob(before)), after: URL.createObjectURL(imageBlob(after)) };
-  try {
-    await Promise.all([decodeImage(next.before), decodeImage(next.after)]);
-    if (renderRevision !== revision || serial < publishedRenderSerial) {
-      URL.revokeObjectURL(next.before); URL.revokeObjectURL(next.after);
-      return false;
-    }
-    beforeImage.src = next.before;
-    afterImage.src = next.after;
-    const generation = String(++imageGeneration);
-    beforeImage.dataset.imageGeneration = generation;
-    afterImage.dataset.imageGeneration = generation;
-    publishedRenderSerial = serial;
-    const old = imageUrls;
-    imageUrls = next;
-    if (old) {
-      queueMicrotask(() => { if (old.before) URL.revokeObjectURL(old.before); URL.revokeObjectURL(old.after); });
-    }
-    return true;
-  } catch (error) {
-    URL.revokeObjectURL(next.before); URL.revokeObjectURL(next.after);
-    throw error;
-  }
-}
-
-async function replaceAfterWithMagenta(serial: number): Promise<void> {
-  const url = URL.createObjectURL(imageBlob(magentaRec2020PqPng(pixelSide, pixelSide)));
-  try {
-    await decodeImage(url);
-    if (serial !== latestRenderSerial) { URL.revokeObjectURL(url); return; }
-    afterImage.src = url;
-    const generation = String(++imageGeneration);
-    beforeImage.dataset.imageGeneration = generation;
-    afterImage.dataset.imageGeneration = generation;
-    const old = imageUrls;
-    imageUrls = { before: old?.before ?? null, after: url };
-    if (old) queueMicrotask(() => URL.revokeObjectURL(old.after));
-  } catch {
-    URL.revokeObjectURL(url);
-  }
-}
-
 function setBusyControls() {
   const locked = !initialized || activeFit !== null || loadRequest !== null;
   const pending = gradePending || pendingEdits.size > 0;
-  fitButton.disabled = !loaded || locked || pending;
+  fitButton.disabled = loadedName === null || locked || pending;
   cancelButton.disabled = activeFit?.state !== "running";
   exportButton.disabled = locked || pending;
   loadButton.disabled = !initialized || activeFit?.state === "publishing";
-  workingSize.disabled = !loaded || locked;
+  workingSize.disabled = loadedName === null || locked;
   outputSize.disabled = locked;
   resetButton.disabled = locked;
-  for (const button of modeButtons) button.disabled = locked;
   for (const entry of Object.values(codecFields)) {
     entry.gamut.disabled = locked; entry.transfer.disabled = locked; entry.ei.disabled = locked;
   }
   for (const row of controlRows.values()) { row.range.disabled = locked; row.number.disabled = locked; }
 }
 
-function updateSliceLabel() {
-  const value = currentSliceLayout.jMin * (1 - Number(slice.value)) + currentSliceLayout.jMax * Number(slice.value);
-  sliceValue.value = `${Number(value.toPrecision(4))}`;
-  slice.setAttribute("aria-valuetext", `J prime ${Number(value.toPrecision(4))}`);
-}
-
-function applySliceLayout(layout: SliceLayout) {
-  currentSliceLayout = layout;
-  previewPanel.dataset.jMin = String(layout.jMin);
-  previewPanel.dataset.jMax = String(layout.jMax);
-  previewPanel.dataset.abExtent = String(layout.abExtent);
-  updateSliceLabel();
-}
-
 function formatRange(values: [number, number, number]) {
   return values.map((value, channel) => `${["R", "G", "B"][channel]} ${Number(value.toPrecision(5))}`).join(" · ");
 }
 
-function renderStatusText(gradeBackend: Backend, sliceBackend: Backend, state: "current" | "updating") {
-  return `${gradeBackend === "webgpu" ? "GPU" : "CPU"} grade · ${sliceBackend === "webgpu" ? "GPU" : "CPU"} slice · ${state}`;
-}
-
 function invalidateRender() {
-  latestRenderSerial += 1;
+  renderRequest = null;
   renderStatus.dataset.targetRevision = String(revision);
-  previewPanel.setAttribute("aria-busy", "true");
-  readyRender = null;
-  delete renderStatus.dataset.gradeBackend;
-  delete renderStatus.dataset.sliceBackend;
-  editedFigure.classList.add("updating");
-  latestTrace = null;
-  updateDiagrams();
-  if (loaded) renderStatus.textContent = "Updating…";
+  viewportPanel.setAttribute("aria-busy", "true");
+  renderStatus.textContent = "Updating preview…";
   setBusyControls();
 }
 
-function queueRender() {
-  if (!initialized) return;
-  const coordinate = Number(slice.value);
-  if (lastRender) {
-    renderWanted = lastRender.revision !== revision || lastRender.slice !== coordinate;
-    return;
-  }
-  if (readyRender?.revision === revision && readyRender.slice === coordinate && pendingEdits.size === 0 && !gradePending) {
-    renderWanted = false;
-    previewPanel.setAttribute("aria-busy", "false");
-    editedFigure.classList.remove("updating");
-    renderStatus.textContent = renderStatusText(renderStatus.dataset.gradeBackend === "webgpu" ? "webgpu" : "wasm", renderStatus.dataset.sliceBackend === "webgpu" ? "webgpu" : "wasm", "current");
-    return;
-  }
-  renderWanted = true;
-  if (renderFrame || activeFit !== null || loadRequest !== null || gradePending) return;
-  renderFrame = requestAnimationFrame(() => {
-    renderFrame = 0;
-    if (!renderWanted || lastRender || activeFit !== null || loadRequest !== null || gradePending) return;
-    const requestedSlice = Number(slice.value);
-    renderWanted = false;
-    latestRenderSerial += 1;
-    lastRender = { id: send({ type: "render", side: pixelSide, slice: requestedSlice }), revision, slice: requestedSlice, serial: latestRenderSerial };
-  });
+// The worker sends authoritative controls before we request their preview.
+// An edit can supersede the reply even before the next animation frame.
+function requestRender() {
+  if (pendingEdits.size === 0) renderRequest = send({ type: "render" });
 }
 
 function changeGrade(action: Action) {
   revision += 1;
   gradePending = true;
   invalidateRender();
-  if (loaded && message.classList.contains("error-message")) status("Updating Grade settings.");
+  if (message.classList.contains("error-message")) status("Grade settings updated.");
   send(action);
-  setBusyControls();
 }
 
-function renderError(text: string, serial = latestRenderSerial) {
-  readyRender = null;
-  latestTrace = null;
+function renderError(text: string) {
+  renderRequest = null;
   viewportPoints = new Float32Array(0);
   viewportFailed = true;
+  delete renderStatus.dataset.renderRevision;
+  viewportPanel.setAttribute("aria-busy", "false");
   drawViewport();
   updateDiagrams();
-  editedFigure.classList.remove("updating");
-  previewPanel.setAttribute("aria-busy", "true");
-  void replaceAfterWithMagenta(serial).finally(() => {
-    if (serial === latestRenderSerial) previewPanel.setAttribute("aria-busy", "false");
-  });
-  renderStatus.textContent = "Render failed";
+  renderStatus.textContent = "Grade render failed";
   status(text, true);
   setBusyControls();
 }
@@ -380,7 +256,8 @@ function sourceDescription(info: CubeInfo) {
 }
 
 function updateDiagrams() {
-  diagrams.update(latestControls.map(control => ({ ...control, value: pendingEdits.get(control.index) ?? control.value })), latestTrace);
+  if (gradePage.hidden || diagramsPanel.hidden) return;
+  diagrams.update(latestControls.map(control => ({ ...control, value: pendingEdits.get(control.index) ?? control.value })), viewportPoints);
 }
 
 const codecFields = Object.fromEntries((['input', 'output'] as const).map(side => [side, {
@@ -434,7 +311,7 @@ for (const side of ["input", "output"] as const) {
 }
 
 function title(name: string) {
-  return name.replace(/^warp_|^toning_|^output_/, "").replace(/_/g, " ").replace(/\b\w/g, char => char.toUpperCase()).replace(/^Cr /, "CR ").replace(/^Yb /, "YB ");
+  return name.replace(/^warp_|^toning_/, "").replace(/_/g, " ").replace(/\b\w/g, char => char.toUpperCase()).replace(/^Cr /, "CR ").replace(/^Yb /, "YB ");
 }
 
 function unit(name: string) {
@@ -476,6 +353,7 @@ function queueEdits(edits: Array<{ index: number; value: number }>) {
   }
   if (!pendingEdits.size) return;
   invalidateRender();
+  updateDiagrams();
   if (!pendingEditFrame) pendingEditFrame = requestAnimationFrame(flushEdits);
 }
 
@@ -485,24 +363,15 @@ function showPage(page: string) {
     if (button.dataset.pageTab === page) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
   }
-  for (const panel of pagePanels) {
-    panel.hidden = panel.dataset.pagePanel !== page;
-    if (panel.dataset.pagePanel === page) panel.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }
-  // Page activation is vertical. Keep the workbench at its horizontal origin.
-  workbench.scrollLeft = 0;
-  if (page === "grade") { gradeView = "controls"; showGradePage(); }
-  else { diagramsPanel.hidden = false; for (const card of diagramCards) card.hidden = false; showDiagram(); }
+  for (const panel of pagePanels) panel.hidden = panel.dataset.pagePanel !== page;
+  if (page === "grade") showGradePage();
 }
 
-function showDiagram() {
-  const stage = gradeStage.value;
-  const name = stage === "Warp" ? "warp"
-    : ["Tone", "Toning", "Black Level"].includes(stage) ? "tone"
-      : stage === "Output" && mode === "display" ? "output"
-        : ["Saturation", "Compression"].includes(stage) ? null : "linear";
-  if (diagramCards.some(card => !card.hidden && card.dataset.diagram !== name)) diagrams.cancelDrag();
-  for (const card of diagramCards) card.hidden = name === null || card.dataset.diagram !== name;
+function diagramName(stage: string) {
+  if (stage === "Warp") return "warp";
+  if (["Tone", "Toning", "Black Level"].includes(stage)) return "tone";
+  if (stage === "Linear") return "linear";
+  return null;
 }
 
 function gradeBatch() {
@@ -515,33 +384,26 @@ function gradeBatch() {
 }
 
 function showGradePage() {
+  const name = diagramName(gradeStage.value);
+  if (!name) gradeView = "controls";
   const showingDiagram = gradeView === "diagram";
-  const gradeActive = !pagePanels.find(panel => panel.dataset.pagePanel === "grade")?.hidden;
+  diagramToggle.hidden = !name;
   diagramToggle.setAttribute("aria-pressed", String(showingDiagram));
   diagramToggle.textContent = showingDiagram ? "Show sliders" : "Show diagram";
-  controlsRoot.hidden = gradeActive && showingDiagram;
-  diagramsPanel.hidden = gradeActive && !showingDiagram;
-  gradePrev.hidden = gradeActive && showingDiagram;
-  gradeNext.hidden = gradeActive && showingDiagram;
-  gradePageNumber.hidden = gradeActive && showingDiagram;
-  for (const panel of diagramCards) panel.hidden = gradeActive ? !showingDiagram || panel.dataset.diagram !== stageDiagramName() : false;
+  controlsRoot.hidden = gradePagination.hidden = showingDiagram;
+  diagramsPanel.hidden = !showingDiagram;
+  for (const card of diagramCards) card.hidden = card.dataset.diagram !== name;
+  if (showingDiagram) {
+    updateDiagrams();
+    return;
+  }
   const { controls, size, page, pages } = gradeBatch();
   const shown = new Set(controls.slice(page * size, (page + 1) * size).map(control => control.index));
   for (const [index, entry] of controlRows) entry.row.hidden = !shown.has(index);
   gradePrev.disabled = page === 0;
   gradeNext.disabled = page + 1 >= pages;
-  const label = `${page + 1} / ${pages}`;
-  if (gradePageNumber.value !== label) gradePageNumber.value = label;
-  workbench.scrollLeft = 0;
-  requestAnimationFrame(() => { workbench.scrollLeft = 0; });
-}
-
-function stageDiagramName() {
-  const stage = gradeStage.value;
-  return stage === "Warp" ? "warp"
-    : ["Tone", "Toning", "Black Level"].includes(stage) ? "tone"
-      : stage === "Output" && mode === "display" ? "output"
-        : ["Saturation", "Compression"].includes(stage) ? null : "linear";
+  const pageText = `${page + 1} / ${pages}`;
+  if (gradePageNumber.value !== pageText) gradePageNumber.value = pageText;
 }
 
 function focusControl(index: number, touch: boolean) {
@@ -549,8 +411,9 @@ function focusControl(index: number, touch: boolean) {
   if (!entry) return;
   gradeStage.value = entry.meta.stage;
   gradeAnchor = latestControls.filter(control => control.stage === entry.meta.stage).findIndex(control => control.index === index);
-  showDiagram();
-  showPage("grade");
+  gradeView = "controls";
+  showGradePage();
+  gradePage.scrollTop = 0;
   (touch ? entry.range : entry.number).focus({ preventScroll: true });
 }
 
@@ -582,8 +445,6 @@ function showControls(controls: Control[]) {
       row.append(text, range, number); controlsRoot.append(row);
       controlRows.set(control.index, { row, range, number, meta: control });
     }
-    showDiagram();
-    requestAnimationFrame(showDiagram);
     showGradePage();
   }
   for (const control of controls) {
@@ -605,75 +466,38 @@ function download(contents: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${loaded?.name.replace(/\.cube$/i, "") || "LUT"}-repaired.cube`;
+  link.download = `${loadedName?.replace(/\.cube$/i, "") || "LUT"}-repaired.cube`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-async function presentRendered(data: Extract<Response, { type: "rendered" }>, render: NonNullable<typeof lastRender>) {
-  try {
-    const swapped = await swapSliceImages(data.before, data.after, render.serial, render.revision);
-    if (!swapped || render.revision !== revision || pendingEdits.size) {
-      if (renderWanted) queueRender();
-      return;
-    }
-    applySliceLayout(data.sliceLayout);
-    viewportPoints = data.viewport;
-    viewportFailed = false;
-    drawViewport();
-    latestTrace = data.trace;
-    readyRender = { revision: render.revision, slice: render.slice };
-    const currentSlice = render.slice === Number(slice.value) && !renderWanted;
-    renderStatus.dataset.displayedSlice = String(render.slice);
-    renderStatus.dataset.renderRevision = String(render.revision);
-    previewPanel.setAttribute("aria-busy", String(!currentSlice));
-    if (currentSlice) editedFigure.classList.remove("updating");
-    updateDiagrams();
-    renderStatus.dataset.gradeBackend = data.gradeBackend;
-    renderStatus.dataset.sliceBackend = data.sliceBackend;
-    renderStatus.textContent = renderStatusText(data.gradeBackend, data.sliceBackend, currentSlice ? "current" : "updating");
-    setBusyControls();
-  } catch (error) {
-    if (render.revision !== revision || render.slice !== Number(slice.value) || renderWanted) {
-      renderWanted = true;
-      queueRender();
-    } else if (render.serial === latestRenderSerial) {
-      renderError(error instanceof Error ? `Could not decode the new slice images: ${error.message}` : "Could not decode the new slice images.", render.serial);
-    }
-  }
 }
 
 function response(event: MessageEvent<Response>) {
   const data = event.data;
   if (data.type === "ready") {
     initialized = true;
-    applySliceLayout(data.sliceLayout);
     renderStatus.dataset.targetRevision = String(revision);
     engineBadge.textContent = "WASM ready";
     engineBadge.dataset.state = "ready";
     showControls(data.controls);
-    queueRender();
+    requestRender();
     return;
   }
-  const matchesRender = (data.type === "rendered" || (data.type === "error" && data.operation === "render")) && data.id === lastRender?.id;
-  const render = matchesRender ? lastRender : null;
-  if (matchesRender) lastRender = null;
   if (data.type === "error" && data.operation === "init") {
     engineBadge.textContent = "Engine unavailable"; engineBadge.dataset.state = "error";
     renderError(data.message);
     return;
   }
-  if (data.revision !== revision) {
-    if (matchesRender && renderWanted) queueRender();
-    return;
+  if (data.revision !== revision) return;
+  if (data.type === "rendered" || (data.type === "error" && data.operation === "render")) {
+    if (data.id !== renderRequest || pendingEdits.size) return;
+    renderRequest = null;
   }
   switch (data.type) {
     case "loaded":
       if (data.id !== loadRequest) return;
       loadRequest = null;
       gradePending = false;
-      applySliceLayout(data.sliceLayout);
-      loaded = { name: data.name, range: { min: data.info.range_min, max: data.info.range_max }, info: data.info };
+      loadedName = data.name;
       fileName.textContent = data.name;
       workingSize.value = String(data.info.size);
       outputSize.value = String(data.info.output_size);
@@ -686,36 +510,34 @@ function response(event: MessageEvent<Response>) {
       ].filter(Boolean).join(" ");
       showControls(data.controls);
       updateFit(0, "Ready to fit"); status("LUT loaded. Fit the controls or start editing.");
-      queueRender();
+      requestRender();
       break;
     case "resolution":
-      if (loaded) loaded.info = { ...loaded.info, ...data.info };
       workingSize.value = String(data.info.working_size);
       outputSize.value = String(data.info.output_size);
       resolutionDetails.textContent = `Working ${data.info.working_size}³ · output ${data.info.output_size}³ · ${data.info.working_rows.toLocaleString()} working vertices`;
       if (data.kind === "working") {
         updateFit(0, "Working grid changed · ready to refit");
         status("Working grid changed. Fit the controls or continue editing.");
-        invalidateRender();
-        queueRender();
+        gradePending = false;
+        setBusyControls();
+        requestRender();
       } else status(`Output grid set to ${data.info.output_size}³.`);
       break;
     case "controls":
       gradePending = false;
-      applySliceLayout(data.sliceLayout);
       showControls(data.controls);
       if (data.loss !== null) updateFit(1, lossLabel(data.loss));
       setBusyControls();
-      queueRender();
+      requestRender();
       break;
     case "edit-rejected":
       gradePending = false;
-      applySliceLayout(data.sliceLayout);
       showControls(data.controls);
       updateFit(data.loss === null ? 0 : 1, data.loss === null ? "Edit rejected" : lossLabel(data.loss));
       status(data.message, true);
       setBusyControls();
-      queueRender();
+      requestRender();
       break;
     case "progress":
       if (data.id === activeFit?.id && activeFit.state === "running") {
@@ -732,39 +554,41 @@ function response(event: MessageEvent<Response>) {
       break;
     case "fitted":
       if (data.id !== activeFit?.id || activeFit.state !== "publishing") return;
-      applySliceLayout(data.sliceLayout);
       activeFit = null; showControls(data.controls);
       updateFit(1, `${lossLabel(data.loss)} · ${data.backend === "webgpu" ? "WebGPU" : "WASM CPU"}`);
-      status("Fit applied. Adjust the controls or export the repaired cube."); setBusyControls(); queueRender();
+      status("Fit applied. Adjust the controls or export the repaired cube."); setBusyControls(); requestRender();
       break;
     case "cancelled":
       if (activeFit?.state !== "cancelling") return;
-      activeFit = null; updateFit(0, "Fit cancelled"); status("Fit cancelled."); setBusyControls(); queueRender();
+      activeFit = null; updateFit(0, "Fit cancelled"); status("Fit cancelled."); setBusyControls(); requestRender();
       break;
     case "rendered":
-      if (!render || pendingEdits.size) { if (pendingEdits.size) renderWanted = true; if (renderWanted) queueRender(); return; }
-      void presentRendered(data, render);
+      viewportPoints = data.viewport;
+      viewportFailed = false;
+      drawViewport();
+      updateDiagrams();
+      renderStatus.dataset.renderRevision = String(data.revision);
+      renderStatus.textContent = "Preview current";
+      viewportPanel.setAttribute("aria-busy", "false");
       break;
     case "exported": download(data.contents); status("Repaired cube exported."); break;
     case "error":
-      if (data.operation === "render") {
-        if (render && (render.slice !== Number(slice.value) || renderWanted || pendingEdits.size)) {
-          renderWanted = true;
-          queueRender();
-        } else if (render) renderError(data.message, render.serial);
+      if (data.operation === "render") renderError(data.message);
+      else if (data.operation === "fit") { if (data.id !== activeFit?.id) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); requestRender(); }
+      else if (data.operation === "load") { loadRequest = null; gradePending = false; status(data.message, true); setBusyControls(); requestRender(); }
+      else if (data.operation === "resolution") {
+        gradePending = false;
+        status(data.message, true);
+        requestRender();
       }
-      else if (data.operation === "fit") { if (data.id !== activeFit?.id) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); queueRender(); }
-      else if (data.operation === "load") { loadRequest = null; gradePending = false; status(data.message, true); setBusyControls(); queueRender(); }
-      else if (data.operation === "resolution") status(data.message, true);
       else if (data.operation === "export") status(data.message, true);
       else {
-        if (["mode", "codec", "edit", "reset"].includes(data.operation)) gradePending = false;
+        if (["codec", "edit", "reset"].includes(data.operation)) gradePending = false;
         renderError(data.message);
       }
       setBusyControls();
       break;
   }
-  if (matchesRender && renderWanted) queueRender();
 }
 
 worker.addEventListener("message", response);
@@ -841,6 +665,7 @@ for (const button of pageButtons) button.addEventListener("click", () => showPag
 workingSize.addEventListener("change", () => {
   flushEdits();
   revision += 1;
+  gradePending = true;
   invalidateRender();
   updateFit(0, "Working grid changed · ready to refit");
   status("Updating working grid…");
@@ -857,9 +682,15 @@ for (const button of setupButtons) button.addEventListener("click", () => {
   }
   for (const panel of setupPanels) panel.hidden = panel.dataset.setupPanel !== button.dataset.setupTab;
 });
-gradeStage.addEventListener("change", () => { gradeAnchor = 0; showGradePage(); });
+gradeStage.addEventListener("change", () => {
+  diagrams.cancelDrag();
+  gradeAnchor = 0;
+  gradePage.scrollTop = 0;
+  showGradePage();
+});
 diagramToggle.addEventListener("click", () => {
   diagrams.cancelDrag();
+  gradePage.scrollTop = 0;
   gradeView = gradeView === "controls" ? "diagram" : "controls";
   showGradePage();
 });
@@ -886,10 +717,16 @@ function fitKeyboardViewport() {
   const editing = document.activeElement instanceof HTMLInputElement && document.activeElement.type === "number";
   const reduced = visualViewport && editing && visualViewport.scale === 1 && visualViewport.height + 1 < window.innerHeight;
   shell.toggleAttribute("data-keyboard", Boolean(reduced));
-  if (reduced) shell.style.setProperty("--visible-height", `${visualViewport.height}px`);
-  else shell.style.removeProperty("--visible-height");
+  if (reduced) {
+    shell.style.setProperty("--visible-height", `${visualViewport.height}px`);
+    shell.style.setProperty("--visible-top", `${visualViewport.offsetTop}px`);
+  } else {
+    shell.style.removeProperty("--visible-height");
+    shell.style.removeProperty("--visible-top");
+  }
 }
 visualViewport?.addEventListener("resize", () => { diagrams.cancelDrag(); fitKeyboardViewport(); });
+visualViewport?.addEventListener("scroll", fitKeyboardViewport);
 shell.addEventListener("focusin", fitKeyboardViewport);
 shell.addEventListener("focusout", () => requestAnimationFrame(fitKeyboardViewport));
 const preventBrowserGesture = (event: Event) => event.preventDefault();
@@ -930,40 +767,11 @@ cubeInput.addEventListener("change", () => {
       diagrams.cancelDrag();
       flushEdits(); activeFit = null; revision += 1;
       loadRequest = send({ type: "load", name: file.name, text: contents });
-      invalidateRender(); status("Opening LUT…");
+      invalidateRender(); status("Loading LUT…");
     } catch (error) { if (selection === uploadSequence) status(error instanceof Error ? error.message : String(error), true); }
   })();
 });
 
-for (const button of modeButtons) button.addEventListener("click", () => {
-  const next = button.dataset.mode as FitMode;
-  if (next === mode) return;
-  diagrams.cancelDrag();
-  flushEdits(); mode = next;
-  modeButtons.forEach(item => {
-    item.setAttribute("aria-pressed", String(item === button));
-  });
-  if (mode === "open" && gradeStage.value === "Output") { gradeStage.value = "Linear"; gradeAnchor = 0; }
-  showDiagram();
-  controlsHeading.textContent = `${mode === "open" ? "Open" : "Display"} controls`;
-  byId("mode-description").textContent = mode === "open" ? "Scene-linear fit" : "AP1 limiting · ACES 2.0 Rec.709 BT.1886";
-  updateFit(0, "Ready to fit");
-  changeGrade({ type: "mode", mode });
-});
-
-slice.addEventListener("input", () => {
-  updateSliceLabel();
-  queueRender();
-  const current = readyRender?.revision === revision && readyRender.slice === Number(slice.value) && !renderWanted;
-  previewPanel.setAttribute("aria-busy", String(!current));
-  if (readyRender?.revision === revision && !current)
-    renderStatus.textContent = "Updating slice · showing latest finished result";
-  else if (current) editedFigure.classList.remove("updating");
-});
-slice.addEventListener("change", () => {
-  updateSliceLabel();
-  if (readyRender?.revision !== revision || readyRender.slice !== Number(slice.value)) queueRender();
-});
 fitButton.addEventListener("click", () => {
   if (fitButton.disabled) return;
   diagrams.cancelDrag();
@@ -975,11 +783,10 @@ cancelButton.addEventListener("click", () => {
   if (activeFit?.state !== "running") return;
   activeFit.state = "cancelling";
   revision += 1; send({ type: "cancel" });
-  renderStatus.dataset.targetRevision = String(revision);
+  invalidateRender();
   updateFit(0, "Cancelling…"); status("Cancelling fit…"); setBusyControls();
 });
 resetButton.addEventListener("click", () => { diagrams.cancelDrag(); flushEdits(); updateFit(0, "Controls reset"); changeGrade({ type: "reset" }); });
 exportButton.addEventListener("click", () => { if (!exportButton.disabled) send({ type: "export" }); });
 
-updateSliceLabel(); showDiagram();
 updateDiagrams(); setBusyControls();

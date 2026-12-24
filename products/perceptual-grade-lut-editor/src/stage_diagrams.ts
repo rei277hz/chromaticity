@@ -5,7 +5,6 @@ type Edit = { index: number; value: number };
 type Hooks = { edit: (edits: Edit[]) => void; focus: (index: number, touch: boolean) => void };
 type Handle = { point: Point; name: string; indices: number[]; drag: (point: Point) => Edit[]; radius?: number };
 const DEG = Math.PI / 180;
-const WHITE = [0.3127, 0.3290] as const;
 const ANCHORS = ["red", "yellow", "green", "cyan", "blue", "magenta"];
 const INK = "#cbd0da";
 const MUTED = "#858c98";
@@ -14,11 +13,8 @@ const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, v
 const wrapAngle = (degrees: number) => ((degrees + 540) % 360) - 180;
 const plus = (a: Point, b: Point): Point => [a[0] + b[0], a[1] + b[1]];
 const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
-const mul = (a: Point, factor: number): Point => [a[0] * factor, a[1] * factor];
-const dot = (a: Point, b: Point) => a[0] * b[0] + a[1] * b[1];
 const position = (origin: Point, degrees: number, radius: number) => plus(origin, [Math.cos(degrees * DEG) * radius, -Math.sin(degrees * DEG) * radius]);
 const bearing = (a: Point, b: Point) => Math.atan2(a[1] - b[1], b[0] - a[0]) / DEG;
-const xy = ([x, y, z]: number[]): Point => [x / (x + y + z), y / (x + y + z)];
 const label = (context: CanvasRenderingContext2D, point: Point, text: string, color = MUTED) => {
   context.fillStyle = color; context.font = "10px system-ui"; context.fillText(text, point[0], point[1]);
 };
@@ -39,17 +35,17 @@ function grid(context: CanvasRenderingContext2D, x0: number, y0: number, width: 
 }
 
 export class StageDiagrams {
-  private readonly canvases = ["linear-diagram", "warp-diagram", "tone-diagram", "output-diagram"].map(id => document.getElementById(id) as HTMLCanvasElement);
-  private readonly readouts = ["linear-diagram-value", "warp-diagram-value", "tone-diagram-value", "output-diagram-value"].map(id => document.getElementById(id)!);
-  private readonly handles: Handle[][] = [[], [], [], []];
+  private readonly canvases = ["linear-diagram", "warp-diagram", "tone-diagram"].map(id => document.getElementById(id) as HTMLCanvasElement);
+  private readonly readouts = ["linear-diagram-value", "warp-diagram-value", "tone-diagram-value"].map(id => document.getElementById(id)!);
+  private readonly handles: Handle[][] = [[], [], []];
   private settings = new Map<string, Control>();
-  private trace: Float32Array | null = null;
-  private selected = [-1, -1, -1, -1];
+  private trace: Float32Array = new Float32Array(0);
+  private selected = [-1, -1, -1];
   private drag: { canvas: HTMLCanvasElement; stage: number; id: number; press: Point; handle: Handle; original: Edit[]; moved: boolean; touch: boolean } | null = null;
 
   constructor(private readonly hooks: Hooks) {
     this.canvases.forEach((canvas, stage) => {
-      canvas.setAttribute("aria-label", ["Linear vectorscope and axis handles", "Warp hue and density anchors", "Tone, Black Level and Toning control landmarks", "F9 display thresholds and shared AP1 limiter"][stage]);
+      canvas.setAttribute("aria-label", ["Linear vectorscope and Grade vectors", "Warp hue and density anchors", "Tone, Black Level and Toning control landmarks"][stage]);
       canvas.addEventListener("pointerdown", event => this.press(event, stage));
       canvas.addEventListener("pointermove", event => this.move(event, stage));
       canvas.addEventListener("pointerup", event => { if (this.drag?.id === event.pointerId) this.finish(false); });
@@ -70,9 +66,9 @@ export class StageDiagrams {
     });
   }
 
-  update(controls: Control[], trace: Float32Array | null) {
+  update(controls: Control[], viewport: Float32Array) {
     this.settings = new Map(controls.map(control => [control.name, control]));
-    this.trace = trace;
+    this.trace = viewport;
     this.canvases.forEach((canvas, stage) => this.draw(canvas, stage));
   }
 
@@ -157,7 +153,6 @@ export class StageDiagrams {
     if (stage === 0) this.linear(context);
     if (stage === 1) this.warp(context);
     if (stage === 2) this.tone(context);
-    if (stage === 3) this.output(context);
   }
 
   private linear(context: CanvasRenderingContext2D) {
@@ -167,19 +162,24 @@ export class StageDiagrams {
     line(context, [[24, origin[1]], [336, origin[1]]]);
     line(context, [[origin[0], 15], [origin[0], 194]]);
     const sample = this.trace;
-    if (sample) {
-      for (let i = 0; i + 3 < sample.length; i += 4 * 56) {
-        if (sample[i + 3] < 0.5) continue;
-        const [r, g, b] = [clamp(sample[i]), clamp(sample[i + 1]), clamp(sample[i + 2])];
-        const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const cb = (b - y) / 1.8556;
-        const cr = (r - y) / 1.5748;
-        context.fillStyle = `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)} / .30)`;
-        context.fillRect(origin[0] + cb * radius / 0.65, origin[1] - cr * radius / 0.65, 2, 2);
+    if (sample.length >= 6) {
+      let extent = 1e-6;
+      for (let i = 0; i + 5 < sample.length; i += 6) {
+        extent = Math.max(extent, Math.hypot(sample[i + 1], sample[i + 2]), Math.hypot(sample[i + 4], sample[i + 5]));
+      }
+      const project = (a: number, b: number): Point => [origin[0] + radius * a / extent, origin[1] - radius * b / extent];
+      for (let i = 0; i + 5 < sample.length; i += 6) {
+        const source = project(sample[i + 1], sample[i + 2]);
+        const destination = project(sample[i + 4], sample[i + 5]);
+        line(context, [source, destination], "rgba(224,230,240,.38)", 0.8);
+        ring(context, source, 1.8, "#c1c9d5");
+        const hue = (Math.atan2(sample[i + 5], sample[i + 4]) * 180 / Math.PI + 360) % 360;
+        context.fillStyle = `hsl(${hue} 72% 58%)`;
+        context.beginPath(); context.arc(destination[0], destination[1], 2.1, 0, Math.PI * 2); context.fill();
       }
     }
-    label(context, [309, 120], "Cb"); label(context, [186, 24], "Cr");
-    label(context, [20, 205], "Slice trace in RGB code values");
+    label(context, [309, 120], "a′"); label(context, [186, 24], "b′");
+    label(context, [20, 205], "LUT and Grade · UCS chroma");
     for (const [axis, base, caption] of [["cr", 102, "Cyan–red"], ["yb", -12, "Yellow–blue"]] as const) {
       const spread = this.value(`${axis}_spread`);
       const heading = this.value(`${axis}_heading`);
@@ -260,44 +260,5 @@ export class StageDiagrams {
     };
     axis("a", INK, -4); axis("b", MUTED, 4);
     label(context, [left, 212], "Toning control profile · a / b");
-  }
-
-  private output(context: CanvasRenderingContext2D) {
-    const nativeAp1 = [[0.66245418, 0.13400421, 0.15618769], [0.27222872, 0.67408177, 0.05368952], [-0.00557465, 0.00406073, 1.0103391]];
-    const rgbToXyz = (rgb: number[]) => nativeAp1.map(row => row.reduce((sum, v, i) => sum + v * rgb[i], 0));
-    const location = (p: Point): Point => [105 + 181 * p[0], 180 - 181 * p[1]];
-    const primaries: Point[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(rgb => location(xy(rgbToXyz(rgb))));
-    const origin = location(xy(rgbToXyz([1, 1, 1])));
-    const left = 110, right = 270, top = 18, bottom = 180;
-    grid(context, left, top, right - left, bottom - top, 5, 5);
-    line(context, [...primaries, primaries[0]], INK);
-    ring(context, origin, 4, MUTED);
-    const sum = rgbToXyz([1, 1, 1]).reduce((a, b) => a + b);
-    const limit = this.value("output_shared_limit", 1);
-    ["cyan", "magenta", "yellow"].forEach((hue, i) => {
-      const secondary = location(xy(rgbToXyz([0, 1, 2].map(j => Number(i !== j)))));
-      const ray = minus(secondary, origin);
-      const length = Math.hypot(...ray);
-      const direction = mul(ray, 1 / length);
-      const normal: Point = [-direction[1], direction[0]];
-      const share = nativeAp1.reduce((s, row) => s + row[i], 0) / sum;
-      const radial = (deficit: number) => deficit * (1 - share) / (1 - share * deficit);
-      const fromRadius = (r: number) => r / (1 - share + share * r);
-      const outer = 29;
-      const end = plus(secondary, mul(direction, outer));
-      line(context, [origin, secondary], MUTED); line(context, [secondary, end], MUTED, 1, true);
-      label(context, plus(end, [5, 3]), hue[0].toUpperCase());
-      const threshold = `output_${hue}_threshold`;
-      const thresholdCenter = plus(plus(origin, mul(ray, radial(this.value(threshold, 0.8)))), mul(normal, 5));
-      const limitCenter = plus(plus(secondary, mul(direction, outer * (radial(limit) - 1) / (radial(2) - 1))), mul(normal, -7));
-      this.handle(3, context, thresholdCenter, `${hue} threshold`, [threshold], point => [fromRadius(clamp(dot(minus(point, origin), direction) / length))]);
-      ring(context, limitCenter, 4, MUTED);
-    });
-    const start = 110, width = 160, y = 204;
-    line(context, [[start, y], [start + width, y]], MUTED);
-    label(context, [24, y + 3], "Shared limit");
-    const limitName = "output_shared_limit";
-    this.handle(3, context, [start + width * (limit - 1), y], "Shared output limit", [limitName], point => [1 + clamp((point[0] - start) / width)]);
-    label(context, [20, 28], "AP1 · polynomial shoulder");
   }
 }

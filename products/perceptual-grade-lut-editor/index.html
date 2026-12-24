@@ -20,43 +20,14 @@
       </nav>
 
       <div class="workbench">
-        <section id="editor-visuals" class="editor-visuals" aria-label="3D grade viewport and secondary previews">
-          <article class="panel viewport-panel" aria-label="Interactive modCAM16-UCS grade viewport">
+        <section id="editor-visuals" class="editor-visuals" aria-label="3D grade viewport">
+          <article class="panel viewport-panel" aria-label="Interactive modCAM16-UCS LUT and Grade viewport" aria-busy="true">
             <header class="viewport-header"><strong>modCAM16-UCS</strong><label><input id="vector-field" type="checkbox" checked /> Vectors</label><button id="viewport-reset" class="button" type="button">Reset view</button></header>
-            <canvas id="ucs-viewport" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -" aria-label="Turntable 3D UCS viewport. Drag to orbit, scroll or pinch to zoom, or use arrow keys and plus or minus."></canvas>
-            <small class="viewport-help">Drag to orbit · scroll or pinch to zoom · hollow source · filled graded</small>
-          </article>
-          <article class="panel preview-panel" aria-label="Constant-lightness modCAM16-UCS LUT slices in Rec.2020 PQ" aria-busy="false">
-            <div class="slice-grid">
-              <figure><div class="slice-image"><img id="slice-before" width="256" height="256" alt="Uploaded LUT slice" /></div><figcaption>Before</figcaption></figure>
-              <figure><div class="slice-image"><img id="slice-after" width="256" height="256" alt="Edited LUT slice" /></div><figcaption>After</figcaption></figure>
-            </div>
-            <label class="slice-footer" title="Constant J′ with a′ increasing right and b′ increasing up. Colors are decoded through the selected output codec, converted to linear Rec.2020, and encoded with ST 2084 PQ.">
-              <span>J′ slice</span><input id="slice-j" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="modCAM16-UCS J prime slice" /><output id="slice-j-value" for="slice-j">50</output>
-              <small class="slice-note">a′ → · b′ ↑ · shaded area = outside input domain</small>
-            </label>
-          </article>
-          <article id="diagrams-panel" class="panel diagrams-panel" aria-label="Stage diagram">
-            <div class="diagram-card" data-diagram="linear">
-              <div class="diagram-title">Linear vectorscope</div>
-              <div class="diagram-plot"><canvas id="linear-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-value" id="linear-diagram-value">Neutral</div>
-            </div>
-            <div class="diagram-card" data-diagram="warp" hidden>
-              <div class="diagram-title">Warp plane</div>
-              <div class="diagram-plot"><canvas id="warp-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-value" id="warp-diagram-value">Red anchor</div>
-            </div>
-            <div class="diagram-card" data-diagram="tone" hidden>
-              <div class="diagram-title">Tone / Black Level / Toning</div>
-              <div class="diagram-plot"><canvas id="tone-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-value" id="tone-diagram-value">Reset curve</div>
-            </div>
-            <div class="diagram-card" data-diagram="output" id="output-diagram-card" hidden>
-              <div class="diagram-title">Display output · F9 limiter</div>
-              <div class="diagram-plot"><canvas id="output-diagram" width="360" height="220"></canvas></div>
-              <div class="diagram-value" id="output-diagram-value">AP1 limits</div>
-            </div>
+            <div class="viewport-canvas-wrap"><canvas id="ucs-viewport" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -" aria-label="Turntable 3D UCS viewport. Drag to orbit, scroll or pinch to zoom, or use arrow keys and plus or minus."></canvas></div>
+            <small class="viewport-help">
+              <span class="legend"><span>○ LUT</span><span>● Grade</span></span>
+              <span>Drag to orbit · scroll or pinch to zoom</span>
+            </small>
           </article>
         </section>
 
@@ -71,14 +42,8 @@
               <!-- iOS Files may have no registered type for a .cube file. The parser checks its contents. -->
               <input id="cube-input" type="file" hidden />
               <button id="load-button" class="button" type="button" disabled>Load .cube</button>
-              <div class="file-copy"><strong id="file-name">Identity preview</strong><span id="file-details">Grade and export an identity LUT, or load a .cube file</span></div>
+              <div class="file-copy"><strong id="file-name">Identity preview</strong><span id="file-details">Grade and export without a file</span></div>
             </div>
-            <div class="mode-toggle" role="group" aria-label="Fit mode">
-              <span>Fit mode</span>
-              <button class="nav-button" type="button" data-mode="open" aria-pressed="true" disabled>Open</button>
-              <button class="nav-button" type="button" data-mode="display" aria-pressed="false" disabled>Display</button>
-            </div>
-            <div id="mode-description" class="muted">Scene-linear fit</div>
             <label class="resolution-field">Working grid<select id="working-size" disabled><option value="17">17³</option><option value="33" selected>33³</option><option value="65">65³</option></select></label>
             <div id="resolution-details" class="muted">Working 33³ · output 33³ · identity source</div>
             <div id="range-notice" class="notice" role="status" hidden></div>
@@ -97,12 +62,29 @@
 
         <section id="grade-page" class="panel editor-page grade-page" data-page-panel="grade" aria-labelledby="controls-heading" hidden>
           <div class="panel-heading grade-heading">
-            <h2 id="controls-heading">Open controls</h2>
+            <h2 id="controls-heading">Grade</h2>
             <select id="grade-stage" aria-label="Grade stage" disabled><option>Linear</option></select>
-            <button id="diagram-toggle" class="button" type="button" aria-pressed="false">Show diagram</button>
+            <button id="diagram-toggle" class="button" type="button" aria-pressed="false" aria-controls="diagrams-panel control-groups">Show diagram</button>
             <button id="reset-button" class="button" type="button" disabled>Reset</button>
           </div>
           <div id="control-groups" class="control-groups" aria-label="Controls on this page"></div>
+          <article id="diagrams-panel" class="diagrams-panel" aria-label="Stage diagram" hidden>
+            <div class="diagram-card" data-diagram="linear">
+              <div class="diagram-title">Linear vectorscope</div>
+              <div class="diagram-plot"><canvas id="linear-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="linear-diagram-value">Drag an axis to adjust spread and heading</div>
+            </div>
+            <div class="diagram-card" data-diagram="warp" hidden>
+              <div class="diagram-title">Warp plane</div>
+              <div class="diagram-plot"><canvas id="warp-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="warp-diagram-value">Red anchor</div>
+            </div>
+            <div class="diagram-card" data-diagram="tone" hidden>
+              <div class="diagram-title">Tone / Black Level / Toning</div>
+              <div class="diagram-plot"><canvas id="tone-diagram" width="360" height="220"></canvas></div>
+              <div class="diagram-value" id="tone-diagram-value">Reset curve</div>
+            </div>
+          </article>
           <div id="grade-pagination" class="grade-pagination" aria-label="Control pages">
             <button id="grade-prev" class="button" type="button" disabled>Previous</button>
             <output id="grade-page-number" aria-live="polite">1 / 1</output>
@@ -123,8 +105,8 @@
       </div>
 
       <footer class="app-footer">
-        <span id="render-status">Waiting for a LUT</span>
-        <span id="message" role="status">Load a .cube file to begin.</span>
+        <span id="render-status">Preparing preview…</span>
+        <span id="message" role="status">Edit the identity LUT or load a .cube file.</span>
       </footer>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -14,35 +14,25 @@ use cube::{Cube, Domain, SUPPORTED_SIZES};
 use fit::{Fit, Sample, Triple};
 use model::{controls, safe_white, signed_j_a, slope_bound, ucs, xyz_from_ucs, PreparedGrade};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode { Open, Display }
-
-impl Mode {
-    fn display(self) -> bool { self == Self::Display }
-    fn index(self) -> usize { usize::from(self.display()) }
-    fn name(self) -> &'static str { if self.display() { "display" } else { "open" } }
-}
-
 struct GradeState {
     values: Vec<f64>,
     loss: Option<f64>,
 }
 
 impl GradeState {
-    fn new(mode: Mode) -> Self {
-        Self { values: controls(mode.display()).into_iter().map(|c| c.value).collect(), loss: None }
+    fn new() -> Self {
+        Self { values: controls().into_iter().map(|c| c.value).collect(), loss: None }
     }
 }
 
 #[wasm_bindgen]
 pub struct LutEditor {
-    mode: Mode,
     input: Codec,
     output: Codec,
     cube: Option<Cube>,
     source_uploaded: bool,
     output_size: usize,
-    modes: [GradeState; 2],
+    grade: GradeState,
     generation: u32,
     fit_serial: u32,
     fit: Option<Fit>,
@@ -57,13 +47,12 @@ impl LutEditor {
     #[wasm_bindgen(constructor)]
     pub fn new() -> LutEditor {
         LutEditor {
-            mode: Mode::Open,
             input: Codec::parse("Rec.709", "Cineon", 0.0).expect("built-in input codec"),
             output: Codec::parse("Rec.709", "Gamma 2.4", 0.0).expect("built-in output codec"),
             cube: Some(Cube::identity(SUPPORTED_SIZES[1])),
             source_uploaded: false,
             output_size: SUPPORTED_SIZES[1],
-            modes: [GradeState::new(Mode::Open), GradeState::new(Mode::Display)],
+            grade: GradeState::new(),
             generation: 0,
             fit_serial: 0,
             fit: None,
@@ -83,7 +72,7 @@ impl LutEditor {
         self.viewport_sources = None;
         self.source_uploaded = true;
         self.output_size = output_size;
-        self.modes = [GradeState::new(Mode::Open), GradeState::new(Mode::Display)];
+        self.grade = GradeState::new();
         self.changed();
         Ok(format!(
             "{{\"size\":{},\"rows\":{},\"working_size\":{},\"working_rows\":{},\"source_size\":{},\"source_1d_size\":{},\"output_size\":{output_size},\"range_min\":{},\"range_max\":{},\"assumed_range\":{assumed_range},\"one_d\":{},\"video_in\":{video_in},\"video_out\":{video_out},\"generation\":{}}}",
@@ -110,7 +99,7 @@ impl LutEditor {
                     if cube.size == size { false } else { cube.resample(size).map_err(js_error)?; true }
                 };
                 if changed {
-                    for mode in &mut self.modes { mode.loss = None; }
+                    self.grade.loss = None;
                     self.changed();
                 }
             }
@@ -124,19 +113,6 @@ impl LutEditor {
 
     pub fn resolution_json(&self) -> String { self.resolution_metadata() }
 
-    pub fn set_mode(&mut self, mode: &str) -> Result<(), JsValue> {
-        let mode = match mode {
-            "open" => Mode::Open,
-            "display" => Mode::Display,
-            _ => return Err(js_error("Mode must be open or display")),
-        };
-        if mode != self.mode {
-            self.mode = mode;
-            self.changed();
-        }
-        Ok(())
-    }
-
     pub fn set_codec(&mut self, side: &str, gamut: &str, transfer: &str, ei_stops: f64) -> Result<(), JsValue> {
         let codec = Codec::parse(gamut, transfer, ei_stops).map_err(js_error)?;
         let current = match side {
@@ -147,7 +123,7 @@ impl LutEditor {
         if *current != codec {
             *current = codec;
             if side == "input" { self.viewport_sources = None; }
-            for mode in &mut self.modes { mode.loss = None; }
+            self.grade.loss = None;
             self.changed();
         }
         Ok(())
@@ -155,8 +131,8 @@ impl LutEditor {
 
     pub fn controls_json(&self) -> String {
         let mut json = String::from("[");
-        let values = &self.state().values;
-        for c in controls(self.mode.display()) {
+        let values = &self.grade.values;
+        for c in controls() {
             let i = c.index;
             if i > 0 { json.push(','); }
             let (mut min, mut max) = (c.min, c.max);
@@ -182,12 +158,11 @@ impl LutEditor {
 
     pub fn set_controls(&mut self, indices: &[u32], values: &[f64]) -> Result<(), JsValue> {
         if indices.len() != values.len() { return Err(js_error("Control edit arrays must have equal lengths")); }
-        let mode = self.mode;
-        let specs = controls(mode.display());
-        let mut next = self.state().values.clone();
+        let specs = controls();
+        let mut next = self.grade.values.clone();
         for (&i, &value) in indices.iter().zip(values) {
             let index = i as usize;
-            let c = specs.get(index).ok_or_else(|| js_error("Control is unavailable in this mode"))?;
+            let c = specs.get(index).ok_or_else(|| js_error("Control index is unavailable"))?;
             if !value.is_finite() { return Err(js_error("Control value must be finite")); }
             next[index] = value.clamp(c.min, c.max);
         }
@@ -196,31 +171,31 @@ impl LutEditor {
         next[10] = next[10].max(next[9].next_up());
         let slope = slope_bound(next[60]);
         next[61] = next[61].clamp(-slope, slope);
-        if PreparedGrade::new(&next, mode.display()).is_none() {
+        if PreparedGrade::new(&next).is_none() {
             return Err(js_error("Warp destinations must remain ordered around one hue turn"));
         }
-        if next != self.state().values {
-            self.modes[mode.index()] = GradeState { values: next, loss: None };
+        if next != self.grade.values {
+            self.grade = GradeState { values: next, loss: None };
             self.changed();
         }
         Ok(())
     }
 
     pub fn reset_controls(&mut self) {
-        self.modes[self.mode.index()] = GradeState::new(self.mode);
+        self.grade = GradeState::new();
         self.changed();
     }
 
     pub fn generation(&self) -> u32 { self.generation }
 
-    pub fn fit_loss(&self) -> Option<f64> { self.state().loss }
+    pub fn fit_loss(&self) -> Option<f64> { self.grade.loss }
 
     pub fn begin_fit(&mut self, max_steps: u32) -> Result<u32, JsValue> {
         if !self.source_uploaded { return Err(js_error("Load a source LUT before fitting controls")); }
         let rows = self.cube()?.values.len();
         self.fit_serial = self.fit_serial.wrapping_add(1);
         let token = self.fit_serial;
-        self.fit = Some(Fit::preparing(token, self.generation, self.mode.display(), rows, max_steps));
+        self.fit = Some(Fit::preparing(token, self.generation, rows, max_steps));
         Ok(token)
     }
 
@@ -281,7 +256,7 @@ impl LutEditor {
     // The editor acknowledges the finished job only if it is still wanted.
     pub fn publish_fit(&mut self, token: u32) -> Result<(), JsValue> {
         let (loss, values) = self.fit_mut(token)?.verified_best().map_err(js_error)?;
-        self.modes[self.mode.index()] = GradeState { values, loss: Some(loss) };
+        self.grade = GradeState { values, loss: Some(loss) };
         self.changed();
         Ok(())
     }
@@ -293,197 +268,30 @@ impl LutEditor {
         } else { false }
     }
 
-    pub fn imported_values(&self) -> Result<Vec<f64>, JsValue> {
-        Ok(self.cube()?.values.iter().flatten().copied().collect())
-    }
-
-    pub fn render_values(&self) -> Result<Vec<f64>, JsValue> {
-        self.render().map(|v| v.into_iter().flatten().collect())
-    }
-
-    pub fn preview_rec2020(&self, encoded_rgb: &[f32]) -> Result<Vec<f32>, JsValue> {
-        if encoded_rgb.len() % 3 != 0 {
-            return Err(js_error("Preview colors must contain complete RGB triples"));
-        }
-        let mut output = Vec::with_capacity(encoded_rgb.len());
-        for color in encoded_rgb.chunks_exact(3) {
-            let encoded = [f64::from(color[0]), f64::from(color[1]), f64::from(color[2])];
-            if !finite(encoded) {
-                return Err(js_error("Preview contains a non-finite encoded RGB value"));
-            }
-            let rec2020 = self.output.decode_to_rec2020(encoded);
-            if !finite(rec2020) || rec2020.iter().any(|&v| !(v as f32).is_finite()) {
-                return Err(js_error("Output codec cannot represent a preview color"));
-            }
-            output.extend(rec2020.into_iter().map(|v| v as f32));
-        }
-        Ok(output)
-    }
-
-    /// Return `[minimum J′, maximum J′, symmetric a′/b′ extent]` for the full
-    /// encoded input domain. The small margin keeps sampled boundary colors
-    /// visible despite the finite bounds-estimation grid.
-    pub fn ucs_bounds(&self) -> Result<Vec<f64>, JsValue> {
-        const GRID: usize = 17;
-        let range = self.cube()?.range();
-        let mut j_min = f64::INFINITY;
-        let mut j_max = f64::NEG_INFINITY;
-        let mut ab_extent: f64 = 0.;
-        for b in 0..GRID {
-            for g in 0..GRID {
-                for r in 0..GRID {
-                    let index = [r, g, b];
-                    let encoded = std::array::from_fn(|channel| {
-                        let t = index[channel] as f64 / (GRID - 1) as f64;
-                        range.min[channel] * (1. - t) + range.max[channel] * t
-                    });
-                    let coordinates = ucs(self.input.decode(encoded));
-                    if !finite(coordinates) {
-                        return Err(js_error("The input codec cannot produce finite modCAM16-UCS bounds"));
-                    }
-                    j_min = j_min.min(coordinates[0]);
-                    j_max = j_max.max(coordinates[0]);
-                    ab_extent = ab_extent.max(coordinates[1].abs()).max(coordinates[2].abs());
-                }
-            }
-        }
-        let j_margin = ((j_max - j_min) / (GRID - 1) as f64).max(1.0e-3);
-        let ab_margin = (ab_extent / (GRID - 1) as f64).max(1.0e-3);
-        Ok(vec![j_min - j_margin, j_max + j_margin, (ab_extent + ab_margin).max(1.0e-3)])
-    }
-
-    /// Return interleaved source and destination modCAM16-UCS positions for
-    /// the fixed gamut-aware viewport sample set.
+    /// Compare LUT and Grade outputs in modCAM16-UCS at each common input.
     pub fn viewport_points(&mut self) -> Result<Vec<f32>, JsValue> {
-        let sources = if let Some(sources) = &self.viewport_sources {
-            sources.clone()
-        } else {
-            let sources = self.build_viewport_sources()?;
-            self.viewport_sources = Some(sources.clone());
-            sources
-        };
+        if self.viewport_sources.is_none() {
+            self.viewport_sources = Some(self.build_viewport_sources()?);
+        }
+        let sources = self.viewport_sources.as_ref().unwrap();
         let cube = self.cube()?;
+        let domain = cube.range();
         let grade = self.grade()?;
         let mut result = Vec::with_capacity(sources.len() * 6);
-        for source in sources {
+        for &source in sources {
             let xyz = xyz_from_ucs(source).ok_or_else(|| js_error("Viewport source UCS coordinate could not be decoded"))?;
+            // Boundary samples can be a rounding tolerance outside the domain.
+            // Use the same bounded code values as the LUT for both paths.
             let encoded = self.input.encode(xyz);
-            let lut_rgb = cube.sample_tetrahedral(encoded);
-            let lut_xyz = self.output.decode(lut_rgb);
-            let destination_xyz = if self.mode.display() || !self.source_uploaded { grade.apply(lut_xyz) } else { lut_xyz };
-            let (from, to) = if self.mode.display() { (ucs(lut_xyz), ucs(destination_xyz)) } else { (source, ucs(destination_xyz)) };
-            if !finite(from) || !finite(to) || from.iter().chain(to.iter()).any(|value| !(*value as f32).is_finite()) {
-                return Err(js_error("Viewport Grade produced a non-finite UCS position"));
-            }
-            result.extend(from.into_iter().chain(to).map(|value| value as f32));
+            let input = [0, 1, 2].map(|i| encoded[i].clamp(domain.min[i], domain.max[i]));
+            let lut = ucs(self.output.decode(cube.sample_tetrahedral(input)));
+            let graded = ucs(grade.apply(self.input.decode(input)));
+            result.extend(lut.into_iter().chain(graded).map(|value| value as f32));
+        }
+        if !result.iter().all(|value| value.is_finite()) {
+            return Err(js_error("Viewport produced a non-finite UCS position"));
         }
         Ok(result)
-    }
-
-    /// Return RGBA tuples containing normalized LUT input coordinates and a
-    /// validity mask for a constant-J′ plane. `ab_extent` is shared by both
-    /// chroma axes so the rendered UCS geometry remains undistorted.
-    pub fn slice_positions(&self, j_prime: f64, width: u32, height: u32, ab_extent: f64) -> Result<Vec<f32>, JsValue> {
-        if !j_prime.is_finite() || !ab_extent.is_finite() || ab_extent <= 0. {
-            return Err(js_error("The J′ coordinate must be finite and the UCS chroma extent must be positive"));
-        }
-        let width = width as usize;
-        let height = height as usize;
-        if width == 0 || height == 0 {
-            return Err(js_error("The UCS slice dimensions must be positive"));
-        }
-        let count = width.checked_mul(height).ok_or_else(|| js_error("The slice dimensions are too large"))?;
-        let values = count.checked_mul(4).ok_or_else(|| js_error("The slice dimensions are too large"))?;
-        let mut positions = Vec::new();
-        positions.try_reserve_exact(values).map_err(|_| js_error("The UCS slice is too large to allocate"))?;
-        let range = self.cube()?.range();
-        for y in 0..height {
-            let b_prime = if height == 1 { 0. } else { ab_extent * (1. - 2. * y as f64 / (height - 1) as f64) };
-            for x in 0..width {
-                let a_prime = if width == 1 { 0. } else { ab_extent * (2. * x as f64 / (width - 1) as f64 - 1.) };
-                let xyz = xyz_from_ucs([j_prime, a_prime, b_prime]);
-                let encoded = match xyz {
-                    Some(xyz) => self.input.encode(xyz),
-                    None => {
-                        positions.extend_from_slice(&[0., 0., 0., 0.]);
-                        continue;
-                    }
-                };
-                if !finite(encoded) {
-                    positions.extend_from_slice(&[0., 0., 0., 0.]);
-                    continue;
-                }
-                let mut normalized = [0.; 3];
-                let mut valid = true;
-                for channel in 0..3 {
-                    let span = range.max[channel] - range.min[channel];
-                    let tolerance = 1.0e-9 * (1. + range.min[channel].abs().max(range.max[channel].abs()));
-                    if encoded[channel] < range.min[channel] - tolerance || encoded[channel] > range.max[channel] + tolerance {
-                        valid = false;
-                        break;
-                    }
-                    normalized[channel] = ((encoded[channel] - range.min[channel]) / span).clamp(0., 1.);
-                }
-                if valid {
-                    positions.extend(normalized.map(|coordinate| coordinate as f32));
-                    positions.push(1.);
-                } else {
-                    positions.extend_from_slice(&[0., 0., 0., 0.]);
-                }
-            }
-        }
-        Ok(positions)
-    }
-
-    pub fn render_gpu_scene(&self) -> Result<Vec<f32>, JsValue> {
-        let cube = self.cube()?;
-        let mut output = Vec::with_capacity(cube.values.len() * 4);
-        for i in 0..cube.values.len() {
-            let xyz = self.input.decode(cube.coordinate(i)).map(|v| v as f32);
-            if !xyz.iter().all(|v| v.is_finite()) {
-                return Err(js_error("Lattice cannot be represented by WebGPU float32"));
-            }
-            output.extend(xyz);
-            output.push(0.0);
-        }
-        Ok(output)
-    }
-
-    pub fn render_gpu_parameters(&self) -> Result<Vec<f32>, JsValue> {
-        self.grade().map(|grade| grade.gpu_parameters().to_vec())
-    }
-
-    pub fn encode_gpu_render(&self, generation: u32, values: &[f32]) -> Result<Vec<f64>, JsValue> {
-        if generation != self.generation { return Err(js_error("GPU render belongs to an older Grade")); }
-        let cube = self.cube()?;
-        let rows = cube.values.len();
-        if values.len() != rows * 4 { return Err(js_error("Expected one GPU result per working LUT vertex")); }
-        let grade = self.grade()?;
-        // Check the corners and a regular grid of interior colors before publishing.
-        let size = cube.size;
-        let last = size - 1;
-        for b in [0, last / 2, last] {
-            for g in [0, last / 2, last] {
-                for r in [0, last / 2, last] {
-                    let row = r + size * (g + size * b);
-                    let reference = grade.apply(self.input.decode(cube.coordinate(row)));
-                    if !finite(reference) || reference.into_iter().enumerate().any(|(i, x)| {
-                        (f64::from(values[4 * row + i]) - x).abs() > 2e-5 + 2e-3 * x.abs()
-                    }) {
-                        return Err(js_error("WebGPU Grade did not match the Rust reference"));
-                    }
-                }
-            }
-        }
-        let mut output = Vec::with_capacity(rows * 3);
-        for v in values.chunks_exact(4) {
-            let xyz = [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])];
-            if v[3] != 1.0 || !finite(xyz) { return Err(js_error("WebGPU returned an incomplete or non-finite Grade lattice")); }
-            let encoded = self.output.encode(xyz);
-            if !finite(encoded) { return Err(js_error("Output codec cannot represent the current Grade")); }
-            output.extend(encoded);
-        }
-        Ok(output)
     }
 
     pub fn export_cube(&self) -> Result<String, JsValue> {
@@ -491,7 +299,7 @@ impl LutEditor {
         let (input_gamut, input_transfer, input_ei) = self.input.metadata();
         let (output_gamut, output_transfer, output_ei) = self.output.metadata();
         let comments = [
-            format!("Perceptual Grade LUT Editor, mode {}", self.mode.name()),
+            "Perceptual Grade LUT Editor".to_owned(),
             format!("Input {input_gamut} / {input_transfer}, EI offset {input_ei} stops"),
             format!("Output {output_gamut} / {output_transfer}, EI offset {output_ei} stops"),
         ];
@@ -593,8 +401,6 @@ impl LutEditor {
         Ok(samples)
     }
 
-    fn state(&self) -> &GradeState { &self.modes[self.mode.index()] }
-
     fn resolution_metadata(&self) -> String {
         let (working_size, working_rows, source_size, source_1d_size, one_d, range, video_in, video_out) = self.cube.as_ref().map_or((0, 0, None, None, false, Domain::unit(), false, false), |cube| {
             let (video_in, video_out) = cube.video_flags();
@@ -613,7 +419,7 @@ impl LutEditor {
     }
 
     fn grade(&self) -> Result<PreparedGrade, JsValue> {
-        PreparedGrade::new(&self.state().values, self.mode.display())
+        PreparedGrade::new(&self.grade.values)
             .ok_or_else(|| js_error("The current Grade could not be prepared"))
     }
 
@@ -626,8 +432,6 @@ impl LutEditor {
         self.fit.as_mut().filter(|fit| fit.token == token && fit.generation == self.generation)
             .ok_or_else(|| js_error("Fit no longer belongs to the current Grade"))
     }
-
-    fn render(&self) -> Result<Vec<Triple>, JsValue> { self.render_grid(self.cube()?.size) }
 
     fn render_grid(&self, size: usize) -> Result<Vec<Triple>, JsValue> {
         let cube = self.cube()?;
@@ -648,11 +452,6 @@ impl LutEditor {
 }
 
 fn array_json(values: [f64; 3]) -> String { format!("[{}, {}, {}]", values[0], values[1], values[2]) }
-
-#[wasm_bindgen]
-pub fn aces_gpu_parameters() -> Vec<f32> {
-    modcam16_color_core::aces_output::gpu_parameter_blob()
-}
 
 #[wasm_bindgen]
 pub fn supported_gamuts_json() -> String { names_json(&codec::GAMUTS) }
@@ -680,7 +479,6 @@ mod tests {
     #[test]
     fn new_editor_uses_a_renderable_and_exportable_identity_cube() {
         let editor = LutEditor::new();
-        assert_eq!(editor.render_values().unwrap().len(), 33usize.pow(3) * 3);
         let exported = editor.export_cube().unwrap();
         assert!(exported.contains("LUT_3D_SIZE 33"));
         assert!(exported.contains("DOMAIN_MIN 0 0 0"));
@@ -705,13 +503,12 @@ mod tests {
     }
 
     #[test]
-    fn viewport_source_positions_survive_mode_and_resolution_changes() {
+    fn viewport_source_positions_survive_resolution_changes() {
         let mut editor = LutEditor::new();
         let sources = editor.build_viewport_sources().unwrap();
         let lightness_levels: HashSet<_> = sources.iter().map(|point| (point[0] * 100_000.).round() as i64).collect();
         assert_eq!(lightness_levels.len(), 9);
         editor.viewport_sources = Some(sources.clone());
-        editor.set_mode("display").unwrap();
         editor.set_resolution("output", 17).unwrap();
         editor.set_resolution("working", 17).unwrap();
         assert_eq!(editor.viewport_sources.as_ref().unwrap(), &sources);
@@ -720,7 +517,40 @@ mod tests {
     }
 
     #[test]
-    fn viewport_grade_moves_destinations_without_moving_open_sources() {
+    fn linear_identity_and_reset_grade_match_even_at_gamut_boundaries() {
+        let mut editor = LutEditor::new();
+        for side in ["input", "output"] {
+            editor.set_codec(side, "Rec.709", "Linear", 0.).unwrap();
+        }
+        let points = editor.viewport_points().unwrap();
+        assert!(points.len() > 600);
+        for pair in points.chunks_exact(6) {
+            assert!((0..3).all(|i| (pair[i] - pair[3 + i]).abs() < 1e-4), "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn viewport_compares_the_uploaded_lut_and_grade_at_the_same_inputs() {
+        let mut editor = LutEditor::new();
+        let identity = editor.viewport_points().unwrap();
+        editor.load_cube("LUT_1D_SIZE 2\n0 0 0\n0 0 0\n").unwrap();
+        let before = editor.viewport_points().unwrap();
+        editor.set_control(0, 1.).unwrap();
+        let after = editor.viewport_points().unwrap();
+
+        assert_eq!(before.len(), identity.len());
+        assert_eq!(after.len(), identity.len());
+        assert!(before.chunks_exact(6).any(|p| p[3] > 0.));
+        assert!(before.chunks_exact(6).zip(after.chunks_exact(6)).any(|(a, b)| a[3..] != b[3..]));
+        for ((reference, initial), edited) in identity.chunks_exact(6).zip(before.chunks_exact(6)).zip(after.chunks_exact(6)) {
+            assert_eq!(&initial[..3], &[0.; 3]);
+            assert_eq!(&edited[..3], &initial[..3]);
+            assert_eq!(&initial[3..], &reference[3..]);
+        }
+    }
+
+    #[test]
+    fn viewport_grade_moves_destinations_without_moving_sources() {
         let mut editor = LutEditor::new();
         let before = editor.viewport_points().unwrap();
         editor.set_control(0, 1.).unwrap();

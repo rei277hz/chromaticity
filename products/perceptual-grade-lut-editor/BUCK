@@ -12,7 +12,6 @@ _RUST_ENV = {
     "CARGO_PKG_VERSION": "0.1.0",
 }
 _RUST_DEPS = [
-    "//libraries/modcam16-color-core:lib",
     "//third_party/rust:wasm-bindgen",
 ]
 
