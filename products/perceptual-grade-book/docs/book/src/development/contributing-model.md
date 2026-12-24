@@ -20,7 +20,7 @@ Update the reference's numerical tests and proof requirements when a model
 equation or guarantee changes.
 
 Blender changes belong to their feature owner under
-`products/perceptual-grade-next-blender/src/features/`. Keep derived settings
+`products/perceptual-grade-blender/src/features/`. Keep derived settings
 and prepared resources tied to authoritative Grade state. Put shared
 host-neutral lifecycle or capture primitives in `src/runtime/` only when
 multiple features use the same contract. Policy effects authorize external

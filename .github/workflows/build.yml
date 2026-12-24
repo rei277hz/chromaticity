@@ -1,4 +1,4 @@
-name: Next Blender build and badges
+name: Perceptual Grade build and badges
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: Next Blender build, tests, and proofs
+    name: Perceptual Grade build, tests, and proofs
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

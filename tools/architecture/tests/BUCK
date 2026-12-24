@@ -1,5 +1,5 @@
 COMPONENTS = {
-    "perceptual-grade-next-blender": "//products/perceptual-grade-next-blender:kernel_code_bundle",
+    "perceptual-grade-blender": "//products/perceptual-grade-blender:kernel_code_bundle",
     "hdr-color-picker-blender": "//products/hdr-color-picker-blender:runtime_bundle",
 }
 

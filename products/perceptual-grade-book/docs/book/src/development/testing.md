@@ -31,7 +31,7 @@ Resolve GPU execution and its localized controls require verification in Resolve
 ## Blender extension
 
 Blender checks are organized by behavior in
-`products/perceptual-grade-next-blender/tests/BUCK`. Numerical tests cover
+`products/perceptual-grade-blender/tests/BUCK`. Numerical tests cover
 prepared settings and color resolution. Policy and runtime tests cover event
 transitions, publication, lifecycle, capture freshness, and rollback. Native
 tests inspect generated node templates and evaluated graphs. Installed tests
@@ -42,14 +42,14 @@ Examples of focused target groups include:
 
 ```sh
 buck2 test --remote-only \
-  //products/perceptual-grade-next-blender/tests:preparation \
-  //products/perceptual-grade-next-blender/tests:warp6 \
-  //products/perceptual-grade-next-blender/tests:policy_bank_publication \
-  //products/perceptual-grade-next-blender/tests:preparation_runtime \
-  //products/perceptual-grade-next-blender/tests:node_templates
+  //products/perceptual-grade-blender/tests:preparation \
+  //products/perceptual-grade-blender/tests:warp6 \
+  //products/perceptual-grade-blender/tests:policy_bank_publication \
+  //products/perceptual-grade-blender/tests:preparation_runtime \
+  //products/perceptual-grade-blender/tests:node_templates
 buck2 test --remote-only \
-  //products/perceptual-grade-next-blender/tests:technical_report_audit \
-  //products/perceptual-grade-next-blender/tests:handbook_audit
+  //products/perceptual-grade-blender/tests:technical_report_audit \
+  //products/perceptual-grade-blender/tests:handbook_audit
 ```
 
 Installed tests establish behavior for the Blender versions and execution

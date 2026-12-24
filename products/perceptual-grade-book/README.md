@@ -43,7 +43,7 @@ chapters and do not modify the deployable site.
 Run the two book audits from the monorepo root.
 
 ```sh
-buck2 test --remote-only //products/perceptual-grade-next-blender/tests:handbook_audit //products/perceptual-grade-next-blender/tests:technical_report_audit
+buck2 test --remote-only //products/perceptual-grade-blender/tests:handbook_audit //products/perceptual-grade-blender/tests:technical_report_audit
 ```
 
 The handbook audit checks both manual languages, exercises the rendered site

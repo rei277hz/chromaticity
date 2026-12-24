@@ -1,6 +1,6 @@
 # GitHub CI and formatting
 
-CI checks only `products/perceptual-grade-next-blender`, including its policy
+CI checks only `products/perceptual-grade-blender`, including its policy
 proofs. [Lint](../../.github/workflows/lint.yml) and
 [Build and badges](../../.github/workflows/build.yml) run for pull requests
 targeting `main` and for pushes to `main`. Topic-branch commits are checked in
@@ -49,7 +49,7 @@ repository-wide formatting or npm/Rust dependency freshness checks.
 
 **Formatting does not cover Rust, Python, or other program source files.** The
 maintained `BUCK`, `PACKAGE`, `.bzl`, and `.bxl` files, TOML configuration, and
-`.inv` requirements under `products/perceptual-grade-next-blender` are included.
+`.inv` requirements under `products/perceptual-grade-blender` are included.
 The shared `products/versions.toml` registry and the product's `.toml.in`
 templates are checked with the same pinned Taplo version.
 Requirements use two-space JSON indentation and a trailing newline; invalid JSON
@@ -61,7 +61,7 @@ resolves checksum-pinned Buildifier and Taplo inputs for the shared runner.
 
 ```sh
 buck2 run //tools/ci:format --
-# Apply Buck/Starlark, TOML, and .inv formatting within next-blender:
+# Apply Buck/Starlark, TOML, and .inv formatting for the extension:
 buck2 run //tools/ci:format -- --fix
 ```
 
@@ -97,9 +97,9 @@ reference round trip on 2,190 synthetic colors per case. It also checks
 that both localized files have the same numerical code and controls.
 No private LUTs, photos or graded EXRs are required.
 
-Every selected label belongs to `products/perceptual-grade-next-blender`.
+Every selected label belongs to `products/perceptual-grade-blender`.
 The [dependency guard](check_targets.py) rejects external validation
-targets and retired proof namespaces. Next Blender owns the Lean check
+targets and retired proof namespaces. The extension owns the Lean check
 and reads its [source files](../../libraries/perceptual-grade-lut-fit/proofs)
 from the fitter. Shared sources, resources and toolchain dependencies may
 build as prerequisites.

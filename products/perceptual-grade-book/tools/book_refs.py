@@ -18,7 +18,7 @@ EDITION_ROUTES = {
     ("technical-report", "en"): "technical/en",
 }
 BOOK_SOURCE_PREFIX = "products/perceptual-grade-book/docs/book"
-CODE_SOURCE_PREFIX = "products/perceptual-grade-next-blender"
+CODE_SOURCE_PREFIX = "products/perceptual-grade-blender"
 PUBLISHED_BASE = "https://rei277hz.github.io/perceptual-grade/"
 IDENTIFIER = r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*"
 REFERENCE = re.compile(rf"#\s*pg-book:\s+([a-z-]+)/([A-Za-z-]+)#({IDENTIFIER})\s*")

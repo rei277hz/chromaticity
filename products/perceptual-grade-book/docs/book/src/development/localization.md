@@ -8,7 +8,7 @@ meaning consistent while following that interface's terminology and context.
 ## Blender interface
 
 Blender's semantic JSON catalogs are in
-`products/perceptual-grade-next-blender/src/locales/`. The extension validates
+`products/perceptual-grade-blender/src/locales/`. The extension validates
 that locale keys and formatting placeholders match the English catalog, then
 loads its compiled gettext catalogs. Blender's `zh_CN` locale resolves to the
 Simplified Chinese catalog.

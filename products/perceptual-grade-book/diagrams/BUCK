@@ -110,7 +110,7 @@ python_library(
         "fonts": "//products/perceptual-grade-book/print:pdf_fonts",
     },
     visibility = [
-        "//products/perceptual-grade-next-blender/tests:handbook_audit",
+        "//products/perceptual-grade-blender/tests:handbook_audit",
     ],
 )
 

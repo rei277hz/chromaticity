@@ -1,0 +1,730 @@
+load("//build_defs:artifacts.bzl", "generate", "python_tool")
+
+TOOL_PREFIX = ""
+
+python_library(
+    name = "template_fixture_sources",
+    srcs = {
+        "native.py": "native.py",
+        "cases.py": "cases.py",
+    },
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+    deps = [
+        "//products/perceptual-grade-blender:kernel_runtime",
+        "//products/perceptual-grade-blender:template_build",
+        "//third_party:numpy",
+    ],
+)
+
+python_library(
+    name = "native_fixture_sources",
+    srcs = ["native.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+    deps = [
+        "//products/perceptual-grade-blender:template_build",
+        "//third_party:bpy",
+        "//third_party:numpy",
+    ],
+)
+
+python_library(
+    name = "hdr_metrics_sources",
+    srcs = ["hdr_metrics.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["//products/perceptual-grade-blender/tests:hdr_metrics"],
+    deps = ["//third_party:numpy"],
+)
+
+python_library(
+    name = "stack_lut_timing_report_sources",
+    srcs = {"stack_lut_timing_report.py": TOOL_PREFIX + "stack_lut_timing_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "stack_lut_timing_sources",
+    srcs = {"stack_lut_timing.py": TOOL_PREFIX + "stack_lut_timing.py"},
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "stack_lut_timing_runner.py": TOOL_PREFIX + "stack_lut_timing_runner.py",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":stack_lut_timing_report_sources"],
+)
+
+python_binary(
+    name = "stack_lut_timing",
+    main_module = "tools.perceptual_grade.reports.stack_lut_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":stack_lut_timing_sources"],
+)
+
+python_library(
+    name = "grade_preparation_timing_sources",
+    srcs = {"grade_preparation_timing.py": TOOL_PREFIX + "grade_preparation_timing.py"},
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "grade_preparation_timing_runner.py": TOOL_PREFIX + "grade_preparation_timing_runner.py",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":grade_preparation_timing_report_sources"],
+)
+
+python_library(
+    name = "grade_preparation_timing_report_sources",
+    srcs = {"grade_preparation_timing_report.py": TOOL_PREFIX + "grade_preparation_timing_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_binary(
+    name = "grade_preparation_timing",
+    main_module = "tools.perceptual_grade.reports.grade_preparation_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":grade_preparation_timing_sources"],
+)
+
+python_library(
+    name = "grade_update_timing_report_sources",
+    srcs = {"grade_update_timing_report.py": TOOL_PREFIX + "grade_update_timing_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "appearance_distribution_timing_report_sources",
+    srcs = {
+        "appearance_distribution_timing_report.py": TOOL_PREFIX + "appearance_distribution_timing_report.py",
+    },
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "grade_update_timing_sources",
+    srcs = {"grade_update_timing.py": TOOL_PREFIX + "grade_update_timing.py"},
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "grade_update_timing_runner.py": TOOL_PREFIX + "grade_update_timing_runner.py",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [
+        ":grade_update_timing_report_sources",
+        ":stack_lut_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "grade_update_timing",
+    main_module = "tools.perceptual_grade.reports.grade_update_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":grade_update_timing_sources"],
+)
+
+python_library(
+    name = "grade_tree_benchmark_report_sources",
+    srcs = {"grade_tree_benchmark_report.py": "grade_tree_benchmark_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_tool(
+    name = "grade_tree_measure",
+    srcs = {"grade_tree_measure.py": "grade_tree_measure.py"},
+    main_module = "grade_tree_measure",
+)
+
+export_file(
+    name = "grade_tree_benchmark_runner",
+    src = "grade_tree_benchmark_runner.py",
+)
+
+python_library(
+    name = "grade_tree_compare_sources",
+    srcs = {"grade_tree_compare.py": "grade_tree_compare.py"},
+    base_module = "tools.perceptual_grade.reports",
+    deps = [":grade_tree_benchmark_report_sources"],
+)
+
+python_binary(
+    name = "grade_tree_compare",
+    main_module = "tools.perceptual_grade.reports.grade_tree_compare",
+    deps = [":grade_tree_compare_sources"],
+)
+
+generate(
+    name = "grade_tree_measurements",
+    args = [
+        "--blender",
+        "$(location //third_party:blender_native_lts_526)",
+        "--libraries",
+        "$(location //third_party:bpy_native_abi_linux)",
+        "--extension",
+        "$(location //products/perceptual-grade-blender:extension[zip])",
+        "--attribution",
+        "$(location //products/perceptual-grade-blender:node_templates[report])",
+        "--runner",
+        "$(location :grade_tree_benchmark_runner)",
+        "--run-id",
+        read_root_config("grade_tree_benchmark", "run_id", "default"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
+    ],
+    outputs = {"json": "measurements.json"},
+    tool = ":grade_tree_measure",
+)
+
+generate(
+    name = "grade_tree_benchmark",
+    args = [
+        "--measurements",
+        "$(location :grade_tree_measurements[json])",
+        "--baseline",
+        "$(location //products/perceptual-grade-blender:grade_tree_baseline)",
+    ],
+    outputs = {
+        "baseline": "baseline.json",
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    tool = ":grade_tree_compare",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "full_image_timing_report_sources",
+    srcs = ["full_image_timing_report.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "reference_grade",
+    srcs = ["reference_grade.py"],
+    base_module = "tools.perceptual_grade.reports",
+    deps = ["//libraries/perceptual-grade-lut-fit:a02_reference"],
+)
+
+python_library(
+    name = "full_image_timing_sources",
+    srcs = [
+        "full_image_compositor.py",
+        "full_image_shader.py",
+        "full_image_timing.py",
+        "grade_tree_benchmark_runner.py",
+    ],
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "full_image_timing_runner.py": "full_image_timing_runner.py",
+        "timing_blender": "//third_party:blender_native_lts_526",
+        "timing_extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "timing_xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [
+        ":full_image_timing_report_sources",
+        ":reference_grade",
+        ":stack_lut_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "full_image_timing",
+    main_module = "tools.perceptual_grade.reports.full_image_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [":full_image_timing_sources"],
+)
+
+generate(
+    name = "full_image_grade_timing",
+    args = [
+        "--profile",
+        read_root_config("full_image_grade_timing", "profile", "full"),
+        "--run-id",
+        read_root_config("full_image_grade_timing", "run_id", "default"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
+    ],
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    tool = ":full_image_timing",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "preview_fps_source_sources",
+    srcs = ["preview_fps_source.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+    deps = ["//third_party:numpy"],
+)
+
+export_file(
+    name = "white_drag_probes",
+    src = "white_drag_timing_probes.py",
+    visibility = [
+        "//products/perceptual-grade-blender/tests:installed",
+        "//products/perceptual-grade-blender/tests:installed_lts",
+    ],
+)
+
+export_file(
+    name = "white_drag_fixture_runner",
+    src = "white_drag_timing_runner.py",
+    visibility = ["//products/perceptual-grade-blender/tests:timing_recording_gui"],
+)
+
+python_library(
+    name = "preview_fps_timing_report_sources",
+    srcs = ["preview_fps_timing_report.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+    deps = [
+        ":full_image_timing_report_sources",
+        ":shader_display_timing_report_sources",
+    ],
+)
+
+python_library(
+    name = "preview_fps_timing_sources",
+    srcs = [
+        "preview_fps_timing.py",
+    ],
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "preview_fps_timing_runner.py": "preview_fps_timing_runner.py",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [
+        ":full_image_timing_sources",
+        ":preview_fps_source_sources",
+        ":preview_fps_timing_report_sources",
+        ":shader_display_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "preview_fps_timing_tool",
+    main_module = "tools.perceptual_grade.reports.preview_fps_timing",
+    deps = [":preview_fps_timing_sources"],
+)
+
+generate(
+    name = "preview_fps_timing",
+    args = [
+        "--profile",
+        read_root_config("preview_fps_timing", "profile", "full"),
+        "--run-id",
+        read_root_config("preview_fps_timing", "run_id", "default"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
+    ],
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    tool = ":preview_fps_timing_tool",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "white_drag_timing_report_sources",
+    srcs = ["white_drag_timing_report.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["//products/perceptual-grade-blender/tests:white_drag_timing_report"],
+)
+
+python_library(
+    name = "white_drag_timing_sources",
+    srcs = [
+        "white_drag_timing.py",
+        "white_drag_timing_probes.py",
+    ],
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "white_drag_timing_runner.py": "white_drag_timing_runner.py",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [
+        ":preview_fps_source_sources",
+        ":shader_display_timing_sources",
+        ":white_drag_timing_report_sources",
+    ],
+)
+
+python_binary(
+    name = "white_drag_timing_tool",
+    main_module = "tools.perceptual_grade.reports.white_drag_timing",
+    deps = [":white_drag_timing_sources"],
+)
+
+generate(
+    name = "white_drag_timing",
+    args = [
+        "--profile",
+        read_root_config("white_drag_timing", "profile", "full"),
+        "--run-id",
+        read_root_config("white_drag_timing", "run_id", "default"),
+        "--revision",
+        read_root_config("white_drag_timing", "revision", "unknown"),
+        "--worker-image",
+        read_root_config("remote_execution", "worker_image", "unconfigured"),
+    ],
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+        "sessions": "sessions",
+    },
+    tool = ":white_drag_timing_tool",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "appearance_distribution_timing_sources",
+    srcs = {"appearance_distribution_timing.py": TOOL_PREFIX + "appearance_distribution_timing.py"},
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "appearance_distribution_timing_runner.py": TOOL_PREFIX + "appearance_distribution_timing_runner.py",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [
+        ":appearance_distribution_timing_report_sources",
+        ":stack_lut_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "appearance_distribution_timing",
+    main_module = "tools.perceptual_grade.reports.appearance_distribution_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":appearance_distribution_timing_sources"],
+)
+
+python_library(
+    name = "appearance_distribution_e2e_timing_report_sources",
+    srcs = {
+        "appearance_distribution_e2e_timing_report.py": TOOL_PREFIX + "appearance_distribution_e2e_timing_report.py",
+    },
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "appearance_distribution_e2e_timing_sources",
+    srcs = {
+        "appearance_distribution_e2e_timing.py": TOOL_PREFIX + "appearance_distribution_e2e_timing.py",
+    },
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "appearance_distribution_e2e_timing_runner.py": TOOL_PREFIX + "appearance_distribution_e2e_timing_runner.py",
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [
+        ":appearance_distribution_e2e_timing_report_sources",
+        ":stack_lut_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "appearance_distribution_e2e_timing",
+    main_module = "tools.perceptual_grade.reports.appearance_distribution_e2e_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":appearance_distribution_e2e_timing_sources"],
+)
+
+# Materialize native measurements entirely on the remote worker.
+[
+    generate(
+        name = name + "_report",
+        args = args + ([
+            "--baseline",
+            "$(location " + read_root_config(name, "baseline", "") + ")",
+        ] if name.endswith("_display_timing") and read_root_config(name, "baseline", "") else []),
+        outputs = {
+            "json": "report.json",
+            "markdown": "report.md",
+        },
+        tool = ":" + name,
+        visibility = ["PUBLIC"],
+    )
+    for name, args in (
+        (
+            "appearance_distribution_timing",
+            [
+                "--iterations",
+                read_root_config("appearance_distribution_timing", "iterations", "100"),
+                "--warmup",
+                read_root_config("appearance_distribution_timing", "warmup", "10"),
+            ],
+        ),
+        (
+            "appearance_distribution_e2e_timing",
+            [
+                "--iterations",
+                read_root_config("appearance_distribution_e2e_timing", "iterations", "10"),
+                "--warmup",
+                read_root_config("appearance_distribution_e2e_timing", "warmup", "2"),
+            ],
+        ),
+        ("grade_preparation_timing", []),
+        (
+            "grade_update_timing",
+            [
+                "--stage",
+                "both",
+                "--viewport",
+                read_root_config("grade_update_timing", "viewport", "rendered"),
+            ],
+        ),
+        ("stack_lut_timing", []),
+        (
+            "shader_display_timing",
+            [
+                "--sessions",
+                read_root_config("shader_display_timing", "sessions", "5"),
+                "--samples",
+                read_root_config("shader_display_timing", "samples", "100"),
+            ],
+        ),
+        (
+            "compositor_display_timing",
+            [
+                "--sessions",
+                read_root_config("compositor_display_timing", "sessions", "5"),
+            ],
+        ),
+    )
+]
+
+python_library(
+    name = "shader_display_timing_report_sources",
+    srcs = {"shader_display_timing_report.py": TOOL_PREFIX + "shader_display_timing_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "compositor_display_timing_report_sources",
+    srcs = {"compositor_display_timing_report.py": TOOL_PREFIX + "compositor_display_timing_report.py"},
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+    deps = [":shader_display_timing_report_sources"],
+)
+
+python_library(
+    name = "shader_display_timing_sources",
+    srcs = {
+        "display_playback.py": TOOL_PREFIX + "display_playback.py",
+        "shader_display_capture.py": TOOL_PREFIX + "shader_display_capture.py",
+        "shader_display_timing.py": TOOL_PREFIX + "shader_display_timing.py",
+    },
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "shader_display_timing_runner.py": TOOL_PREFIX + "shader_display_timing_runner.py",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [
+        ":reference_grade",
+        ":shader_display_timing_report_sources",
+        ":stack_lut_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "shader_display_timing",
+    main_module = "tools.perceptual_grade.reports.shader_display_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":shader_display_timing_sources"],
+)
+
+python_library(
+    name = "compositor_display_timing_sources",
+    srcs = {"compositor_display_timing.py": TOOL_PREFIX + "compositor_display_timing.py"},
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "compositor_display_timing_runner.py": TOOL_PREFIX + "compositor_display_timing_runner.py",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [
+        ":compositor_display_timing_report_sources",
+        ":shader_display_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "compositor_display_timing",
+    main_module = "tools.perceptual_grade.reports.compositor_display_timing",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+    deps = [":compositor_display_timing_sources"],
+)
+
+python_library(
+    name = "playback_timing_sources",
+    srcs = ["playback_timing.py"],
+    base_module = "tools.perceptual_grade.reports",
+    deps = [":compositor_display_timing_sources"],
+)
+
+python_binary(
+    name = "playback_timing",
+    main_module = "tools.perceptual_grade.reports.playback_timing",
+    deps = [":playback_timing_sources"],
+)
+
+[
+    generate(
+        name = surface + "_playback_timing",
+        args = [
+            "--surface",
+            surface,
+        ],
+        outputs = {"json": "report.json"},
+        tool = ":playback_timing",
+        visibility = ["PUBLIC"],
+    )
+    for surface in ("shader", "compositor", "material")
+]
+
+generate(
+    name = "material_gizmo_playback_timing",
+    args = [
+        "--surface",
+        "material",
+        "--gizmo",
+        "on",
+    ],
+    outputs = {"json": "report.json"},
+    tool = ":playback_timing",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "vectorscope_latency_sources",
+    srcs = {"vectorscope_latency.py": TOOL_PREFIX + "vectorscope_latency.py"},
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "blender": "//third_party:blender_native",
+        "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "vectorscope_latency_runner.py": TOOL_PREFIX + "vectorscope_latency_runner.py",
+        "vectorscope_gpu.py": TOOL_PREFIX + "vectorscope_gpu.py",
+        "vectorscope_reducers.py": TOOL_PREFIX + "vectorscope_reducers.py",
+        "vectorscope_shader_tree.py": TOOL_PREFIX + "vectorscope_shader_tree.py",
+        "xvfb": "//third_party:xvfb_software_linux",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [":stack_lut_timing_sources"],
+)
+
+python_binary(
+    name = "vectorscope_latency",
+    main_module = "tools.perceptual_grade.reports.vectorscope_latency",
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    deps = [":vectorscope_latency_sources"],
+)
+
+generate(
+    name = "vectorscope_latency_report",
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    tool = ":vectorscope_latency",
+    visibility = ["PUBLIC"],
+)

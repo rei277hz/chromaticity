@@ -1,4 +1,4 @@
-# Blender 与 DaVinci Resolve 感知调色用户手册
+# Perceptual Grade 用户手册（Blender 与 DaVinci Resolve）
 
 在 Blender 中，可以让着色器与合成器节点共享一个
 Grade，为节点自有 Grade 制作动画，或用调色栈组合多个 Grade。在 DaVinci Resolve 中，

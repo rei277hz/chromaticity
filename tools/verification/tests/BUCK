@@ -32,9 +32,9 @@ python_test(
     srcs = ["test_archive.py"],
     base_module = "tests.verification_grade",
     resources = {
-        "product.zip": "//products/perceptual-grade-next-blender:extension[zip]",
-        "tree": "//products/perceptual-grade-next-blender:extension_tree",
-        "package_inventory.json": "//products/perceptual-grade-next-blender:package_inventory",
+        "product.zip": "//products/perceptual-grade-blender:extension[zip]",
+        "tree": "//products/perceptual-grade-blender:extension_tree",
+        "package_inventory.json": "//products/perceptual-grade-blender:package_inventory",
     },
     visibility = ["PUBLIC"],
     deps = ["//tools/verification:packaging"],

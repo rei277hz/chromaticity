@@ -93,7 +93,7 @@ generate(
     tool = ":quality",
     visibility = [
         "//products/perceptual-grade-dctl/tests:quality_report",
-        "//products/perceptual-grade-next-blender/tests:dctl_a02_parity",
+        "//products/perceptual-grade-blender/tests:dctl_a02_parity",
     ],
 )
 

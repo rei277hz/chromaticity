@@ -4,9 +4,9 @@
 the shared Invariant and Blender runtime checks. Handwritten Python defines
 machine behavior. Source-bound proofs supply build evidence and produce no
 runtime code. See [the framework authoring guide](../../libraries/invariant/README.md).
-The [Blender Grade policy guide](../../products/perceptual-grade-next-blender/POLICY.md)
+The [Blender Grade policy guide](../../products/perceptual-grade-blender/POLICY.md)
 describes the product's own requirements, proofs and delivery gate in
-`//:verify_next`.
+`//:verify_perceptual_grade`.
 
 ## Source-bound machine verification
 
@@ -50,7 +50,7 @@ protocol proofs.
 
 ## Lean mathematics
 
-`//products/perceptual-grade-next-blender:a02_proof` checks Lean theorems in
+`//products/perceptual-grade-blender:a02_proof` checks Lean theorems in
 [the fitting library](../../libraries/perceptual-grade-lut-fit/proofs/) using
 pinned Lean and Mathlib. It audits transitive axioms. Per-product numeric tests
 separately exercise the implementations against the float64 reference.
@@ -90,7 +90,7 @@ tests load real extension archives in pinned Blender.
 
 The Blender Grade installed tests cover animation, Undo, native display,
 publication, bake artifacts and helper retirement. Their finite traces complement
-the symbolic policy proofs. The [Grade architecture](../../products/perceptual-grade-next-blender/ARCHITECTURE.md)
+the symbolic policy proofs. The [Grade architecture](../../products/perceptual-grade-blender/ARCHITECTURE.md)
 describes the host assumptions.
 
 ## Historical material

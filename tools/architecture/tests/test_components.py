@@ -128,7 +128,7 @@ class ComponentTests(unittest.TestCase):
                 if name == 'hdr-color-picker-blender':
                     self.assertFalse(any(owner.startswith('perceptual_grade') for owner in components))
                     self.assertNotIn('kernel', components)
-                if name == 'perceptual-grade-next-blender':
+                if name == 'perceptual-grade-blender':
                     self.assertFalse(any(owner.startswith('hdr_color_picker') for owner in components))
 
     def test_math_and_framework_layers_have_no_product_or_native_backedges(self):

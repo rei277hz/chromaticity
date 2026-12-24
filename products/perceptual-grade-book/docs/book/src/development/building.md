@@ -8,8 +8,8 @@ builds and validation with remote execution from the monorepo root.
 
 | Target | Output |
 | --- | --- |
-| `//products/perceptual-grade-next-blender:extension` | Packaged Blender extension. |
-| `//products/perceptual-grade-next-blender:node_templates` | Generated native node templates and runtime indexes. |
+| `//products/perceptual-grade-blender:extension` | Packaged Blender extension. |
+| `//products/perceptual-grade-blender:node_templates` | Generated native node templates and runtime indexes. |
 | `//products/perceptual-grade-dctl:dctl` | One standalone Resolve DCTL per language, English and Simplified Chinese. |
 | `//products/perceptual-grade-book:site[html]` | Deployable manual and Technical Report site. |
 | `//products/perceptual-grade-book:archive[zip]` | Deterministic site archive and checksum report. |
@@ -19,9 +19,9 @@ builds and validation with remote execution from the monorepo root.
 Build the product packages with:
 
 ```sh
-buck2 build --remote-only //products/perceptual-grade-next-blender:extension --show-output
+buck2 build --remote-only //products/perceptual-grade-blender:extension --show-output
 buck2 build --remote-only //products/perceptual-grade-dctl:dctl --show-output
-buck2 build --remote-only //products/perceptual-grade-next-blender:node_templates --show-output
+buck2 build --remote-only //products/perceptual-grade-blender:node_templates --show-output
 ```
 
 Use `--show-output` to print artifact locations. DCTL target outputs contain
@@ -33,7 +33,7 @@ resources declared by its Buck graph.
 
 Blender and Resolve use the same A02_1000 model in `libraries/perceptual-grade-lut-fit`.
 Blender runtime features live in
-`products/perceptual-grade-next-blender/src/features/`, with host-neutral
+`products/perceptual-grade-blender/src/features/`, with host-neutral
 primitives in `src/runtime/` and numerical preparation in `src/kernel/`.
 Resolve DCTL source fragments and locale-specific control specifications live
 in `products/perceptual-grade-dctl/src/`; `tools/generate_dctl.py` assembles
@@ -48,7 +48,7 @@ inputs and rebuild them.
 ## Remote validation
 
 Use Buck targets that match the changed behavior. For Blender, the target list
-is declared in `products/perceptual-grade-next-blender/tests/BUCK`. For DCTL,
+is declared in `products/perceptual-grade-blender/tests/BUCK`. For DCTL,
 the focused interface, numerical, and portability suites are:
 
 ```sh

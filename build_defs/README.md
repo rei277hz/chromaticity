@@ -71,7 +71,7 @@ solver inputs. Build and proof payloads stay outside the ZIP. See the
 [archive integrity requirements](../tools/verification/README.md#archive-integrity).
 
 Product-specific upgrade steps and data-format compatibility are documented in
-the [Grade](../products/perceptual-grade-next-blender/README.md) and
+the [Grade](../products/perceptual-grade-blender/README.md) and
 [Picker](../products/hdr-color-picker-blender/README.md) READMEs. App identity,
 Store isolation, and helper dependency handshakes are described in the
 [Blender runtime guide](../libraries/blender-runtime/README.md).

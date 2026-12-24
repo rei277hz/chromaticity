@@ -69,11 +69,11 @@ class FormattingInventoryTests(unittest.TestCase):
                       "libraries/perceptual-grade-core/BUCK",
                       "libraries/perceptual-grade-core/requirements/inventory.bzl",
                       "libraries/perceptual-grade-core/requirements/output.inv",
-                      "products/perceptual-grade-blender/BUCK",
-                      "products/perceptual-grade-blender/requirements/output.inv",
-                      "products/perceptual-grade-blender/blender_manifest.toml",
+                      "products/hdr-color-picker-blender/BUCK",
+                      "products/hdr-color-picker-blender/requirements/output.inv",
+                      "products/hdr-color-picker-blender/blender_manifest.toml",
                       "products/perceptual-grade-dctl/product.toml.in", "products/other.toml",
-                      "products/perceptual-grade-next-blender-backup/BUCK",
+                      "products/perceptual-grade-blender-backup/BUCK",
                       f"{PRODUCT}/.cargo/tracked.toml", f"{PRODUCT}/buck-out/tracked.bzl"]
         for name in protected:
             self.write(name)
@@ -90,7 +90,7 @@ class FormattingInventoryTests(unittest.TestCase):
         self.write(f"{PRODUCT}/src/program.py")
         self.write(f"{PRODUCT}/tools/package_inventory.json", '{"key":1}')
         self.write("libraries/perceptual-grade-core/BUCK")
-        self.write("products/perceptual-grade-blender/blender_manifest.toml")
+        self.write("products/hdr-color-picker-blender/blender_manifest.toml")
         with self.assertRaisesRegex(ValueError, "refusing an empty formatting check"):
             formatting.inventory()
 
@@ -101,7 +101,7 @@ class FormattingInventoryTests(unittest.TestCase):
         tracked.append("products/versions.toml")
         unknown = [f"{PRODUCT}/{name}" for name in
                    ("tests/BUCK", "tools/BUCK_TREE", "tools/query.bxl", "tools/untracked.bzl", "tests/fixture.toml", "tests/manifest.toml.in", "tests/sample.inv")]
-        unknown += ["libraries/perceptual-grade-core/BUCK", "products/perceptual-grade-blender/BUCK"]
+        unknown += ["libraries/perceptual-grade-core/BUCK", "products/hdr-color-picker-blender/BUCK"]
         commands = []
 
         def run(command, **kwargs):
@@ -134,7 +134,7 @@ class FormattingInventoryTests(unittest.TestCase):
         self.write("products/versions.toml")
         self.write(f"{PRODUCT}/requirements/example.inv", "{}\n")
         self.write("libraries/perceptual-grade-core/BUCK")
-        self.write("products/perceptual-grade-blender/blender_manifest.toml")
+        self.write("products/hdr-color-picker-blender/blender_manifest.toml")
         for arguments, mode in (([], "check"), (["--fix"], "fix")):
             results = [1, 0, 0, 0] if mode == "check" else [0, 0, 0, 0]
             with self.subTest(mode=mode), patch.object(formatting.sys, "argv", format_argv(*arguments)), \
@@ -158,7 +158,7 @@ class FormattingInventoryTests(unittest.TestCase):
 
     def test_starlark_lint_only_runs_for_product_bzl_or_bxl_files(self):
         self.write(f"{PRODUCT}/BUCK")
-        self.write("products/perceptual-grade-blender/rules.bzl")
+        self.write("products/hdr-color-picker-blender/rules.bzl")
         with patch.object(formatting.sys, "argv", format_argv()), \
                 patch.object(formatting, "tool") as tool, patch.object(formatting, "run", return_value=0) as run:
             self.assertEqual(formatting.main(), 0)
@@ -231,7 +231,7 @@ class FormattingInventoryTests(unittest.TestCase):
         self.write(f"{PRODUCT}/requirements/example.inv", '{}\n')
         excluded = [f"{PRODUCT}/tools/package_inventory.json",
                     "libraries/perceptual-grade-core/requirements/output.inv",
-                    "products/perceptual-grade-blender/requirements/output.inv"]
+                    "products/hdr-color-picker-blender/requirements/output.inv"]
         for name in excluded:
             self.write(name, "this is deliberately invalid JSON")
         for arguments in ([], ["--fix"]):

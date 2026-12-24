@@ -10,7 +10,7 @@ commands from the repository root.
 ## Evaluate the reference grade
 
 The [A02_1000 evaluator](src/a02_reference.py) defines numerical behavior
-for Blender Next, the Resolve DCTL and the LUT Editor's open grade.
+for the Blender extension, the Resolve DCTL and the LUT Editor's open grade.
 It calls the same float64 grading
 functions as the fitter. It requires no chart, photographs or optimizer run.
 The [physical specification](src/a02_spec.py) owns the control names, defaults,
@@ -72,7 +72,7 @@ The [Lean proofs](proofs/PerceptualGrade/Grade.lean) show that every
 reachable open Grade or Stack target has a unique inverse under the stated
 parameter and domain conditions. They cover real arithmetic. The native
 products use independent implementations, so their floating-point results
-are measured against the evaluator. Next Blender's `:a02_proof` CI target
+are measured against the evaluator. The extension's `:a02_proof` CI target
 checks the theorems and audits their transitive axioms.
 
 ## Grade a chart in another application

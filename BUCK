@@ -19,7 +19,7 @@ generate(
         "--versions-file",
         "$(location :product_versions)",
         "--template",
-        "$(location //products/perceptual-grade-next-blender:manifest_template)",
+        "$(location //products/perceptual-grade-blender:manifest_template)",
         "blender/blender_manifest.toml",
         "--template",
         "$(location //products/perceptual-grade-dctl:metadata_template)",
@@ -55,13 +55,7 @@ export_file(
 
 alias(
     name = "perceptual_grade",
-    actual = ":perceptual_grade_next",
-    visibility = ["PUBLIC"],
-)
-
-alias(
-    name = "perceptual_grade_next",
-    actual = "//products/perceptual-grade-next-blender:extension",
+    actual = "//products/perceptual-grade-blender:extension",
     visibility = ["PUBLIC"],
 )
 
@@ -75,7 +69,7 @@ python_binary(
     name = "perceptual_grade_release_archiver",
     main_module = "perceptual_grade_release",
     deps = [":perceptual_grade_release_archiver_lib"],
-    visibility = ["//products/perceptual-grade-next-blender/tests:release_bundle_fixture"],
+    visibility = ["//products/perceptual-grade-blender/tests:release_bundle_fixture"],
 )
 
 perceptual_grade_release(
@@ -114,17 +108,17 @@ verification_group(
     deps = [
         "//libraries/blender-runtime:verify",
         "//libraries/invariant:verify",
-        "//products/perceptual-grade-next-blender:a02_proof",
+        "//products/perceptual-grade-blender:a02_proof",
     ],
 )
 
 # Product-owned policies and the extension's delivery receipt.
 verification_group(
-    name = "verify_next",
+    name = "verify_perceptual_grade",
     visibility = ["PUBLIC"],
     deps = [
-        "//products/perceptual-grade-next-blender:extension",
-        "//products/perceptual-grade-next-blender:verify_policies",
+        "//products/perceptual-grade-blender:extension",
+        "//products/perceptual-grade-blender:verify_policies",
     ],
 )
 

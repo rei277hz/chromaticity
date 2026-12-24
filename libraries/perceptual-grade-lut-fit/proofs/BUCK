@@ -4,7 +4,7 @@ source_tree(
     name = "sources",
     srcs = {path: path for path in glob(["PerceptualGrade/*.lean"])},
     visibility = [
-        "//products/perceptual-grade-next-blender:a02_proof",
-        "//products/perceptual-grade-next-blender/tests:technical_report_audit",
+        "//products/perceptual-grade-blender:a02_proof",
+        "//products/perceptual-grade-blender/tests:technical_report_audit",
     ],
 )

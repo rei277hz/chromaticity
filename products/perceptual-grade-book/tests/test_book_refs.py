@@ -116,7 +116,7 @@ class BookReferenceTests(unittest.TestCase):
         self.assertEqual(target["source"],
                          "products/perceptual-grade-book/docs/book/src/development/policies.md")
         self.assertEqual(target["heading_line"], 3)
-        self.assertEqual(target["code"], "products/perceptual-grade-next-blender/src/policy/node.py")
+        self.assertEqual(target["code"], "products/perceptual-grade-blender/src/policy/node.py")
         self.assertEqual(target["site_path"],
                          "technical/en/development/policies.html#grade-policy.node-output")
         self.assertEqual(target["published_url"],
