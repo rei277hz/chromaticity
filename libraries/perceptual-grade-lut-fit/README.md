@@ -1,83 +1,69 @@
 # Perceptual Grade LUT fitter
 
-Fit Perceptual Grade to a per-pixel grade made in another application. Choose the mode that matches the returned EXR. Both modes use the same source chart, photographic weights and modCAM16 UCS error metric. Run Buck2 commands from the repository root.
+The standard fit model is [A02 with 1,000-nit Shared Highlights](#a02-with-1000-nit-shared-highlights).
+Import `A02_FINAL` from `a02_final` through the `:a02_final` Buck library.
+The control studies fit Perceptual Grade to per-pixel grades from other
+applications. Validation uses nine looks, each fitted with photographic
+and uniform weights. Run Buck2
+commands from the repository root.
 
 ## Grade a chart in another application
 
-Generate one reusable 256×256 chart. Buck2 builds the same source, metadata and pixel split for each fit using the [grading image study](../grading-image-study/README.md#generate-a-chart) generator.
+Use both sources below for the nine-look studies. Generate them with the
+[grading image study](../grading-image-study/README.md#generate-a-chart).
 
 ```sh
-buck2 build --remote-only '//libraries/grading-image-study:appearance_space_volume_256[image]' \
-  --out /tmp/grade-source.exr
+buck2 build --remote-only '//libraries/grading-image-study:shadow_chart_256[image]' \
+  --out /tmp/grade-shadow-256.exr
+buck2 build --remote-only '//libraries/grading-image-study:validation_chart_512[image]' \
+  --out /tmp/grade-validation-512.exr
 ```
 
-1. Open the EXR as raw data. R stores X, G stores Y and B stores Z in scene-linear CIE XYZ D65. White has Y = 1 at 203 nits. If the grading tool needs another working space, convert explicitly and return to XYZ D65 before writing.
-2. Apply a deterministic per-pixel grade. Disable automatic color conversions, spatial filters, grain, resizing and flips. Preserve the pixel order. Each position identifies an input color.
-3. Choose the comparison domain below. Save the finished target in that domain as `libraries/perceptual-grade-lut-fit/grades/<look>.exr`. Use a short name suitable for a Buck target. The ignored `grades/` directory can hold many looks. Only the selected file goes to the configured remote executor.
+1. Open the source EXR as raw data. R stores X, G stores Y and B stores Z
+   in scene-linear CIE XYZ D65. White has Y = 1 at 203 nits. Convert
+   explicitly into the grading space and back to XYZ D65.
+2. Apply a deterministic per-pixel grade. Disable automatic color conversions,
+   spatial filters, grain, resizing and flips. Preserve the pixel order.
+3. Apply identical settings to each source. Save the [eight stock looks](#shadow-lightness-and-chroma-studies)
+   and the [direct 2383 look](#control-alternatives) in the ignored
+   `grades/shadow-256/` and `grades/validation-512/` directories. The 256
+   chart supplies training and holdout pixels. The independent 512 chart
+   evaluates frozen settings.
 
-| Mode | Returned EXR and fitted EXR | Perceptual Grade candidate |
+| Mode | Returned EXR | Candidate |
 | --- | --- | --- |
-| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Fit 62 sliders through Appearance. Leave Limit to Gamut off and skip the display transform. |
-| `aces` | Finished display-linear XYZ D65 with white Y = 1 | Fit all 69 sliders including CMY Output limited to AP1. Apply the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. |
+| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Open Grade with Limit to Gamut off |
+| `aces` | Display-linear XYZ D65 with white Y = 1 | Grade limited to AP1, then the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view |
 
-The fitter reads the target XYZ values directly, with no gamut limiting, clipping or display transform. For a display look, include the intended display rendering in the grade. If starting with normalized BT.1886 codes, decode them to linear light and convert linear Rec.709 to XYZ D65 before writing the target. The candidate takes the source XYZ through Bradford adaptation to ACEScg and Perceptual Grade. In `aces` mode only, independent replay uses the pinned OCIO ACES view on that candidate, clamps the display codes to [0, 1], raises them to 2.4 and converts the resulting linear Rec.709 to XYZ D65. The exported EXR contains that final signal.
+For display looks, decode normalized BT.1886 codes into linear light before
+converting linear Rec.709 to XYZ D65. The nine-look studies retain display
+pixels only where all three graded linear Rec.709 channels lie in [0, 1].
+Signed and HDR source colors remain eligible in both modes.
 
-Use a single-part EXR with lossless FLOAT RGB where possible. HALF also works with less precision. Optional alpha is ignored. Both windows must match the source, all RGB values must be finite and every channel must cover the full image. Stripped color tags are accepted. Conflicting tags produce a warning and never trigger conversion. The fitter cannot infer the comparison domain or detect a change in pixel order.
+Use a single-part EXR with lossless FLOAT RGB where possible. HALF also
+works with less precision. Optional alpha is ignored. Both windows must
+match the source, all RGB values must be finite and every channel must
+cover the full image. Stripped color tags are accepted. Conflicting tags
+produce a warning and never trigger conversion.
 
-For example, use `film.exr` for a scene look and `print.exr` for a display look. If you bracket the exposure during grading, return each variant as its own target. Each fit starts from the same unmodified source chart. These commands put the outputs under the ignored `results/` directory.
+The objective is mean squared Euclidean ΔE in modCAM16 UCS J′a′b′. Both
+modes use D65 with a 203-nit reference, full adaptation, dark surround,
+L_A = 20.3 and Y_b = 10. Lightness is compressed as
+`J′ = 1.7 J_A / (1 + 0.007 |J_A|)` and chroma as
+`C′ = (2.4 / 0.098) log1p(0.098 C)`, preserving hue.
 
-```sh
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-xyz-film \
-  --out libraries/perceptual-grade-lut-fit/results/film
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit-aces-print \
-  --out libraries/perceptual-grade-lut-fit/results/print
-```
+The original four-look study uses a different 256 chart. Generate
+`//libraries/grading-image-study:appearance_space_volume_256[image]`
+and put those returns directly in `grades/`. Its sample locations differ
+from the shadow chart even though their dimensions match.
 
-### Read a fit
-
-Each sampling region splits evenly into fitting and holdout colors. Each half has 16,384 AP1 reference colors, 13,107 extended AP1 colors and 3,277 extended AP0 colors. Only positive-weight pixels among the 32,768 fitting colors influence the search and selection. Holdout results are computed after selection.
-
-The objective is the photo-weighted mean squared Euclidean ΔE in J′a′b′. Both modes use D65 with a 203-nit reference, full adaptation, dark surround, L_A = 20.3 and Y_b = 10. Lightness is compressed as `J′ = 1.7 J_A / (1 + 0.007 |J_A|)` and chroma as `C′ = (2.4 / 0.098) log1p(0.098 C)`, preserving hue.
-
-Independent replay on the fitting half chooses among 32 deterministic starts and exact reset. The first 16 starts are local, including reset and, for `aces`, a smooth Output shoulder with all three Limits at 1.25. The other 16 use wide Sobol samples with certified Warp geometry. Add `-c perceptual-grade-lut-fit.starts=128` to use 64 local and 64 wide starts, or `-c perceptual-grade-lut-fit.starts=1` to optimize from reset alone.
-
-| Buck subtarget | File | Contents |
-| --- | --- | --- |
-| `[report]` | `report.json` | Native sliders in `best.settings`, fixed settings, solver diagnostics, scoring and weight provenance |
-| `[image]` | `fitted.exr` | All 65,536 fitted XYZ colors in the target domain, in the original pixel order as FLOAT RGB |
-| `[residuals]` | `residuals.npy` | Float64 array of shape (256, 256, 3) with independent replay minus target in J′, a′, b′ |
-
-Start with `best.holdout.weighted` to judge the match on unseen colors. Compare it with `best.fit.weighted` and `reset.holdout.weighted`. Each reports squared loss, mean, p95 and maximum ΔE. A null `best.start` means reset won. The `exported_exr` section measures the effect of float32 rounding on replay.
-
-Check `unweighted` for the full split, including colors with zero photo weight. The `unweighted_by_region` groups describe the source sampling regions. The `unweighted_by_target_region` groups describe the graded colors, using the same bins as the Kodak contribution study. Each reports count, mean and p95 ΔE, and mean signed ΔJ′ and ΔC′ (candidate minus target). Empty groups have count zero and null errors.
-
-- Lightness bands split at J′ = 25, 50 and 75. Chroma bands split at C′ = 5 and 25. Each boundary belongs to the higher band.
-- Hue sectors span 60° starting at 0°. Near neutrals with C′ < 5 have no hue assignment.
-- Combined groups partition the split by lightness and chroma, plus hue for chromatic colors. Their labels contain commas, for example `J<25, C<5` and `0<=h<60, 25<=J<50, C>=25`.
-
-### Standalone 2383 EV0 DCTL
-
-With `grades/ev0-rgc-5219-ev0-rgc-2383fix.exr` in place, build the single-file Resolve grade from the EV0 display fit. Buck takes `best.settings` directly from the fit report. A cached fit can be reused. Changing the target or the search configuration can change the winning settings.
-
-```sh
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:dctl-2383-ev0 \
-  --out libraries/perceptual-grade-lut-fit/results/Perceptual-Grade-2383-EV0.dctl
-buck2 test --remote-only //libraries/perceptual-grade-lut-fit:dctl-2383-ev0-test
-```
-
-Install only the generated `.dctl` in Resolve’s LUT folder and update the LUT list. It takes and returns **scene-linear XYZ D65** with white Y = 1 at 203 nits. It bakes all 69 fitted controls, including fractional Remap Fit and the CMY Output shoulder in AP1. There are no sliders or external includes.
-
-The exporter checks Warp invertibility at full precision and after rounding to float32. If rounding crosses a sector boundary, it scales only Warp spreads and hue offsets toward identity by about 3.8 parts per million and checks again. The DCTL records the scale used. Export fails if the rounded controls still fail the check. The report and fitted EXR retain the original fit.
-
-For the display match, follow this DCTL with the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view. If the next node expects ACEScg, convert XYZ D65 to ACEScg with Bradford white adaptation first. The test checks the compiled DCTL against scene replay and applies the view separately to compare all 65,536 pixels with the fitted display EXR.
-
-### Chart photo weights
+### Original chart photo weights
 
 The tracked `chart_photo_weights.npz` uses all 26 linear Rec.2020 D65 photographs. Each image has equal mass, divided equally among pixels. Exposures at −2, −1, 0, +1 and +2 stops get 10%, 20%, 40%, 20% and 10%. Each exposed color contributes to the four nearest source colors by inverse squared signed modCAM16 UCS distance, separately in each half. Exact hits get the entire mass. Both modes share this distribution. Unvisited colors have zero weight. A missing profile or chart fingerprint mismatch fails the fit.
 
 The current profile reaches 25,663 fitting and 25,633 holdout pixels. Mass concentrates on a small subset. Effective sample counts, computed as `1 / sum(w²)` for normalized weights, are 50.0 and 36.2 respectively. The mean distances from exposed photos to the nearest chart colors are 8.16 and 6.43 ΔE. These measure source coverage, independent of any grading result.
 
-Only regeneration needs the original photos under `photos/`. To rebuild the chart profile or run the fitter and chart tests, use the following targets.
+Only regeneration of this profile needs the original photos under `photos/`.
 
 ```sh
 buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:weights-chart[profile]' \
@@ -88,7 +74,7 @@ buck2 test --remote-only //libraries/grading-image-study:cube_chart_tests \
 
 ## Shadow lightness and chroma studies
 
-These experiments use the differentiable fit model for search, scoring and EXR export. The regular `fit-*` targets retain their original controls and independent replay.
+These experiments use the differentiable fit model for search, scoring and EXR export.
 
 The [shadow chart](../grading-image-study/README.md#shadow-chart-for-the-control-study) uses eight returns in `grades/shadow-256/`. Make the four looks below with each film stock. For the original chart, use only the four 5219 files in `grades/`. The pixel assignments differ between charts despite their identical dimensions. Buck2 exposes each study when all its grades are present.
 
@@ -1353,10 +1339,42 @@ buck2 build --remote-only //libraries/perceptual-grade-lut-fit:balance-study \
   --out libraries/perceptual-grade-lut-fit/results/control-study/balance-study
 buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:balance-study-browser[html]' \
   --out libraries/perceptual-grade-lut-fit/results/control-study/balance-study/index.html
-buck2 test --remote-only //libraries/perceptual-grade-lut-fit:balance_study_browser_tests
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:balance_curves_tests \
+  //libraries/perceptual-grade-lut-fit:balance_html_tests \
+  //libraries/perceptual-grade-lut-fit:balance_study_browser_tests
 ```
 
 Open `index.html` locally for per-grade scores, interpolation curves and CPU/GPU comparisons. Read `summary.md` for the recommendations, worst regressions and cost tables. The JSON includes stage checks, learned constants, fitted settings, per-start losses and validation contributions. The intermediate targets `balance-orders`, `balance-singles`, `balance-finalists` and their `balance-integrated-*` counterparts retain the earlier comparisons and combination decisions.
+
+**Fitted Tone** opens with the balanced exact spline and the original integrated fit with the lowest joint holdout loss, including ineligible fits. Select either curve independently or choose a row in the ranking. Select a worst holdout result to see its grade and training objective. Changing just the scoring weights or chart leaves the fitted curves unchanged.
+
+The `:balance-study-curves` target samples the Tone stage with Shadow Contrast from the completed report. Both lookup implementations use the same analytical curve for this plot. Compare input and output H–K brightness in J<sub>HK</sub> or switch to EV for neutral-equivalent stops relative to 203 nits. The EV view starts at −16 stops. Each line ends at its own fitted peak, or at white in the detail view. The landmark table gives requested and actual destinations in J<sub>HK</sub>. The original integrated mapping can miss interior targets. The fits also differ in learned landmarks and other stages, so the loss comparisons measure the complete models.
+
+**Hue rate** measures output degrees per input degree. A rate of 1 preserves local hue spacing. The balanced fit connects primaries and midpoints with straight lines, so the rate stays constant within each 30° interval. At a corner the cursor reports both adjacent rates in order. Hue itself remains continuous.
+
+The browser target uses the pinned Chromium build to capture the default recommendations, Tone and Warp diagrams, landmarks and grade errors. This read-only view appears at the start of the HTML and remains readable if scripting is unavailable or startup fails. Once the interactive comparison is ready, it replaces the preview and reads the selected curve blocks on demand. Everything stays in one offline file. If a chart cannot load, its panel reports the failure and the other chart remains usable.
+
+#### Publish the study explorer
+
+Run these commands from the repository root to refresh the local Pages snapshot at
+`~/workspace/rei277hz.github.io/lut-fit/index.html`. Use the isolation directory
+that built the fits to reuse cached results. The completed study used `balance`.
+
+```sh
+buck2 --isolation-dir balance test --remote-only //libraries/perceptual-grade-lut-fit:publish_test
+buck2 --isolation-dir balance run --remote-only //libraries/perceptual-grade-lut-fit:publish
+```
+
+The `:site` archive takes its single page from `:a02-combined-browser[html]`.
+It opens on the concluding A02 comparison and keeps the F9 landmarks,
+Shadow Slope Transition study and original Tone comparison available.
+Like the study itself, these targets require the private study inputs. A cold
+build can run the full fit. The page embeds the fitted settings, curves and
+comparison metrics. The publisher verifies the archive and its manifest before
+replacing only the `lut-fit/` directory. Source images, LUTs, photos and the
+full JSON report stay out of the publication. The command leaves the website
+checkout uncommitted. To publish into another Git worktree, append
+`-- --destination /path/to/checkout/lut-fit`.
 
 #### One-pass results at 32 starts and 750 iterations
 
@@ -1416,7 +1434,7 @@ buck2 build --remote-only //libraries/perceptual-grade-lut-fit:alternatives-refi
 
 The 26-photo validation profile gives positive weight to 204,137 of 262,144 samples before the per-grade masks. The full-chart effective sample size is 9,927. Separate unweighted results cover every retained stress sample, including ramps with no photo weight. The validation targets replay the reference, the overall and eligible winners, the recommendation, each eligible stage winner and all refined finalists. They use the winning starts and settings from the smaller chart without refitting. Read `validation.md` for the comparison and `validation.json` for the split scores, per-region statistics, file fingerprints and masks.
 
-## Full Grade controls
+## Historical Full Grade controls
 
 Both modes optimize 14 Linear and Tone controls, 31 Warp controls, and 17 Adaptance and Appearance controls. The display fit adds seven Output controls. Peak Nits is fixed at 1000, reference white at 203 nits, Tone H–K influence at 1, Tone Input White at 203 nits, Adaptance Saturation Gain at 1, and direction at Forward.
 
@@ -1445,7 +1463,7 @@ The solver uses JAX float64 gradients and projected limited-memory BFGS with bac
 
 The **Rational Chroma Slope** family finishes Appearance. Chroma Compression Strength defaults to 0, Saturation Knee to 0.65 on the compressed Appearance Distribution scale (maximum 0.95), and Compression Slope to 0. The slope eases to zero toward black below `|J_A| = 60` and stays constant through highlights. The unit-box mapping keeps the absolute slope times the decoded knee at or below 0.90.
 
-## Output behavior
+### Historical Full Grade Output behavior
 
 The scene fit preserves signed output. The display fit applies Output in
 linear ACEScg (AP1) before the ACES display transform.
@@ -1483,3 +1501,474 @@ buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:weights-all-phot
 ### Historical output comparison
 
 The tracked `kodak-2383-study-67.json` records scores and provenance for an earlier study. The report compares those scores only when the target, photo weights, display transform, metric and off-grid sampling match. Current fits must also match the fitter’s control order and fixed settings.
+
+### F9-044 landmark refinement
+
+This fit-only study keeps the full 3×3 Linear stage, six evenly spaced Warp
+anchors, rational-quadratic Hue, linear Density and Exposure, exact Tone with
+H–K brightness and Squared Follow, and one Toning pass with smoothstep from
+black. The order between Linear and Output is `XTBNSCE`. Open XYZ has 62 sliders
+and an analytic inverse. Display has 66 sliders including the AP1 limiter and
+uses ACES 2.0 Rec.709 BT.1886 for scoring.
+
+Each of the nine grades has separate photo-weighted and uniform fits. Only
+graded display pixels outside the closed linear Rec.709 unit cube are excluded.
+Signed and HDR source samples are allowed in both modes. Training, placement
+and rounding read only the training half of the 256 chart for optimization.
+The mean objective gives equal weight to all 18 ratios of matched modCAM16 UCS
+ΔE². Crossed weights are available for diagnosis. The 512 chart first enters
+the pipeline after the full-budget candidates and their grade settings freeze.
+
+| Step | Budget and decision |
+|---|---|
+| Calibration | Refit the fixed F9-044 model with 32 starts and up to 750 steps per cell to establish the training denominators and warm starts. |
+| Isolated comparisons | Use 8 starts × 250 steps for 16 Black formula and slope-floor pairs, 10 arithmetic shape changes and 15 individual slider-range expansions. The 16 pairs include the unchanged reference. |
+| Placement | Optimize the per-grade settings including Linear and Warp together with the shared values. Try eight seeds × 350 steps and continue the best two for up to 1,200 more steps each. Compare a fixed placement control, a continuous shape probe, the four Black laws, all meaningful midtone, fade and high ties, and combinations. |
+| Rounding | Keep up to 12 interior families. Move related knots together with a width-16 beam for up to three sweeps. Screen moves and readjust the leading proposals for 55 steps on 1,024 training samples per cell drawn in proportion to mass. Refit both the direct snap and grouped choice, plus every immediate one-coordinate neighbor, for 55 steps on the full training split. |
+| Shortlist | Start fresh with 32 starts × 750 steps. Select up to 12 distinct models by 256 holdout with representation across families, including the reference and an interior continuous comparison where available. |
+| Final | Refit with 64 starts × 1,500 steps. Also refit each change back to the original slider range or 0.1 floor individually, with the same frozen placement. Measure first-32 versus all-64 sensitivity at the same step cap. |
+
+The seven neutral Tone and Toning positions use half stops relative to 203 nits.
+Black fade and Shadow Slope Transition use 5 Jₐ increments. A shared Black fade
+inherits the chosen midtone. The positive linear fraction uses eighths and the
+compressed Saturation pivot uses 0.05 increments. The shared estimates must be
+interior to both the search box and the effective intervals after ordering and
+ties, with normalized tolerance 10⁻⁶. An artificial limit triggers a wider fit.
+An unresolved limit excludes the placement, including the hard 100 Jₐ ceiling
+for Shadow Slope Transition. Every independent rounded coordinate must have a
+successful measurement one grid tick below and above. Per-grade slider hits
+are reported separately.
+
+Black Level compares the linear-to-quadratic curve, a quadratic with no linear
+section, a rational lift and a two-segment rational quadratic spline with unit
+tangents. Each competes at minimum slopes 0.025, 0.05, 0.1 and 0.2. Removing a
+join is a separate formula choice. The Toning power, Tone tangent power and
+Compression shape are also fitted continuously for diagnosis. Recommendations
+use specialized arithmetic choices only.
+
+The recommendation requires passing signed numerical probes, open round trips
+and the control budget. The mean error can increase by at most 1% and each
+matched grade by at most 5% on **each** chart versus fresh F9-044. Each wider
+range and each floor below 0.1 needs a gain of at least 0.5% on both charts
+against its own reverted fit. All four work measures must stay within 105% of
+F9-044. These measures estimate CPU and GPU work for display forward and for
+open forward plus inverse. Among models within 1% of the best eligible
+normalized holdout ratio, prefer fewer independent shared values, fewer signed
+Black curve segments, lower average normalized work and then lower loss.
+Rounding is mandatory. Continuous fits are diagnostic only. If no candidate
+passes all checks, retain the numerically sound rounded alternative with the
+lowest normalized 256 holdout loss for research. Both leaderboards exclude
+boundary fits and include matched reversions that share a tested rounded grid.
+The 512 validation minimum is reported separately and never determines retention.
+The reports also show raw mean ΔE² across the 18 matched fits. Larger errors
+have more influence on that statistic than on the normalized comparison.
+
+Build from the repository root with the private charts, grades and photo set
+available. A cold run requires many hours. Outputs stay under the ignored
+`results/control-study/` directory.
+
+```sh
+buck2 --isolation-dir balance build --remote-only //libraries/perceptual-grade-lut-fit:f9-landmark-study \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/f9-landmark-study
+buck2 --isolation-dir balance build --remote-only '//libraries/perceptual-grade-lut-fit:f9-landmark-browser[html]' \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/f9-landmark-study/index.html
+buck2 --isolation-dir balance test --remote-only //libraries/perceptual-grade-lut-fit:f9_browser_tests \
+  //libraries/perceptual-grade-lut-fit:publish_test
+```
+
+Read `summary.md` for the decision, `retained.json` for the rounded grid and
+native design values, `leaders.json` for both relative minima, and `report.json` for screening, placement,
+grid sensitivity, final controls, error breakdowns and numerical checks.
+The offline page plots the actual fitted curves, including the Black Level
+derivative and inverse gain. The combined publication also keeps the earlier
+Tone comparison available.
+
+
+#### Separate Shadow Slope Transition comparison
+
+This comparison varies the Compression slope axis on otherwise unchanged
+F9-044 landmarks. For positive `j = |J_A|`, Compression preserves
+`F(j) − Slope × C`. The local slope response is `1 / F′(j)`. Zero remains
+zero and the sign is preserved.
+
+- **Smooth** uses one formula for all positive lightness,
+  `F(j) = j − A (A/j)^p / p`. The response is
+  `1 / (1 + (A/j)^(p+1))`. A sets half response. At p = 1 both solves are
+  quadratic. At p = ½ and 2 the inverse uses the unique positive solution of a
+  cubic. The evaluation selects a stable closed form according to the
+  discriminant. None of these curves needs iterative inversion.
+- **Reciprocal**, **gentle** and **strong** use the earlier family
+  `F(j) = j − b max(A−j, 0)²/j` for b = 1, ½ and 2. A marks full response.
+- **Bridge** joins a reciprocal toe to a quadratic middle segment at A/2.
+  The axis derivative falls linearly from d at A/2 to 1 at A, then stays at
+  1. The middle response is 1/d with d chosen from 2, 3, 4 and 6.
+
+Start at 30, 65 and 90 Jₐ. Fit A jointly with each grade’s three Compression
+sliders for up to 350 steps, keeping its other controls at their calibration
+values. Exclude boundary solutions. Refit the three sliders for 55 steps at
+the nearest 5 Jₐ tick and both immediate neighbors. Each supported curve
+then receives a fresh 32 × 750 fit of **all** active per-grade controls.
+The 256 holdout and frozen 512 validation scores compare with the same-budget
+F9-044 calibration. The separate highlight column measures matched relative
+error on 512 source pixels with Y ≥ 1. The explorer plots the fraction of the
+slider slope applied from black to Jₐ 200.
+
+```sh
+buck2 --isolation-dir balance build --remote-only //libraries/perceptual-grade-lut-fit:f9-transition-study \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/f9-transition-study
+buck2 --isolation-dir balance test --remote-only //libraries/perceptual-grade-lut-fit:f9_axis_tests \
+  //libraries/perceptual-grade-lut-fit:f9_transition_tests
+```
+
+
+#### Slope results at 32 starts and 750 iterations
+
+All ten axes had interior estimates and two measured grid neighbors.
+The reciprocal law at 70 Jₐ and the bridge with d = 6 at 60 Jₐ passed every
+check. The reciprocal law had the lowest relative validation error among
+numerically sound alternatives and kept the reference work estimates.
+
+| Curve | A in Jₐ | 256 mean | 512 mean | 512 worst | Checks |
+|---|---:|---:|---:|---:|---|
+| Smooth, p = ½ | 65 | −0.781% | +1.658% | +18.164% | Validation and cost |
+| Smooth, p = 1 | 55 | −0.769% | +1.679% | +15.350% | Validation |
+| Reciprocal | 70 | +0.126% | −0.277% | +2.774% | Pass |
+| Bridge, d = 6 | 60 | +0.822% | +0.043% | +4.377% | Pass |
+
+The smooth p = ½ law led the numerically sound alternatives on relative
+holdout error. It needs cubic solves and exceeded all four work budgets.
+The quadratic p = 1 law came within 0.012 percentage points on holdout.
+The smooth p = 2 law failed the numerical checks. The original F9-044
+landmarks were fixed throughout this comparison apart from A. The joint
+landmark study below supplies its own rounded A.
+
+#### Landmark results at 64 starts and 1,500 iterations
+
+**Retain R01 for research.** The 41-case screen led to
+25 placement jobs. Of 22 interior arithmetic candidates, 12 went through grid
+search. Nineteen distinct settings entered the 32-start comparison. The final
+run covered the reference, one continuous control, ten rounded designs and
+six matched reversions. Six of the 16 rounded alternatives passed the
+numerical checks. None met the 5% worst-cell limit on validation.
+
+| Layout | 256 mean | 256 worst | 512 mean | 512 worst |
+|---|---:|---:|---:|---:|
+| R01, lowest relative 256 mean | **−3.793%** | +4.218% | +5.141% | +40.754% |
+| A02, lowest relative 512 mean | −3.503% | +1.563% | **+1.133%** | +25.749% |
+| A05, lowest raw 512 mean | +0.004% | +7.323% | +2.116% | +24.758% |
+| R02, numerical failures | −3.935% | +1.559% | +3.003% | +37.976% |
+| Continuous arithmetic control, diagnostic | −4.172% | +2.680% | +2.947% | +39.519% |
+
+R01 uses the original slider ranges, rational Black Level with minimum slope
+0.1, linear Toning in Jₐ with the smoothstep fade from black, first-power Tone
+tangent response and the reciprocal Compression law. Its ten independent
+coordinates have measured neighbors on each side. Neither R01 nor A02 had
+a fitted constant at a search boundary. The continuous placements underlying
+both reached their iteration limits.
+
+| Rounded landmarks | R01 | A02 |
+|---|---|---|
+| Tone shadows, midtones and peak in EV relative to 203 nits | −10, −2, +3 | −10, −2, +2.5 |
+| Toning below white and highlights in EV relative to 203 nits | −7.5, −3.5, −2, +1 | −7, −3.5, −2, +2.5 |
+| Shadow Slope Transition | 90 Jₐ | 80 Jₐ |
+| Black Level fade endpoint | 60 Jₐ | Tied to Tone midtones at −2 EV |
+| Compressed Saturation Pivot | 0.50 | 0.50 |
+
+On the 512 chart, R01 improved photo-weighted error by 3.099% and increased
+uniform error by 13.382%. The largest increase was uniform direct 2383.
+The signed AP1 samples accounted for 11.39% of that grade's uniform mass.
+Their contribution rose from 32.95 to 51.82 ΔE² as the full grade rose
+from 44.45 to 62.57. A02 improved photo-weighted error by 3.601% and
+increased uniform error by 5.867%. Its largest regression was uniform open
+Fuji. A02 refitted the R02 layout with standard Linear Exposure and a wider
+Tone tangent. It kept R02's seven independent rounded constants.
+
+Among the sound rounded fits, R01 also had the lowest raw 256 mean ΔE²
+(11.2638). A05 had the lowest raw 512 mean (81.2605). The fresh F9-044
+reference scored 12.0702 and 78.8918 respectively.
+
+R02 used rational Black Level and a common −2 EV point for both midtones and
+the Black fade. Tone and Toning shared +2.5 EV for their high points. The
+transition was 80 Jₐ. Validation improved 3.59% with photo weights and worsened
+9.59% under uniform weights. Uniform open Fuji accounted for the largest
+regression. Its signed AP1 contribution to ΔE² grew from 197.97 to 284.87
+while the full score grew from 219.69 to 303.12. Neither wider Linear Exposure
+nor wider Tone tangent passed its matched reversion check.
+
+The fixed reference remains a comparison point. Its fresh photo-weighted
+Fuji EV−1 display winner failed the open round-trip check on 4 of 65,261
+samples, reaching 6.79 × 10⁻⁸ against the 10⁻⁸ tolerance. All four misses were
+finite. This report leaves the threshold unchanged.
+
+### Concluding A02 optimization
+
+The A02 layout in the landmark study came from a placement with extended
+Linear Exposure. This study optimizes the placement again with the standard
+Linear Exposure range. It keeps the entire Linear matrix, the six-anchor
+Warp, exact H–K Tone with Squared Follow, rational Black Level with a 0.1
+minimum slope, linear Toning in Jₐ with the smoothstep fade, first-power
+Tone tangent response, reciprocal Compression and the `XTBNSCE` order.
+Each design has 62 open and 66 display controls.
+
+| Family | Tone peak and Toning highlights | Independent constants | Tone tangent range |
+|---|---|---:|---|
+| A02-S2, S3, S4 | Shared | 7 | ±2, ±3, ±4 stops |
+| A02-I2, I3, I4 | Independent | 8 | ±2, ±3, ±4 stops |
+
+Tone Midtones, Toning Midtones and the Black Level fade share one value.
+White stays at 203 nits. Each family starts at the original A02 placement
+and seven deterministic perturbations. After 350 steps per seed, continue
+the best two for up to 2,400 more steps each. Expand artificial search limits
+once where possible. Exclude any refinement with a remaining boundary hit,
+including the hard 100 Jₐ Shadow Slope Transition ceiling.
+
+Use the same training-only grouped search, grid increments and two-sided
+neighbor requirement as the F9 landmark study. Also remeasure the original
+A02 and R01 grids. Compare the grouped and directly rounded choices with
+32 starts × 750 steps on the 256 chart. Advance the lower relative holdout
+loss in each family. The final comparison uses 64 starts × 1,500 steps on
+each grade and weighting with matched starts. Fit every narrower tangent
+range on the same grid. Identical designs share a full-budget fit. A narrower
+control can compete only if the independent search also selected it.
+
+Only the original A02 and the optimized A02 families compete. F9-044 and
+R01 provide benchmarks. Apply the F9 numerical, error and work limits above.
+Wider tangent ranges must improve on ±2 by at least 0.5% on each chart.
+The ±4 versus ±3 comparison is descriptive. Among passing fits within 1%
+of the best 256 holdout loss ratio, prefer fewer constants, a narrower
+tangent range, lower relative work and then lower loss. If none qualify,
+retain the numerically sound rounded A02 candidate with the lowest relative
+256 holdout error for research. Report the 512 minimum and both raw ΔE²
+minima separately. The signed AP1 breakdown explains the change in validation
+loss. All supported samples count in the decision.
+
+```sh
+buck2 --isolation-dir balance build --remote-only //libraries/perceptual-grade-lut-fit:a02-final-study \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/a02-final-study
+buck2 --isolation-dir balance build --remote-only '//libraries/perceptual-grade-lut-fit:a02-final-browser[html]' \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/a02-final-study/index.html
+buck2 --isolation-dir balance test --remote-only //libraries/perceptual-grade-lut-fit:a02_portfolio_tests \
+  //libraries/perceptual-grade-lut-fit:a02_report_tests //libraries/perceptual-grade-lut-fit:a02_final_tests \
+  //libraries/perceptual-grade-lut-fit:a02_browser_tests \
+  //libraries/perceptual-grade-lut-fit:publish_test
+```
+
+The local `selected.json` records the decision, rounded landmarks, native
+coordinates and settings for all 18 fits. Read `leaders.json` for both charts,
+`summary.md` for the comparisons and `report.json` for per-grade results,
+search history, convergence and numerical checks. The A02 explorer supports
+direct comparisons against any fitted model. The combined page can reuse
+both completed F9 reports by adding `-c lut_fit.f9_frozen_reports=true` to
+the browser, test and publication commands. This reads the historical
+`report.json` files in `results/control-study/f9-{landmark,transition}-study/`
+only when building the historical page. Add `-c lut_fit.a02_frozen_report=true`
+to reuse the completed A02 report and selection for the historical browser
+and integration test. Building `:a02-final-study` itself still uses the
+original search.
+
+#### Historical A02 decision at +2.5 EV
+
+The original optimization retained `a02_model.A02` with shared highlights
+at +2.5 EV (1,148.34 nits). Its integration test checks the historical
+design and all 18 decoded settings against that study. The results in
+this section belong to that placement.
+
+The 48 placement seeds produced 12 refinements. Both shared ±2 refinements
+needed a wider peak search. One stopped without taking a step and the other
+won on training loss. Four of the six chosen refinements reached 2,400 steps.
+The grid search screened 4,175 proposals and refitted 708 on sampled colors.
+Five direct snaps lacked two-sided support, including one that reached the
+100 Jₐ ceiling. For S2 the supported direct snap and grouped grid agreed.
+Six rounded choices and F9-044 reached the 32-start comparison.
+The 17 full-budget designs used 19,584 starts across all grades and objectives.
+
+| Competing model | 256 mean | 512 mean | Worst 512 | Numerical checks |
+|---|---:|---:|---:|---|
+| **A02** | **−3.503%** | **+1.133%** | +25.749% | Pass |
+| A02-S2 | −2.682% | +1.967% | +28.305% | Pass |
+| A02-S3 | −3.218% | +0.123% | +12.997% | Hue and Density |
+| A02-S4 | −3.804% | +5.086% | +61.259% | Round trip, Hue and Density |
+| A02-I2 | −3.682% | +1.695% | +26.819% | Round trip |
+| A02-I3 | −4.384% | +1.390% | +16.170% | Round trip, Hue and Density |
+| A02-I4 | −4.601% | +2.046% | +15.159% | Round trip, Hue and Density |
+
+No candidate passed every gate. A02 led the two numerically sound candidates
+in relative and raw mean ΔE² on both charts. Its raw scores were 11.54806
+on 256 and 84.84792 on 512. It passed all 1,172,356 open round trips, with
+a maximum error of 5.06 × 10⁻⁹. F9-044 repeated its four round-trip misses.
+A02 improved on R01 by 3.168% in the direct 512 comparison and gave up
+0.420% on 256. Independent highlights helped on the holdout, but all three
+fits failed open round trips. S3 missed five synthetic Hue and Density probes
+on uniform open Fuji, with maximum error 2.26 × 10⁻⁸.
+
+The selected Tone destinations are −10, −2 and +2.5 EV relative to 203 nits.
+Toning uses −7, −3.5, −2, 0 and +2.5 EV. Black Level fades at the common
+−2 EV midtone (58.38229 Jₐ). Shadow Slope Transition is 80 Jₐ and compressed
+Saturation Pivot is 0.50. All seven independent coordinates have two measured
+neighbors. The ±4 tangent avoided slider hits, compared with one hit at ±3
+and seven at ±2 on the same grid. Both narrower fits failed the Hue and
+Density check. The ±4 range only improved on ±2 by 0.081% on 256 and
+0.364% on 512, below the 0.5% requirement on each chart.
+
+The 512 mean exceeded the 1% limit. Photo weighting improved 3.601% and
+uniform weighting regressed 5.867%. The largest regression was uniform open
+Fuji, above the 5% limit. Its signed AP1 contribution rose from 197.97 to
+255.78 ΔE² while the full score rose from 219.69 to 276.26. Across all nine
+grades the uniform comparison improved 4.196% if signed AP1 was excluded.
+The official scores keep those pixels.
+
+Two narrower controls illustrate why the decision distinguishes comparison
+fits from independently selected grids. S4 refitted at ±3 had the best sound
+relative 256 score across all 17 rows (−3.911%) but regressed 2.228% on 512.
+S3 refitted at ±2 had the lowest sound raw 512 mean (83.97579), with a
+69.926% regression on uniform direct 2383. Neither grid won the search at
+that narrower range.
+
+#### Scale of the control studies through the historical A02 comparison
+
+| Study entries | Screened | Optimized | Fitted on the full training split |
+|---|---:|---:|---:|
+| Early controls through hue placement | 258 | 258 | 258 |
+| Stage orders, including split passes | 41,552 | 1,798 | 85 |
+| Other control alternatives | 234 | 234 | 234 |
+| Warp interpolation and two exact Tone controls | 962 | 962 | 67 |
+| One-pass Toning and Tone families | 229 | 229 | 229 |
+| F9 landmarks and slope study | 75 | 75 | 75 |
+| A02 final comparison | 17 | 17 | 17 |
+| **Total** | **43,327** | **3,573** | **965** |
+
+These are entries in the main comparisons. Benchmarks can recur across
+studies and distinct orderings can be mathematically equivalent. Each
+entry counts once across grades, weighting schemes, starts, budget increases
+and lookup-table deployments within its study. The early count combines
+the two source charts. The stage-order count takes the union of schedule
+IDs in the two searches. Of 768 initial and 1,536 paired short fits, 506
+IDs overlap. Of 49 initial and 48 paired full fits, 12 overlap. The other
+control alternatives exclude the 49 pure order entries in the 283-design
+comparison. The tally excludes solver comparisons, ad hoc runs and internal
+grid searches. The F9 and A02 rounding passes alone screened another
+25,796 grid proposals.
+
+## A02 with 1,000-nit Shared Highlights
+
+The standard model `A02_FINAL = A02_1000` fixes the Tone peak and Toning Highlights to the same
+neutral lightness at 1,000 nits, about +2.30045 EV relative to 203 nits.
+The value is specified in nits and bypasses the half-stop placement search.
+The Highlights source remains adjustable and resets to 1,000 nits.
+The standard keeps A02's ±4-stop Tone Tangent range and 80 Jₐ Shadow
+Slope Transition. All other landmarks, ranges and curves also follow A02.
+
+The nine grades each have two independent fits. Scaled L-BFGS uses 64
+starts and up to 1,500 iterations for each fit. The photo and uniform fits
+both use only the 256 training split. All 18 winners are frozen before
+scoring the 512 validation chart. The comparison reports the raw mean ΔE²
+and the mean of the 18 within-fit percentage changes separately.
+
+### Numerical soundness
+
+The standard model uses a round-trip tolerance of 2 × 10⁻⁸. The original
+landmark studies retain their 10⁻⁸ tolerance. The FP64 checks run on every retained 256
+chart color, including holdout pixels and those with zero photo weight.
+Each reversible stage also receives signed stress probes near joins,
+boundaries and neutral colors. The numerical verdict requires all 18 fits
+to pass every check. Model adoption and fit quality are separate decisions.
+
+| Check | Requirement |
+|---|---|
+| Open AP1 grade and each reversible stage | Maximum component error `abs(recovered − input) / (1 + abs(input))` at most 2 × 10⁻⁸, with finite results and an analytic inverse |
+| Warp | Certified geometry, one positive hue winding, positive gains and bounded exposure |
+| Hue and Density, Exposure | Relative H–K brightness drift and normalized direction drift respectively at most 10⁻¹⁰ |
+| Tone | Exact signed landmarks and terminal continuation within 10⁻⁸, finite positive slopes |
+| Black Level | Measured minimum slope agrees with the analytic bound and stays at or above 0.1 |
+| Display Output | Nonnegative channels, preserved positive peak and neutral axis within 10⁻¹⁰, finite gradients |
+
+Output limits the gamut and has no unique inverse. It is checked only in
+the forward direction. Passing these checks establishes numerical evidence
+for the tested settings and samples. Other settings can still fail.
+
+At 2 × 10⁻⁸, 17 of the 18 winners pass. The uniformly weighted open Fuji
+8547 fit exceeds the limit on 38 of 1,172,356 AP1 round trips across the
+study and on 10 synthetic Hue/Density probes. Maximum normalized errors
+are 4.006 × 10⁻⁷ and 9.390 × 10⁻⁸ respectively. The strict numerical
+gate therefore fails. `A02_1000` remains the selected standard.
+
+### Reproduce the validation
+
+The validation uses the [nine returns on each chart](#grading-the-independent-validation-chart)
+and the local photos for the 512 weight profile. The preset library itself
+requires no private data.
+
+```sh
+buck2 --isolation-dir balance build --remote-only \
+  //libraries/perceptual-grade-lut-fit:a02-1000-validation \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/a02-1000-validation
+buck2 --isolation-dir balance test --remote-only //libraries/perceptual-grade-lut-fit:a02_validation_tests
+```
+
+Add `-c lut_fit.a02_frozen_report=true` to the build to include the
+historical +2.5 EV results from `results/control-study/a02-final-study/report.json`.
+The comparison replays all 18 archived settings on the current inputs and
+checks that their original scores reproduce. The 1,000-nit fits and
+numerical tests run independently of that archive. Read `summary.md` for
+per-stage maximum errors, failures and per-grade scores. The accompanying
+`report.json` includes exact optimizer coordinates, native settings and
+the complete numerical diagnostics.
+
+To recheck numerical tolerances without fitting again, save the full
+scoring output first. The replay verifies the chart and fitted losses
+and recomputes all numerical screens from the saved coordinates.
+
+```sh
+buck2 --isolation-dir balance build --remote-only \
+  '//libraries/perceptual-grade-lut-fit:a02-1000-final-0-score[result]' \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/a02-1000-fits.json
+buck2 --isolation-dir balance build --remote-only -c lut_fit.a02_frozen_1000=true \
+  //libraries/perceptual-grade-lut-fit:a02-1000-validation \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/a02-1000-validation
+```
+
+The optional `:a02_1000_gate` test enforces the numerical verdict and
+fails if any winner exceeds its tolerance. It accepts the same replay flags.
+
+### Recheck all six A02 refinements
+
+The numerical review replays all 144 winners across the standard,
+the original +2.5 EV model and the six refinements. It applies the
+standard's current round-trip tolerance to all eight models. It verifies
+the original scores, keeps the previous rankings intact and reports
+matched quality changes against both F9-044 and the standard.
+
+```sh
+buck2 --isolation-dir balance build --remote-only \
+  -c lut_fit.a02_frozen_report=true -c lut_fit.a02_frozen_1000=true \
+  //libraries/perceptual-grade-lut-fit:a02-numerical-review \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/a02-numerical-review
+```
+
+### Historical review at 10⁻⁷
+
+This earlier review used a looser tolerance than the current standard.
+At 10⁻⁷ all individual stages passed for all eight models. The remaining
+failures occurred in the complete open AP1 round trip. The two score columns
+give the mean matched modCAM16 UCS ΔE² over the 18 frozen winners.
+
+| Model | Passing fits | Failed AP1 samples | 256 holdout | 512 validation |
+|---|---:|---:|---:|---:|
+| A02-1000 (standard) | 17/18 | 12 | 11.52838 | 87.01642 |
+| A02 (+2.5 EV) | 18/18 | 0 | 11.54806 | 84.84792 |
+| S2 | 18/18 | 0 | 11.71511 | 86.04372 |
+| S3 | 18/18 | 0 | 11.54914 | 83.60721 |
+| S4 | 17/18 | 44 | 11.34912 | 90.27963 |
+| I2 | 17/18 | 1 | 11.33968 | 86.17276 |
+| I3 | 16/18 | 114 | 11.06927 | 83.98632 |
+| I4 | 17/18 | 115 | 10.98145 | 85.46886 |
+
+S3 was the only refinement that gained a numerical pass at 10⁻⁷. Its maximum
+Hue/Density error of 2.262 × 10⁻⁸ exceeds the current tolerance.
+Among the three models that passed at 10⁻⁷,
+the original A02 has the lowest 256 loss and S3 has the lowest 512 loss.
+S3 uses 812-nit Shared Highlights, a ±3 tangent range and a 75 Jₐ Shadow
+Slope Transition. Its mean matched 512 change against F9-044 is +0.123%.
+Its worst regression is +12.997% on uniform Kodak 5219 EV−2 with 2383.
+Every model exceeds the +5% per-fit limit on at least one validation fit.
+

@@ -1,8 +1,17 @@
 """Opt-in comparisons around F9-044 with one Toning pass."""
 load("@prelude//:prelude.bzl", "native")
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
+load("//build_defs:web.bzl", "static_site")
 
 _PACKAGE = "color_tools.perceptual_grade_lut_fit"
+
+_BROWSER = {
+    "BROWSER": "$(location //tools/web-build:chromium)",
+    "BROWSER_LIBS": "$(location :browser_libs[libraries])",
+    "BROWSER_FONTS": "$(location //products/perceptual-grade-book/print:pdf_fonts)",
+    "NODE": "$(location //tools/web-build:node[binary])",
+    "NPM": "$(location //tools/web-build:npm)",
+}
 
 def _module(name, deps, test = False, binary = False):
     native.python_library(
@@ -37,7 +46,9 @@ def balance_libraries():
     _module("balance_arithmetic", ["balance_lookup"], binary = True)
     _module("balance_combine", ["balance_collect", "balance_lookup", "balance_replay", "warp_fit"], test = True, binary = True)
     _module("balance_report", ["warp_report"], test = True)
-    _module("balance_html", [], binary = True)
+    _module("balance_curves", ["balance_collect", "balance_table"], test = True, binary = True)
+    _module("balance_snapshot", [])
+    _module("balance_html", ["balance_snapshot"], binary = True)
     _browser("balance_html_tests", {})
     results = []
     for i in range(6):
@@ -95,12 +106,71 @@ def balance_study(targets, chart, validation_chart):
         finals.extend(_replay(prefix + "-refine", 12, targets, chart, selected, validation_chart))
     _collect("balance-study", "study", finals)
     generate(
-        name = "balance-study-browser",
+        name = "balance-study-curves",
         args = ["--report", "$(location :balance-study[report])"],
+        outputs = {"curves": "curves.json"},
+        tool = ":balance_curves_runner",
+    )
+    generate(
+        name = "balance-study-browser",
+        args = [
+            "--report", "$(location :balance-study[report])",
+            "--curves", "$(location :balance-study-curves[curves])",
+            "--node", _BROWSER["NODE"],
+            "--npm", _BROWSER["NPM"],
+            "--browser", _BROWSER["BROWSER"],
+            "--libs", _BROWSER["BROWSER_LIBS"],
+            "--fonts", _BROWSER["BROWSER_FONTS"],
+        ],
         outputs = {"html": "index.html"},
         tool = ":balance_html_runner",
     )
     _browser("balance_study_browser_tests", {"BALANCE_REPORT": "$(location :balance-study-browser[html])"})
+    _publication()
+
+def _publication():
+    # Only the rendered explorer crosses the publication boundary. Keep the
+    # full report, optimizer logs and private input charts out of the archive.
+    archive = "lut-fit.zip"
+    generate(
+        name = "study_bundle",
+        args = [
+            "page",
+            "--index", "$(location :a02-combined-browser[html])",
+            "--archive-name", archive,
+        ],
+        outputs = {},
+        tool = "//tools/web-build:builder",
+    )
+    static_site(
+        name = "site",
+        archive_name = archive,
+        bundle = ":study_bundle",
+        visibility = ["PUBLIC"],
+    )
+    native.python_library(
+        name = "publish_code",
+        base_module = "lut_fit_publish",
+        srcs = {"publish.py": "tools/publish.py"},
+        resources = {
+            archive: ":site",
+            "manifest.json": ":site[manifest]",
+        },
+        deps = ["//tools/web-build:site_publish"],
+    )
+    native.python_binary(
+        name = "publish",
+        main_module = "lut_fit_publish.publish",
+        visibility = ["PUBLIC"],
+        deps = [":publish_code"],
+    )
+    native.python_test(
+        name = "publish_test",
+        srcs = ["tests/test_publish.py"],
+        base_module = "",
+        env = {"STUDY_HTML": "$(location :a02-combined-browser[html])"},
+        deps = [":publish_code"],
+    )
 
 def _collect(name, phase, results, family = None, prior = None):
     args = ["--phase", phase] + results
@@ -178,13 +248,7 @@ def _browser(name, inputs):
         name = name,
         srcs = ["tests/balance_html_test.py"],
         base_module = "",
-        env = {
-            "BROWSER": "$(location //tools/web-build:chromium)",
-            "BROWSER_LIBS": "$(location :browser_libs[libraries])",
-            "BROWSER_FONTS": "$(location //products/perceptual-grade-book/print:pdf_fonts)",
-            "NODE": "$(location //tools/web-build:node[binary])",
-            "NPM": "$(location //tools/web-build:npm)",
-        } | inputs,
+        env = _BROWSER | inputs,
         deps = [":balance_html"],
     )
 

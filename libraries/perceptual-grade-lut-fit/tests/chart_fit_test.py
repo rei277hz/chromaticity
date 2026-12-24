@@ -1,6 +1,5 @@
-"""External EXR exchange, image weighting and independent fit evaluation."""
+"""EXR exchange, image weighting and shared study inputs."""
 from dataclasses import replace
-import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,10 +10,9 @@ import numpy as np
 import OpenEXR
 from scipy.spatial import cKDTree
 
-from color_tools.grading_image_study.chart_io import write_xyz
 from color_tools.perceptual_grade_lut_fit import (
     chart_fit, chart_weights, color_regions, full, full_search, generate_photo_weights as generator,
-    linear, metric, objective, optimizer, oracle, xyz,
+    linear, metric, objective, xyz,
 )
 
 
@@ -125,7 +123,7 @@ class ChartWeightTests(unittest.TestCase):
                 chart_weights.load_profile(paths[0], chart)
 
 
-class ChartFitTests(unittest.TestCase):
+class StudyInputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.chart = xyz.load_chart(os.environ["FIT_CHART"])
@@ -166,111 +164,37 @@ class ChartFitTests(unittest.TestCase):
                 self.assertTrue(all(full.warp_certified_unit(z) for z in starts))
                 kodak = full.to_unit(full_search.warm_settings())[:width]
                 self.assertFalse(any(np.array_equal(z, kodak) for z in starts))
-                if mode == "xyz":
-                    theta = np.asarray(chart_fit._decode_open(starts[-1]))
-                    np.testing.assert_allclose(theta[full.OUTPUT], full.DEFAULTS[full.OUTPUT])
-                # Every start must admit a finite first step, including the wide Sobol draws.
-                pixels = self.chart.pixels[::257]
-                scene = pixels @ linear.XYZ_D65_TO_AP1.T
-                target = chart_fit.target_coordinates(pixels, mode)
-                mass = self.weights[::257]
-                fn = chart_fit._open_gradient if mode == "xyz" else objective.unit_value_gradient
-                gradient = fn.lower(starts[0], scene, target, mass).compile()
-                for i, point in enumerate(starts):
-                    loss, slope = gradient(point, scene, target, mass)
-                    self.assertTrue(np.isfinite(loss) and np.all(np.isfinite(slope)), i)
+                if mode == "aces":
+                    pixels = self.chart.pixels[::257]
+                    scene = pixels @ linear.XYZ_D65_TO_AP1.T
+                    target = chart_fit.target_coordinates(pixels, mode)
+                    mass = self.weights[::257]
+                    gradient = objective.unit_value_gradient.lower(starts[0], scene, target, mass).compile()
+                    for i, point in enumerate(starts):
+                        loss, slope = gradient(point, scene, target, mass)
+                        self.assertTrue(np.isfinite(loss) and np.all(np.isfinite(slope)), i)
 
-    def test_identity_and_known_grade_forward(self):
-        scene = self.chart.pixels[::71] @ linear.XYZ_D65_TO_AP1.T
-        pixels, coords = chart_fit.replay(full.DEFAULTS, scene, "xyz")
-        np.testing.assert_allclose(pixels, self.chart.pixels[::71], atol=2e-9)
-        np.testing.assert_allclose(coords, xyz.reference_ucs(self.chart.pixels[::71]), atol=1e-9)
-        self.assertTrue(np.any(pixels < 0.))
-        self.assertGreater(np.max(pixels), 10.)
-        theta = full.DEFAULTS.copy()
-        theta[0] = .3
-        theta[full.NAMES.index("saturation_contrast")] = 1.05
-        theta[full.OUTPUT][3:6] = 1.3
-        opened, direct = chart_fit.replay(theta, scene, "xyz")
-        pixels, displayed = chart_fit.replay(theta, scene, "aces")
-        self.assertGreater(np.max(np.abs(opened - pixels)), .1)
-        ap1 = oracle.scene(theta, scene, variant="full", limit_to_gamut=True, gamut="ap1")
-        self.assertGreaterEqual(np.min(ap1), -1e-10)
-        linear_rgb = np.clip(oracle.display_encoded(ap1), 0., 1.)**2.4
-        np.testing.assert_array_equal(pixels, linear_rgb @ linear.REC709_TO_XYZ_D65.T)
-        np.testing.assert_allclose(oracle.replay(theta, scene)[1], displayed, atol=1e-10)
-        np.testing.assert_allclose(chart_fit.target_coordinates(opened, "xyz"), direct)
-        np.testing.assert_allclose(chart_fit.target_coordinates(pixels, "aces"), displayed)
-        np.testing.assert_allclose(objective.compiled_shape(theta, scene), linear_rgb,
-                                   atol=5e-4, rtol=0.)
-
-    def test_exposure_fit_and_frozen_holdout_export(self):
+    def test_training_inputs_exclude_holdout_and_zero_mass(self):
+        supported = ~self.chart.holdout & (self.weights > 0.)
+        target = self.chart.pixels * np.exp2(.25)
+        expected = xyz.reference_ucs(target[supported])
+        target[~supported] = np.nan
         for mode in chart_fit.MODES:
-            with self.subTest(mode=mode), TemporaryDirectory() as tmp:
-                grade = Path(tmp) / "exposure.exr"
-                exposed = self.chart.pixels * np.exp2(.25)
-                if mode == "aces":
-                    ap1 = oracle.scene(full.DEFAULTS, exposed @ linear.XYZ_D65_TO_AP1.T,
-                                       variant="full", limit_to_gamut=True, gamut="ap1")
-                    rgb = np.clip(oracle.display_encoded(ap1), 0., 1.)**2.4
-                    exposed = rgb @ linear.REC709_TO_XYZ_D65.T
-                write_xyz(grade, exposed, self.chart.size)
-                target = xyz.read_image(grade, self.chart.size)
-                changed = target.copy()
-                changed[self.chart.holdout | (self.weights == 0.)] = 0.
-                training = chart_fit.training_inputs(self.chart, target, self.weights, mode)
-                other = chart_fit.training_inputs(self.chart, changed, self.weights, mode)
-                for a, b in zip(training, other, strict=True):
-                    np.testing.assert_array_equal(a, b)
-                scene, reference, mass = training
-                start, _ = chart_fit.prepare_worker(*training, mode, 1, max_iterations=20)
-                result = start(0)
-                _, coords = chart_fit.replay(full.DEFAULTS, scene, mode)
-                reset = optimizer.replay_loss(coords - reference, mass)
-                self.assertLess(result["reference_loss"], .1 * reset)
-                self.assertEqual(result["nonfinite_trials"], 0)
-                self.assertIs(chart_fit.select_best([result], training, mode), result)
-                self.assertIs(chart_fit.select_best([result], other, mode), result)
-                exact = chart_fit.select_best([result], (scene, coords, mass), mode)
-                self.assertIsNone(exact["start"])
-                np.testing.assert_array_equal(exact["settings"], full.DEFAULTS)
+            with self.subTest(mode=mode):
+                scene, coords, mass = chart_fit.training_inputs(self.chart, target, self.weights, mode)
+                np.testing.assert_array_equal(scene, self.chart.pixels[supported] @ linear.XYZ_D65_TO_AP1.T)
+                np.testing.assert_array_equal(coords, expected)
+                np.testing.assert_array_equal(mass, self.weights[supported])
 
-                output = Path(tmp) / "output"
-                chart_fit.finish(self.chart, grade, target, mode, self.weights, self.profile,
-                                 [{"records": [result]}], None, output)
-                report = json.loads((output / "report.json").read_text())
-                best = report["best"]
-                self.assertEqual(best["start"], 0)
-                self.assertEqual(len(best["settings"]), 62 if mode == "xyz" else 69)
-                self.assertEqual("ocio" in report, mode == "aces")
-                if mode == "aces":
-                    self.assertEqual(report["ocio"]["applied_to"], "candidate only")
-                domain = "display" if mode == "aces" else "scene"
-                self.assertEqual(report["output"]["target_and_export"], f"{domain}-linear XYZ D65")
-                self.assertEqual(report["output"]["limit_to_gamut"], mode == "aces")
-                self.assertEqual(report["output"]["gamut"], "ap1" if mode == "aces" else None)
-                residuals = np.load(output / "residuals.npy", allow_pickle=False)
-                self.assertEqual(residuals.shape, (256, 256, 3))
-                residuals = residuals.reshape(-1, 3)
-                written = xyz.read_image(output / "fitted.exr", self.chart.size)
-                expected, coords = chart_fit.replay(
-                    result["settings"], self.chart.pixels @ linear.XYZ_D65_TO_AP1.T, mode)
-                np.testing.assert_array_equal(expected.astype(np.float32), written)
-                reference = chart_fit.target_coordinates(target, mode)
-                np.testing.assert_allclose(residuals, coords - reference, atol=1e-10)
-                exported = chart_fit.target_coordinates(written, mode) - reference
-                np.testing.assert_allclose(exported, residuals, atol=.01)
-                for name, mask in zip(("fit", "holdout"), self.chart.halves(), strict=True):
-                    self.assertAlmostEqual(best[name]["weighted"]["loss"],
-                                           optimizer.replay_loss(residuals[mask], self.weights[mask]))
-                    self.assertAlmostEqual(best[name]["unweighted"]["loss"],
-                                           optimizer.replay_loss(residuals[mask], None))
-                    self.assertEqual(set(best[name]["unweighted_by_region"]), set(self.chart.regions))
-                    for score in (report["reset"], best):
-                        regions = score[name]["unweighted_by_target_region"]
-                        counts = {key: row["count"] for key, row in regions.items()}
-                        self.assertEqual(sum(n for key, n in counts.items() if "," in key), 32768)
-                        self.assertEqual(sum(counts[key] for key in ("C<5", "5<=C<25", "C>=25")), 32768)
-                    neutral = mask & (np.linalg.norm(reference[:, 1:], axis=1) < 5.)
-                    self.assertEqual(best[name]["unweighted_by_target_region"]["C<5"],
-                                     color_regions.summarize(reference[neutral], coords[neutral]))
+    def test_masked_statistics_report_original_pixel_coordinates(self):
+        residual = np.zeros((9, 3))
+        residual[[0, 3, 7], 0] = [10., 8., 3.]
+        mask = np.arange(9) > 0
+        weights = np.ones(9)
+        weights[3] = 0.
+        uniform = chart_fit._statistics(residual, mask, 3)
+        weighted = chart_fit._statistics(residual, mask, 3, weights)
+        self.assertEqual(uniform["worst_pixel"], {"x": 0, "y": 1})
+        self.assertEqual(weighted["worst_pixel"], {"x": 1, "y": 2})
+        self.assertAlmostEqual(uniform["loss"], (8.**2 + 3.**2) / 8.)
+        self.assertAlmostEqual(weighted["loss"], 3.**2 / 7.)

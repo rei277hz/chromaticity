@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from xml.sax.saxutils import escape
 
-from color_tools.perceptual_grade_lut_fit import balance_html
+from color_tools.perceptual_grade_lut_fit import balance_html, balance_snapshot
 
 
 def fixture():
@@ -83,24 +83,258 @@ def fixture():
     return data
 
 
+def fixture_curves():
+    curves = {}
+    for key in ("f9-044", "shared"):
+        curves[key] = {}
+        for g, grade in enumerate(("ev0-rgc-5219", "ev0-2383fix")):
+            curves[key][grade] = {}
+            for i, training in enumerate(("photo", "uniform")):
+                shadow = 15. + i + 2 * g + (key == "shared")
+                peak = 180. if key == "shared" else 200.
+                curves[key][grade][training] = {
+                    "points": [[0., 0., None, None], [1., 1., -16., -16.], [20., shadow, -6., -7.],
+                               [50., 45., -3., -3.5], [100., 100., 0., 0.], [peak, 175., 2., 1.]],
+                    "knots": [[0., 0., 0.], [20., shadow, shadow - (key == "shared")], [50., 45., 45.],
+                              [100., 100., 100.], [peak, 175., 175.]],
+                    "unit": ["raw-curve-trial"],
+                }
+    return curves
+
+
 _CHECK = r"""
+import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const {chromium}=await import(pathToFileURL(resolve(process.env.NPM,'node_modules/playwright-core/index.mjs')).href);
 const browser=await chromium.launch({executablePath:resolve(process.env.BROWSER,'chrome'),
   args:['--no-sandbox','--disable-dev-shm-usage','--disable-webgpu','--disable-gpu']});
+
+// Check the pixels in a real screenshot. A polyline in a hidden or collapsed
+// SVG would still satisfy DOM-only checks.
+async function painted(page,selector,tone=false){
+  const plot=page.locator(selector);
+  const rect=await plot.boundingBox();
+  if(!rect||rect.width<160||rect.height<60)throw Error('Collapsed plot '+selector);
+  const png=await plot.screenshot({timeout:5000});
+  const colors=await page.evaluate(async data=>{
+    const image=new Image();
+    image.src='data:image/png;base64,'+data;
+    await image.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=image.width;
+    canvas.height=image.height;
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(image,0,0);
+    const pixels=ctx.getImageData(0,0,image.width,image.height).data;
+    let green=0,orange=0;
+    for(let i=0;i<pixels.length;i+=4){
+      if(pixels[i+1]-pixels[i]>40)green++;
+      if(pixels[i]-pixels[i+1]>40)orange++;
+    }
+    return {green,orange};
+  },png.toString('base64'));
+  if(colors.green<12||(tone&&colors.orange<12))throw Error('Unpainted plot '+selector);
+}
+
+async function startup(){
+  const mobile={offline:true,viewport:{width:375,height:812},isMobile:true,hasTouch:true,deviceScaleFactor:2};
+  const staticView=await browser.newPage({...mobile,javaScriptEnabled:false});
+  await staticView.goto(process.argv[1]);
+  if(!await staticView.locator('#preview').isVisible()||await staticView.locator('#explorer').isVisible()||
+     await staticView.locator('#preview .previewPicks > div').count()!==4||
+     await staticView.locator('#preview .landmarks tbody tr').count()!==5||
+     await staticView.locator('#preview section:last-child tbody tr').count()<2||
+     await staticView.locator('#preview :is(button,select,input,[id])').count())throw Error('Incomplete static view');
+  await painted(staticView,'#preview section:first-child svg',true);
+  await painted(staticView,'#preview section:last-child svg');
+  await staticView.close();
+
+  // Stop the HTML stream before any data arrives, then resume in the same document.
+  const source=readFileSync(new URL(process.argv[1]),'utf8');
+  const split=source.indexOf('<script id="study"');
+  if(split<0||split>128*1024)throw Error('Initial comparison should precede the study payload');
+  const slow=await browser.newPage(mobile);
+  await slow.evaluate(first=>{
+    document.open();
+    window.ResizeObserver=undefined;
+    Array.prototype.at=undefined;
+    String.prototype.replaceAll=undefined;
+    Object.defineProperty(window,'name',{value:'reader',configurable:false});
+    // Some browser scripts inspect every item appended to the DOM as a node.
+    const append=Element.prototype.append;
+    Element.prototype.append=function(...items){
+      for(const element of items)element.nodeName.toLowerCase();
+      return append.apply(this,items);
+    };
+    document.write(first);
+  },source.slice(0,split));
+  if(!await slow.locator('#preview').isVisible()||await slow.locator('#preview polyline').count()!==4||
+    await slow.locator('#explorer').isVisible())throw Error('Missing preview before download completes');
+  await slow.evaluate(rest=>{document.write(rest);document.close()},source.slice(split));
+  if(!await slow.locator('#explorer').isVisible()||await slow.locator('#preview').isVisible()||
+     await slow.locator('#loading').isVisible())throw Error(await slow.locator('#loading').textContent());
+  if(await slow.locator('#toneError').isVisible())throw Error(await slow.locator('#toneError').textContent());
+  for(const family of ['exact','integrated']){
+    const note=await slow.locator('#'+family+'Note').textContent();
+    if(!note.includes('Worst holdout'))throw Error(note);
+  }
+  await painted(slow,'#tonePlot',true);
+  await painted(slow,'#plot');
+  await slow.selectOption('#exactFit','f9-044');
+  const referenceNote=await slow.locator('#exactNote').textContent();
+  if(await slow.locator('#toneError').isVisible()||await slow.locator('#toneKnots tr').count()!==5||
+     !referenceNote.includes('Worst holdout'))
+    throw Error('Tone comparison failed when switching to the reference');
+  await slow.evaluate(()=>{
+    const note=document.getElementById('integratedNote');
+    note.append=()=>{throw Error('Label insertion failed')};
+  });
+  await slow.selectOption('#toneAxes','ev');
+  if(!(await slow.locator('#integratedNote').textContent()).includes('Label insertion failed')||
+     await slow.locator('#toneError').isVisible()||await slow.locator('#toneKnots tr').count()!==5)
+    throw Error('Holdout label failure affected the Tone comparison');
+  await painted(slow,'#tonePlot',true);
+  await slow.close();
+
+  const bad=await browser.newPage({offline:true});
+  await bad.setContent(source.replace('id="study" type="application/json">','id="study" type="application/json">!'));
+  if(!await bad.locator('#preview').isVisible()||await bad.locator('#explorer').isVisible()||
+     !(await bad.locator('#loading').textContent()).includes('study index'))throw Error('Missing startup error');
+  await bad.close();
+}
 try {
+  await startup();
   const page=await browser.newPage({offline:true});
   const errors=[];
   page.on('pageerror',error=>errors.push(error));
   await page.goto(process.argv[1]);
+  await painted(page,'#tonePlot',true);
+  await painted(page,'#plot');
+  await page.evaluate(()=>{
+    const get=id=>document.getElementById(id);
+    const read=id=>JSON.parse(get(id).textContent);
+    const index=read('study'),grade=get('grade').value;
+    if([...document.querySelectorAll('script[type="application/json"]')].some(block=>block.textContent.length>256*1024))
+      throw Error('Oversized inline data block');
+    const active=read(index.models[get('ranking').querySelector('.active').dataset.code]);
+    const tone=get(index.responses[get('exactFit').value][grade].uniform);
+    const warp=get(active.grades[grade].photo.curves);
+    const set=value=>{get('pair').value=value;get('pair').dispatchEvent(new Event('change'))};
+    const corrupt=node=>{const saved=node.textContent;node.textContent='!';return ()=>node.textContent=saved};
+    const restoreTone=corrupt(tone);
+    set('photo-photo');
+    if(!get('toneError').hidden)throw Error('Parsed unselected curve');
+    set('uniform-uniform');
+    if(get('toneError').hidden||get('tonePlot').children.length||
+       get('plot').querySelectorAll('polyline').length!==2)throw Error('Tone failure affected Warp');
+    restoreTone();
+    const restoreWarp=corrupt(warp);
+    set('photo-photo');
+    if(!get('toneError').hidden||get('warpError').hidden||get('plot').children.length||
+       get('tonePlot').querySelectorAll('polyline').length!==2)throw Error('Warp failure affected Tone');
+    restoreWarp();
+    set('photo-photo');
+    if(!get('warpError').hidden||get('plot').querySelectorAll('polyline').length!==2)
+      throw Error('Chart did not recover');
+  });
   await page.evaluate(()=>{
     const get=id=>document.getElementById(id);
     const set=(id,value)=>{get(id).value=value;get(id).dispatchEvent(new Event('change'))};
-    const d=JSON.parse(get('study').textContent);
+    const read=id=>JSON.parse(get(id).textContent);
+    const d=read('study');
+    for(const key of Object.keys(d.models))d.models[key]=read(d.models[key]);
+    const response=(key,g,w)=>read(d.responses[key][g][w]);
     const check=(ok,text)=>{if(!ok)throw Error(text)};
     const active=()=>get('ranking').querySelector('.active').dataset.code;
     check(active()===(d.recommendations.balanced||d.reference),'Wrong initial choice');
+    const selectors=['exactFit','integratedFit'];
+    const keys=()=>selectors.map(id=>get(id).value);
+    const paths=()=>[...get('tonePlot').querySelectorAll('polyline')].map(p=>p.getAttribute('points'));
+    const groups=Object.keys(d.responses);
+    check(groups.length===new Set(Object.values(d.models).map(m=>m.design.fit_key)).size,'Duplicate Tone shapes');
+    check(groups.length===selectors.reduce((n,id)=>n+get(id).options.length,0),'Missing fit selectors');
+    const original=Object.values(d.models).filter(m=>m.design.implementation==='inverse-table')
+      .sort((a,b)=>a.quality.holdout.joint-b.quality.holdout.joint)[0];
+    check(keys()[0]===d.models[d.families.exact.balanced].design.fit_key&&keys()[1]===original.design.fit_key,
+      'Wrong default comparison');
+    const initial=paths();
+    check(initial.length===2&&initial[0]!==initial[1],'Missing distinct Tone curves');
+    check(get('tonePlot').querySelectorAll('.landmark').length===10,'Missing Tone landmarks');
+    const cursor=get('toneCursor');
+    const move=value=>{cursor.value=value;cursor.dispatchEvent(new Event('input'))};
+    move(0);
+    check(get('exactValue').value==='0.00'&&get('integratedValue').value==='0.00','Wrong black');
+    move(cursor.max);
+    const peaks=keys().map(key=>response(key,get('grade').value,'photo').knots.at(-1));
+    for(const [i,id] of ['exactValue','integratedValue'].entries()){
+      check(get(id).value===(peaks[i][0]<peaks[1-i][0]?'—':peaks[i][1].toFixed(2)),'Tone peak or extrapolation');
+    }
+    set('toneRange','white');
+    check(get('tonePlot').querySelectorAll('.landmark').length===8,'Through white range');
+    check(get('exactValue').value==='100.00','White handling');
+    set('toneAxes','ev');
+    check(get('toneInput').value==='0.00 EV','Wrong reference white');
+    move(0);
+    check(get('toneInput').value==='-16.00 EV','Black must stay off logarithmic axis');
+    check(get('tonePlot').querySelectorAll('.landmark').length===6,'EV markers');
+    set('toneRange','full');
+    set('toneAxes','j');
+    set('part','validation');
+    set('pair','photo-uniform');
+    check(paths().every((p,i)=>p===initial[i]),'Scoring weights changed a fit');
+    set('errorPair','uniform-uniform');
+    check(get('pair').value==='uniform-uniform'&&paths().every((p,i)=>p!==initial[i]),
+      'Training weights did not change the fit');
+    set('pair','photo-photo');
+    set('part','holdout');
+    if(!d.models.lean){
+      check(groups.length===24&&Object.keys(d.grades).length===9,'Missing study fits');
+      const rows=Object.values(d.models).filter(m=>m.design.tone_family==='integrated');
+      const smallest=Math.min(...rows.map(m=>m.quality.holdout.worst));
+      check(get('familyNote').textContent.includes('12 of 12')&&
+        get('familyNote').textContent.includes(smallest.toFixed(2)+'%'),'Missing family eligibility explanation');
+      for(const key of groups)for(const grade of Object.keys(d.grades))for(const weight of ['photo','uniform']){
+        const {knots,points}=response(key,grade,weight);
+        check(knots.length===5&&knots.every(([x,y])=>points.some(p=>p[0]===x&&p[1]===y)),'Lost Tone landmark');
+        check(points.slice(1).every((p,i)=>p.every(Number.isFinite)&&p[0]>points[i][0]&&p[1]>points[i][1]),
+          'Invalid Tone samples');
+      }
+      set('curve','Hue rate');
+      const at=angle=>{
+        get('cursor').value=angle;
+        get('cursor').dispatchEvent(new Event('input'));
+        return get('value').value;
+      };
+      check(get('rateGuide')&&!get('rateNote').hidden,'Missing Hue rate guide');
+      const rates=read(d.models[active()].grades[get('grade').value].photo.curves)['Hue rate'];
+      const sides=[rates[29],rates[31]].map(v=>v.toFixed(4)).join(' → ');
+      check(at(30).startsWith(sides)&&!at(29).includes('→'),'Averaged rate at Red');
+      check(at(0)===at(360)&&at(0).includes('→'),'Wrong one-sided rates at wrap');
+      // The axes span both models. A different peak can rescale the unchanged
+      // curve on screen, so compare the fitted values in model coordinates.
+      const inputs=i=>[...get('toneKnots').rows].map(row=>row.cells[1+3*i].textContent).join();
+      const exactInputs=inputs(0),integratedInputs=inputs(1);
+      const other=get('integratedFit').options[1].value;
+      set('integratedFit',other);
+      check(inputs(0)===exactInputs&&inputs(1)!==integratedInputs&&paths()[1]!==initial[1],'Independent integrated selector');
+      set('integratedFit',original.design.fit_key);
+      const worst=original.quality.holdout;
+      check(get('gradeLimit').textContent.includes(worst.worst.toFixed(2)+'%')&&
+        get('gradeLimit').textContent.includes('Direct 2383'),'Missing failing grades');
+      get('gradeLimit').querySelector('button').click();
+      check(get('grade').value===worst.worst_grade&&get('pair').value===worst.weight+'-'+worst.weight,'Wrong failed grade');
+      const before=paths();
+      get('peer').click();
+      check(paths().every((p,i)=>p===before[i]),'Different curves for paired and inverse lookup');
+      const peerInputs=inputs(1);
+      set('exactFit',d.reference);
+      check(inputs(1)===peerInputs&&get('integratedFit').value===original.design.fit_key,'Independent exact selector');
+      set('warpGrade','ev0-rgc-5219');
+      check(get('grade').value==='ev0-rgc-5219','Warp grade out of sync');
+      get('integratedNote').querySelector('button').click();
+      check(get('grade').value===worst.worst_grade&&get('warpGrade').value===worst.worst_grade,'Wrong worst Tone grade');
+    }
     check(get('ranking').rows.length===Object.keys(d.models).length,'Missing finalist');
     check(get('grades').rows.length===Object.keys(d.grades).length,'Missing grade');
     check(get('picks').children.length===4,'Missing Tone recommendation');
@@ -124,6 +358,7 @@ try {
       check(get('locations').rows.length===11,'Missing design constants');
       const fit=d.models[k].grades[get('grade').value].photo;
       const design=d.models[k].design;
+      check(get(design.tone_family+'Fit').value===design.fit_key,'Fit out of sync with ranking');
       check(get('tableInfo').hidden===(design.tone_family==='exact'),'Wrong Tone details');
       if(design.table){
         check(get('reads').rows.length===3&&get('penalty').rows.length===2,'Missing table evidence');
@@ -154,6 +389,12 @@ try {
         const [train,score]=option.value.split('-');
         set('pair',option.value);
         const fit=d.models[d.reference].grades[grade][train];
+        keys().forEach((key,i)=>{
+          const rows=get('toneKnots').rows;
+          const curve=response(key,grade,train);
+          check(curve.knots.every(([x,y,t],j)=>[x,t,y].every((v,l)=>
+            rows[j].cells[1+3*i+l].textContent===v.toFixed(2))),'Stale Tone landmarks');
+        });
         check(get('grades').querySelector('tr.active').cells[2].textContent===
           fit[get('part').value][score][0].toFixed(4),'Stale loss');
         check(get('regionNote').textContent.includes(train+' weights'),'Wrong regional weighting');
@@ -186,6 +427,11 @@ try {
     check(!document.querySelector('#settings b'),'Control label executed as HTML');
   });
   await page.setViewportSize({width:375,height:812});
+  await page.selectOption('#toneAxes','ev');
+  if(await page.evaluate(()=>{
+    const table=document.querySelector('#toneLayout .scroll');
+    return table.scrollWidth>table.clientWidth;
+  })) throw Error('Mobile Tone table overflow');
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)) throw Error('Horizontal page overflow');
   if(errors.length) throw errors[0];
 } finally {
@@ -197,15 +443,21 @@ try {
 class BalanceHtmlTest(unittest.TestCase):
     def test_isolated_payload(self):
         data = fixture()
-        page = balance_html.html(data)
-        for excluded in ("raw-trial", "raw-start", "<b>Unsafe"):
+        page = balance_html.html(data, fixture_curves())
+        for excluded in ("raw-trial", "raw-start", "raw-curve-trial", "<b>Unsafe"):
             self.assertNotIn(excluded, page)
-        raw = page.split('id="study" type="application/json">', 1)[1].split("</script>", 1)[0]
-        self.assertIn("</script><b>Unsafe</b>", json.loads(raw)["models"]["f9-044"]["grades"]
-                      ["ev0-rgc-5219"]["photo"]["settings"])
+
+        def read(key):
+            raw = page.split(f'id="{key}" type="application/json">', 1)[1].split("</script>", 1)[0]
+            return json.loads(raw)
+
+        index = read("study")
+        model = read(index["models"]["f9-044"])
+        self.assertIn("</script><b>Unsafe</b>", model["grades"]["ev0-rgc-5219"]["photo"]["settings"])
+        self.assertEqual(set(index["responses"]), {"f9-044", "shared"})
         data["targets"]["ev0-2383fix"]["orders"]["lean"]["photo"]["curves"]["Hue rate"][0][1] = 45.
         with self.assertRaisesRegex(ValueError, "Hue axis"):
-            balance_html.html(data)
+            balance_html.html(data, fixture_curves())
 
     def test_browser(self):
         with TemporaryDirectory(dir="/tmp") as directory:
@@ -219,6 +471,9 @@ class BalanceHtmlTest(unittest.TestCase):
                 page = Path(os.environ["BALANCE_REPORT"]).resolve()
             else:
                 page = folder / "index.html"
-                page.write_text(balance_html.html(fixture()), encoding="utf-8")
+                source = balance_html.html(fixture(), fixture_curves())
+                snapshot = balance_snapshot.render(source, node=env["NODE"], npm=env["NPM"], browser=env["BROWSER"],
+                                                   libs=env["BROWSER_LIBS"], fonts=env["BROWSER_FONTS"])
+                page.write_text(snapshot, encoding="utf-8")
             subprocess.run([os.environ["NODE"], "--input-type=module", "-e", _CHECK, page.as_uri()],
                            env=env, timeout=90, check=True)

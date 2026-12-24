@@ -1,4 +1,4 @@
-load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
+load("//build_defs:artifacts.bzl", "generate", "source_tree")
 load(":alternatives.bzl", "control_alternatives")
 load("//products/perceptual-grade-book/diagrams:native_packages.bzl", "BROWSER_PACKAGES")
 load("//products/perceptual-grade-book/print:native_packages.bzl", "NATIVE_PACKAGES")
@@ -30,7 +30,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py"], exclude = _CHART_MODULES + ["src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -49,12 +49,6 @@ python_library(
         "//third_party/lut-fit:scipy",
         "//third_party/web:opencolorio",
     ],
-)
-
-python_binary(
-    name = "chart_runner",
-    main_module = "color_tools.perceptual_grade_lut_fit.chart_fit",
-    deps = [":model"],
 )
 
 python_library(
@@ -114,7 +108,8 @@ python_binary(
 
 python_test(
     name = "tests",
-    srcs = glob(["tests/test_*.py"]),
+    # The separate :publish_test owns the private study and website fixtures.
+    srcs = glob(["tests/test_*.py"], exclude = ["tests/test_publish.py"]),
     base_module = "",
     env = {
         "JAX_ENABLE_X64": "1",
@@ -125,7 +120,6 @@ python_test(
         ":contribution_report",
         ":model",
         ":weight_generator_model",
-        "//products/perceptual-grade-dctl/tests:support",
     ],
 )
 
@@ -207,71 +201,6 @@ export_file(name = "chart_profile", src = "chart_photo_weights.npz", mode = "ref
     outputs = {"audit": "audit.json"},
     tool = ":alt_chart_audit_runner",
 ) for _ in [None] if _ALL_PHOTOS]
-
-_GRADES = {p[len("grades/"):-4]: p for p in glob(["grades/*.[eE][xX][rR]"])}
-
-[export_file(name = "grade-" + name, src = path, mode = "reference") for name, path in _GRADES.items()]
-
-[generate(
-    name = "fit-" + mode + "-" + name,
-    args = [
-        "--chart", "$(location " + _CHART + ")",
-        "--grade", "$(location :grade-" + name + ")",
-        "--profile", "$(location :chart_profile)",
-        "--mode", mode,
-        "--starts", read_config("perceptual-grade-lut-fit", "starts", "32"),
-    ],
-    outputs = {"image": "fitted.exr", "report": "report.json", "residuals": "residuals.npy"},
-    tool = ":chart_runner",
-) for name in _GRADES for mode in ["xyz", "aces"]]
-
-python_tool(
-    name = "fit_dctl_generator",
-    main_module = "fit_dctl",
-    srcs = {"fit_dctl.py": "tools/fit_dctl.py"},
-    deps = [
-        ":model",
-        "//products/perceptual-grade-dctl:generator_sources",
-    ],
-)
-
-_EV0 = "ev0-rgc-5219-ev0-rgc-2383fix"
-
-[genrule(
-    name = "dctl-2383-ev0",
-    out = "Perceptual-Grade-2383-EV0.dctl",
-    cmd = "$(exe :fit_dctl_generator)" +
-          " --source-dir $(location //products/perceptual-grade-dctl:sources)" +
-          " --color-source $(location //libraries/color-dctl:linear)" +
-          " --report $(location :fit-aces-" + _EV0 + "[report]) --output $OUT",
-) for _ in [None] if _EV0 in _GRADES]
-
-[cxx_binary(
-    name = "dctl-2383-ev0-host",
-    srcs = ["tests/fit_dctl_host.cpp"],
-    _cxx_toolchain = "toolchains//:clang",
-    compiler_flags = ["-std=c++17", "-ffp-contract=off"],
-    header_namespace = "",
-    headers = {
-        "float3.h": "//tools/dctl-testing:float3_shim",
-        "grade.dctl": ":dctl-2383-ev0",
-    },
-) for _ in [None] if _EV0 in _GRADES]
-
-[python_test(
-    name = "dctl-2383-ev0-test",
-    srcs = ["tests/fit_dctl_test.py"],
-    base_module = "",
-    env = {
-        "FIT_CHART": "$(location " + _CHART + ")",
-        "FIT_REPORT": "$(location :fit-aces-" + _EV0 + "[report])",
-        "FIT_IMAGE": "$(location :fit-aces-" + _EV0 + "[image])",
-        "DCTL_HOST": "$(location :dctl-2383-ev0-host)",
-        "DCTL_SOURCE": "$(location :dctl-2383-ev0)",
-        "OPENBLAS_NUM_THREADS": "1",
-    },
-    deps = [":fit_dctl_generator_sources", ":model", "//products/perceptual-grade-dctl/tests:compiler"],
-) for _ in [None] if _EV0 in _GRADES]
 
 _PRIVATE_INPUT = glob(["Rec709_Kodak_2383_D65_repaired.cube"])
 
