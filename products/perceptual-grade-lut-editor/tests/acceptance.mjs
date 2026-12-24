@@ -263,13 +263,55 @@ async function assertDisplayedPair(page, expectedGeneration) {
   return { before, after };
 }
 
+async function assertUcsPreview(page, pair, previousLayout) {
+  assert.match(await page.locator(".slice-footer span").textContent(), /J′ slice/);
+  const readout = Number(await page.locator("#slice-j-value").textContent());
+  assert.ok(Number.isFinite(readout), "The slice readout should show a finite J′ value");
+  const layout = await page.locator(".preview-panel").evaluate(element => ({
+    jMin: Number(element.dataset.jMin),
+    jMax: Number(element.dataset.jMax),
+    abExtent: Number(element.dataset.abExtent),
+  }));
+  assert.ok(layout.jMin <= 0 && layout.jMax >= 100, "The linear unit cube should cover black through white");
+  assert.ok(Number.isFinite(layout.abExtent) && layout.abExtent > 0, "The preview should expose its fixed a′/b′ extent");
+  const slider = Number(await page.locator("#slice-j").inputValue());
+  const expectedJ = layout.jMin + slider * (layout.jMax - layout.jMin);
+  assert.ok(Math.abs(readout - expectedJ) <= Math.max(0.01, Math.abs(expectedJ) * 5e-4),
+    `The readout should map the slider to J′, got ${readout} for ${expectedJ}`);
+  if (previousLayout) assert.deepEqual(layout, previousLayout, "Moving J′ must keep UCS plane bounds fixed");
+
+  // The 256² preview places the achromatic axis between four pixels.
+  const center = [[127, 127], [128, 127], [127, 128], [128, 128]].map(([x, y]) => pair.before.pixel(x, y));
+  const neutral = [0, 1, 2].map(channel => center.reduce((sum, sample) => sum + sample[channel], 0) / center.length);
+  const j = expectedJ / (1.7 - 0.007 * expectedJ);
+  const response = 10.424311198861508 * (j / 100) ** (1 / 0.9430195771588399);
+  const gray = (27.13 * response / (400 - response)) ** (1 / 0.42) / 0.46646834500532247;
+  assert.ok(neutral.every(channel => Math.abs(channel - pqSample(gray)) <= 48),
+    `The UCS origin at J′ ${expectedJ} should render neutral ${pqSample(gray)}, got ${neutral}`);
+  const positiveA = pair.before.pixel(160, 128);
+  assert.ok(positiveA[0] > positiveA[1], `Positive a′ should move toward red, got ${positiveA}`);
+  const positiveB = pair.before.pixel(128, 96);
+  assert.ok(positiveB[0] > positiveB[2] && positiveB[1] > positiveB[2],
+    `Positive b′ should move toward yellow, got ${positiveB}`);
+  const hatch = new Set();
+  for (let x = 0; x < 16; x += 1) {
+    const outside = pair.before.pixel(x, 0);
+    assert.deepEqual(outside, pair.after.pixel(x, 0), "Both views should mark the same invalid inputs");
+    assert.ok(outside.every(channel => channel === outside[0]) && outside[0] < neutral[0],
+      `Out-of-domain samples should use a dark neutral mask, got ${outside}`);
+    hatch.add(outside[0]);
+  }
+  assert.ok(hatch.size > 1, "The outside-domain mask should have a visible hatch");
+  return layout;
+}
+
 async function checkSliceReplacement(page) {
   const oldPair = await assertDisplayedPair(page);
   const sliderWidth = await page.locator("#slice-j").evaluate(element => element.getBoundingClientRect().width);
   const originalReadout = await page.locator("#slice-j-value").textContent();
   await page.locator("#slice-j-value").evaluate(element => { element.textContent = "-123.456"; });
   assert.equal(await page.locator("#slice-j").evaluate(element => element.getBoundingClientRect().width), sliderWidth,
-    "Changing the readout length must not resize the blue slice track");
+    "Changing the readout length must not resize the J′ slice track");
   await page.locator("#slice-j-value").evaluate((element, value) => { element.textContent = value; }, originalReadout);
   const traceBefore = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
   await page.evaluate(generation => { window.__sliceOldGeneration = generation; }, oldPair.before.generation);
@@ -323,10 +365,11 @@ async function checkSliceReplacement(page) {
   const newPair = await assertDisplayedPair(page);
   assert.notEqual(newPair.before.src, oldPair.before.src);
   assert.notEqual(newPair.after.src, oldPair.after.src);
+  const traceAfter = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
+  assert.notEqual(traceAfter, traceBefore, "The vectorscope should replace its trace with the finished J′ slice");
 
-  // A superseding slice request must prevent a late pair from the first
-  // request from becoming visible. Release the first pair, then hold the
-  // second pair until its two replacements are ready.
+  // Hold the second pair to observe the first finished slice while the
+  // latest slider request is still pending.
   await page.evaluate(() => {
     const gate = window.__sliceDecodeGate;
     gate.pending.splice(0);
@@ -341,12 +384,18 @@ async function checkSliceReplacement(page) {
   // The first completed pair may be published while the latest request is
   // still rendering. It must remain an atomic, visible pair during that lag.
   const laggingPair = await assertDisplayedPair(page);
+  const laggingTrace = await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL());
+  assert.equal(await page.locator("#render-status").getAttribute("data-displayed-slice"), "0.2");
+  assert.notEqual(laggingTrace, traceAfter, "The trace should advance with the first completed pair");
   assert.equal(await page.locator(".preview-panel").getAttribute("aria-busy"), "true");
   await page.evaluate(() => { window.__sliceDecodeGate.release(2); window.__sliceDecodeGate.release(3); });
   await page.waitForFunction(() => document.querySelector(".preview-panel")?.getAttribute("aria-busy") === "false", null, { timeout: 10000 });
   const latestPair = await assertDisplayedPair(page);
+  assert.equal(await page.locator("#render-status").getAttribute("data-displayed-slice"), "0.8");
   assert.notEqual(latestPair.before.generation, laggingPair.before.generation,
     "The released slider position should eventually replace the lagging pair");
+  assert.notEqual(await page.locator("#linear-diagram").evaluate(canvas => canvas.toDataURL()), laggingTrace,
+    "The vectorscope should update with the latest finished slice after the older pair");
 
   const failedPair = latestPair;
   await page.evaluate(() => {
@@ -590,7 +639,7 @@ async function captureIdentity(browserInstance, siteUrl, targetMode, expectedBac
       } : {}),
     });
     await currentRender(samplePage);
-    await setRange(samplePage.locator("#slice-j"), 0.37);
+    await setRange(samplePage.locator("#slice-j"), 0.68);
     await currentRender(samplePage);
     assert.equal(await samplePage.locator("#render-status").getAttribute("data-grade-backend"), expectedBackend);
     assert.equal(await samplePage.locator("#render-status").getAttribute("data-slice-backend"), expectedBackend);
@@ -598,6 +647,8 @@ async function captureIdentity(browserInstance, siteUrl, targetMode, expectedBac
     assert.equal(pair.before.samples.length, 256 * 256 * 3);
     assert.equal(pair.after.samples.length, 256 * 256 * 3);
     assert.notDeepEqual(pair.before.samples, pair.after.samples, `${targetMode} edits should change the After slice`);
+    assert.deepEqual(pair.before.pixel(0, 0), pair.after.pixel(0, 0),
+      "The out-of-domain mask should stay identical through Grade edits");
     return { before: pair.before.samples, after: pair.after.samples };
   } finally {
     await samplePage.close();
@@ -689,6 +740,24 @@ try {
 
   // Use the linear codec pair for deterministic code-value fixtures.
   await useLinearCodecs(page);
+  await currentRender(page);
+  const editedPair = await assertDisplayedPair(page);
+  const initialLayout = await assertUcsPreview(page, editedPair);
+  assert.notDeepEqual(editedPair.before.pixel(128, 128), editedPair.after.pixel(128, 128),
+    "Exposure should change the edited in-domain color");
+  await goPage(page, "grade");
+  await page.locator("#reset-button").click();
+  await setRange(page.locator("#slice-j"), 0.65);
+  await currentRender(page);
+  const resetPair = await assertDisplayedPair(page);
+  await assertUcsPreview(page, resetPair, initialLayout);
+  assert.notDeepEqual(editedPair.before.pixel(128, 128), resetPair.before.pixel(128, 128),
+    "Moving J′ should change the identity slice's neutral lightness");
+  for (const [x, y] of [[128, 128], [160, 128], [128, 96]]) {
+    assert.ok(resetPair.before.pixel(x, y).every((v, i) => Math.abs(v - resetPair.after.pixel(x, y)[i]) <= 8),
+      `Linear identity colors should match the reset Grade at ${x}, ${y}`);
+  }
+  await goSetup(page, "file");
 
   const cube = ["LUT_3D_SIZE 33"];
   for (let b = 0; b < 33; b += 1) {

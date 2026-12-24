@@ -21,13 +21,14 @@
 
       <div class="workbench">
         <section id="editor-visuals" class="editor-visuals" aria-label="LUT preview and stage diagram">
-          <article class="panel preview-panel" aria-label="LUT slices in Rec.2020 PQ" aria-busy="false">
+          <article class="panel preview-panel" aria-label="Constant-lightness modCAM16-UCS LUT slices in Rec.2020 PQ" aria-busy="false">
             <div class="slice-grid">
               <figure><div class="slice-image"><img id="slice-before" width="256" height="256" alt="Uploaded LUT slice" /></div><figcaption>Before</figcaption></figure>
               <figure><div class="slice-image"><img id="slice-after" width="256" height="256" alt="Edited LUT slice" /></div><figcaption>After</figcaption></figure>
             </div>
-            <label class="slice-footer" title="Red and green vary across the preview. Colors are decoded through the selected output codec, converted to linear Rec.2020, and encoded with ST 2084 PQ.">
-              <span>Blue slice</span><input id="slice-j" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Blue input slice" /><output id="slice-j-value" for="slice-j">0.50</output>
+            <label class="slice-footer" title="Constant J′ with a′ increasing right and b′ increasing up. Colors are decoded through the selected output codec, converted to linear Rec.2020, and encoded with ST 2084 PQ.">
+              <span>J′ slice</span><input id="slice-j" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="modCAM16-UCS J prime slice" /><output id="slice-j-value" for="slice-j">50</output>
+              <small class="slice-note">a′ → · b′ ↑ · shaded area = outside input domain</small>
             </label>
           </article>
           <article class="panel diagrams-panel" aria-label="Stage diagram">

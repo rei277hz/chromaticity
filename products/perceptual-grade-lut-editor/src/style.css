@@ -75,6 +75,7 @@ figure { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 2px; min-w
 .slice-image img { display: block; width: min(100cqw, 100cqh); height: auto; aspect-ratio: 1; border-radius: 3px; background: #0d0f13; }
 figcaption { color: var(--muted); font-size: 11px; }
 .slice-footer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px; }
+.slice-note { grid-column: 1 / -1; color: var(--muted); font-size: 10px; line-height: 1.2; text-align: center; }
 .slice-footer output { color: var(--text); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; inline-size: 8ch; min-inline-size: 8ch; white-space: nowrap; overflow: hidden; }
 .diagrams-panel { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .diagram-card { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; text-align: center; }

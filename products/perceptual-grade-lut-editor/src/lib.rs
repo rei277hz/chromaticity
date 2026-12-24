@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 use codec::Codec;
 use cube::{Cube, Domain, SUPPORTED_SIZES};
 use fit::{Fit, Sample, Triple};
-use model::{controls, safe_white, slope_bound, ucs, PreparedGrade};
+use model::{controls, safe_white, slope_bound, ucs, xyz_from_ucs, PreparedGrade};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode { Open, Display }
@@ -313,6 +313,93 @@ impl LutEditor {
             output.extend(rec2020.into_iter().map(|v| v as f32));
         }
         Ok(output)
+    }
+
+    /// Return `[minimum J′, maximum J′, symmetric a′/b′ extent]` for the full
+    /// encoded input domain. The small margin keeps sampled boundary colors
+    /// visible despite the finite bounds-estimation grid.
+    pub fn ucs_bounds(&self) -> Result<Vec<f64>, JsValue> {
+        const GRID: usize = 17;
+        let range = self.cube()?.range();
+        let mut j_min = f64::INFINITY;
+        let mut j_max = f64::NEG_INFINITY;
+        let mut ab_extent: f64 = 0.;
+        for b in 0..GRID {
+            for g in 0..GRID {
+                for r in 0..GRID {
+                    let index = [r, g, b];
+                    let encoded = std::array::from_fn(|channel| {
+                        let t = index[channel] as f64 / (GRID - 1) as f64;
+                        range.min[channel] * (1. - t) + range.max[channel] * t
+                    });
+                    let coordinates = ucs(self.input.decode(encoded));
+                    if !finite(coordinates) {
+                        return Err(js_error("The input codec cannot produce finite modCAM16-UCS bounds"));
+                    }
+                    j_min = j_min.min(coordinates[0]);
+                    j_max = j_max.max(coordinates[0]);
+                    ab_extent = ab_extent.max(coordinates[1].abs()).max(coordinates[2].abs());
+                }
+            }
+        }
+        let j_margin = ((j_max - j_min) / (GRID - 1) as f64).max(1.0e-3);
+        let ab_margin = (ab_extent / (GRID - 1) as f64).max(1.0e-3);
+        Ok(vec![j_min - j_margin, j_max + j_margin, (ab_extent + ab_margin).max(1.0e-3)])
+    }
+
+    /// Return RGBA tuples containing normalized LUT input coordinates and a
+    /// validity mask for a constant-J′ plane. `ab_extent` is shared by both
+    /// chroma axes so the rendered UCS geometry remains undistorted.
+    pub fn slice_positions(&self, j_prime: f64, width: u32, height: u32, ab_extent: f64) -> Result<Vec<f32>, JsValue> {
+        if !j_prime.is_finite() || !ab_extent.is_finite() || ab_extent <= 0. {
+            return Err(js_error("The J′ coordinate must be finite and the UCS chroma extent must be positive"));
+        }
+        let width = width as usize;
+        let height = height as usize;
+        if width == 0 || height == 0 {
+            return Err(js_error("The UCS slice dimensions must be positive"));
+        }
+        let count = width.checked_mul(height).ok_or_else(|| js_error("The slice dimensions are too large"))?;
+        let values = count.checked_mul(4).ok_or_else(|| js_error("The slice dimensions are too large"))?;
+        let mut positions = Vec::new();
+        positions.try_reserve_exact(values).map_err(|_| js_error("The UCS slice is too large to allocate"))?;
+        let range = self.cube()?.range();
+        for y in 0..height {
+            let b_prime = if height == 1 { 0. } else { ab_extent * (1. - 2. * y as f64 / (height - 1) as f64) };
+            for x in 0..width {
+                let a_prime = if width == 1 { 0. } else { ab_extent * (2. * x as f64 / (width - 1) as f64 - 1.) };
+                let xyz = xyz_from_ucs([j_prime, a_prime, b_prime]);
+                let encoded = match xyz {
+                    Some(xyz) => self.input.encode(xyz),
+                    None => {
+                        positions.extend_from_slice(&[0., 0., 0., 0.]);
+                        continue;
+                    }
+                };
+                if !finite(encoded) {
+                    positions.extend_from_slice(&[0., 0., 0., 0.]);
+                    continue;
+                }
+                let mut normalized = [0.; 3];
+                let mut valid = true;
+                for channel in 0..3 {
+                    let span = range.max[channel] - range.min[channel];
+                    let tolerance = 1.0e-9 * (1. + range.min[channel].abs().max(range.max[channel].abs()));
+                    if encoded[channel] < range.min[channel] - tolerance || encoded[channel] > range.max[channel] + tolerance {
+                        valid = false;
+                        break;
+                    }
+                    normalized[channel] = ((encoded[channel] - range.min[channel]) / span).clamp(0., 1.);
+                }
+                if valid {
+                    positions.extend(normalized.map(|coordinate| coordinate as f32));
+                    positions.push(1.);
+                } else {
+                    positions.extend_from_slice(&[0., 0., 0., 0.]);
+                }
+            }
+        }
+        Ok(positions)
     }
 
     pub fn render_gpu_scene(&self) -> Result<Vec<f32>, JsValue> {

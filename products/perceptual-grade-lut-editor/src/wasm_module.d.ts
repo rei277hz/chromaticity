@@ -27,6 +27,8 @@ declare module "*perceptual_grade_lut_editor_wasm.js" {
     imported_values(): Float64Array;
     render_values(): Float64Array;
     preview_rec2020(encodedRgb: Float32Array): Float32Array;
+    ucs_bounds(): Float64Array;
+    slice_positions(jPrime: number, width: number, height: number, abExtent: number): Float32Array;
     render_gpu_scene(): Float32Array;
     render_gpu_parameters(): Float32Array;
     encode_gpu_render(generation: number, values: Float32Array): Float64Array;

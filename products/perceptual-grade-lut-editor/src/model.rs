@@ -259,6 +259,51 @@ fn chart_to_cones([j, a, b]: Triple) -> Triple {
         })
 }
 
+fn inverse_response(value: f64) -> Option<f64> {
+    let magnitude = value.abs();
+    if !value.is_finite() || magnitude >= 400. { return None; }
+    if magnitude == 0. { return Some(0.); }
+    let p = 27.13 * magnitude / (400. - magnitude);
+    let result = (p.powf(1. / 0.42) / FL).copysign(value);
+    result.is_finite().then_some(result)
+}
+
+/// Invert this module's signed modCAM16-UCS mapping, including the same
+/// normalized-cone and response conventions used by `ucs`.
+pub(crate) fn xyz_from_ucs([j_prime, a_prime, b_prime]: Triple) -> Option<Triple> {
+    if ![j_prime, a_prime, b_prime].iter().all(|value| value.is_finite()) { return None; }
+    let denominator = 1.7 - 0.007 * j_prime.abs();
+    if denominator <= 0. { return None; }
+    let j = j_prime / denominator;
+
+    let radius_prime = a_prime.hypot(b_prime);
+    let radius = if radius_prime == 0. {
+        0.
+    } else {
+        ((radius_prime * (0.098 / 2.4)).exp_m1()) / 0.098
+    };
+    if !radius.is_finite() { return None; }
+    let (a, b) = if radius_prime == 0. {
+        (0., 0.)
+    } else {
+        let scale = radius / radius_prime;
+        (a_prime * scale, b_prime * scale)
+    };
+
+    // chart_to_cones has an extended open-view branch. Fitting UCS uses the
+    // closed response in `ucs`, so reconstruct its chart response directly.
+    let neutral = WHITE_RESPONSE * (j.abs() / 100.).powf(1. / GAMMA).copysign(j);
+    let opponent = (3.05 * WHITE_RESPONSE) / (1204. * eccentricity(a, b) * 1403.);
+    let responses = [451. * a + 288. * b, -891. * a - 261. * b, -220. * a - 6300. * b]
+        .map(|value| neutral + opponent * value);
+    let cones = [inverse_response(responses[0])?, inverse_response(responses[1])?, inverse_response(responses[2])?];
+
+    let white_cones = mat(CAT, xyz(WHITE));
+    let scaled = std::array::from_fn(|i| cones[i] * white_cones[i]);
+    let result = mat(inverse(CAT), scaled);
+    result.iter().all(|value| value.is_finite()).then_some(result)
+}
+
 fn normalized_cones(xyz_value: Triple) -> Triple {
     let white = xyz(WHITE);
     let y = xyz_value[1];
@@ -645,6 +690,24 @@ mod tests {
     fn close(actual: Triple, expected: Triple, tolerance: f64) {
         for (a, e) in actual.into_iter().zip(expected) {
             assert!((a - e).abs() <= tolerance * (1. + e.abs()), "{actual:?} vs {expected:?}");
+        }
+    }
+
+    #[test]
+    fn modcam_ucs_inverse_round_trips_neutral_hdr_and_signed_xyz() {
+        let white = xyz(WHITE);
+        for xyz_value in [
+            [0.; 3],
+            white.map(|v| v * 1.0e-7),
+            white.map(|v| v * 0.18),
+            [white[0] * 0.18 + 1.0e-5, 0.18, white[2] * 0.18 - 1.0e-5],
+            [4.0, 2.0, 0.5],
+            [-0.04, 0.03, -0.01],
+            [-0.25, 0.18, 3.0],
+        ] {
+            let coordinates = ucs(xyz_value);
+            let reconstructed = xyz_from_ucs(coordinates).expect("finite UCS should be invertible");
+            close(reconstructed, xyz_value, 2.0e-10);
         }
     }
 

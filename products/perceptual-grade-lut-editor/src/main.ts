@@ -1,7 +1,7 @@
 import "./style.css";
 import { StageDiagrams } from "./stage_diagrams";
 import { magentaRec2020PqPng } from "./slice_png";
-import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Backend, type Codec, type Control, type CubeInfo, type FitMode, type FitProgress, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
+import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Backend, type Codec, type Control, type CubeInfo, type FitMode, type FitProgress, type Gamut, type Request, type Response, type Side, type SliceLayout, type Transfer } from "./wasm_bridge";
 
 function byId<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 const cubeInput = byId<HTMLInputElement>("cube-input");
@@ -47,6 +47,7 @@ const pixelSide = 256;
 
 let initialized = false;
 let loaded: { name: string; range: { min: CubeInfo["range_min"]; max: CubeInfo["range_max"] }; info: CubeInfo } | null = null;
+let currentSliceLayout: SliceLayout = { jMin: 0, jMax: 100, abExtent: 80 };
 let mode: FitMode = "open";
 let revision = 0;
 let sequence = 0;
@@ -153,10 +154,17 @@ function setBusyControls() {
 }
 
 function updateSliceLabel() {
-  const low = loaded?.range.min[2] ?? 0;
-  const high = loaded?.range.max[2] ?? 1;
-  const value = low * (1 - Number(slice.value)) + high * Number(slice.value);
+  const value = currentSliceLayout.jMin * (1 - Number(slice.value)) + currentSliceLayout.jMax * Number(slice.value);
   sliceValue.value = `${Number(value.toPrecision(4))}`;
+  slice.setAttribute("aria-valuetext", `J prime ${Number(value.toPrecision(4))}`);
+}
+
+function applySliceLayout(layout: SliceLayout) {
+  currentSliceLayout = layout;
+  previewPanel.dataset.jMin = String(layout.jMin);
+  previewPanel.dataset.jMax = String(layout.jMax);
+  previewPanel.dataset.abExtent = String(layout.abExtent);
+  updateSliceLabel();
 }
 
 function formatRange(values: [number, number, number]) {
@@ -480,6 +488,7 @@ async function presentRendered(data: Extract<Response, { type: "rendered" }>, re
       if (renderWanted) queueRender();
       return;
     }
+    applySliceLayout(data.sliceLayout);
     latestTrace = data.trace;
     readyRender = { revision: render.revision, slice: render.slice };
     const currentSlice = render.slice === Number(slice.value) && !renderWanted;
@@ -506,6 +515,7 @@ function response(event: MessageEvent<Response>) {
   const data = event.data;
   if (data.type === "ready") {
     initialized = true;
+    applySliceLayout(data.sliceLayout);
     renderStatus.dataset.targetRevision = String(revision);
     engineBadge.textContent = "WASM ready";
     engineBadge.dataset.state = "ready";
@@ -530,6 +540,7 @@ function response(event: MessageEvent<Response>) {
       if (data.id !== loadRequest) return;
       loadRequest = null;
       gradePending = false;
+      applySliceLayout(data.sliceLayout);
       loaded = { name: data.name, range: { min: data.info.range_min, max: data.info.range_max }, info: data.info };
       fileName.textContent = data.name;
       workingSize.value = String(data.info.size);
@@ -541,7 +552,6 @@ function response(event: MessageEvent<Response>) {
         data.info.assumed_range ? "No input range was declared. The editor uses 0 to 1." : "",
         data.info.video_in || data.info.video_out ? "Video-range flags are preserved as metadata. The editor does not apply their conversion." : "",
       ].filter(Boolean).join(" ");
-      updateSliceLabel();
       showControls(data.controls);
       updateFit(0, "Ready to fit"); status("LUT loaded. Fit the controls or start editing.");
       queueRender();
@@ -560,6 +570,7 @@ function response(event: MessageEvent<Response>) {
       break;
     case "controls":
       gradePending = false;
+      applySliceLayout(data.sliceLayout);
       showControls(data.controls);
       if (data.loss !== null) updateFit(1, lossLabel(data.loss));
       setBusyControls();
@@ -567,6 +578,7 @@ function response(event: MessageEvent<Response>) {
       break;
     case "edit-rejected":
       gradePending = false;
+      applySliceLayout(data.sliceLayout);
       showControls(data.controls);
       updateFit(data.loss === null ? 0 : 1, data.loss === null ? "Edit rejected" : lossLabel(data.loss));
       status(data.message, true);
@@ -588,6 +600,7 @@ function response(event: MessageEvent<Response>) {
       break;
     case "fitted":
       if (data.id !== activeFit?.id || activeFit.state !== "publishing") return;
+      applySliceLayout(data.sliceLayout);
       activeFit = null; showControls(data.controls);
       updateFit(1, `${lossLabel(data.loss)} · ${data.backend === "webgpu" ? "WebGPU" : "WASM CPU"}`);
       status("Fit applied. Adjust the controls or export the repaired cube."); setBusyControls(); queueRender();

@@ -168,7 +168,8 @@ export class StageDiagrams {
     line(context, [[origin[0], 15], [origin[0], 194]]);
     const sample = this.trace;
     if (sample) {
-      for (let i = 0; i < sample.length; i += 56) {
+      for (let i = 0; i + 3 < sample.length; i += 4 * 56) {
+        if (sample[i + 3] < 0.5) continue;
         const [r, g, b] = [clamp(sample[i]), clamp(sample[i + 1]), clamp(sample[i + 2])];
         const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         const cb = (b - y) / 1.8556;
