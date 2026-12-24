@@ -1,26 +1,25 @@
 # Evaluation and interpolation
 
-The analytic reference in `libraries/perceptual-grade-reference` defines the
-forward stages and inverse contract. A Resolve chain uses six common DCTL
-files followed by one XYZ Output DCTL. Blender prepares a native Grade graph
-and samples complete ordered Grade Stacks into a cube.
+Blender follows the forward stages and inverse contract of
+`libraries/perceptual-grade-reference`. It prepares a native Grade graph
+and samples complete ordered Grade Stacks into a cube. Resolve evaluates
+the A02 model in one DCTL.
 
 ## From appearance to RGB
 
-The shared order is Linear, cone encoding and chart opening, Warp, Tone,
+The Blender and reference order is Linear, cone encoding and chart opening, Warp, Tone,
 Adaptance, Appearance and chart closing. After decoding to linear RGB, optional Output measures
-each channel's deficit relative to the largest channel. Resolve and the
-reference XYZ adapter default to AP1 and also support Rec.2020 and Rec.709.
+each channel's deficit relative to the largest channel. The reference XYZ
+adapter defaults to AP1 and also supports Rec.2020 and Rec.709.
 Blender uses the scene working space. The default mapping clips negatives.
 Raising a Limit lets the corresponding channel start lifting before zero.
 Disabling Limit to Gamut preserves the signed open-range decode.
 
-Between XYZ Input and XYZ Output, the DCTLs pass three signed cone responses
-with magnitudes strictly below 400. Warp, Tone, Adaptation and Appearance
-each open those responses into grading coordinates when they need to change
-a pixel, then close the result for the next node. The reference opens the
-chart once for the four operations and closes it afterward. The DCTL node
-boundaries introduce additional float32 rounding.
+The [Resolve DCTL](../development/architecture.md#resolve-dctl-product)
+accepts and returns signed, scene-linear XYZ D65 in its default Open Forward
+mode. A02 opens the chart once, applies its nonlinear operations, then
+closes and decodes the result. The limited forward modes add a quadratic
+RGB shoulder in AP1, Rec.2020 or Rec.709 before returning XYZ D65.
 
 Blender Stack entries pass open-range ACEScg RGB to the next entry. Blender
 samples that sequence on a fixed ACEScg grid using CPU or GPU, then applies
@@ -33,7 +32,7 @@ Stack passes the RGB result of each configured model to the next. Its
 A sampled table approximates the ordered grading function over its sampling
 domain. Sampling and interpolation add their own error. The [direct and
 sampled evaluation chapter](lut.md) describes the grid and interpolation.
-The Resolve DCTL chain evaluates its stages directly.
+The Resolve DCTL evaluates its equations directly.
 
 ## Keep results tied to their settings
 

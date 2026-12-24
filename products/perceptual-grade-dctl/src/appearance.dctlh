@@ -1,61 +1,91 @@
-__DEVICE__ PGValue pg_appearance_controls(float3 point, float gainContrast, float pivotSaturation,
-                                          float shadow, float highlight, float crossover,
-                                          float width, int invert) {
-    float chroma = pg_hypot(point.y, point.z);
-    if (gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f)
-        return pg_value(point, 1);
-    if (chroma == 0.0f) return pg_value(point, 1);
 
-    float height = _fabs(point.x);
-    float offset = (height / (100.0f * crossover) - 1.0f) / width;
-    float toneAmount = pg_chroma_tone_amount_at_offset(offset, shadow, highlight);
-    float gain = 1.0f;
-    if (invert && toneAmount != 0.0f)
-        gain = pg_jc_log_gain_multiplier(chroma, height, toneAmount, 1);
-    if (gainContrast != 1.0f) {
-        float pivotChroma = height * pg_picker_saturation(pivotSaturation);
-        gain *= pg_chroma_contrast_gain(chroma * gain, pivotChroma,
-                                        invert ? 1.0f / gainContrast : gainContrast);
-    }
-    if (!invert && toneAmount != 0.0f)
-        gain *= pg_jc_log_gain_multiplier(chroma * gain, height, toneAmount, 0);
-    float3 mapped = make_float3(point.x, point.y * gain, point.z * gain);
-    return pg_value(mapped, color_finite3(mapped));
+// Toning interpolates the uneccentricized cone opponents at |J_A|.
+// Slider pairs are specified in the same a,b units as the opened chart.
+__DEVICE__ float3 pg_tint(float3 ab) {
+    return ab / pg_opponent_gain(ab.x, ab.y);
 }
 
-__DEVICE__ PGValue pg_cone_appearance(float3 wire, float gainContrast,
-                                      float pivotSaturation, float shadow, float highlight,
-                                      float crossover, float width, PGChromaSlope shoulder, int invert) {
-    if (!pg_cone_valid(wire) ||
-        !(gainContrast >= 0.1f && gainContrast <= 4.0f) ||
-        !(pivotSaturation >= 0.01f && pivotSaturation <= 0.99f) ||
-        !(_fabs(shadow) <= 4.0f && _fabs(highlight) <= 4.0f) ||
-        !(crossover >= 0.1f && crossover <= 1.4f) || !(width >= 0.25f && width <= 2.0f) ||
-        !(shoulder.strength >= 0.0f && shoulder.strength <= 4.0f) ||
-        !(shoulder.knee >= 0.0f && shoulder.knee <= 0.95f) ||
-        !(_fabs(shoulder.slope) <= 1.0f) ||
-        (invert != 0 && invert != 1))
-        return pg_value(color_zero3(), 0);
+__DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
+    float h = _fabs(q.x);
+    float levels[6] = {0.0f, PG_TINT1_J, PG_TINT2_J, PG_MID_J, 100.0f, PG_HIGH_J};
+    int i = (h >= PG_TINT1_J) + (h >= PG_TINT2_J) + (h >= PG_MID_J) + (h >= 100.0f);
+    float t = (h-levels[i]) / (levels[i+1]-levels[i]);
+    // Fade in smoothly from black and extrapolate the last interval linearly.
+    if (i == 0) t = t*t*(3.0f-2.0f*t);
+    float3 left = i == 0 ? color_zero3() : pg_tint(s.tint[i-1]);
+    float3 right = pg_tint(s.tint[i]);
+    float3 offset = left + (right-left)*t;
+    if (offset.x == 0.0f && offset.y == 0.0f) return q;
+    float3 ab = pg_tint(make_float3(q.y, q.z, 0.0f));
+    ab = inverse ? ab-offset : ab+offset;
+    float gain = pg_opponent_gain(ab.x, ab.y);
+    return make_float3(q.x, gain*ab.x, gain*ab.y);
+}
 
-    shoulder.knee = pg_picker_saturation(shoulder.knee);
-    if (_fabs(shoulder.slope) * shoulder.knee > 0.9000001f) return pg_value(color_zero3(), 0);
-    if (gainContrast == 1.0f && shadow == 0.0f && highlight == 0.0f && shoulder.strength == 0.0f)
-        return pg_value(wire, 1);
+__DEVICE__ float pg_decode_saturation(float position) {
+    return (34.09902169100728f/75.0f) * position / _sqrtf((1.0f-position)*(1.0f+position));
+}
 
-    float3 point = pg_cone_chart(wire);
-    if (!color_finite3(point)) return pg_value(color_zero3(), 0);
+__DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
+    if (s.contrastSat == 1.0f && s.saturationEV == 0.0f) return q;
+    float globalGain = _exp2f(s.saturationEV);
+    float c = pg_hypot(q.y, q.z);
+    if (c == 0.0f) return q;
+    if (inverse) c /= globalGain;
+    float pivot = _fabs(q.x) * pg_decode_saturation(.5f);
+    float ratio = _fminf(c, pivot) / _fmaxf(c, pivot);
+    float contrast = inverse ? 1.0f/s.contrastSat : s.contrastSat;
+    float blend = contrast*(1.0f-ratio) + ratio;
+    float gain = c < pivot ? 1.0f/blend : blend;
+    gain = inverse ? gain/globalGain : gain*globalGain;
+    return make_float3(q.x, q.y*gain, q.z*gain);
+}
 
-    if (invert && shoulder.strength > 0.0f) {
-        PGValue restored = pg_chroma_shoulder(point, shoulder, 1);
-        if (!restored.valid) return restored;
-        point = restored.v;
+// F(j) = 2A - A^2/j below A and j above it. F(j)-slope*C is
+// invariant under compression. Solve F(j) - rate*j = position.
+#define PG_TRANSITION 80.0f
+__DEVICE__ float pg_join(float position, float rate) {
+    float gain = 1.0f - rate;
+    if (position >= gain*PG_TRANSITION) return position / gain;
+    float b = 2.0f - position/PG_TRANSITION;
+    return (2.0f*PG_TRANSITION/b) / (1.0f + _sqrtf(1.0f-4.0f*rate/b/b));
+}
+
+typedef struct { float3 point; int valid; } PGCompression;
+
+__DEVICE__ PGCompression pg_compress(float3 q, PGSettings s, float knee, int inverse) {
+    PGCompression result = {q, 1};
+    if (s.strength == 0.0f) return result;
+    float height = _fabs(q.x);
+    float chroma = pg_hypot(q.y, q.z);
+    float start = knee*height;
+    if (chroma <= start) return result;
+
+    int steer = s.slope != 0.0f && height > 0.0f;
+    float axis = height;
+    if (steer) {
+        if (height < PG_TRANSITION)
+            axis = 2.0f*PG_TRANSITION - PG_TRANSITION*PG_TRANSITION/height;
+        start = knee*pg_join(_fmaf(-s.slope, chroma, axis), s.slope*knee);
     }
-    PGValue current = pg_appearance_controls(point, gainContrast, pivotSaturation,
-                                             shadow, highlight, crossover, width, invert);
-    if (!current.valid) return current;
-    if (!invert && shoulder.strength > 0.0f) {
-        current = pg_chroma_shoulder(current.v, shoulder, 0);
-        if (!current.valid) return current;
+    // Strength is the fitted square root of q. The inverse is defined
+    // only below the asymptote, including at zero signed lightness.
+    float excess = _fmaxf(chroma - start, 0.0f);
+    float u = s.strength * _sqrtf(.01f*excess);
+    float denominator = inverse ? 1.0f-u : 1.0f+u;
+    if (!(denominator > 0.0f)) {
+        result.valid = 0;
+        return result;
     }
-    return pg_cone_wire(current.v);
+    float radius = start + excess/(denominator*denominator);
+    if (radius == chroma) return result;
+    if (steer) {
+        float shifted = _fmaf(s.slope, radius - chroma, axis);
+        float j = shifted < PG_TRANSITION
+            ? PG_TRANSITION*PG_TRANSITION/(2.0f*PG_TRANSITION-shifted) : shifted;
+        result.point.x = q.x < 0.0f ? -j : j;
+    }
+    result.point.y *= radius/chroma;
+    result.point.z *= radius/chroma;
+    return result;
 }

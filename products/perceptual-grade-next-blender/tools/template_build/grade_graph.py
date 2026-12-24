@@ -28,7 +28,7 @@ from ..kernel.grade_bindings import (
 
 
 class ParameterGraph(Graph):
-    """Evaluate the six DCTL stages using sampled Grade parameters."""
+    """Evaluate the six Blender stages using sampled Grade parameters."""
 
     def _safe_hypot(self, first, second):
         scale = self.maximum(self.abs(first), self.abs(second))

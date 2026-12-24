@@ -1,0 +1,80 @@
+
+__DEVICE__ float pg_source_j(float ev, float destination, float nits) {
+    if (ev == 0.0f) return destination;
+    float r = pg_response((nits / 203.0f) * _exp2f(ev));
+    return 100.0f * _powf(3.05f * r / PG_AW, PG_GAMMA);
+}
+
+__DEVICE__ float pg_tangent(float a, float b, float stops) {
+    return pg_harmonic(a, b) * _exp2f(stops * _fabs((a-b)/(a+b)));
+}
+
+// Return the input H-K magnitude, output magnitude and local log slope.
+// A shared derivative at each interior knot makes Follow continuous.
+__DEVICE__ float3 pg_tone_curve(float h, PGSettings s, int inverse) {
+    float a = pg_source_j(s.sourceEV.x, PG_SHADOW_J, .1982421875f);
+    float b = pg_source_j(s.sourceEV.y, PG_MID_J, 50.75f);
+    float c = pg_source_j(s.sourceEV.z, PG_HIGH_J, 1000.0f);
+    b = _fmaxf(b, a + .1f);
+    float src[5] = {0.0f, a, b, 100.0f, c};
+    float dst[5] = {0.0f, PG_SHADOW_J, PG_MID_J, 100.0f, PG_HIGH_J};
+    float d[4];
+    for (int k = 0; k < 4; ++k) d[k] = (dst[k+1]-dst[k]) / (src[k+1]-src[k]);
+    if (h > (inverse ? PG_HIGH_J : c)) {
+        float x = inverse ? c + (h-PG_HIGH_J)/d[3] : h;
+        float y = inverse ? h : PG_HIGH_J + (h-c)*d[3];
+        return make_float3(x, y, d[3]*x/y);
+    }
+    float m[5] = {d[0], pg_tangent(d[0], d[1], s.tangent)*_exp2f(s.contrastShadow),
+                  pg_tangent(d[1], d[2], s.tangent), pg_tangent(d[2], d[3], s.tangent), d[3]};
+    int i = (h >= (inverse ? PG_SHADOW_J : a)) + (h >= (inverse ? PG_MID_J : b)) + (h >= 100.0f);
+    float dx = src[i+1] - src[i], dy = dst[i+1] - dst[i];
+    float rate = d[i], l = m[i], r = m[i+1];
+    float t = inverse ? pg_inverse_rational((h-dst[i])/dy, rate, l, r) : (h-src[i])/dx;
+    float x = inverse ? src[i] + dx*t : h;
+    float y = inverse ? h : dst[i] + dy*pg_rational(t, rate, l, r);
+    float u = 1.0f - t;
+    float denom = rate*(t*t + u*u) + (l+r)*t*u;
+    float slope = rate*rate * (l*u*u + 2.0f*rate*t*u + r*t*t) / (denom*denom);
+    return make_float3(x, y, slope*x/y);
+}
+
+__DEVICE__ float3 pg_tone(float3 q, PGSettings s, int inverse) {
+    if (pg_maximum(s.sourceEV) == 0.0f && s.contrastShadow == 0.0f) return q;
+    float h = pg_brightness(q);
+    if (h == 0.0f) return q;
+    float3 curve = pg_tone_curve(h, s, inverse);
+    if (!inverse) q = pg_ray(q, curve.y);
+    if (s.follow != 0.0f) {
+        float e2 = curve.z*curve.z;
+        float gain = _exp2f((inverse ? -s.follow : s.follow) * ((e2-1.0f)/(e2+1.0f)));
+        q = pg_ray(make_float3(q.x, q.y*gain, q.z*gain), curve.y);
+    }
+    return inverse ? pg_ray(q, curve.x) : q;
+}
+
+// Below the lifted black, invert delta = c*x + d*x^2 - a*x^3 with
+// x = -J_A/M. The central root of the depressed cubic is increasing.
+// Computing x from delta in the last step avoids cancellation near zero.
+__DEVICE__ float pg_undo_negative(float delta, float b, float k) {
+    float a = b*(2.0f+k), d = b*(3.0f+2.0f*k), c = 1.0f-b*k;
+    float m = (3.0f+2.0f*k) / (3.0f*(2.0f+k));
+    float h = c + d*m;
+    float t = (delta - m*(c + m*(d-a*m))) / h;
+    float v = _fminf(1.0f, _fmaxf(-1.0f, 1.5f*_sqrtf(3.0f*a/h)*t));
+    float w = 2.0f * _sinf(_atan2f(v, _sqrtf((1.0f-v)*(1.0f+v))) / 3.0f);
+    float x = m + t/(1.0f-w*w/3.0f);
+    return delta/(c + x*(d-a*x));
+}
+
+__DEVICE__ float pg_black(float j, float lift, int inverse) {
+    if (lift == 0.0f || _fabs(j) >= PG_MID_J) return j;
+    float t = j / PG_MID_J, b = lift / PG_MID_J, k = 2.0f-b;
+    if (!inverse) {
+        if (t < 0.0f) return j + lift*(1.0f+t)*(1.0f+t)*(1.0f-(2.0f+k)*t);
+        return j + lift*(1.0f-t)*(1.0f-t)/(1.0f-b*t);
+    }
+    float distance = (j-lift)/PG_MID_J;
+    if (distance < 0.0f) return -PG_MID_J*pg_undo_negative(-distance, b, k);
+    return (j-lift) / ((1.0f-b)*(1.0f-b) + b*distance);
+}

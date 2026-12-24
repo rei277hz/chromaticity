@@ -1,4 +1,6 @@
-# 按六个阶段调色
+# 在 Blender 或 Resolve 中调色
+
+## Blender
 
 Grade 按 **Linear → Warp → Tone → Adaptance → Appearance → Output** 的顺序处理颜色。
 **Linear** 设置曝光和白平衡；**Warp** 调整选择性色相；**Tone** 设置明度曲线；
@@ -9,10 +11,15 @@ Grade 按 **Linear → Warp → Tone → Adaptance → Appearance → Output** �
 并同时观察中性色、肤色与高彩度颜色。Grade 是全局变换，无法补偿局部光照或错误的
 输入色彩配置。
 
-在 Resolve 中，Cone Warp、Cone Tone、Cone Adaptation 和 Cone Appearance 的**方向**
-默认为**正向**。要在锥体响应空间中撤销这四项调整，在 XYZ Output 前按 Appearance、
-Adaptation、Tone、Warp 的顺序插入原节点的副本。保留各节点原有的参数，将副本的方向
-设为**逆向**。Linear 和 XYZ Output 仍按各自的设置运行。
+## DaVinci Resolve
+
+在一个节点上使用 **Perceptual Grade** DCTL。默认的**开放正向**模式在重置后原样传递
+带符号的 XYZ。先调整线性参数、色相和密度，再设置色调与黑位。用五个明度锚点调色，
+再调整饱和度和彩度压缩。开放调色的最后一步是按色相调整曝光。
+
+要还原开放调色，将参数复制到另一个节点并选择**开放逆向**。只要参数可逆，就能撤销包括
+线性变换在内的完整调色。需要在最后限制色域时，可选择正向 ACEScg AP1、Rec.2020 或
+Rec.709 模式。三种模式均输出线性 XYZ D65。裁切会丢失信息，逆向变换无法将其恢复。
 
 比较调色版本时，保持曝光、视图变换和输入解码方式一致。场景线性值可以高于
 显示白；应通过预期的显示变换判断，而不是截断源高光。

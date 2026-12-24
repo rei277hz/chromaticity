@@ -2,9 +2,9 @@
 
 Begin with the model or product boundary that owns the behavior. The
 [architecture chapter](architecture.md) maps the reference, Blender runtime,
-and Resolve DCTL layers. Keep host-independent equations in
-`libraries/perceptual-grade-reference`; implement host integration in the
-corresponding product.
+and Resolve DCTL layers. Check Blender against `libraries/perceptual-grade-reference`
+and Resolve against the 1,000-nit A02 model in `libraries/perceptual-grade-lut-fit`.
+Implement host integration in the corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.
 With neutral controls, check identity on signed inputs with gamut limiting
@@ -27,7 +27,7 @@ mutations; runtime consumers perform them. Update the product's policy,
 runtime, native, or installed tests according to the changed boundary.
 
 Resolve DCTL changes belong under `products/perceptual-grade-dctl/src/` and
-its generator and tests. DCTL sliders, localized declarations, and execution
+its generator and tests. DCTL sliders, value boxes, localized declarations and execution
 order are host-facing interfaces. Verify the generated C/OpenCL entry points
 against independent reference calculations. Resolve GPU compilation and
 interactive operation still require Resolve itself.

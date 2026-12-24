@@ -5,7 +5,6 @@ python_library(
     name = "dctl_parser",
     srcs = {
         "dctl.py": "support/dctl.py",
-        "stages.py": "//products/perceptual-grade-dctl:stage_manifest",
     },
     base_module = "tests.support",
     visibility = ["PUBLIC"],
@@ -43,17 +42,13 @@ cxx_binary(
 )
 
 python_library(
-    name = "dctl_reference",
-    srcs = {
-        "cone_reference.py": "support/cone_reference.py",
-        "dctl_reference.py": "support/dctl_reference.py",
-    },
+    name = "a02_reference",
+    srcs = {"a02_reference.py": "support/a02_reference.py"},
     base_module = "tests.support",
     visibility = ["PUBLIC"],
     deps = [
-        ":dctl_parser",
-        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
-        "//libraries/color-core:runtime",
+        ":support",
+        "//libraries/perceptual-grade-lut-fit:a02_highlights",
     ],
 )
 
@@ -63,12 +58,12 @@ python_library(
     base_module = "tests.support",
     resources = {
         "oracle": ":oracle",
-        "stages": "//products/perceptual-grade-dctl:dctl",
+        "dctl": "//products/perceptual-grade-dctl:dctl",
     },
     visibility = ["PUBLIC"],
     deps = [
         ":dctl_parser",
-        ":dctl_reference",
+        "//third_party:numpy",
     ],
 )
 
@@ -85,10 +80,22 @@ python_test(
 )
 
 python_test(
-    name = "numerical",
-    srcs = ["test_numerical.py", "test_stage_chain.py"],
+    name = "quality_report",
+    srcs = ["test_quality_report.py"],
     base_module = "tests.dctl",
-    deps = [":support"],
+    env = {"REPORT": "$(location //products/perceptual-grade-dctl:quality_report)"},
+)
+
+python_test(
+    name = "numerical",
+    srcs = ["test_numerical.py"],
+    base_module = "tests.dctl",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":a02_reference", ":support"],
 )
 
 python_library(
@@ -99,7 +106,6 @@ python_library(
         "float3.h": "//tools/dctl-testing:float3_shim",
         "compilers.json": ":compilers",
     },
-    visibility = ["//libraries/perceptual-grade-lut-fit:dctl-2383-ev0-test"],
 )
 
 python_test(

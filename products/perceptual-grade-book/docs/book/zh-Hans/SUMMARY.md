@@ -5,7 +5,7 @@
 # 使用工具
 
 - [安装与连接](guide/install.md)
-- [按六个阶段调色](guide/workflow.md)
+- [在 Blender 或 Resolve 中调色](guide/workflow.md)
   - [线性](guide/linear.md)
   - [影调](guide/tone.md)
   - [扭曲、白偏、外观与输出](guide/color.md)

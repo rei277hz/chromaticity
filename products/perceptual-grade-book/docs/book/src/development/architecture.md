@@ -1,33 +1,26 @@
 # Architecture and runtime
 
-Perceptual Grade has one analytic model and two product adapters. The
-reference library defines the grading equations and inverse contract. The
-Blender extension prepares and publishes native node resources, while the
-Resolve product generates an ordered chain of DCTLs. The adapters keep host
-constraints at their boundaries and use the model as the mathematical source
-of truth.
+The Blender extension prepares and publishes native node resources from
+Grade settings. Resolve runs the A02 transform in a single DCTL. Both
+products work with signed modCAM16 coordinates and a 203-nit D65 reference.
 
 ![Perceptual Grade model, Blender runtime, and Resolve DCTL flow](../assets/illustrations/runtime-flow.svg)
 
-<p class="figure-caption">The reference model feeds two product paths. Blender prepares current Grade resources for native evaluation and diagnostics. Resolve builds localized DCTL stages that execute serially in a node chain.</p>
+<p class="figure-caption">Blender prepares current Grade resources for native evaluation and diagnostics. Resolve runs one localized transform with a scene-linear XYZ D65 boundary.</p>
 
-## Shared model boundary
+## Model boundaries
 
-`libraries/perceptual-grade-reference` owns the analytic forward transform,
-its inverse, and the numerical contracts used by the products. Product-specific
-code handles authoring, host graph construction, storage, and execution. Tests
-compare those adapters with the reference at the boundaries each product
-supports.
-
-Both products evaluate Linear, cone encoding, Warp, Tone, Adaptance,
-Appearance and Output in that order. Blender uses a native Grade graph or a
-complete Stack LUT. Resolve converts scene-linear XYZ D65 to signed cone
-responses and returns XYZ D65 after XYZ Output.
+`libraries/perceptual-grade-reference` defines the model for Blender. Its
+forward path evaluates Linear, cone encoding, Warp, Tone, Adaptance and
+Appearance before decoding. Blender uses a native Grade graph or a complete
+Stack LUT. The DCTL follows the 1,000-nit A02 model in
+`libraries/perceptual-grade-lut-fit`. Each product tests its implementation
+against the corresponding model.
 
 Blender applies Output in the scene working space. Stack entries exchange
 open-range RGB and apply the Stack's Output settings once to the final result.
-Resolve and the explicit reference XYZ Output default to AP1. Turning Limit to Gamut off bypasses
-compression and clipping.
+Resolve defaults to an open grade. Its three limited modes apply Output
+inside the same node after the open grade.
 
 ## Blender runtime
 
@@ -90,19 +83,20 @@ individual lifecycle contracts.
 
 ## Resolve DCTL product
 
-The DCTL build assembles shared `.dctlh` fragments with localized control
-declarations. Each language edition contains seven DCTL files. The release
-includes both English and Simplified Chinese.
+Install one language edition, English or Simplified Chinese. Both files accept
+and return scene-linear XYZ D65 with Y = 1 at 203 nits. In forward mode the
+following operations execute within one transform.
 
-| Position | DCTL | Boundary |
-|---|---|---|
-| 1 | Linear | Scene-linear XYZ D65 adjustments |
-| 1B | XYZ Input | XYZ D65 to signed cone responses |
-| 2 | Cone Warp | Six fixed hue anchors with linearly interpolated Exposure and two-axis opponent transforms |
-| 3 | Cone Tone | H–K-aware tone curve and black compression |
-| 4 | Cone Adaptation | Four tonal a/b targets, interpolated by the magnitude of post-Tone achromatic lightness |
-| 5 | Cone Appearance | Saturation Contrast and Pivot, Shadow and Highlight Chroma, Tone Crossover and Width, then rational chroma compression with adjustable strength, knee and slope |
-| 6 | XYZ Output | Decode, optionally compress RGB deficits, and return scene-linear XYZ D65 |
+| Operation | Effect |
+|---|---|
+| Linear | Apply the XYZ matrix and exposure, then enter the open appearance chart |
+| Hue and Density | Map six hue anchors and six midpoints, preserving H–K brightness |
+| Tone | Map H–K magnitude through the exact spline and apply Color Follows Contrast |
+| Black Level | Lift black with a fade to the 50.75-nit midtone |
+| Toning | Shift cone opponents at five lightness anchors, from 7 stops below white to 1,000 nits |
+| Saturation and compression | Apply contrast around a fixed 0.50 pivot, overall saturation, then a half-power chroma shoulder |
+| Warp Exposure | Interpolate by final hue, protect neutrals and decode the result to XYZ |
+| Optional Output | Limit RGB in AP1, Rec.2020 or Rec.709, then return XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL
@@ -111,13 +105,14 @@ entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
-Resolve users place the seven DCTL stages on serial nodes in the order shown.
-The input and output boundaries use scene-linear XYZ D65.
+Open Inverse reverses the open operations, including Linear. A limited mode
+can discard information and has no inverse. Apply any display rendering in
+a separate node.
 
 ## Change ownership
 
 Put a behavior change in the product feature that owns it. Keep shared runtime
 primitives host-neutral and extract them when multiple features need the same
-contract. Keep the analytic equations in the reference library, and update the
-matching product tests when an adapter changes observable behavior. Build and
+contract. Update the matching model and product tests when an adapter changes
+observable behavior. Build and
 validation commands are documented in [Building, testing and provenance](building.md).

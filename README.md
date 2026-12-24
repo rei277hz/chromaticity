@@ -22,7 +22,7 @@ extensions bundle private dependencies and have independent lifecycles.
 | [Perceptual Grade Next](products/perceptual-grade-next-blender/README.md) | New Blender grading implementation; delivery and acceptance remain incomplete |
 | [HDR Color Picker for Blender](products/hdr-color-picker-blender/README.md) | HDR color authoring for Grease Pencil |
 | [HDR Color Picker for the web](products/hdr-color-picker-web/README.md) | Browser picker and image processing with WebGPU/Wasm |
-| [Perceptual Grade DCTL](products/perceptual-grade-dctl/README.md) | Standalone grading tools for DaVinci Resolve |
+| [Perceptual Grade DCTL](products/perceptual-grade-dctl/README.md) | Single-node A02 grading for DaVinci Resolve |
 | [Perceptual Grade handbook](products/perceptual-grade-book/README.md) | Maintained English/Chinese handbook for the latest reference model, with identified historical and lagging material; HTML, PDF, and EPUB |
 
 The preserved Grade product and the rebuilt Blender product have separate
@@ -114,8 +114,8 @@ The version comes from `products/versions.toml`. Both product archives use the
 same `v<version>-alpha` release tag in their filenames. The directory contains
 `perceptual_grade-<tag>.zip` for Blender and
 `perceptual_grade_dctl-<tag>.zip` for DaVinci Resolve. The DCTL archive contains
-the seven standard stages for each language under `en/` and `zh-Hans/`, with both
-license files at the root. Each archive member uses the commit's UTC calendar
+`en/Perceptual-Grade.dctl` and `zh-Hans/Perceptual-Grade-zh-HANS.dctl`, with both
+license files at the root. Install one language edition. Each archive member uses the commit's UTC calendar
 time in its DOS timestamp. The timestamp has no timezone field, and odd seconds
 round down to the previous even second. The tag labels the attachments, and
 both product metadata versions come from the shared registry.

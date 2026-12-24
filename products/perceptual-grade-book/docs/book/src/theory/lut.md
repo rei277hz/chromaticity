@@ -3,8 +3,7 @@
 Perceptual Grade uses analytic appearance operations with product-specific
 execution. Blender's Grade node binds prepared settings to a native graph. A
 Grade Stack evaluates its ordered entries into one sampled transform. The
-Resolve DCTL chain evaluates its stages serially and does not use the Blender
-Stack table.
+Resolve DCTL evaluates A02 directly in a single node.
 
 ## Blender Stack grid
 

@@ -1,0 +1,116 @@
+
+typedef struct {
+    float gap[6];
+    int rotate, changeDensity, expose, valid;
+} PGWarp;
+
+__DEVICE__ float pg_wrap(float angle) {
+    return angle - 360.0f * _floorf(angle / 360.0f);
+}
+
+__DEVICE__ PGWarp pg_wheel(PGSettings s) {
+    PGWarp wheel;
+    wheel.rotate = 0;
+    wheel.changeDensity = 0;
+    wheel.expose = 0;
+    wheel.valid = pg_inside(s.protection, .05f, 1.0f);
+    int wraps = 0;
+    for (int i = 0; i < 6; ++i) {
+        PGAnchor a = s.anchors[i];
+        wheel.valid &= pg_inside(a.hue, -180.0f, 180.0f) && pg_inside(a.midpointHue, -90.0f, 90.0f)
+                    && pg_inside(a.density, -95.0f, 150.0f) && pg_inside(a.midpointDensity, -1.0f, 1.0f)
+                    && pg_inside(a.ev, -1.0f, 1.0f);
+        wheel.rotate |= a.hue != 0.0f || a.midpointHue != 0.0f;
+        wheel.changeDensity |= a.density != 0.0f || a.midpointDensity != 0.0f;
+        wheel.expose |= a.ev != 0.0f;
+        // Raw gaps telescope to 360. Count crossings as integers to test
+        // one winding without accumulating six rounded floating point gaps.
+        float d = 60.0f + (s.anchors[(i+1)%6].hue - a.hue);
+        int wrap = (d >= 360.0f) - (d < 0.0f);
+        wraps += wrap;
+        wheel.gap[i] = d - 360.0f * (float)wrap;
+        wheel.valid &= wheel.gap[i] >= .0001f;
+    }
+    wheel.valid &= wraps == 0;
+    return wheel;
+}
+
+__DEVICE__ float pg_hue(float3 q) {
+    return _atan2f(q.z, q.y) * 57.2957795131f;
+}
+
+__DEVICE__ int pg_sector(float degrees) {
+    int i = (int)(degrees / 60.0f);
+    return i < 5 ? i : 5;
+}
+
+// Adjacent full-sector rates control each primary tangent. The two
+// half-sector rates determine the midpoint tangent independently.
+__DEVICE__ float pg_warp_fraction(PGWarp wheel, int i, float split, float t, int inverse) {
+    float rate = wheel.gap[i] / 60.0f;
+    float first = 2.0f * rate * split, last = 2.0f * rate * (1.0f - split);
+    float middle = pg_harmonic(first, last);
+    int upper = t >= (inverse ? split : .5f);
+    float d = upper ? last : first;
+    float l = upper ? middle : pg_harmonic(wheel.gap[(i+5)%6] / 60.0f, rate);
+    float r = upper ? pg_harmonic(rate, wheel.gap[(i+1)%6] / 60.0f) : middle;
+    if (inverse) {
+        float y = upper ? (t-split)/(1.0f-split) : t/split;
+        return .5f * ((float)upper + pg_inverse_rational(y, d, l, r));
+    }
+    float y = pg_rational(2.0f*t - (float)upper, d, l, r);
+    return upper ? split + (1.0f-split)*y : split*y;
+}
+
+__DEVICE__ float3 pg_warp(float3 q, PGSettings s, PGWarp wheel, int inverse) {
+    if (!(wheel.rotate || wheel.changeDensity) || (q.y == 0.0f && q.z == 0.0f)) return q;
+    float hue = pg_hue(q);
+    float degrees = pg_wrap(hue - 30.0f);
+    int i = pg_sector(degrees);
+    float t = (degrees - 60.0f*(float)i) / 60.0f;
+    float angle = 0.0f;
+    if (inverse && wheel.rotate) {
+        float u = pg_wrap(hue - 30.0f - s.anchors[0].hue);
+        i = 0;
+        for (int k = 0; k < 5; ++k) {
+            if (u < wheel.gap[k]) break;
+            u -= wheel.gap[k];
+            i = k + 1;
+        }
+        float split = .5f + .005f*s.anchors[i].midpointHue;
+        t = pg_warp_fraction(wheel, i, split, _fminf(1.0f, u/wheel.gap[i]), 1);
+        angle = 30.0f + 60.0f*((float)i + t) - hue;
+    } else if (wheel.rotate) {
+        float split = .5f + .005f*s.anchors[i].midpointHue;
+        angle = s.anchors[i].hue + wheel.gap[i]*pg_warp_fraction(wheel, i, split, t, 0) - 60.0f*t;
+    }
+    float3 result = q;
+    if (angle != 0.0f) {
+        float radians = angle * .0174532925199433f;
+        float x = _cosf(radians), y = _sinf(radians);
+        result.y = x*q.y - y*q.z;
+        result.z = x*q.z + y*q.y;
+    }
+    if (!wheel.changeDensity) return result;
+    float left = 1.0f + .01f*s.anchors[i].density;
+    float right = 1.0f + .01f*s.anchors[(i+1)%6].density;
+    float mid = _sqrtf(left*right) * _exp2f(s.anchors[i].midpointDensity);
+    float gain = t < .5f ? left + 2.0f*t*(mid-left) : mid + (2.0f*t-1.0f)*(right-mid);
+    if (inverse) gain = 1.0f/gain;
+    result.y *= gain;
+    result.z *= gain;
+    return pg_ray(result, pg_brightness(q));
+}
+
+__DEVICE__ float3 pg_expose(float3 q, PGSettings s) {
+    if (q.y == 0.0f && q.z == 0.0f) return q;
+    float degrees = pg_wrap(pg_hue(q) - 30.0f);
+    int i = pg_sector(degrees);
+    float t = (degrees - 60.0f*(float)i) / 60.0f;
+    float ev = s.anchors[i].ev + (s.anchors[(i+1)%6].ev - s.anchors[i].ev) * t;
+    float3 n = q / pg_maximum(q);
+    float h = n.x*s.protection;
+    float c2 = n.y*n.y + n.z*n.z;
+    float w = c2 / (c2 + h*h);
+    return q * _exp2f((s.mode == 1 ? -ev : ev) * w);
+}

@@ -1,5 +1,4 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
-load(":stages.bzl", "DCTL_STAGES")
 
 source_tree(
     name = "sources",
@@ -17,27 +16,14 @@ export_file(
     visibility = ["//:product_metadata"],
 )
 
-export_file(
-    name = "stage_manifest",
-    src = "stages.bzl",
-    visibility = ["PUBLIC"],
-)
-
-python_library(
-    name = "generator_sources",
-    srcs = {
-        "pg_dctl_tools/generate_dctl.py": "tools/generate_dctl.py",
-        "pg_dctl_tools/stages.py": ":stage_manifest",
-    },
-    base_module = "",
-    visibility = ["//libraries/perceptual-grade-lut-fit:fit_dctl_generator_sources"],
-    deps = ["//libraries/perceptual-grade-reference:model_code", "//libraries/color-core:runtime"],
-)
-
-python_binary(
+python_tool(
     name = "generator",
     main_module = "pg_dctl_tools.generate_dctl",
-    deps = [":generator_sources"],
+    srcs = {"pg_dctl_tools/generate_dctl.py": "tools/generate_dctl.py"},
+    deps = [
+        "//libraries/perceptual-grade-core:model_code",
+        "//libraries/perceptual-grade-reference:model_code",
+    ],
 )
 
 GENERATOR_ARGS = [
@@ -52,17 +38,14 @@ GENERATOR_ARGS = [
 ]
 
 DCTL_FILES = {
-    locale: {
-        stage + "_" + locale: "Perceptual-Grade-" + slug + suffix + ".dctl"
-        for stage, slug in DCTL_STAGES.items()
-    }
-    for locale, suffix in [("en", ""), ("zh_HANS", "-zh-HANS")]
+    "en": "Perceptual-Grade.dctl",
+    "zh_HANS": "Perceptual-Grade-zh-HANS.dctl",
 }
 
 generate(
     name = "dctl",
     args = GENERATOR_ARGS,
-    outputs = DCTL_FILES["en"] | DCTL_FILES["zh_HANS"],
+    outputs = DCTL_FILES,
     tool = ":generator",
     visibility = ["PUBLIC"],
 )
@@ -85,11 +68,10 @@ generate(
     ] + [
         arg
         for locale, directory in [("en", "en"), ("zh_HANS", "zh-Hans")]
-        for stage, filename in DCTL_FILES[locale].items()
         for arg in [
             "--file",
-            directory + "/" + filename,
-            "$(location :dctl[" + stage + "])",
+            directory + "/" + DCTL_FILES[locale],
+            "$(location :dctl[" + locale + "])",
         ]
     ],
     outputs = {"zip": "perceptual_grade_dctl.zip"},
@@ -101,13 +83,17 @@ python_tool(
     name = "quality",
     srcs = {"pg_dctl_tools/dctl_quality.py": "tools/dctl_quality.py"},
     main_module = "pg_dctl_tools.dctl_quality",
-    deps = ["//products/perceptual-grade-dctl/tests:support"],
+    deps = [
+        "//products/perceptual-grade-dctl/tests:a02_reference",
+        "//products/perceptual-grade-dctl/tests:support",
+    ],
 )
 
 generate(
     name = "quality_report",
     outputs = {"json": "report.json", "markdown": "summary.md"},
     tool = ":quality",
+    visibility = ["//products/perceptual-grade-dctl/tests:quality_report"],
 )
 
 export_file(

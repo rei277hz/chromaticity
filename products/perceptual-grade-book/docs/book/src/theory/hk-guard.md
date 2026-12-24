@@ -3,9 +3,8 @@
 Decode the closed cone responses to signed linear color first. Output operates
 in the selected linear RGB space. Resolve and the reference XYZ adapter offer
 AP1, Rec.2020 and Rec.709. The AP1 conversion uses Bradford adaptation between
-D65 and ACES white. The full fitter defaults to AP1 and also supports Rec.2020 and Rec.709.
-Blender uses the scene working space.
-With **Limit to Gamut** off, Output leaves signed values unchanged.
+D65 and ACES white. Blender uses the scene working space. Open Forward in
+Resolve and disabling **Limit to Gamut** in Blender preserve signed values.
 
 ## Measure each channel against the peak
 
@@ -20,12 +19,27 @@ channels have deficits above one.
 | Magenta | Green | (1, 0, 1) |
 | Yellow | Blue | (1, 1, 0) |
 
-Each pair acts independently. Every peak channel is preserved, including ties.
+Each channel is processed independently against the same peak. Every peak channel is preserved, including ties.
 Multiplying the input by a positive scalar scales the result by the same
 factor. There is no upper gamut ceiling. Hue and perceptual lightness can
 change as the weaker channels rise.
 
-## Shape the shoulder
+## Resolve A02 shoulder
+
+The three thresholds \(T\) share a single limit \(L\). Set \(w=1-T\),
+\(r=L-1\) and \(v=c/A\). If either width is zero, or if \(v\) lies
+outside \((-r,w)\), the result is \(\max(c,0)\). Inside the interval,
+two quadratics meet at zero with equal value and slope.
+
+$$
+c'=\max(c,0)+A\frac{wr}{2(w+r)}
+\begin{cases}
+(1+v/r)^2 & v<0,\\
+(1-v/w)^2 & v\geq 0.
+\end{cases}
+$$
+
+## Blender and analytic reference shoulder
 
 For a channel's Threshold \(T\), Limit \(L\) and the shared Roll-off \(p\),
 \(T=1\) or \(L=1\) gives \(c'=\max(c,0)\). Otherwise leave the channel

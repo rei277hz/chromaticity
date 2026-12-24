@@ -1,9 +1,28 @@
 # Warp, Adaptance and Appearance
 
-The current grading chain applies Warp before Tone, then Adaptance and
-Appearance. The reference, Resolve DCTL and Blender implement these stages in
-the same order. They operate on the opened appearance chart with signed
+Blender and the analytic reference apply Warp before Tone, then Adaptance
+and Appearance. They operate on the opened appearance chart with signed
 achromatic lightness \(J_A\) and opponent coordinates \((a,b)\).
+The [Resolve DCTL](../development/architecture.md#resolve-dctl-product) uses
+the A02 operations described below.
+
+## Resolve A02
+
+Hue uses a monotone rational quadratic through six primary hues and the
+six intervening midpoints. Density interpolates gain linearly on each half
+of a sector. A midpoint trim of \(m\) stops sets the gain to
+\(2^m\sqrt{g_0g_1}\) between primary gains \(g_0,g_1\). A ray adjustment
+restores H–K brightness.
+
+After Tone and Black Level, Toning interpolates offsets in cone opponent
+coordinates before eccentricity correction. The five anchors are −7, −3.5,
+−2 and 0 stops relative to 203 nits, followed by 1,000 nits. The offsets
+fade smoothly to zero at black and extrapolate linearly above Highlights.
+Saturation Contrast uses a fixed compressed pivot of 0.50, followed by an
+overall gain in stops. Chroma compression uses a half-power shoulder and a
+shadow slope transition at \(|J_A|=80\). Warp Exposure comes last and
+uses the hue and saturation at that point. The remaining sections describe
+the Blender and analytic reference equations.
 
 ## Six-anchor Warp
 
@@ -31,8 +50,7 @@ preserves the post-matrix chroma-to-lightness ratio.
 
 Every accepted Warp must have positive sector determinants, positive angular
 derivative and one turn around the hue circle. Blender projects edits onto
-its certified reachable region. The DCTL checks admissibility and propagates
-an invalid result for settings that fail. A conservative exact-real witness
+its certified reachable region. A conservative exact-real witness
 covers all anchors simultaneously with spreads within ±10%, hue offsets
 within ±12°, and the full Exposure and Neutral Protection ranges. The
 wider runtime checks use sector-specific bounds. See the
@@ -153,5 +171,5 @@ recovers \(e=e_{\rm out}/(1-q e_{\rm out}/100)\) before undoing the
 two earlier adjustments. A nonpositive denominator means the requested
 chroma lies outside the shoulder’s range.
 
-After the chart closes, Resolve, Blender, the fitter and the reference model
-share the same [RGB Output compression](hk-guard.md).
+After the chart closes, Blender and the analytic reference can apply
+[RGB Output compression](hk-guard.md).

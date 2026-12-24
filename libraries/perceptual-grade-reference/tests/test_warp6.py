@@ -6,7 +6,6 @@ import numpy as np
 from color_tools.color_core.scaled import Scalar
 from color_tools.perceptual_grade_reference import BakeStack, Settings, Stack, Warp6, Warp6Settings
 from color_tools.perceptual_grade_reference.responses import State, signed_hk
-from tests.support import cone_reference as cone, oracle
 
 
 class Warp6Tests(unittest.TestCase):
@@ -173,26 +172,20 @@ class Warp6Tests(unittest.TestCase):
             restored = [float(value / scale) for value in (restored_ja, *restored_q[1:])]
             np.testing.assert_allclose(restored, point, rtol=1e-13, atol=1e-13)
 
-    def test_matches_compiled_warp_across_hue_seam(self):
+    def test_interpolation_and_inverse_across_hue_seam(self):
         angles = np.deg2rad([329., 330., 359.9, 0., .1, 30., 31., 90.])
         heights = np.array([-20., 20., 20., -20., 0., 20., 20., 20.])
         chromas = np.array([4., 5., 6., 7., 8., 10., 1., .01])
-        wire = cone.pack(heights, chromas * np.cos(angles), chromas * np.sin(angles)).astype("f4")
-        incoming = cone.enter(wire)
-        points = np.column_stack((incoming.ja, incoming.q[:, 1:]))
-        for half in (None, .6):
-            controls = {"exposureStops30": .5, "exposureStops330": -.5,
-                        "radialHueOffset30": 7., "radialSpread330": 30.}
-            fields = {}
-            if half is not None:
-                fields["neutral_protection"] = controls["neutralProtection"] = half
-            warp = Warp6(Warp6Settings(exposure_stops=(.5, 0., 0., 0., 0., -.5),
-                                        radial_hue_offset=(7., 0., 0., 0., 0., 0.),
-                                        radial_spread=(0., 0., 0., 0., 0., 30.), **fields))
-            for direction, evaluate in enumerate((warp.forward, warp.inverse)):
-                with self.subTest(half=half, direction=direction):
-                    expected = cone.pack(*evaluate(points).T)
-                    actual = oracle.run("warp6", wire, dict(controls, direction=direction))
-                    error = np.max(np.abs(actual - expected), axis=-1)
-                    limit = np.maximum(2e-4 * np.max(np.abs(expected), axis=-1), 1e-7)
-                    np.testing.assert_array_less(error, limit)
+        points = np.column_stack((heights, chromas * np.cos(angles), chromas * np.sin(angles)))
+        anchors = np.arange(30., 360., 60.)
+        stops = (.5, 0., 0., 0., 0., -.5)
+        ev = np.interp(np.rad2deg(angles), anchors, stops, period=360.)
+        for half in (.25, .6):
+            with self.subTest(half=half):
+                warp = Warp6(Warp6Settings(exposure_stops=stops, neutral_protection=half,
+                                           radial_hue_offset=(7., 0., 0., 0., 0., 0.),
+                                           radial_spread=(0., 0., 0., 0., 0., 30.)))
+                mapped, gain = warp.map(points)
+                weight = chromas**2 / (chromas**2 + (half * heights)**2)
+                np.testing.assert_allclose(gain, np.exp2(ev * weight), rtol=1.e-14)
+                np.testing.assert_allclose(warp.inverse(mapped), points, atol=1.e-11, rtol=1.e-12)

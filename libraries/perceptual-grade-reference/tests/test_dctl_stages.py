@@ -1,4 +1,4 @@
-"""Independent equations and inverse checks for the current DCTL stages."""
+"""Independent equations and inverse checks for Tone, Adaptance and Appearance."""
 
 import unittest
 

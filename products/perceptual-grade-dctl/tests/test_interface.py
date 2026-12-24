@@ -1,170 +1,115 @@
-"""Product files, localized controls and Resolve entry-point conventions."""
+"""Contract of the standalone Resolve grade in each language."""
+import math
 import re
 import unittest
 
 from tests.support import oracle
-from tests.support.dctl import LOCALES, STAGES, body, controls, entry, filename
+from tests.support.dctl import LOCALES, body, controls, entry, filename
 
-CENTER = {f"tone{tone}Adaptance{axis}" for tone in "SMWH" for axis in "AB"}
-OUTPUT_SLIDERS = {
-    "magentaThreshold": ("Magenta Threshold", "品红色阈值", (.8, 0, 1, .001)),
-    "magentaLimit": ("Magenta Limit", "品红色上限", (1, 1, 2, .001)),
-    "yellowThreshold": ("Yellow Threshold", "黄色阈值", (.8, 0, 1, .001)),
-    "yellowLimit": ("Yellow Limit", "黄色上限", (1, 1, 2, .001)),
-    "cyanThreshold": ("Cyan Threshold", "青色阈值", (.8, 0, 1, .001)),
-    "cyanLimit": ("Cyan Limit", "青色上限", (1, 1, 2, .001)),
-    "rollOff": ("Roll-off", "滚降", (1.2, .5, 4, .01)),
-}
+
+HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
+OUTPUT = {"output_cyan_threshold": .8, "output_magenta_threshold": .8,
+          "output_yellow_threshold": .8, "output_shared_limit": 1.}
+MODES = ["PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709"]
+
+
+def sliders():
+    """Expected UI order, default, lower bound, upper bound and step."""
+    yield "exposure", (0, -6, 6, .01)
+    yield "source_x", (.3127, 0, .9, .0001)
+    yield "source_y", (.329, 0, .9, .0001)
+    for field, limits in (("balance", (0, -2, 2, .01)), ("spread", (0, -100, 150, .1)),
+                          ("heading", (0, -180, 180, .1))):
+        for axis in ("cr", "yb"):
+            yield f"{axis}_{field}", limits
+    for level, base, lo, hi in (("shadows", 203. / 1024., .01, 50.),
+                                ("midtones", 203. / 4., .1, 202.4),
+                                ("highlights", 1000., 203.6, 10000.)):
+        yield f"input_{level}_ev", (0, math.log2(lo / base), math.log2(hi / base), .01)
+    yield "tone_tangent_stops", (0, -4, 4, .01)
+    yield "shadow_contrast", (0, -2, 2, .01)
+    yield "color_follows_contrast", (0, -1, 1, .01)
+    yield "merged_black_level", (0, 0, 39.92018935675231, .01)
+    for level in ("shadows", "low_midtones", "midtones", "white", "highlights"):
+        for axis in "ab":
+            yield f"toning_{level}_{axis}", (0, -100, 100, .01)
+    yield "saturation_contrast", (1, .1, 4, .01)
+    yield "saturation_stops", (0, -2, 2, .01)
+    yield "sqrt_chroma_compression_strength", (0, 0, math.sqrt(8.), .001)
+    yield "saturation_knee", (.65, 0, .95, .001)
+    yield "compression_slope", (0, -1, 1, .001)
+    for i, hue in enumerate(HUES):
+        pair = hue + "_" + HUES[(i + 1) % 6]
+        yield "warp_radial_hue_offset_" + hue, (0, -180, 180, .1)
+        yield "warp_radial_density_" + hue, (0, -95, 150, .1)
+        yield "warp_exposure_stops_" + hue, (0, -1, 1, .01)
+        yield "warp_midpoint_hue_" + pair, (0, -90, 90, .1)
+        yield "warp_midpoint_density_" + pair, (0, -1, 1, .01)
+    yield "warp_neutral_protection", (.25, .05, 1, .01)
 
 
 class InterfaceTests(unittest.TestCase):
-    def test_stage_distribution_has_one_appearance_stage(self):
-        self.assertEqual(tuple(STAGES), ("linear_new", "input_new", "warp6", "tone_stage",
-                                         "adaptation", "appearance", "output"))
-        self.assertEqual(STAGES["output"], "6-XYZ-Output")
-        self.assertEqual(STAGES["warp6"], "2-Cone-Warp")
-        expected = {filename(stage, locale) for stage in STAGES for locale in LOCALES}
-        self.assertEqual({path.name for path in oracle.STAGE_DIR.iterdir()}, expected)
+    def test_standalone_files(self):
+        expected = {"Perceptual-Grade.dctl", "Perceptual-Grade-zh-HANS.dctl"}
+        self.assertEqual({filename(locale) for locale in LOCALES}, expected)
+        self.assertEqual({p.name for p in oracle.DCTL_DIR.iterdir()}, expected)
+        self.assertEqual(body(oracle.source()), body(oracle.source("zh_HANS")))
+        self.assertEqual(entry(oracle.source()), entry(oracle.source("zh_HANS")))
+        for locale in LOCALES:
+            source = oracle.source(locale)
+            self.assertRegex(source, r"^// Perceptual Grade \S+ \| A02 \| Linear XYZ D65")
+            self.assertNotIn("#include", source)
+            declaration = re.findall(r"^__DEVICE__ float3 transform\((.*)\) \{$", source, re.M)
+            self.assertEqual(declaration, [
+                "int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B"])
+            self.assertEqual(entry(source).count("pg_grade("), 1)
+            self.assertIn("return make_float3(output.x, output.y, output.z);", entry(source))
 
-    def test_warp_and_appearance_control_ranges(self):
-        ranges = {
-            "warp6": {field + str(angle): limits for angle in range(30, 360, 60)
-                      for field, limits in (("exposureStops", (0, -.5, .5, .01)),
-                                            ("radialSpread", (0, -100, 150, .1)),
-                                            ("radialHueOffset", (0, -180, 180, .1)),
-                                            ("perpendicularSpread", (0, -95, 150, .1)),
-                                            ("perpendicularHueOffset", (0, -90, 90, .1)))}
-                     | {"neutralProtection": (.25, .05, 1., .01)},
-            "appearance": {"saturationContrast": (1, .1, 4, .01),
-                           "saturationPivot": (.5, .01, .99, .01), "shadowChroma": (0, -4, 4, .01),
-                           "highlightChroma": (0, -4, 4, .01), "toneCrossover": (.45, .1, 1.4, .001),
-                           "toneCrossoverWidth": (1, .25, 2, .01),
-                           "chromaCompressionStrength": (0, 0, 4, .01),
-                           "saturationKnee": (.65, 0, .95, .01),
-                           "compressionSlope": (0, -1, 1, .01)},
-        }
-        for stage, sliders in ranges.items():
-            records = {item["name"]: item for item in oracle.ui(stage)}
-            expected_order = [*sliders, "direction"]
-            self.assertEqual(list(records), expected_order)
-            for name, limits in sliders.items():
-                with self.subTest(stage=stage, slider=name):
-                    self.assertEqual(records[name]["type"], "DCTLUI_SLIDER_FLOAT")
-                    self.assertEqual(tuple(records[name][key] for key in ("default", "min", "max", "step")), limits)
-        tone = {item["name"]: item for item in oracle.ui("tone_stage")}
-        for name, minimum, maximum in (("inputShadows", .01, 50), ("inputMidtones", .1, 202.4),
-                                      ("inputHighlights", 203.6, 10000)):
-            with self.subTest(slider=name):
-                self.assertEqual((tone[name]["min"], tone[name]["max"]), (minimum, maximum))
-        self.assertEqual(tuple(tone["blackCompression"][key] for key in ("default", "min", "max")),
-                         (0, 0, 10))
-        for locale, protection_label, appearance_labels in (
-            ("en", "Neutral Protection",
-             ("Saturation Contrast", "Saturation Pivot", "Tone Crossover", "Tone Crossover Width")),
-            ("zh_HANS", "中性色保护", ("饱和度对比度", "饱和度枢轴", "影调交叉点", "影调交叉宽度")),
-        ):
-            row = next(item for item in controls(oracle.source("warp6", locale))
-                       if item["name"] == "neutralProtection")
-            self.assertEqual(row["label"], protection_label)
-            self.assertEqual(tuple(row[key] for key in ("default", "min", "max", "step")), (.25, .05, 1., .01))
-            labels = {row["name"]: row["label"]
-                      for row in controls(oracle.source("appearance", locale))}
-            self.assertEqual(tuple(labels[key] for key in ("saturationContrast", "saturationPivot",
-                                                          "toneCrossover", "toneCrossoverWidth")), appearance_labels)
+    def test_open_sliders_and_output_value_boxes(self):
+        expected = dict(sliders())
+        self.assertEqual(len(expected), 62)
+        names = ["ui_" + name for name in ("mode", *expected, *OUTPUT)]
+        for locale in LOCALES:
+            source = oracle.source(locale)
+            rows = controls(source)
+            self.assertEqual([c["name"] for c in rows], names)
+            self.assertEqual(re.findall(r"\bui_\w+", entry(source)), names)
+            picker = rows[0]
+            self.assertEqual((picker["type"], picker["default"]), ("DCTLUI_COMBO_BOX", 0))
+            choices = (["Open Forward", "Open Inverse", "Forward ACEScg AP1", "Forward Rec.2020", "Forward Rec.709"]
+                       if locale == "en" else ["开放正向", "开放逆向", "正向 ACEScg AP1", "正向 Rec.2020", "正向 Rec.709"])
+            self.assertEqual(picker["options"], [MODES, choices])
+            for control, (name, limits) in zip(rows[1:-4], expected.items(), strict=True):
+                with self.subTest(locale=locale, control=name):
+                    self.assertEqual(control["type"], "DCTLUI_SLIDER_FLOAT")
+                    for field, value in zip(("default", "min", "max", "step"), limits, strict=True):
+                        self.assertAlmostEqual(control[field], value, delta=1.e-9)
+            for control, value in zip(rows[-4:], OUTPUT.values(), strict=True):
+                self.assertEqual((control["type"], control["default"]), ("DCTLUI_VALUE_BOX", value))
+            # Resolve expects just a default for each value box, with bounds enforced in the kernel.
+            self.assertEqual(len(re.findall(r", DCTLUI_VALUE_BOX, [0-9.]+f\)$", source, re.M)), 4)
 
-    def test_locales_match_numerically_and_declare_unique_translated_controls(self):
-        for stage in STAGES:
-            english = oracle.source(stage)
-            chinese = oracle.source(stage, "zh_HANS")
-            with self.subTest(stage=stage):
-                self.assertEqual(body(english), body(chinese))
-                self.assertEqual(entry(english), entry(chinese))
-                translated = controls(chinese)
-                self.assertEqual(len(oracle.ui(stage)), len(translated))
-                if translated:
-                    self.assertTrue(any(left["label"] != right["label"] for left, right in
-                                        zip(oracle.ui(stage), translated)))
-                for left, right in zip(oracle.ui(stage), translated):
-                    self.assertEqual({k: v for k, v in left.items() if k not in ("label", "options")},
-                                     {k: v for k, v in right.items() if k not in ("label", "options")})
-                    if "options" in left:
-                        self.assertEqual(left["options"][0], right["options"][0])
-                for source in (english, chinese):
-                    self.assertNotRegex(source, r"\\u[0-9a-fA-F]{4}")
-                    labels = [item["label"] for item in controls(source)]
-                    self.assertEqual(len(set(labels)), len(labels))
-                    for label in labels:
-                        self.assertNotRegex(label, r"[()]")
-                    tooltip_labels = re.findall(r"^DEFINE_UI_TOOLTIP\(([^,]+),", source, re.M)
-                    self.assertCountEqual(tooltip_labels, labels)
-                if stage == "warp6":
-                    self.assertIn("270° Exposure", english)
-                    self.assertIn("270° 曝光", chinese)
-                if stage == "output":
-                    self.assertNotIn("direction", entry(english))
+    def test_translated_labels_and_tooltips(self):
+        for en, zh in zip(oracle.ui(), oracle.ui("zh_HANS"), strict=True):
+            self.assertNotEqual(en["label"], zh["label"])
+        for locale in LOCALES:
+            source = oracle.source(locale)
+            self.assertNotRegex(source, r"\\u[0-9a-fA-F]{4}")
+            labels = [item["label"] for item in oracle.ui(locale)]
+            self.assertEqual(len(set(labels)), len(labels))
+            for label in labels:
+                self.assertNotRegex(label, r"[(),]")
+            tips = re.findall(r'^DEFINE_UI_TOOLTIP\(([^,]+), ".+"\)$', source, re.M)
+            self.assertEqual(tips, labels)
 
-    def test_output_controls(self):
-        for locale, selector_label in (("en", "Output Gamut"), ("zh_HANS", "输出色域")):
-            ui = {item["name"]: item for item in controls(oracle.source("output", locale))}
-            self.assertEqual(list(ui), ["limitToGamut", "outputGamut", *OUTPUT_SLIDERS])
-            switch = ui["limitToGamut"]
-            self.assertEqual((switch["type"], switch["default"]), ("DCTLUI_CHECK_BOX", 1))
-            self.assertEqual(switch["label"], "Limit to Gamut" if locale == "en" else "限制到色域")
-            selector = ui["outputGamut"]
-            self.assertEqual((selector["label"], selector["type"], selector["default"]),
-                             (selector_label, "DCTLUI_COMBO_BOX", 0))
-            self.assertEqual(selector["options"][0], ["G_AP1", "G_REC2020", "G_REC709"])
-            self.assertEqual(selector["options"][1], ["ACEScg AP1", "Rec.2020 D65", "Rec.709 D65"])
-            for name, (english, chinese, limits) in OUTPUT_SLIDERS.items():
-                with self.subTest(locale=locale, slider=name):
-                    slider = ui[name]
-                    self.assertEqual(slider["type"], "DCTLUI_SLIDER_FLOAT")
-                    self.assertEqual(slider["label"], english if locale == "en" else chinese)
-                    self.assertEqual(tuple(slider[key] for key in ("default", "min", "max", "step")), limits)
-
-    def test_public_transform_signature_and_return(self):
-        expected = "intp_Width,intp_Height,intp_X,intp_Y,floatp_R,floatp_G,floatp_B"
-        for stage in STAGES:
-            for locale in LOCALES:
-                with self.subTest(stage=stage, locale=locale):
-                    source = oracle.source(stage, locale)
-                    self.assertEqual(re.findall(r"transform\(([^)]*)\)", re.sub(r"\s+", "", source)),
-                                     [expected])
-                    self.assertRegex(entry(source), r"\breturn\s+make_float3\(")
-
-    def test_hk_repair_is_not_bundled_into_the_product(self):
-        for stage in STAGES:
-            with self.subTest(stage=stage):
-                source = oracle.source(stage)
-                self.assertNotIn("pg_guard", body(source))
-                self.assertNotIn("hkRepair", entry(source))
-
-    def test_controls_belong_to_their_stage(self):
-        expected = {
-            "linear_new": {"srcWhite", "globalExposure", "srcX", "srcY", "le", "be", "ls", "bs", "la", "ba"},
-            "input_new": set(),
-            "warp6": {f"{control}{angle}" for angle in range(30, 360, 60)
-                      for control in ("exposureStops", "radialSpread", "radialHueOffset",
-                                      "perpendicularSpread", "perpendicularHueOffset")}
-                     | {"neutralProtection", "direction"},
-            "tone_stage": {"blackCompression", "inputShadows", "inputMidtones",
-                           "inputHighlights", "remapFit", "peakNits", "direction", "showToneCurve"},
-            "adaptation": CENTER | {"peakNits", "direction"},
-            "appearance": {"saturationContrast", "saturationPivot", "shadowChroma",
-                           "highlightChroma", "toneCrossover", "toneCrossoverWidth", "chromaCompressionStrength",
-                           "saturationKnee", "compressionSlope", "direction"},
-            "output": {"limitToGamut", "outputGamut", *OUTPUT_SLIDERS},
-        }
-        for stage in STAGES:
-            with self.subTest(stage=stage):
-                records = {item["name"]: item for item in oracle.ui(stage)}
-                self.assertEqual(records.keys(), expected[stage])
-                self.assertLessEqual(sum(i["type"] == "DCTLUI_SLIDER_FLOAT" for i in records.values()), 64)
-                if "peakNits" in records:
-                    self.assertEqual(records["peakNits"]["default"], 1)
-                    self.assertEqual(records["peakNits"]["options"][1],
-                                     ["500 nits", "1000 nits", "2000 nits", "4000 nits"])
-                if "direction" in records:
-                    self.assertEqual(records["direction"]["type"], "DCTLUI_COMBO_BOX")
-                    self.assertEqual(records["direction"]["default"], 0)
-                    self.assertEqual(records["direction"]["options"][1], ["Forward", "Inverse"])
+    def test_warp_colors_and_transitions(self):
+        for locale, colors in (("en", ("Red", "Yellow", "Green", "Cyan", "Blue", "Magenta")),
+                               ("zh_HANS", ("红色", "黄色", "绿色", "青色", "蓝色", "品红色"))):
+            warp = [row["label"] for row in oracle.ui(locale) if row["name"].startswith("ui_warp_")]
+            self.assertEqual(len(warp), 31)
+            for i, badge in enumerate(("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")):
+                prefix = badge + " " + colors[i]
+                for k, label in enumerate(warp[5 * i:5 * i + 5]):
+                    expected = prefix if k < 3 else prefix + "–" + colors[(i + 1) % 6]
+                    self.assertTrue(label.startswith(expected + " "), label)
+            self.assertEqual(warp[-1], "Neutral Protection" if locale == "en" else "中性色保护")

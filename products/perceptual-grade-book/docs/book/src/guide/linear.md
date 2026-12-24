@@ -5,14 +5,15 @@ exposure and color balance for the rest of the grade.
 
 ## Exposure and source white
 
-**Exposure** is measured in stops; +1 doubles scene-linear RGB. Set it early so
+Use **Exposure** in Blender or **Global Exposure** in Resolve. A change of +1
+stop doubles the three scene-linear channels. Set it early so
 the image uses a useful signal range, then avoid using it to erase highlight
 detail. The source-white x and y controls set the chromaticity that Linear
 adapts. In Blender, use **Match White** to return the source white to D65.
-In Resolve's Linear DCTL, select a Source White preset, or select **Custom**
-to use the x and y controls. Choose D65 to restore the reference white.
+In Resolve, adjust the source-white x and y sliders directly. Reset them
+to 0.3127 and 0.3290 for D65.
 
-The displayed Working White label is fixed at D65. The
+Blender displays a fixed Working White of D65. The
 Linear controls also include Cyan-Red and Yellow-Blue **Balance**, **Spread**,
 and **Heading**. Balance changes the relative exposure of opposing colors;
 Spread changes the reference displacement from white; Heading rotates that

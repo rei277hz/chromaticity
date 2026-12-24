@@ -1,4 +1,4 @@
-"""Reference equations for the current DCTL Tone, Adaptance and Appearance stages."""
+"""Reference equations for Blender's Tone, Adaptance and Appearance stages."""
 
 from dataclasses import dataclass
 import math
@@ -89,7 +89,7 @@ class AppearanceSettings:
 
 
 class ToneStage(_UnifiedTone):
-    """The latest DCTL Tone stage, including Black Compression up to 10 nits."""
+    """Blender's Tone stage, including Black Compression up to 10 nits."""
 
     def __init__(self, settings=ToneStageSettings()):
         if not isinstance(settings, ToneStageSettings):
@@ -149,7 +149,7 @@ def _bisect_multiplier(low, high, below_root):
 
 
 class AdaptanceStage:
-    """Four DCTL neutral destinations with piecewise-linear tone targeting."""
+    """Four neutral destinations with piecewise-linear tone targeting."""
 
     def __init__(self, settings=AdaptanceSettings(), tone=None):
         if not isinstance(settings, AdaptanceSettings):
