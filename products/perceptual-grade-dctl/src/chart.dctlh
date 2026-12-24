@@ -58,13 +58,13 @@ __DEVICE__ float3 pg_leave(float3 q) {
 }
 
 __DEVICE__ float pg_brightness(float3 q) {
-    return pg_hypot(q.x, _sqrtf(66.0f * pg_hypot(q.y, q.z)));
+    return pg_hypot(q.x, _sqrtf(PG_HK * pg_hypot(q.y, q.z)));
 }
 
 // Positive solution of (gain*J_A)^2 + 66*gain*C = target^2.
 // Divide by the target first to avoid squaring HDR coordinates.
 __DEVICE__ float3 pg_ray(float3 q, float target) {
     if (target == 0.0f) return color_zero3();
-    float halfChroma = 33.0f * pg_hypot(q.y, q.z) / target;
+    float halfChroma = (.5f * PG_HK) * pg_hypot(q.y, q.z) / target;
     return q * (target / (pg_hypot(q.x, halfChroma) + halfChroma));
 }

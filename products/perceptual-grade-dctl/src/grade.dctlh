@@ -22,7 +22,7 @@ __DEVICE__ int pg_error(PGSettings s, PGWarp wheel) {
     if (!pg_inside(s.contrastSat, .1f, 4.0f) || !pg_inside(s.saturationEV, -2.0f, 2.0f))
         return PG_ERROR;
     if (!pg_inside(s.strength, 0.0f, PG_MAX_STRENGTH) || !pg_inside(s.knee, 0.0f, .95f) ||
-        !pg_inside(s.slope, -1.0f, 1.0f) || _fabs(s.slope)*pg_decode_saturation(s.knee) > .9f)
+        !pg_inside(s.slope, -1.0f, 1.0f) || _fabs(s.slope)*pg_decode_saturation(s.knee) > PG_MAX_SLOPE_KNEE)
         return PG_SLOPE;
     if (s.mode >= 2 && (!pg_inside(s.thresholds.x, 0.0f, 1.0f) ||
                         !pg_inside(s.thresholds.y, 0.0f, 1.0f) ||

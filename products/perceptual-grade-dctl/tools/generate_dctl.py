@@ -1,23 +1,20 @@
 """Emit one standalone A02 grade per Resolve interface language."""
 import argparse
 import json
-import math
 from pathlib import Path
 import tomllib
 
-from color_tools.perceptual_grade_core.model import linear
-from color_tools.perceptual_grade_reference.appearance import encode_cones, response_constants
-from color_tools.perceptual_grade_reference.responses import GAMMA
+from color_tools.color_core import linear
+from color_tools.perceptual_grade_lut_fit import a02_linear, a02_spec as spec
 
 
 # Resolve expects the complete entry-point declaration on one physical line.
 TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,"
                          "float p_R,float p_G,float p_B) {")
 HEADERS = ("common", "linear", "chart", "warp", "tone", "appearance", "output", "grade")
-HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
+MODES = ("PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709")
 BADGES = ("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")
 TONE_KEYS = {"shadows": "SHADOW", "midtones": "MID", "highlights": "HIGH"}
-REFERENCE = 203.
 
 
 def number(value):
@@ -27,87 +24,41 @@ def number(value):
     return literal + "f"
 
 
-def toning_nits(spec):
-    sources = spec["source_nits"]
-    return {
-        "shadows": REFERENCE * 2.**-7,
-        "low_midtones": REFERENCE * 2.**-3.5,
-        "midtones": sources["midtones"]["destination"],
-        "white": REFERENCE,
-        "highlights": sources["highlights"]["destination"],
-    }
-
-
-def constants(spec):
-    """Use the signed Grade reference to convert the fixed neutral nits to J_A."""
-    fl, aw = response_constants(REFERENCE)
-
-    def neutral(nits):
-        return float(encode_cones([nits / REFERENCE] * 3, constants=(fl, aw)).ja)
-
-    values = {"FL": fl, "AW": aw, "GAMMA": GAMMA}
-    for name, key in TONE_KEYS.items():
-        source = spec["source_nits"][name]
-        nits = source["destination"]
-        values[key + "_J"] = neutral(nits)
-        for bound in ("min", "max"):
-            values[f"{bound.upper()}_{key}_EV"] = math.log2(source[bound] / nits)
-    levels = toning_nits(spec)
-    values["TINT1_J"] = neutral(levels["shadows"])
-    values["TINT2_J"] = neutral(levels["low_midtones"])
-    values["MAX_BLACK"] = values["MID_J"] * (1. - math.sqrt(.1))
-    values["MAX_STRENGTH"] = math.sqrt(8.)
+def constants():
+    values = {k: getattr(spec, k) for k in (
+        "FL", "AW", "GAMMA", "HK", "REFERENCE", "TRANSITION", "MAX_BLACK", "MAX_STRENGTH",
+        "PIVOT", "MAX_SLOPE_KNEE", "MIN_HUE_GAP")}
+    for (name, key), j in zip(TONE_KEYS.items(), spec.TONE_J, strict=True):
+        values[key + "_J"] = j
+        values[key + "_NITS"] = spec.DESTINATIONS[name]
+        values["MIN_" + key + "_EV"], values["MAX_" + key + "_EV"] = spec.LIMITS[f"input_{name}_ev"]
+    values["TINT1_J"], values["TINT2_J"] = spec.TONING_J[:2]
     return values
 
 
-def warp_names(spec):
-    for i, hue in enumerate(HUES):
-        other = HUES[(i + 1) % len(HUES)]
-        names = {}
-        for field in spec["warp"]:
-            anchor = f"{hue}_{other}" if field.startswith("midpoint_") else hue
-            names[field] = f"warp_{field}_{anchor}"
-        yield hue, other, BADGES[i], names
-
-
-def controls(spec, labels, messages, values):
-    """Expand repeated control families in the same order as PGSettings."""
-    def slider(name, limits, text):
-        def parameter(key):
-            value = limits[key]
-            return number(values[value] if isinstance(value, str) else value)
-        args = ", ".join(parameter(k) for k in ("default", "min", "max", "step"))
-        return name, "DCTLUI_SLIDER_FLOAT", args, *text
-
-    enums = ", ".join(spec["modes"])
-    choices = ", ".join(messages[key] for key in spec["modes"])
-    yield "mode", "DCTLUI_COMBO_BOX", f"0, {{{enums}}}, {{{choices}}}", *messages["mode"]
-    for name, limits in spec["linear"].items():
-        yield slider(name, limits, (labels[f"control.{name}.label"], messages[name]))
-    for level, key in TONE_KEYS.items():
-        name = f"input_{level}_ev"
-        limits = dict(default=0, min=f"MIN_{key}_EV", max=f"MAX_{key}_EV", step=.01)
-        yield slider(name, limits, messages[name])
-    for name, limits in spec["tone"].items():
-        yield slider(name, limits, messages[name])
-
-    for level, nits in toning_nits(spec).items():
+def controls(messages):
+    """Resolve owns the presentation. Physical values come from the evaluator."""
+    choices = ", ".join(messages[key] for key in MODES)
+    yield "mode", "DCTLUI_COMBO_BOX", f"0, {{{', '.join(MODES)}}}, {{{choices}}}", *messages["mode"]
+    text = dict(messages)
+    for level, nits in zip(spec.TONING_NAMES, spec.TONING_NITS, strict=True):
         for axis in "ab":
             label = messages["toning_label"].format(level=messages["toning"][level], axis=axis)
             tip = messages["toning_tip"].format(nits=f"{nits:.6g}", axis=axis)
-            yield slider(f"toning_{level}_{axis}", spec["toning"], (label, tip))
-
-    for name, limits in spec["appearance"].items():
-        yield slider(name, limits, messages[name])
+            text[f"toning_{level}_{axis}"] = (label, tip)
     colors = messages["colors"]
-    for hue, other, badge, names in warp_names(spec):
-        for field, name in names.items():
+    for i, hue in enumerate(spec.HUES):
+        for field in spec.WARP_FIELDS:
             pattern, tip = messages[field]
-            label = badge + " " + pattern.format(color=colors[hue], next=colors[other])
-            yield slider(name, spec["warp"][field], (label, tip))
-    yield slider("warp_neutral_protection", spec["warp_neutral_protection"], messages["warp_neutral_protection"])
-    for name, default in spec["output"].items():
-        yield name, "DCTLUI_VALUE_BOX", number(default), *messages[name]
+            label = BADGES[i] + " " + pattern.format(color=colors[hue], next=colors[spec.HUES[(i+1) % 6]])
+            text[spec.warp_name(field, i)] = label, tip
+    for control in spec.controls():
+        name = control["name"]
+        if control["stage"] == "Output":
+            yield name, "DCTLUI_VALUE_BOX", number(control["default"]), *text[name]
+        else:
+            args = ", ".join(number(control[k]) for k in ("default", "min", "max", "step"))
+            yield name, "DCTLUI_SLIDER_FLOAT", args, *text[name]
 
 
 def ui_header(version, items):
@@ -130,13 +81,13 @@ def ui_header(version, items):
 
 def white_guard_source():
     """Project a custom white point onto the shared admissible CAT16 polygon."""
-    vertices = linear.WHITE_POLYGON
+    vertices = a02_linear.WHITE_POLYGON
     lines = ["__DEVICE__ float3 pg_source_vertex(int index) {"]
     for i, (x, y) in enumerate(vertices):
         lines.append(f"    if (index == {i}) return make_float3({number(x)}, {number(y)}, 0.0f);")
     lines.extend(["    return make_float3(0.3127f, 0.329f, 0.0f);", "}"])
     conditions = [f"({number(a)}*x + {number(b)}*y + {number(c)} >= 0.0f)"
-                  for a, b, c in linear.WHITE_PLANES]
+                  for a, b, c in a02_linear.WHITE_PLANES]
     return "\n".join(lines) + f"""
 __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
     x = _fminf(0.9f, _fmaxf(0.0f, x));
@@ -170,7 +121,7 @@ def output_gamut_source():
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
     # The three limited modes follow the two open modes in the picker.
     for index, space in enumerate(("ACEScg", "Linear Rec.2020", "Linear Rec.709")):
-        to_white = linear.bradford(linear.D65, linear.white(space))
+        to_white = linear.bradford(linear.D65, linear.SPACES[space][1])
         to_rgb = linear.mm(linear.xyz_to_rgb(space), to_white)
         branch = ("if (gamut == 0)", "else if (gamut == 1)", "else")[index]
         lines.extend((f"    {branch} {{", f"        result.to_rgb = {matrix_literal(to_rgb)};",
@@ -179,13 +130,13 @@ def output_gamut_source():
     return "\n".join(lines) + "\n"
 
 
-def entry_point(spec):
+def entry_point():
     tints = ",\n            ".join(
         f"make_float3(ui_toning_{level}_a, ui_toning_{level}_b, 0.0f)"
-        for level in toning_nits(spec))
+        for level in spec.TONING_NAMES)
     anchors = ",\n            ".join(
-        "{" + ", ".join("ui_" + name for name in names.values()) + "}"
-        for _, _, _, names in warp_names(spec))
+        "{" + ", ".join("ui_" + spec.warp_name(field, i) for field in spec.WARP_FIELDS) + "}"
+        for i in range(len(spec.HUES)))
     return f"""{TRANSFORM_DECLARATION}
     PGSettings s = {{
         ui_mode,
@@ -220,19 +171,17 @@ def numerical_source(source_dir, color_source, values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("output-dir", "source-dir", "color-source", "metadata", "catalog-dir"):
+    for arg in ("output-dir", "source-dir", "color-source", "metadata"):
         parser.add_argument("--" + arg, type=Path, required=True)
     args = parser.parse_args()
     version = tomllib.loads(args.metadata.read_text())["version"]
-    spec = json.loads((args.source_dir / "ui-spec.json").read_text(encoding="utf-8"))
     locales = json.loads((args.source_dir / "cone-locales.json").read_text(encoding="utf-8"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    values = constants(spec)
+    values = constants()
     numerical = numerical_source(args.source_dir, args.color_source, values)
-    body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "\n/* PG_NUMERICAL_END */\n" + entry_point(spec)
+    body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "\n/* PG_NUMERICAL_END */\n" + entry_point()
     for locale, suffix in (("en", ""), ("zh_HANS", "-zh-HANS")):
-        labels = json.loads((args.catalog_dir / (locale + ".json")).read_text(encoding="utf-8"))
-        header = ui_header(version, controls(spec, labels, locales[locale], values))
+        header = ui_header(version, controls(locales[locale]))
         output = args.output_dir / f"Perceptual-Grade{suffix}.dctl"
         output.write_text(header + body, encoding="utf-8")
 

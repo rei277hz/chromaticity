@@ -4,7 +4,6 @@ source_tree(
     name = "sources",
     srcs = {path[len("src/"):]: path for path in glob([
         "src/*.dctlh",
-        "src/ui-spec.json",
         "src/cone-locales.json",
     ])},
     visibility = ["PUBLIC"],
@@ -21,8 +20,9 @@ python_tool(
     main_module = "pg_dctl_tools.generate_dctl",
     srcs = {"pg_dctl_tools/generate_dctl.py": "tools/generate_dctl.py"},
     deps = [
-        "//libraries/perceptual-grade-core:model_code",
-        "//libraries/perceptual-grade-reference:model_code",
+        "//libraries/color-core:runtime",
+        "//libraries/perceptual-grade-lut-fit:a02_linear",
+        "//libraries/perceptual-grade-lut-fit:a02_spec",
     ],
 )
 
@@ -33,8 +33,6 @@ GENERATOR_ARGS = [
     "$(location //libraries/color-dctl:linear)",
     "--metadata",
     "$(location //:product_metadata[dctl])",
-    "--catalog-dir",
-    "$(location //libraries/perceptual-grade-core:catalog_sources)",
 ]
 
 DCTL_FILES = {

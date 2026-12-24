@@ -32,7 +32,7 @@ __DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
     float c = pg_hypot(q.y, q.z);
     if (c == 0.0f) return q;
     if (inverse) c /= globalGain;
-    float pivot = _fabs(q.x) * pg_decode_saturation(.5f);
+    float pivot = _fabs(q.x) * pg_decode_saturation(PG_PIVOT);
     float ratio = _fminf(c, pivot) / _fmaxf(c, pivot);
     float contrast = inverse ? 1.0f/s.contrastSat : s.contrastSat;
     float blend = contrast*(1.0f-ratio) + ratio;
@@ -43,7 +43,6 @@ __DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
 
 // F(j) = 2A - A^2/j below A and j above it. F(j)-slope*C is
 // invariant under compression. Solve F(j) - rate*j = position.
-#define PG_TRANSITION 80.0f
 __DEVICE__ float pg_join(float position, float rate) {
     float gain = 1.0f - rate;
     if (position >= gain*PG_TRANSITION) return position / gain;
