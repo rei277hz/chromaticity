@@ -5,7 +5,8 @@ export type Codec = { gamut: Gamut; transfer: Transfer; eiStops: number };
 export type Side = "input" | "output";
 export type Control = { index: number; name: string; value: number; min: number; max: number; step: number; stage: string; default_value: number };
 export type CubeInfo = { size: number; rows: number; source_size: number | null; source_1d_size: number | null; output_size: number; working_size: number; working_rows: number; one_d: boolean; range_min: [number, number, number]; range_max: [number, number, number]; assumed_range: boolean; video_in: boolean; video_out: boolean };
-export type FitProgress = { progress: number; step: number; max_steps: number; starts: number; start: number; done: boolean; loss: number | null };
+export type FitPhase = "preparing" | "gpu_setup" | "initial" | "gradient" | "search" | "gpu_verify" | "done";
+export type FitProgress = { progress: number; phase: FitPhase; phase_progress: number | null; phase_candidates: number; step: number; max_steps: number; done: boolean; loss: number | null };
 export type Backend = "webgpu" | "wasm";
 export type Action =
   | { type: "load"; name: string; text: string }
@@ -15,6 +16,7 @@ export type Action =
   | { type: "edit"; edits: Array<{ index: number; value: number }> }
   | { type: "reset" }
   | { type: "fit" }
+  | { type: "publish-fit"; fitId: number }
   | { type: "cancel" }
   | { type: "render"; slice: number; side: number }
   | { type: "export" };
@@ -26,6 +28,7 @@ export type Response = (
   | { type: "controls"; controls: Control[]; loss: number | null }
   | { type: "edit-rejected"; controls: Control[]; loss: number | null; message: string }
   | { type: "progress"; fit: FitProgress; backend: Backend }
+  | { type: "fit-ready" }
   | { type: "fitted"; controls: Control[]; loss: number | null; backend: Backend }
   | { type: "cancelled" }
   | { type: "rendered"; gradeBackend: Backend; sliceBackend: Backend; before: Uint8Array; after: Uint8Array; trace: Float32Array }

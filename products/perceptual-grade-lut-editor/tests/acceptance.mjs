@@ -114,8 +114,67 @@ function identityCube(size = 33) {
   return Buffer.from(cube.join("\n"));
 }
 function blackCube() {
-  return Buffer.from("TITLE black\nLUT_3D_SIZE 33\nLUT_3D_INPUT_RANGE 0 1e-24\n" + "0 0 0\n".repeat(33 ** 3));
+  return Buffer.from("TITLE black\nLUT_3D_SIZE 65\nLUT_3D_INPUT_RANGE 0 1e-24\n" + "0 0 0\n".repeat(65 ** 3));
 }
+
+async function checkFullGridFit(page, backend) {
+  assert.equal(await page.locator("#working-size").inputValue(), "65");
+  await goPage(page, "grade");
+  await setRange(page.locator("#control-groups input[type=range]").first(), 0.5);
+  await currentRender(page);
+  assert.equal(await page.locator("#number-0").inputValue(), "0.5");
+  await goPage(page, "export");
+
+  // Capture even short phases without relying on the test runner's polling rate.
+  await page.evaluate(() => {
+    const status = document.querySelector("#fit-status");
+    const percent = document.querySelector("#fit-percent");
+    window.__fitUpdates = [];
+    const observer = new MutationObserver(() => {
+      const label = status.textContent;
+      window.__fitUpdates.push([label, Number.parseFloat(percent.textContent)]);
+      if (label.startsWith("Fit complete")) observer.disconnect();
+    });
+    observer.observe(status.parentElement, { childList: true, subtree: true, characterData: true });
+  });
+  await page.locator("#fit-button").click();
+  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.startsWith("Fit complete"));
+  const updates = await page.evaluate(() => window.__fitUpdates);
+  const fitUpdates = updates.filter(([label]) => label.startsWith(`${backend} ·`));
+  assert.ok(fitUpdates.length > 0, `${backend} should report fit progress`);
+  const resetLabel = `${backend} · Scoring reset`;
+  const resets = updates.filter(([label], i) => label === resetLabel && updates[i - 1]?.[0] !== label);
+  assert.equal(resets.length, 1, `${backend} should score a single reset start`);
+  const phases = ["Preparing 65³ grid", resetLabel];
+  if (backend === "WebGPU") phases.push("WebGPU · Checking GPU result");
+  for (const phase of phases) {
+    const percentages = updates.filter(([label, value]) => label.includes(phase) && value > 0 && value < 100)
+      .map(([, value]) => value);
+    assert.ok(new Set(percentages).size >= 2, `${backend} must show progress during ${phase}: ${percentages}`);
+  }
+  assert.ok(!updates.some(([label]) => label.toLowerCase().includes("gradient")), "An exact reset fit requires no gradient");
+  const result = await page.locator("#fit-status").textContent();
+  assert.ok(result.endsWith(backend), result);
+  assert.ok(Number(result.match(/ΔE² (\S+)/)?.[1]) < 1e-12, result);
+  assert.equal(await page.locator("#fit-percent").textContent(), "100%");
+  assert.equal(await page.locator("#number-0").inputValue(), "0");
+  await currentRender(page);
+}
+
+async function cancelDuringGradient(page, backend) {
+  await page.locator("#fit-button").click();
+  await page.waitForFunction(expected => {
+    const label = document.querySelector("#fit-status").textContent;
+    const percent = Number.parseFloat(document.querySelector("#fit-percent").textContent);
+    return label === `${expected} · Gradient` && percent > 0 && percent < 100;
+  }, backend);
+  assert.equal(await page.locator("#message").textContent(), "Fitting from reset · step 1/250");
+  await page.locator("#cancel-button").click();
+  await page.waitForFunction(() => document.querySelector("#fit-status").textContent === "Fit cancelled");
+  assert.equal(await page.locator("#fit-button").isEnabled(), true);
+  assert.equal(await page.locator("#export-button").isEnabled(), true);
+}
+
 function oneDCube() {
   return Buffer.from("TITLE one-dimensional identity\nLUT_1D_SIZE 2\nLUT_1D_INPUT_RANGE -0.125 1.125\n-0.125 -0.125 -0.125\n1.125 1.125 1.125\n");
 }
@@ -523,11 +582,11 @@ async function captureIdentity(browserInstance, siteUrl, targetMode, expectedBac
       "Merged Black Level": 2,
       "Shadows A": 6,
       "Saturation Contrast": 1.15,
-      "Chroma Compression Strength": 0.4,
+      "Sqrt Chroma Compression Strength": 0.4,
+      "Saturation Stops": 0.25,
       ...(targetMode === "display" ? {
         "Cyan Threshold": 0.85,
-        "Cyan Limit": 1.2,
-        "Roll Off": 1.4,
+        "Shared Limit": 1.2,
       } : {}),
     });
     await currentRender(samplePage);
@@ -573,6 +632,20 @@ try {
   const siteUrl = `http://127.0.0.1:${address.port}${sitePrefix}`;
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => requests.push(request.url()));
+  // Deliver a real Cancel click before the editor handles a completed score.
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({ data }) => {
+          if (window.__cancelFinishedFit && data.type === "fit-ready") {
+            window.__cancelFinishedFit = false;
+            document.querySelector("#cancel-button").click();
+          }
+        });
+      }
+    };
+  });
   await page.goto(siteUrl, { waitUntil: "networkidle" });
   assert.equal(await page.locator("h1").textContent(), "LUT editor");
   assert.equal(await page.locator("#controls-heading").textContent(), "Open controls");
@@ -672,11 +745,7 @@ try {
     await setRange(page.locator("#control-groups input[type=range]").first(), 0.25);
     await currentRender(page);
     await goPage(page, "export");
-    await page.locator("#fit-button").click();
-    await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.startsWith("WebGPU · start 1"));
-    await page.locator("#cancel-button").click();
-    await page.waitForFunction(() => /cancelled/i.test(document.querySelector("#fit-status")?.textContent ?? ""));
-    assert.equal(await page.locator("#fit-button").isEnabled(), true);
+    await cancelDuringGradient(page, "WebGPU");
     assert.equal(await page.locator("#number-0").inputValue(), "0.25");
     await currentRender(page);
 
@@ -688,14 +757,7 @@ try {
     });
     await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "black.cube");
     await currentRender(page);
-    await goPage(page, "export");
-    await page.locator("#fit-button").click();
-    await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.startsWith("Fit complete"));
-    const fitResult = await page.locator("#fit-status").textContent();
-    assert.match(fitResult, /WebGPU$/);
-    assert.ok(Number(fitResult.match(/ΔE² (\S+)/)?.[1]) < 1e-12, fitResult);
-    assert.equal(await page.locator("#fit-percent").textContent(), "100%");
-    await currentRender(page);
+    await checkFullGridFit(page, "WebGPU");
   } else {
   // Slider edits are reflected in the shared numeric control and invalidate
   // the current render generation before the next fit.
@@ -730,6 +792,13 @@ try {
   await page.locator("#number-0").press("Tab");
   await currentRender(page);
   await goPage(page, "export");
+  // The export below must still have one stop of exposure, even though the
+  // worker already finished scoring the exact reset candidate before Cancel.
+  await page.evaluate(() => { window.__cancelFinishedFit = true; });
+  await page.locator("#fit-button").click();
+  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent === "Fit cancelled");
+  assert.equal(await page.locator("#number-0").inputValue(), "1");
+  await currentRender(page);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.locator("#export-button").click(),
@@ -760,17 +829,12 @@ try {
   await page.waitForFunction(() => document.querySelector("#file-name")?.textContent === "repaired.cube");
   assert.equal(await page.locator("#number-0").inputValue(), "0");
 
-  // Make a non-identity edit, start the CPU fit, and cancel immediately. The
-  // cancellation response must release the worker and leave controls usable.
+  // Cancel after the first gradient starts and keep the current edit.
   await goPage(page, "grade");
   await setRange(page.locator("#control-groups input[type=range]").first(), 0.5);
   await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.includes("edited"));
   await goPage(page, "export");
-  await page.locator("#fit-button").click();
-  await page.waitForFunction(() => document.querySelector("#fit-status")?.textContent?.startsWith("WASM CPU · start 1"));
-  await page.locator("#cancel-button").click();
-  await page.waitForFunction(() => /cancelled/i.test(document.querySelector("#fit-status")?.textContent ?? ""), null, { timeout: 30000 });
-  assert.equal(await page.locator("#fit-button").isEnabled(), true);
+  await cancelDuringGradient(page, "WASM CPU");
   assert.equal(await page.locator("#number-0").inputValue(), "0.5");
   await goSetup(page, "file");
   await page.locator('[data-mode="display"]').click();
@@ -855,6 +919,8 @@ try {
   assert.equal(await page.locator("#working-size").inputValue(), "65");
   assert.equal(await page.locator("#output-size").inputValue(), "65");
   await currentRender(page);
+  if (!webgpuMode) await checkFullGridFit(page, "WASM CPU");
+
   await goSetup(page, "file");
   await page.locator("#working-size").selectOption("17");
   await currentRender(page);

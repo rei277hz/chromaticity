@@ -210,27 +210,41 @@ impl LutEditor {
 
     pub fn fit_loss(&self) -> Option<f64> { self.state().loss }
 
-    pub fn begin_fit(&mut self, starts: u32, max_steps: u32) -> Result<u32, JsValue> {
+    pub fn begin_fit(&mut self, max_steps: u32) -> Result<u32, JsValue> {
         if !self.source_uploaded { return Err(js_error("Load a source LUT before fitting controls")); }
-        let cube = self.cube()?;
-        let mut samples = Vec::with_capacity(cube.values.len());
-        for (i, &target) in cube.values.iter().enumerate() {
-            let scene = self.input.decode(cube.coordinate(i));
-            let target = ucs(self.output.decode(target));
-            if !finite(scene) || !finite(target) {
-                return Err(js_error(format!("RGB row {} cannot be represented using the selected codecs", i + 1)));
-            }
-            samples.push(Sample { scene, target });
-        }
+        let rows = self.cube()?.values.len();
         self.fit_serial = self.fit_serial.wrapping_add(1);
         let token = self.fit_serial;
-        self.fit = Some(Fit::new(token, self.generation, self.mode.display(), samples, starts, max_steps));
+        self.fit = Some(Fit::preparing(token, self.generation, self.mode.display(), rows, max_steps));
         Ok(token)
     }
 
+    pub fn fit_prepare_batch(&mut self, token: u32, row_budget: u32) -> Result<String, JsValue> {
+        let start = self.fit_mut(token)?.prepared_rows();
+        let budget = (row_budget as usize).clamp(1, 65_536);
+        let cube = self.cube()?;
+        let end = start.saturating_add(budget).min(cube.values.len());
+        let input = self.input;
+        let output = self.output;
+        let mut samples = Vec::with_capacity(end.saturating_sub(start));
+        for (i, &target) in cube.values[start..end].iter().enumerate() {
+            let row = start + i;
+            let scene = input.decode(cube.coordinate(row));
+            let target = ucs(output.decode(target));
+            if !finite(scene) || !finite(target) {
+                return Err(js_error(format!("RGB row {} cannot be represented using the selected codecs", row + 1)));
+            }
+            samples.push(Sample { scene, target });
+        }
+        let fit = self.fit_mut(token)?;
+        fit.append_samples(samples).map_err(js_error)?;
+        Ok(fit.progress())
+    }
+
     pub fn fit_batch(&mut self, token: u32, row_budget: u32) -> Result<String, JsValue> {
-        self.fit_mut(token)?.cpu_batch(row_budget as usize);
-        self.finish_fit(token)
+        let fit = self.fit_mut(token)?;
+        fit.cpu_batch(row_budget as usize);
+        Ok(fit.progress())
     }
 
     pub fn fit_gpu_samples(&mut self, token: u32) -> Result<Vec<f32>, JsValue> {
@@ -241,15 +255,30 @@ impl LutEditor {
         self.fit_mut(token)?.gpu_candidates(limit as usize).map_err(js_error)
     }
 
-    pub fn check_fit_gpu_loss(&mut self, token: u32, loss: f64) -> Result<(), JsValue> {
-        let reference = self.fit_mut(token)?.gpu_reference_loss().map_err(js_error)?;
-        if fit::gpu_loss_matches(loss, reference) { Ok(()) }
-        else { Err(js_error("WebGPU loss did not match the Rust reference")) }
+    pub fn fit_verify_gpu_batch(&mut self, token: u32, loss: f64, row_budget: u32) -> Result<String, JsValue> {
+        let fit = self.fit_mut(token)?;
+        fit.verify_gpu_batch(loss, row_budget as usize).map_err(js_error)?;
+        Ok(fit.progress())
     }
 
     pub fn fit_gpu_results(&mut self, token: u32, losses: &[f64]) -> Result<String, JsValue> {
-        self.fit_mut(token)?.gpu_results(losses).map_err(js_error)?;
-        self.finish_fit(token)
+        let fit = self.fit_mut(token)?;
+        fit.gpu_results(losses).map_err(js_error)?;
+        Ok(fit.progress())
+    }
+
+    pub fn fit_verify_best_batch(&mut self, token: u32, row_budget: u32) -> Result<String, JsValue> {
+        let fit = self.fit_mut(token)?;
+        fit.verify_best_batch(row_budget as usize).map_err(js_error)?;
+        Ok(fit.progress())
+    }
+
+    // The editor acknowledges the finished job only if it is still wanted.
+    pub fn publish_fit(&mut self, token: u32) -> Result<(), JsValue> {
+        let (loss, values) = self.fit_mut(token)?.verified_best().map_err(js_error)?;
+        self.modes[self.mode.index()] = GradeState { values, loss: Some(loss) };
+        self.changed();
+        Ok(())
     }
 
     pub fn cancel_fit(&mut self, token: u32) -> bool {
@@ -385,18 +414,6 @@ impl LutEditor {
     fn fit_mut(&mut self, token: u32) -> Result<&mut Fit, JsValue> {
         self.fit.as_mut().filter(|fit| fit.token == token && fit.generation == self.generation)
             .ok_or_else(|| js_error("Fit no longer belongs to the current Grade"))
-    }
-
-    fn finish_fit(&mut self, token: u32) -> Result<String, JsValue> {
-        let fit = self.fit_mut(token)?;
-        if fit.done() {
-            let (loss, values) = fit.verified_best().map_err(js_error)?;
-            let progress = fit.progress();
-            self.modes[self.mode.index()] = GradeState { values, loss: Some(loss) };
-            self.changed();
-            return Ok(progress);
-        }
-        Ok(fit.progress())
     }
 
     fn render(&self) -> Result<Vec<Triple>, JsValue> { self.render_grid(self.cube()?.size) }

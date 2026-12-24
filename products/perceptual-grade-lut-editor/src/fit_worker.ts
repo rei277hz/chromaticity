@@ -5,14 +5,20 @@ import { rec2020PqPng } from "./slice_png";
 import type { Backend, Control, CubeInfo, FitProgress, Request, Response } from "./wasm_bridge";
 
 const worker = self as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: Response, transfer?: Transferable[]): void };
-const FIT_STARTS = 8;
 const FIT_STEPS = 250;
-const FIT_ROW_BUDGET = 2048;
+const FIT_ROW_BUDGET = 8192;
 const FIT_GPU_BATCH = 32;
-const nextTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+const yieldChannel = new MessageChannel();
+const turnWaiters: Array<() => void> = [];
+yieldChannel.port1.onmessage = () => turnWaiters.shift()?.();
+const nextTurn = () => new Promise<void>(resolve => {
+  turnWaiters.push(resolve);
+  yieldChannel.port2.postMessage(0);
+});
 
 let editor: LutEditor;
-let fit: { token: number } | null = null;
+type FitJob = { token: number; request: { id: number; revision: number }; backend: Backend };
+let fit: FitJob | null = null;
 let cache: { generation: number; before: Float64Array; after: Float64Array; gradeBackend: Backend } | null = null;
 let gradeRenderer: Promise<FitWebGpuScorer | undefined> | undefined;
 let sliceRenderer: Promise<SliceWebGpuRenderer | undefined> | undefined;
@@ -36,16 +42,33 @@ function cancelFit() {
 
 function newFit(request: Request) {
   cancelFit();
-  const current = { token: editor.begin_fit(FIT_STARTS, FIT_STEPS) };
+  const current: FitJob = { token: editor.begin_fit(FIT_STEPS), request, backend: "wasm" };
   fit = current;
+  let last: { phase: FitProgress["phase"]; step: number; percent: number; backend: Backend } | undefined;
+  function report(progress: FitProgress, backend: Backend) {
+    const percent = Math.round((progress.phase_progress ?? 0) * 100);
+    if (last?.phase === progress.phase && last.step === progress.step && last.percent === percent && last.backend === backend) return;
+    last = { phase: progress.phase, step: progress.step, percent, backend };
+    send(request, { type: "progress", fit: progress, backend });
+  }
   void (async () => {
     let scorer: FitWebGpuScorer | undefined;
-    let checked = false;
     try {
+      let progress: FitProgress = JSON.parse(editor.fit_prepare_batch(current.token, FIT_ROW_BUDGET));
+      while (progress.phase === "preparing") {
+        report(progress, "wasm");
+        await nextTurn();
+        if (fit !== current) return;
+        progress = JSON.parse(editor.fit_prepare_batch(current.token, FIT_ROW_BUDGET));
+      }
+
       // Device creation and readback may finish after the job is cancelled.
       // Only the current job can hand a result back to the Rust state.
       if ("gpu" in navigator) {
         try {
+          report({ ...progress, phase: "gpu_setup", phase_progress: null }, "webgpu");
+          await nextTurn();
+          if (fit !== current) return;
           const samples = editor.fit_gpu_samples(current.token);
           scorer = await FitWebGpuScorer.create(samples, aces_gpu_parameters());
         } catch {
@@ -53,39 +76,53 @@ function newFit(request: Request) {
         }
       }
       while (fit === current) {
-        let backend: Backend = "wasm";
-        let progress: FitProgress;
+        current.backend = scorer ? "webgpu" : "wasm";
+        if (progress.done) {
+          send(request, { type: "fit-ready" });
+          return;
+        }
+        report(progress, current.backend);
+        await nextTurn();
+        if (fit !== current) return;
         if (scorer) {
           try {
+            if (progress.phase === "gpu_verify") {
+              progress = JSON.parse(editor.fit_verify_best_batch(current.token, FIT_ROW_BUDGET));
+              continue;
+            }
             const candidates = editor.fit_gpu_candidates(current.token, FIT_GPU_BATCH);
             let losses: Float64Array<ArrayBufferLike> = new Float64Array(0);
             if (candidates.length) {
-              losses = await scorer.score(candidates);
+              // Rust accounts for earlier batches. Add only this batch's share
+              // of the phase, including the partial rows of each candidate.
+              const start = progress.phase_progress ?? 0;
+              losses = await scorer.score(candidates, scored => {
+                if (fit !== current) return false;
+                report({ ...progress, phase_progress: start + scored / progress.phase_candidates }, "webgpu");
+                return true;
+              });
               if (fit !== current) return;
-              if (!checked) {
-                editor.check_fit_gpu_loss(current.token, losses[0]);
-                checked = true;
+              if (progress.phase === "initial") {
+                do {
+                  progress = JSON.parse(editor.fit_verify_gpu_batch(current.token, losses[0], FIT_ROW_BUDGET));
+                  report(progress, "webgpu");
+                  if (progress.phase_progress === 1) break;
+                  await nextTurn();
+                  if (fit !== current) return;
+                } while (true);
               }
             }
             progress = JSON.parse(editor.fit_gpu_results(current.token, losses));
-            backend = "webgpu";
           } catch {
             if (fit !== current) return;
             scorer.destroy();
             scorer = undefined;
-            // Start CPU scoring from the same seeds. Losses accumulated at
+            // Restart CPU scoring from the reset Grade. Losses accumulated at
             // different precision cannot be used in one line search.
             progress = JSON.parse(editor.fit_batch(current.token, FIT_ROW_BUDGET));
           }
         } else {
           progress = JSON.parse(editor.fit_batch(current.token, FIT_ROW_BUDGET));
-        }
-        if (progress.done) {
-          fit = null;
-          send(request, { type: "fitted", controls: controls(), loss: editor.fit_loss() ?? null, backend });
-        } else {
-          send(request, { type: "progress", fit: progress, backend });
-          await nextTurn();
         }
       }
     } catch (error) {
@@ -204,7 +241,24 @@ async function handle(request: Request) {
       case "reset":
         cancelFit(); editor.reset_controls(); reportControls(request); break;
       case "fit": newFit(request); break;
-      case "cancel": cancelFit(); send(request, { type: "cancelled" }); break;
+      case "publish-fit": {
+        const current = fit;
+        if (!current || current.request.id !== request.fitId || current.request.revision !== request.revision) break;
+        try {
+          editor.publish_fit(current.token);
+          fit = null;
+          send(current.request, { type: "fitted", controls: controls(), loss: editor.fit_loss() ?? null, backend: current.backend });
+        } catch (error) {
+          fit = null;
+          send(current.request, { type: "error", operation: "fit", message: describe(error) });
+        }
+        break;
+      }
+      case "cancel": {
+        cancelFit();
+        send(request, { type: "cancelled" });
+        break;
+      }
       case "render": await render(request); break;
       case "export": send(request, { type: "exported", contents: editor.export_cube() }); break;
     }

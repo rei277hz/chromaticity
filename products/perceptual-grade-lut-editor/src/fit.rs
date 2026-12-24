@@ -1,4 +1,4 @@
-//! Incremental, deterministic multistart bounded L-BFGS.
+//! Incremental, deterministic bounded L-BFGS from the reset Grade.
 //! CPU and WebGPU use the same candidates, decisions and full-lattice loss.
 
 use std::collections::VecDeque;
@@ -67,13 +67,14 @@ enum Phase {
     Initial,
     Gradient(Vec<(Option<usize>, Option<usize>)>),
     Search,
+    Verifying,
     Done,
 }
 
 enum Backend {
     Initial,
     Gpu,
-    Pending(Vec<usize>),
+    Pending { indices: Vec<usize>, initial_loss: Option<f64> },
     Cpu,
 }
 
@@ -88,11 +89,9 @@ pub(crate) struct Fit {
     pub(crate) generation: u32,
     display: bool,
     samples: Vec<Sample>,
+    expected_samples: usize,
     specs: Vec<Control>,
-    reset: Vec<f64>,
-    starts: u32,
     step_limit: u32,
-    start: u32,
     step: u32,
     best: Option<(f64, Vec<f64>)>,
     point: Vec<f64>,
@@ -110,60 +109,99 @@ pub(crate) struct Fit {
 
 impl Fit {
     pub(crate) fn new(
-        token: u32, generation: u32, display: bool, samples: Vec<Sample>, starts: u32, step_limit: u32,
+        token: u32, generation: u32, display: bool, samples: Vec<Sample>, step_limit: u32,
     ) -> Self {
+        let expected_samples = samples.len();
         let specs = controls(display);
         let reset = specs.iter().map(|c| unit(c.value, *c, specs[9].value)).collect::<Vec<_>>();
         let initial = Candidate::new(reset.clone(), &specs, display);
         Self {
-            token, generation, display, samples, specs, reset: reset.clone(),
-            starts: starts.clamp(1, 8), step_limit: step_limit.clamp(1, 250),
-            start: 0, step: 0, best: None, point: reset, loss: f64::INFINITY, gradient: Vec::new(),
+            token, generation, display, samples, expected_samples, specs,
+            step_limit: step_limit.clamp(1, 250),
+            step: 0, best: None, point: reset, loss: f64::INFINITY, gradient: Vec::new(),
             direction: Vec::new(), scale: Vec::new(), step_size: 1.0, prior_gradient: None,
             memory: VecDeque::new(), probes: vec![initial], phase: Phase::Initial,
             backend: Backend::Initial,
         }
     }
 
-    pub(crate) fn done(&self) -> bool { matches!(self.phase, Phase::Done) }
+    pub(crate) fn preparing(
+        token: u32, generation: u32, display: bool, expected_samples: usize, step_limit: u32,
+    ) -> Self {
+        let mut fit = Self::new(token, generation, display, Vec::with_capacity(expected_samples), step_limit);
+        fit.expected_samples = expected_samples;
+        fit
+    }
+
+    pub(crate) fn prepared_rows(&self) -> usize { self.samples.len() }
+
+    pub(crate) fn append_samples(&mut self, samples: Vec<Sample>) -> Result<(), &'static str> {
+        if self.ready() {
+            return Err("Fit sample preparation has already finished");
+        }
+        if self.samples.len().saturating_add(samples.len()) > self.expected_samples {
+            return Err("Fit sample preparation exceeded its source lattice");
+        }
+        self.samples.extend(samples);
+        Ok(())
+    }
+
+    pub(crate) fn ready(&self) -> bool { self.samples.len() == self.expected_samples }
+
+    fn done(&self) -> bool { matches!(self.phase, Phase::Verifying | Phase::Done) }
+
+    pub(crate) fn publishable(&self) -> bool {
+        matches!(self.phase, Phase::Done)
+    }
 
     pub(crate) fn best(&self) -> Option<(f64, Vec<f64>)> {
         self.best.as_ref().map(|(loss, p)| (*loss, settings(p, &self.specs)))
     }
 
     pub(crate) fn verified_best(&self) -> Result<(f64, Vec<f64>), &'static str> {
-        let (loss, values) = self.best().ok_or("No finite Grade fit was found")?;
-        if !matches!(self.backend, Backend::Gpu) { return Ok((loss, values)); }
-        let grade = PreparedGrade::new(&values, self.display).ok_or("Invalid fitted Grade")?;
-        let reference = self.reference_loss(&grade);
-        if gpu_loss_matches(loss, reference) { Ok((reference, values)) }
-        else { Err("The fitted WebGPU Grade did not match the Rust reference") }
+        if !self.publishable() { return Err("The Grade fit is incomplete"); }
+        self.best().ok_or("No finite Grade fit was found")
     }
 
     pub(crate) fn progress(&self) -> String {
-        let done = self.done();
-        let phase = if self.probes.is_empty() { 0.0 } else {
+        let done = self.publishable();
+        let sample_progress = || {
             self.probes.iter().map(|p| if p.loss.is_some() { 1.0 } else {
                 p.cursor as f64 / self.samples.len() as f64
             }).sum::<f64>() / self.probes.len() as f64
         };
-        let substep = match &self.phase {
-            Phase::Initial => phase * 0.05,
-            Phase::Gradient(_) => 0.05 + phase * 0.85,
-            Phase::Search => 0.9 + phase * 0.09,
-            Phase::Done => 0.0,
+        let (phase_name, phase_progress, substep) = match &self.phase {
+            _ if !self.ready() => ("preparing", self.samples.len() as f64 / self.expected_samples as f64, 0.0),
+            Phase::Initial => {
+                let fraction = sample_progress();
+                let checking = matches!(self.backend, Backend::Pending { initial_loss: Some(_), .. });
+                (if checking { "gpu_verify" } else { "initial" }, fraction, 0.05 * fraction)
+            }
+            Phase::Gradient(_) => {
+                let fraction = sample_progress();
+                ("gradient", fraction, 0.05 + fraction * 0.85)
+            }
+            Phase::Search => {
+                let fraction = sample_progress();
+                ("search", fraction, 0.9 + fraction * 0.09)
+            }
+            Phase::Verifying => ("gpu_verify", sample_progress(), 0.0),
+            Phase::Done => ("done", 1.0, 0.0),
         };
-        let progress = if done { 1.0 } else {
-            (self.start as f64 + (self.step as f64 + substep) / self.step_limit as f64) / self.starts as f64
+        let progress = if done { 1.0 } else if matches!(self.phase, Phase::Verifying) {
+            0.99 + 0.01 * phase_progress
+        } else {
+            0.99 * (self.step as f64 + substep) / self.step_limit as f64
         };
         let loss = self.best.as_ref().map_or_else(|| "null".to_owned(), |x| x.0.to_string());
         format!(
-            "{{\"progress\":{progress},\"step\":{},\"max_steps\":{},\"starts\":{},\"start\":{},\"done\":{done},\"loss\":{loss}}}",
-            self.step, self.step_limit, self.starts, self.start
+            "{{\"progress\":{progress},\"phase\":\"{phase_name}\",\"phase_progress\":{phase_progress},\"phase_candidates\":{},\"step\":{},\"max_steps\":{},\"done\":{done},\"loss\":{loss}}}",
+            self.probes.len(), self.step, self.step_limit,
         )
     }
 
     pub(crate) fn gpu_samples(&self) -> Result<Vec<f32>, &'static str> {
+        if !self.ready() { return Err("Wait for fit sample preparation to finish"); }
         let mut rows = Vec::with_capacity(self.samples.len() * 8);
         for sample in &self.samples {
             rows.extend(sample.scene.map(|x| x as f32));
@@ -179,6 +217,8 @@ impl Fit {
     }
 
     pub(crate) fn gpu_candidates(&mut self, limit: usize) -> Result<Vec<f32>, &'static str> {
+        if !self.ready() { return Err("Wait for fit sample preparation to finish"); }
+        if self.done() { return Err("The optimizer has finished scoring candidates"); }
         if !matches!(self.backend, Backend::Initial | Backend::Gpu) {
             return Err("Wait for the pending GPU batch or continue on the CPU");
         }
@@ -194,31 +234,58 @@ impl Fit {
         }
         // A single batch may be outstanding. Switching to CPU invalidates it
         // and prohibits opening a second GPU batch within this job.
-        self.backend = Backend::Pending(indices);
+        self.backend = Backend::Pending { indices, initial_loss: None };
         Ok(packed)
     }
 
-    pub(crate) fn gpu_reference_loss(&self) -> Result<f64, &'static str> {
-        let Backend::Pending(indices) = &self.backend else {
+    pub(crate) fn verify_gpu_batch(&mut self, loss: f64, budget: usize) -> Result<bool, &'static str> {
+        let Backend::Pending { initial_loss, .. } = &mut self.backend else {
             return Err("No GPU fit batch is pending");
         };
-        let grade = indices.first().and_then(|&i| self.probes[i].grade.as_ref())
-            .ok_or("No GPU candidate is available for reference scoring")?;
-        let score = self.reference_loss(grade);
-        if score.is_finite() { Ok(score) }
-        else { Err("GPU candidate cannot be scored by the CPU reference") }
+        if !matches!(self.phase, Phase::Initial) || !loss.is_finite() || loss < 0.0 {
+            return Err("Expected the initial WebGPU Grade loss");
+        }
+        if *initial_loss.get_or_insert(loss) != loss {
+            return Err("WebGPU loss changed during verification");
+        }
+        let probe = &mut self.probes[0];
+        probe.cpu_score(&self.samples, budget.clamp(1, 65_536));
+        if probe.loss.is_some_and(|reference| !gpu_loss_matches(loss, reference)) {
+            return Err("WebGPU loss did not match the Rust reference");
+        }
+        Ok(probe.loss.is_some())
     }
 
-    fn reference_loss(&self, grade: &PreparedGrade) -> f64 {
-        self.samples.iter().map(|sample| sample_error(grade, sample)).sum::<f64>()
-            / self.samples.len() as f64
+    pub(crate) fn verify_best_batch(&mut self, budget: usize) -> Result<bool, &'static str> {
+        if !matches!(self.phase, Phase::Verifying) {
+            return Err("No completed WebGPU fit winner is ready for verification");
+        }
+        let (loss, _) = self.best.as_mut().ok_or("No finite Grade fit was found")?;
+        let probe = &mut self.probes[0];
+        probe.cpu_score(&self.samples, budget.clamp(1, 65_536));
+        let Some(reference) = probe.loss else { return Ok(false); };
+        if !gpu_loss_matches(*loss, reference) {
+            return Err("The fitted WebGPU Grade did not match the Rust reference");
+        }
+        *loss = reference;
+        self.probes.clear();
+        self.phase = Phase::Done;
+        Ok(true)
     }
 
     pub(crate) fn gpu_results(&mut self, losses: &[f64]) -> Result<(), &'static str> {
-        let Backend::Pending(indices) = &self.backend else { return Err("No GPU fit batch is pending"); };
+        let Backend::Pending { indices, initial_loss } = &self.backend else {
+            return Err("No GPU fit batch is pending");
+        };
         if losses.len() != indices.len() { return Err("GPU fit result count does not match its batch"); }
         if losses.iter().any(|loss| !loss.is_finite() || *loss < 0.0) {
             return Err("WebGPU returned an invalid Grade loss");
+        }
+        if matches!(self.phase, Phase::Initial) {
+            let loss = initial_loss.ok_or("Verify the first WebGPU result before continuing")?;
+            if losses.first() != Some(&loss) || !self.probes[0].loss.is_some_and(|r| gpu_loss_matches(loss, r)) {
+                return Err("WebGPU fit loss has not passed reference verification");
+            }
         }
         for (&i, &loss) in indices.iter().zip(losses) {
             self.probes[i].loss = Some(loss);
@@ -231,11 +298,12 @@ impl Fit {
     }
 
     pub(crate) fn cpu_batch(&mut self, budget: usize) {
+        if !self.ready() { return; }
         // Device loss or a parity failure must not mix f32 GPU losses with
         // f64 CPU losses inside one finite-difference stencil or line search.
-        if matches!(self.backend, Backend::Gpu | Backend::Pending(_)) {
+        if matches!(self.backend, Backend::Gpu | Backend::Pending { .. }) {
             let samples = std::mem::take(&mut self.samples);
-            *self = Self::new(self.token, self.generation, self.display, samples, self.starts, self.step_limit);
+            *self = Self::new(self.token, self.generation, self.display, samples, self.step_limit);
         }
         self.backend = Backend::Cpu;
         let mut budget = budget.clamp(1, 65_536);
@@ -252,9 +320,10 @@ impl Fit {
 
     fn advance(&mut self) {
         match std::mem::replace(&mut self.phase, Phase::Done) {
+            Phase::Verifying => unreachable!("Cannot optimize during final verification"),
             Phase::Initial => {
                 if !self.accept_probe() || self.loss <= LOSS_FLOOR {
-                    self.next_start();
+                    self.finish();
                 } else {
                     self.gradient_probes();
                 }
@@ -276,7 +345,7 @@ impl Fit {
                     if self.step >= self.step_limit || self.loss <= LOSS_FLOOR
                         || improvement <= 1e-10 * (1.0 + self.loss)
                     {
-                        self.next_start();
+                        self.finish();
                     } else {
                         self.gradient_probes();
                     }
@@ -301,23 +370,13 @@ impl Fit {
         true
     }
 
-    fn next_start(&mut self) {
-        if self.start + 1 >= self.starts || self.best.as_ref().is_some_and(|x| x.0 <= LOSS_FLOOR) {
-            self.phase = Phase::Done;
-            self.probes.clear();
-            return;
+    fn finish(&mut self) {
+        self.phase = Phase::Done;
+        self.probes.clear();
+        if let (Backend::Gpu, Some((_, point))) = (&self.backend, &self.best) {
+            self.probes.push(Candidate::new(point.clone(), &self.specs, self.display));
+            self.phase = Phase::Verifying;
         }
-        self.start += 1;
-        self.step = 0;
-        self.loss = f64::INFINITY;
-        self.gradient.clear();
-        self.direction.clear();
-        self.scale.clear();
-        self.memory.clear();
-        self.prior_gradient = None;
-        let point = start_point(self.start, self.starts, &self.reset, &self.specs, self.display);
-        self.probes = vec![Candidate::new(point, &self.specs, self.display)];
-        self.phase = Phase::Initial;
     }
 
     fn gradient_probes(&mut self) {
@@ -416,7 +475,7 @@ impl Fit {
     fn trial(&mut self) {
         let max_delta = self.direction.iter().map(|d| d.abs()).fold(0.0_f64, f64::max);
         if !max_delta.is_finite() || max_delta * self.step_size < MIN_STEP {
-            self.next_start();
+            self.finish();
             return;
         }
         while self.step_size * max_delta >= MIN_STEP {
@@ -431,7 +490,7 @@ impl Fit {
             }
             self.step_size *= 0.5;
         }
-        self.next_start();
+        self.finish();
     }
 }
 
@@ -469,33 +528,6 @@ fn settings(point: &[f64], specs: &[Control]) -> Vec<f64> {
     native
 }
 
-fn start_point(i: u32, starts: u32, reset: &[f64], specs: &[Control], display: bool) -> Vec<f64> {
-    if i == 0 { return reset.to_vec(); }
-    if i == 1 && display {
-        let mut smooth = reset.to_vec();
-        smooth[65..68].fill(0.25);
-        return smooth;
-    }
-    let local = i < starts.div_ceil(2);
-    let mut state = 0x9e37_79b9_u32.wrapping_mul(i + 1);
-    let mut point = reset.iter().map(|&z| {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        let q = state as f64 / (u32::MAX as f64 + 1.0);
-        if local { (z + 0.24 * (q - 0.5)).clamp(0.0, 1.0) } else { q }
-    }).collect::<Vec<_>>();
-    // Contract illegal hue geometry until all six destination gaps make a
-    // valid turn. Keep the wider draw on all unrelated coordinates.
-    for _ in 0..32 {
-        if PreparedGrade::new(&settings(&point, specs), display).is_some() {
-            return point;
-        }
-        for j in (17..=42).step_by(5) { point[j] = 0.5 * (point[j] + reset[j]); }
-    }
-    reset.to_vec()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,10 +538,31 @@ mod tests {
         let model = PreparedGrade::new(&t, false).unwrap();
         let scene = [0.2, 0.1, 0.4];
         let samples = vec![Sample { scene, target: ucs(model.apply(scene)) }];
-        let mut fit = Fit::new(1, 1, false, samples, 8, 250);
+        let mut fit = Fit::new(1, 1, false, samples, 250);
+        assert!(fit.progress().contains("\"max_steps\":250"));
         fit.cpu_batch(1);
         assert!(fit.done());
         assert!(fit.best().unwrap().0 < LOSS_FLOOR);
+    }
+
+    #[test]
+    fn preparation_is_bounded_and_creates_only_the_reset_candidate() {
+        let mut fit = Fit::preparing(1, 1, false, 3, 4);
+        assert!(!fit.ready());
+        assert!(fit.gpu_samples().is_err());
+        assert!(fit.progress().contains("\"phase\":\"preparing\""));
+        assert_eq!(fit.prepared_rows(), 0);
+        fit.append_samples(vec![Sample { scene: [0.1; 3], target: [0.0; 3] }]).unwrap();
+        assert!(!fit.ready());
+        assert_eq!(fit.prepared_rows(), 1);
+        fit.append_samples(vec![
+            Sample { scene: [0.2; 3], target: [0.0; 3] },
+            Sample { scene: [0.3; 3], target: [0.0; 3] },
+        ]).unwrap();
+        assert!(fit.ready());
+        assert_eq!(fit.probes.len(), 1);
+        assert!(matches!(fit.phase, Phase::Initial));
+        assert!(fit.append_samples(vec![Sample { scene: [0.; 3], target: [0.; 3] }]).is_err());
     }
 
     #[test]
@@ -526,25 +579,76 @@ mod tests {
     #[test]
     fn gpu_batch_shape_and_error_are_checked_before_publication() {
         let samples = vec![Sample { scene: [0.1; 3], target: [10.0, 0.0, 0.0] }];
-        let mut fit = Fit::new(1, 1, false, samples, 1, 1);
+        let mut fit = Fit::new(1, 1, false, samples, 1);
         assert_eq!(fit.gpu_samples().unwrap().len(), 8);
         assert_eq!(fit.gpu_candidates(4).unwrap().len(), GPU_STRIDE);
-        assert!(fit.gpu_reference_loss().unwrap().is_finite());
         assert!(fit.gpu_candidates(4).is_err());
         assert!(fit.gpu_results(&[]).is_err());
         assert!(fit.gpu_results(&[f64::NAN]).is_err());
-        assert!(fit.gpu_results(&[2.0]).is_ok());
+        let reference = sample_error(fit.probes[0].grade.as_ref().unwrap(), &fit.samples[0]);
+        assert!(fit.verify_gpu_batch(reference, 1).unwrap());
+        assert!(fit.gpu_results(&[reference]).is_ok());
         assert!(fit.gpu_results(&[2.0]).is_err());
+    }
+
+    #[test]
+    fn gpu_parity_check_advances_by_the_requested_row_budget() {
+        let samples = vec![
+            Sample { scene: [0.1; 3], target: [0.0; 3] },
+            Sample { scene: [0.2; 3], target: [1.0; 3] },
+            Sample { scene: [0.3; 3], target: [2.0; 3] },
+        ];
+        let mut fit = Fit::new(1, 1, false, samples, 1);
+        fit.gpu_candidates(4).unwrap();
+        let grade = fit.probes[0].grade.as_ref().unwrap();
+        let reference = fit.samples.iter().map(|sample| sample_error(grade, sample)).sum::<f64>()
+            / fit.samples.len() as f64;
+        assert!(!fit.verify_gpu_batch(reference, 1).unwrap());
+        assert!(fit.gpu_results(&[reference]).is_err());
+        assert!(fit.verify_gpu_batch(reference + 1., 1).is_err());
+        assert!(fit.progress().contains("\"phase_progress\":0.3333333333333333"));
+        assert!(!fit.verify_gpu_batch(reference, 1).unwrap());
+        assert!(fit.verify_gpu_batch(reference, 1).unwrap());
+        assert!(fit.progress().contains("\"phase_progress\":1"));
+        assert!(fit.gpu_results(&[reference + 1.]).is_err());
+        fit.gpu_results(&[reference]).unwrap();
+    }
+
+    #[test]
+    fn final_gpu_winner_verification_is_bounded_and_required_for_publication() {
+        let values = controls(false).into_iter().map(|c| c.value).collect::<Vec<_>>();
+        let reset = PreparedGrade::new(&values, false).unwrap();
+        let scene = [0.2, 0.4, 0.6];
+        let samples = vec![Sample { scene, target: ucs(reset.apply(scene)) }; 2];
+        let mut fit = Fit::new(1, 1, false, samples, 1);
+        fit.gpu_candidates(4).unwrap();
+        assert!(fit.verify_gpu_batch(0.0, 2).unwrap());
+        fit.gpu_results(&[0.0]).unwrap();
+        assert!(fit.done());
+        assert!(!fit.publishable());
+        assert!(fit.progress().contains("\"phase\":\"gpu_verify\""));
+        assert!(fit.gpu_candidates(4).is_err());
+        assert!(!fit.verify_best_batch(1).unwrap());
+        assert!(!fit.publishable());
+        assert!(fit.verified_best().is_err());
+        assert!(fit.progress().contains("\"phase_progress\":0.5"));
+        assert!(fit.verify_best_batch(1).unwrap());
+        assert!(fit.publishable());
+        assert!(fit.progress().contains("\"phase\":\"done\""));
+        assert!(fit.verified_best().unwrap().0 < LOSS_FLOOR);
     }
 
     #[test]
     fn gpu_winner_requires_reference_parity_and_cpu_can_recover() {
         let samples = vec![Sample { scene: [0.; 3], target: [10., 0., 0.] }];
-        let mut fit = Fit::new(1, 1, false, samples, 1, 1);
+        let mut fit = Fit::new(1, 1, false, samples, 1);
         assert_eq!(fit.gpu_candidates(4).unwrap().len(), GPU_STRIDE);
-        fit.gpu_results(&[0.]).unwrap();
-        assert!(fit.done());
+        let reference = sample_error(fit.probes[0].grade.as_ref().unwrap(), &fit.samples[0]);
+        assert!(fit.verify_gpu_batch(reference, 1).unwrap());
+        fit.gpu_results(&[reference]).unwrap();
+        assert!(!fit.done());
         assert!(fit.verified_best().is_err());
+        assert!(fit.verify_best_batch(4096).is_err());
         fit.cpu_batch(4096);
         assert!(fit.done());
         assert!(fit.verified_best().unwrap().0 > 0.);
@@ -564,7 +668,7 @@ mod tests {
         let reference = PreparedGrade::new(&specs.iter().map(|c| c.value).collect::<Vec<_>>(), false)
             .unwrap();
         let initial = samples.iter().map(|s| sample_error(&reference, s)).sum::<f64>() / samples.len() as f64;
-        let mut fit = Fit::new(1, 1, false, samples, 1, 16);
+        let mut fit = Fit::new(1, 1, false, samples, 16);
         for _ in 0..200 {
             if fit.done() { break; }
             fit.cpu_batch(257);

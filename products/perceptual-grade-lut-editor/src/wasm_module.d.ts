@@ -13,12 +13,15 @@ declare module "*perceptual_grade_lut_editor_wasm.js" {
     set_controls(indices: Uint32Array, values: Float64Array): void;
     reset_controls(): void;
     generation(): number;
-    begin_fit(starts: number, maxSteps: number): number;
+    begin_fit(maxSteps: number): number;
+    fit_prepare_batch(token: number, rowBudget: number): string;
     fit_batch(token: number, rowBudget: number): string;
     fit_gpu_samples(token: number): Float32Array;
     fit_gpu_candidates(token: number, limit: number): Float32Array;
-    check_fit_gpu_loss(token: number, loss: number): void;
+    fit_verify_gpu_batch(token: number, loss: number, rowBudget: number): string;
     fit_gpu_results(token: number, losses: Float64Array): string;
+    fit_verify_best_batch(token: number, rowBudget: number): string;
+    publish_fit(token: number): void;
     cancel_fit(token: number): boolean;
     export_cube(): string;
     imported_values(): Float64Array;

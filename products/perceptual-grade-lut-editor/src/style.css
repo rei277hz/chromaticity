@@ -194,10 +194,14 @@ input.value-slider::-moz-range-thumb {
 
 .export-page { display: grid; align-content: start; gap: var(--gap); }
 .fit-box { padding: var(--gap) 0; border-block: 1px solid var(--line); }
-.fit-heading { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.fit-heading { display: flex; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+.fit-heading span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .fit-heading span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
 .progress-track { height: 5px; margin: 6px 0; overflow: clip; border-radius: 99px; background: #282d35; }
 .progress-track span { display: block; width: 0; height: 100%; border-radius: inherit; background: #bfc5cf; }
+.progress-track.indeterminate span { animation: fit-indeterminate 1.2s ease-in-out infinite alternate; }
+@keyframes fit-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(220%); } }
+@media (prefers-reduced-motion: reduce) { .progress-track.indeterminate span { animation: none; transform: translateX(50%); } }
 .fit-actions { display: flex; gap: 6px; }
 #export-button { justify-self: start; }
 

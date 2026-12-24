@@ -49,7 +49,7 @@ export class StageDiagrams {
 
   constructor(private readonly hooks: Hooks) {
     this.canvases.forEach((canvas, stage) => {
-      canvas.setAttribute("aria-label", ["Linear vectorscope and axis handles", "Warp hue and density anchors", "Tone and Toning control landmarks", "AP1 Output chromaticity and limiter guides"][stage]);
+      canvas.setAttribute("aria-label", ["Linear vectorscope and axis handles", "Warp hue and density anchors", "Tone, Black Level and Toning control landmarks", "F9 display thresholds and shared AP1 limiter"][stage]);
       canvas.addEventListener("pointerdown", event => this.press(event, stage));
       canvas.addEventListener("pointermove", event => this.move(event, stage));
       canvas.addEventListener("pointerup", event => { if (this.drag?.id === event.pointerId) this.finish(false); });
@@ -240,15 +240,25 @@ export class StageDiagrams {
       else this.handle(2, context, points[i], `${item.label} input nits`, [item.name], point => [xToNits(point[0])]);
     });
     label(context, [left, 117], "Tone landmarks · input nits (log)");
-    grid(context, left, 130, width, 65, 5, 2);
+    const black = this.settings.get("merged_black_level");
+    if (black) {
+      const blackLeft = 178, blackRight = 335, blackY = 119;
+      line(context, [[blackLeft, blackY], [blackRight, blackY]], MUTED);
+      const x = blackLeft + (black.value - black.min) / (black.max - black.min) * (blackRight - blackLeft);
+      this.handle(2, context, [x, blackY], "Merged black level", [black.name], point => [
+        black.min + clamp((point[0] - blackLeft) / (blackRight - blackLeft)) * (black.max - black.min),
+      ]);
+      label(context, [left, 137], "Black Level");
+    }
+    grid(context, left, 145, width, 50, 5, 2);
     const toning = ["shadows", "low_midtones", "midtones", "white", "highlights"];
     const axis = (component: string, color: string, offset: number) => {
-      const values: Point[] = toning.map((where, i) => [left + 34 + i * 62 + offset, 163 - 0.26 * this.value(`toning_${where}_${component}`)]);
+      const values: Point[] = toning.map((where, i) => [left + 34 + i * 62 + offset, 168 - 0.20 * this.value(`toning_${where}_${component}`)]);
       line(context, values, color, 1.25);
-      toning.forEach((where, i) => this.handle(2, context, values[i], `Toning ${where.replaceAll("_", " ")} ${component}`, [`toning_${where}_${component}`], point => [(163 - point[1]) / 0.26], component === "b" ? "diamond" : "circle"));
+      toning.forEach((where, i) => this.handle(2, context, values[i], `Toning ${where.replaceAll("_", " ")} ${component}`, [`toning_${where}_${component}`], point => [(168 - point[1]) / 0.20], component === "b" ? "diamond" : "circle"));
     };
     axis("a", INK, -4); axis("b", MUTED, 4);
-    label(context, [left, 210], "Toning control profile · a / b");
+    label(context, [left, 212], "Toning control profile · a / b");
   }
 
   private output(context: CanvasRenderingContext2D) {
@@ -262,6 +272,7 @@ export class StageDiagrams {
     line(context, [...primaries, primaries[0]], INK);
     ring(context, origin, 4, MUTED);
     const sum = rgbToXyz([1, 1, 1]).reduce((a, b) => a + b);
+    const limit = this.value("output_shared_limit", 1);
     ["cyan", "magenta", "yellow"].forEach((hue, i) => {
       const secondary = location(xy(rgbToXyz([0, 1, 2].map(j => Number(i !== j)))));
       const ray = minus(secondary, origin);
@@ -276,17 +287,16 @@ export class StageDiagrams {
       line(context, [origin, secondary], MUTED); line(context, [secondary, end], MUTED, 1, true);
       label(context, plus(end, [5, 3]), hue[0].toUpperCase());
       const threshold = `output_${hue}_threshold`;
-      const lim = `output_${hue}_limit`;
       const thresholdCenter = plus(plus(origin, mul(ray, radial(this.value(threshold, 0.8)))), mul(normal, 5));
-      const limitCenter = plus(plus(secondary, mul(direction, outer * (radial(this.value(lim, 1)) - 1) / (radial(2) - 1))), mul(normal, -7));
+      const limitCenter = plus(plus(secondary, mul(direction, outer * (radial(limit) - 1) / (radial(2) - 1))), mul(normal, -7));
       this.handle(3, context, thresholdCenter, `${hue} threshold`, [threshold], point => [fromRadius(clamp(dot(minus(point, origin), direction) / length))]);
-      this.handle(3, context, limitCenter, `${hue} limit`, [lim], point => [fromRadius(1 + clamp(dot(minus(point, secondary), direction) / outer) * (radial(2) - 1))], "diamond");
+      ring(context, limitCenter, 4, MUTED);
     });
-    const start = 107, width = 146, y = 203;
+    const start = 110, width = 160, y = 204;
     line(context, [[start, y], [start + width, y]], MUTED);
-    label(context, [33, y + 3], "Roll-off");
-    const roll = this.settings.has("output_roll_off") ? "output_roll_off" : "output_rolloff";
-    this.handle(3, context, [start + width * Math.log(this.value(roll, 1.2) / 0.5) / Math.log(8), y], "Shared roll-off", [roll], point => [0.5 * 8 ** clamp((point[0] - start) / width)]);
-    label(context, [20, 28], "AP1 (D60)");
+    label(context, [24, y + 3], "Shared limit");
+    const limitName = "output_shared_limit";
+    this.handle(3, context, [start + width * (limit - 1), y], "Shared output limit", [limitName], point => [1 + clamp((point[0] - start) / width)]);
+    label(context, [20, 28], "AP1 · polynomial shoulder");
   }
 }

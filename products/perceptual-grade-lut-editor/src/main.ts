@@ -1,7 +1,7 @@
 import "./style.css";
 import { StageDiagrams } from "./stage_diagrams";
 import { magentaRec2020PqPng } from "./slice_png";
-import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Codec, type Control, type CubeInfo, type FitMode, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
+import { GAMUTS, LOGC3_MAX, LOGC3_MIN, TRANSFERS, type Action, type Backend, type Codec, type Control, type CubeInfo, type FitMode, type FitProgress, type Gamut, type Request, type Response, type Side, type Transfer } from "./wasm_bridge";
 
 function byId<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 const cubeInput = byId<HTMLInputElement>("cube-input");
@@ -20,6 +20,7 @@ const controlsRoot = byId("control-groups");
 const fitStatus = byId("fit-status");
 const fitPercent = byId("fit-percent");
 const progressBar = byId("fit-progress");
+const progressTrack = progressBar.parentElement!;
 const modeButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-mode]")];
 const pageButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-page-tab]")];
 const pagePanels = [...document.querySelectorAll<HTMLElement>("[data-page-panel]")];
@@ -51,7 +52,7 @@ let revision = 0;
 let sequence = 0;
 let uploadSequence = 0;
 let latestControls: Control[] = [];
-let activeFit: number | null = null;
+let activeFit: { id: number; state: "running" | "cancelling" | "publishing" } | null = null;
 let lastRender: { id: number; revision: number; slice: number; serial: number } | null = null;
 let latestRenderSerial = 0;
 let publishedRenderSerial = 0;
@@ -135,11 +136,12 @@ async function replaceAfterWithMagenta(serial: number): Promise<void> {
 }
 
 function setBusyControls() {
-  fitButton.disabled = !loaded || activeFit !== null || loadRequest !== null;
-  cancelButton.disabled = activeFit === null;
-  exportButton.disabled = !initialized || loadRequest !== null || activeFit !== null || pendingEdits.size > 0 || gradePending;
-  loadButton.disabled = !initialized;
   const locked = !initialized || activeFit !== null || loadRequest !== null;
+  const pending = gradePending || pendingEdits.size > 0;
+  fitButton.disabled = !loaded || locked || pending;
+  cancelButton.disabled = activeFit?.state !== "running";
+  exportButton.disabled = locked || pending;
+  loadButton.disabled = !initialized || activeFit?.state === "publishing";
   workingSize.disabled = !loaded || locked;
   outputSize.disabled = locked;
   resetButton.disabled = locked;
@@ -224,12 +226,35 @@ function renderError(text: string, serial = latestRenderSerial) {
   setBusyControls();
 }
 
-function updateFit(progress: number, label: string) {
+function updateFit(progress: number, label: string, indeterminate = false) {
   const percent = Math.round(Math.max(0, Math.min(progress, 1)) * 100);
   fitStatus.textContent = label;
-  fitPercent.textContent = `${percent}%`;
-  progressBar.style.width = `${percent}%`;
-  progressBar.parentElement?.setAttribute("aria-valuenow", String(percent));
+  fitPercent.textContent = indeterminate ? "…" : `${percent}%`;
+  progressTrack.classList.toggle("indeterminate", indeterminate);
+  progressBar.style.width = indeterminate ? "32%" : `${percent}%`;
+  if (indeterminate) progressTrack.removeAttribute("aria-valuenow");
+  else progressTrack.setAttribute("aria-valuenow", String(percent));
+}
+
+function updateFitStage(fit: FitProgress, backend: Backend) {
+  const step = Math.min(fit.step + 1, fit.max_steps);
+  const names: Record<FitProgress["phase"], string> = {
+    preparing: `Preparing ${workingSize.value}³ grid`,
+    gpu_setup: "Starting WebGPU",
+    initial: "Scoring reset",
+    gradient: "Gradient",
+    search: "Line search",
+    gpu_verify: "Checking GPU result",
+    done: "Finishing fit",
+  };
+  const indeterminate = fit.phase_progress === null;
+  const phasePercent = fit.phase_progress ?? 0;
+  const backendName = backend === "webgpu" ? "WebGPU" : "WASM CPU";
+  const label = fit.phase === "preparing" || fit.phase === "gpu_setup"
+    ? names[fit.phase] : `${backendName} · ${names[fit.phase]}`;
+  updateFit(phasePercent, label, indeterminate);
+  status(fit.phase === "gradient" || fit.phase === "search"
+    ? `Fitting from reset · step ${step}/${fit.max_steps}` : "Fitting once from the reset Grade.");
 }
 
 function lossLabel(loss: number | null) {
@@ -357,9 +382,10 @@ function showDiagram() {
   const stage = gradeStage.value;
   const name = stage === "Warp" ? "warp"
     : ["Tone", "Toning", "Black Level"].includes(stage) ? "tone"
-      : stage === "Output" && mode === "display" ? "output" : "linear";
+      : stage === "Output" && mode === "display" ? "output"
+        : ["Saturation", "Compression"].includes(stage) ? null : "linear";
   if (diagramCards.some(card => !card.hidden && card.dataset.diagram !== name)) diagrams.cancelDrag();
-  for (const card of diagramCards) card.hidden = card.dataset.diagram !== name;
+  for (const card of diagramCards) card.hidden = name === null || card.dataset.diagram !== name;
 }
 
 function gradeBatch() {
@@ -548,20 +574,26 @@ function response(event: MessageEvent<Response>) {
       queueRender();
       break;
     case "progress":
-      if (data.id === activeFit) {
-        const step = Math.min(data.fit.step, data.fit.max_steps);
-        const backend = data.backend === "webgpu" ? "WebGPU" : "WASM CPU";
-        updateFit(data.fit.progress, `${backend} · start ${data.fit.start + 1} of ${data.fit.starts} · step ${step}/${data.fit.max_steps}`);
-        status(`Fitting · ${fitPercent.textContent} · start ${data.fit.start + 1} of ${data.fit.starts}`);
+      if (data.id === activeFit?.id && activeFit.state === "running") {
+        updateFitStage(data.fit, data.backend);
+      }
+      break;
+    case "fit-ready":
+      if (data.id === activeFit?.id && activeFit.state === "running") {
+        activeFit.state = "publishing";
+        updateFit(0, "Applying fit", true);
+        setBusyControls();
+        send({ type: "publish-fit", fitId: activeFit.id });
       }
       break;
     case "fitted":
-      if (data.id !== activeFit) return;
-      activeFit = null; gradePending = false; showControls(data.controls);
+      if (data.id !== activeFit?.id || activeFit.state !== "publishing") return;
+      activeFit = null; showControls(data.controls);
       updateFit(1, `${lossLabel(data.loss)} · ${data.backend === "webgpu" ? "WebGPU" : "WASM CPU"}`);
-      status("Fit applied. Adjust the controls or export the repaired cube."); queueRender();
+      status("Fit applied. Adjust the controls or export the repaired cube."); setBusyControls(); queueRender();
       break;
     case "cancelled":
+      if (activeFit?.state !== "cancelling") return;
       activeFit = null; updateFit(0, "Fit cancelled"); status("Fit cancelled."); setBusyControls(); queueRender();
       break;
     case "rendered":
@@ -576,7 +608,7 @@ function response(event: MessageEvent<Response>) {
           queueRender();
         } else if (render) renderError(data.message, render.serial);
       }
-      else if (data.operation === "fit") { if (data.id !== activeFit) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); queueRender(); }
+      else if (data.operation === "fit") { if (data.id !== activeFit?.id) return; activeFit = null; updateFit(0, "Fit failed"); status(data.message, true); queueRender(); }
       else if (data.operation === "load") { loadRequest = null; gradePending = false; status(data.message, true); setBusyControls(); queueRender(); }
       else if (data.operation === "resolution") status(data.message, true);
       else if (data.operation === "export") status(data.message, true);
@@ -720,17 +752,18 @@ slice.addEventListener("change", () => {
   if (readyRender?.revision !== revision || readyRender.slice !== Number(slice.value)) queueRender();
 });
 fitButton.addEventListener("click", () => {
-  if (!loaded || activeFit !== null) return;
+  if (fitButton.disabled) return;
   diagrams.cancelDrag();
-  flushEdits(); revision += 1;
-  activeFit = send({ type: "fit" });
-  invalidateRender(); updateFit(0, "Starting fit…"); status("Fitting the selected mode.");
+  revision += 1;
+  activeFit = { id: send({ type: "fit" }), state: "running" };
+  invalidateRender(); updateFit(0, `Preparing ${workingSize.value}³ grid`); status("Fitting once from the reset Grade.");
 });
 cancelButton.addEventListener("click", () => {
-  if (activeFit === null) return;
+  if (activeFit?.state !== "running") return;
+  activeFit.state = "cancelling";
   revision += 1; send({ type: "cancel" });
   renderStatus.dataset.targetRevision = String(revision);
-  updateFit(0, "Cancelling…"); status("Cancelling fit…"); cancelButton.disabled = true;
+  updateFit(0, "Cancelling…"); status("Cancelling fit…"); setBusyControls();
 });
 resetButton.addEventListener("click", () => { diagrams.cancelDrag(); flushEdits(); updateFit(0, "Controls reset"); changeGrade({ type: "reset" }); });
 exportButton.addEventListener("click", () => { if (!exportButton.disabled) send({ type: "export" }); });

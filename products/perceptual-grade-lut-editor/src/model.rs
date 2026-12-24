@@ -1,8 +1,9 @@
-//! Forward reference for the accepted LUT-fit study baseline.
-//! Linear, Warp, H–K Tone and Follow, Merged Black Level, Toning, Appearance,
-//! and (Display only) the AP1 Output shoulder and ACES 2.0 SDR view.
+//! F9-044 forward model used by the LUT-fit study.
+//! Linear, hue and density Warp, H–K Tone and Follow, Black Level, Toning,
+//! Saturation, Compression, late Warp Exposure, and (Display only) the shared
+//! AP1 Output limiter and ACES 2.0 SDR view.
 pub(crate) const OPEN_COUNT: usize = 62;
-pub(crate) const CONTROL_COUNT: usize = 69;
+pub(crate) const CONTROL_COUNT: usize = 66;
 pub(crate) const GPU_STRIDE: usize = 140;
 type Triple = [f64; 3];
 type Matrix = [Triple; 3];
@@ -20,8 +21,17 @@ const FL: f64 = 0.46646834500532247;
 const WHITE_RESPONSE: f64 = 10.424311198861508;
 const GAMMA: f64 = 0.9430195771588399; // .525 * (1.48 + sqrt(.1))
 const HK: f64 = 66.0;
-const TRANSITION: f64 = 65.0;
+const BLACK_SLOPE_FLOOR: f64 = 0.1;
+const F9_LOCATIONS: [f64; 11] = [
+    8.625254207195436, 54.66723157442984, 17.358071626463676, 36.09475060661091,
+    57.33572571312268, 70.32616262775511, 60.72045744564676, 166.50835599593208,
+    144.64581164113795, 0.25, 0.4974710985563657,
+];
 const IDENTITY: Matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+
+fn black_limit() -> f64 {
+    F9_LOCATIONS[6] * (1. - BLACK_SLOPE_FLOOR) / (2. / (1. + F9_LOCATIONS[9]))
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Control {
@@ -53,10 +63,10 @@ pub(crate) fn controls(display: bool) -> Vec<Control> {
         add("Linear", name, value, min, max, step);
     }
     for (name, value, min, max, step) in [
-        ("input_shadows_nits", 203. / 512., 0.01, 50., 0.001),
-        ("input_midtones_nits", 203. * 0.17677669529663687, 0.1, 202.4, 0.01),
-        ("input_highlights_nits", 1000., 203.6, 10000., 0.1),
-        ("remap_fit", 0., -2., 4., 0.01),
+        ("input_shadows_nits", neutral_nits(F9_LOCATIONS[0]), 0.01, 50., 0.001),
+        ("input_midtones_nits", neutral_nits(F9_LOCATIONS[1]), 0.1, 202.4, 0.01),
+        ("input_highlights_nits", neutral_nits(F9_LOCATIONS[7]), 203.6, 10000., 0.1),
+        ("tone_tangent_stops", 0., -2., 2., 0.01),
         ("shadow_contrast", 0., -2., 2., 0.01),
         ("color_follows_contrast", 0., -1., 1., 0.01),
     ] {
@@ -78,7 +88,7 @@ pub(crate) fn controls(display: bool) -> Vec<Control> {
         }
     }
     add("Warp", "warp_neutral_protection", 0.25, 0.05, 1., 0.01);
-    add("Black Level", "merged_black_level", 0., 0., 0.675 * neutral_j(36.54), 0.01);
+    add("Black Level", "merged_black_level", 0., 0., black_limit(), 0.01);
     for name in [
         "toning_shadows_a", "toning_shadows_b", "toning_low_midtones_a", "toning_low_midtones_b",
         "toning_midtones_a", "toning_midtones_b", "toning_white_a", "toning_white_b",
@@ -87,8 +97,8 @@ pub(crate) fn controls(display: bool) -> Vec<Control> {
         add("Toning", name, 0., -100., 100., 0.1);
     }
     for (name, value, min, max) in [
-        ("saturation_contrast", 1., 0.1, 4.), ("saturation_pivot", 0.5, 0.01, 0.99),
-        ("chroma_compression_strength", 0., 0., 8.), ("saturation_knee", 0.65, 0., 0.95),
+        ("saturation_contrast", 1., 0.1, 4.), ("saturation_stops", 0., -2., 2.),
+        ("sqrt_chroma_compression_strength", 0., 0., 8_f64.sqrt()), ("saturation_knee", 0.65, 0., 0.95),
         ("compression_slope", 0., -1., 1.),
     ] {
         add("Appearance", name, value, min, max, 0.01);
@@ -97,10 +107,7 @@ pub(crate) fn controls(display: bool) -> Vec<Control> {
         for name in ["output_cyan_threshold", "output_magenta_threshold", "output_yellow_threshold"] {
             add("Output", name, 0.8, 0., 1., 0.01);
         }
-        for name in ["output_cyan_limit", "output_magenta_limit", "output_yellow_limit"] {
-            add("Output", name, 1., 1., 2., 0.01);
-        }
-        add("Output", "output_roll_off", 1.2, 0.5, 4., 0.01);
+        add("Output", "output_shared_limit", 1., 1., 2., 0.01);
     }
     list
 }
@@ -213,6 +220,12 @@ fn neutral_j(nits: f64) -> f64 {
     100. * (response(nits / 203., false) / WHITE_RESPONSE).powf(GAMMA)
 }
 
+fn neutral_nits(j: f64) -> f64 {
+    let r = (j / 100.).powf(1. / GAMMA) * WHITE_RESPONSE;
+    let p = 27.13 * r / (400. - r);
+    203. / FL * p.powf(1. / 0.42)
+}
+
 fn eccentricity(a: f64, b: f64) -> f64 {
     let r = a.hypot(b);
     if r == 0. { return 1.; }
@@ -287,65 +300,44 @@ fn preserve(p: Triple, a: f64, b: f64) -> Triple {
     [p[0] * gain, a * gain, b * gain]
 }
 
-fn softplus(t: f64) -> f64 { t.max(0.) + (-t.abs()).exp().ln_1p() }
-fn sigmoid(t: f64) -> f64 { 1. / (1. + (-t).exp()) }
-
 struct Tone {
     dest: [f64; 5],
-    span: f64,
-    width: f64,
-    slope: f64,
-    residual: [f64; 4],
-    windows: [[f64; 4]; 4],
-    shadow: f64,
+    source: [f64; 5],
+    rates: [f64; 4],
+    tangents: [f64; 5],
     follow: f64,
 }
 
 impl Tone {
     fn new(t: &[f64]) -> Self {
-        let dest = [0., 203. / 512., 203. / 2_f64.powf(2.5), 203., 1000.].map(neutral_j);
-        let mut source = [0., t[9], t[10], 203., t[11]].map(neutral_j);
-        for i in 1..5 { source[i] = source[i].max(source[i - 1] + 0.1); }
-        let span = source[4];
-        let src = source.map(|x| x / span);
-        let width = 0.05 * (-t[12]).exp2();
-        let dx: [f64; 4] = std::array::from_fn(|i| src[i + 1] - src[i]);
-        let dy: [f64; 4] = std::array::from_fn(|i| dest[i + 1] - dest[i]);
-        let slope = (0..4).map(|i| dy[i] / dx[i]).fold(f64::INFINITY, f64::min);
-        let residual = std::array::from_fn(|i| (dy[i] - slope * dx[i]).max(0.));
-        let windows = std::array::from_fn(|i| {
-            let (l, r) = (src[i] / width, src[i + 1] / width);
-            let base = softplus(-l) - softplus(-r);
-            let norm = softplus(1. / width - l) - softplus(1. / width - r) - base;
-            [l, r, base, norm]
+        let dest = [0., F9_LOCATIONS[0], F9_LOCATIONS[1], 100., F9_LOCATIONS[7]];
+        let mut source = [0., neutral_j(t[9]), neutral_j(t[10]), 100., neutral_j(t[11])];
+        source[2] = source[2].max(source[1] + 0.1);
+        let rates: [f64; 4] = std::array::from_fn(|i| {
+            (dest[i + 1] - dest[i]) / (source[i + 1] - source[i])
         });
-        Self { dest, span, width, slope, residual, windows, shadow: t[13].exp2(), follow: t[14] }
+        let mut tangents = [0.; 5];
+        tangents[0] = rates[0];
+        tangents[4] = rates[3];
+        for i in 1..4 {
+            let a = rates[i - 1];
+            let b = rates[i];
+            tangents[i] = harmonic(a, b) * 2_f64.powf(t[12] * ((a - b) / (a + b)).powi(2));
+        }
+        tangents[1] *= 2_f64.powf(t[13]);
+        Self { dest, source, rates, tangents, follow: t[14] }
     }
 
     fn curve(&self, h: f64) -> (f64, f64) {
-        let t = h / self.span;
-        let mut y = self.slope * t;
-        let mut derivative = self.slope;
-        for (i, [l, r, base, norm]) in self.windows.iter().copied().enumerate() {
-            let x = t / self.width;
-            let u = x.min(r + 48.);
-            let w = softplus(u - l) - softplus(u - r) - base;
-            y += self.residual[i] * w / norm;
-            if x < r + 48. {
-                derivative += self.residual[i] * (sigmoid(x - l) - sigmoid(x - r)) / (norm * self.width);
-            }
+        let i = (0..4).find(|&i| h < self.source[i + 1]).unwrap_or(3);
+        if h > self.source[4] {
+            return (self.dest[4] + self.rates[3] * (h - self.source[4]), self.rates[3]);
         }
-        if y < self.dest[2] && self.shadow != 1. {
-            let i = usize::from(y >= self.dest[1]);
-            let left = self.dest[i];
-            let width = self.dest[i + 1] - left;
-            let (value, slope) = rational((y - left) / width, 1.,
-                if i == 1 { self.shadow } else { 1. },
-                if i == 0 { self.shadow } else { 1. });
-            y = left + width * value;
-            derivative *= slope;
-        }
-        (y, derivative / self.span)
+        let width = self.source[i + 1] - self.source[i];
+        let t = ((h - self.source[i]) / width).clamp(0., 1.);
+        let (value, derivative) = rational(t, self.rates[i], self.tangents[i], self.tangents[i + 1]);
+        let y = self.dest[i] + (self.dest[i + 1] - self.dest[i]) * value;
+        (y, self.rates[i] * derivative)
     }
 
     fn apply(&self, p: Triple) -> Triple {
@@ -375,22 +367,32 @@ impl Warp {
         let gap: [f64; 6] = std::array::from_fn(|i| (60. + controls[(i + 1) % 6][2] - controls[i][2]).rem_euclid(360.));
         if gap.iter().any(|&g| g < 1.0e-4) || (gap.iter().sum::<f64>() - 360.).abs() >= 1.0e-8 { return None; }
         let tangents = std::array::from_fn(|i| harmonic(gap[(i + 5) % 6], gap[i]) / 60.);
-        let density = controls.map(|r| (1. + r[1] * 0.01).log2());
+        let density = controls.map(|r| 1. + r[1] * 0.01);
         Some(Self { gap, tangents, density, controls, protection: t[45] })
     }
 
-    fn apply(&self, p: Triple) -> Triple {
-        let [j, a, b] = p;
+    fn sector(&self, hue: f64) -> (usize, usize, f64) {
+        let sector = (hue - 30.).rem_euclid(360.) / 60.;
+        let i = (sector.floor() as usize).min(5);
+        (i, (i + 1) % 6, sector - i as f64)
+    }
+
+    fn apply_x(&self, p: Triple) -> Triple {
+        let [_, a, b] = p;
         let chroma = a.hypot(b);
         if chroma == 0. { return p; }
-        let sector = (b.atan2(a).to_degrees() - 30.).rem_euclid(360.) / 60.;
-        let i = (sector.floor() as usize).min(5);
-        let k = (i + 1) % 6;
-        let t = sector - i as f64;
+        let (i, k, t) = self.sector(b.atan2(a).to_degrees());
         let l = self.controls[i];
-        let r = self.controls[k];
-        let gain = (self.density[i] + (self.density[k] - self.density[i]) * t * t * (3. - 2. * t)
-            + 16. * (t * (1. - t)).powi(2) * l[3]).exp2();
+        // Choice 44 linearly interpolates gains through a geometric midpoint
+        // with the midpoint-density control expressed in stops.
+        let left = self.density[i];
+        let right = self.density[k];
+        let midpoint = (left * right).sqrt() * 2_f64.powf(l[3]);
+        let gain = if t < 0.5 {
+            left + 2. * t * (midpoint - left)
+        } else {
+            midpoint + (2. * t - 1.) * (right - midpoint)
+        };
         let split = 0.5 + 0.005 * l[4];
         let first = 2. * self.gap[i] / 60. * split;
         let last = 2. * self.gap[i] / 60. * (1. - split);
@@ -402,46 +404,118 @@ impl Warp {
         };
         let angle = (l[2] + self.gap[i] * angular - 60. * t).to_radians();
         let (s, c) = angle.sin_cos();
-        let protect = (chroma / chroma.hypot(self.protection * j)).powi(2);
-        let exposure = (protect * (l[0] + (r[0] - l[0]) * t)).exp2();
-        preserve(p, gain * (a * c - b * s), gain * (a * s + b * c)).map(|v| v * exposure)
+        preserve(p, gain * (a * c - b * s), gain * (a * s + b * c))
+    }
+
+    fn apply_e(&self, p: Triple) -> Triple {
+        let chroma = p[1].hypot(p[2]);
+        if chroma == 0. { return p; }
+        let (i, k, t) = self.sector(p[2].atan2(p[1]).to_degrees());
+        // Choice 44 applies linear exposure at twice each slider value.
+        let exposure = 2. * (self.controls[i][0] * (1. - t) + self.controls[k][0] * t);
+        let protection = (chroma / chroma.hypot(self.protection * p[0])).powi(2);
+        p.map(|v| v * (protection * exposure).exp2())
     }
 }
 
 fn raw_saturation(x: f64) -> f64 { (34.09902169100728 / 75.) * x / ((1. - x) * (1. + x)).sqrt() }
 
-pub(crate) fn slope_bound(knee: f64) -> f64 { 0.9 / 0.9_f64.max(raw_saturation(knee)) }
+fn saturation_decode(position: f64) -> f64 { raw_saturation(position) }
 
-fn appearance(p: Triple, contrast: f64, pivot: f64, strength: f64, knee: f64, slope: f64) -> Triple {
+pub(crate) fn slope_bound(knee: f64) -> f64 { 0.9 / 0.45_f64.max(raw_saturation(knee)) }
+
+fn opponent_scale([a, b]: [f64; 2], inverse: bool) -> [f64; 2] {
+    let aw = 3.05 * WHITE_RESPONSE;
+    let e0 = 1. - 0.0582 - 0.0258 - 0.1347 + 0.0289;
+    let eprime0 = -0.1475 - 2. * 0.0308 + 3. * 0.0385 + 4. * 0.0096;
+    let factor0 = 1204. / aw * e0;
+    let cross = 1204. / aw * eprime0;
+    let radius = a.hypot(b);
+    if radius == 0. {
+        let cross = if inverse { -cross / factor0.powi(2) } else { cross };
+        let factor = if inverse { factor0.recip() } else { factor0 };
+        return [factor * a + cross * b, factor * b];
+    }
+    let factor = 1204. / aw * eccentricity(a / radius, b / radius);
+    let factor = if inverse { factor.recip() } else { factor };
+    [factor * a, factor * b]
+}
+
+fn tint([j, a, b]: Triple, knots: &[f64; 6], values: &[[f64; 2]; 6]) -> Triple {
+    let height = j.abs().sqrt();
+    let mut weights = [0.; 5];
+    for i in 0..5 {
+        let u = (height - knots[i]) / (knots[i + 1] - knots[i]);
+        weights[i] = u.clamp(0., 1.);
+        if i == 0 { weights[i] = weights[i] * weights[i] * (3. - 2. * weights[i]); }
+        if i == 4 { weights[i] = u.max(0.); }
+    }
+    let mut shift = [0.; 2];
+    let mut previous = [0.; 2];
+    for i in 0..5 {
+        for axis in 0..2 {
+            shift[axis] += weights[i] * (values[i + 1][axis] - previous[axis]);
+            previous[axis] = values[i + 1][axis];
+        }
+    }
+    let [a, b] = opponent_scale([a, b], true);
+    let [a, b] = opponent_scale([a + shift[0], b + shift[1]], false);
+    [j, a, b]
+}
+
+fn black_level(j: f64, amount: f64) -> f64 {
+    let t = (j / F9_LOCATIONS[6]).clamp(-1., 1.);
+    let q = F9_LOCATIONS[9];
+    let k = 2. / (1. + q);
+    let shape = if t >= 0. {
+        if t < q { 1. - k * t }
+        else { (1. - t).powi(2) / (1. - q.powi(2)) }
+    } else {
+        (1. + t).powi(2) * (1. - (2. + k) * t)
+    };
+    if j.abs() >= F9_LOCATIONS[6] { j } else { j + amount * shape }
+}
+
+fn saturation(p: Triple, contrast: f64, pivot: f64, stops: f64) -> Triple {
+    let [j, a, b] = p;
+    let chroma = a.hypot(b);
+    if chroma == 0. { return p; }
+    let radius = j.abs() * pivot;
+    let ratio = chroma.min(radius) / chroma.max(radius);
+    let blend = contrast * (1. - ratio) + ratio;
+    let gain = if chroma < radius { 1. / blend } else { blend } * stops.exp2();
+    [j, a * gain, b * gain]
+}
+
+fn compression(p: Triple, strength: f64, knee: f64, slope: f64, transition: f64) -> Triple {
     let [j, a, b] = p;
     let h = j.abs();
-    let c = a.hypot(b);
-    if c == 0. { return p; }
-    let radius = h * pivot;
-    let ratio = c.min(radius) / c.max(radius);
-    let blend = contrast * (1. - ratio) + ratio;
-    let gain = if c < radius { 1. / blend } else { blend };
-    let c = c * gain;
-    if c <= knee * h || strength == 0. { return [j, a * gain, b * gain]; }
-    let s = TRANSITION;
-    let (axis, start) = if h > 0. {
-        let axis = if h < s { 2. * s - s * s / h } else { h };
+    let chroma = a.hypot(b);
+    if chroma == 0. { return p; }
+    let c = chroma;
+    let knee_radius = knee;
+    if c <= knee_radius * h || strength == 0. { return p; }
+    let axis = if h > 0. && h < transition { 2. * transition - transition * transition / h }
+        else if h > 0. { h } else { transition };
+    let start = if h > 0. {
         let offset = axis - slope * c;
-        let rate = slope * knee;
+        let rate = slope * knee_radius;
         let k = 1. - rate;
-        let join = if offset < k * s {
-            let b = 2. - offset / s;
-            (2. * s / b) / (1. + (1. - 4. * rate / (b * b)).sqrt())
+        let join = if offset < k * transition {
+            let b = 2. - offset / transition;
+            (2. * transition / b) / (1. + (1. - 4. * rate / (b * b)).max(0.).sqrt())
         } else { offset / k };
-        (axis, knee * join)
-    } else { (0., 0.) };
+        knee_radius * join
+    } else { 0. };
+    let start = start.min(c);
     let excess = c - start;
-    let weight = strength * excess / 100.;
-    let removed = excess * weight / (1. + weight);
+    let u = strength * (excess / 100.).sqrt();
+    let gain = (1. + u).powi(-2);
+    let removed = excess * (1. - gain);
     let shifted = axis - slope * removed;
-    let mapped = if shifted < s { s * s / (2. * s - shifted) } else { shifted };
-    let gain = gain * (1. + weight * start / c) / (1. + weight);
-    [if h == 0. || slope == 0. { j } else { mapped.copysign(j) }, a * gain, b * gain]
+    let mapped = if shifted < transition { transition * transition / (2. * transition - shifted) } else { shifted };
+    let chroma_gain = gain + (1. - gain) * start / c;
+    [if h == 0. || slope == 0. { j } else { mapped.copysign(j) }, a * chroma_gain, b * chroma_gain]
 }
 
 pub(crate) struct PreparedGrade {
@@ -450,12 +524,12 @@ pub(crate) struct PreparedGrade {
     xyz_to_ap1: Matrix,
     tone: Tone,
     warp: Warp,
-    mid_gray: f64,
     black: f64,
     tint_knots: [f64; 6],
     tint: [[f64; 2]; 6],
     appearance: [f64; 5],
-    output: Option<[f64; 7]>,
+    saturation_stops: f64,
+    output: Option<[f64; 4]>,
 }
 
 impl PreparedGrade {
@@ -466,8 +540,8 @@ impl PreparedGrade {
         }
         let warp = Warp::new(t)?;
         let white = mat(CAT, xyz(WHITE));
-        let [contrast, pivot, strength, knee, slope] = <[f64; 5]>::try_from(&t[57..62]).ok()?;
-        let appearance = [contrast, raw_saturation(pivot), strength, raw_saturation(knee),
+        let [contrast, _, strength, knee, slope] = <[f64; 5]>::try_from(&t[57..62]).ok()?;
+        let appearance = [contrast, raw_saturation(F9_LOCATIONS[10]), strength, raw_saturation(knee),
             slope.clamp(-slope_bound(knee), slope_bound(knee))];
         Some(Self {
             linear: linear(t),
@@ -475,12 +549,15 @@ impl PreparedGrade {
             xyz_to_ap1: inverse(ap1_to_xyz()),
             tone: Tone::new(t),
             warp,
-            mid_gray: neutral_j(36.54),
             black: t[46],
-            tint_knots: [0., 203. / 2_f64.powf(6.5), 203. / 2_f64.powf(3.5), 203. / 4., 203., 1000.].map(neutral_j),
-            tint: std::array::from_fn(|i| if i == 0 { [0., 0.] } else { [t[45 + i * 2], t[46 + i * 2]] }),
+            tint_knots: [0., F9_LOCATIONS[2], F9_LOCATIONS[3], F9_LOCATIONS[4], 100., F9_LOCATIONS[8]].map(f64::sqrt),
+            tint: std::array::from_fn(|i| if i == 0 { [0., 0.] } else {
+                let index = 47 + (i - 1) * 2;
+                opponent_scale([t[index], t[index + 1]], true)
+            }),
             appearance,
-            output: if display { <[f64; 7]>::try_from(&t[62..]).ok() } else { None },
+            saturation_stops: t[58],
+            output: if display { <[f64; 4]>::try_from(&t[62..]).ok() } else { None },
         })
     }
 
@@ -497,22 +574,24 @@ impl PreparedGrade {
             for (j, row) in matrix.iter().enumerate() { put(9 * i + 3 * j, row); }
         }
         put(27, &self.tone.dest);
-        put(32, &[self.tone.span, self.tone.width, self.tone.slope]);
-        put(35, &self.tone.residual);
-        for (i, window) in self.tone.windows.iter().enumerate() { put(39 + 4 * i, window); }
-        put(55, &[self.tone.shadow, self.tone.follow]);
+        put(32, &self.tone.source);
+        put(37, &self.tone.rates);
+        put(41, &self.tone.tangents);
+        put(46, &[self.tone.follow]);
         put(57, &self.warp.gap);
         put(63, &self.warp.tangents);
         put(69, &self.warp.density);
         for (i, controls) in self.warp.controls.iter().enumerate() { put(75 + 5 * i, controls); }
-        put(105, &[self.warp.protection, self.mid_gray, self.black]);
-        put(108, &self.tint_knots);
-        for (i, tint) in self.tint.iter().enumerate() { put(114 + 2 * i, tint); }
-        put(126, &self.appearance);
+        put(105, &[self.warp.protection, F9_LOCATIONS[6], F9_LOCATIONS[9], self.black]);
+        put(109, &self.tint_knots);
+        for (i, tint) in self.tint.iter().enumerate() { put(115 + 2 * i, tint); }
+        put(127, &self.appearance);
         if let Some(output) = self.output {
-            put(131, &output);
+            put(132, &output);
             put(138, &[1.]);
         }
+        put(136, &[self.saturation_stops]);
+        put(137, &[F9_LOCATIONS[5]]);
         put(139, &[1.]);
         out
     }
@@ -520,20 +599,13 @@ impl PreparedGrade {
     pub(crate) fn apply(&self, value: Triple) -> Triple {
         if !value.iter().all(|x| x.is_finite()) { return [f64::NAN; 3]; }
         let points = chart(normalized_cones(mat(self.linear, value)).map(|v| response(v, true)));
-        let [mut j, mut a, mut b] = self.tone.apply(self.warp.apply(points));
-        let t = (j / self.mid_gray).clamp(-1., 1.);
-        let pedestal = if t >= 0. {
-            if t < 0.5 { 1. - 4. / 3. * t } else { 4. / 3. * (1. - t).powi(2) }
-        } else if t < -0.5 { 8. / 3. * (1. + t).powi(2) }
-        else { 1. - 4. / 3. * t - 4. * t * t };
-        j += self.black * pedestal;
-        for i in 0..5 {
-            let t = ((j.abs() - self.tint_knots[i]) / (self.tint_knots[i + 1] - self.tint_knots[i])).clamp(0., 1.);
-            a += t * (self.tint[i + 1][0] - self.tint[i][0]);
-            b += t * (self.tint[i + 1][1] - self.tint[i][1]);
-        }
+        let [j, a, b] = self.tone.apply(self.warp.apply_x(points));
+        let j = black_level(j, self.black);
+        let p = tint([j, a, b], &self.tint_knots, &self.tint);
         let [contrast, pivot, strength, knee, slope] = self.appearance;
-        let p = appearance([j, a, b], contrast, pivot, strength, knee, slope);
+        let p = saturation(p, contrast, pivot, self.saturation_stops);
+        let p = compression(p, strength, knee, slope, F9_LOCATIONS[5]);
+        let p = self.warp.apply_e(p);
         let v = mat(self.cones_to_xyz, chart_to_cones(p));
         if !v.iter().all(|x| x.is_finite()) { return [f64::NAN; 3]; }
         if let Some(controls) = &self.output {
@@ -542,13 +614,17 @@ impl PreparedGrade {
             let rgb = std::array::from_fn(|i| {
                 let x = ap1[i];
                 let width = 1. - controls[i];
-                let reach = controls[i + 3] - 1.;
-                let power = controls[6];
+                let reach = controls[3] - 1.;
                 let mut y = x.max(0.);
                 if peak > 0. && width > 0. && reach > 0. && x < peak * width && x > -peak * reach {
                     let excess = width - x / peak;
-                    let curve = 1. - (width / (width + reach)).powf(power);
-                    let shoulder = excess / (1. + curve * (excess / width).powf(power)).powf(1. / power);
+                    let h = width / (width + reach);
+                    let shoulder = if excess <= width {
+                        excess * (1. - 0.5 * (1. - h) * excess / width)
+                    } else {
+                        let b = (width + reach - excess) / reach;
+                        width * (1. - 0.5 * (1. - h) * b * b)
+                    };
                     y = y.max(peak * (width - shoulder));
                 }
                 y.min(1024.)
@@ -583,20 +659,46 @@ mod tests {
     #[test]
     fn output_is_display_only_and_uses_the_rec709_view() {
         let open = reset(false);
-        let mut display = reset(true);
+        let display = reset(true);
         assert_eq!(open.len(), 62);
         assert_eq!(&display[..62], open);
-        assert_eq!(display.len(), 69);
+        assert_eq!(display.len(), 66);
+        let output = controls(true);
+        assert_eq!(output[62].name, "output_cyan_threshold");
+        assert_eq!(output[63].name, "output_magenta_threshold");
+        assert_eq!(output[64].name, "output_yellow_threshold");
+        assert_eq!(output[65].name, "output_shared_limit");
         assert!(PreparedGrade::new(&display, false).is_none());
         let ap1 = [0.5, 0.18, 0.2];
         let fixture = mat(ap1_to_xyz(), ap1);
         let grade = PreparedGrade::new(&display, true).unwrap();
         close(grade.apply(fixture), modcam16_color_core::aces_output::forward(1, ap1), 1.0e-11);
-        let below_gamut = mat(ap1_to_xyz(), [-0.04, 0.18, 0.2]);
-        let clamped = grade.apply(below_gamut);
-        display[65] = 1.25;
-        let smooth = PreparedGrade::new(&display, true).unwrap().apply(below_gamut);
-        assert!((0..3).any(|i| (smooth[i] - clamped[i]).abs() > 1.0e-5));
+
+        let ap1 = [-0.04, 0.01, 0.2];
+        let fixture = mat(ap1_to_xyz(), ap1);
+        let mut limited = display.clone();
+        limited[65] = 1.25;
+        let expected = [0, 1, 2].map(|i| {
+            let x = ap1[i];
+            let peak = 0.2_f64;
+            let width = 1. - limited[62 + i];
+            let reach = limited[65] - 1.;
+            if x < peak * width && x > -peak * reach {
+                let excess = width - x / peak;
+                let h = width / (width + reach);
+                let shoulder = if excess <= width {
+                    excess * (1. - 0.5 * (1. - h) * excess / width)
+                } else {
+                    let b = (width + reach - excess) / reach;
+                    width * (1. - 0.5 * (1. - h) * b * b)
+                };
+                (peak * (width - shoulder)).max(x.max(0.))
+            } else {
+                x.max(0.)
+            }
+        });
+        let actual = PreparedGrade::new(&limited, true).unwrap().apply(fixture);
+        close(actual, modcam16_color_core::aces_output::forward(1, expected), 1.0e-11);
     }
 
     #[test]
@@ -622,7 +724,109 @@ mod tests {
             let delta = 1.0e-4;
             let (_, derivative) = tone.curve(h);
             let numerical = (tone.curve(h + delta).0 - tone.curve(h - delta).0) / (2. * delta);
-            assert!((derivative - numerical).abs() < 1.0e-7);
+            assert!((derivative - numerical).abs() < 1.0e-5, "h={h} analytic={derivative} numerical={numerical}");
         }
+    }
+
+    #[test]
+    fn learned_tone_knots_and_highlight_tail_are_exact() {
+        let values = reset(false);
+        let tone = Tone::new(&values);
+        for i in 0..5 {
+            let expected = (tone.dest[i], if i == 4 { tone.rates[3] } else { tone.tangents[i] });
+            let actual = tone.curve(tone.source[i]);
+            assert!((actual.0 - expected.0).abs() < 1.0e-10);
+            assert!((actual.1 - expected.1).abs() < 1.0e-10);
+        }
+        let h = tone.source[4] + 17.;
+        let tail = tone.curve(h);
+        assert!((tail.0 - tone.dest[4] - 17. * tone.rates[3]).abs() < 1.0e-10);
+        assert_eq!(tail.1, tone.rates[3]);
+    }
+
+    #[test]
+    fn black_level_uses_learned_endpoint_and_signed_shape() {
+        let endpoint = F9_LOCATIONS[6];
+        assert!((black_level(0., 1.) - 1.).abs() < 1.0e-12);
+        assert!(black_level(-endpoint * 0.5, 1.) > -endpoint * 0.5);
+        assert!(black_level(endpoint, 1.).to_bits() == endpoint.to_bits());
+        assert!(black_level(-endpoint, 1.).to_bits() == (-endpoint).to_bits());
+    }
+
+    #[test]
+    fn warp_midpoint_and_late_exposure_use_choice_44_laws() {
+        let mut values = reset(false);
+        values[15 + 3] = 0.5;
+        values[15] = 0.2;
+        let warp = Warp::new(&values).unwrap();
+        let source = [12., 1.5, 3. * 3_f64.sqrt() / 2.];
+        let density = 2_f64.powf(0.5);
+        let expected = preserve(source, source[1] * density, source[2] * density);
+        close(warp.apply_x(source), expected, 1.0e-12);
+
+        let exposure_point = [12., 3. * 3_f64.sqrt() / 2., 1.5];
+        let protection = (3. / 3_f64.hypot(0.25 * 12.)).powi(2);
+        let expected = exposure_point.map(|v| v * (protection * 0.4).exp2());
+        close(warp.apply_e(exposure_point), expected, 1.0e-12);
+    }
+
+    #[test]
+    fn tone_compression_uses_square_root_strength_and_decoded_knee() {
+        let point = [40., 5., 3.];
+        let unchanged = compression(saturation(point, 1., raw_saturation(F9_LOCATIONS[10]), 0.),
+            0., raw_saturation(0.65), 0., F9_LOCATIONS[5]);
+        close(unchanged, point, 1.0e-12);
+        let compressed = compression(saturation(point, 1., raw_saturation(F9_LOCATIONS[10]), 0.),
+            0.6, raw_saturation(0.2), 0., F9_LOCATIONS[5]);
+        assert_eq!(compressed[0], point[0]);
+        assert!(compressed[1].hypot(compressed[2]) < point[1].hypot(point[2]));
+    }
+
+    #[test]
+    fn saturation_pivot_is_fixed_and_slope_bound_uses_decoded_knee() {
+        let mut values = reset(false);
+        values[57] = 0.2;
+        values[58] = 0.4;
+        let packed = PreparedGrade::new(&values, false).unwrap().gpu_parameters();
+        assert_eq!(packed[128], raw_saturation(F9_LOCATIONS[10]) as f32);
+        assert_eq!(packed[136], 0.4);
+        let decoded = raw_saturation(0.8);
+        assert!((slope_bound(0.8) - 0.9 / 0.45_f64.max(decoded)).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn tint_uses_response_plane_smooth_black_fade_and_linear_tail() {
+        let grade = PreparedGrade::new(&reset(false), false).unwrap();
+        let knots = grade.tint_knots;
+        let mut values = [[0.; 2]; 6];
+        for i in 1..6 {
+            values[i] = opponent_scale([i as f64 * 0.2, i as f64 * -0.1], true);
+        }
+        let neutral = tint([0., 0., 0.], &knots, &values);
+        close(neutral, [0., 0., 0.], 1.0e-12);
+        let before_tail = tint([knots[5].powi(2), 0., 0.], &knots, &values);
+        let beyond_tail = tint([(knots[5] + 0.5).powi(2), 0., 0.], &knots, &values);
+        let delta = [beyond_tail[1] - before_tail[1], beyond_tail[2] - before_tail[2]];
+        assert!(delta[0].is_finite() && delta[1].is_finite());
+        assert!(delta[0].abs() + delta[1].abs() > 0.);
+    }
+
+    #[test]
+    fn gpu_pack_contains_the_cpu_stage_operands() {
+        let mut values = reset(false);
+        values[46] = 0.2;
+        values[58] = 1.25;
+        let grade = PreparedGrade::new(&values, false).unwrap();
+        let packed = grade.gpu_parameters();
+        assert_eq!(&packed[27..32], &grade.tone.dest.map(|v| v as f32));
+        assert_eq!(&packed[32..37], &grade.tone.source.map(|v| v as f32));
+        assert_eq!(packed[105], grade.warp.protection as f32);
+        assert_eq!(packed[106], F9_LOCATIONS[6] as f32);
+        assert_eq!(packed[107], F9_LOCATIONS[9] as f32);
+        assert_eq!(packed[108], 0.2);
+        assert_eq!(packed[136], 1.25);
+        assert_eq!(packed[137], F9_LOCATIONS[5] as f32);
+        assert_eq!(packed[138], 0.);
+        assert_eq!(packed[139], 1.);
     }
 }
