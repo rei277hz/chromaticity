@@ -19,6 +19,10 @@ generate(
     ]],
     outputs = {"libraries": "usr/lib/x86_64-linux-gnu"},
     tool = "//products/perceptual-grade-book/print:native_unpack",
+    visibility = [
+        "//products/hdr-color-picker-web:",
+        "//products/perceptual-grade-lut-editor:",
+    ],
 )
 
 # D2 embeds its fonts in the SVG. The remote action does not discover a host D2.

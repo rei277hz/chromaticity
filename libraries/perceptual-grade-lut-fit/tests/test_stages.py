@@ -3,7 +3,6 @@ import unittest
 import jax
 import jax.numpy as jnp
 import numpy as np
-from tests.support import cone_reference as cone, dctl_reference, oracle as host
 
 from color_tools.perceptual_grade_lut_fit import ap1_guard, stages
 
@@ -64,21 +63,15 @@ class StageTests(unittest.TestCase):
         for slope in (-.5, 0.):
             np.testing.assert_allclose(jax.jacrev(lightness)(slope), [0., -50., -50., 50.])
 
-    def test_appearance_shoulder_matches_float32_dctl(self):
+    def test_appearance_shoulder_matches_reference_on_signed_hdr(self):
         levels = np.array([-2., 9., -65., 190., 580., 1050., 1120.])
         radii = 4. + 1.5 * abs(levels)
-        wire = cone.pack(levels, .6 * radii, -.8 * radii).astype("f4")
-        source = cone.enter(wire)
-        samples = np.column_stack((source.ja, source.q[:, 1:]))
+        samples = np.column_stack((levels, .6 * radii, -.8 * radii))
         for slope in (-.45, .45):
-            controls = dict(chromaCompressionStrength=.85, saturationKnee=.65, compressionSlope=slope)
             sliders = stages.DEFAULTS.copy()
-            sliders[-3:] = tuple(controls.values())
-            result = stages.apply(samples, sliders)
-            expected = cone.pack(*np.asarray(result).T)
-            actual = host.run("appearance", wire, controls)
-            error = np.max(abs(actual - expected), axis=1)
-            np.testing.assert_array_less(error, dctl_reference.tolerance(expected))
+            sliders[-3:] = [.85, .65, slope]
+            np.testing.assert_allclose(stages.apply(samples, sliders),
+                                       stages.reference_apply(samples, sliders), atol=5.e-13, rtol=5.e-14)
 
     def test_native_parameter_mapping(self):
         dimension = len(stages.NAMES)

@@ -28,13 +28,12 @@ declarations, slider types, counts, and locale coverage. Numerical and
 portability tests check the generated entry points independently of Resolve's
 interactive UI.
 
-The six-anchor Warp uses five floating-point sliders per anchor, including
-radial and perpendicular hue offsets in 0.1° steps. Its Neutral Protection
-slider is shared across all anchors, bringing Warp to 31 sliders.
-XYZ Output has a Threshold and a Limit for each of Magenta, Yellow and Cyan,
-plus one shared Roll-off slider.
-Adaptance has four pairs of a/b sliders. Direction is a
-Forward/Inverse menu. Both locales use these control types and ranges.
+The DCTL uses 62 floating-point sliders. Warp has six sets of Hue, Density,
+Exposure, Midpoint Hue and Midpoint Density, plus shared Neutral Protection.
+Toning has five a/b pairs. Four floating-point value boxes set the cyan,
+magenta and yellow thresholds and the shared Limit. One Mode menu selects
+Open Forward, Open Inverse or a forward gamut limit. Both language editions
+use the same identifiers, defaults and ranges.
 
 ## User Manual
 

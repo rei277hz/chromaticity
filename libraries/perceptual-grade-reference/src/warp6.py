@@ -1,18 +1,17 @@
-"""The six-anchor cone Warp used by the current DCTL.
+"""The six-anchor cone Warp used by the reference and Blender pipelines.
 
-The admissibility predicate in this module is deliberately the same predicate
-used by ``products/perceptual-grade-dctl/src/warp6.dctlh``.  The predicate is
-part of the settings contract.  A Warp is never evaluated unless every
+The admissibility predicate is part of the settings contract.
+A Warp is never evaluated unless every
 interpolated sector has positive determinant and positive angular derivative,
 and the six radial anchors have degree-one winding.
 
 ``conservative_witness`` identifies a smaller rectangular domain whose
-invertibility follows from an analytic perturbation bound. The DCTL controls
+invertibility follows from an analytic perturbation bound. The Warp controls
 can vary independently within this box:
 
 * radial and perpendicular spread are each within 10 percent of identity;
 * radial and perpendicular hue offsets are each within 12 degrees;
-* exposure remains at its full DCTL range of -0.5 through +0.5 stops.
+* exposure remains at its full range of -0.5 through +0.5 stops.
 
 At each anchor, express the 2x2 transform in its local radial/tangent frame.
 It has columns ``(r cos(a), r sin(a))`` and ``(-p sin(b), p cos(b))``, where
@@ -236,7 +235,7 @@ def certificate(settings):
 def conservative_witness(settings):
     """Return the analytic invertibility witness for the proven control box.
 
-    The wider DCTL parameter limits remain available. Settings outside this
+    The wider Warp parameter limits remain available. Settings outside this
     box are handled by the matching numerical sector guard, whose result is
     not represented as an analytic witness.
     """

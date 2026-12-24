@@ -97,7 +97,7 @@ def make_report():
         }
     return {
         "schema": 2,
-        "environment": {"blender": "5.3.0", "cpu": "fixture", "worker_image": "sha256:fixture"},
+        "environment": {"blender": "5.3.1", "cpu": "fixture", "worker_image": "sha256:fixture"},
         "profile": {"samples": 5, "space": "Linear Rec.709", "reference": REFERENCE,
                     "edits": EDITS},
         "trees": trees,

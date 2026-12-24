@@ -5,12 +5,13 @@ targets that exercise the changed product contract.
 
 ## DCTL, fitter and reference model
 
-The Resolve numerical tests compile the generated DCTLs and compare the
-float32 results with float64 calculations. They exercise the six common
-stages followed by one XYZ Output stage. Check the independent RGB shoulders in each of the
-three gamuts, the default hard limit and the open-range bypass. The Warp
-tests cover Exposure across the hue seam, near neutral and at high saturation.
-The LUT fitter tests compare the differentiable model with reference replay.
+The Resolve numerical tests compare the compiled float32 transform with
+the float64 A02 fit model using the fixed 1,000-nit highlight anchor.
+Check Open Forward, Open Inverse, and the three forward gamut modes.
+Exercise the shared Limit with distinct cyan, magenta and yellow thresholds.
+The Blender tests compare prepared Grades with the analytic reference,
+including the signed XYZ path and the separate RGB Output. The LUT fitter
+tests compare differentiable calculations with reference replay.
 
 ```sh
 buck2 test --remote-only \

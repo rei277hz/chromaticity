@@ -1,8 +1,8 @@
 # Forward and inverse math
 
-The analytic reference `Model`, Resolve DCTL chain, and Blender Grade share
-the following order. The products adapt input and output coordinates and use
-finite-precision implementations.
+The analytic reference `Model` and Blender Grade share the following order.
+The [Resolve DCTL](architecture.md#resolve-dctl-product) follows A02 and has
+a distinct processing order.
 
 $$
 \text{Linear}\to\text{cone encode and open chart}\to\text{Warp6}
@@ -68,8 +68,10 @@ chroma gain in real arithmetic.
 
 [Output](../theory/hk-guard.md) can map several negative inputs to zero.
 The reference `Model` and both Stack directions operate on signed linear
-color before this lossy step. In Resolve, place inverse cone operations
-in reverse order before XYZ Output. XYZ Output itself only runs forward.
+color before this lossy step. In Resolve, **Open Inverse** reverses the
+A02 grade with matching settings, ending with the inverse Linear matrix.
+This requires an invertible matrix and a color in the open transform's
+range. Clipped channels cannot be recovered.
 
 ## Reference full-grade inverse
 

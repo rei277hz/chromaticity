@@ -1,38 +1,23 @@
-"""Generate the Resolve DCTL product stages."""
+"""Emit one standalone A02 grade per Resolve interface language."""
 import argparse
 import json
+import math
 from pathlib import Path
 import tomllib
 
-from color_tools.color_core.chroma_slope import SHADOW_J
 from color_tools.perceptual_grade_core.model import linear
-from color_tools.perceptual_grade_reference.appearance import response_constants
+from color_tools.perceptual_grade_reference.appearance import encode_cones, response_constants
 from color_tools.perceptual_grade_reference.responses import GAMMA
-from .stages import DCTL_STAGES
 
 
 # Resolve expects the complete entry-point declaration on one physical line.
 TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,"
                          "float p_R,float p_G,float p_B) {")
-
-CONE_DOMAINS = {
-    "input": "Linear XYZ D65 to modCAM16 cone responses",
-    "warp6": "modCAM16 cone responses",
-    "tone_stage": "modCAM16 cone responses",
-    "adaptation": "modCAM16 cone responses",
-    "appearance": "modCAM16 cone responses",
-    "output": "modCAM16 cone responses to linear XYZ D65",
-}
-STAGE_HEADERS = {
-    "linear": ("linear",),
-    "input": ("cone_chart",),
-    "warp6": ("cone_chart", "warp6"),
-    "tone_stage": ("cone_chart", "jc_tone_compression", "tone_fit", "jc_tone_curve",
-                   "cone_tone_stage", "jc_tone_overlay"),
-    "adaptation": ("cone_chart", "adaptation"),
-    "appearance": ("cone_chart", "jc_gain_common", "chroma_shape", "chroma_slope", "appearance"),
-    "output": ("cone_output",),
-}
+HEADERS = ("common", "linear", "chart", "warp", "tone", "appearance", "output", "grade")
+HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
+BADGES = ("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")
+TONE_KEYS = {"shadows": "SHADOW", "midtones": "MID", "highlights": "HIGH"}
+REFERENCE = 203.
 
 
 def number(value):
@@ -42,58 +27,104 @@ def number(value):
     return literal + "f"
 
 
-ANCHOR_DEGREES = range(30, 360, 60)
-WARP_FIELDS = {
-    "exposureStops": (0, -0.5, 0.5, 0.01),
-    "radialSpread": (0, -100, 150, 0.1),
-    "radialHueOffset": (0, -180, 180, 0.1),
-    "perpendicularSpread": (0, -95, 150, 0.1),
-    "perpendicularHueOffset": (0, -90, 90, 0.1),
-}
+def toning_nits(spec):
+    sources = spec["source_nits"]
+    return {
+        "shadows": REFERENCE * 2.**-7,
+        "low_midtones": REFERENCE * 2.**-3.5,
+        "midtones": sources["midtones"]["destination"],
+        "white": REFERENCE,
+        "highlights": sources["highlights"]["destination"],
+    }
 
 
-def warp6_controls():
-    for angle in ANCHOR_DEGREES:
-        for field, (default, minimum, maximum, step) in WARP_FIELDS.items():
-            yield dict(name=f"{field}{angle}", type="DCTLUI_SLIDER_FLOAT",
-                       default=default, min=minimum, max=maximum, step=step,
-                       label_id=f"warp6.{field}.{angle}", tooltip_id=f"warp6.tooltip.{field}")
+def constants(spec):
+    """Use the signed Grade reference to convert the fixed neutral nits to J_A."""
+    fl, aw = response_constants(REFERENCE)
+
+    def neutral(nits):
+        return float(encode_cones([nits / REFERENCE] * 3, constants=(fl, aw)).ja)
+
+    values = {"FL": fl, "AW": aw, "GAMMA": GAMMA}
+    for name, key in TONE_KEYS.items():
+        source = spec["source_nits"][name]
+        nits = source["destination"]
+        values[key + "_J"] = neutral(nits)
+        for bound in ("min", "max"):
+            values[f"{bound.upper()}_{key}_EV"] = math.log2(source[bound] / nits)
+    levels = toning_nits(spec)
+    values["TINT1_J"] = neutral(levels["shadows"])
+    values["TINT2_J"] = neutral(levels["low_midtones"])
+    values["MAX_BLACK"] = values["MID_J"] * (1. - math.sqrt(.1))
+    values["MAX_STRENGTH"] = math.sqrt(8.)
+    return values
 
 
-def ui_header(stage, slug, version, controls, messages):
-    domain = CONE_DOMAINS.get(stage, "Linear XYZ D65")
-    lines = [f"// Perceptual Grade {version} | {slug} | {domain}, reference white 203 nits."]
-    names = set()
-    labels = set()
-    tooltips = []
-    for control in controls:
-        name = control["name"]
-        label = messages[control["label_id"]]
-        if "(" in label or ")" in label:
-            raise ValueError(f"ASCII parentheses in Resolve control label for {stage}: {name} / {label}")
-        if name in names or label in labels:
-            raise ValueError(f"Duplicate Resolve control in {stage}: {name} / {label}")
+def warp_names(spec):
+    for i, hue in enumerate(HUES):
+        other = HUES[(i + 1) % len(HUES)]
+        names = {}
+        for field in spec["warp"]:
+            anchor = f"{hue}_{other}" if field.startswith("midpoint_") else hue
+            names[field] = f"warp_{field}_{anchor}"
+        yield hue, other, BADGES[i], names
+
+
+def controls(spec, labels, messages, values):
+    """Expand repeated control families in the same order as PGSettings."""
+    def slider(name, limits, text):
+        def parameter(key):
+            value = limits[key]
+            return number(values[value] if isinstance(value, str) else value)
+        args = ", ".join(parameter(k) for k in ("default", "min", "max", "step"))
+        return name, "DCTLUI_SLIDER_FLOAT", args, *text
+
+    enums = ", ".join(spec["modes"])
+    choices = ", ".join(messages[key] for key in spec["modes"])
+    yield "mode", "DCTLUI_COMBO_BOX", f"0, {{{enums}}}, {{{choices}}}", *messages["mode"]
+    for name, limits in spec["linear"].items():
+        yield slider(name, limits, (labels[f"control.{name}.label"], messages[name]))
+    for level, key in TONE_KEYS.items():
+        name = f"input_{level}_ev"
+        limits = dict(default=0, min=f"MIN_{key}_EV", max=f"MAX_{key}_EV", step=.01)
+        yield slider(name, limits, messages[name])
+    for name, limits in spec["tone"].items():
+        yield slider(name, limits, messages[name])
+
+    for level, nits in toning_nits(spec).items():
+        for axis in "ab":
+            label = messages["toning_label"].format(level=messages["toning"][level], axis=axis)
+            tip = messages["toning_tip"].format(nits=f"{nits:.6g}", axis=axis)
+            yield slider(f"toning_{level}_{axis}", spec["toning"], (label, tip))
+
+    for name, limits in spec["appearance"].items():
+        yield slider(name, limits, messages[name])
+    colors = messages["colors"]
+    for hue, other, badge, names in warp_names(spec):
+        for field, name in names.items():
+            pattern, tip = messages[field]
+            label = badge + " " + pattern.format(color=colors[hue], next=colors[other])
+            yield slider(name, spec["warp"][field], (label, tip))
+    yield slider("warp_neutral_protection", spec["warp_neutral_protection"], messages["warp_neutral_protection"])
+    for name, default in spec["output"].items():
+        yield name, "DCTLUI_VALUE_BOX", number(default), *messages[name]
+
+
+def ui_header(version, items):
+    lines = [f"// Perceptual Grade {version} | A02 | Linear XYZ D65 in and out, reference white 203 nits."]
+    names, labels, tooltips = set(), set(), []
+    counts = {}
+    for name, kind, args, label, tip in items:
+        if name in names or label in labels or any(c in label for c in "(),\n"):
+            raise ValueError(f"Duplicate or invalid Resolve control {name} / {label}")
         names.add(name)
         labels.add(label)
-        kind = control["type"]
-        if kind == "DCTLUI_COMBO_BOX":
-            enums, options = control["options"]
-            arguments = [str(control["default"]), "{" + ", ".join(enums) + "}",
-                         "{" + ", ".join(messages[key] for key in options) + "}"]
-        elif kind == "DCTLUI_CHECK_BOX":
-            arguments = [str(control["default"])]
-        else:
-            encode = number if kind == "DCTLUI_SLIDER_FLOAT" else str
-            arguments = [encode(control[key]) for key in ("default", "min", "max", "step")]
-        lines.append(f"DEFINE_UI_PARAMS({name}, {label}, {kind}, {', '.join(arguments)})")
-        # Resolve reads DEFINE_UI_TOOLTIP strings as UTF-8 source text. C-style
-        # ``\\uXXXX`` escapes are not decoded by the DCTL UI parser, so keep
-        # localized characters as UTF-8 in the generated source.
-        tooltip = json.dumps(messages[control["tooltip_id"]], ensure_ascii=False)
-        tooltips.append(f"DEFINE_UI_TOOLTIP({label}, {tooltip})")
-    for kind in ("DCTLUI_SLIDER_INT", "DCTLUI_SLIDER_FLOAT"):
-        if sum(c["type"] == kind for c in controls) > 64:
-            raise ValueError(f"{stage} exceeds Resolve's 64-control limit for {kind}")
+        counts[kind] = counts.get(kind, 0) + 1
+        if counts[kind] > 64:
+            raise ValueError(f"Resolve supports up to 64 controls of type {kind}")
+        lines.append(f"DEFINE_UI_PARAMS(ui_{name}, {label}, {kind}, {args})")
+        # Resolve reads UTF-8 directly, including the localized labels and Warp badges.
+        tooltips.append(f"DEFINE_UI_TOOLTIP({label}, {json.dumps(tip, ensure_ascii=False)})")
     return "\n".join(lines + tooltips) + "\n"
 
 
@@ -137,7 +168,7 @@ def output_gamut_source():
 
     lines = ["typedef struct { ColorMat to_rgb; ColorMat to_xyz; } PGOutputGamut;",
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
-    # Match the order of the Output Gamut combo box.
+    # The three limited modes follow the two open modes in the picker.
     for index, space in enumerate(("ACEScg", "Linear Rec.2020", "Linear Rec.709")):
         to_white = linear.bradford(linear.D65, linear.white(space))
         to_rgb = linear.mm(linear.xyz_to_rgb(space), to_white)
@@ -148,78 +179,43 @@ def output_gamut_source():
     return "\n".join(lines) + "\n"
 
 
-def stage_call(stage):
-    if stage == "warp6":
-        arrays = ["{" + ", ".join(f"{field}{angle}" for angle in ANCHOR_DEGREES) + "}"
-                  for field in WARP_FIELDS]
-        fields = ",\n        ".join([*arrays, "neutralProtection"])
-        setup = "    PGWarp6Settings settings = {\n        " + fields + "\n    };\n"
-        return setup, "pg_cone_warp6(pixel, settings, direction)"
-    if stage == "tone_stage":
-        return "", ("pg_cone_tone_stage(pixel, blackCompression, make_float3(inputShadows, inputMidtones, "
-                    "inputHighlights), remapFit, peakNits, direction)")
-    if stage == "adaptation":
-        centers = ", ".join(f"make_float3(tone{row}AdaptanceA, tone{row}AdaptanceB, 0.0f)" for row in "SMWH")
-        setup = "    PGAdaptationSettings settings = {{" + centers + "}};\n"
-        return setup, "pg_cone_adaptation(pixel, settings, peakNits, direction)"
-    if stage == "appearance":
-        setup = "    PGChromaSlope shoulder = {chromaCompressionStrength, saturationKnee, compressionSlope};\n"
-        return setup, ("pg_cone_appearance(pixel, saturationContrast, saturationPivot, "
-                       "shadowChroma, highlightChroma, toneCrossover, toneCrossoverWidth, shoulder, direction)")
-    if stage == "linear":
-        return "", "pg_linear_xyz(pixel, srcWhite, srcX, srcY, globalExposure, la, ls, le, ba, bs, be)"
-    if stage == "input":
-        return "", "pg_cone_input(pixel)"
-    if stage == "output":
-        return "", ("pg_cone_output(pixel, limitToGamut, outputGamut, "
-                    "make_float3(cyanThreshold, magentaThreshold, yellowThreshold), "
-                    "make_float3(cyanLimit, magentaLimit, yellowLimit), rollOff)")
-    raise ValueError(f"Unknown DCTL stage {stage}")
-
-
-def entry_point(stage):
-    setup, call = stage_call(stage)
-    overlay = ""
-    if stage == "tone_stage":
-        overlay = """    if (showToneCurve && result.valid) {
-        output = pg_jc_tone_overlay_pixel(output, p_Width, p_Height, p_X, p_Y,
-                    make_float3(inputShadows, inputMidtones, inputHighlights),
-                    blackCompression, remapFit, peakNits, direction);
-    }
-"""
-    diagnostic = ("make_float3(400.0f, 0.0f, 400.0f)" if stage in CONE_DOMAINS and
-                  stage != "output" else
-                  "pg_diagnostic(p_Width, p_Height, p_X, p_Y)")
+def entry_point(spec):
+    tints = ",\n            ".join(
+        f"make_float3(ui_toning_{level}_a, ui_toning_{level}_b, 0.0f)"
+        for level in toning_nits(spec))
+    anchors = ",\n            ".join(
+        "{" + ", ".join("ui_" + name for name in names.values()) + "}"
+        for _, _, _, names in warp_names(spec))
     return f"""{TRANSFORM_DECLARATION}
-    float3 pixel = make_float3(p_R, p_G, p_B);
-{setup}    PGValue result = pg_value(color_zero3(), 0);
-    if (color_finite3(pixel)) result = {call};
-    float3 output = result.valid ? result.v : {diagnostic};
-{overlay}    return make_float3(output.x,output.y,output.z);
+    PGSettings s = {{
+        ui_mode,
+        ui_exposure, ui_source_x, ui_source_y,
+        ui_cr_balance, ui_yb_balance, ui_cr_spread, ui_yb_spread, ui_cr_heading, ui_yb_heading,
+        make_float3(ui_input_shadows_ev, ui_input_midtones_ev, ui_input_highlights_ev),
+        ui_tone_tangent_stops, ui_shadow_contrast, ui_color_follows_contrast, ui_merged_black_level,
+        {{
+            {tints}
+        }},
+        ui_saturation_contrast, ui_saturation_stops, ui_sqrt_chroma_compression_strength,
+        ui_saturation_knee, ui_compression_slope,
+        {{
+            {anchors}
+        }},
+        ui_warp_neutral_protection,
+        make_float3(ui_output_cyan_threshold, ui_output_magenta_threshold, ui_output_yellow_threshold),
+        ui_output_shared_limit
+    }};
+    float3 output = pg_grade(make_float3(p_R, p_G, p_B), s, p_Width, p_Height, p_X, p_Y);
+    return make_float3(output.x, output.y, output.z);
 }}
 """
 
 
-def numerical_source(source_dir, color_source, stages, *, overlay=False):
-    """Share the numeric kernels across Resolve nodes and single-file grades."""
-    def header(name):
-        return (source_dir / (name + ".dctlh")).read_text(encoding="utf-8")
-
-    common = color_source.read_text() + header("common")
-    if "linear" in stages:
-        common += white_guard_source()
-    if any(stage in CONE_DOMAINS for stage in stages):
-        fl, aw = response_constants(203.0)
-        common += f"#define PG_FL {number(fl)}\n#define PG_AW {number(aw)}\n#define PG_GAMMA {number(GAMMA)}\n"
-        common += header("foundation") + header("core")
-    if "appearance" in stages:
-        common += f"#define PG_SLOPE_SHADOW_J {number(SHADOW_J)}\n"
-    if "output" in stages:
-        common += output_gamut_source()
-    headers = dict.fromkeys(name for stage in stages for name in STAGE_HEADERS[stage])
-    if not overlay:
-        headers.pop("jc_tone_overlay", None)
-    return common + "".join(header(name) for name in headers)
+def numerical_source(source_dir, color_source, values):
+    macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in values.items())
+    headers = [(source_dir / (name + ".dctlh")).read_text(encoding="utf-8") for name in HEADERS]
+    return "\n".join([color_source.read_text(encoding="utf-8"), white_guard_source(),
+                      output_gamut_source(), macros, *headers])
 
 
 def main():
@@ -228,28 +224,17 @@ def main():
         parser.add_argument("--" + arg, type=Path, required=True)
     args = parser.parse_args()
     version = tomllib.loads(args.metadata.read_text())["version"]
-    spec = json.loads((args.source_dir / "ui-spec.json").read_text())
-    catalogs = {file.stem: json.loads(file.read_text(encoding="utf-8"))
-                for file in sorted(args.catalog_dir.glob("*.json"))}
-    cone_locales = json.loads((args.source_dir / "cone-locales.json").read_text(encoding="utf-8"))
-    for locale, messages in catalogs.items():
-        messages.update(cone_locales[locale])
-        for angle in ANCHOR_DEGREES:
-            for field in WARP_FIELDS:
-                messages[f"warp6.{field}.{angle}"] = f"{angle}° {messages[f'warp6.{field}']}"
+    spec = json.loads((args.source_dir / "ui-spec.json").read_text(encoding="utf-8"))
+    locales = json.loads((args.source_dir / "cone-locales.json").read_text(encoding="utf-8"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    for stage_id, slug in DCTL_STAGES.items():
-        stage = stage_id.removesuffix("_new")
-        controls = [control for control in spec if stage in control["stages"]]
-        if stage == "warp6":
-            controls = [*warp6_controls(), *controls]
-        numerical = numerical_source(args.source_dir, args.color_source, [stage], overlay=True)
-        body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "/* PG_NUMERICAL_END */\n" + entry_point(stage)
-        for locale, messages in catalogs.items():
-            suffix = "" if locale == "en" else "-" + locale.replace("_", "-")
-            output = args.output_dir / f"Perceptual-Grade-{slug}{suffix}.dctl"
-            output.write_text(ui_header(stage, slug, version, controls, messages) + body, encoding="utf-8")
+    values = constants(spec)
+    numerical = numerical_source(args.source_dir, args.color_source, values)
+    body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "\n/* PG_NUMERICAL_END */\n" + entry_point(spec)
+    for locale, suffix in (("en", ""), ("zh_HANS", "-zh-HANS")):
+        labels = json.loads((args.catalog_dir / (locale + ".json")).read_text(encoding="utf-8"))
+        header = ui_header(version, controls(spec, labels, locales[locale], values))
+        output = args.output_dir / f"Perceptual-Grade{suffix}.dctl"
+        output.write_text(header + body, encoding="utf-8")
 
 
 if __name__ == "__main__":

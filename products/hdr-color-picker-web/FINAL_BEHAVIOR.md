@@ -1,18 +1,37 @@
 # Final desired behavior
 
-## Rec.2020 Color-Authoring Model
+## View-specific gamut slices
 
-The picker is authored in HDR Rec.2020-D65 display-linear RGB. The selected
-`(J′, x′, y′)` coordinates decode to linear Rec.2020 values. A coordinate is
-available only when every Rec.2020 channel is finite and within the configured
-Rec.2020 authoring range; when limited mode is active it must also be inside the linear
-P3 cube. Unavailable slice pixels are black.
+The selected preview view determines the linear cube used for slice membership.
+The four ACES 2.0 views use Bradford-adapted ACEScg/AP1 values in `[0,1024]^3`.
+Direct Rec.709 and P3-D65 SDR use `[0,1]^3`. Direct P3-D65 HDR and Rec.2020
+HDR use `[0,10/2.03]^3`. Membership is evaluated in that selected cube before
+the display transform is applied. The old Rec.2020/P3-D65 selector and shared
+Rec.2020 authoring mask no longer exist.
 
-The authored Rec.2020 value is converted to XYZ-D65 where code value `(1, 1,
-1)` is the 203-nit reference white. That value enters the canonical inverse
-ACES 2.0 HDR 1000 nits Rec.2020 path directly and produces the canonical
-ACEScg scene-linear value. The selected presentation view then converts that
-ACEScg value to the app's display-linear RGB representation.
+The slice decodes its internal centered disk into absolute J_HK, hue, and raw
+saturation. J_HK=100 is the 203-nit reference white. The UI displays hue in
+degrees and saturation as `s = C/|J_A|` before compression to the finite unit
+disk. At neutral, hue is unavailable and saturation is zero. The view switch
+preserves XYZ-D65 and refreshes the slice and references for the selected cube.
+
+The ACES 2.0 ruler ends at 4110.2 for SDR Rec.709, 4110.4 for SDR P3-D65,
+14090.6 for HDR P3-D65, and 14090.0 for HDR Rec.2020. Direct RGB views retain
+their selected cube limits. Edits stop at the ruler limit. Switching views
+preserves the selected color even above the new limit. The UI shows one
+decimal place through J_HK 100 and whole numbers above 100. Calculations
+retain the full precision of the selection.
+
+For each ACES view, the core test bisects rays from black to the outer AP1
+cube faces to find where all three target channels reach peak white. The
+ruler limit rounds the highest sampled crossing up to the next tenth and
+adds 0.1 J_HK. A separate 129³ AP1 grid checks colors at and above that
+rounded crossing. These numerical checks cannot prove the exact threshold
+over the continuous cube.
+
+ACES views show linear ACEScg/AP1 values. Direct views show linear values in
+the selected display gamut. The output PNG still uses the existing SDR ICC or
+HDR PQ encoding for the selected view.
 
 ## ACES color-space boundaries
 
@@ -35,18 +54,21 @@ Both paths preserve signed and above-one scene values until the official
 forward view transform handles them. Sampling uses the direct scene value and
 does not apply the inverse view transform or the display-linear multiplier.
 
-There is exactly one canonical inverse API:
+The generic color-core API still exposes the canonical inverse operation for
+profile workflows that need display-referred RGB converted into ACEScg:
 
 ```text
 inverse_from_xyz_d65(profile, xyz_d65) → ACEScg
 ```
 
-It implements the official ACES 2.0 inverse output transform. Any
-display-referred RGB source first uses its RGB→XYZ-D65 adapter, then calls this
-API. Adapters never duplicate ACES fixed-function code, and there are no
-separate ACEScg/AP0/Rec.2020 inverse ACES implementations.
+It implements the official ACES 2.0 inverse output transform. Such a source
+first uses its RGB→XYZ-D65 adapter, then calls this API. The picker presentation
+path is the direct XYZ-D65→Bradford-adapted AP1 path described above and does not
+call this inverse. Adapters never duplicate ACES fixed-function code, and there
+are no separate ACEScg/AP0/Rec.2020 inverse ACES implementations.
 
-Project-owned conversions between XYZ-D65 and the ACES white use CAT02. This
+The picker’s XYZ-D65 to AP1 conversion uses Bradford. Project-owned conversions
+between XYZ-D65 and the ACES white elsewhere use CAT02. This
 policy does not replace matrices that are part of the canonical ACES/OCIO
 transform itself. Likewise, CAT16 remains part of the modCAM16-HK appearance
 model and the RAW white-balance implementation; it is not a selectable
@@ -116,8 +138,8 @@ workflow:
 
 ```text
 prepared XYZ-D65
-→ inverse_from_xyz_d65(HDR 1000 nits Rec.2020)
-→ ACEScg
+→ Bradford D65→ACES white
+→ ACEScg/AP1
 ```
 
 The image, loupe, and sample analysis use this same path. The image option
@@ -132,18 +154,27 @@ an ACES2065-1 EXR is decoded as scene AP0. Both bypass inverse ACES and any
 reference-white scaling. They are presented through the selected forward view
 and sampled directly as scene data.
 
+## Rec.709 encoded field
+
+An editable sRGB Encoded Rec.709 field is visible only in ACES 2.0 SDR Rec.709
+and direct Rec.709. Direct Rec.709 imports the decoded hex directly. ACES SDR
+Rec.709 uses the ACES inverse only for an explicit Set operation. The result
+must be inside the AP1 cube and reproduce the entered 8-bit hex in the forward
+view. The current pick stays unchanged on failure.
+
 ## Presentation and encoding
 
 The selected view determines the displayed encoding:
 
-- SDR Rec.709: 8-bit RGB PNG with sRGB ICC.
-- SDR P3-D65: 8-bit RGB PNG with Display P3 ICC.
-- HDR P3-D65: 16-bit PQ RGB PNG with P3-D65 metadata.
-- HDR Rec.2020: 16-bit PQ RGB PNG with Rec.2020-D65 metadata.
+- ACES 2.0 SDR Rec.709 and SDR P3-D65: 8-bit RGB PNG with matching sRGB or Display P3 ICC.
+- ACES 2.0 HDR P3-D65 and HDR Rec.2020: 16-bit PQ RGB PNG with matching cICP primaries.
+- RGB Rec.709 SDR and RGB P3-D65 SDR: 8-bit RGB PNG with matching SDR ICC.
+- RGB P3-D65 HDR and RGB Rec.2020 HDR: 16-bit PQ RGB PNG with matching cICP primaries.
 
 The gamut slice, ColorChecker layer, picked-color preview, image preview, and
-loupe use the selected view’s after-transform display-linear values. For HDR
-PNG encoding only, those values are multiplied by 2.03 before PQ encoding so
+loupe use the selected view’s display-linear values. RGB outputs clip per
+channel to `[0, 1]` for SDR Rec.709/P3 and `[0, 10/2.03]` for HDR P3/Rec.2020.
+For HDR PNG encoding, values are multiplied by 2.03 before PQ encoding so
 linear `(1, 1, 1)` is stored with the common 203-nit viewer convention.
 
 ## ColorChecker references
@@ -169,7 +200,7 @@ post-forward RGB multipliers, or an intermediate D65 adaptation before being
 adapted to the ACES white.
 
 The interactive gamut-slice surface is the **Color trackpad**. The vertical
-lightness control is the **J′ trackwheel**. Both use the shared track-motion
+lightness control is the **J_HK trackwheel**. Both use the shared track-motion
 velocity and acceleration profile while retaining their respective two-axis
 and one-axis coordinate mappings.
 
@@ -177,8 +208,8 @@ and one-axis coordinate mappings.
 
 - CPU/WASM and WebGPU use identical official ACES tables and equations.
 - Scene ACES inputs never call the inverse output transform.
-- Display-referred RGB inputs always pass through RGB→XYZ-D65 before the one
-  canonical inverse API.
+- Display-referred RGB inputs pass through RGB→XYZ-D65 before the selected
+  RGB or AP1 presentation path.
 - Project-owned ICC PCS adaptations use Bradford; project-owned non-ICC
   white-point boundary adaptations use CAT02 except for the DNG ColorMatrix
   fallback's specified linear-Bradford camera-white→D50 stage.

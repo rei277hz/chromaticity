@@ -299,7 +299,7 @@ def main(argv=None):
               *(Path(module.__file__) for module in (ds, rm, ro, rr, appearance, rgb_output, warp6, lut)),
               Path(ds.__file__).with_name("unified_chroma.py"),
               Path(ds.__file__).with_name("grading.py")],
-             "Perceptual Grade DCTL reference stages and Blender LUT figures and PGFPlots sources",
+             "Perceptual Grade reference stages and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
               "reference": Path(ds.__file__).parent,
               "color-core": Path(rgb_output.__file__).parent,

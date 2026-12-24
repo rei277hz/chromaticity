@@ -22,8 +22,8 @@ BOOKS = {
     "technical-report": {
         "title": "Perceptual Grade Technical Report",
         "description": (
-            "The six-stage Perceptual Grade model, its Blender runtime, "
-            "and its seven-file Resolve DCTL chain."
+            "The analytic reference, Blender runtime, "
+            "and the A02 grading model in the Resolve DCTL."
         ),
         "summary_sources": {"en": "src/report/SUMMARY.md"},
     },

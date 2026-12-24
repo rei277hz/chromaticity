@@ -3,11 +3,13 @@ import { VIEW_IDS, VIEW_NAMES, type ViewId } from "./preview_png";
 import type { ImageSourceMode } from "./slice_webgpu";
 import {
   BACKGROUND_J_SNAP_DISTANCE,
+  J_HK_PEAK,
   J_REFERENCE_WHITE,
   J_SNAP_DISTANCE,
   PATCH_ENTRY_RADIUS,
   TRACK_SENSITIVITY,
   canvasPoint,
+  clamp,
   clamp01,
   nearestJSnapTarget,
   nearestBackgroundJSnapTarget,
@@ -15,16 +17,21 @@ import {
   trackMotionAcceleration,
   trackpadDelta,
   trackMotionVelocity,
-  trackwheelDelta,
+  trackwheelJHkDelta,
   projectSnapCode,
   slicePoint,
   covarianceEllipse,
+  encodeSrgb,
   ellipsePoint,
+  jHkFromPosition,
+  jHkPosition,
+  hueFromDisk,
+  rawSaturationFromDisk,
 } from "./picker_math";
 
 const FULL = 512;
 const PREVIEW = 64;
-const INITIAL_J = 0.3;
+const INITIAL_J = 65;
 const PATCH_NAMES = [
   "Dark Skin",
   "Light Skin",
@@ -48,12 +55,11 @@ const PATCH_NAMES = [
 
 type Code = { j: number; x: number; y: number };
 type Patch = {
+  sourceIndex: number;
   name: string;
   j: number;
   x: number;
   y: number;
-  color: [number, number, number];
-  available: boolean;
 };
 type SnapTarget =
   | { kind: "neutral"; x: number; y: number }
@@ -67,7 +73,6 @@ type RenderResponse = {
   height: number;
   j: number;
   renderer: "webgpu" | "wasm";
-  fullRec2020: boolean;
   png: Uint8Array<ArrayBuffer>;
 };
 type EvaluateResponse = {
@@ -75,20 +80,20 @@ type EvaluateResponse = {
   id: number;
   profile: number;
   j: number;
-  fittedRadiusX: number;
-  fittedRadiusY: number;
+  x: number;
+  y: number;
   backgroundJ: number;
-  fullRec2020: boolean;
   values: Float64Array;
 };
 type PreviewResponse = Omit<EvaluateResponse, "kind" | "values"> & {
-  kind: "preview"; valid: boolean; png: Uint8Array<ArrayBuffer>;
+  kind: "preview"; valid: boolean; rgb: [number, number, number]; png: Uint8Array<ArrayBuffer>;
 };
 type ColorCheckerResponse = {
   kind: "colorchecker";
   id: number;
   profile: number;
   points: Float64Array;
+  jMaxima: [ViewId, number][];
   png: Uint8Array<ArrayBuffer>;
 };
 type SetResponse = {
@@ -112,7 +117,6 @@ const gamutSliceImage = $("#gamut-slice") as HTMLImageElement;
 const gamutColorcheckerImage = $("#gamut-colorchecker") as HTMLImageElement;
 const indicators = $("#gamut-indicators") as HTMLCanvasElement;
 const colorTrackpad = $(".color-trackpad") as HTMLElement;
-const sliceOptions = $(".slice-options") as HTMLElement;
 const plotStatus = $("#plot-status") as HTMLElement;
 const viewMenu = $("#view-menu") as HTMLElement;
 const viewButtons = Array.from(viewMenu.querySelectorAll<HTMLButtonElement>("[data-view]"));
@@ -120,18 +124,21 @@ const previewStatus = $("#preview-status") as HTMLElement;
 const jTrackwheel = $("#j-trackwheel") as HTMLElement;
 const jTrackwheelBody = $(".j-trackwheel-body") as HTMLElement;
 const jTrackwheelTexture = $(".j-trackwheel-texture") as HTMLElement;
+const jTicks = $(".j-trackwheel-ticks") as HTMLElement;
 const jReferenceTick = $("#j-reference-tick") as HTMLElement;
 const jCurrentIndicator = $("#j-current-indicator") as HTMLElement;
 const jNumber = $("#j-number") as HTMLInputElement;
-const xNumber = $("#x-number") as HTMLInputElement;
-const yNumber = $("#y-number") as HTMLInputElement;
 const sliceCoordinateInputs = $(".slice-coordinate-inputs") as HTMLElement;
+const hueValue = $("#hue-value") as HTMLOutputElement;
+const saturationValue = $("#saturation-value") as HTMLOutputElement;
 const backgroundStick = $("#background-stick") as HTMLElement;
 const preview = $("#preview") as HTMLButtonElement;
 let previewImage = $("#preview-image") as HTMLImageElement;
 const linearValue = $("#linear-value") as HTMLElement;
-const encodedLabel = $("#encoded-label") as HTMLElement;
+const rgbLabel = $("#rgb-label") as HTMLElement;
+const encodedGroup = $("#rec709-encoded") as HTMLElement;
 const encodedValue = $("#encoded-value") as HTMLInputElement;
+const encodedStatus = $("#encoded-status") as HTMLElement;
 const copyValue = $("#copy-value") as HTMLButtonElement;
 const setValue = $("#set-value") as HTMLButtonElement;
 const colorName = $("#color-name") as HTMLElement;
@@ -159,12 +166,9 @@ const imageOptionsDialog = $("#image-options-dialog") as HTMLDialogElement;
 const imageOptionsClose = $("#image-options-close") as HTMLButtonElement;
 const imageInterpretationWarning = $("#image-interpretation-warning") as HTMLElement;
 const imageZoomButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-image-zoom]"));
-const fullRec2020Toggle = $("#full-rec2020-toggle") as HTMLButtonElement;
 
-// Keep toggle gestures from reaching the gamut viewport's placement/drag
+// Keep readout gestures from reaching the gamut viewport's placement/drag
 // handlers while preserving normal button click and keyboard behavior.
-sliceOptions.addEventListener("pointerdown", event => event.stopPropagation());
-sliceOptions.addEventListener("pointermove", event => event.stopPropagation());
 sliceCoordinateInputs.addEventListener("pointerdown", event => event.stopPropagation());
 sliceCoordinateInputs.addEventListener("pointermove", event => event.stopPropagation());
 
@@ -191,6 +195,7 @@ let sliceSize = FULL;
 let imageKey = "";
 let renderId = 0;
 let evaluationId = 0;
+let viewEvaluationStart = 0;
 let checkerId = 0;
 let setId = 0;
 let currentRender:
@@ -201,7 +206,6 @@ let currentRender:
       j: number;
       width: number;
       height: number;
-      fullRec2020: boolean;
     }
   | undefined;
 let currentPatches: Patch[] = [];
@@ -220,7 +224,9 @@ type ImageAnalysis = {
 };
 let imageAnalysis: ImageAnalysis | null = null;
 let activeAxis: "j" | "xy" | null = null;
-let code: Code = { j: INITIAL_J, x: 0.38, y: 0.65 };
+// Hue and disk radius stay internal coordinates. The UI exposes hue and raw
+// saturation while keeping the compressed disk mapping private.
+let code: Code = { j: INITIAL_J, x: -0.24, y: 0.30 };
 let realCode: Code = { ...code };
 let trackpadTouchPointerId: number | null = null;
 let trackpadTouchLastX = 0;
@@ -240,22 +246,19 @@ let jTrackwheelVisualHeight = 0;
 let jTrackwheelSnapHeld = false;
 let jTrackwheelDeferredDeltaY = 0;
 let jTrackwheelDeferredJ = 0;
-let jTrackwheelDeferredAcceleration = 1;
 let jTrackwheelSnapTargetValue: number | null = null;
 let trackpadTrackingActive = false;
 let selectedView: ViewId = 0;
-let fullRec2020 = false;
-let encodedReadoutMode: "ap1" | "jxy" = "ap1";
-let lastValidEncodedAp1 = "000000";
-let lastValidEncodedJxy = "000000";
-let lastEvaluationValid = false;
+const lightnessMaxima = new Map<ViewId, number>();
+let currentEncodedHex: string | undefined;
+let editingEncodedHex = false;
 let confirmedSliceRenderer: "unknown" | "webgpu" | "wasm" = "unknown";
 let previewUrl: string | undefined;
 let sliceUrl: string | undefined;
 let colorcheckerUrl: string | undefined;
 let pageClosed = false;
-let backgroundJ = 0.15;
-let realBackgroundJ = 0.15;
+let backgroundJ = 0.15 * J_HK_PEAK;
+let realBackgroundJ = backgroundJ;
 let backgroundSnap: ReturnType<typeof backgroundSnapTarget> = null;
 let backgroundTracking = false;
 let latestValueResponseId = 0;
@@ -339,7 +342,7 @@ function requestedSliceSize() {
     : FULL;
 }
 function stateKey(code = currentCode(), size = requestedSliceSize()) {
-  return `${selectedView}:${Number(fullRec2020)}:${size}:${code.j.toFixed(12)}`;
+  return `${selectedView}:${size}:${code.j.toFixed(9)}`;
 }
 function formatRgb(values: ArrayLike<number>) {
   return `(${Array.from(values, (value) => (Number.isFinite(value) ? value.toFixed(4) : "nan")).join(", ")})`;
@@ -353,23 +356,6 @@ function encodeHex(values: ArrayLike<number>) {
     .join("")
     .toUpperCase();
 }
-function encodeSrgbChannel(value: number) {
-  if (!Number.isFinite(value)) return 0;
-  const clamped = clamp01(value);
-  return clamped <= 0.0031308
-    ? 12.92 * clamped
-    : 1.055 * clamped ** (1 / 2.4) - 0.055;
-}
-function decodeSrgbChannel(value: number) {
-  if (!Number.isFinite(value)) return 0;
-  const clamped = clamp01(value);
-  return clamped <= 0.04045
-    ? clamped / 12.92
-    : ((clamped + 0.055) / 1.055) ** 2.4;
-}
-function encodeJxyHex(values: ArrayLike<number>) {
-  return encodeHex(Array.from(values, encodeSrgbChannel));
-}
 function decodeHex(value: string): [number, number, number] | undefined {
   const match = /^([0-9a-f]{6})$/i.exec(value.trim());
   if (!match) return undefined;
@@ -379,47 +365,32 @@ function decodeHex(value: string): [number, number, number] | undefined {
     parseInt(match[1].slice(4, 6), 16) / 255,
   ];
 }
-function decodeJxyHex(value: string) {
-  const encoded = decodeHex(value);
-  return encoded?.map(decodeSrgbChannel) as [number, number, number] | undefined;
+function showRec709Readout() {
+  return selectedView === 1 || selectedView === 5;
 }
-function renderEncodedLabel() {
-  const source = encodedReadoutMode === "ap1" ? "AP1" : "J′x′y′";
-  const target = encodedReadoutMode === "ap1" ? "J′x′y′" : "AP1";
-  const targetMode = encodedReadoutMode === "ap1" ? "jxy" : "ap1";
-  const targetId = encodedReadoutMode === "ap1" ? "encoded-label-jxy" : "encoded-label-ap1";
-  const switchButton = document.createElement("button");
-  switchButton.type = "button";
-  switchButton.id = targetId;
-  switchButton.className = "encoded-label-link";
-  switchButton.dataset.encodedMode = targetMode;
-  switchButton.textContent = target;
-  switchButton.setAttribute("aria-label", `Show sRGB Encoded ${target}`);
-  encodedLabel.replaceChildren(
-    document.createTextNode("sRGB Encoded "),
-    document.createTextNode(source),
-    document.createTextNode(" (→ "),
-    switchButton,
-    document.createTextNode(")"),
-  );
+function setEncodedStatus(message = "") {
+  encodedStatus.textContent = message;
+  encodedStatus.hidden = !message;
 }
-function currentEncodedHex() {
-  return encodedReadoutMode === "ap1" ? lastValidEncodedAp1 : lastValidEncodedJxy;
-}
-function updateEncodedReadout(values?: ArrayLike<number>, valid = false) {
-  if (valid && values) {
-    lastValidEncodedAp1 = encodeHex(Array.from(values).slice(10, 13));
-    lastValidEncodedJxy = encodeJxyHex(Array.from(values).slice(20, 23));
-  }
-  if (document.activeElement !== encodedValue) encodedValue.value = currentEncodedHex();
-  const modeName = encodedReadoutMode === "ap1" ? "AP1" : "normalized J′x′y′";
-  encodedValue.title = valid
-    ? `sRGB-transfer encoded scene-linear ${modeName}`
-    : `Last valid encoded ${modeName}; the current pick is unavailable`;
-  encodedValue.setAttribute("aria-label", `Six sRGB Encoded ${encodedReadoutMode === "ap1" ? "ACEScg AP1" : "J′x′y′"} hexadecimal digits`);
+function updateEncodedReadout(rgb?: ArrayLike<number>) {
+  encodedGroup.hidden = !showRec709Readout();
+  currentEncodedHex = rgb && showRec709Readout()
+    ? encodeHex(Array.from(rgb, encodeSrgb))
+    : undefined;
+  if (!editingEncodedHex) encodedValue.value = currentEncodedHex ?? "";
+  copyValue.disabled = currentEncodedHex === undefined;
 }
 function currentBackgroundJ() {
   return backgroundJ;
+}
+function jMaximum(view = selectedView) {
+  return lightnessMaxima.get(view) ?? J_HK_PEAK;
+}
+function formatJHk(value: number) {
+  return value > 100 ? String(Math.round(value)) : value.toFixed(1);
+}
+function lightnessPosition(value: number, view = selectedView) {
+  return jHkPosition(value, jMaximum(view));
 }
 function backgroundSnapTarget() {
   return nearestBackgroundJSnapTarget(
@@ -427,7 +398,27 @@ function backgroundSnapTarget() {
     code.j,
     J_REFERENCE_WHITE,
     BACKGROUND_J_SNAP_DISTANCE,
+    jMaximum(),
   );
+}
+function updateLightnessRuler() {
+  const maximum = jMaximum();
+  jNumber.disabled = !lightnessMaxima.has(selectedView);
+  jTrackwheel.setAttribute("aria-valuemax", String(maximum));
+  jTrackwheel.setAttribute("aria-valuenow", String(Math.min(code.j, maximum)));
+  jTrackwheel.dataset.maximum = String(maximum);
+  jReferenceTick.style.bottom = `${lightnessPosition(J_REFERENCE_WHITE) * 100}%`;
+  jReferenceTick.title = `J_HK ${formatJHk(J_REFERENCE_WHITE)} — 203-nit reference white`;
+  const ticks = Array.from({ length: 5 }, (_, index) => {
+    const position = index / 4;
+    const tick = document.createElement("span");
+    tick.style.setProperty("--tick", String(position));
+    tick.textContent = formatJHk(jHkFromPosition(position, maximum));
+    return tick;
+  });
+  jTicks.replaceChildren(...ticks);
+  updatePatchLocators();
+  updateBackground();
 }
 function updateBackground(projectSnap = false, clearSnap = false) {
   if (clearSnap) backgroundSnap = null;
@@ -436,8 +427,8 @@ function updateBackground(projectSnap = false, clearSnap = false) {
     backgroundJ = backgroundSnap ? backgroundSnap.value : realBackgroundJ;
   }
   backgroundStick.hidden = false;
-  backgroundStick.style.bottom = `${clamp01(backgroundJ) * 100}%`;
-  backgroundStick.title = `Background J′ ${backgroundJ.toFixed(3)}`;
+  backgroundStick.style.bottom = `${lightnessPosition(backgroundJ) * 100}%`;
+  backgroundStick.title = `Background J_HK ${formatJHk(backgroundJ)}`;
   backgroundStick.dataset.realValue = realBackgroundJ.toFixed(6);
   backgroundStick.dataset.displayValue = backgroundJ.toFixed(6);
   backgroundStick.dataset.snapTarget = backgroundSnap?.kind ?? "none";
@@ -449,7 +440,7 @@ function updateJTrackwheelVisual() {
     jTrackwheelTextureOffset *= height / jTrackwheelVisualHeight;
   jTrackwheelVisualHeight = height;
   // The trackwheel is a free physical surface. Its texture phase records raw
-  // pointer travel and is deliberately independent of accelerated/snapped J'
+  // pointer travel and is deliberately independent of accelerated or snapped lightness
   // except while a captured snap temporarily freezes the visible phase.
   // Overscan the trackwheel texture by half a tick period so the repeating pattern is
   // continuous through both clipped trackwheel edges instead of exposing a
@@ -462,29 +453,31 @@ function updateJTrackwheelVisual() {
 }
 function updatePlotLabel() {
   const interaction = trackpadTrackingActive
-    ? " mouse tracking active;"
+    ? " (mouse tracking active)"
     : trackpadTouchPointerId !== null
-      ? " touch or pen gesture active;"
-      : ";";
-  colorTrackpad.setAttribute(
-    "aria-label",
-    `Color trackpad${interaction} x’ ${code.x.toFixed(6)}, y’ ${code.y.toFixed(6)}`,
-  );
+      ? " (touch or pen gesture active)"
+      : "";
+  colorTrackpad.setAttribute("aria-label", `Color trackpad${interaction}`);
+}
+function renderPolarReadout() {
+  const saturation = rawSaturationFromDisk(code.x, code.y);
+  const hue = hueFromDisk(code.x, code.y);
+  hueValue.value = hue === undefined ? "—" : `${((Math.round(hue * 10) % 3600) / 10).toFixed(1)}°`;
+  saturationValue.value = Number.isFinite(saturation) ? saturation.toFixed(3) : "—";
 }
 function setDisplayedCode(next: Code) {
   code = {
-    j: clamp01(next.j),
-    x: clamp01(next.x),
-    y: clamp01(next.y),
+    j: Math.max(0, finite(next.j)),
+    x: clamp(next.x, -1, 1),
+    y: clamp(next.y, -1, 1),
   };
   updatePlotLabel();
-  jTrackwheel.setAttribute("aria-valuenow", code.j.toString());
-  jTrackwheel.setAttribute("aria-valuetext", code.j.toFixed(3));
+  jTrackwheel.setAttribute("aria-valuenow", String(Math.min(code.j, jMaximum())));
+  jTrackwheel.setAttribute("aria-valuetext", formatJHk(code.j));
   jTrackwheel.dataset.value = code.j.toFixed(6);
-  if (document.activeElement !== jNumber) jNumber.value = code.j.toFixed(3);
-  if (document.activeElement !== xNumber) xNumber.value = code.x.toFixed(3);
-  if (document.activeElement !== yNumber) yNumber.value = code.y.toFixed(3);
-  jCurrentIndicator.style.bottom = `${code.j * 100}%`;
+  if (document.activeElement !== jNumber) jNumber.value = formatJHk(code.j);
+  renderPolarReadout();
+  jCurrentIndicator.style.bottom = `${lightnessPosition(code.j) * 100}%`;
   colorTrackpad.dataset.realJ = realCode.j.toFixed(6);
   colorTrackpad.dataset.realX = realCode.x.toFixed(6);
   colorTrackpad.dataset.realY = realCode.y.toFixed(6);
@@ -497,14 +490,14 @@ function setDisplayedCode(next: Code) {
   drawIndicators();
 }
 function setRealCode(axis: keyof Code, value: number) {
-  const target = clamp01(value);
+  const target = axis === "j" ? Math.max(0, finite(value)) : clamp(value, -1, 1);
   realCode[axis] = target;
 }
 function setAllCode(next: Code) {
   realCode = {
-    j: clamp01(next.j),
-    x: clamp01(next.x),
-    y: clamp01(next.y),
+    j: Math.max(0, finite(next.j)),
+    x: clamp(next.x, -1, 1),
+    y: clamp(next.y, -1, 1),
   };
   setDisplayedCode(realCode);
 }
@@ -541,7 +534,7 @@ function drawIndicators() {
   indicatorContext.save();
   const [cx, cy] = point(code.x, code.y);
   drawCircle(indicatorContext, cx, cy, 7, "rgb(255 255 255 / 65%)", 2);
-  const [nx, ny] = point(0.5, 0.5);
+  const [nx, ny] = point(0, 0);
   indicatorContext.strokeStyle = "rgb(255 255 255 / 25%)";
   indicatorContext.lineWidth = 2;
   indicatorContext.beginPath();
@@ -550,11 +543,11 @@ function drawIndicators() {
   indicatorContext.moveTo(nx, ny - 8);
   indicatorContext.lineTo(nx, ny + 8);
   indicatorContext.stroke();
-  drawCircle(indicatorContext, nx, ny, PATCH_ENTRY_RADIUS * scale, "rgb(245 193 93 / 30%)", 1.5);
+  drawCircle(indicatorContext, nx, ny, PATCH_ENTRY_RADIUS * scale / 2, "rgb(245 193 93 / 30%)", 1.5);
   currentPatches.forEach((patch, patchIndex) => {
     const [px, py] = point(patch.x, patch.y);
     const active = activeTarget?.kind === "patch" && activeTarget.index === patchIndex;
-    drawCircle(indicatorContext, px, py, PATCH_ENTRY_RADIUS * scale,
+    drawCircle(indicatorContext, px, py, PATCH_ENTRY_RADIUS * scale / 2,
       active ? "rgb(190 220 255 / 78%)" : "rgb(190 220 255 / 26%)", active ? 2 : 1.5);
   });
   if (imageAnalysis?.ellipse) {
@@ -579,10 +572,10 @@ function drawIndicators() {
     indicatorContext.fill();
   }
   if (activeTarget?.kind === "neutral")
-    drawCircle(indicatorContext, nx, ny, PATCH_ENTRY_RADIUS * scale, "rgb(245 193 93 / 78%)", 2);
+    drawCircle(indicatorContext, nx, ny, PATCH_ENTRY_RADIUS * scale / 2, "rgb(245 193 93 / 78%)", 2);
   if (activeTarget?.kind === "average" && imageAverage) {
     const [ax, ay] = point(imageAverage.x, imageAverage.y);
-    drawCircle(indicatorContext, ax, ay, PATCH_ENTRY_RADIUS * scale, "rgb(255 203 93 / 96%)", 2);
+    drawCircle(indicatorContext, ax, ay, PATCH_ENTRY_RADIUS * scale / 2, "rgb(255 203 93 / 96%)", 2);
   }
   colorTrackpad.dataset.indicatorPatchCount = String(currentPatches.length);
   indicatorContext.restore();
@@ -591,16 +584,17 @@ function invalidatePendingSet() {
   // A hex import must not overwrite newer pointer or Background input.
   // Advancing the request token marks an eventual worker response as stale.
   setId += 1;
+  setEncodedStatus();
 }
 function updatePatchLocators() {
   const patch = activePatch === null ? undefined : currentPatches[activePatch];
   jStick.hidden = patch === undefined;
   if (patch) {
-    jStick.style.bottom = `${patch.j * 100}%`;
+    jStick.style.bottom = `${lightnessPosition(patch.j) * 100}%`;
   }
   jImageStick.hidden = imageAverage === null;
-  if (imageAverage) jImageStick.style.bottom = `${imageAverage.j * 100}%`;
-  jCurrentIndicator.style.bottom = `${code.j * 100}%`;
+  if (imageAverage) jImageStick.style.bottom = `${lightnessPosition(imageAverage.j) * 100}%`;
+  jCurrentIndicator.style.bottom = `${lightnessPosition(code.j) * 100}%`;
   const pickedColor = !patch && activeTarget?.kind === "average";
   colorName.classList.toggle("is-hidden", !patch && !pickedColor);
   colorName.classList.toggle("picked-color", pickedColor);
@@ -610,7 +604,7 @@ function updatePatchLocators() {
 function updatePatchCandidate(applySnap = true, allowJSnap = false) {
   const real = currentRealCode();
   const patchPoints = currentPatches.map((patch) => ({ x: patch.x, y: patch.y }));
-  const candidate = nearestSnapTarget(real.x, real.y, patchPoints, { x: 0.5, y: 0.5 }, imageAverage ? { x: imageAverage.x, y: imageAverage.y } : undefined);
+  const candidate = nearestSnapTarget(real.x, real.y, patchPoints, { x: 0, y: 0 }, imageAverage ? { x: imageAverage.x, y: imageAverage.y } : undefined);
   if (candidate?.kind === "neutral") {
     activeTarget = candidate;
     activePatch = null;
@@ -633,7 +627,7 @@ function updatePatchCandidate(applySnap = true, allowJSnap = false) {
   }
   colorTrackpad.dataset.snapTarget =
     activeTarget?.kind === "patch"
-      ? `patch:${activeTarget.index}`
+      ? `patch:${currentPatches[activeTarget.index].sourceIndex}`
       : activeTarget?.kind ?? "none";
   const jTarget = nearestJSnapTarget(
     real.j,
@@ -641,6 +635,7 @@ function updatePatchCandidate(applySnap = true, allowJSnap = false) {
     J_REFERENCE_WHITE,
     J_SNAP_DISTANCE,
     imageAverage?.j,
+    jMaximum(),
   );
   colorTrackpad.dataset.jSnapTarget = jTarget?.kind ?? "none";
   colorTrackpad.dataset.colorcheckerRingCount = String(currentPatches.length);
@@ -655,6 +650,7 @@ function updatePatchCandidate(applySnap = true, allowJSnap = false) {
       code,
       imageAverage?.j,
       allowJSnap,
+      jMaximum(),
     );
     if (allowJSnap && jTarget && Math.abs(projected.j - real.j) > 1e-12)
       jSnapValue = jTarget.value;
@@ -664,26 +660,17 @@ function updatePatchCandidate(applySnap = true, allowJSnap = false) {
 }
 function displayValues(values: Float64Array) {
   const valid = values[0] > 0.5;
-  lastEvaluationValid = valid;
-  linearValue.textContent = valid ? formatRgb(values.slice(1, 4)) : "Unavailable";
-  updateEncodedReadout(values, valid);
-  preview.classList.toggle("preview-unavailable", !valid);
-  // Keep the last decoded PNG visible while the replacement is encoded and
-  // decoded. The invalid-state diagnostic cross is embedded in that PNG.
-  preview.dataset.previewReady = "pending";
-  preview.dataset.valid = String(valid);
-  preview.setAttribute("aria-label", `${valid ? "Picked color" : "Out-of-gamut color"}; ${VIEW_NAMES[selectedView]}. Choose view transform`);
+  const rgb = selectedView >= 5 ? values.slice(26, 29) : values.slice(1, 4);
+  linearValue.textContent = valid ? formatRgb(rgb) : "Unavailable";
   updateBackground();
 }
 function evaluationIsCurrent(response: EvaluateResponse | PreviewResponse) {
   return !pageClosed && response.id === evaluationId && response.profile === selectedView &&
-    response.fullRec2020 === fullRec2020 &&
-    response.j === code.j && response.fittedRadiusX === code.x && response.fittedRadiusY === code.y &&
+    response.j === code.j && response.x === code.x && response.y === code.y &&
     Math.abs(response.backgroundJ - currentBackgroundJ()) < 1e-12;
 }
 function responseBelongsToCurrentView(response: EvaluateResponse | PreviewResponse) {
-  return !pageClosed && response.profile === selectedView &&
-    response.fullRec2020 === fullRec2020;
+  return !pageClosed && response.profile === selectedView && response.id >= viewEvaluationStart;
 }
 function responseMayAdvanceDuringGesture(response: EvaluateResponse | PreviewResponse) {
   if (jTrackwheelSnapHeld) return false;
@@ -710,10 +697,12 @@ async function displayPreview(response: PreviewResponse) {
     previewUrl = url;
     preview.dataset.view = String(response.profile);
     preview.dataset.imageGeneration = String(response.id);
-    preview.dataset.imageCode = JSON.stringify([response.j, response.fittedRadiusX, response.fittedRadiusY, response.backgroundJ]);
+    preview.dataset.imageCode = JSON.stringify([response.j, response.x, response.y, response.backgroundJ]);
     preview.classList.toggle("preview-unavailable", !response.valid);
     preview.dataset.valid = String(response.valid);
     preview.dataset.previewReady = response.valid ? "valid" : "invalid";
+    preview.setAttribute("aria-label", `${response.valid ? "Picked color" : "Out-of-gamut color"}. ${VIEW_NAMES[selectedView]}. Choose view transform`);
+    updateEncodedReadout(response.valid ? response.rgb : undefined);
     previewStatus.hidden = true;
     if (previousUrl) URL.revokeObjectURL(previousUrl);
   } catch {
@@ -742,16 +731,15 @@ function queuePreview(response: PreviewResponse) {
 async function displaySlice(response: RenderResponse, key: string) {
   if (!currentRender || currentRender.id !== response.id) return;
   if (jTrackwheelSnapHeld) {
-    // A render may finish while the J' snap hold deliberately freezes the
+    // A render may finish while the lightness snap hold deliberately freezes the
     // visible slice. Release ownership so the first post-hold schedule can
-    // request the current J' again.
+    // request the current lightness again.
     currentRender = undefined;
     colorTrackpad.setAttribute("aria-busy", "true");
     return;
   }
   const url = URL.createObjectURL(new Blob([response.png], { type: "image/png" }));
   const nextImage = new Image(response.width, response.height);
-  nextImage.alt = "J’, x’, and y’ gamut slice";
   nextImage.src = url;
   try {
     await nextImage.decode();
@@ -770,8 +758,7 @@ async function displaySlice(response: RenderResponse, key: string) {
     const mayAdvanceGesture = activeAxis === "j";
     const exactState = stateKey(currentCode(), response.width) === key;
     const settledSize = requestedSliceSize();
-    if (pageClosed || response.profile !== selectedView || response.fullRec2020 !== fullRec2020 ||
-      (!mayAdvanceGesture && (!exactState || response.width !== settledSize))) {
+    if (pageClosed || response.profile !== selectedView || (!mayAdvanceGesture && (!exactState || response.width !== settledSize))) {
       URL.revokeObjectURL(url);
       currentRender = undefined;
       if (!pageClosed) requestRender();
@@ -781,7 +768,6 @@ async function displaySlice(response: RenderResponse, key: string) {
     gamutSliceImage.src = url;
     gamutSliceImage.dataset.renderer = response.renderer;
     gamutSliceImage.dataset.view = String(response.profile);
-    gamutSliceImage.dataset.fullRec2020 = String(response.fullRec2020);
     gamutSliceImage.dataset.imageGeneration = String(response.id);
     gamutSliceImage.dataset.imageCode = JSON.stringify([response.j]);
     if (response.renderer === "webgpu") confirmedSliceRenderer = "webgpu";
@@ -793,6 +779,7 @@ async function displaySlice(response: RenderResponse, key: string) {
     currentRender = undefined;
     colorTrackpad.setAttribute("aria-busy", "false");
     plotStatus.hidden = true;
+    updateColorcheckerVisibility();
     if (previousUrl) URL.revokeObjectURL(previousUrl);
     requestRender();
   } catch {
@@ -810,15 +797,15 @@ async function displaySlice(response: RenderResponse, key: string) {
 function requestEvaluate() {
   const code = currentCode();
   const id = ++evaluationId;
+  preview.dataset.previewReady = "pending";
   evaluatorWorker.postMessage({
     kind: "evaluate",
     id,
     profile: currentProfile(),
     j: code.j,
-    fittedRadiusX: code.x,
-    fittedRadiusY: code.y,
+    x: code.x,
+    y: code.y,
     backgroundJ: currentBackgroundJ(),
-    fullRec2020,
   });
 }
 function requestRender() {
@@ -826,6 +813,8 @@ function requestRender() {
   const code = currentCode();
   const key = stateKey(code, size);
   if (imageKey === key && sliceSize === size) {
+    colorTrackpad.setAttribute("aria-busy", "false");
+    plotStatus.hidden = true;
     return;
   }
   colorTrackpad.setAttribute("aria-busy", "true");
@@ -834,9 +823,9 @@ function requestRender() {
   // stale response discarded during a gesture could block the latest request.
   if (currentRender) {
     if (currentRender.key === key && currentRender.profile === selectedView &&
-        currentRender.width === size && currentRender.fullRec2020 === fullRec2020)
+        currentRender.width === size)
       return;
-    // During a live J' gesture, let the worker finish one frame and let
+    // During a live lightness gesture, let the worker finish one frame and let
     // displaySlice() enqueue the newest key afterward. Cancelling every
     // pointer sample starves the worker under rapid movement.
     if (activeAxis === "j") return;
@@ -844,7 +833,7 @@ function requestRender() {
     currentRender = undefined;
   }
   const id = ++renderId;
-  currentRender = { id, key, profile: selectedView, j: code.j, width: size, height: size, fullRec2020 };
+  currentRender = { id, key, profile: selectedView, j: code.j, width: size, height: size };
   sliceWorker.postMessage({
     kind: "render",
     id,
@@ -852,41 +841,33 @@ function requestRender() {
     j: code.j,
     width: size,
     height: size,
-    fullRec2020,
   });
 }
 function schedule() {
   // Pointer events can arrive faster than animation frames. The workers
   // already coalesce and cancel stale requests, so submit the newest state
-  // immediately rather than waiting for rAF; this keeps J'/XY gestures live
+  // immediately rather than waiting for rAF; this keeps lightness and trackpad gestures live
   // even during fast drags while retaining bounded worker work.
   requestEvaluate();
   requestRender();
 }
 function parsePatches(values: Float64Array) {
   if (values.length !== PATCH_NAMES.length * 7) return;
-  const hadPatches = currentPatches.length > 0;
   const patches: Patch[] = [];
   for (let i = 0; i < PATCH_NAMES.length; i++) {
     const o = i * 7;
+    if (values[o + 6] <= 0.5) continue;
     patches.push({
+      sourceIndex: i,
       name: PATCH_NAMES[i],
-      j: clamp01(values[o]),
-      x: clamp01(values[o + 1]),
-      y: clamp01(values[o + 2]),
-      color: [values[o + 3], values[o + 4], values[o + 5]],
-      available: values[o + 6] > 0.5,
+      j: values[o],
+      x: clamp(values[o + 1], -1, 1),
+      y: clamp(values[o + 2], -1, 1),
     });
   }
   currentPatches = patches;
   activePatch = null;
   activeTarget = null;
-  if (hadPatches) {
-    updatePatchCandidate(false);
-  } else {
-    colorTrackpad.dataset.snapTarget = "none";
-    colorTrackpad.dataset.jSnapTarget = "none";
-  }
   colorTrackpad.dataset.colorcheckerRingCount = String(currentPatches.length);
   updatePatchLocators();
   // The initial canvas was painted before the asynchronous ColorChecker
@@ -897,12 +878,15 @@ function parsePatches(values: Float64Array) {
 function requestPatches(reset = false) {
   if (reset) {
     currentPatches = [];
+    delete gamutColorcheckerImage.dataset.view;
     activePatch = null;
     activeTarget = null;
     colorTrackpad.dataset.snapTarget = "none";
     colorTrackpad.dataset.jSnapTarget = "none";
     colorTrackpad.dataset.colorcheckerRingCount = "0";
+    updateColorcheckerVisibility();
     updatePatchLocators();
+    drawIndicators();
   }
   const id = ++checkerId;
   checkerWorker.postMessage({
@@ -927,43 +911,58 @@ async function displayColorchecker(response: ColorCheckerResponse) {
     gamutColorcheckerImage.src = url;
     gamutColorcheckerImage.dataset.view = String(response.profile);
     colorcheckerUrl = url;
+    updateColorcheckerVisibility();
     if (previous) URL.revokeObjectURL(previous);
   } catch {
     URL.revokeObjectURL(url);
   }
 }
+function updateColorcheckerVisibility() {
+  const view = String(selectedView);
+  gamutColorcheckerImage.hidden = gamutColorcheckerImage.dataset.view !== view || gamutSliceImage.dataset.view !== view;
+}
 function chooseView(view: ViewId) {
+  closeViewMenu(true);
+  if (view === selectedView) return;
   cancelTrackpadTracking();
   finishJTrackwheelInteraction(false);
   finishPreviewDrag(false);
   if (imageTrackingActive) finishImageTracking();
+  invalidatePendingSet();
   selectedView = view;
-  preview.title = `${VIEW_NAMES[view]} — click to change view`;
+  viewEvaluationStart = evaluationId + 1;
+  editingEncodedHex = false;
+  updateEncodedReadout();
+  rgbLabel.textContent = view === 5 ? "Linear Rec.709"
+    : view === 6 || view === 7 ? "Linear P3-D65"
+    : view === 8 ? "Linear Rec.2020"
+    : "Linear ACEScg";
+  linearValue.textContent = "Updating…";
+  preview.title = `${VIEW_NAMES[view]} (click to change view)`;
   viewButtons.forEach(button => button.setAttribute("aria-checked", String(Number(button.dataset.view) === view)));
-  closeViewMenu(true);
-  // No coordinate conversion, marker reload, snap projection, or background edit.
+  if (currentRender) {
+    sliceWorker.postMessage({ kind: "cancel-render", id: currentRender.id });
+    currentRender = undefined;
+  }
+  plotStatus.textContent = "Updating gamut slice…";
+  plotStatus.hidden = false;
+  previewStatus.textContent = "Updating preview…";
+  previewStatus.hidden = false;
+  imageAverage = null;
+  imageAnalysis = null;
+  clearImageLoupe();
+  imageStats.textContent = "";
+  drawImageOverlay();
+  requestPatches(true);
+  updateLightnessRuler();
+  // Keep the selected coordinates unchanged while loading mode-specific data.
   schedule();
-  requestPatches();
   if (imagePrepared) {
     requestImagePreview();
     requestImageSample();
   }
 }
 
-function setRec2020AuthoringOptions(nextFull: boolean) {
-  fullRec2020 = nextFull;
-  fullRec2020Toggle.textContent = fullRec2020 ? "Rec.2020" : "Rec.2020 (P3-D65 Limited)";
-  fullRec2020Toggle.title = fullRec2020
-    ? "Using full Rec.2020 authoring; click for P3-D65-limited Rec.2020"
-    : "Using P3-D65-limited Rec.2020 authoring; click for full Rec.2020";
-  fullRec2020Toggle.setAttribute("aria-label", fullRec2020
-    ? "Rec.2020; click to switch to P3-D65-limited Rec.2020"
-    : "Rec.2020 (P3-D65 Limited); click to switch to full Rec.2020");
-  imageKey = "";
-  currentRender = undefined;
-  schedule();
-}
-fullRec2020Toggle.addEventListener("click", () => setRec2020AuthoringOptions(!fullRec2020));
 function closeViewMenu(restoreFocus = false) {
   viewMenu.hidden = true;
   preview.setAttribute("aria-expanded", "false");
@@ -980,35 +979,17 @@ function openViewMenu() {
   viewButtons.find(button => Number(button.dataset.view) === selectedView)?.focus({ preventScroll: true });
 }
 function setFromHex() {
+  if (!showRec709Readout()) return;
   cancelTrackpadTracking();
   finishJTrackwheelInteraction(false);
   finishPreviewDrag(false);
   const decoded = decodeHex(encodedValue.value);
-  if (!decoded) {
-    encodedValue.setCustomValidity("Enter exactly six hexadecimal digits.");
-    encodedValue.reportValidity();
-    return;
-  }
-  encodedValue.setCustomValidity("");
-  if (encodedReadoutMode === "jxy") {
-    // J′x′y′ mode edits the normalized Rec.2020-authored coordinates directly. The
-    // inverse sRGB transfer recovers each channel before clamping to the
-    // picker domain; this path intentionally does not create a snap target.
-    const coordinates = decodeJxyHex(encodedValue.value);
-    if (!coordinates) return;
-    invalidatePendingSet();
-    realCode = { j: coordinates[0], x: coordinates[1], y: coordinates[2] };
-    setAllCode(realCode);
-    activePatch = null;
-    activeTarget = null;
-    colorTrackpad.dataset.snapTarget = "none";
-    colorTrackpad.dataset.jSnapTarget = "none";
-    updatePatchLocators();
-    drawIndicators();
-    schedule();
-    return;
-  }
   const id = ++setId;
+  if (!decoded) {
+    setEncodedStatus("Enter six hexadecimal digits.");
+    return;
+  }
+  setEncodedStatus("Checking color…");
   evaluatorWorker.postMessage({
     kind: "set",
     id,
@@ -1016,7 +997,6 @@ function setFromHex() {
     red: decoded[0],
     green: decoded[1],
     blue: decoded[2],
-    fullRec2020,
   });
 }
 
@@ -1061,7 +1041,7 @@ function defaultReferenceWhiteEncodedAsLinear203(format: string, summary?: any):
   const normalizedFormat = String(summary?.format ?? format).toLowerCase();
   // Checked means the prepared display-linear source stores 203-nit reference
   // white as 2.03, so it must be divided back to the application's 1.0-white
-  // boundary before inverse ACES. Scene-reference ACES EXR bypasses this flag.
+  // boundary before picker analysis. Scene-reference ACES EXR bypasses this flag.
   if (normalizedFormat === "exr") return false;
   if (normalizedFormat === "dng") return false;
   if (summary?.gainmap_confirmed) return true;
@@ -1098,7 +1078,7 @@ function updateImageUnitsHelp() {
     return;
   }
   imageReferenceWhiteHelp.textContent = imageReferenceWhite203Control.checked
-    ? "Divide by 2.03 before the inverse view transform."
+    ? "Divide by 2.03 before picker analysis."
     : "Use linear 1.0 as reference white.";
 }
 
@@ -1724,6 +1704,10 @@ imageViewport.addEventListener("pointercancel", event => { if (event.pointerId =
             response.id === checkerId) ||
           (response.operation === "set" && response.id === setId));
       if (!current) return;
+      if (response.operation === "set") {
+        setEncodedStatus("Could not check the color.");
+        return;
+      }
       if (response.operation === "preview") {
         previewStatus.textContent = "Preview encoding failed; previous image retained.";
         previewStatus.hidden = false;
@@ -1740,28 +1724,26 @@ imageViewport.addEventListener("pointercancel", event => { if (event.pointerId =
     }
     if (response.kind === "colorchecker") {
       if (response.id === checkerId && response.profile === selectedView) {
+        for (const [view, maximum] of response.jMaxima) {
+          if (Number.isFinite(maximum) && maximum >= J_REFERENCE_WHITE) lightnessMaxima.set(view, maximum);
+        }
+        updateLightnessRuler();
         parsePatches(response.points);
         void displayColorchecker(response);
       }
       return;
     }
     if (response.kind === "set") {
-      if (
-        response.id !== setId ||
-        response.values.length < 4
-      )
+      if (response.id !== setId || response.profile !== selectedView || pageClosed) return;
+      const [valid, j, x, y] = response.values;
+      if (!(valid > 0.5 && [j, x, y].every(Number.isFinite))) {
+        setEncodedStatus("This color is unavailable in this view.");
         return;
-      setAllCode({
-        j: response.values[1],
-        x: response.values[2],
-        y: response.values[3],
-      });
-      if (response.values[0] > 0.5) updatePatchCandidate(false);
-      else {
-        activePatch = null;
-        activeTarget = null;
-        updatePatchLocators();
       }
+      setEncodedStatus();
+      editingEncodedHex = false;
+      setAllCode({ j, x, y });
+      updatePatchCandidate(false);
       schedule();
       return;
     }
@@ -1784,7 +1766,7 @@ imageViewport.addEventListener("pointercancel", event => { if (event.pointerId =
         response.profile !== render.profile ||
         response.width !== render.width ||
         response.height !== render.height ||
-        response.j !== render.j || response.fullRec2020 !== render.fullRec2020
+        response.j !== render.j
       )
         return;
       void displaySlice(response, render.key);
@@ -1806,7 +1788,6 @@ function beginJTrackwheelMotion(event: PointerEvent, surface: "trackwheel" | "pa
   jTrackwheelSnapHeld = false;
   jTrackwheelDeferredDeltaY = 0;
   jTrackwheelDeferredJ = realCode.j;
-  jTrackwheelDeferredAcceleration = 1;
   jTrackwheelSnapTargetValue = null;
   activeAxis = "j";
   jTrackwheelSurface = surface;
@@ -1838,19 +1819,19 @@ function applyJTrackwheelMotion(event: PointerEvent) {
   jTrackwheelLastTime = eventTime;
   if (deltaX === 0 && deltaY === 0) return;
   const acceleration = trackMotionAcceleration(Math.hypot(velocity.x, velocity.y));
-  jTrackwheelDeferredAcceleration = acceleration;
   if (jTrackwheelSnapHeld) {
     jTrackwheelDeferredDeltaY += deltaY;
-    jTrackwheelDeferredJ = trackwheelDelta(
+    jTrackwheelDeferredJ = trackwheelJHkDelta(
       jTrackwheelDeferredJ,
       deltaY,
       rect.height,
       TRACK_SENSITIVITY,
       acceleration,
+      jMaximum(),
     );
     jTrackwheel.dataset.deferredDeltaY = jTrackwheelDeferredDeltaY.toFixed(6);
     if (jTrackwheelSnapTargetValue !== null &&
-        Math.abs(jTrackwheelDeferredJ - jTrackwheelSnapTargetValue) > J_SNAP_DISTANCE) {
+        Math.abs(lightnessPosition(jTrackwheelDeferredJ) - lightnessPosition(jTrackwheelSnapTargetValue)) > J_SNAP_DISTANCE) {
       // The hidden accelerated position has left the captured snap band. Make
       // the frozen trackwheel catch up by the complete deferred pointer distance,
       // then return to ordinary live tracking for the rest of the gesture.
@@ -1881,17 +1862,18 @@ function applyJTrackwheelMotion(event: PointerEvent) {
   jTrackwheelTextureOffset += deltaY;
   invalidatePendingSet();
   activeAxis = "j";
-  setRealCode(
+  if (deltaY !== 0) setRealCode(
     "j",
-    trackwheelDelta(
+    trackwheelJHkDelta(
       realCode.j,
       deltaY,
       rect.height,
       TRACK_SENSITIVITY,
       acceleration,
+      jMaximum(),
     ),
   );
-  // J′ snapping is meaningful only when the trackwheel actually changes J′. A
+  // Lightness snapping applies when the trackwheel changes lightness. A
   // horizontal-only pointer move contributes to acceleration but must not
   // project a nearby ruler target. Numeric, keyboard, and programmatic
   // updates intentionally pass the default false.
@@ -1936,7 +1918,6 @@ function finishJTrackwheelInteraction(scheduleFinal = true) {
   jTrackwheelSnapHeld = false;
   jTrackwheelDeferredDeltaY = 0;
   jTrackwheelDeferredJ = realCode.j;
-  jTrackwheelDeferredAcceleration = 1;
   jTrackwheelSnapTargetValue = null;
   jTrackwheel.dataset.tracking = "idle";
   jTrackwheel.dataset.trackingSurface = "none";
@@ -1945,7 +1926,7 @@ function finishJTrackwheelInteraction(scheduleFinal = true) {
   jTrackwheelBody.classList.remove("is-tracking");
   if (!wasActive) return;
   activeAxis = null;
-  jNumber.value = code.j.toFixed(3);
+  jNumber.value = formatJHk(code.j);
   if (scheduleFinal) schedule();
 }
 jTrackwheelBody.addEventListener("pointerdown", (event) => {
@@ -2037,54 +2018,35 @@ jTrackwheel.addEventListener("keydown", (event) => {
   finishJTrackwheelInteraction(false);
   invalidatePendingSet();
   activeAxis = "j";
-  setRealCode("j", event.key === "Home" ? 0 : event.key === "End" ? 1 : realCode.j + delta);
+  const position = event.key === "Home" ? 0 : event.key === "End" ? 1 : lightnessPosition(realCode.j) + delta;
+  setRealCode("j", jHkFromPosition(position, jMaximum()));
   updatePatchCandidate();
   activeAxis = null;
   schedule();
 });
 
 function applyJNumber(format = false) {
-  const value = Number(jNumber.value);
+  const value = jNumber.valueAsNumber;
   if (!Number.isFinite(value)) {
-    if (format) jNumber.value = code.j.toFixed(3);
+    if (format) jNumber.value = formatJHk(realCode.j);
     return;
   }
   finishJTrackwheelInteraction(false);
   invalidatePendingSet();
   activeAxis = "j";
-  setRealCode("j", value);
+  // Clamp edits only. Rounding and view changes can put the displayed
+  // number above this view's exact limit.
+  setRealCode("j", clamp(value, 0, jMaximum()));
   updatePatchCandidate();
   activeAxis = null;
-  if (format) jNumber.value = code.j.toFixed(3);
+  if (format) jNumber.value = formatJHk(realCode.j);
   schedule();
 }
 jNumber.addEventListener("input", () => applyJNumber());
 jNumber.addEventListener("change", () => applyJNumber(true));
 jNumber.addEventListener("blur", () => {
-  jNumber.value = code.j.toFixed(3);
+  jNumber.value = formatJHk(realCode.j);
 });
-
-function applyCoordinateNumber(axis: "x" | "y", input: HTMLInputElement, format = false) {
-  const value = Number(input.value);
-  if (!Number.isFinite(value)) {
-    if (format) input.value = code[axis].toFixed(3);
-    return;
-  }
-  cancelTrackpadTracking();
-  invalidatePendingSet();
-  setRealCode(axis, value);
-  // Numeric coordinate edits may update candidate diagnostics, but never
-  // project onto a Cartesian snap target. Pointer movement owns snapping.
-  updatePatchCandidate(false);
-  setDisplayedCode(realCode);
-  if (format) input.value = code[axis].toFixed(3);
-  schedule();
-}
-for (const [axis, input] of [["x", xNumber], ["y", yNumber]] as const) {
-  input.addEventListener("input", () => applyCoordinateNumber(axis, input));
-  input.addEventListener("change", () => applyCoordinateNumber(axis, input, true));
-  input.addEventListener("blur", () => { input.value = code[axis].toFixed(3); });
-}
 
 function applyTrackpadPointer(event: PointerEvent) {
   const point = slicePoint(event.clientX, event.clientY, gamutSliceImage.getBoundingClientRect());
@@ -2250,7 +2212,7 @@ function applyPreviewDrag(event: PointerEvent) {
   previewDragging = true;
   preview.dataset.tracking = "active";
   const acceleration = trackMotionAcceleration(Math.hypot(velocity.x, velocity.y));
-  realBackgroundJ = trackwheelDelta(realBackgroundJ, dy, rect.height, TRACK_SENSITIVITY, acceleration);
+  realBackgroundJ = trackwheelJHkDelta(realBackgroundJ, dy, rect.height, TRACK_SENSITIVITY, acceleration, jMaximum());
   invalidatePendingSet();
   // A real Background gesture is the only operation allowed to create a snap.
   updateBackground(true);
@@ -2334,32 +2296,32 @@ window.addEventListener("pageshow", () => {
   if (pageClosed) { pageClosed = false; schedule(); }
 });
 copyValue.addEventListener("click", async () => {
+  if (currentEncodedHex === undefined) return;
   try {
-    await navigator.clipboard?.writeText(encodedValue.value);
+    await navigator.clipboard.writeText(currentEncodedHex);
   } catch {
     encodedValue.focus();
     encodedValue.select();
   }
+});
+encodedValue.addEventListener("input", () => {
+  editingEncodedHex = true;
+  invalidatePendingSet();
 });
 setValue.addEventListener("click", setFromHex);
 encodedValue.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
     setFromHex();
+  } else if (event.key === "Escape") {
+    invalidatePendingSet();
+    editingEncodedHex = false;
+    encodedValue.value = currentEncodedHex ?? "";
   }
-});
-encodedLabel.addEventListener("click", (event) => {
-  const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-encoded-mode]");
-  if (!target) return;
-  encodedReadoutMode = target.dataset.encodedMode === "jxy" ? "jxy" : "ap1";
-  renderEncodedLabel();
-  updateEncodedReadout(undefined, lastEvaluationValid);
 });
 
 setAllCode(code);
-renderEncodedLabel();
 updateEncodedReadout();
-setRec2020AuthoringOptions(fullRec2020);
 paintCheckerboard();
 drawIndicators();
 colorTrackpad.dataset.trackpadTracking = "idle";
@@ -2367,10 +2329,7 @@ jTrackwheel.dataset.tracking = "idle";
 jTrackwheel.dataset.snapHeld = "false";
 jTrackwheel.dataset.deferredDeltaY = "0";
 imageViewport.dataset.tracking = "idle";
-jReferenceTick.style.bottom = `${J_REFERENCE_WHITE * 100}%`;
-jReferenceTick.title = `203 nits HDR white — J\u2032 ${J_REFERENCE_WHITE.toFixed(6)}`;
-realBackgroundJ = 0.15;
-updateBackground();
+updateLightnessRuler();
 requestPatches(true);
 requestEvaluate();
 requestRender();

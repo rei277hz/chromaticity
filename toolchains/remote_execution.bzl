@@ -81,3 +81,21 @@ remote_execution_platforms = rule(
     impl = _platforms_impl,
     attrs = {"platforms": attrs.list(attrs.dep(providers = [ExecutionPlatformInfo]))},
 )
+
+def register_remote_platforms():
+    """Register the same remote platform for builds and the download-only preflight."""
+    remote_execution_platform(
+        name = "linux",
+        constraints = [
+            "prelude//cpu:x86_64",
+            "prelude//os:linux",
+        ],
+        properties = platform_properties(),
+        visibility = ["PUBLIC"],
+    )
+
+    remote_execution_platforms(
+        name = "platforms",
+        platforms = [":linux"],
+        visibility = ["PUBLIC"],
+    )

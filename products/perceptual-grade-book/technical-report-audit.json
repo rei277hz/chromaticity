@@ -4,7 +4,7 @@
     {
       "path": "README.md",
       "scope": "shared",
-      "review": "Introduces the shared model, the Blender extension and the Resolve DCTLs, and links both language editions of the Blender and Resolve manual.",
+      "review": "Introduces the Blender reference and the Resolve A02 DCTL, and links both language editions of the Blender and Resolve manual.",
       "evidence": [
         "products/perceptual-grade-next-blender/README.md",
         "products/perceptual-grade-next-blender/src/features/grade/host.py"
@@ -19,7 +19,7 @@
         "products/perceptual-grade-dctl/src/linear.dctlh",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -36,44 +36,44 @@
     {
       "path": "theory/tone.md",
       "scope": "shared",
-      "review": "Explains the saturation-preserving Tone curve, landmark construction, and product-specific evaluation boundaries.",
+      "review": "Explains the reference Tone curve, the A02 exact spline and the different handling of black levels and saturation.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "libraries/perceptual-grade-reference/src/unified_chroma.py",
-        "products/perceptual-grade-dctl/src/cone_tone_stage.dctlh",
-        "products/perceptual-grade-dctl/src/jc_tone_curve.dctlh",
+        "products/perceptual-grade-dctl/src/tone.dctlh",
+        "products/perceptual-grade-dctl/src/chart.dctlh",
         "products/perceptual-grade-next-blender/src/kernel/tone_ui.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_tone_ui.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
       "path": "theory/color.md",
       "scope": "shared",
-      "review": "Defines six-anchor Warp with shared Neutral Protection, full-strength Adaptance translation, Appearance chroma mapping, certified per-grade projection, and the analytic conservative invertibility witness.",
+      "review": "Distinguishes A02 hue, density, toning and exposure from Blender Warp, Adaptance, Appearance and the certified invertibility witness.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "libraries/perceptual-grade-reference/src/warp6.py",
         "products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean",
         "products/perceptual-grade-next-blender/proofs/PerceptualGrade/GradeCurves.lean",
-        "products/perceptual-grade-dctl/src/adaptation.dctlh",
+        "products/perceptual-grade-dctl/src/grade.dctlh",
         "products/perceptual-grade-dctl/src/appearance.dctlh",
-        "products/perceptual-grade-dctl/src/warp6.dctlh",
+        "products/perceptual-grade-dctl/src/warp.dctlh",
         "products/perceptual-grade-next-blender/src/kernel/warp6.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
       "path": "theory/evaluation.md",
       "scope": "shared",
-      "review": "Describes the common grading stages, open-range Blender Stack handoffs, and shared RGB gamut compression.",
+      "review": "Describes Blender Stack handoffs and the open and gamut-limited A02 paths through the DCTL.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "libraries/perceptual-grade-reference/src/stack.py",
-        "products/perceptual-grade-dctl/src/cone_chart.dctlh",
-        "products/perceptual-grade-dctl/src/cone_output.dctlh",
+        "products/perceptual-grade-dctl/src/chart.dctlh",
+        "products/perceptual-grade-dctl/src/output.dctlh",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "products/perceptual-grade-next-blender/src/features/grade/stack/lut_cpu.py",
         "products/perceptual-grade-next-blender/src/features/grade/stack/lut_gpu.py",
@@ -82,23 +82,23 @@
         "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py",
         "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies RGB deficits, independent CMY controls, the parametric shoulder, and the hard limit.",
+      "review": "Specifies RGB deficits, the A02 quadratic shoulder with shared Limit, the reference power shoulder and hard clipping.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/output.py",
         "products/perceptual-grade-next-blender/src/kernel/output.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
-        "products/perceptual-grade-dctl/src/cone_output.dctlh",
+        "products/perceptual-grade-dctl/src/output.dctlh",
         "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py",
         "products/perceptual-grade-next-blender/tools/template_build/output_graph.py",
         "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -119,10 +119,14 @@
     {
       "path": "development/architecture.md",
       "scope": "shared",
-      "review": "Documents the shared reference model, serial Resolve DCTL stages, and Blender runtime ownership, lifecycle, and publication boundaries.",
+      "review": "Documents the A02 transform in one Resolve DCTL and Blender runtime ownership, lifecycle and publication boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
-        "products/perceptual-grade-dctl/src/cone_output.dctlh",
+        "products/perceptual-grade-dctl/src/grade.dctlh",
+        "products/perceptual-grade-dctl/src/warp.dctlh",
+        "products/perceptual-grade-dctl/src/tone.dctlh",
+        "products/perceptual-grade-dctl/src/appearance.dctlh",
+        "products/perceptual-grade-dctl/src/output.dctlh",
         "products/perceptual-grade-next-blender/src/features/grade/host.py",
         "products/perceptual-grade-next-blender/src/runtime/scheduler.py",
         "products/perceptual-grade-next-blender/src/features/vectorscope/runtime.py",
@@ -132,7 +136,7 @@
         "products/perceptual-grade-next-blender/tests/runtime/test_vectorscope.py",
         "products/perceptual-grade-next-blender/tests/runtime/test_grade_transactions.py",
         "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -186,14 +190,15 @@
     {
       "path": "development/contributing-model.md",
       "scope": "shared",
-      "review": "Explains how model changes move from the analytic reference into Blender and Resolve implementations.",
+      "review": "Explains the model and test boundaries for Blender and the Resolve A02 DCTL.",
       "evidence": [
+        "products/perceptual-grade-dctl/src/grade.dctlh",
         "libraries/perceptual-grade-reference/src/model.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "libraries/perceptual-grade-reference/src/dctl_stages.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py"
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py"
       ]
     },
     {
@@ -227,6 +232,8 @@
       "scope": "shared",
       "review": "Documents Resolve DCTL checks for the RGB Output shoulder and Warp exposure response, LUT fitter checks, and reference-model checks, alongside separate Blender test groups.",
       "evidence": [
+        "products/perceptual-grade-dctl/src/grade.dctlh",
+        "products/perceptual-grade-dctl/src/output.dctlh",
         "products/perceptual-grade-next-blender/tests/BUCK",
         "products/perceptual-grade-next-blender/tests/native/test_template_receipts.py",
         "products/perceptual-grade-next-blender/tests/native/test_compositor_validity.py",
@@ -236,7 +243,7 @@
         "products/perceptual-grade-next-blender/tests/installed/test_bake_installed.py",
         "products/perceptual-grade-next-blender/tests/packaging/test_handbook_browser.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py",
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
         "products/perceptual-grade-next-blender/tests/native/test_node_templates.py",
         "products/perceptual-grade-next-blender/tests/runtime/test_grade_transactions.py",
@@ -258,7 +265,7 @@
     {
       "path": "development/forward-inverse-math.md",
       "scope": "shared",
-      "review": "Specifies the shared reference composition, Warp exposure gain, forward-only RGB Output, and the distinct Blender, reference, and DCTL boundaries.",
+      "review": "Specifies reference composition, Warp exposure gain, forward-only RGB Output, and the distinct Blender, reference and DCTL inverse boundaries.",
       "evidence": [
         "libraries/perceptual-grade-reference/src/model.py",
         "libraries/perceptual-grade-reference/src/inverse.py",
@@ -269,8 +276,8 @@
         "libraries/perceptual-grade-reference/src/unified_chroma.py",
         "products/perceptual-grade-next-blender/src/kernel/prepare.py",
         "libraries/perceptual-grade-reference/src/warp6.py",
-        "products/perceptual-grade-dctl/src/cone_chart.dctlh",
-        "products/perceptual-grade-dctl/src/cone_output.dctlh",
+        "products/perceptual-grade-dctl/src/chart.dctlh",
+        "products/perceptual-grade-dctl/src/output.dctlh",
         "products/perceptual-grade-next-blender/src/features/grade/stack/lut_cpu.py",
         "products/perceptual-grade-next-blender/tools/template_build/stack_inverse_shader.py",
         "products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean",
@@ -278,7 +285,7 @@
         "products/perceptual-grade-next-blender/src/kernel/warp6.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_warp6.py",
         "products/perceptual-grade-next-blender/tests/numerical/test_preparation.py",
-        "products/perceptual-grade-next-blender/tests/numerical/test_dctl_parity.py",
+        "products/perceptual-grade-next-blender/tests/numerical/test_grade_parity.py",
         "products/perceptual-grade-next-blender/tools/template_build/grade_graph.py"
       ]
     },

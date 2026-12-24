@@ -1,9 +1,12 @@
 # Rust dependencies
 
-`Cargo.toml` is this monorepo's Rust dependency catalogue. `Cargo.lock` pins its
-complete dependency graph. First-party libraries and products declare Rust
+`Cargo.toml` is this monorepo's Rust dependency catalogue. Its normal Cargo
+version requirements define compatible releases. `Cargo.lock` pins the
+resolved dependency graph. First-party libraries and products declare Rust
 targets in their own `BUCK` files and depend on public aliases in
 `//third_party/rust`; they do not maintain separate Cargo manifests or locks.
+First-party Rust targets and the dependency catalogue use edition 2024. The
+generated rules preserve each upstream crate's declared edition.
 
 Reindeer generates `BUCK` ahead of time. Normal Buck builds invoke the declared
 Rust compiler directly and download checksum-pinned crate archives through
@@ -11,25 +14,21 @@ Buck's `http_archive` rules. Cargo and Reindeer are maintenance tools, not build
 actions. Crate sources are not checked into this repository.
 
 The generation tool is pinned to Reindeer
-[`ede87128a86b36aa04e625071f87f52f05c7a827`](https://github.com/facebookincubator/reindeer/tree/ede87128a86b36aa04e625071f87f52f05c7a827).
+[`527d6fda1d052681d89c60025cf324ddfad7825b`](https://github.com/facebookincubator/reindeer/tree/527d6fda1d052681d89c60025cf324ddfad7825b).
 The maintenance wrapper builds that revision with its upstream lockfile into a
 user cache and verifies Cargo's installation receipt. It uses the Rust 1.99.1
 distribution declared by `//tools/rust-build:distribution`.
 
-Run these commands from the repository root:
+Direct requirements use ordinary Cargo semver ranges. The lockfile supplies
+the reproducible exact versions, and Reindeer supplies Buck's crate archive
+checksums. Do not add per-crate download rules to product `BUCK` files. New
+build scripts require explicit reviewed instructions in
+`fixups/<crate>/fixups.toml`; generation fails until those are supplied.
 
-```sh
-python3 third_party/rust/regenerate.py
-python3 third_party/rust/regenerate.py --check
-```
-
-To change a dependency, edit its requirement/features in `Cargo.toml`, run
-`python3 third_party/rust/regenerate.py --update`, review the lock and generated
-diffs, and build the affected products and Rust tests. `--update` permits Cargo
-to resolve changed requirements while retaining compatible locked versions.
-Ordinary regeneration and `--check` pass `--locked` to Cargo. Neither changes
-dependency versions. New build scripts require explicit reviewed instructions
-in `fixups/<crate>/fixups.toml`; generation fails until those are supplied.
+`third_party/rust-notices/BUCK` is generated from `Cargo.lock`. Its notice
+groups follow the first-party Rust dependencies and download archives with the
+lockfile's checksums. Normal Rust regeneration updates this file as well. The
+`//third_party/rust/tools:generate_notices` target can regenerate it alone.
 
 The catalogue includes Linux x86_64 and macOS arm64 execution platforms and a
 `wasm32-unknown-unknown` target platform. Their names map to Buck constraints in
@@ -67,11 +66,15 @@ with `vendor = false`; the wrapper rejects it to keep the generated rules using
 archives. `--cargo` and `--rustc` can supply explicitly verified 1.99.1 binaries
 when bootstrapping the Buck toolchain itself.
 
-After bootstrapping the generator, the wrapper sets `CARGO_HOME` to the ignored
-`third_party/rust/.cargo` maintenance cache for both Cargo and Reindeer. A fresh
-checkout downloads the locked crates there automatically; no cache symlinks or
-manual setup are needed. Reindeer verifies each archive checksum before using
-its size, avoiding an extra network request per crate on subsequent runs.
+The generator uses the ignored `third_party/rust/.cargo` maintenance cache.
+Reindeer verifies each archive checksum before using its size.
+
+The existing registry index is not sufficient for a latest-release check. The
+current Buck `http_file` implementation requires a pre-known checksum, which
+crates.io's changing sparse-index records do not provide. A live freshness
+check must wait for a Buck-managed download path that can safely retrieve
+unversioned registry metadata. Do not work around this by allowing remote
+workers or ordinary scripts to access crates.io.
 
 Linux remote execution validation covers both native library test suites, both
 Wasm packages, the deployed web archive, and the rendered handbook. A fresh

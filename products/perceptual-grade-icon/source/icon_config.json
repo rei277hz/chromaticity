@@ -1,6 +1,6 @@
 {
   "title": "Perceptual Grade Three-stage Fan",
-  "blender_version": "5.3.0",
+  "blender_version": "5.3.1",
   "sizes": [16, 32, 48, 64, 180, 192, 256, 512],
   "background_srgb_hex": "#141c18",
   "texture_size": 2048,

@@ -9,7 +9,7 @@ by hand.
 
 The books describe the current Perceptual Grade model and products. The
 Technical Report covers the analytic reference, Blender runtime, and Resolve
-DCTL chain. The bilingual User Manual describes grading in both hosts and links
+DCTL. The bilingual User Manual describes grading in both hosts and links
 the latest published installable snapshots.
 
 ## Build and Check

@@ -3,3 +3,19 @@ export_file(
     src = "versions.json",
     visibility = ["PUBLIC"],
 )
+
+python_library(
+    name = "generate_notices_lib",
+    srcs = ["generate_notices.py"],
+    base_module = "rust_dependency_maintenance",
+    visibility = ["PUBLIC"],
+    deps = ["//third_party/rust:regeneration"],
+)
+
+python_binary(
+    name = "generate_notices",
+    main_module = "rust_dependency_maintenance.generate_notices",
+    visibility = ["PUBLIC"],
+    deps = [":generate_notices_lib"],
+)
+

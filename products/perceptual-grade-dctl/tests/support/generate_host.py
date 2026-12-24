@@ -1,33 +1,26 @@
-"""Compile emitted transform entry points with injectable UI values."""
+"""Compile the emitted transform with all Resolve controls injectable at runtime."""
 import argparse
 from pathlib import Path
 
-from tests.support.dctl import STAGES, body, controls, entry, filename
-
-HOST_STAGES = STAGES
+from tests.support.dctl import FLOAT_TYPES, body, controls, entry, filename
 
 
-def stage_source(stage, source):
-    ui = controls(source)
-    declarations = []
-    formats = []
-    addresses = []
-    for item in ui:
+def host_source(source):
+    declarations, formats, addresses = [], [], []
+    for item in controls(source):
         name = item["name"]
-        is_float = item["type"] == "DCTLUI_SLIDER_FLOAT"
+        is_float = item["type"] in FLOAT_TYPES
         declarations.append(f'{"float" if is_float else "int"} {name};')
         formats.append("%f" if is_float else "%d")
         addresses.append("&" + name)
     variables = "\n".join(declarations)
-    read_controls = (f'if (scanf("{"".join(formats)}", {", ".join(addresses)}) != {len(ui)}) return 2;'
-                     if ui else "")
-    return f"""
-namespace {stage} {{
+    return f"""#include "float3.h"
+#include <stdio.h>
 {body(source)}
 {variables}
 {entry(source)}
-int run() {{
-    {read_controls}
+int main() {{
+    if (scanf("{"".join(formats)}", {", ".join(addresses)}) != {len(addresses)}) return 2;
     float red, green, blue;
     int width, height, x, y;
     int fields;
@@ -37,7 +30,6 @@ int run() {{
     }}
     return fields == EOF ? 0 : 2;
 }}
-}}
 """
 
 
@@ -46,20 +38,9 @@ def main():
     parser.add_argument("--dctl-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
-    sections = ['#include "float3.h"', '#include <stdio.h>', '#include <string.h>']
-    for stage in HOST_STAGES:
-        source = (args.dctl_dir / filename(stage)).read_text(encoding="utf-8")
-        sections.append(stage_source(stage, source))
-        # Each standalone DCTL may define its own constants with the same name.
-        for line in body(source).splitlines():
-            if line.startswith("#define "):
-                sections.append("#undef " + line.split()[1].split("(")[0])
-    sections += ["int main(int argc, char** argv) {", "    if (argc != 2) return 2;"]
-    for stage in HOST_STAGES:
-        sections.append(f'    if (!strcmp(argv[1], "{stage}")) return {stage}::run();')
-    sections += ["    return 2;", "}"]
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    (args.output_dir / "host.cpp").write_text("\n".join(sections) + "\n")
+    source = (args.dctl_dir / filename()).read_text(encoding="utf-8")
+    (args.output_dir / "host.cpp").write_text(host_source(source))
 
 
 if __name__ == "__main__":

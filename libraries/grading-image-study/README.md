@@ -55,6 +55,49 @@ buck2 build --remote-only //libraries/grading-image-study:appearance_space_volum
   --out libraries/grading-image-study/results/appearance-space-volume-source-256
 ```
 
+### Shadow chart for the control study
+
+The [fit-model control study](../perceptual-grade-lut-fit/README.md#shadow-lightness-and-chroma-study) uses a separate 256×256 source. Its 32-bit float channels store linear XYZ D65 with the same 203-nit reference.
+
+```sh
+buck2 build --remote-only //libraries/grading-image-study:shadow_chart_256 \
+  --out libraries/grading-image-study/results/shadow-source-256
+```
+
+| Region | Colors | Sampling |
+| --- | ---: | --- |
+| AP1 reference | 16,384 | Uniform volume in the unit cube |
+| AP1 extended | 13,108 | Outer shell through 10 |
+| AP0 extended | 3,276 | Original logarithmic outer shell |
+| Log AP1 | 24,576 | Sobol RGB directions scaled to log-uniform Y |
+| Near-neutral | 7,680 | Sobol RGB directions in [0.92, 1.08]³ before scaling |
+| D65 ramp | 512 | 511 log-spaced grays and exact black |
+
+The last three regions cover Y from 2⁻¹⁶ to 1, plus black. The two halves interleave the gray ramp. Exact black is held out. Each region contributes half its colors to fitting and half to evaluation. The catalog and split bind the pixel order to the profile. Grade this source separately and keep its returned EXRs under `grades/shadow-256/` in the fitter.
+
+### Independent validation chart
+
+Generate a fresh 512×512 source to evaluate settings chosen on the smaller charts. The generated EXR stores 32-bit float linear XYZ D65 in R, G and B. It includes negative values and highlights above 1.
+
+```sh
+buck2 build --remote-only //libraries/grading-image-study:validation_chart_512 \
+  --out libraries/perceptual-grade-lut-fit/results/validation-512
+```
+
+| Region | Pixels | Samples |
+| --- | ---: | --- |
+| AP1 reference | 65,536 | Uniform AP1 in [0, 1]³ |
+| Log AP1 | 65,536 | AP1 directions at log-uniform Y from 2⁻¹⁶ to 1 |
+| Near-neutral | 32,768 | Narrow spread around gray over the same range |
+| HDR AP1 | 32,768 | Positive RGB with maximum channel between 1 and 64 |
+| Signed AP1 | 32,768 | All six mixed-sign patterns, maximum magnitude between 2⁻¹² and 16 |
+| D65 ramp | 2,048 | Grays across 24 stops plus black and reference white |
+| Hue ramps | 12,288 | 96 sweeps across six Warp anchors and six midpoints |
+| Rec.709 edges | 9,216 | 12 ramps through each face of the linear unit cube |
+| AP1 edges | 9,216 | 12 ramps through each face of the linear unit cube |
+
+The Sobol scrambles and pixel permutation are independent of both 256×256 sources. Black and D65 white are the two deliberate repeats. Each ramp alternates samples between halves before shuffling. The catalog records the order and parity for reconstruction. Reserve both halves for evaluating frozen settings when comparing [control alternatives](../perceptual-grade-lut-fit/README.md#control-alternatives).
+
 ## Saturation by hue and lightness
 
 This analysis plots median signed saturation change against control=0 hue and lightness, and in a second figure against control=0 saturation and lightness. The latter uses up to 16 equal-population bins on each axis. Both figures include a control=0 zero-change check, and both have per-cell CSV data.

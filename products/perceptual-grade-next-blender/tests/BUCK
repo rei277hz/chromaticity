@@ -431,8 +431,8 @@ _TEMPLATE_CASES = [
 python_test(
     name = "preparation",
     srcs = [
-        "numerical/test_dctl_parity.py",
         "numerical/test_grade_parameters.py",
+        "numerical/test_grade_parity.py",
         "numerical/test_preparation.py",
         "numerical/test_reference.py",
         "numerical/test_tone_ui.py",
@@ -440,7 +440,6 @@ python_test(
     base_module = "tests.perceptual_grade_blender",
     deps = [
         "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
-        "//products/perceptual-grade-dctl/tests:support",
         "//products/perceptual-grade-next-blender:kernel_preparation",
         "//third_party:numpy",
     ],
@@ -800,6 +799,17 @@ python_test(
         "LICENSE-MIT": "//:license_mit",
         "LICENSE-APACHE": "//:license_apache",
     },
+)
+
+python_test(
+    name = "dctl_a02_parity",
+    srcs = ["packaging/test_dctl_a02_parity.py"],
+    base_module = "tests.perceptual_grade_blender",
+    resources = {
+        "dctl": "//products/perceptual-grade-dctl:dctl",
+        "precision.json": "//products/perceptual-grade-dctl:quality_report[json]",
+    },
+    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
 )
 
 python_test(

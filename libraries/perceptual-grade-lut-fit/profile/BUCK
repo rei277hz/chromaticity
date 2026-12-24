@@ -2,7 +2,7 @@ rust_binary(
     name = "profile_exporter",
     srcs = ["export.rs"],
     crate_root = "export.rs",
-    edition = "2021",
+    edition = "2024",
     deps = ["//libraries/modcam16-color-core:lib"],
 )
 

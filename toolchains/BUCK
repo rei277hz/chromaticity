@@ -6,9 +6,7 @@ load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_to
 load(":clang.bzl", "clang_tools")
 load(
     ":remote_execution.bzl",
-    "platform_properties",
-    "remote_execution_platform",
-    "remote_execution_platforms",
+    "register_remote_platforms",
     "test_profile",
     "test_profiles",
 )
@@ -19,21 +17,7 @@ remote_python_toolchain(
     visibility = ["PUBLIC"],
 )
 
-remote_execution_platform(
-    name = "linux",
-    constraints = [
-        "prelude//cpu:x86_64",
-        "prelude//os:linux",
-    ],
-    properties = platform_properties(),
-    visibility = ["PUBLIC"],
-)
-
-remote_execution_platforms(
-    name = "platforms",
-    platforms = [":linux"],
-    visibility = ["PUBLIC"],
-)
+register_remote_platforms()
 
 [
     system_cxx_toolchain(

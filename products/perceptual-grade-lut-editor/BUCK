@@ -1,0 +1,155 @@
+load("//build_defs:artifacts.bzl", "generate", "source_tree")
+load("//build_defs:rust.bzl", "rust_notices", "wasm_package")
+load("//build_defs:web.bzl", "static_site")
+
+_CRATE = "perceptual_grade_lut_editor_wasm"
+_ARCHIVE = "perceptual-grade-lut-editor.zip"
+_RUST_SOURCES = glob(["src/**/*.rs", "src/**/*.wgsl"])
+_LINUX_HOST = ["prelude//os:linux", "prelude//cpu:x86_64"]
+_RUST_ENV = {
+    "CARGO_MANIFEST_DIR": ".",
+    "CARGO_PKG_NAME": "perceptual-grade-lut-editor-wasm",
+    "CARGO_PKG_VERSION": "0.1.0",
+}
+_RUST_DEPS = [
+    "//third_party/rust:wasm-bindgen",
+]
+
+rust_library(
+    name = "lib",
+    srcs = _RUST_SOURCES,
+    crate = _CRATE,
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    env = _RUST_ENV,
+    soname = select({
+        "prelude//cpu:wasm32": _CRATE + ".wasm",
+        "DEFAULT": None,
+    }),
+    deps = _RUST_DEPS,
+)
+
+rust_test(
+    name = "test",
+    srcs = _RUST_SOURCES,
+    crate = _CRATE,
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    env = _RUST_ENV,
+    deps = _RUST_DEPS,
+    visibility = ["PUBLIC"],
+)
+
+wasm_package(
+    name = "wasm",
+    crate = _CRATE,
+    library = ":lib[cdylib]",
+    visibility = ["PUBLIC"],
+)
+
+rust_notices(
+    name = "rust_notices",
+    library = ":lib",
+    sources = ["//third_party/rust-notices:perceptual-grade-lut-editor"],
+)
+
+source_tree(
+    name = "sources",
+    srcs = {path: path for path in glob([
+        "index.html",
+        "package.json",
+        "src/**/*.css",
+        "src/**/*.ts",
+        "src/**/*.wgsl",
+        "tsconfig.json",
+        "vite.config.ts",
+    ])} | {"src/wasm/grade_pkg": ":wasm"},
+)
+
+export_file(
+    name = "acceptance_source",
+    src = "tests/acceptance.mjs",
+)
+
+generate(
+    name = "bundle",
+    args = [
+        "site",
+        "--archive-name",
+        _ARCHIVE,
+        "--sources",
+        "$(location :sources)",
+        "--node",
+        "$(location //tools/web-build:node)",
+        "--npm",
+        "$(location //tools/web-build:npm)",
+        "--rust-notices",
+        "$(location :rust_notices)",
+    ],
+    outputs = {},
+    target_compatible_with = _LINUX_HOST,
+    tool = "//tools/web-build:builder",
+)
+
+static_site(
+    name = "site",
+    archive_name = _ARCHIVE,
+    bundle = ":bundle",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "publish_code",
+    srcs = {"publish.py": "tools/publish.py"},
+    base_module = "perceptual_grade_lut_editor_publish",
+    deps = ["//tools/web-build:site_publish"],
+)
+
+python_library(
+    name = "publish_resources",
+    base_module = "perceptual_grade_lut_editor_publish",
+    resources = {
+        _ARCHIVE: ":site",
+        "manifest.json": ":site[manifest]",
+    },
+)
+
+# Build the completed ZIP through remote execution, then replace the local
+# website checkout's editor directory on the client.
+python_binary(
+    name = "publish",
+    main_module = "perceptual_grade_lut_editor_publish.publish",
+    visibility = ["PUBLIC"],
+    deps = [
+        ":publish_code",
+        ":publish_resources",
+    ],
+)
+
+python_test(
+    name = "publish_test",
+    srcs = {"test_publish.py": "tests/test_publish.py"},
+    base_module = "tests.perceptual_grade_lut_editor_publish",
+    deps = [
+        ":publish_code",
+        ":publish_resources",
+    ],
+)
+
+[python_test(
+    name = name,
+    srcs = {"test_browser.py": "tests/test_browser.py"},
+    base_module = "perceptual_grade_lut_editor_browser",
+    env = {"PG_LUT_EDITOR_GPU_TEST": "1"} if name == "browser_gpu" else {},
+    resources = {
+        "site.zip": ":site",
+        "node": "//tools/web-build:node",
+        "npm": "//tools/web-build:npm",
+        "browser": "//tools/web-build:chromium",
+        "runtime": "//products/perceptual-grade-book/diagrams:native_runtime[libraries]",
+        "fonts": "//products/perceptual-grade-book/print:pdf_fonts",
+        "acceptance.mjs": ":acceptance_source",
+    },
+    target_compatible_with = _LINUX_HOST,
+    visibility = ["PUBLIC"],
+) for name in ["browser", "browser_gpu"]]

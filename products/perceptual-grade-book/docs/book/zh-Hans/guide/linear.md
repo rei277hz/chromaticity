@@ -1,14 +1,13 @@
 # Linear
 
-Linear 在 Warp、Tone、Adaptance、Appearance 和 Output 阶段之前执行精确矩阵变换，为后续调色建立
-合适的曝光和色彩平衡。
+Linear 在 Warp 之前执行精确矩阵变换，为后续调色建立合适的曝光和色彩平衡。
 
 ## 曝光与源白
 
-**Exposure** 以档为单位；+1 会使场景线性 RGB 加倍。先设置合适的信号范围，
+在 Blender 中使用 **Exposure**，在 Resolve 中使用**全局曝光**。提高一档会使三个场景线性通道的数值加倍。先设置合适的信号范围，
 但不要用它抹去高光细节。源白 x、y 控件指定 Linear 适应的色度坐标。在 Blender 中，
-点击 **Match White** 可将源白恢复为 D65。在 Resolve 的 Linear DCTL 中可选择源白预设，
-或选择**自定义**并输入 x、y。选择 D65 即可恢复参考白点。
+点击 **Match White** 可将源白恢复为 D65。在 Resolve 中直接调整源白 x、y 滑块。
+将它们分别重置为 0.3127 和 0.3290 可恢复 D65 白点。
 
 Blender 中显示的 Working White 固定为 D65。Linear 还提供青红和黄蓝方向的
 **Balance**、**Spread** 和 **Heading**。Balance 改变对立颜色的相对曝光；Spread

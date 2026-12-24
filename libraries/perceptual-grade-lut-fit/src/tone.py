@@ -94,10 +94,12 @@ def input_nits(theta):
 
 def _compress(value, black):
     denominator = value + 2. * black
-    return value * (value + black) / jnp.where(denominator > 0., denominator, 1.)
+    # At zero with no black compression the right derivative is one.
+    result = value * (value + black) / jnp.where(denominator > 0., denominator, 1.)
+    return jnp.where(denominator > 0., result, value)
 
 
-def _curve(height, anchors, black, fit):
+def _curve(height, anchors, black, fit, *, target=_TARGET, split_fit=None, extended=False):
     # Match the reference minimum spacing of 0.001 in neutral J_A/100.
     source = [0.]
     for anchor in _neutral_j(anchors):
@@ -106,11 +108,28 @@ def _curve(height, anchors, black, fit):
     span = compressed[-1]
     knots = compressed / span
     dx = jnp.diff(knots)
-    dy = jnp.asarray(np.diff(_TARGET))
+    dy = jnp.diff(jnp.asarray(target))
     slope = jnp.min(dy / dx)
     residual = jnp.maximum(0., dy - slope * dx)
     t = _compress(height * .01, black) / span
     width = .05 * jnp.exp2(-fit)
+
+    if split_fit is not None or extended:
+        # In the Tone study the narrowest windows can exceed exp(710).
+        # Evaluate their integrated sigmoid differences without exponentiating
+        # positive arguments. Saturate each term only after its right edge.
+        if split_fit is not None:
+            width = jnp.stack([width, width, .05 * jnp.exp2(-split_fit),
+                               .05 * jnp.exp2(-split_fit)]) * target[-1] / span
+        left, right = knots[:-1] / width, knots[1:] / width
+
+        def integrated(x):
+            u = jnp.minimum(x[..., None] / width, right + 48.)
+            return jax.nn.softplus(u - left) - jax.nn.softplus(u - right)
+
+        zero = integrated(jnp.asarray(0.))
+        fractions = (integrated(t) - zero) / (integrated(jnp.asarray(1.)) - zero)
+        return 100. * (slope * t + fractions @ residual)
 
     # For a knot interval [l,r], the integrated logistic window divided by
     # width is log1p((exp((r-l)/w)-1)*(1-exp(-t/w)) /
@@ -127,7 +146,14 @@ def _curve(height, anchors, black, fit):
     return 100. * (slope * t + transitions @ residual)
 
 
-def apply(chart, theta, *, black_j=None):
+def ray_gain(ja, hk_chroma, mapped, zero_height):
+    """Scale along a chart ray to a target brightness magnitude."""
+    j_for_gain = jnp.where(zero_height, 1., ja)
+    denominator = jnp.hypot(hk_chroma, 2. * j_for_gain * mapped) + hk_chroma
+    return jnp.where(zero_height, 1., 2. * mapped**2 / denominator)
+
+
+def apply(chart, theta, *, black_j=None, with_slope=False, ja_driver=None):
     """Tone on opened (J_A, a, b) rows, preserving the common chart-ray gain."""
     chart = jnp.asarray(chart, dtype=jnp.float64)
     theta = jnp.asarray(theta, dtype=jnp.float64)
@@ -137,16 +163,28 @@ def apply(chart, theta, *, black_j=None):
     hk_chroma = HK * chroma
     zero_height = (hk_chroma == 0.) & (ja == 0.)
     height = jnp.sqrt(jnp.where(zero_height, 1., ja*ja + hk_chroma))
+    if ja_driver is not None:
+        height = jnp.where(ja_driver, jnp.abs(ja), height)
+    zero = height == 0.
     threshold = _neutral_j(theta[BLACK_INDEX]) if black_j is None else black_j
-    mapped = _curve(height, jnp.stack(input_nits(theta)), threshold, theta[-1])
-    # Give a black row a nonzero dormant denominator for its unity gain.
-    j_for_gain = jnp.where(zero_height, 1., ja)
-    denominator = jnp.hypot(hk_chroma, 2. * j_for_gain * mapped) + hk_chroma
-    gain = jnp.where(zero_height, 1., 2. * mapped**2 / denominator)
+    anchors = jnp.stack(input_nits(theta))
+    if with_slope or ja_driver is not None:
+        # At x=0 use F'(0) for the continuous limit of F(x)/x. Else use x F'(x).
+        mapped, tangent = jax.jvp(lambda x: _curve(x, anchors, threshold, theta[-1]),
+                                  (height,), (jnp.where(zero, 1., height),))
+    else:
+        mapped = _curve(height, anchors, threshold, theta[-1])
+    gain = ray_gain(ja, hk_chroma, jnp.where(zero, 1., mapped), zero_height)
+    if ja_driver is not None:
+        ja_gain = jnp.where(zero, tangent, mapped / jnp.where(zero, 1., height))
+        gain = jnp.where(ja_driver, ja_gain, gain)
     output = chart * gain[..., None]
     # The reference identity shortcut must preserve parameter sensitivities.
     identity = jnp.all(theta[:BLACK_INDEX] == jnp.asarray(DEFAULTS[:BLACK_INDEX])) & (threshold == 0.)
-    return output + jax.lax.stop_gradient(jnp.where(identity, chart - output, 0.))
+    result = output + jax.lax.stop_gradient(jnp.where(identity, chart - output, 0.))
+    if with_slope:
+        return result, jnp.where(zero | zero_height | identity, 1., tangent / jnp.where(zero, 1., mapped))
+    return result
 
 
 def reference_apply(chart, theta):

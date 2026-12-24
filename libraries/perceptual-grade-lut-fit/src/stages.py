@@ -80,20 +80,25 @@ def _chroma(ab):
     return jnp.where(square > 0., jnp.sqrt(_denominator(square)), 0.)
 
 
-def _adapt(height, ab, settings):
-    anchors = jnp.asarray(_ANCHORS)
+def _adapt(height, ab, settings, *, anchors=_ANCHORS):
+    anchors = jnp.asarray(anchors)
     fraction = jnp.clip((height[..., None] - anchors[:-1]) / jnp.diff(anchors), 0., 1.)
-    targets = jnp.concatenate((jnp.zeros((1, 2)), settings.reshape(4, 2)))
+    targets = jnp.concatenate((jnp.zeros((1, 2)), settings.reshape(len(anchors) - 1, 2)))
     return ab + fraction @ jnp.diff(targets, axis=0)
 
 
-def _appearance(height, ab, settings):
-    contrast, pivot, shadows, highlights, crossover, width = settings
+def _contrast(height, ab, contrast, pivot):
     chroma = _chroma(ab)
     pivot_radius = height * _decode_saturation(pivot)
     ratio = jnp.minimum(chroma, pivot_radius) / _denominator(jnp.maximum(chroma, pivot_radius))
     blend = contrast * (1. - ratio) + ratio
     multiplier = jnp.where(chroma < pivot_radius, 1. / blend, blend)
+    return chroma, multiplier
+
+
+def _appearance(height, ab, settings):
+    contrast, pivot, shadows, highlights, crossover, width = settings
+    chroma, multiplier = _contrast(height, ab, contrast, pivot)
 
     offset = (height / (100. * crossover) - 1.) / width
     t = jnp.minimum(jnp.abs(offset), 1.)
@@ -104,48 +109,93 @@ def _appearance(height, ab, settings):
     return ab * multiplier[..., None]
 
 
-def _shoulder(ja, ab, controls):
+def _slope_axis(level, shadow, shape):
+    if shape == 1.:
+        return jnp.where(level < shadow, 2. * shadow - shadow**2 / level, level)
+    return level - shape * jnp.maximum(shadow - level, 0.)**2 / level
+
+
+def _slope_root(position, shadow, shape, rate=None):
+    """Solve F(j) - rate*j = position. The second solve has zero rate."""
+    if rate is None and shape == 1.:
+        return jnp.where(position < shadow, shadow**2 / (shadow + jnp.maximum(shadow - position, 0.)), position)
+    rate = 0. if rate is None else rate
+    gain = 1. - rate
+    low = position < gain * shadow
+    p = jnp.where(low, position, 0.)
+    if shape == 1.:
+        b = 2. - p / shadow
+        distance = (2. * shadow / b) / (1. + jnp.sqrt(1. - 4. * rate / b / b))
+    else:
+        root = jnp.sqrt(p**2 + 4. * shape * shadow * (gain * shadow - p))
+        distance = 2. * shape * shadow**2 / (2. * shape * shadow - p + root)
+    return jnp.where(low, distance, position / gain)
+
+
+def _shoulder(ja, ab, controls, *, retention=None, shadow=chroma_slope.SHADOW_J, shape=1., inverse=False,
+              compression="rational"):
     strength, position, slope = controls
-    shadow = chroma_slope.SHADOW_J
     knee = _decode_saturation(position)
     height, chroma = jnp.abs(ja), _chroma(ab)
     active = chroma > knee * height
     interior = active & (height > 0.)
     # Keep inactive branches finite without masking the derivative at slope zero.
     level = jnp.where(interior, height, shadow)
-    axis = jnp.where(level < shadow, 2. * shadow - shadow**2 / level, level)
+    axis = _slope_axis(level, shadow, shape)
 
     # Intersect F(j) - slope*C with C = knee*j using the stable shadow root.
     offset = axis - slope * chroma
     rate = slope * knee
-    low = offset < (1. - rate) * shadow
-    b = 2. - jnp.where(low, offset, 0.) / shadow
-    distance = (2. * shadow / b) / (1. + jnp.sqrt(1. - 4. * rate / b / b))
-    intersection = jnp.where(low, distance, offset / (1. - rate))
-    start = knee * jnp.where(interior, intersection, height)
+    intersection = _slope_root(offset, shadow, shape, rate)
+    join = jnp.where(interior, intersection, height)
+    start = knee * join
 
     # Express the change directly to retain the one-sided derivative at strength zero.
     excess = jnp.where(active, chroma - start, 0.)
-    weight = strength * (excess / 100.)
+    if compression == "algebraic":
+        # The fit coordinate is q², so the gradient at q² = 0 is finite and
+        # nonzero. Rationalize sqrt(1 ± u) - 1 to avoid cancellation at reset.
+        u = strength * (excess / 100.)**2
+        if inverse:
+            u = jnp.where(u < 1., -u, jnp.nan)
+        weight = u / (1. + jnp.sqrt(1. + u))
+    elif compression == "scaled":
+        # The knee intersection is invariant along the compression path.
+        weight = strength * (excess / (50. + .5 * join))
+    elif compression == "rational":
+        weight = strength * (excess / 100.)
+    else:
+        raise ValueError("Unknown chroma compression curve")
+    if inverse:
+        if retention is not None:
+            raise ValueError("Inverse replay does not support retention")
+        if compression != "algebraic":
+            # A compressed excess at or beyond the asymptote has no preimage.
+            weight = jnp.where(weight < 1., -weight, jnp.nan)
     removed = excess * (weight / (1. + weight))
+    if retention is not None:
+        # The experimental shoulder retains this fraction of the original excess.
+        removed *= 1. - retention
     shifted = axis - slope * removed
-    mapped = jnp.where(shifted < shadow, shadow**2 / (shadow + jnp.maximum(shadow - shifted, 0.)), shifted)
+    mapped = _slope_root(shifted, shadow, shape)
     # Undo reciprocal-tail roundoff at reset without suppressing the derivative.
     mapped += jax.lax.stop_gradient(jnp.where(slope * removed == 0., level - mapped, 0.))
     output_ja = jnp.where(interior, jnp.sign(ja) * mapped, ja)
     # (start + excess / (1 + weight)) / chroma, stable even for very large excess.
     gain = (1. + weight * (start / _denominator(chroma))) / (1. + weight)
+    if retention is not None:
+        gain = retention + (1. - retention) * gain
     return jnp.concatenate((output_ja[..., None], ab * gain[..., None]), axis=-1)
 
 
-def apply(open_chart, theta):
+def apply(open_chart, theta, *, retention=None):
     """Apply Adaptance and Appearance to post-Tone chart rows."""
     points = jnp.asarray(open_chart, dtype=jnp.float64)
     theta = jnp.asarray(theta, dtype=jnp.float64)
     height = jnp.abs(points[..., 0])
     adapted = _adapt(height, points[..., 1:], theta[_ADAPTANCE])
     shaped = _appearance(height, adapted, theta[_ADAPTANCE.stop:_SHOULDER])
-    return _shoulder(points[..., 0], shaped, theta[_SHOULDER:])
+    return _shoulder(points[..., 0], shaped, theta[_SHOULDER:], retention=retention)
 
 
 def reference_apply(open_chart, theta):

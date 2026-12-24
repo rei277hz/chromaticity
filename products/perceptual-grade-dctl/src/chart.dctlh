@@ -1,0 +1,70 @@
+
+// One opened chart for the entire grade. Coordinates are signed J_A, a, b.
+__DEVICE__ float pg_opponent_gain(float a, float b) {
+    float c = pg_hypot(a, b);
+    if (c == 0.0f) return 1.0f;
+    float x = a / c, y = b / c;
+    float c2 = x*x - y*y, s2 = 2.0f*x*y;
+    float c3 = c2*x - s2*y, s3 = s2*x + c2*y;
+    float c4 = c2*c2 - s2*s2, s4 = 2.0f*c2*s2;
+    float e = 1.0f-.0582f*x-.0258f*c2-.1347f*c3+.0289f*c4
+                   -.1475f*y-.0308f*s2+.0385f*s3+.0096f*s4;
+    return (1204.0f / PG_AW) * e;
+}
+
+__DEVICE__ float pg_response(float cone) {
+    float p = _powf(PG_FL * _fabs(cone), .42f);
+    // Continue tangentially above a response magnitude of 200. Combining
+    // opening and encoding avoids subtracting nearly equal values at 400.
+    float r = p <= 27.13f ? 400.0f*p/(27.13f+p) : 100.0f*(1.0f+p/27.13f);
+    return cone < 0.0f ? -r : r;
+}
+
+__DEVICE__ float pg_expand(float response) {
+    float r = _fabs(response);
+    float p = r <= 200.0f ? 27.13f*r/(400.0f-r) : 27.13f*(.01f*r-1.0f);
+    float cone = _powf(p, 50.0f/21.0f) / PG_FL;
+    return response < 0.0f ? -cone : cone;
+}
+
+__DEVICE__ float3 pg_enter(float3 xyz) {
+    float3 white = pg_d65_white();
+    ColorMat cat = color_cat();
+    float3 scale = color_mv(cat, white);
+    float3 cones = color_mv(cat, xyz - white * xyz.y) / scale + make_float3(xyz.y, xyz.y, xyz.y);
+    // Retain both neutral grays and small signed cones near cancellation.
+    float least = _fminf(_fabs(cones.x), _fminf(_fabs(cones.y), _fabs(cones.z)));
+    if (least < 0.03125f * _fabs(xyz.y)) cones = color_mv(cat, xyz) / scale;
+    float r = pg_response(cones.x), g = pg_response(cones.y), b = pg_response(cones.z);
+    float achromatic = _fmaf(2.0f, r, _fmaf(.05f, b, g));
+    float j = 100.0f * _powf(_fabs(achromatic) / PG_AW, PG_GAMMA);
+    float u = (r - g) + (b - g) / 11.0f;
+    float v = ((r - b) + (g - b)) / 9.0f;
+    float k = pg_opponent_gain(u, v);
+    return make_float3(achromatic < 0.0f ? -j : j, k*u, k*v);
+}
+
+__DEVICE__ float3 pg_leave(float3 q) {
+    float neutral = (PG_AW / 3.05f) * _powf(_fabs(q.x) * .01f, 1.0f / PG_GAMMA);
+    if (q.x < 0.0f) neutral = -neutral;
+    float3 opponent = make_float3(451.0f, -891.0f, -220.0f) * q.y
+                    + make_float3(288.0f, -261.0f, -6300.0f) * q.z;
+    float3 response = make_float3(neutral, neutral, neutral)
+                    + opponent / (1403.0f * pg_opponent_gain(q.y, q.z));
+    float3 cones = make_float3(pg_expand(response.x), pg_expand(response.y), pg_expand(response.z));
+    float3 white = pg_d65_white();
+    float3 deviation = cones - make_float3(cones.y, cones.y, cones.y);
+    return white * cones.y + color_mv(color_icat(), deviation * color_mv(color_cat(), white));
+}
+
+__DEVICE__ float pg_brightness(float3 q) {
+    return pg_hypot(q.x, _sqrtf(66.0f * pg_hypot(q.y, q.z)));
+}
+
+// Positive solution of (gain*J_A)^2 + 66*gain*C = target^2.
+// Divide by the target first to avoid squaring HDR coordinates.
+__DEVICE__ float3 pg_ray(float3 q, float target) {
+    if (target == 0.0f) return color_zero3();
+    float halfChroma = 33.0f * pg_hypot(q.y, q.z) / target;
+    return q * (target / (pg_hypot(q.x, halfChroma) + halfChroma));
+}

@@ -2,6 +2,15 @@
 
 The analytic model remaps the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), then scales \(J_A\) and the opponent pair together. This preserves hue and signed modCAM16 saturation. Three editable neutral-nits landmarks, a fixed 203-nit White knot, and a fixed black origin define the mapping. Fixed tone targets come from the reference and peak calibration.
 
+Resolve uses an exact rational quadratic spline for A02. Its destination
+knots in neutral nits are 0, 203/1024, 50.75, 203 and 1,000. Each editable
+source equals its destination multiplied by \(2^{\mathrm{EV}}\). The
+terminal segment continues linearly. After mapping brightness, Color
+Follows Contrast scales chroma by \(2^{f(e^2-1)/(e^2+1)}\), where \(f\)
+is the slider and \(e\) is the local logarithmic slope, and restores
+the mapped brightness. Black Level follows the spline. The rest of this
+chapter describes the Blender and analytic reference curve.
+
 ## Build a monotone curve
 
 Convert the fixed black origin and four neutral-nits inputs to \(J_A/100\),

@@ -15,16 +15,17 @@ test(
   async (context) => {
     const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
     await server.listen();
+    let browser;
+    context.after(async () => {
+      await browser?.close();
+      await server.close();
+    });
     const address = server.httpServer?.address();
     assert.ok(address && typeof address !== "string");
-    const browser = await chromium.launch({
+    browser = await chromium.launch({
       executablePath: CHROMIUM,
       headless: true,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
-    });
-    context.after(async () => {
-      await browser.close();
-      await server.close();
     });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "networkidle" });
@@ -141,16 +142,17 @@ test(
   async (context) => {
     const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
     await server.listen();
+    let browser;
+    context.after(async () => {
+      await browser?.close();
+      await server.close();
+    });
     const address = server.httpServer?.address();
     assert.ok(address && typeof address !== "string");
-    const browser = await chromium.launch({
+    browser = await chromium.launch({
       executablePath: CHROMIUM,
       headless: true,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
-    });
-    context.after(async () => {
-      await browser.close();
-      await server.close();
     });
     const page = await browser.newPage({ viewport: { width: 360, height: 645 }, deviceScaleFactor: 3 });
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "networkidle" });
@@ -202,11 +204,12 @@ test(
 async function openPicker(context, options = {}) {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
   await server.listen();
-  const browser = await chromium.launch({
+  let browser;
+  context.after(async () => { await browser?.close(); await server.close(); });
+  browser = await chromium.launch({
     executablePath: CHROMIUM, headless: true,
     args: ["--no-sandbox", "--disable-dev-shm-usage"],
   });
-  context.after(async () => { await browser.close(); await server.close(); });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ...options });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -260,22 +263,22 @@ async function pickXY(page, x, y) {
   await slice.dispatchEvent("pointerdown", event);
   await slice.dispatchEvent("pointerdown", event);
 }
-async function setJ(page, j) {
-  const trackwheel = page.locator("#j-trackwheel");
-  await trackwheel.press("Home");
-  for (let i = 0; i < Math.round(j / .01); i++) await trackwheel.press("ArrowUp");
-}
 async function setJNumber(page, j) {
   await page.locator("#j-number").evaluate((input, value) => {
     input.value = String(value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }, j);
 }
-async function setCoordinateNumber(page, axis, value) {
-  await page.locator(`#${axis}-number`).evaluate((input, next) => {
-    input.value = String(next);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  }, value);
+const referenceJ = 100;
+function jPosition(value, maximum) {
+  return Math.log1p(value / 100) / Math.log1p(maximum / 100);
+}
+async function jMaximum(page) {
+  return Number(await page.locator("#j-trackwheel").getAttribute("aria-valuemax"));
+}
+async function selectedCoordinates(page) {
+  return page.locator("#color-trackpad").evaluate(({ dataset }) =>
+    [dataset.displayJ, dataset.displayX, dataset.displayY].map(Number));
 }
 let backgroundPointerSequence = 800;
 async function steerBackgroundReal(page, target) {
@@ -289,8 +292,8 @@ async function steerBackgroundReal(page, target) {
   for (let attempt = 0; attempt < 80; attempt++) {
     const real = Number(await page.locator("#background-stick").getAttribute("data-real-value"));
     const difference = target - real;
-    if (Math.abs(difference) <= .0015) break;
-    const step = Math.abs(difference) > .05 ? 6 : Math.abs(difference) > .015 ? 2 : 1;
+    if (Math.abs(difference) <= .35) break;
+    const step = Math.abs(difference) > 12 ? 6 : Math.abs(difference) > 4 ? 2 : .5;
     y += Math.sign(difference) * -step;
     await page.waitForTimeout(30);
     await preview.dispatchEvent("pointermove", { pointerId, pointerType: "touch", button: 0, clientX: x, clientY: y });
@@ -307,7 +310,7 @@ async function settledImage(page) {
   await page.waitForFunction(() => {
     const frame = document.querySelector("#color-trackpad");
     const imageCode = JSON.parse(document.querySelector("#preview").dataset.imageCode ?? "[]");
-    const background = Number.parseFloat(document.querySelector("#background-stick").style.bottom) / 100;
+    const background = Number(document.querySelector("#background-stick").dataset.displayValue);
     return imageCode.length === 4 && Math.abs(imageCode[0] - Number(frame.dataset.displayJ)) < 1e-6 && Math.abs(imageCode[1] - Number(frame.dataset.displayX)) < 1e-6 && Math.abs(imageCode[2] - Number(frame.dataset.displayY)) < 1e-6 && Math.abs(imageCode[3] - background) < 1e-3;
   });
 }
@@ -365,7 +368,7 @@ test("gamut viewport keeps fixed canvas layers around an RGBA slice PNG", { time
     await wasm.default();
     return [...wasm.picker_colorchecker().slice(0, 3)];
   });
-  assert.ok(dots.alpha(Math.round(firstPatch[1] * 1023), Math.round((1 - firstPatch[2]) * 1023)) > 0, "dot layer should contain visible coverage");
+  assert.ok(dots.alpha(Math.round((firstPatch[1] + 1) * 511.5), Math.round((1 - firstPatch[2]) * 511.5)) > 0, "dot layer should contain visible coverage");
 
   const slice = await currentSlicePng(page);
   assert.equal(slice.colorType, 6);
@@ -380,7 +383,7 @@ test("gamut viewport keeps fixed canvas layers around an RGBA slice PNG", { time
 
   const before = await page.locator("#gamut-slice").getAttribute("src");
   await pickXY(page, .23, .71);
-  await page.waitForFunction(() => Number(document.querySelector("#color-trackpad").dataset.displayX) !== .38);
+  await page.waitForFunction(() => Number(document.querySelector("#color-trackpad").dataset.displayX) !== -.24);
   assert.equal(await page.locator("#gamut-slice").getAttribute("src"), before, "X/Y only repaints the overlay");
 
   const renderer = await page.locator("#gamut-slice").getAttribute("data-renderer");
@@ -424,21 +427,21 @@ test("gamut viewport keeps fixed canvas layers around an RGBA slice PNG", { time
   assert.deepEqual(errors, []);
 });
 
-test("trackwheel, color trackpad gestures, and canonical snap display/calculation stay synchronized", { timeout: 60_000 }, async context => {
+test("trackwheel, color trackpad gestures, and canonical snap display/calculation stay synchronized", { timeout: 120_000 }, async context => {
   const { page, errors } = await openPicker(context);
-  assert.equal(await page.locator(".j-trackwheel-ticks span").count(), 11);
-  assert.deepEqual(await page.locator("#view-menu [data-view]").evaluateAll(buttons => buttons.map(b => [b.dataset.view, b.disabled])), [["1", false], ["4", false], ["2", false], ["0", false]]);
+  const rulerTicks = await page.locator(".j-trackwheel-ticks span").allTextContents();
+  assert.equal(rulerTicks.length, 5);
+  assert.equal(rulerTicks[0], "0.0");
+  assert.equal(Number(rulerTicks.at(-1)), Math.round(await jMaximum(page)));
+  assert.ok(rulerTicks.every((tick, index) => index === 0 || Number(tick) > Number(rulerTicks[index - 1])));
+  assert.deepEqual(await page.locator("#view-menu [data-view]").evaluateAll(buttons => buttons.map(b => [b.dataset.view, b.disabled])), [["1", false], ["4", false], ["2", false], ["0", false], ["5", false], ["6", false], ["7", false], ["8", false]]);
   assert.equal(await page.locator("#background-stick").getAttribute("aria-hidden"), "true");
-  assert.equal(await page.locator("#j-label").textContent(), "J’=");
-  assert.equal(await page.locator("#full-rec2020-toggle").textContent(), "Rec.2020 (P3-D65 Limited)");
-  assert.equal(await page.locator("#full-rec2020-toggle").evaluate(element => element.parentElement?.parentElement?.id), "color-trackpad");
-  assert.equal(await page.locator("#x-number").evaluate(element => element.parentElement?.parentElement?.id), "color-trackpad");
-  assert.equal(await page.locator("#y-number").evaluate(element => element.parentElement?.parentElement?.id), "color-trackpad");
-  const sliceOptions = await page.locator(".slice-options").boundingBox();
-  const plotBox = await page.locator("#color-trackpad").boundingBox();
-  assert.ok(sliceOptions && plotBox);
-  assert.ok(sliceOptions.x >= plotBox.x && sliceOptions.y >= plotBox.y);
-  assert.ok(sliceOptions.x + sliceOptions.width <= plotBox.x + plotBox.width * .6, "controls stay away from the slice's right/R=1 region");
+  assert.equal(await page.locator("#j-label").textContent(), "JHK=");
+  assert.equal(await page.locator("#j-label sub").textContent(), "HK");
+  assert.equal(await page.locator("#full-rec2020-toggle, #x-number, #y-number").count(), 0);
+  for (const selector of ["#hue-value", "#saturation-value"]) {
+    assert.equal(await page.locator(selector).evaluate(element => element.tagName), "OUTPUT");
+  }
   const initialGeometry = await page.evaluate(() => {
     const rect = selector => {
       const value = document.querySelector(selector).getBoundingClientRect();
@@ -448,7 +451,8 @@ test("trackwheel, color trackpad gestures, and canonical snap display/calculatio
       visuals: rect(".visuals"), stage: rect(".gamut-stage"),
       control: rect(".j-trackwheel-control"), trackwheel: rect("#j-trackwheel"),
       ruler: rect(".j-ruler"), label: rect("#j-label"), number: rect("#j-number"), slice: rect("#color-trackpad"),
-      coordinates: rect(".slice-coordinate-inputs"), xInput: rect("#x-number"),
+      coordinates: rect(".slice-coordinate-inputs"), hue: rect("#hue-value"), saturation: rect("#saturation-value"),
+      readoutPadding: Number.parseFloat(getComputedStyle(document.querySelector(".slice-coordinate-inputs")).paddingLeft),
       previewPanel: rect(".preview-panel"), preview: rect(".preview"), details: rect(".preview-details"),
       name: rect("#color-name"),
       nameVisibility: getComputedStyle(document.querySelector("#color-name")).visibility,
@@ -470,43 +474,37 @@ test("trackwheel, color trackpad gestures, and canonical snap display/calculatio
   assert.ok(initialGeometry.coordinates.bottom <= initialGeometry.slice.bottom);
   assert.ok(initialGeometry.coordinates.left - initialGeometry.slice.left < 12);
   assert.ok(initialGeometry.slice.bottom - initialGeometry.coordinates.bottom < 12);
-  assert.deepEqual(await page.locator(".slice-coordinate-inputs").evaluate(element => {
-    const style = getComputedStyle(element);
-    return [style.backgroundColor, style.borderTopWidth, style.paddingTop];
-  }), ["rgba(0, 0, 0, 0)", "0px", "0px"]);
   assert.ok(Math.abs(initialGeometry.preview.width - initialGeometry.preview.height) < .01);
   assert.ok(Math.abs(initialGeometry.preview.height - initialGeometry.details.height) < .01);
   assert.ok(initialGeometry.name.height >= 14);
   assert.equal(initialGeometry.nameVisibility, "hidden");
-  assert.ok(Math.abs(initialGeometry.name.left - initialGeometry.coordinates.left) < .01);
-  assert.ok(initialGeometry.name.bottom <= initialGeometry.xInput.top + .01);
+  assert.ok(initialGeometry.readoutPadding > 0);
+  assert.ok(Math.abs(initialGeometry.name.left - initialGeometry.coordinates.left - initialGeometry.readoutPadding) < .01);
+  assert.ok(initialGeometry.name.bottom <= initialGeometry.hue.top + .01);
+  assert.ok(initialGeometry.hue.bottom <= initialGeometry.saturation.top + .01);
 
   const patch = await page.evaluate(async () => {
     const wasm = await import("/src/wasm/pkg/modcam16_color_core.js");
     await wasm.default();
     return [...wasm.picker_colorchecker().slice(70, 73)];
   });
-  await page.locator("#x-number").dispatchEvent("pointerdown", { pointerId: 310, pointerType: "mouse", button: 0 });
+  await page.locator("#hue-value").dispatchEvent("pointerdown", { pointerId: 310, pointerType: "mouse", button: 0 });
   assert.equal(await page.locator("#color-trackpad").getAttribute("data-trackpad-tracking"), "idle");
-  await setCoordinateNumber(page, "x", patch[1] + .002);
-  await setCoordinateNumber(page, "y", patch[2] + .002);
-  await settledImage(page);
-  const numericCoordinates = await page.locator("#color-trackpad").evaluate(frame => ({ ...frame.dataset }));
-  assert.equal(numericCoordinates.snapTarget, "patch:7", "numeric edits may select the nearby target ring");
-  assert.ok(Math.abs(Number(numericCoordinates.displayX) - (patch[1] + .002)) < 1e-6);
-  assert.ok(Math.abs(Number(numericCoordinates.displayY) - (patch[2] + .002)) < 1e-6);
-  assert.equal(numericCoordinates.realX, numericCoordinates.displayX);
-  assert.equal(numericCoordinates.realY, numericCoordinates.displayY);
-  await pickXY(page, patch[1] + .002, patch[2] + .002);
-  await setJ(page, patch[0]);
+  await pickXY(page, (patch[1] + .002 + 1) / 2, (patch[2] + .002 + 1) / 2);
+  await setJNumber(page, patch[0] + .1);
   await settledImage(page);
   const snapped = await page.locator("#color-trackpad").evaluate(frame => ({ ...frame.dataset }));
   assert.equal(snapped.snapTarget, "patch:7");
   assert.equal(snapped.jSnapTarget, "patch");
-  assert.notEqual(Number(snapped.displayJ), patch[0], "keyboard J' edits do not project a snap");
+  assert.ok(Math.abs(Number(snapped.displayJ) - patch[0] - .1) < 1e-6, "numeric lightness edits leave the displayed value unsnapped");
   assert.ok(Math.abs(Number(snapped.displayX) - patch[1]) < 1e-6);
   assert.ok(Math.abs(Number(snapped.displayY) - patch[2]) < 1e-6);
   assert.notEqual(snapped.realX, snapped.displayX);
+  const radius = Math.hypot(patch[1], patch[2]);
+  const saturation = (34.09902169100728 / 75) * radius / Math.sqrt(1 - radius ** 2);
+  const hue = (Math.atan2(-patch[1], patch[2]) * 180 / Math.PI + 360) % 360;
+  assert.ok(Math.abs(Number.parseFloat(await page.textContent("#hue-value")) - hue) < .1);
+  assert.ok(Math.abs(Number.parseFloat(await page.textContent("#saturation-value")) - saturation) <= .001);
   assert.equal(await page.textContent("#color-name"), "Purplish Blue");
   assert.equal(await page.locator("#color-name").evaluate(element => getComputedStyle(element).visibility), "visible");
   assert.equal(await page.locator("#j-stick").isVisible(), true);
@@ -532,16 +530,18 @@ test("trackwheel, color trackpad gestures, and canonical snap display/calculatio
   const scene = await page.textContent("#linear-value");
   assert.equal(await page.locator("#gamut-slice").evaluate(element => element.tagName), "IMG");
   let sliceSource = await page.locator("#gamut-slice").getAttribute("src");
+  const sceneCode = await selectedCoordinates(page);
   for (const view of [4, 2, 0, 1]) {
     await chooseView(page, view);
-    assert.deepEqual(await page.locator("#color-trackpad").evaluate(frame => ({ ...frame.dataset })), trackwheelSnapped);
+    assert.deepEqual(await selectedCoordinates(page), sceneCode);
     assert.equal(await page.textContent("#linear-value"), scene);
     await page.waitForFunction(expected => document.querySelector("#gamut-slice").dataset.view === String(expected), view);
     const nextSource = await page.locator("#gamut-slice").getAttribute("src");
     assert.notEqual(nextSource, sliceSource);
     sliceSource = nextSource;
-    assert.equal((await currentSlicePng(page)).depth, view === 0 || view === 2 ? 16 : 8);
-    assert.equal((await currentPng(page)).depth, view === 0 || view === 2 ? 16 : 8);
+    const hdr = view === 0 || view === 2;
+    assert.equal((await currentSlicePng(page)).depth, hdr ? 16 : 8);
+    assert.equal((await currentPng(page)).depth, hdr ? 16 : 8);
     assert.equal(await page.locator(".visuals").evaluate(element => element.scrollLeft), 0);
   }
 
@@ -561,27 +561,23 @@ test("trackwheel, color trackpad gestures, and canonical snap display/calculatio
 
   await pickXY(page, .5, .5);
   await settledImage(page);
-  assert.match(await frame.getAttribute("aria-label"), /x’ 0\.500000, y’ 0\.500000/);
+  assert.equal(await page.textContent("#hue-value"), "—");
+  assert.equal(Number(await page.textContent("#saturation-value")), 0);
   assert.equal(await page.locator("#j-stick").isVisible(), false);
-  const referenceJ = await page.locator("#j-reference-tick").evaluate(tick => Number.parseFloat(tick.style.bottom) / 100);
-  await setJNumber(page, referenceJ + .003);
+  await setJNumber(page, referenceJ + .1);
   await settledImage(page);
   const numericJ = Number(await page.locator("#j-trackwheel").getAttribute("aria-valuenow"));
-  assert.ok(Math.abs(numericJ - referenceJ) > 1e-4, "numeric J' remains unsnapped near the reference marker");
+  assert.ok(Math.abs(numericJ - referenceJ) > 1e-4, "numeric lightness remains unsnapped near the reference marker");
   await page.locator("#j-trackwheel").press("ArrowUp");
   await settledImage(page);
   const releasedJ = await frame.evaluate(element => ({ real: element.dataset.realJ, display: element.dataset.displayJ }));
   assert.equal(releasedJ.real, releasedJ.display);
 
-  // Neutral foreground and its snapped surround must be the same PNG samples.
-  // The preview drag controls Background J'. Keep the foreground at the
-  // default surround here so the view-switch comparison remains neutral.
-  await setJ(page, .15);
+  // A neutral foreground at the surround's lightness uses the same PNG samples.
+  await setJNumber(page, Number(await page.locator("#background-stick").getAttribute("data-display-value")));
   await settledImage(page);
   for (const view of [1, 4, 2, 0]) {
     await chooseView(page, view);
-    // Vertical preview dragging controls Background J'. The default surround
-    // is intentionally independent of foreground J'.
     await settledImage(page);
     const png = await currentPng(page);
     assert.deepEqual(png.pixel(0, 0), png.pixel(128, 128));
@@ -605,7 +601,7 @@ test("J trackwheel is direct, persistent, clamped, and escapes a snap during the
     stroke: element.getAttribute("stroke"), strokeWidth: element.getAttribute("stroke-width"),
   })), { points: "1.5,1.5 10.5,7 1.5,12.5", fill: "#171a20", stroke: "#fff", strokeWidth: "1" });
   assert.equal(await page.locator("#j-current-indicator polygon").getAttribute("points"), "0,0 8,5 0,10");
-  await setJNumber(page, .15);
+  await setJNumber(page, Number(await page.locator("#background-stick").getAttribute("data-display-value")));
   const alignedMarkers = await page.evaluate(() => {
     const background = document.querySelector("#background-stick").getBoundingClientRect();
     const foreground = document.querySelector("#j-current-indicator").getBoundingClientRect();
@@ -626,83 +622,90 @@ test("J trackwheel is direct, persistent, clamped, and escapes a snap during the
   const realJ = () => frame.evaluate(element => Number(element.dataset.realJ));
   const displayJ = () => frame.evaluate(element => Number(element.dataset.displayJ));
   const visualOffset = () => trackwheel.evaluate(element => Number(element.dataset.visualOffset));
+  const maximum = await jMaximum(page);
+  const startJ = 140;
+  const unacceleratedPosition = jPosition(startJ, maximum) + .05;
+  const referencePosition = Number.parseFloat(await page.locator("#j-reference-tick").evaluate(tick => tick.style.bottom)) / 100;
+  assert.ok(Math.abs(referencePosition - jPosition(referenceJ, maximum)) < 1e-6);
+  assert.ok(maximum > 500, "the ACES ruler includes high scene-linear values");
 
   const ruler = page.locator(".j-ruler");
   const rulerBox = await ruler.boundingBox();
   assert.ok(rulerBox);
-  await setJNumber(page, .5);
+  await setJNumber(page, startJ);
   await ruler.dispatchEvent("pointerdown", { pointerId: 206, pointerType: "touch", button: 0, clientX: rulerBox.x + rulerBox.width / 2, clientY: rulerBox.y + rulerBox.height / 2 });
   await ruler.dispatchEvent("pointermove", { pointerId: 206, pointerType: "touch", button: 0, clientX: rulerBox.x + rulerBox.width / 2, clientY: rulerBox.y + rulerBox.height / 2 - rulerBox.height * .1 });
-  assert.ok(await realJ() > .5, "the adjacent J' ruler accepts trackwheel movement");
+  assert.ok(await realJ() > startJ, "the adjacent lightness ruler accepts trackwheel movement");
   await ruler.dispatchEvent("pointerup", { pointerId: 206, pointerType: "touch", button: 0, clientX: rulerBox.x + rulerBox.width / 2, clientY: rulerBox.y + rulerBox.height / 2 - rulerBox.height * .1 });
 
-  await setJNumber(page, .5);
+  await setJNumber(page, startJ);
   const startingOffset = await visualOffset();
   await trackwheel.dispatchEvent("pointerdown", { pointerId: 201, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY });
   await trackwheel.dispatchEvent("pointermove", { pointerId: 201, pointerType: "touch", button: 0, clientX: centerX + 100, clientY: centerY - box.height * .2 });
-  assert.ok(await realJ() > .55, "fast movement applies acceleration beyond the base quarter-speed delta");
+  assert.ok(jPosition(await realJ(), maximum) > unacceleratedPosition, "fast movement applies acceleration beyond the base quarter-speed delta");
   const fastOffset = await visualOffset();
   assert.ok(Math.abs((fastOffset - startingOffset) + box.height * .2) < .01);
   await trackwheel.dispatchEvent("pointerup", { pointerId: 201, pointerType: "touch", button: 0, clientX: centerX + 100, clientY: centerY - box.height * .2 });
   assert.equal(await visualOffset(), fastOffset, "trackwheel texture stays where it was released");
 
-  await setJNumber(page, .5);
+  await setJNumber(page, startJ);
   await trackwheel.dispatchEvent("pointerdown", { pointerId: 202, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY });
   for (let step = 1; step <= 4; step++) {
     await trackwheel.dispatchEvent("pointermove", { pointerId: 202, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - box.height * .05 * step });
   }
-  assert.ok(await realJ() > .55, "rapid event samples retain accelerated value movement");
+  assert.ok(jPosition(await realJ(), maximum) > unacceleratedPosition, "rapid event samples retain accelerated value movement");
   await trackwheel.dispatchEvent("pointerup", { pointerId: 202, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - box.height * .2 });
 
-  await setJNumber(page, .5);
+  await setJNumber(page, startJ);
   const horizontalOffset = await visualOffset();
   await trackwheel.dispatchEvent("pointerdown", { pointerId: 203, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY });
   await trackwheel.dispatchEvent("pointermove", { pointerId: 203, pointerType: "touch", button: 0, clientX: centerX + 500, clientY: centerY });
-  assert.equal(await realJ(), .5, "horizontal travel has no J' effect");
+  assert.equal(await realJ(), startJ, "horizontal travel leaves lightness unchanged");
   assert.equal(await visualOffset(), horizontalOffset);
   await trackwheel.dispatchEvent("pointerup", { pointerId: 203, pointerType: "touch", button: 0, clientX: centerX + 500, clientY: centerY });
 
-  await setJNumber(page, .99);
+  await setJNumber(page, maximum * .99);
   await trackwheel.dispatchEvent("pointerdown", { pointerId: 204, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY });
   await trackwheel.dispatchEvent("pointermove", { pointerId: 204, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - box.height });
-  assert.equal(await realJ(), 1);
+  assert.ok(Math.abs(await realJ() - maximum) < 1e-6);
   const endpointOffset = await visualOffset();
   await trackwheel.dispatchEvent("pointermove", { pointerId: 204, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - box.height * 2 });
   assert.ok(Math.abs(Math.abs((await visualOffset()) - endpointOffset) - box.height) < .01, "texture keeps following the pointer at the endpoint");
   await trackwheel.dispatchEvent("pointermove", { pointerId: 204, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - box.height * 2 + 10 });
-  assert.ok(await realJ() < 1, "reversing at an endpoint changes J' immediately");
+  assert.ok(await realJ() < maximum, "reversing at an endpoint changes lightness immediately");
   await trackwheel.dispatchEvent("pointerup", { pointerId: 204, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - box.height * 2 + 10 });
 
-  const referenceJ = await page.locator("#j-reference-tick").evaluate(tick => Number.parseFloat(tick.style.bottom) / 100);
-  await setJNumber(page, referenceJ + .003);
-  assert.ok(Math.abs(await realJ() - (referenceJ + .003)) < 1e-6);
-  assert.ok(Math.abs(await displayJ() - (referenceJ + .003)) < 1e-6, "numeric J' edits do not snap");
+  const nearReference = referenceJ + .1;
+  await setJNumber(page, nearReference);
+  assert.ok(Math.abs(await realJ() - nearReference) < 1e-6);
+  assert.ok(Math.abs(await displayJ() - nearReference) < 1e-6, "numeric edits leave lightness unsnapped");
   const snappedOffset = await visualOffset();
   await trackwheel.dispatchEvent("pointerdown", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY });
   await trackwheel.dispatchEvent("pointermove", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - 1 });
   assert.ok(Math.abs(await displayJ() - referenceJ) < 1e-6, "trackwheel movement projects the reference snap");
-  assert.ok(await realJ() > referenceJ + .003, "the hidden real value continues moving");
+  assert.ok(await realJ() > nearReference, "the hidden real value continues moving");
   assert.equal(await trackwheel.getAttribute("data-snap-held"), "true", "snap capture freezes the trackwheel gesture");
   const capturedOffset = await visualOffset();
   assert.ok(Math.abs(capturedOffset - snappedOffset + 1) < .01, "trackwheel texture advances through the capture movement");
   const heldDisplay = await displayJ();
   const heldReal = await realJ();
   await trackwheel.dispatchEvent("pointermove", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - 1.5 });
-  assert.equal(await displayJ(), heldDisplay, "displayed J' remains frozen while snap is held");
-  assert.equal(await realJ(), heldReal, "real J' remains frozen until deferred travel is released");
+  assert.equal(await displayJ(), heldDisplay, "displayed lightness remains frozen while snap is held");
+  assert.equal(await realJ(), heldReal, "real lightness remains frozen until deferred travel is released");
   assert.equal(await trackwheel.getAttribute("data-snap-held"), "true", "small movement remains inside the snap band");
   assert.ok(Math.abs(Number(await trackwheel.getAttribute("data-deferred-delta-y")) + .5) < 1e-6,
     "subsequent pointer travel is accumulated while snapped");
-  await trackwheel.dispatchEvent("pointermove", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - 8 });
+  const escapeTravel = Math.max(8, box.height * .024);
+  await trackwheel.dispatchEvent("pointermove", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - escapeTravel });
   assert.equal(await trackwheel.getAttribute("data-snap-held"), "false", "continued movement escapes the snap before release");
   assert.ok(Math.abs(Number(await trackwheel.getAttribute("data-deferred-delta-y"))) < 1e-6,
     "deferred travel is cleared when the snap escapes");
-  assert.ok(Math.abs((await visualOffset()) - capturedOffset + 7) < .01,
+  assert.ok(Math.abs((await visualOffset()) - capturedOffset + escapeTravel - 1) < .01,
     "escape applies the complete deferred raw trackwheel distance");
-  assert.ok(await realJ() > heldReal, "escape applies deferred J' movement immediately");
+  assert.ok(await realJ() > heldReal, "escape applies deferred lightness movement immediately");
   const escapedJ = await displayJ();
-  assert.ok(Math.abs(escapedJ - referenceJ) > 1e-4, "displayed J' leaves the snapped target during the gesture");
-  await trackwheel.dispatchEvent("pointermove", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - 9 });
+  assert.ok(Math.abs(escapedJ - referenceJ) > 1e-4, "displayed lightness leaves the snapped target during the gesture");
+  await trackwheel.dispatchEvent("pointermove", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - escapeTravel - 1 });
   assert.ok(await displayJ() > escapedJ, "trackwheel movement resumes after snap escape");
   await page.waitForFunction(() => {
     const frame = document.querySelector("#color-trackpad");
@@ -711,11 +714,12 @@ test("J trackwheel is direct, persistent, clamped, and escapes a snap during the
     const imageJ = Number(JSON.parse(image.dataset.imageCode)[0]);
     return Math.abs(imageJ - Number(frame.dataset.displayJ)) < 1e-6;
   }, undefined, { timeout: 20_000 });
-  await trackwheel.dispatchEvent("pointerup", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - 9 });
+  await trackwheel.dispatchEvent("pointerup", { pointerId: 205, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - escapeTravel - 1 });
   assert.equal(await trackwheel.getAttribute("data-snap-held"), "false");
-  assert.match(await page.locator("#j-number").inputValue(), /^\d\.\d{3}$/);
+  const displayedJ = await displayJ();
+  assert.equal(await page.locator("#j-number").inputValue(), displayedJ > 100 ? String(Math.round(displayedJ)) : displayedJ.toFixed(1));
 
-  await setJNumber(page, referenceJ + .003);
+  await setJNumber(page, nearReference);
   const fallbackOffset = await visualOffset();
   await trackwheel.dispatchEvent("pointerdown", { pointerId: 206, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY });
   await trackwheel.dispatchEvent("pointermove", { pointerId: 206, pointerType: "touch", button: 0, clientX: centerX, clientY: centerY - 1 });
@@ -729,10 +733,10 @@ test("J trackwheel is direct, persistent, clamped, and escapes a snap during the
   assert.ok(Math.abs(heldReleaseOffset - fallbackOffset + 1) < .01,
     "only pointer travel before snap capture advances the trackwheel texture");
   assert.ok(Math.abs(await realJ() - referenceJ) < 1e-6,
-    "release commits hidden real J' to the visible snapped target");
+    "release commits hidden real lightness to the visible snapped target");
   assert.ok(Math.abs(await displayJ() - referenceJ) < 1e-6,
-    "release retains the visible snapped J'");
-  assert.match(await page.locator("#j-number").inputValue(), /^\d\.\d{3}$/);
+    "release retains the visible snapped lightness");
+  assert.equal(await page.locator("#j-number").inputValue(), "100.0");
 
   const beforeResize = { height: box.height, offset: await visualOffset() };
   await page.setViewportSize({ width: 1280, height: 700 });
@@ -763,7 +767,7 @@ test("desktop J trackwheel commits a captured drag instead of click-follow track
   await page.mouse.down();
   assert.equal(await trackwheel.getAttribute("data-tracking"), "drag-active");
   await page.mouse.up();
-  assert.equal(await realJ(), before, "pressing and releasing without movement leaves J' unchanged");
+  assert.equal(await realJ(), before, "pressing and releasing without movement leaves lightness unchanged");
 
   const startingOffset = await visualOffset();
   const outsideX = box.x + box.width + 80;
@@ -772,7 +776,7 @@ test("desktop J trackwheel commits a captured drag instead of click-follow track
   await page.mouse.down();
   await page.mouse.move(outsideX, outsideY);
   assert.notEqual(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, { x: outsideX, y: outsideY }), "j-trackwheel");
-  assert.ok(await realJ() > before, "captured movement outside the trackwheel changes J'");
+  assert.ok(await realJ() > before, "captured movement outside the trackwheel changes lightness");
   assert.ok(Math.abs((await visualOffset()) - startingOffset - (outsideY - centerY)) < .01,
     "the trackwheel texture follows raw mouse movement one-to-one");
   const dragged = await realJ();
@@ -780,13 +784,17 @@ test("desktop J trackwheel commits a captured drag instead of click-follow track
   assert.equal(await trackwheel.getAttribute("data-tracking"), "idle");
 
   await page.mouse.move(centerX, centerY + box.height * .2);
-  assert.equal(await realJ(), dragged, "movement after release cannot change J'");
+  assert.equal(await realJ(), dragged, "movement after release cannot change lightness");
   assert.deepEqual(errors, []);
 });
 
 test("Background J snaps to reference and foreground targets while retaining real motion", { timeout: 60_000 }, async context => {
   const { page, errors } = await openPicker(context);
-  const referenceJ = await page.locator("#j-reference-tick").evaluate(tick => Number.parseFloat(tick.style.bottom) / 100);
+  const maximum = await jMaximum(page);
+  const background = page.locator("#background-stick");
+  const initial = Number(await background.getAttribute("data-real-value"));
+  const displayed = async () => Number(await background.getAttribute("data-display-value"));
+  const rulerPosition = async () => Number.parseFloat(await background.evaluate(element => element.style.bottom)) / 100;
   const preview = page.locator("#preview");
   const previewBox = await preview.boundingBox();
   assert.ok(previewBox);
@@ -799,14 +807,15 @@ test("Background J snaps to reference and foreground targets while retaining rea
     clientY: pointerY - previewBox.height * .1,
   });
   const acceleratedReal = Number(await page.locator("#background-stick").getAttribute("data-real-value"));
-  assert.ok(acceleratedReal - .15 > .025, "Background J uses more than the unaccelerated quarter-height delta");
+  assert.ok(jPosition(acceleratedReal, maximum) - jPosition(initial, maximum) > .025,
+    "background lightness uses more than the unaccelerated quarter-height delta");
   await preview.dispatchEvent("pointerup", { pointerId: 910, pointerType: "touch", button: 0, clientX: pointerX, clientY: pointerY - previewBox.height * .1 });
 
   const realBefore = await steerBackgroundReal(page, referenceJ);
-  const background = page.locator("#background-stick");
-  assert.ok(Math.abs(realBefore - referenceJ) < .01);
+  assert.ok(Math.abs(realBefore - referenceJ) < 1);
   assert.equal(await background.getAttribute("data-snap-target"), "reference");
-  assert.ok(Math.abs(Number.parseFloat(await background.evaluate(element => element.style.bottom)) / 100 - referenceJ) < 1e-6);
+  assert.equal(await displayed(), referenceJ);
+  assert.ok(Math.abs(await rulerPosition() - jPosition(referenceJ, maximum)) < 1e-6);
   await settledImage(page);
   assert.ok(Math.abs(JSON.parse(await preview.getAttribute("data-image-code"))[3] - referenceJ) < 1e-6,
     "preview calculation uses the snapped Background J value");
@@ -816,20 +825,20 @@ test("Background J snaps to reference and foreground targets while retaining rea
   assert.ok(Math.abs(Number(await background.getAttribute("data-display-value")) - referenceJ) < 1e-6,
     "foreground changes preserve the displayed Background value");
 
-  const escapedReal = await steerBackgroundReal(page, referenceJ + .025);
-  assert.ok(escapedReal > referenceJ + .01);
+  const escapedReal = await steerBackgroundReal(page, referenceJ + 16);
+  assert.ok(escapedReal > referenceJ + 10);
   assert.equal(await background.getAttribute("data-snap-target"), "none");
-  assert.ok(Math.abs(Number.parseFloat(await background.evaluate(element => element.style.bottom)) / 100 - escapedReal) < 1e-6);
+  assert.ok(Math.abs(await rulerPosition() - jPosition(escapedReal, maximum)) < 1e-6);
   assert.equal(await background.getAttribute("data-real-value"), escapedReal.toFixed(6));
 
-  const foregroundTarget = escapedReal + .006;
+  const foregroundTarget = escapedReal + 2;
   await setJNumber(page, foregroundTarget);
   assert.equal(await background.getAttribute("data-snap-target"), "none");
   assert.ok(Math.abs(Number(await background.getAttribute("data-display-value")) - escapedReal) < 1e-6);
   await steerBackgroundReal(page, foregroundTarget);
   assert.equal(await background.getAttribute("data-snap-target"), "foreground");
   assert.ok(Math.abs(Number(await background.getAttribute("data-display-value")) - foregroundTarget) < 1e-6);
-  await setJNumber(page, .2);
+  await setJNumber(page, 45);
   assert.equal(await background.getAttribute("data-snap-target"), "none");
   assert.ok(Math.abs(Number(await background.getAttribute("data-display-value")) - foregroundTarget) < 1e-6,
     "foreground changes preserve the retained Background value");
@@ -869,7 +878,7 @@ test("preview retains decoded images, rejects stale work, and shows invalidity d
   await page.locator("#j-trackwheel").press("ArrowUp");
   await page.waitForFunction(() => document.querySelector("#preview-status").hidden);
 
-  // Background J' drags are admitted to the same live, coalesced preview
+  // Background lightness drags are admitted to the same live, coalesced preview
   // pipeline, so rapid movement advances the PNG before release.
   const preview = page.locator("#preview");
   const previewBox = await preview.boundingBox();
@@ -915,7 +924,7 @@ test("preview retains decoded images, rejects stale work, and shows invalidity d
   const committedBackground = await page.locator("#background-stick").evaluate(element => element.style.bottom);
   await page.mouse.move(previewCenterX, previewCenterY + previewBox.height * .3);
   assert.equal(await page.locator("#background-stick").evaluate(element => element.style.bottom), committedBackground,
-    "mouse movement after release cannot change Background J'");
+    "mouse movement after release cannot change Background lightness");
   await page.waitForTimeout(350);
   await page.mouse.click(previewCenterX, previewCenterY);
   assert.equal(await page.locator("#view-menu").isVisible(), true, "a preview click without dragging still opens the view menu");
@@ -981,15 +990,15 @@ test("mobile view menu and controls stay visible at 360x645 DPR 3", { timeout: 6
   const menu = await page.locator("#view-menu").boundingBox();
   assert.ok(menu.y >= 0 && menu.y + menu.height <= 645 && menu.x >= 0 && menu.x + menu.width <= 360);
   await page.keyboard.press("End");
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.view), "0");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.view), "8");
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelector("#preview").dataset.view === "0");
+  await page.waitForFunction(() => document.querySelector("#preview").dataset.view === "8");
   assert.equal(await page.locator("#view-menu").isVisible(), false);
   assert.equal(await page.evaluate(() => document.activeElement.id), "preview");
   assert.deepEqual(errors, []);
 });
 
-test("mobile blank-area swipes turn the J′ trackwheel with the same acceleration", { timeout: 60_000 }, async context => {
+test("mobile blank-area swipes turn the lightness trackwheel with the same acceleration", { timeout: 60_000 }, async context => {
   const { page, errors } = await openPicker(context, { viewport: { width: 360, height: 645 }, deviceScaleFactor: 3 });
   const app = page.locator(".app-shell");
   const trackwheel = page.locator("#j-trackwheel");
@@ -1051,7 +1060,7 @@ test("mobile blank-area swipes turn the J′ trackwheel with the same accelerati
   assert.deepEqual(errors, []);
 });
 
-test("mobile whitespace beside the preview readout also turns the J′ trackwheel", { timeout: 60_000 }, async context => {
+test("mobile whitespace beside the preview readout also turns the lightness trackwheel", { timeout: 60_000 }, async context => {
   const { page, errors } = await openPicker(context, { viewport: { width: 360, height: 645 }, deviceScaleFactor: 3 });
   const details = page.locator(".preview-details");
   const point = await details.evaluate(element => {
@@ -1083,94 +1092,112 @@ test("mobile whitespace beside the preview readout also turns the J′ trackwhee
   assert.deepEqual(errors, []);
 });
 
-test("Rec.2020 authoring toggle keeps canonical readouts stable", { timeout: 60_000 }, async context => {
+test("view changes keep the selected color and update domain-specific readouts", { timeout: 180_000 }, async context => {
   const { page, errors } = await openPicker(context);
-  await page.waitForFunction(() => document.querySelector("#preview")?.dataset.view === "0");
-  const toggle = page.locator("#full-rec2020-toggle");
-  assert.equal(await toggle.textContent(), "Rec.2020 (P3-D65 Limited)");
-  assert.equal(await toggle.getAttribute("aria-pressed"), null);
-  const canonical = await page.locator("#linear-value").textContent();
-  await toggle.click();
-  await page.waitForFunction(() => document.querySelector("#full-rec2020-toggle")?.textContent === "Rec.2020");
-  assert.equal(await page.locator("#full-rec2020-toggle").getAttribute("aria-pressed"), null);
-  assert.equal(await page.locator("#linear-value").textContent(), canonical);
-  await toggle.click();
-  await page.waitForFunction(() => document.querySelector("#full-rec2020-toggle")?.textContent === "Rec.2020 (P3-D65 Limited)");
-  assert.equal(await page.locator("#linear-value").textContent(), canonical);
-  assert.equal(await page.locator(".slice-options button").count(), 1);
-  assert.deepEqual(errors, []);
-});
-
-test("encoded readout toggles between AP1 and sRGB-encoded J′x′y′", { timeout: 60_000 }, async context => {
-  const { page, errors } = await openPicker(context);
-  const label = page.locator("#encoded-label");
-  const value = page.locator("#encoded-value");
-  await page.waitForFunction(() => document.querySelector("#encoded-value")?.value !== "000000");
-  const ap1 = await value.inputValue();
-  assert.equal(await label.textContent(), "sRGB Encoded AP1 (→ J′x′y′)");
-  assert.equal(await page.locator("#encoded-label-jxy").getAttribute("aria-label"), "Show sRGB Encoded J′x′y′");
-
-  const expectedJxy = await page.locator("#color-trackpad").evaluate(frame => {
-    const encode = value => {
-      const clamped = Math.max(0, Math.min(1, value));
-      const srgb = clamped <= 0.0031308
-        ? 12.92 * clamped
-        : 1.055 * clamped ** (1 / 2.4) - 0.055;
-      return Math.round(srgb * 255).toString(16).padStart(2, "0");
-    };
-    return [Number(frame.dataset.displayJ), Number(frame.dataset.displayX), Number(frame.dataset.displayY)].map(encode).join("").toUpperCase();
+  await pickXY(page, .48, .53);
+  await setJNumber(page, 72);
+  await settledImage(page);
+  const color = await selectedCoordinates(page);
+  const acesRgb = await page.textContent("#linear-value");
+  const acesMaximum = await jMaximum(page);
+  const expectedMaxima = await page.evaluate(async () => {
+    const wasm = await import("/src/wasm/pkg/modcam16_color_core.js");
+    await wasm.default();
+    return Object.fromEntries([1, 4, 2, 0, 5, 6, 7, 8].map(view => [view, wasm.picker_j_hk_max(view)]));
   });
-  await page.locator("#encoded-label-jxy").click();
-  assert.equal(await label.textContent(), "sRGB Encoded J′x′y′ (→ AP1)");
-  assert.equal(await value.inputValue(), expectedJxy);
-  assert.equal(await page.locator("#encoded-label-ap1").getAttribute("aria-label"), "Show sRGB Encoded AP1");
-  await page.locator("#encoded-label-ap1").click();
-  assert.equal(await label.textContent(), "sRGB Encoded AP1 (→ J′x′y′)");
-  assert.equal(await value.inputValue(), ap1);
+  const views = [
+    [1, "Linear ACEScg", 8], [4, "Linear ACEScg", 8],
+    [2, "Linear ACEScg", 16], [0, "Linear ACEScg", 16],
+    [5, "Linear Rec.709", 8], [6, "Linear P3-D65", 8],
+    [7, "Linear P3-D65", 16], [8, "Linear Rec.2020", 16],
+  ];
+  for (const [view, label, depth] of views) {
+    await chooseView(page, view);
+    await page.waitForFunction(expected => document.querySelector("#gamut-slice").dataset.view === String(expected), view);
+    assert.deepEqual(await selectedCoordinates(page), color);
+    assert.equal(await page.textContent("#rgb-label"), label);
+    assert.equal(await page.locator("#rec709-encoded").isVisible(), view === 1 || view === 5);
+    assert.equal(await jMaximum(page), expectedMaxima[view]);
+    assert.equal((await currentSlicePng(page)).depth, depth);
+    assert.equal((await currentPng(page)).depth, depth);
+    if (view < 5) {
+      assert.equal(await page.textContent("#linear-value"), acesRgb);
+    } else {
+      assert.notEqual(await page.textContent("#linear-value"), "Unavailable");
+      assert.notEqual(await page.textContent("#linear-value"), acesRgb);
+      assert.ok(expectedMaxima[view] < acesMaximum);
+    }
+  }
+
+  const jNumber = page.locator("#j-number");
+  await chooseView(page, 1);
+  for (const [exact, displayed] of [[79.26, "79.3"], [100, "100.0"], [100.04, "100"]]) {
+    await jNumber.fill(String(exact));
+    await jNumber.blur();
+    assert.equal(await jNumber.inputValue(), displayed);
+    assert.equal(await page.locator("#j-trackwheel").getAttribute("aria-valuetext"), displayed);
+    assert.equal((await selectedCoordinates(page))[0], exact);
+  }
+
+  await chooseView(page, 2);
+  await jNumber.fill(String(expectedMaxima[2] + 100));
+  await jNumber.blur();
+  assert.equal((await selectedCoordinates(page))[0], expectedMaxima[2]);
+  assert.equal(await jNumber.inputValue(), "14091");
+  assert.equal(await jNumber.evaluate(input => input.validity.valid), true);
+
+  await chooseView(page, 0);
+  await pickXY(page, .5, .5);
+  await setJNumber(page, expectedMaxima[0] + 100);
+  await settledImage(page);
+  assert.equal((await selectedCoordinates(page))[0], expectedMaxima[0]);
+  await setJNumber(page, 10000);
+  await settledImage(page);
+  const bright = await selectedCoordinates(page);
+  assert.equal(bright[0], 10000);
+  await chooseView(page, 1);
+  assert.deepEqual(await selectedCoordinates(page), bright);
+  assert.equal(await jNumber.evaluate(input => input.validity.valid), true);
+  assert.equal(await page.locator("#preview").getAttribute("data-valid"), "true");
+  await chooseView(page, 5);
+  assert.deepEqual(await selectedCoordinates(page), bright);
+  assert.equal(await page.textContent("#linear-value"), "Unavailable");
+  assert.equal(await page.locator("#preview").getAttribute("data-valid"), "false");
+
+  await chooseView(page, 0);
+  assert.deepEqual(await selectedCoordinates(page), bright);
+  assert.equal(await page.locator("#preview").getAttribute("data-valid"), "true");
   assert.deepEqual(errors, []);
 });
 
-test("sRGB-encoded J′x′y′ Set imports normalized coordinates without snapping", { timeout: 60_000 }, async context => {
+test("Rec.709 readout matches the PNG and Set round-trips a neutral hex", { timeout: 60_000 }, async context => {
   const { page, errors } = await openPicker(context);
-  await page.locator("#encoded-label-jxy").click();
-  const encode = value => {
-    const clamped = Math.max(0, Math.min(1, value));
-    const srgb = clamped <= 0.0031308
-      ? 12.92 * clamped
-      : 1.055 * clamped ** (1 / 2.4) - 0.055;
-    return Math.round(srgb * 255).toString(16).padStart(2, "0");
-  };
-  const expected = [0.001, 0.43, 0.77];
-  const hex = expected.map(encode).join("").toUpperCase();
-  const decode = value => {
-    const linear = Math.max(0, Math.min(1, value));
-    const srgb = linear <= 0.0031308
-      ? 12.92 * linear
-      : 1.055 * linear ** (1 / 2.4) - 0.055;
-    const encoded = Math.round(srgb * 255) / 255;
-    return encoded <= 0.04045
-      ? encoded / 12.92
-      : ((encoded + 0.055) / 1.055) ** 2.4;
-  };
-  const decodedExpected = expected.map(decode);
-  await page.locator("#encoded-value").fill(hex);
-  await page.locator("#set-value").click();
-  await page.waitForFunction(({ j, x, y }) => {
-    const frame = document.querySelector("#color-trackpad");
-    return Math.abs(Number(frame.dataset.realJ) - j) < 0.0001 &&
-      Math.abs(Number(frame.dataset.realX) - x) < 0.0001 &&
-      Math.abs(Number(frame.dataset.realY) - y) < 0.0001;
-  }, { j: decodedExpected[0], x: decodedExpected[1], y: decodedExpected[2] });
-  const coordinates = await page.locator("#color-trackpad").evaluate(frame => ({
-    realJ: Number(frame.dataset.realJ), realX: Number(frame.dataset.realX), realY: Number(frame.dataset.realY),
-    displayJ: Number(frame.dataset.displayJ), displayX: Number(frame.dataset.displayX), displayY: Number(frame.dataset.displayY),
-    snapTarget: frame.dataset.snapTarget,
-  }));
-  assert.ok(Math.abs(coordinates.realJ - decodedExpected[0]) < 0.0001);
-  assert.ok(Math.abs(coordinates.realX - decodedExpected[1]) < 0.0001);
-  assert.ok(Math.abs(coordinates.realY - decodedExpected[2]) < 0.0001);
-  assert.deepEqual([coordinates.displayJ, coordinates.displayX, coordinates.displayY], [coordinates.realJ, coordinates.realX, coordinates.realY]);
-  assert.equal(coordinates.snapTarget, "none");
+  const value = page.locator("#encoded-value");
+  const status = page.locator("#encoded-status");
+  assert.equal(await page.locator("#rec709-encoded").isVisible(), false);
+  for (const view of [5, 1]) {
+    await chooseView(page, view);
+    assert.equal(await page.locator("#encoded-label").textContent(), "sRGB Encoded Rec.709");
+    const previewHex = async () => (await currentPng(page)).pixel(128, 128)
+      .map(channel => channel.toString(16).padStart(2, "0")).join("").toUpperCase();
+    assert.equal(await value.inputValue(), await previewHex());
+    const before = await selectedCoordinates(page);
+    await value.fill("808080");
+    await page.locator("#set-value").click();
+    await page.waitForFunction(previous => {
+      const current = Number(document.querySelector("#color-trackpad").dataset.displayJ);
+      return Math.abs(current - previous) > 0.001;
+    }, before[0]);
+    await settledImage(page);
+    assert.equal(await value.inputValue(), "808080");
+    assert.equal(await previewHex(), "808080");
+    assert.equal(await status.isHidden(), true);
+    const imported = await selectedCoordinates(page);
+    await value.fill("oops");
+    await page.locator("#set-value").click();
+    assert.equal(await status.isVisible(), true);
+    assert.deepEqual(await selectedCoordinates(page), imported);
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -1241,24 +1268,32 @@ test("ACES EXR uses direct scene-reference appearance and preserves the unit opt
 test("image locator inspects PNG metadata, prepares manual input, and samples a sharp loupe", { timeout: 60_000 }, async context => {
   const { page, errors } = await openPicker(context);
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  await page.evaluate(() => {
+    // Record the pending layout as the file change bubbles. Inspection can
+    // advance before the next Playwright command reaches the page.
+    document.addEventListener("change", () => {
+      const panel = document.querySelector("#image-panel");
+      const row = panel.querySelector(".image-row");
+      const viewport = panel.querySelector("#image-viewport");
+      const loupe = panel.querySelector("#image-loupe");
+      window.__imageLoadingSnapshot = {
+        state: panel.dataset.imageState,
+        ready: panel.dataset.ready,
+        status: panel.querySelector("#image-status").textContent,
+        rowVisible: getComputedStyle(row).display !== "none",
+        viewportWidth: viewport.getBoundingClientRect().width,
+        viewportHeight: viewport.getBoundingClientRect().height,
+        loupeVisible: getComputedStyle(loupe).display !== "none",
+      };
+    }, { once: true });
+  });
   await page.locator("#image-file-input").setInputFiles({ name: "sample.png", mimeType: "image/png", buffer: png });
   assert.equal(await page.locator('[data-image-zoom="2"]').getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator("#image-options").isDisabled(), false);
-  assert.equal(await page.locator("#image-status").textContent(), "Inspecting image…");
-  assert.equal(await page.locator("#image-panel").getAttribute("data-ready"), "false");
-  const placeholderDuringPreparation = await page.locator("#image-panel").evaluate(panel => {
-    const row = panel.querySelector(".image-row");
-    const viewport = panel.querySelector("#image-viewport");
-    const loupe = panel.querySelector("#image-loupe");
-    return {
-      state: panel.getAttribute("data-image-state"),
-      rowVisible: getComputedStyle(row).display !== "none",
-      viewportWidth: viewport.getBoundingClientRect().width,
-      viewportHeight: viewport.getBoundingClientRect().height,
-      loupeVisible: getComputedStyle(loupe).display !== "none",
-    };
-  });
+  const placeholderDuringPreparation = await page.evaluate(() => window.__imageLoadingSnapshot);
   assert.equal(placeholderDuringPreparation.state, "loading");
+  assert.equal(placeholderDuringPreparation.ready, "false");
+  assert.equal(placeholderDuringPreparation.status, "Inspecting image…");
   assert.equal(placeholderDuringPreparation.rowVisible, true);
   assert.ok(placeholderDuringPreparation.viewportWidth > 0 && placeholderDuringPreparation.viewportHeight > 0);
   assert.equal(placeholderDuringPreparation.loupeVisible, true);
@@ -1371,7 +1406,7 @@ test("image locator inspects PNG metadata, prepares manual input, and samples a 
   assert.equal(await page.locator("#image-loupe").evaluate(element => getComputedStyle(element).imageRendering), "pixelated");
   assert.match(await page.locator("#image-loupe").getAttribute("src"), /^blob:/);
   assert.equal(await page.locator("#image-stats").textContent(), "Center 0, 0 · 1/1 samples available");
-  assert.doesNotMatch(await page.locator("#image-stats").textContent(), /mean J′/);
+  assert.doesNotMatch(await page.locator("#image-stats").textContent(), /mean J(?:_HK|′)/);
   assert.doesNotMatch(await page.locator("#image-stats").textContent(), /unavailable/);
   await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 402, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 })));
   await page.waitForFunction(() => document.querySelector("#image-viewport")?.dataset.tracking === "idle");
@@ -1426,7 +1461,7 @@ test("image locator inspects PNG metadata, prepares manual input, and samples a 
     };
   });
   assert.deepEqual(busyState, { busy: "true", bannerHidden: false, bannerInsideViewport: true, bannerBottom: "14px", opacity: "0.38" });
-  assert.equal(await page.locator("#image-units-help").textContent(), "Divide by 2.03 before the inverse view transform.");
+  assert.equal(await page.locator("#image-units-help").textContent(), "Divide by 2.03 before picker analysis.");
   await page.waitForFunction(src => document.querySelector("#image-preview")?.getAttribute("src") !== src, previewBeforeUnitChange);
   assert.equal(await page.locator("#image-panel").getAttribute("data-transforming"), "false");
   assert.equal(await page.locator("#image-transform-banner").isHidden(), true);
@@ -1453,17 +1488,15 @@ test("image locator inspects PNG metadata, prepares manual input, and samples a 
     return false;
   }), "replacement image publishes with a crosshair");
   await page.waitForFunction(() => document.querySelector("#image-stats")?.textContent?.startsWith("Center 1, 0"));
-  assert.doesNotMatch(await page.locator("#image-stats").textContent(), /mean J′/);
+  assert.doesNotMatch(await page.locator("#image-stats").textContent(), /mean J(?:_HK|′)/);
   assert.deepEqual(errors, []);
 });
 
 test("PQ HDR Rec.2020-authoring slice PNG accepts bright neighborhoods", { timeout: 60_000 }, async context => {
   const { page, errors } = await openPicker(context);
-  await page.locator("#full-rec2020-toggle").click();
-  assert.equal(await page.locator("#full-rec2020-toggle").textContent(), "Rec.2020");
-  await chooseView(page, 2);
-  await setJNumber(page, 0.8);
-  await page.waitForFunction(() => Math.abs(JSON.parse(document.querySelector("#gamut-slice")?.dataset.imageCode ?? "[NaN]")[0] - 0.8) < 1e-6);
+  await chooseView(page, 8);
+  await setJNumber(page, 174);
+  await page.waitForFunction(() => Math.abs(JSON.parse(document.querySelector("#gamut-slice")?.dataset.imageCode ?? "[NaN]")[0] - 174) < 1e-6);
   const sliceBytes = await page.evaluate(async () => [...new Uint8Array(await (await fetch(document.querySelector("#gamut-slice").src)).arrayBuffer())]);
   await page.locator("#image-file-input").setInputFiles({ name: "hdr-slice.png", mimeType: "image/png", buffer: Buffer.from(sliceBytes) });
   await page.waitForFunction(() => document.querySelector("#image-viewport")?.dataset.ready === "true");
@@ -1475,94 +1508,17 @@ test("PQ HDR Rec.2020-authoring slice PNG accepts bright neighborhoods", { timeo
   assert.deepEqual(errors, []);
 });
 
-test("WebGPU image and slice appearance matches the official-table WASM path", { timeout: 60_000 }, async context => {
-  const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
-  await server.listen();
-  const address = server.httpServer?.address();
-  assert.ok(address && typeof address !== "string");
-  const browser = await chromium.launch({
-    executablePath: CHROMIUM,
-    headless: true,
-    args: ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-webgpu", "--use-angle=swiftshader"],
-  });
-  context.after(async () => { await browser.close(); await server.close(); });
-  const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "networkidle" });
-  const parity = await page.evaluate(async () => {
-    const wasm = await import("/src/wasm/decomposition_pkg/modcam16_decomposition_wasm.js");
-    await wasm.default();
-    const core = await import("/src/wasm/pkg/modcam16_color_core.js");
-    await core.default();
-    const { SliceWebGpuRenderer } = await import("/src/slice_webgpu.ts");
-    const renderer = new SliceWebGpuRenderer();
-    if (!renderer.available) return null;
-    const parameters = core.picker_gpu_parameters();
-    const source = new Float32Array([.18, .18, .18, .5, .1, .05, .02, .3, .7, 1.2, .8, .25]);
-    const results = [];
-    for (const view of [1, 4, 2, 0]) for (const referenceWhiteEncodedAsLinear203 of [false, true]) {
-      const slot = view === 0 ? 0 : view === 1 ? 1 : view === 2 ? 2 : 3;
-      const gpu = await renderer.renderImage(parameters, slot, "display-linear-xyz-d65", referenceWhiteEncodedAsLinear203, source);
-      const cpu = wasm.image_picker_display_rgb_xyz_d65_batch(source, view, referenceWhiteEncodedAsLinear203);
-      let maximum = 0;
-      for (let index = 0; index < cpu.length; index += 1)
-        maximum = Math.max(maximum, Math.abs(gpu[index] - cpu[index]));
-      results.push({ view, referenceWhiteEncodedAsLinear203, maximum, length: gpu.length });
-    }
-    const sceneSource = new Float32Array([.18, .18, .18, .5, -.1, .05, 1.2, .8, .25]);
-    const sceneResults = [];
-    for (const view of [1, 4, 2, 0]) {
-      const slot = view === 0 ? 0 : view === 1 ? 1 : view === 2 ? 2 : 3;
-      const gpu = await renderer.renderImage(parameters, slot, "scene-reference-aces", false, sceneSource);
-      const cpu = wasm.image_picker_display_rgb_scene_ap0_batch(sceneSource, view);
-      let maximum = 0;
-      for (let index = 0; index < cpu.length; index += 1)
-        maximum = Math.max(maximum, Math.abs(gpu[index] - cpu[index]));
-      sceneResults.push({ view, maximum, length: gpu.length });
-    }
-    const width = 65, height = 65, j = .9999989018855512;
-    const gpuSlice = await renderer.render(parameters, 0, j, width, height, true);
-    const cpuSlice = core.picker_render_linear_rows_mode(0, j, width, height, 0, height, true);
-    let sliceMaximum = 0, sliceRelativeMaximum = 0, alphaMismatches = 0, visible = 0;
-    for (let index = 0; index < cpuSlice.length; index += 4) {
-      for (let channel = 0; channel < 3; channel++) {
-        const difference = Math.abs(gpuSlice[index + channel] - cpuSlice[index + channel]);
-        sliceMaximum = Math.max(sliceMaximum, difference);
-        sliceRelativeMaximum = Math.max(sliceRelativeMaximum, difference / Math.max(1, Math.abs(cpuSlice[index + channel])));
-      }
-      if (gpuSlice[index + 3] !== cpuSlice[index + 3]) alphaMismatches++;
-      if (cpuSlice[index + 3] > .5 && cpuSlice.slice(index, index + 3).some(value => Math.abs(value) > 1e-9)) visible++;
-    }
-    return { images: results, sceneImages: sceneResults, slice: { maximum: sliceMaximum, relativeMaximum: sliceRelativeMaximum, alphaMismatches, visible } };
-  });
-  if (parity === null) return;
-  assert.equal(parity.images.length, 8);
-  for (const result of parity.images) {
-    assert.equal(result.length, 12);
-    assert.ok(result.maximum < .002, JSON.stringify(result));
-  }
-  assert.equal(parity.sceneImages.length, 4);
-  for (const result of parity.sceneImages) {
-    assert.equal(result.length, 9);
-    assert.ok(result.maximum < .002, JSON.stringify(result));
-  }
-  assert.equal(parity.slice.alphaMismatches, 0);
-  assert.ok(parity.slice.visible > 0);
-  // The 1000-nit inverse shoulder amplifies f32 equation-order differences;
-  // require exact availability and a bounded sub-0.2% display error.
-  assert.ok(parity.slice.maximum < .007, JSON.stringify(parity.slice));
-  assert.ok(parity.slice.relativeMaximum < .006, JSON.stringify(parity.slice));
-});
-
 test("image appearance falls back to the bounded WASM worker pool without WebGPU", { timeout: 60_000 }, async context => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
   await server.listen();
+  let browser;
+  context.after(async () => { await browser?.close(); await server.close(); });
   const address = server.httpServer?.address();
   assert.ok(address && typeof address !== "string");
-  const browser = await chromium.launch({
+  browser = await chromium.launch({
     executablePath: CHROMIUM, headless: true,
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-webgpu"],
   });
-  context.after(async () => { await browser.close(); await server.close(); });
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "networkidle" });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");

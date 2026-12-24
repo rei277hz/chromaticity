@@ -19,15 +19,7 @@ BLENDER_ZIP = f"perceptual_grade-{RELEASE_TAG}.zip"
 DCTL_ZIP = f"perceptual_grade_dctl-{RELEASE_TAG}.zip"
 # The DOS timestamp field rounds down to an even UTC second.
 MEMBER_DATE = time.gmtime(SOURCE_EPOCH - SOURCE_EPOCH % 2)[:6]
-DCTL_STAGES = (
-    "1-Linear",
-    "1B-XYZ-Input",
-    "2-Cone-Warp",
-    "3-Cone-Tone",
-    "4-Cone-Adaptation",
-    "5-Cone-Appearance",
-    "6-XYZ-Output",
-)
+DCTL_FILES = {"en": "Perceptual-Grade.dctl", "zh-Hans": "Perceptual-Grade-zh-HANS.dctl"}
 LICENSES = ("LICENSE-MIT", "LICENSE-APACHE")
 
 
@@ -77,10 +69,9 @@ class ReleaseBundleTests(unittest.TestCase):
     def test_dctl_archive_contains_both_locales_and_licenses(self):
         expected_sources = {name: self.resources / name for name in LICENSES}
         generated = self.resources / "dctl"
-        for directory, suffix in (("en", ""), ("zh-Hans", "-zh-HANS")):
-            for stage in DCTL_STAGES:
-                filename = f"Perceptual-Grade-{stage}{suffix}.dctl"
-                expected_sources[f"{directory}/{filename}"] = generated / filename
+        self.assertEqual({path.name for path in generated.iterdir()}, set(DCTL_FILES.values()))
+        for directory, filename in DCTL_FILES.items():
+            expected_sources[f"{directory}/{filename}"] = generated / filename
 
         with (self.release / DCTL_ZIP).open("rb") as bundle, zipfile.ZipFile(bundle) as archive:
             self.assertEqual(archive.namelist(), sorted(expected_sources))
@@ -106,6 +97,6 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertEqual(manifest["version"], PRODUCT_VERSION)
 
         generated = self.resources / "dctl"
-        for filename in ("Perceptual-Grade-1-Linear.dctl", "Perceptual-Grade-2-Cone-Warp.dctl"):
+        for filename in DCTL_FILES.values():
             first_line = (generated / filename).read_text(encoding="utf-8").splitlines()[0]
             self.assertTrue(first_line.startswith(f"// Perceptual Grade {PRODUCT_VERSION} |"), first_line)

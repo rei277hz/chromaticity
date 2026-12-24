@@ -137,15 +137,32 @@ def unpack_dependencies(args):
 def stage_product(output, sources, npm, core, decomposition, references):
     shutil.copytree(sources, output, dirs_exist_ok=True)
     shutil.copytree(npm / 'node_modules', output / 'node_modules')
-    shutil.copytree(core, output / 'src/wasm/pkg')
-    shutil.copytree(decomposition, output / 'src/wasm/decomposition_pkg')
-    shutil.copytree(references, output / 'references', dirs_exist_ok=True)
+    if core is not None:
+        shutil.copytree(core, output / 'src/wasm/pkg')
+    if decomposition is not None:
+        shutil.copytree(decomposition, output / 'src/wasm/decomposition_pkg')
+    if references is not None:
+        shutil.copytree(references, output / 'references', dirs_exist_ok=True)
+
+
+def write_bundle(output, archive_name):
+    manifest = package_site(output / 'site', output / archive_name)
+    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+
+
+def build_page(args):
+    """Publish just the specified self-contained page, never its surrounding files."""
+    output = args.output_dir.resolve()
+    (output / 'site').mkdir(parents=True)
+    shutil.copyfile(args.index, output / 'site/index.html')
+    write_bundle(output, args.archive_name)
 
 
 def build_site(args):
-    manifest = json.loads(args.manifest.read_text())
-    if digest(args.sources / 'package-lock.json') != manifest['lock_sha256']['npm']:
-        raise ValueError('package-lock.json changed; refresh third_party/web declarations')
+    if args.manifest is not None:
+        manifest = json.loads(args.manifest.read_text())
+        if digest(args.sources / 'package-lock.json') != manifest['lock_sha256']['npm']:
+            raise ValueError('package-lock.json changed; refresh third_party/web declarations')
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='web-site-') as tmp:
@@ -160,25 +177,30 @@ def build_site(args):
         for path in sorted(base.rglob('*')):
             if path.is_file() and path.name.lower().startswith(('license', 'copying', 'notice', 'copyright')):
                 notices.append('\n===== npm: ' + path.relative_to(base).as_posix() + ' =====\n' + path.read_text(errors='replace'))
-        notices.append(args.rust_notices.read_text())
-        provenance = args.references / 'colorchecker/ColorChecker24_After_Nov2014.metadata.json'
-        if provenance.exists():
-            notices.append('\n===== ColorChecker provenance =====\n' + provenance.read_text())
+        if args.rust_notices is not None:
+            notices.append(args.rust_notices.read_text())
+        if args.references is not None:
+            provenance = args.references / 'colorchecker/ColorChecker24_After_Nov2014.metadata.json'
+            if provenance.exists():
+                notices.append('\n===== ColorChecker provenance =====\n' + provenance.read_text())
         (output / 'site/THIRD_PARTY_NOTICES.txt').write_text(''.join(notices))
-    manifest = package_site(output / 'site', output / 'hdr-color-picker-web.zip')
-    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+    write_bundle(output, args.archive_name)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['tools', 'deps', 'site'])
+    parser.add_argument('operation', choices=['tools', 'deps', 'site', 'page'])
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--manifest', type=Path)
+    parser.add_argument('--index', type=Path)
+    parser.add_argument('--archive-name', default='hdr-color-picker-web.zip')
     parser.add_argument('--archive', nargs=2, action='append', default=[])
     for name in ['core', 'decomposition', 'sources', 'npm', 'node', 'references', 'rust-notices']:
         parser.add_argument('--' + name, type=Path)
     args = parser.parse_args()
-    {'tools': unpack_tools, 'deps': unpack_dependencies, 'site': build_site}[args.operation](args)
+    if args.operation == 'page' and args.index is None:
+        parser.error('page requires --index')
+    {'tools': unpack_tools, 'deps': unpack_dependencies, 'site': build_site, 'page': build_page}[args.operation](args)
 
 
 if __name__ == '__main__':

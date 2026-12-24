@@ -1,0 +1,207 @@
+import initialize, { LutEditor } from "./wasm/grade_pkg/perceptual_grade_lut_editor_wasm.js";
+import { FitWebGpuScorer } from "./fit_webgpu";
+import type { Backend, Control, CubeInfo, FitProgress, Request, Response } from "./wasm_bridge";
+
+const worker = self as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: Response, transfer?: Transferable[]): void };
+const FIT_STEPS = 250;
+const FIT_ROW_BUDGET = 8192;
+const FIT_GPU_BATCH = 32;
+const yieldChannel = new MessageChannel();
+const turnWaiters: Array<() => void> = [];
+yieldChannel.port1.onmessage = () => turnWaiters.shift()?.();
+const nextTurn = () => new Promise<void>(resolve => {
+  turnWaiters.push(resolve);
+  yieldChannel.port2.postMessage(0);
+});
+
+let editor: LutEditor;
+type FitJob = { token: number; request: { id: number; revision: number }; backend: Backend };
+let fit: FitJob | null = null;
+
+function send(request: { id: number; revision: number }, payload: ResponsePayload, transfer?: Transferable[]) {
+  worker.postMessage({ ...payload, id: request.id, revision: request.revision } as Response, transfer);
+}
+
+type ResponsePayload = Response extends infer Item ? Item extends Response ? Omit<Item, "id" | "revision"> : never : never;
+const controls = (): Control[] => JSON.parse(editor.controls_json());
+const resolution = (): CubeInfo => JSON.parse(editor.resolution_json());
+function reportControls(request: Request) {
+  send(request, { type: "controls", controls: controls(), loss: editor.fit_loss() ?? null });
+}
+
+function cancelFit() {
+  if (fit) editor.cancel_fit(fit.token);
+  fit = null;
+}
+
+function newFit(request: Request) {
+  cancelFit();
+  const current: FitJob = { token: editor.begin_fit(FIT_STEPS), request, backend: "wasm" };
+  fit = current;
+  let last: { phase: FitProgress["phase"]; step: number; percent: number; backend: Backend } | undefined;
+  function report(progress: FitProgress, backend: Backend) {
+    const percent = Math.round((progress.phase_progress ?? 0) * 100);
+    if (last?.phase === progress.phase && last.step === progress.step && last.percent === percent && last.backend === backend) return;
+    last = { phase: progress.phase, step: progress.step, percent, backend };
+    send(request, { type: "progress", fit: progress, backend });
+  }
+  void (async () => {
+    let scorer: FitWebGpuScorer | undefined;
+    try {
+      let progress: FitProgress = JSON.parse(editor.fit_prepare_batch(current.token, FIT_ROW_BUDGET));
+      while (progress.phase === "preparing") {
+        report(progress, "wasm");
+        await nextTurn();
+        if (fit !== current) return;
+        progress = JSON.parse(editor.fit_prepare_batch(current.token, FIT_ROW_BUDGET));
+      }
+
+      // Device creation and readback may finish after the job is cancelled.
+      // Only the current job can hand a result back to the Rust state.
+      if ("gpu" in navigator) {
+        try {
+          report({ ...progress, phase: "gpu_setup", phase_progress: null }, "webgpu");
+          await nextTurn();
+          if (fit !== current) return;
+          const samples = editor.fit_gpu_samples(current.token);
+          scorer = await FitWebGpuScorer.create(samples);
+        } catch {
+          // Float32 input limits and adapter failures both use the CPU path.
+        }
+      }
+      while (fit === current) {
+        current.backend = scorer ? "webgpu" : "wasm";
+        if (progress.done) {
+          send(request, { type: "fit-ready" });
+          return;
+        }
+        report(progress, current.backend);
+        await nextTurn();
+        if (fit !== current) return;
+        if (scorer) {
+          try {
+            if (progress.phase === "gpu_verify") {
+              progress = JSON.parse(editor.fit_verify_best_batch(current.token, FIT_ROW_BUDGET));
+              continue;
+            }
+            const candidates = editor.fit_gpu_candidates(current.token, FIT_GPU_BATCH);
+            let losses: Float64Array<ArrayBufferLike> = new Float64Array(0);
+            if (candidates.length) {
+              // Rust accounts for earlier batches. Add only this batch's share
+              // of the phase, including the partial rows of each candidate.
+              const start = progress.phase_progress ?? 0;
+              losses = await scorer.score(candidates, scored => {
+                if (fit !== current) return false;
+                report({ ...progress, phase_progress: start + scored / progress.phase_candidates }, "webgpu");
+                return true;
+              });
+              if (fit !== current) return;
+              if (progress.phase === "initial") {
+                do {
+                  progress = JSON.parse(editor.fit_verify_gpu_batch(current.token, losses[0], FIT_ROW_BUDGET));
+                  report(progress, "webgpu");
+                  if (progress.phase_progress === 1) break;
+                  await nextTurn();
+                  if (fit !== current) return;
+                } while (true);
+              }
+            }
+            progress = JSON.parse(editor.fit_gpu_results(current.token, losses));
+          } catch {
+            if (fit !== current) return;
+            scorer.destroy();
+            scorer = undefined;
+            // Restart CPU scoring from the reset Grade. Losses accumulated at
+            // different precision cannot be used in one line search.
+            progress = JSON.parse(editor.fit_batch(current.token, FIT_ROW_BUDGET));
+          }
+        } else {
+          progress = JSON.parse(editor.fit_batch(current.token, FIT_ROW_BUDGET));
+        }
+      }
+    } catch (error) {
+      if (fit !== current) return;
+      cancelFit();
+      send(request, { type: "error", operation: "fit", message: describe(error) });
+    } finally {
+      scorer?.destroy();
+    }
+  })();
+}
+
+function render(request: Request & { type: "render" }) {
+  const viewport = Float32Array.from(editor.viewport_points());
+  send(request, { type: "rendered", viewport }, [viewport.buffer]);
+}
+
+function describe(error: unknown) { return error instanceof Error ? error.message : String(error); }
+
+async function handle(request: Request) {
+  try {
+    switch (request.type) {
+      case "load": {
+        cancelFit();
+        const info: CubeInfo = JSON.parse(editor.load_cube(request.text));
+        send(request, { type: "loaded", info, name: request.name, controls: controls() });
+        break;
+      }
+      case "resolution":
+        editor.set_resolution(request.kind, request.size);
+        if (request.kind === "working") cancelFit();
+        send(request, { type: "resolution", kind: request.kind, info: resolution() });
+        break;
+      case "codec":
+        cancelFit(); editor.set_codec(request.side, request.codec.gamut, request.codec.transfer, request.codec.eiStops);
+        reportControls(request); break;
+      case "edit": {
+        cancelFit();
+        try {
+          editor.set_controls(
+            Uint32Array.from(request.edits, edit => edit.index),
+            Float64Array.from(request.edits, edit => edit.value),
+          );
+          reportControls(request);
+        } catch (error) {
+          send(request, { type: "edit-rejected", controls: controls(), loss: editor.fit_loss() ?? null, message: describe(error) });
+        }
+        break;
+      }
+      case "reset":
+        cancelFit(); editor.reset_controls(); reportControls(request); break;
+      case "fit": newFit(request); break;
+      case "publish-fit": {
+        const current = fit;
+        if (!current || current.request.id !== request.fitId || current.request.revision !== request.revision) break;
+        try {
+          editor.publish_fit(current.token);
+          fit = null;
+          send(current.request, { type: "fitted", controls: controls(), loss: editor.fit_loss() ?? null, backend: current.backend });
+        } catch (error) {
+          fit = null;
+          send(current.request, { type: "error", operation: "fit", message: describe(error) });
+        }
+        break;
+      }
+      case "cancel": {
+        cancelFit();
+        send(request, { type: "cancelled" });
+        break;
+      }
+      case "render": render(request); break;
+      case "export": send(request, { type: "exported", contents: editor.export_cube() }); break;
+    }
+  } catch (error) {
+    send(request, { type: "error", operation: request.type, message: describe(error) });
+  }
+}
+
+void (async () => {
+  try {
+    await initialize();
+    editor = new LutEditor();
+    worker.onmessage = event => { void handle(event.data); };
+    send({ id: 0, revision: 0 }, { type: "ready", controls: controls() });
+  } catch (error) {
+    send({ id: 0, revision: 0 }, { type: "error", operation: "init", message: describe(error) });
+  }
+})();

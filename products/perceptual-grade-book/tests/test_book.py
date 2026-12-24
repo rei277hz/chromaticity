@@ -349,22 +349,28 @@ class BookTests(unittest.TestCase):
         guard = (source / 'theory/hk-guard.md').read_text()
         tone = (source / 'theory/tone.md').read_text()
         self.assertIn('libraries/perceptual-grade-reference', intro)
+        self.assertIn('libraries/perceptual-grade-lut-fit', intro)
+        resolve = architecture.split('## Resolve DCTL product', 1)[1].split('\n## ', 1)[0]
         stage_names = (
-            'Linear', 'XYZ Input', 'Cone Warp', 'Cone Tone',
-            'Cone Adaptation', 'Cone Appearance', 'XYZ Output',
+            'Linear', 'Hue and Density', 'Tone', 'Black Level', 'Toning',
+            'Saturation and compression', 'Warp Exposure', 'Optional Output',
         )
-        self.assertEqual(re.findall(r'^\| [1-6]B? \| ([^|]+?) \|', architecture, re.M),
-                         list(stage_names))
+        self.assertEqual(re.findall(r'^\| ([^|]+?) \|', resolve, re.M),
+                         ['Operation', *stage_names])
+        self.assertIn('Open Inverse', resolve)
+        self.assertIn('## Resolve A02', color)
         self.assertIn('## Six-anchor Warp', color)
         self.assertIn('## Adaptance', color)
         self.assertIn('## Appearance', color)
         self.assertIn('## Measure each channel against the peak', guard)
-        self.assertIn('## Shape the shoulder', guard)
+        self.assertIn('## Resolve A02 shoulder', guard)
+        self.assertIn('## Blender and analytic reference shoulder', guard)
         self.assertIn('## Apply Output once', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
         self.assertIn('0.015507796089266005', tone)
         self.assertIn('Black Compression', tone)
+        self.assertIn('203/1024, 50.75, 203 and 1,000', tone)
         rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())
         positions = [rendered.index(f'<td>{name}</td>') for name in stage_names]
         self.assertEqual(positions, sorted(positions))

@@ -16,26 +16,26 @@ to create one, before editing the shared controls. Select a Stack entry to edit
 its shared Grade. For interactive scopes, select a Grade node with an assigned
 datablock or a Node-Owned Grade and open **Gizmo** in the Linear panel.
 
-## DaVinci Resolve DCTLs
+## DaVinci Resolve DCTL
 
-Download the [DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip).
+The [published DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip)
+is an earlier snapshot. For the single-node A02 grade, use the
+[current build](https://rei277hz.github.io/perceptual-grade/technical/en/development/building.html).
+Choose `Perceptual-Grade.dctl` for English or `Perceptual-Grade-zh-HANS.dctl`
+for Simplified Chinese. Keep the previous files for projects that use them.
+
 In Resolve's **Project Settings → Color Management → Lookup Tables**, open the
-LUT folder, copy in the extracted DCTL files for your language, and choose
-**Update Lists**. On the Color page, add seven serial nodes. Apply the DCTL
-effect to each node and select its file in the effect controls.
+LUT folder, copy in the chosen file, then choose **Update Lists**. On the
+Color page, apply one DCTL effect to a node and select the file.
 
-The current source chain runs **Linear → XYZ Input → Cone Warp → Cone Tone →
-Cone Adaptation → Cone Appearance → XYZ Output**. Feed Linear scene-linear XYZ
-D65, with diffuse white at Y = 1 (203 nits). XYZ Output returns scene-linear
-XYZ D65. For RGB or log footage, place a Color Space Transform before Linear
-with output color space **CIE XYZ**, gamma **Linear**, and D65 white. After
-XYZ Output, reverse the conversion to your working gamut and gamma. Set tone
-mapping and gamut mapping to **None** on both transforms. Keep RGB operations
-and display rendering outside the cone nodes. Set **Peak Nits** to the same value
-on Cone Tone and Cone Adaptation because those nodes hold separate controls.
-Both default to 1000 nits. The
+The node takes and returns scene-linear XYZ D65, with diffuse white at Y = 1
+(203 nits). For RGB or log footage, place a Color Space Transform before the
+DCTL with output color space **CIE XYZ**, gamma **Linear**, and D65 white.
+After the DCTL, reverse the conversion to your working gamut and gamma.
+Set tone mapping and gamut mapping to **None** on both transforms. Apply
+the display transform separately. The
 [Technical Report](https://rei277hz.github.io/perceptual-grade/technical/en/development/architecture.html)
-describes each node boundary.
+describes the processing order inside the node.
 
 ## Connect a material in Shading
 

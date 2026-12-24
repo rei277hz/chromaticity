@@ -48,8 +48,8 @@ def read_config(path: Path) -> dict:
         config = json.load(handle)
     if config.get("sizes") != [16, 32, 48, 64, 180, 192, 256, 512]:
         raise ValueError("icon sizes must remain the published set")
-    if config.get("blender_version") != "5.3.0" or config.get("cycles_samples") != 256:
-        raise ValueError("canonical icon generation requires Blender 5.3.0 and 256 Cycles samples")
+    if config.get("cycles_samples") != 256:
+        raise ValueError("canonical icon generation requires 256 Cycles samples")
     return config
 
 
@@ -515,10 +515,11 @@ def main() -> None:
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     config = read_config(args.config)
+    required_version = config["blender_version"]
+    if ".".join(map(str, bpy.app.version)) != required_version:
+        raise RuntimeError(f"icon generation requires Blender {required_version}, got {bpy.app.version_string}")
     model = load_model(args.model)
     reset_blender()
-    if bpy.app.version != (5, 3, 0):
-        raise RuntimeError(f"icon generation requires Blender 5.3.0, got {bpy.app.version_string}")
     scene = make_scene(output, config, model)
     filenames = render_icons(scene, output, config["sizes"])
     # Keep the editable scene at the canonical inspection frame after the

@@ -57,8 +57,8 @@ class FullSearchTests(unittest.TestCase):
             settings[radius] = np.nextafter(full.warp_from_unit(z)[radius_index], np.inf)
             return settings
 
-        with patch.object(full_search.warp, "certified", side_effect=certified):
-            result = full_search.solve(quadratic, initial, None, None, decode=decode_with_roundoff)
+        result = full_search.solve(quadratic, initial, None, None,
+                                   decode=decode_with_roundoff, certify=certified)
         np.testing.assert_array_equal(result["settings"][full.WARP], evaluated[result["jax_loss"]])
         winner = full.to_unit(result["settings"])
         self.assertLessEqual(winner[radius], limit + 1e-14)

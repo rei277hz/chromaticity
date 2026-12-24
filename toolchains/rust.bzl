@@ -1,8 +1,7 @@
 """Pinned Rust compiler and the CXX linker metadata needed for wasm cdylibs."""
 
 load("@prelude//cxx:cxx_toolchain_types.bzl", "CxxToolchainInfo", "LinkerInfo", "LinkerType", "ShlibInterfacesMode", "cxx_toolchain_infos")
-load("@prelude//linking:link_info.bzl", "LinkStyle")
-load("@prelude//linking:lto.bzl", "LtoMode")
+load("@prelude//linking:link_info.bzl", "LibOutputStyle", "legacy_output_style_to_link_style")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
 
 def _pinned_rust_toolchain_impl(ctx):
@@ -60,8 +59,9 @@ def _wasm_cxx_toolchain_impl(ctx):
         shared_library_versioned_name_format = "{}.wasm",
         link_binaries_locally = False,
         link_libraries_locally = False,
-        lto_mode = LtoMode("none"),
-        link_style = LinkStyle("static"),
+        # The CI and development preludes define the linker enums in different modules.
+        lto_mode = base.linker_info.lto_mode,
+        link_style = legacy_output_style_to_link_style(LibOutputStyle("archive")),
         shlib_interfaces = ShlibInterfacesMode("disabled"),
         shared_dep_runtime_ld_flags = [],
         static_dep_runtime_ld_flags = [],

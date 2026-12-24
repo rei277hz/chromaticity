@@ -5,7 +5,7 @@
 # Using the tool
 
 - [Install and connect](guide/install.md)
-- [Grade in six stages](guide/workflow.md)
+- [Grade in Blender or Resolve](guide/workflow.md)
   - [Linear](guide/linear.md)
   - [Tone](guide/tone.md)
   - [Warp, Adaptance, Appearance, and Output](guide/color.md)

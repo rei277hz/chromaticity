@@ -1,0 +1,2 @@
+# Generate the target-feature macro table from the declared rustc.
+buildscript.run = true

@@ -24,24 +24,20 @@ source_tree(
     visibility = ["PUBLIC"],
 )
 
+BUILDER_RESOURCES = {
+    "pg_icon_build/blender": "//third_party:blender_native",
+    "pg_icon_build/generate_icon.py": "source/generate_icon.py",
+    "pg_icon_build/icon_config.json": "source/icon_config.json",
+    "pg_icon_build/modcam16.py": "source/modcam16.py",
+}
+
 python_library(
     name = "builder_sources",
     srcs = {"pg_icon_build/driver.py": "build_icon.py"},
     base_module = "",
     resources = select({
-        "prelude//os:linux": {
-            "pg_icon_build/blender": "//third_party:blender_native_530",
-            "pg_icon_build/native-libs": "//third_party:bpy_native_abi_linux",
-            "pg_icon_build/generate_icon.py": "source/generate_icon.py",
-            "pg_icon_build/icon_config.json": "source/icon_config.json",
-            "pg_icon_build/modcam16.py": "source/modcam16.py",
-        },
-        "DEFAULT": {
-            "pg_icon_build/blender": "//third_party:blender_native_530",
-            "pg_icon_build/generate_icon.py": "source/generate_icon.py",
-            "pg_icon_build/icon_config.json": "source/icon_config.json",
-            "pg_icon_build/modcam16.py": "source/modcam16.py",
-        },
+        "prelude//os:linux": BUILDER_RESOURCES | {"pg_icon_build/native-libs": "//third_party:bpy_native_abi_linux"},
+        "DEFAULT": BUILDER_RESOURCES,
     }),
 )
 

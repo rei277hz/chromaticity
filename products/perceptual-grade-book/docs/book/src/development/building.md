@@ -10,7 +10,7 @@ builds and validation with remote execution from the monorepo root.
 | --- | --- |
 | `//products/perceptual-grade-next-blender:extension` | Packaged Blender extension. |
 | `//products/perceptual-grade-next-blender:node_templates` | Generated native node templates and runtime indexes. |
-| `//products/perceptual-grade-dctl:dctl` | English and Simplified Chinese Resolve DCTL stages. |
+| `//products/perceptual-grade-dctl:dctl` | One standalone Resolve DCTL per language, English and Simplified Chinese. |
 | `//products/perceptual-grade-book:site[html]` | Deployable manual and Technical Report site. |
 | `//products/perceptual-grade-book:archive[zip]` | Deterministic site archive and checksum report. |
 | `//products/perceptual-grade-book:user-manual[pdf]` | English and Simplified Chinese manual PDFs. |
@@ -25,13 +25,15 @@ buck2 build --remote-only //products/perceptual-grade-next-blender:node_template
 ```
 
 Use `--show-output` to print artifact locations. DCTL target outputs contain
-both locales. The extension target packages runtime code and the generated
+both locales. Select `:dctl[en]` or `:dctl[zh_HANS]` to build one file.
+The extension target packages runtime code and the generated
 resources declared by its Buck graph.
 
 ## Source ownership
 
-The analytic equations and model proofs live in
-`libraries/perceptual-grade-reference`. Blender runtime features live in
+Blender uses the analytic model in `libraries/perceptual-grade-reference`.
+Resolve follows A02 with 1,000-nit highlights in `libraries/perceptual-grade-lut-fit`.
+Blender runtime features live in
 `products/perceptual-grade-next-blender/src/features/`, with host-neutral
 primitives in `src/runtime/` and numerical preparation in `src/kernel/`.
 Resolve DCTL source fragments and locale-specific control specifications live

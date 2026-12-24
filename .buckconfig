@@ -36,5 +36,5 @@
 
 [remote_execution]
   enabled = true
-  worker_image = sha256:e426d0d423df072ee5cefd5acce4cf9451bf1c68524ebcf0c211f20435481b9a
+  worker_image = sha256:8540fe456d92a435cb638aa91d80c33260533e40eed69a027c8dd50957bc31c4
 # END NativeLink settings

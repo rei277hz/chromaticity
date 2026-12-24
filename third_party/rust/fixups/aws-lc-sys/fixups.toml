@@ -1,0 +1,5 @@
+# Build the packaged AWS-LC sources through the Buck-declared C/C++ toolchain.
+cargo_env = ["CARGO_PKG_VERSION"]
+[buildscript.run]
+rustc_link_lib = true
+rustc_link_search = true

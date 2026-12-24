@@ -48,7 +48,7 @@ rust_library(
     srcs = _SOURCES,
     crate = "modcam16_decomposition_wasm",
     crate_root = "src/lib.rs",
-    edition = "2021",
+    edition = "2024",
     env = _ENV,
     soname = select({
         "prelude//cpu:wasm32": "modcam16_decomposition_wasm.wasm",
@@ -63,7 +63,7 @@ rust_test(
     srcs = _SOURCES,
     crate = "modcam16_decomposition_wasm",
     crate_root = "src/lib.rs",
-    edition = "2021",
+    edition = "2024",
     env = _ENV,
     visibility = ["PUBLIC"],
     deps = _DEPS + select({
@@ -86,5 +86,6 @@ wasm_package(
 rust_notices(
     name = "rust_notices",
     library = ":lib",
+    sources = ["//third_party/rust-notices:modcam16-decomposition"],
     visibility = ["PUBLIC"],
 )

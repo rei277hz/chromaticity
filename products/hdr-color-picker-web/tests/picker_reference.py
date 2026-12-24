@@ -48,11 +48,12 @@ def neutral_jhk(nits):
 
 
 PEAK = neutral_jhk(1000)
-FITTED_RADIUS_K = 5.977038579617132
-FITTED_RADIUS_D = 3.557365336640551
+# Appearance Distribution compressed saturation axis. The raw saturation is
+# C / |J_A|, matching Blender's shared `saturation_position` equation.
+SATURATION_AXIS_SCALE = 34.09902169100728 / 75.0
 # The browser ruler marks the 203-nit appearance white. In this fixed
 # appearance context that white has J_HK=100.
-REFERENCE_J = neutral_jhk(203) / PEAK
+REFERENCE_J = neutral_jhk(203)
 
 
 def rgb_matrix(primaries):
@@ -66,13 +67,15 @@ REC2020 = rgb_matrix([(.708, .292), (.170, .797), (.131, .046)])
 
 
 def code_xyz(code):
-    j, x, y = code
-    x, y = 2*x - 1, 2*y - 1
+    jhk, x, y = code
     radius = np.hypot(x, y)
-    saturation = FITTED_RADIUS_K * np.expm1(FITTED_RADIUS_D * radius)
+    denominator = np.sqrt((1.0 - radius) * (1.0 + radius))
+    if radius >= 1.0:
+        raise ValueError("The unit-circle edge represents infinite saturation")
+    raw_saturation = SATURATION_AXIS_SCALE * radius / denominator
     h = np.arctan2(-x, y)
-    u = .007 / .525 * saturation
-    jhk = j * PEAK
+    # The decoder's opponent coordinate is u = C / |J_A|.
+    u = raw_saturation
     denominator = np.hypot(jhk, 33*u) + 33*u
     ja = jhk**2 / denominator if denominator > 0 else 0
     c = u * ja

@@ -1,10 +1,36 @@
 # Warp, Adaptance, Appearance, and Output
 
+## Color controls in Resolve
+
+Choose Red, Yellow, Green, Cyan, Blue or Magenta. Adjust **Hue** to rotate that
+anchor and **Density** to change its chroma gain while preserving H–K brightness.
+Keep the six hues distinct and in their original circular order. To desaturate
+orange while keeping red and yellow fixed, reduce **Red–Yellow Midpoint Density**.
+**Midpoint Hue** moves the color between those anchors toward either neighbor.
+For a magenta error pattern, check the last hue edit and the slider limits.
+
+After Tone and Black Level, adjust the a/b offsets at Shadows, Low Midtones,
+Midtones, White and Highlights. **Saturation Contrast** shapes chroma around a
+fixed compressed pivot of 0.50. **Saturation** at +1 doubles chroma before
+compression. Raise **Chroma Compression Strength** to reduce chroma above
+**Saturation Knee**. A positive **Compression Slope** darkens compressed colors.
+Per-hue **Exposure** uses the final hue. Raise **Neutral Protection** to reduce
+its effect near gray.
+
+Choose a forward gamut mode to enable Output. Type the three **Threshold**
+values from 0 to 1 and one **Shared Limit** from 1 to 2. Cyan controls
+red, Magenta controls green and Yellow controls blue. With **Shared Limit**
+at 1, negative channels clip. Try 1.25 with thresholds at 0.8 for a smoother
+transition. The result stays in scene-linear XYZ D65, so a later conversion to
+a different RGB gamut may produce negative values.
+
+## Color controls in Blender
+
 Use **Warp** to change a family of hues before [Tone](tone.md). After Tone,
 **Adaptance** adds tonal tints, **Appearance** shapes chroma, and **Output**
 controls how saturated colors leave the Grade.
 
-## Warp a hue before Tone
+### Warp a hue before Tone
 
 Warp has six input hue anchors, shared across all tones, at 30°, 90°, 150°,
 210°, 270°, and 330°. An input hue blends the transforms of the two anchors
@@ -36,12 +62,7 @@ the neighbor can turn by up to the selected anchor’s own hue change. Blender
 limits the edit to keep Warp invertible. Release to keep the edit or press
 Escape to restore the starting settings.
 
-In Resolve, Cone Warp checks the six anchors together in both directions.
-If a hue sector folds, collapses, or fails that check, XYZ Output shows a
-magenta diagnostic across the frame. Reduce the last Spread or Hue Offset
-edit, or reset Cone Warp to recover the image.
-
-## Tint colors with Adaptance
+### Tint colors with Adaptance
 
 Set an a/b destination for **Shadows**, **Midtones**, **White**, or
 **Highlights**. Adaptance blends these destinations according to the
@@ -53,7 +74,7 @@ shadows as well as grays. Above Highlights the offset stays constant.
 In the Warp Gizmo, choose S, M, W, or H to see that tone's pixels and drag
 its Adaptance center. The trace shows the selected Grade's final output.
 
-## Shape chroma with Appearance
+### Shape chroma with Appearance
 
 **Saturation Contrast** pivots around the **Saturation Pivot**. Above 1×, it
 reduces chroma below the pivot and increases it above. The pivot uses the
@@ -83,7 +104,7 @@ constant from 60 through the brightest highlights, so a negative slope can
 raise lightness beyond the LUT cube’s white point. In Blender, all three
 controls are in the Appearance sidebar.
 
-## Compress colors at Output
+### Compress colors at Output
 
 **Limit to Gamut** starts on. With the default settings it clips negative RGB
 values to zero. Bright highlights keep their peak value. Turn it off to keep
@@ -102,7 +123,7 @@ Limit of 1 gives hard clipping for that channel. The shared **Roll-off**
 ranges from 0.5 to 4 and defaults to 1.2. Higher settings keep more of the
 original color near the threshold.
 
-The reference model and LUT fitter use the same controls. In Blender, open
+The analytic reference uses these same controls. In Blender, open
 **Output** in the Gizmo for a Grade or Grade Stack. A Stack edits its own
 final Output regardless of the selected entry. The CIE 1931 xy diagram shows
 pixel density and the working-space triangle. The white ring follows D65 in
@@ -127,7 +148,3 @@ Enable **Affected Only** to see compressed and clipped pixels in the diagram
 and live preview. Turn **Limit to Gamut** off to see their original colors
 with the controls dimmed. Other pixels appear black in the selected node's
 preview and keep their alpha.
-
-Resolve XYZ Output returns scene-linear XYZ D65. When converting back to RGB,
-the chosen RGB space may still contain negative channels even if XYZ Output
-limited to one of the supported RGB spaces.

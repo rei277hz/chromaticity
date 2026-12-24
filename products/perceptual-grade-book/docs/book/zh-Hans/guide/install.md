@@ -15,20 +15,19 @@ Grade 节点或节点自有 Grade，然后在线性面板中打开**调色面板
 
 ## DaVinci Resolve DCTL
 
-下载并解压 [DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip)。
-在 Resolve 的 **项目设置 → 色彩管理 → 查找表** 中打开 LUT 文件夹，复制所选语言的
-DCTL 文件，然后点击**更新列表**。在调色页面上添加七个串行节点，为每个节点添加 DCTL
-效果，并在效果控件中选择对应的文件。
+[已发布的 DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip) 是较早的快照。
+要使用单节点 A02 调色，请按[构建说明](https://rei277hz.github.io/perceptual-grade/technical/en/development/building.html)
+生成当前版本。简体中文选择 `Perceptual-Grade-zh-HANS.dctl`，英文选择
+`Perceptual-Grade.dctl`。旧项目仍需用到的文件请保留。
 
-当前源代码中的节点顺序为 **Linear → XYZ Input → Cone Warp → Cone Tone →
-Cone Adaptation → Cone Appearance → XYZ Output**。Linear 接收场景线性 XYZ D65，
-漫反射白为 Y = 1（203 尼特）。XYZ Output 输出场景线性 XYZ D65。处理 RGB 或对数编码素材时，
-在 Linear 前添加色彩空间转换（Color Space Transform）节点，将输出色彩空间设为
-**CIE XYZ**、伽马设为 **Linear**，采用 D65 白点。在 XYZ Output 后反向转换回工作色域和伽马。
-将两端的色调映射和色域映射均设为 **None**，在锥体响应节点之外执行 RGB 运算和显示变换。
-Cone Tone 和 Cone Adaptation 的 **Peak Nits** 控件彼此独立，请将两者设为相同数值；默认值均为
-1000 尼特。
-[技术报告](https://rei277hz.github.io/perceptual-grade/technical/en/development/architecture.html)介绍各个节点的输入和输出。
+在 Resolve 的 **项目设置 → 色彩管理 → 查找表** 中打开 LUT 文件夹，复制所选语言的
+DCTL 文件，然后点击**更新列表**。在调色页面上为一个节点添加 DCTL 效果，并选择这个文件。
+
+节点的输入和输出均为场景线性 XYZ D65，漫反射白为 Y = 1（203 尼特）。处理 RGB 或
+对数编码素材时，在 DCTL 前添加色彩空间转换（Color Space Transform）节点，将输出
+色彩空间设为 **CIE XYZ**、伽马设为 **Linear**，采用 D65 白点。在 DCTL 后反向转换回
+工作色域和伽马。将两端的色调映射和色域映射均设为 **None**，另行应用显示变换。
+[技术报告](https://rei277hz.github.io/perceptual-grade/technical/en/development/architecture.html)介绍节点内部的处理顺序。
 
 ## 在着色器中连接材质
 

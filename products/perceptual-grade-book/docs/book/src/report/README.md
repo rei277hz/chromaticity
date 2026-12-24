@@ -1,16 +1,11 @@
 # Technical Report
 
-This report documents Perceptual Grade's analytic model, product
-implementations, and development contracts. The model chapters follow
-`libraries/perceptual-grade-reference`. Product chapters cover the Blender
-extension and the Resolve DCTL chain, with source and test evidence for
-observable behavior.
-
-The analytic reference defines the model's forward transform and inverse
-contract. Product adapters organize controls and execution around host
-constraints. Their implementation details can differ at export boundaries,
-so the report identifies the reference equations separately from product
-execution paths.
+This report documents Perceptual Grade's grading models, product
+implementations, and development contracts. The theory chapters follow
+`libraries/perceptual-grade-reference`, the analytic reference for Blender.
+The [Resolve DCTL](development/architecture.md#resolve-dctl-product) uses
+the A02 model with 1,000-nit highlights from `libraries/perceptual-grade-lut-fit`.
+Its controls, processing order and inverse differ from Blender's.
 
 The companion User Manual describes the Blender controls and Resolve node
 setup. Both editions link the latest published packages, which may lag the
