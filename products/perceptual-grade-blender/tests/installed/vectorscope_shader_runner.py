@@ -953,7 +953,7 @@ def scenario():
     move_count = 48
     for index in range(move_count):
         delta = 58 if index == move_count - 1 else 12 + index * 7 % 37
-        end = start[0] + delta, start[1]
+        end = start[0], start[1] + delta
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
         yield 0.02
         value = state()
@@ -1058,49 +1058,22 @@ def scenario():
     appearance.sqrt_chroma_compression_strength = .65
     yield from wait_for(lambda: appearance_current(before_chroma),
                         "Shared Shader Tone controls did not refresh final appearance")
-    for field, delta in (("saturation_knee", (30, 0)), ("compression_slope", (18, 0)),
-                         ("sqrt_chroma_compression_strength", (20, 0)), ("saturation_stops", (12, 0))):
+    for field, control, delta in (
+            ("saturation_knee", "saturation_knee", (30, 0)),
+            ("compression_slope", "compression", (0, -18)),
+            ("sqrt_chroma_compression_strength", "compression", (-20, 0)),
+            ("saturation_stops", "saturation_stops", (12, 0)),
+            ("saturation_contrast", "contrast_right", (12, 0))):
+        before = pointer.settings(shared)
         before_control = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
-        original_value = getattr(appearance, field)
-        start = pointer.control_point(field, shared)
-        yield from pointer.press_at(start, field, shared)
-        end = start[0] + delta[0], start[1] + delta[1]
-        pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        yield from wait_for(lambda: getattr(appearance, field) > original_value,
-                            f"{field} drag did not change its control")
-        assert getattr(appearance, field) > original_value
-        pointer.event_at("LEFTMOUSE", "RELEASE", end)
-        yield from wait_for(lambda: appearance_current(before_control),
-                            f"{field} did not publish its final appearance")
-        assert capture_jobs.count("appearance") == appearance_captures == 0
-        assert capture_jobs.count("input") == input_captures
-        report[field + "_derived_update"] = True
-
-    gain_fields = ("linear_spreads", "saturation_contrast")
-    for field in gain_fields:
-        before_gain = pointer.settings(shared)
-        before_appearance = state().appearance.rgba
-        appearance_captures = capture_jobs.count("appearance")
-        start = pointer.control_point(field, shared)
-        yield from pointer.press_at(start, field, shared)
-        end = start[0] + 12, start[1]
-        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        edited = yield from pointer.drag_control(control, shared, delta)
+        assert getattr(appearance, field) > getattr(before.appearance, field)
+        assert edited.linear == before.linear
+        # A contrast change can leave the sampled colors in the same density bins.
+        previous = None if field == "saturation_contrast" else before_control
         yield from wait_for(
-            lambda: pointer.settings(shared) != before_gain,
-            f"{field} drag did not change its control",
-        )
-        edited = pointer.settings(shared)
-        if field == "linear_spreads":
-            assert all(a > b for a, b in zip(edited.linear.spread, before_gain.linear.spread))
-            assert edited.appearance == before_gain.appearance
-        else:
-            assert getattr(edited.appearance, field) > getattr(before_gain.appearance, field)
-            assert edited.linear == before_gain.linear
-        pointer.event_at("LEFTMOUSE", "RELEASE", end)
-        # A gain can leave the sampled colors in the same density bins.
-        yield from wait_for(
-            lambda: appearance_current() and state().appearance.rgba is not before_appearance,
+            lambda: appearance_current(previous) and state().appearance.rgba is not before_control,
             f"{field} did not publish its final appearance",
         )
         assert capture_jobs.count("appearance") == appearance_captures == 0

@@ -157,7 +157,7 @@ class GradeParameterTests(unittest.TestCase):
             self.assertEqual(pixels[APPEARANCE_SCALARS_SLOT, 3], strength)
             self.assertEqual(prepared.identity_grade, strength == 0.)
         for slope in (-.7, .7):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "Compression Density"):
                 AppearanceSettings(saturation_knee=.95, compression_slope=slope)
 
     def test_shoulder_continues_above_cube_white_and_preserves_sign(self):

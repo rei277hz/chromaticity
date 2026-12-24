@@ -18,7 +18,7 @@ through private inputs.
 | 16 | Tone active, Warp rotates, Grade identity and Warp scales flags |
 | 17–22 | Toning origin and five targets in raw opponents, with lightness and reciprocal outgoing interval width |
 | 23 | Saturation Contrast, linear saturation gain, decoded pivot and square root of compression strength |
-| 24 | Warp Neutral Protection, decoded Saturation Knee, Compression Slope and constant 1 |
+| 24 | Warp Neutral Protection, decoded Saturation Knee, Compression Density and constant 1 |
 | 25–42 | Six Warp sectors with three texels each |
 | 43–54 | Twelve forward half-sectors with angular offset, arc width, normalized left tangent and curvature |
 | 55–66 | Density at each half-sector start and the change to its end |
@@ -55,7 +55,7 @@ The gain scales all three chart coordinates.
 The compressed saturation pivot is fixed at 0.5. The compressed Saturation
 Knee ranges from 0 to 0.95 and defaults to 0.65. Preparation decodes both
 with `k(u) = (34.09902169100728 / 75) u / sqrt(1 − u²)`. The magnitude of
-Compression Slope times the decoded knee must be at most 0.90. Compression
+Compression Density (`compression_slope`) times the decoded knee must be at most 0.90. Compression
 uses a reciprocal shadow axis below `|J_A| = 80` and a straight line above it.
 Stack inversion expands the shoulder before undoing Saturation and Contrast.
 A point beyond the inverse shoulder has no open preimage.

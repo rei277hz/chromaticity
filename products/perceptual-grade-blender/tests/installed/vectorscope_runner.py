@@ -166,8 +166,10 @@ pointer.bind(window, area, region)
 draw_tone = vectorscope_ui.display._draw_tone
 
 
-def track_tone_draw(box, state, key, linear, tone, appearance, selected, active_control):
-    draw_tone(box, state, key, linear, tone, appearance, selected, active_control)
+def track_tone_draw(box, state, key, linear, tone, appearance, selected, active_control,
+                    tone_pointer=None):
+    draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
+              tone_pointer=tone_pointer)
     if state is not None and state.status == "current" and state.tone_histogram is not None:
         report["tone_gizmo_drawn"] = True
 
@@ -478,6 +480,94 @@ def exercise_warp_controls():
         assert pointer.settings(grade) == before
     report["warp_midpoint_drag_reset_cancel"] = True
     preferences.position = original_position
+
+
+def saturation_handle_positions(box, stops):
+    """Apply Saturation at neutral contrast, then offset both caps from their samples."""
+    x, _, width, _ = box["appearance"]
+    q = np.array((.25, .5, .75))
+    scaled = 2.**stops * q
+    positions = scaled / np.sqrt(1. - q*q + scaled*scaled)
+    return x + width * positions + box["scale"] * np.array((-9., 0., 9.))
+
+
+def check_tone_handles(rgb, box, tone, appearance, active):
+    display = vectorscope_ui.display
+    geometry = display.tone_geometry
+
+    def colored(patch, highlighted):
+        color = display._PALETTE["orange" if highlighted else "ivory"][:3]
+        return np.max(np.abs(patch - color), axis=-1) < .1
+
+    # The tab sits outside the plot and has a dark chevron in each half.
+    ax, ay, aw, ah = box["appearance"]
+    x, y = map(round, geometry.follow_point(box, tone.color_follows_contrast))
+    assert x == round(ax + aw + 7)
+    tab = rgb[y - 7:y + 7, x - 5:x + 5]
+    for half in np.split(tab, 2):
+        assert colored(half, active == "color_follows_contrast").sum() > 30
+        assert half[..., 0].min() < .4
+
+    # Black Level has a dark center, a bright rim and two separate arrows.
+    x, y = map(round, geometry.black_point(box["curve"], tone.merged_black_level))
+    assert rgb[y - 3:y + 3, x - 3:x + 3].max() < .2
+    for dx, dy in ((0, -6), (0, 6), (-11, 0), (11, 0)):
+        patch = rgb[y + dy - 2:y + dy + 2, x + dx - 2:x + dx + 2]
+        assert colored(patch, active == "merged_black_level").any(), (active, dx, dy)
+
+    # Both cap faces and the span stay visible when only one end is active.
+    controls = display.distribution_geometry
+    points = controls.contrast_handles(box["appearance"], appearance, box["scale"])
+    if appearance.saturation_contrast == 1.:
+        expected = saturation_handle_positions(box, appearance.saturation_stops)
+        np.testing.assert_allclose([point[0] for point in points], expected)
+    left, pivot, right = (round(point[0]) for point in points)
+    y = round(ay + ah + 15)
+    for x, leader in ((left, left + 6), (right, right - 6)):
+        face = rgb[y - 4:y + 4, x - 3:x + 3]
+        assert colored(face, active in controls.CONTRAST_HANDLES).sum() >= 36, (active, x)
+        assert rgb[y - 11:y - 9, leader - 2:leader + 2].max() > .4, (active, leader)
+    diamond = rgb[y - 1:y + 1, pivot - 1:pivot + 1]
+    assert np.min(np.max(np.abs(diamond - display._PALETTE["muted"][:3]), axis=-1)) < .1
+    for cap in (left, right):
+        if abs(cap - pivot) > 16:
+            x = (cap + pivot) // 2
+            assert rgb[y - 2:y + 2, x - 1:x + 1].max() > .3, (active, x)
+
+
+def check_tone_pixels():
+    """Check the idle key, active readouts, and handles even at high saturation."""
+    import blf
+
+    display = vectorscope_ui.display
+    settings = pointer.settings(grade)
+    for width, height in ((604, 412), (304, 256)):
+        box = vectorscope_ui.editor.geometry.layout("TONE", width, height)
+        with offscreen_plot(width, height) as (surface, framebuffer, key):
+            for active, tone, appearance in (
+                    (None, settings.tone, settings.appearance),
+                    ("contrast_left", settings.tone, settings.appearance),
+                    ("contrast_right", settings.tone, replace(settings.appearance, saturation_stops=1.)),
+                    ("contrast_left", settings.tone, replace(settings.appearance, saturation_stops=2.,
+                                                              saturation_contrast=.1)),
+                    ("compression", settings.tone, replace(settings.appearance, compression_slope=.5)),
+                    ("color_follows_contrast", replace(settings.tone, color_follows_contrast=.5), settings.appearance),
+                    ("merged_black_level", replace(settings.tone, merged_black_level=12.), settings.appearance)):
+                framebuffer.clear(color=(0., 0., 0., 1.))
+                display.draw(surface, box, None, key, "TONE", settings.linear, tone, appearance, 1, active)
+                pixels = np.asarray(framebuffer.read_color(0, 0, width, height, 4, 0, "FLOAT"))
+                rgb = pixels.reshape(height, width, 4)[..., :3]
+                check_tone_handles(rgb, box, tone, appearance, active)
+                x, y, w, h = map(round, box["tone_readout"])
+                readout = rgb[y:y + h, x:x + w]
+                if active is None:
+                    assert all(part.max() > .55 for part in np.array_split(readout, 4, axis=1)), box["size"]
+                    continue
+                label = display._tone_readout(active, settings.linear, tone, appearance)
+                blf.size(0, 10)
+                assert blf.dimensions(0, label)[0] <= w, (box["size"], label)
+                assert readout.max() > .55, box["size"]
+    report["tone_panel_pixels"] = True
 
 
 def check_output_pixels():
@@ -795,6 +885,7 @@ def exercise_gizmo_controls():
     yield from wait_for(lambda: report.get("tone_gizmo_drawn"), "Tone Gizmo failed to draw", 5.)
     yield from wait_for(appearance_current,
                         "Tone Gizmo did not publish final appearance")
+    check_tone_pixels()
     tone = pointer.settings(grade).tone
     model = geometry.tone_model(tone)
     white = geometry.curve_point(pointer.box()["curve"], model.source[3], model.target[3],
@@ -806,19 +897,30 @@ def exercise_gizmo_controls():
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     assert pointer.settings(grade) == before_white
     report["fixed_white_marker_is_read_only"] = True
+    box = pointer.box()
+    assert box["curve"][2] == box["curve"][3]
+    assert "exposure" not in box and "exposure_track" not in box
     adjusted = yield from pointer.drag_control("exposure", grade, (25, 0), cancel=True)
     assert adjusted.linear.exposure > baseline.linear.exposure
+    assert adjusted == replace(baseline, linear=replace(baseline.linear, exposure=adjusted.linear.exposure))
     adjusted = yield from pointer.drag_control("curve", grade, (-20, 0), cancel=True)
     assert adjusted.tone.input_nits[2] < baseline.tone.input_nits[2]
     assert adjusted.tone.input_nits[:2] == baseline.tone.input_nits[:2]
-    for field in geometry.TONE_RAILS:
-        x, y, width, height = pointer.box()[field]
-        adjusted = yield from pointer.drag_control(field, grade, (15, 0), cancel=True,
-                                                   start=(x + width / 2., y + height / 2.))
-        stage = "tone" if hasattr(adjusted.tone, field) else "appearance"
-        assert getattr(getattr(adjusted, stage), field) > getattr(getattr(baseline, stage), field)
+    for field in ("tone_tangent_stops", "shadow_contrast", "color_follows_contrast", "merged_black_level"):
+        assert field not in box
+        horizontal = field == "merged_black_level"
+        start = yield from pointer.hover_tone_control(field, grade, "SCROLL_X" if horizontal else "SCROLL_Y")
+        delta = (15, 0) if horizontal else (0, 15)
+        adjusted = yield from pointer.drag_control(field, grade, delta, cancel=True, start=start)
+        value = getattr(adjusted.tone, field)
+        assert value > getattr(baseline.tone, field)
+        if field in {"color_follows_contrast", "merged_black_level"}:
+            moved = pointer.tone_point(box, field, adjusted)
+            travel = [round(v + d) - round(v) for v, d in zip(start, delta)]
+            np.testing.assert_allclose(np.subtract(moved, start), travel, atol=1e-4)
+        assert adjusted == replace(baseline, tone=replace(baseline.tone, **{field: value}))
         assert pointer.settings(grade) == baseline
-    report["tone_rails"] = True
+    report["tone_curve_gestures"] = True
     yield from exercise_tangent_reset()
     yield from exercise_saturation_knee()
     yield from exercise_distribution_controls()
@@ -922,13 +1024,13 @@ def exercise_tangent_reset():
 
     grade.tone_tangent_stops = before.tone.tone_tangent_stops
     yield from pointer.press_at(start, "tone_tangent_stops", grade)
-    end = start[0] + 30, start[1]
+    end = start[0], start[1] + 30
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
     yield from wait_for(lambda: grade.tone_tangent_stops > before.tone.tone_tangent_stops,
                         "Tangent drag did not move before reset", 5.)
     pointer.reset_drag_at(end)
     assert pointer.settings(grade) == reset
-    continued = end[0] - 30, end[1]
+    continued = end[0], end[1] - 30
     pointer.event_at("MOUSEMOVE", "NOTHING", continued)
     yield from wait_for(lambda: grade.tone_tangent_stops < 0., "Tangent drag did not rebase on reset", 5.)
     pointer.event_at("ESC", "PRESS", continued)
@@ -944,7 +1046,7 @@ def exercise_tangent_reset():
 def exercise_saturation_knee():
     """Exercise the Appearance Distribution's saturation knee."""
     window_key = window.as_pointer()
-    geometry = vectorscope_ui.editor.geometry
+    geometry = vectorscope_ui.display.distribution_geometry
     original = pointer.settings(grade).appearance
     grade.saturation_knee = .7
     handle = pointer.control_point("saturation_knee", grade)
@@ -1000,57 +1102,144 @@ def exercise_saturation_knee():
     report["saturation_knee_reset_and_cancel"] = True
 
 
+def exercise_saturation_marks():
+    """The moved center bounds Saturation and stays put during contrast edits."""
+    box = pointer.box()
+    rect, scale = box["appearance"], box["scale"]
+    x, y, width, height = rect
+    key = vectorscope_ui.editor.key(window, area)
+    geometry = vectorscope_ui.display.distribution_geometry
+    original = pointer.settings(grade)
+
+    def marks():
+        handles = geometry.contrast_handles(rect, pointer.settings(grade).appearance, scale)
+        return np.array([point[0] for point in handles])
+
+    raised = yield from pointer.drag_control("saturation_stops", grade, (round(width / 4), 0))
+    expected = saturation_handle_positions(box, raised.appearance.saturation_stops)
+    np.testing.assert_allclose(marks(), expected)
+    assert expected[1] > x + .7 * width
+    center = expected[1], y + height + 15 * scale
+    yield from pointer.press_at(center, "body", grade)
+    pointer.event_at("LEFTMOUSE", "RELEASE", center)
+
+    # A point in the old gap now changes Saturation. The knee still wins
+    # when it falls to the left of the new center.
+    for knee, fraction, mode in ((.65, .575, "saturation_stops"), (.65, .65, "saturation_knee"),
+                                  (.65, .7, "compression"), (.9, .7, "saturation_stops"), (.9, .82, None)):
+        grade.saturation_knee = knee
+        point = x + fraction * width, y + height / 2
+        yield from pointer.move_to(point)
+        settings = pointer.settings(grade)
+        active = vectorscope_ui._interaction.active_tone_control(key, box, settings.tone, settings.appearance)
+        assert active == mode, (knee, fraction, active)
+        yield from pointer.press_at(point, mode or "body", grade)
+        pointer.event_at("LEFTMOUSE", "RELEASE", point)
+
+    grade.saturation_knee = original.appearance.saturation_knee
+    grade.saturation_contrast = 1.125
+    before = pointer.settings(grade)
+    for control, index, sign in (("contrast_left", 0, -1), ("contrast_right", 2, 1)):
+        start = yield from pointer.hover_tone_control(control, grade, "SCROLL_X")
+        at_press = marks()
+        yield from pointer.press_at(start, control, grade)
+        dx = sign * round(max(4 * scale, .025 * width))
+        moved = start[0] + dx, start[1]
+        pointer.event_at("MOUSEMOVE", "NOTHING", moved)
+        current = marks()
+        assert grade.saturation_contrast > before.appearance.saturation_contrast
+        assert current[0] < at_press[0] and current[2] > at_press[2]
+        np.testing.assert_allclose(current[[index, 1]], (at_press[index] + dx, expected[1]), atol=1e-4)
+        pointer.reset_drag_at(moved)
+        assert pointer.settings(grade) == raised
+        np.testing.assert_allclose(marks(), expected)
+        pointer.event_at("MOUSEMOVE", "NOTHING", start)
+        assert grade.saturation_contrast < 1.
+        np.testing.assert_allclose(marks()[index], expected[index] - dx, atol=1e-4)
+        pointer.event_at("ESC", "PRESS", start)
+        pointer.event_at("ESC", "RELEASE", start)
+        pointer.event_at("LEFTMOUSE", "RELEASE", start)
+        assert pointer.settings(grade) == before
+    grade.saturation_contrast = original.appearance.saturation_contrast
+    grade.saturation_stops = original.appearance.saturation_stops
+    assert pointer.settings(grade) == original
+    report["saturation_marks_follow_gain"] = True
+
+
 def exercise_distribution_controls():
-    fields = ("linear_spreads", "saturation_contrast")
-    for field in fields:
-        point = yield from pointer.hover_appearance_control(field, grade)
-        before = pointer.settings(grade)
-        start = point
-        yield from pointer.press_at(start, field, grade)
+    box = pointer.box()
+    x, y, width, height = box["appearance"]
+    original = pointer.settings(grade)
+    # The center diamond, gap before the default knee, and legend are inert.
+    for point in ((x + .5 * width, y + height + 15 * box["scale"]),
+                  (x + .575 * width, y + height * .5), pointer.control_point("tone_readout", grade)):
+        yield from pointer.press_at(point, "body", grade)
+        end = point[0] - 12, point[1] + 12
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        pointer.event_at("LEFTMOUSE", "RELEASE", end)
+        assert pointer.settings(grade) == original
+
+    for control, field, dx in (("saturation_stops", "saturation_stops", 12),
+                               ("contrast_left", "saturation_contrast", -12),
+                               ("contrast_right", "saturation_contrast", 12)):
+        start = yield from pointer.hover_tone_control(control, grade, "SCROLL_X")
+        yield from pointer.press_at(start, control, grade)
         vertical_only = start[0], start[1] + 4
         result = pointer.event_at("MOUSEMOVE", "NOTHING", vertical_only)
         assert "RUNNING_MODAL" in result, (field, result)
         drag = vectorscope_ui._interaction.drags.get(window.as_pointer())
-        assert drag is not None and drag.mode == field and drag.token is None
-        assert pointer.settings(grade) == before
+        assert drag is not None and drag.mode == control and drag.token is None
+        assert pointer.settings(grade) == original
         assert nodes._gesture_token(window.as_pointer()) is None
         result = pointer.event_at("LEFTMOUSE", "RELEASE", vertical_only)
         assert "RUNNING_MODAL" in result, (field, result)
         assert window.as_pointer() not in vectorscope_ui._interaction.drags
-        edited = yield from pointer.drag_control(field, grade, (12, 0), cancel=True)
-        if field == "linear_spreads":
-            assert all(a > b for a, b in zip(edited.linear.spread, before.linear.spread))
-            assert edited == replace(before, linear=replace(before.linear, spread=edited.linear.spread))
-        else:
-            value = getattr(edited.appearance, field)
-            assert value > getattr(before.appearance, field)
-            assert edited == replace(before, appearance=replace(before.appearance, **{field: value}))
-        assert pointer.settings(grade) == before
+        edited = yield from pointer.drag_control(control, grade, (dx, 0), cancel=True)
+        value = getattr(edited.appearance, field)
+        assert value > getattr(original.appearance, field)
+        assert edited == replace(original, appearance=replace(original.appearance, **{field: value}))
+        assert pointer.settings(grade) == original
     report["appearance_distribution_drag_and_vertical_lock"] = True
+    yield from exercise_saturation_marks()
 
-    field = "linear_spreads"
-    original_spreads = pointer.settings(grade).linear.spread
-    grade.cr_spread, grade.yb_spread = 50., -50.
+    # The narrowest strip remains usable, with slope bounded by the current knee.
+    grade.saturation_knee = .95
+    start = yield from pointer.hover_tone_control("compression", grade, "SCROLL_XY")
+    edited = yield from pointer.drag_control("compression", grade, (-12, height), cancel=True, start=start)
+    assert edited.appearance.sqrt_chroma_compression_strength > 0.
+    assert -1. < edited.appearance.compression_slope < 0.
+    assert edited.appearance.saturation_knee == .95
+    report["compression_slope_constrained"] = True
+
+    grade.saturation_knee = .25
+    grade.sqrt_chroma_compression_strength = .75
+    grade.compression_slope = .25
     before = pointer.settings(grade)
-    start = pointer.control_point(field, grade)
-    yield from pointer.press_at(start, field, grade)
-    end = start[0] + 8, start[1]
+    # Compression owns the overlap with the left half, even on hover.
+    start = x + .375 * width, y + height * .5
+    yield from pointer.move_to(start)
+    key = vectorscope_ui.editor.key(window, area)
+    assert vectorscope_ui._interaction.active_tone_control(
+        key, box, before.tone, before.appearance) == "compression"
+    yield from pointer.press_at(start, "compression", grade)
+    end = start[0] - 12, start[1] + 12
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    yield from wait_for(lambda: grade.cr_spread > 50. and grade.yb_spread > -50.,
-                        "Paired spread drag did not start", 5.)
+    assert grade.sqrt_chroma_compression_strength > .75 and grade.compression_slope < .25
+    assert pointer.settings(grade).appearance.saturation_stops == before.appearance.saturation_stops
     pointer.reset_drag_at(end)
-    assert pointer.settings(grade) == before
-    end = end[0] - 8, end[1]
+    assert grade.sqrt_chroma_compression_strength == grade.compression_slope == 0.
+    end = end[0] - 8, end[1] - 8
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    yield from wait_for(lambda: grade.cr_spread < 50. and grade.yb_spread < -50.,
-                        "Paired spread drag did not resume after reset", 5.)
+    assert grade.sqrt_chroma_compression_strength > 0. and grade.compression_slope > 0.
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     yield from wait_for(lambda: nodes._gesture_token(window.as_pointer()) is None,
-                        "Paired spread gesture did not cancel", 5.)
+                        "Paired compression gesture did not cancel", 5.)
     assert pointer.settings(grade) == before
-    grade.cr_spread, grade.yb_spread = original_spreads
+    grade.sqrt_chroma_compression_strength = original.appearance.sqrt_chroma_compression_strength
+    grade.compression_slope = original.appearance.compression_slope
+    grade.saturation_knee = original.appearance.saturation_knee
     report["appearance_distribution_reset_and_cancel"] = True
 
 
@@ -1173,25 +1362,28 @@ def exercise_drags():
     # Undo may replace the node wrapper while preserving the open Gizmo.
     checkpoint("native Tone controls Auto Key and undo")
     yield from pointer.click_control("tone_tab", restored_tree.nodes[NODE_NAME])
-    for field in ("saturation_knee", "linear_spreads", "saturation_contrast", "saturation_stops",
-                  "compression_slope", "sqrt_chroma_compression_strength", "shadow_contrast",
-                  "tone_tangent_stops", "merged_black_level", "color_follows_contrast"):
-        delta = (12, 0)
+    for control, delta, fields in (
+            ("exposure", (12, 0), ("exposure",)),
+            ("saturation_knee", (12, 0), ("saturation_knee",)),
+            ("contrast_right", (12, 0), ("saturation_contrast",)),
+            ("saturation_stops", (12, 0), ("saturation_stops",)),
+            ("compression", (0, 12), ("compression_slope",)),
+            ("compression", (-12, 0), ("sqrt_chroma_compression_strength",)),
+            ("compression", (-12, 12), ("sqrt_chroma_compression_strength", "compression_slope")),
+            ("shadow_contrast", (0, 12), ("shadow_contrast",)),
+            ("tone_tangent_stops", (0, 12), ("tone_tangent_stops",)),
+            ("merged_black_level", (12, 0), ("merged_black_level",)),
+            ("color_follows_contrast", (0, 12), ("color_follows_contrast",))):
         tone_node = restored_tree.nodes[NODE_NAME]
         before = pointer.settings(tone_node)
+        previous = {field: getattr(tone_node, field) for field in fields}
         press_frame = window.scene.frame_current + window.scene.frame_subframe
         assert window.scene.tool_settings.use_keyframe_insert_auto
         with bpy.context.temp_override(window=window, area=area, region=region):
-            assert bpy.ops.ed.undo_push(message=f"Before {field} Auto Key") == {"FINISHED"}
-        edited = yield from pointer.drag_control(field, tone_node, delta)
-        if field == "linear_spreads":
-            assert all(a > b for a, b in zip(edited.linear.spread, before.linear.spread))
-            changes = dict(zip(("cr_spread", "yb_spread"), edited.linear.spread))
-        else:
-            stage = "tone" if hasattr(edited.tone, field) else "appearance"
-            value = getattr(getattr(edited, stage), field)
-            assert value != getattr(getattr(before, stage), field)
-            changes = {field: value}
+            assert bpy.ops.ed.undo_push(message=f"Before {control} Auto Key") == {"FINISHED"}
+        yield from pointer.drag_control(control, tone_node, delta)
+        changes = {field: getattr(tone_node, field) for field in fields}
+        assert all(changes[field] != previous[field] for field in fields)
         assert keyframes(restored_tree) == {
             tone_node.path_from_id(name): ((press_frame, value),) for name, value in changes.items()
         }, keyframes(restored_tree)
@@ -1201,7 +1393,8 @@ def exercise_drags():
         assert pointer.settings(restored_tree.nodes[NODE_NAME]) == before
         assert not keyframes(restored_tree), "Undo left Tone Auto Key data behind"
         assert vectorscope_ui._editors[gizmo_key].stage == "TONE"
-        report[field + "_autokey_undo"] = True
+        case = fields[0] if len(fields) == 1 else "compression_pair"
+        report[case + "_autokey_undo"] = True
 
     checkpoint("native Output Auto Key, undo and redo")
     output_node = restored_tree.nodes[NODE_NAME]

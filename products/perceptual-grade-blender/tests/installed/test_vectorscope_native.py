@@ -105,11 +105,14 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("fixed_white_marker_is_read_only"), details)
         self.assertTrue(data.get("saturation_knee_sidebar_sync"), details)
         self.assertTrue(data.get("saturation_knee_reset_and_cancel"), details)
-        self.assertTrue(data.get("tone_rails"), details)
+        self.assertTrue(data.get("tone_curve_gestures"), details)
+        self.assertTrue(data.get("tone_panel_pixels"), details)
         self.assertTrue(data.get("appearance_distribution_drag_and_vertical_lock"), details)
+        self.assertTrue(data.get("saturation_marks_follow_gain"), details)
+        self.assertTrue(data.get("compression_slope_constrained"), details)
         self.assertTrue(data.get("appearance_distribution_reset_and_cancel"), details)
-        for field in ("saturation_knee", "linear_spreads", "saturation_contrast", "saturation_stops",
-                      "compression_slope", "sqrt_chroma_compression_strength", "shadow_contrast",
+        for field in ("exposure", "saturation_knee", "saturation_contrast", "saturation_stops",
+                      "compression_slope", "sqrt_chroma_compression_strength", "compression_pair", "shadow_contrast",
                       "tone_tangent_stops", "merged_black_level", "color_follows_contrast"):
             self.assertTrue(data.get(field + "_autokey_undo"), details)
         self.assertTrue(data.get("tone_gizmo_drawn"), details)
@@ -169,7 +172,7 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("appearance_stream_publication_during_drag"), details)
         self.assertTrue(data.get("tone_histogram_stream_publication_during_drag"), details)
         for field in ("saturation_knee", "compression_slope", "sqrt_chroma_compression_strength",
-                      "saturation_stops", "linear_spreads", "saturation_contrast"):
+                      "saturation_stops", "saturation_contrast"):
             self.assertTrue(data.get(field + "_derived_update"), details)
         timing = data.get("appearance_timing_seconds", {})
         self.assertEqual(set(timing), {"panel_to_current", "drag_to_current"}, details)

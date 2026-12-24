@@ -109,7 +109,7 @@ from ...runtime.lifecycle import LifecycleCoordinator
 from .publisher import GradePublicationOperations, publish_grade_parameters
 from ..bake import controller as bake_controller, graph as bake_graph, routes as bake_routes
 from ..vectorscope import ui as vectorscope_ui
-from ..vectorscope import warp_geometry
+from ..vectorscope import distribution_geometry, warp_geometry
 from ..vectorscope.runtime import ScopeRuntime
 from ... import localization
 
@@ -230,8 +230,8 @@ _WARP_SHAPE_FIELDS = {
     for anchor in range(len(ANCHOR_DEGREES))
 }
 _GIZMO_COLOR_FIELDS = (_WARP_GESTURE_PAIRS | _TONING_GESTURE_PAIRS
-                       | {(name,) for name in ("warp_neutral_protection", *_WARP_ANCHOR_FIELDS,
-                                                *_APPEARANCE_FIELDS)})
+                       | set(distribution_geometry.FIELDS.values())
+                       | {(name,) for name in ("warp_neutral_protection", *_WARP_ANCHOR_FIELDS)})
 _GRADE_FIELDS = _ALL_GRADE_FIELDS
 _GRADE_DEFAULTS = _GRADE_UI_DEFAULTS
 _ANIMATABLE_GRADE_FIELDS = _GRADE_FIELDS
@@ -3713,7 +3713,7 @@ def _begin_gizmo_gesture(window_key, node, fields):
             return None
         return _begin_pair_gesture(window_key, node, node, node, fields, related_nodes=(node,))
     if fields in {("source_x", "source_y"), ("exposure",),
-                  ("cr_balance",), ("yb_balance",), ("cr_spread", "yb_spread"),
+                  ("cr_balance",), ("yb_balance",),
                   ("cr_spread", "cr_heading"), ("yb_spread", "yb_heading")}:
         get_controls = _linear_controls
     elif len(fields) == 1 and fields[0] in _GIZMO_TONE_FIELDS:
@@ -3894,10 +3894,16 @@ def _write_color_gesture(gesture, values, *, token=None, warp_point=None,
             projected = project_warp_pair(origin.warp, active_fields=names, active_index=anchor,
                                           requested=values)
         writes = origin.writes(projected)
+    elif active_fields[0] in _APPEARANCE_FIELDS:
+        # The transaction suspends RNA transforms. Project the slope even
+        # when it is the second coordinate of a compression gesture.
+        writes = []
+        for name, value in zip(active_fields, values, strict=True):
+            value = float(np.float32(value))
+            if name in ("saturation_knee", "compression_slope"):
+                value = _slope_authoring_transform(name)(settings, value, None, False)
+            writes.append((name, value))
     else:
-        if active_fields[0] in ("saturation_knee", "compression_slope"):
-            project = _slope_authoring_transform(active_fields[0])
-            values = (project(settings, float(np.float32(values[0])), None, False),)
         if active_fields[0] in _TONING_FIELDS:
             values = tuple(
                 max(settings.bl_rna.properties[name].hard_min,

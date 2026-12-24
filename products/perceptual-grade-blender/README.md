@@ -91,6 +91,13 @@ color where contrast rises and reduce it where contrast falls.
 **Black Level** raises black by up to about 39.92 Jₐ. The lift fades
 out at the 50.75-nit Midtones landmark.
 
+In the [Tone Gizmo](docs/GIZMO_DESIGN.md), drag the square plot's background
+horizontally for Exposure. Drag the curve up to increase Tangent or down
+to decrease it. Between Shadows and Midtones the same gesture adjusts
+Shadow Slope. Drag the black disc to the right to raise Black Level.
+Drag the tab with up and down arrows on the right edge of Appearance
+Distribution to adjust Color Follows Contrast.
+
 ### Toning and Appearance
 
 After Black Level, **Toning** offsets the two opponent coordinates at five
@@ -102,21 +109,23 @@ continues the final interval linearly above Highlights.
 
 | Appearance control | Default | Range | Effect |
 | --- | ---: | ---: | --- |
-| Saturation Contrast | 1 | 0.1–4 | Adjust contrast around the fixed compressed saturation pivot of 0.5. |
+| Saturation Contrast | 1 | 0.1–4 | Adjust contrast around 0.5 on the compressed saturation axis before Saturation is applied. |
 | Saturation | 0 | ±2 stops | Scale chroma before compression. |
 | Chroma Compression Strength | 0 | 0–√8 | Compress chroma above the knee using the square-root strength scale. Zero disables compression. |
 | Saturation Knee | 0.65 | 0–0.95 | Set the onset on the compressed saturation axis of Appearance Distribution. |
-| Compression Slope | 0 | −1 to 1 | Positive values lower absolute lightness during compression. Negative values raise it. |
+| Compression Density | 0 | −1 to 1 | Positive values darken compressed colors. Negative values brighten them. |
 
-The slope fades toward black below 80 Jₐ. The magnitude of the slope
+The effect of Compression Density fades toward black below 80 Jₐ. Its magnitude
 times the decoded knee must stay at or below 0.90. Check interpolated
 values when animating these controls. Invalid settings put the Grade in
 its error state.
 
 In [Appearance Distribution](docs/GIZMO_DESIGN.md#tone-appearance-distribution),
-drag the cyan guide to adjust the knee. Drag the left half of the plot to
-scale both Linear axes together, or the right half to adjust Saturation
-Contrast. The scopes analyze the selected node's final result.
+drag the cyan guide to adjust the knee. Left of both the guide and the
+diamond, drag horizontally to change Saturation. The two handles above
+the plot move with the diamond. Drag either handle away from the diamond
+to increase Saturation Contrast. Right of the knee, drag left for stronger
+compression or up for lower Compression Density and brighter colors.
 
 ### Output
 

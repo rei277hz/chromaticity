@@ -95,7 +95,11 @@ class AppearanceSettings:
 
     def __post_init__(self):
         _check_fields(self, APPEARANCE_LIMITS)
-        chroma_slope.validate_path(self)
+        try:
+            chroma_slope.validate_path(self)
+        except ValueError as error:
+            # Use the Blender control name in errors from interpolated animation.
+            raise ValueError('Compression Density magnitude times the decoded Saturation Knee exceeds 0.90') from error
 
     @property
     def active(self):

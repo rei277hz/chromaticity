@@ -7,8 +7,9 @@ The sidebar and the Gizmo edit the same A02_1000 controls. The tabs group
 related edits. Warp Hue and Density run before Tone, and Warp Exposure
 uses the final hue after Toning, Saturation and Compression.
 
-The Tone Curve plots the prepared rational quadratic spline in normalized
-H–K lightness. Circles mark Shadows, Midtones and Highlights. Drag a circle
+The Tone Curve stays square when resized and plots the prepared rational
+quadratic spline in normalized H–K lightness. Circles mark Shadows,
+Midtones and Highlights. Drag a circle
 horizontally to change the source level in EV relative to its destination.
 Midtones is selected initially. The title shows the selected offset.
 The square marks the fixed 203-nit White knot.
@@ -25,11 +26,23 @@ of 1,000 nits. Higher source values keep their EV offset and appear at the
 right edge. The SDR/HDR bars split at input lightness 1. The histogram
 shows alpha-weighted lightness from the final Grade result.
 
-The Exposure slider along the bottom of the curve changes Linear exposure.
-Two rows below the plots adjust Saturation, Saturation Contrast, Chroma
-Compression, Compression Slope, Tone Tangent, Shadow Contrast, Color Follows
-Contrast and Black Level. The Tone spline passes through the four marked
-landmarks before Black Level and Toning.
+The legend below the plots identifies three ivory handles. Drag the
+handles directly on the diagrams. Hovering over a handle turns it orange.
+Hovering over any control replaces the legend with its name and value.
+The control you grab stays active throughout the drag. Use the sidebar
+for numeric entry.
+
+| Target | Gesture |
+| --- | --- |
+| Empty curve background | Drag right to increase Linear Exposure or left to decrease it. |
+| Curve between Shadows and Midtones | Drag up to increase **Shadow Slope** (Shadow Contrast in the sidebar) or down to decrease it. |
+| Other curve segments | Drag up to increase **Tangent** or down to decrease it. Tangent has no effect where adjoining slopes are equal. |
+| Black disc between two arrows three quarters up the Tone Curve | Drag right to raise **Black Level** or left to lower it. The disc travels from the left edge to a quarter of the way across the plot. |
+| Tab with up and down arrows on the right edge of Appearance Distribution | Drag up to increase **Color Follows Contrast** or down to decrease it. The center position is zero. |
+
+The circles and fixed White square take precedence over the spline, and
+the spline takes precedence over the Black Level disc. The orange curve
+shows the four landmarks before Black Level and Toning.
 
 Press **R** during a drag to reset the held control and continue from its
 reset value. Tone anchors reset toward 0 EV within their ordering bounds.
@@ -177,21 +190,33 @@ saturation is at the right edge, labeled `1`.
 
 Drag the cyan guide or the circle on the x-axis to adjust Saturation Knee.
 The guide marks compressed saturation. It defaults to 0.65 and ranges from
-0 to 0.95. The knee and Compression Slope constrain each other to keep the
+0 to 0.95. The knee and Compression Density constrain each other to keep the
 mapping invertible.
 
-The two drag regions meet at the fixed pivot of 0.5. The knee guide takes
-priority where it overlaps either region. Hovering over a region brightens
-its background.
+Drag either end of the linked handles above the plot away from the
+diamond to increase **Saturation Contrast**, or toward it to decrease
+contrast. Both ends turn orange and move together. Their distances from
+the diamond can differ.
 
-- Drag the left half horizontally to scale the Cyan–Red and Yellow–Blue
-  Linear axes. Their lengths are `1 + spread/100`. Dragging one region
-  width to the right doubles both lengths. Dragging one width to the left
-  halves them. The longer axis reaching +150% stops the pair. A collapsed
-  axis stays collapsed while its partner can still move. **R** restores
-  the two press-time spreads and re-centers the drag.
-- Drag the right half horizontally to change Saturation Contrast from 0.1×
-  to 4×. The matching slider below the plots edits the same setting.
+The short pointers and center diamond show where Saturation Contrast
+followed by Saturation maps 0.25, 0.5 and 0.75 before Chroma Compression.
+The handles sit slightly outside the two sample positions so you can
+still grab each one when the samples are close. The diamond moves only
+with Saturation and serves as a reference.
+
+Hovering over a region brightens its background. The cyan knee guide
+and its circle take priority inside the plot.
+
+- **Saturation** is active left of both the knee and the diamond.
+  Drag right to increase it or left to decrease it. The Linear spreads
+  stay unchanged.
+- **Compression** is active to the right of the knee, even when the knee
+  lies left of the diamond. Drag left to increase Chroma Compression
+  Strength or right to reduce it. Drag up to lower Compression Density and
+  brighten compressed colors, or down to raise density and darken them.
+  A diagonal drag changes both values in one undo step. **R** resets both.
+- When the knee lies right of the diamond, the space between them is
+  inactive. At a knee of zero the whole plot belongs to Compression.
 
 Opacity shows alpha-weighted density. Each bin's tint follows its weighted
 circular mean hue, with tint strength set by how closely its hues agree.

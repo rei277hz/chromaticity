@@ -28,6 +28,9 @@ class GizmoGeometryTests(unittest.TestCase):
         sys.path.insert(0, directory.name)
         cls.addClassCleanup(sys.path.remove, directory.name)
         cls.geometry = importlib.import_module(package_name + ".features.vectorscope.geometry")
+        cls.tone_geometry = importlib.import_module(package_name + ".features.vectorscope.tone_geometry")
+        cls.distribution_geometry = importlib.import_module(
+            package_name + ".features.vectorscope.distribution_geometry")
         cls.appearance_scope = importlib.import_module(
             package_name + ".features.vectorscope.appearance_scope")
         cls.display = importlib.import_module(package_name + ".features.vectorscope.display")
@@ -49,19 +52,25 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertTrue(self.geometry.contains(box["scope"], (x + 1, y + 1)))
         self.assertLess(box["exposure"][0] + box["exposure"][2], x)
 
-    def test_tone_layout_has_two_plots_and_independent_controls(self):
-        for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (2048, 1600, 2.)):
-            box = self.geometry.layout("TONE", width, height, scale)
-            sliders = [box[name] for name in self.geometry.TONE_RAILS]
-            self.assertEqual(len(sliders), 8)
-            self.assertEqual(set(self.geometry.TONE_RAILS), set(self.settings.TONE_LIMITS)
-                             | (set(self.settings.APPEARANCE_LIMITS) - {"saturation_knee"}))
-            for rect in sliders:
-                self.assertGreaterEqual(rect[1], box["status"][1] + box["status"][3])
-                self.assertLess(rect[1] + rect[3], box["exposure"][1])
-            for (a,b,w,h), (x,y,u,v) in combinations([*sliders,box["curve"],box["appearance"]], 2):
-                self.assertTrue(a+w <= x or x+u <= a or b+h <= y or y+v <= b)
-            self.assertEqual(box["exposure"][2], box["curve"][2])
+    def tone_boxes(self):
+        for scale in (1., 1.5, 2.):
+            for size in (None, (280, 232), (280, 900), (1200, 232), (1200, 900)):
+                yield self.geometry.layout("TONE", 1400 * scale, 1000 * scale, scale, size=size)
+
+    def test_tone_layout_has_two_aligned_plots_and_no_sliders(self):
+        sliders = {"exposure", "exposure_track", *self.settings.TONE_LIMITS, *self.settings.APPEARANCE_LIMITS}
+        for box in self.tone_boxes():
+            with self.subTest(scale=box["scale"], size=box["size"]):
+                self.assertFalse(sliders.intersection(box))
+                x, y, side, height = box["curve"]
+                left, bottom, width, other_height = box["appearance"]
+                self.assertEqual(side, height)
+                self.assertEqual((bottom, other_height), (y, side))
+                self.assertGreater(min(width, side), 0.)
+                self.assertLess(left + width, x)
+                self.assertLessEqual(box["status"][1] + box["status"][3], box["tone_readout"][1])
+                self.assertLess(box["tone_readout"][1] + box["tone_readout"][3], y)
+                self.assertLessEqual(box["curve_title"][1] + box["curve_title"][3], box["header"][1])
 
     def output_boxes(self):
         for width, height, scale, size in (
@@ -319,41 +328,323 @@ class GizmoGeometryTests(unittest.TestCase):
             self.assertEqual(self.geometry.tone_peak_j(tone), targets[-1])
             np.testing.assert_allclose(model.remap(sources*100.), targets*100., atol=1e-10)
 
-    def test_saturation_knee_tracks_appearance_and_pivot_stays_fixed(self):
-        g = self.geometry
-        for scale in (1., 2.):
-            rect = g.layout("TONE", 1800, 1200, scale)["appearance"]
-            x,y,w,h = rect
-            for value in (0., .25, .65, .95):
-                settings = self.settings.AppearanceSettings(saturation_knee=value)
-                marker = g.knee_point(rect, value)
-                self.assertEqual(marker, (x+w*value,y))
-                for offset, field in ((value,"saturation_knee"), (.13,"linear_spreads"), (.82,"saturation_contrast")):
-                    self.assertEqual(g.appearance_control_at(rect, settings, 1.5,
-                                                             (x+w*offset,y+.4*h), scale), field)
-                self.assertIsNone(g.appearance_control_at(rect, settings, 1.5, (x,y-15*scale), scale))
+    def test_tone_knots_and_spline_hit_the_drawn_positions(self):
+        g = self.tone_geometry
+        for ev in ((0., 0., 0.), (1., -.75, 1.), (-.5, .5, -1.)):
+            tone = self.settings.ToneSettings(input_ev=ev, shadow_contrast=.8, tone_tangent_stops=1.3)
+            model = self.geometry.tone_model(tone)
+            peak = self.geometry.tone_peak_j(tone)
+            for box in self.tone_boxes():
+                with self.subTest(size=box["size"], scale=box["scale"], ev=ev):
+                    rect, scale = box["curve"], box["scale"]
+                    hit = partial(g.control_at, box, tone, 1)
+                    fields = ("input_shadows_ev", "input_midtones_ev", None, "input_highlights_ev")
+                    for i, name in enumerate(fields, 1):
+                        point = self.geometry.curve_point(rect, model.source[i], model.target[i], peak)
+                        self.assertEqual(hit(point), name)
+                    curves = g.segments(rect, tone)
+                    np.testing.assert_allclose(curves[:-1, -1], curves[1:, 0])
+                    self.assertAlmostEqual(curves[-1, -1, 0],
+                                           rect[0] + rect[2] * min(1., model.source[-1] / peak))
+                    self.assertLessEqual(curves[-1, -1, 1], rect[1] + rect[3] + 1.e-9)
+                    for i, curve in enumerate(curves):
+                        # Very short intervals can be covered by their anchor circles.
+                        midpoint = curve[len(curve) // 2]
+                        if min(math.dist(endpoint, midpoint) for endpoint in (curve[0], curve[-1])) > 7 * scale:
+                            self.assertEqual(hit(midpoint), "shadow_contrast" if i == 1 else "tone_tangent_stops")
 
-    def test_shared_scale_uses_axis_lengths_and_stops_at_first_limit(self):
-        drag = self.geometry.drag_linear_spreads
-        np.testing.assert_allclose(drag((50., -50.), np.log2(1.5) * 80., 80.), (125., -25.))
-        np.testing.assert_allclose(drag((50., -50.), 8000., 80.), (150., -100./6.))
-        np.testing.assert_allclose(drag((50., -50.), -80., 80.), (-25., -75.))
-        self.assertEqual(drag((-100., 0.), 80., 80.), (-100., 100.))
-        self.assertEqual(drag((-100., -100.), 80., 80.), (-100., -100.))
-        self.assertEqual(drag((150., 0.), 80., 80.), (150., 0.))
+    def test_black_disc_and_arrows_are_independent_of_curve_background(self):
+        g = self.tone_geometry
+        maximum = self.settings.TONE_LIMITS["merged_black_level"][1]
+        for box in self.tone_boxes():
+            rect, scale = box["curve"], box["scale"]
+            x, y, side, _ = rect
+            tone = self.settings.ToneSettings()
+            hit = partial(g.control_at, box, tone, 1)
+            self.assertEqual(hit((x + .75 * side, y + .2 * side)), "exposure")
+            self.assertIsNone(hit((x + .75 * side, y - 10 * scale)))
+            for fraction in (0., .8, 1.):
+                value = fraction * maximum
+                bx, by = g.black_point(rect, value)
+                self.assertAlmostEqual(bx, x + .25 * side * fraction)
+                self.assertEqual(by, y + .75 * side)
+                hit = partial(g.control_at, box, replace(tone, merged_black_level=value), 1)
+                for dx in (-15, -14, 0, 14, 15):
+                    for dy in (-10, 0, 10):
+                        self.assertEqual(hit((bx + dx * scale, by + dy * scale)), "merged_black_level")
+                self.assertEqual(hit((bx, by + 11 * scale)), "exposure")
+                self.assertEqual(hit((bx, by - 11 * scale)), "exposure")
+                self.assertEqual(hit((bx + 16 * scale, by)), "exposure")
+                if fraction == 0.:
+                    self.assertIsNone(hit((bx - 16 * scale, by)))
+            lifted = replace(tone, merged_black_level=maximum * .8)
+            bx, _ = g.black_point(rect, lifted.merged_black_level)
+            self.assertEqual(g.control_at(box, lifted, 1, (bx, y + .2 * side)), "shadow_contrast")
 
-    def test_tone_draws_knee_curve_and_editable_rails(self):
+    def test_follow_tab_stays_outside_appearance_and_tracks_vertical_drag(self):
+        g = self.tone_geometry
+        for box in self.tone_boxes():
+            rect, scale = box["appearance"], box["scale"]
+            x, y, width, height = rect
+            edge = x + width
+            middle = g.follow_point(box, 0.)
+            self.assertAlmostEqual(middle[1], y + height / 2)
+            self.assertLess(edge + 18 * scale, box["curve"][0] - 15 * scale)
+            for value in (-1., -.5, 0., .5, 1.):
+                tone = self.settings.ToneSettings(color_follows_contrast=value)
+                hit = partial(g.control_at, box, tone, 1)
+                fx, fy = g.follow_point(box, value)
+                self.assertEqual(fx, edge + 7 * scale)
+                self.assertAlmostEqual(fy, middle[1] + value * (height / 2 - 9 * scale))
+                for dx in (0, 7, 14, 18):
+                    for dy in (-11, 0, 11):
+                        self.assertEqual(hit((edge + dx * scale, fy + dy * scale)), "color_follows_contrast")
+                self.assertIsNone(hit((edge - .1 * scale, fy)))
+                self.assertIsNone(hit((edge + 19 * scale, fy)))
+                self.assertIsNone(hit((fx, fy + 12 * scale)))
+                self.assertIsNone(hit((fx, fy - 12 * scale)))
+                dy = fy - middle[1]
+                self.assertAlmostEqual(g.drag_value("color_follows_contrast", 0., 0., dy, rect, scale), value)
+
+    def test_tone_drags_use_only_the_control_axis_and_clamp_at_limits(self):
+        g = self.tone_geometry
+        for box in self.tone_boxes():
+            rect, scale = box["curve"], box["scale"]
+            for mode in g.FIELDS:
+                low, high = (self.geometry.EXPOSURE_RANGE if mode == "exposure"
+                             else self.settings.TONE_LIMITS[mode])
+                start = (low + high) * .5
+                drag = partial(g.drag_value, mode, start, rect=rect, scale=scale)
+                dx, dy = (0., rect[3]) if mode in g.VERTICAL else (rect[2], 0.)
+                self.assertEqual(drag(dy, dx), start)
+                self.assertGreater(drag(dx / 10, dy / 10), start)
+                self.assertLess(drag(-dx / 10, -dy / 10), start)
+                self.assertEqual(drag(dx, dy), high)
+                self.assertEqual(drag(-dx, -dy), low)
+            maximum = self.settings.TONE_LIMITS["merged_black_level"][1]
+            self.assertAlmostEqual(g.drag_value("merged_black_level", 0., .125 * rect[2], 0.,
+                                                rect, scale), maximum / 2.)
+
+    def distribution_plots(self):
+        for scale in (1., 1.5, 2.):
+            for width, height in ((304, 256), (1200, 900)):
+                box = self.geometry.layout("TONE", width * scale, height * scale, scale)
+                yield box["appearance"], scale
+
+    def test_distribution_regions_follow_the_knee_and_the_mapped_pivot(self):
+        g = self.distribution_geometry
+        for rect, scale in self.distribution_plots():
+            x, y, width, height = rect
+            cases = ((0., 0.), (0., .25), (0., .5), (0., .65), (0., .95),
+                     (-2., .65), (2., .65), (2., 0.), (-2., .95))
+            for stops, knee in cases:
+                with self.subTest(rect=rect, stops=stops, knee=knee):
+                    settings = self.settings.AppearanceSettings(saturation_stops=stops, saturation_knee=knee)
+                    center = g.contrast_handles(rect, settings, scale)[1][0]
+                    pivot = (center - x) / width
+
+                    def hit(saturation):
+                        point = x + saturation * width, y + height / 2
+                        return g.control_at(rect, settings, point, scale)
+
+                    marker = g.knee_point(rect, knee)
+                    self.assertEqual(marker, (x + width * knee, y))
+                    self.assertEqual(g.control_at(rect, settings, marker, scale), "saturation_knee")
+                    self.assertEqual(hit(knee), "saturation_knee")
+                    self.assertIsNone(g.control_at(rect, settings, (x, y - 15 * scale), scale))
+                    self.assertIsNone(hit(1.01))
+                    end = min(knee, pivot)
+                    np.testing.assert_allclose(g.region(rect, settings, "saturation_stops"),
+                                               (x, y, end * width, height))
+                    np.testing.assert_allclose(g.region(rect, settings, "compression"),
+                                               (marker[0], y, x + width - marker[0], height))
+                    if end > 0.:
+                        self.assertEqual(hit(end / 2), "saturation_stops")
+                    self.assertEqual(hit((1. + knee) / 2), "compression")
+                    self.assertEqual(hit(1.), "compression")
+                    if math.isclose(knee, pivot):
+                        self.assertEqual(hit(pivot), "saturation_knee")
+                    elif knee < pivot:
+                        self.assertEqual(hit((knee + pivot) / 2), "compression")
+                        self.assertEqual(hit(pivot), "compression")
+                    else:
+                        self.assertIsNone(g.control_at(rect, settings, (center, y + height / 2), scale))
+                        self.assertIsNone(hit((pivot + knee) / 2))
+                    if knee == .65:
+                        expected = "saturation_stops" if stops > 0. else None
+                        self.assertEqual(hit(.55), expected)
+
+    def test_distribution_drags_use_full_plot_and_independent_compression_axes(self):
+        g = self.distribution_geometry
+        self.assertEqual(g.FIELDS["saturation_stops"], ("saturation_stops",))
+        self.assertEqual(g.FIELDS["compression"], ("sqrt_chroma_compression_strength", "compression_slope"))
+        maximum = self.settings.APPEARANCE_LIMITS["sqrt_chroma_compression_strength"][1]
+        for rect, _ in self.distribution_plots():
+            width, height = rect[2:]
+            drag = partial(g.drag_values, rect=rect)
+            self.assertEqual(drag("saturation_stops", (0.,), width / 4, height), (1.,))
+            self.assertEqual(drag("saturation_stops", (0.,), -width, 0.), (-2.,))
+            self.assertEqual(drag("saturation_knee", (.5,), width / 4, height), (.75,))
+            self.assertEqual(drag("saturation_knee", (.5,), width, 0.), (.95,))
+            self.assertEqual(drag("saturation_knee", (.5,), -width, 0.), (0.,))
+            compress = partial(drag, "compression", (maximum / 2, 0.))
+            np.testing.assert_allclose(compress(-width / 4, 0.), (.75 * maximum, 0.))
+            np.testing.assert_allclose(compress(width / 4, 0.), (.25 * maximum, 0.))
+            self.assertEqual(compress(0., height / 4), (maximum / 2, -.5))
+            self.assertEqual(compress(0., -height / 4), (maximum / 2, .5))
+            self.assertEqual(compress(-width, height), (maximum, -1.))
+            self.assertEqual(compress(width, -height), (0., 1.))
+
+    def test_distribution_contrast_samples_match_the_grade_before_compression(self):
+        g = self.distribution_geometry
+        positions = np.array((.25, .5, .75))
+        samples = np.zeros((3, 3))
+        samples[:, 0] = 50.
+        samples[:, 1] = 50. * self.settings.SATURATION_AXIS_SCALE * positions / np.sqrt(1. - positions**2)
+        for contrast, stops in ((.1, -2.), (.1, 2.), (1., 0.), (1., -1.),
+                                (1.75, .375), (4., -2.), (4., 2.)):
+            appearance = self.settings.AppearanceSettings(saturation_contrast=contrast, saturation_stops=stops)
+            grade = self.kernel.prepare(self.kernel.Settings(appearance=appearance))
+            moved = grade.forward_chart(samples)
+            xy = self.appearance_scope.saturation_coordinates(moved[:, 0], moved[:, 1:])
+            expected = np.linalg.norm(xy, axis=1)
+            compressed = replace(appearance, saturation_knee=0., sqrt_chroma_compression_strength=2.,
+                                 compression_slope=.5)
+            for rect, scale in self.distribution_plots():
+                with self.subTest(rect=rect, contrast=contrast, stops=stops):
+                    x, y, width, height = rect
+                    marks = g.contrast_samples(rect, appearance)
+                    caps = g.contrast_handles(rect, appearance, scale)
+                    self.assertEqual(g.contrast_handles(rect, compressed, scale), caps)
+                    actual = [(px - x) / width for px, _ in marks]
+                    np.testing.assert_allclose(actual, expected, atol=1.e-12)
+                    if contrast == 1. and stops == 0.:
+                        np.testing.assert_allclose(actual, positions)
+                    modes = ("contrast_left", None, "contrast_right")
+                    for mark, cap, offset, mode in zip(marks, caps, (-9., 0., 9.), modes, strict=True):
+                        self.assertEqual(mark[1], y + height)
+                        self.assertEqual(cap, (mark[0] + offset * scale, mark[1] + 15. * scale))
+                        position = (mark[0] - x) / width
+                        settings = replace(appearance, saturation_knee=min(.95, position))
+                        self.assertIsNone(g.control_at(rect, settings, mark, scale))
+                        for point in (cap, tuple(map(round, cap))):
+                            self.assertEqual(g.control_at(rect, settings, point, scale), mode)
+                        if position <= .95:
+                            below = mark[0], mark[1] - 5 * scale
+                            self.assertEqual(g.control_at(rect, settings, below, scale), "saturation_knee")
+
+    def test_distribution_crowded_caps_stay_separate_and_protect_the_pivot(self):
+        g = self.distribution_geometry
+        for box in self.tone_boxes():
+            rect, scale = box["appearance"], box["scale"]
+            for stops in (-2., 2.):
+                settings = self.settings.AppearanceSettings(saturation_contrast=.1, saturation_stops=stops)
+                left, center, right = g.contrast_handles(rect, settings, scale)
+                hit = partial(g.control_at, rect, settings, scale=scale)
+                with self.subTest(rect=rect, stops=stops):
+                    self.assertGreater(right[0] - left[0], 18. * scale)
+                    for dx, dy in ((0., 0.), (-3., 0.), (3., 0.), (0., -3.), (0., 3.)):
+                        self.assertIsNone(hit((round(center[0] + dx * scale), round(center[1] + dy * scale))))
+                    for (x, y), mode, outward in ((left, "contrast_left", -1.), (right, "contrast_right", 1.)):
+                        for dx, dy in ((-5., 0.), (5., 0.), (0., -6.), (0., 6.), (8. * outward, 8.)):
+                            self.assertEqual(hit((round(x + dx * scale), round(y + dy * scale))), mode)
+                        self.assertIsNone(hit((x + outward * 10. * scale, y)))
+                        self.assertIsNone(hit((x, y - 10. * scale)))
+                        self.assertIsNone(hit((x, y + 9. * scale)))  # Lightness caption
+
+    def test_distribution_contrast_drag_tracks_either_cap_and_moves_the_other(self):
+        g = self.distribution_geometry
+        for rect, scale in self.distribution_plots():
+            width = rect[2]
+            for stops in (-2., 0., .625, 2.):
+                settings = self.settings.AppearanceSettings(saturation_contrast=1.25, saturation_stops=stops)
+                start = g.contrast_handles(rect, settings, scale)
+                for mode, index, outward in (("contrast_left", 0, -1.), ("contrast_right", 2, 1.)):
+                    self.assertEqual(g.FIELDS[mode], ("saturation_contrast",))
+                    drag = partial(g.drag_values, mode, rect=rect, saturation_stops=stops)
+                    self.assertEqual(drag((1.25,), 0., 30.), (1.25,))
+                    self.assertEqual(drag((1.25,), outward * width, 0.), (4.,))
+                    self.assertEqual(drag((1.25,), -outward * width, 0.), (.1,))
+                    for target in (.1, .75, 2., 4.):
+                        with self.subTest(rect=rect, stops=stops, mode=mode, target=target):
+                            caps = g.contrast_handles(rect, replace(settings, saturation_contrast=target), scale)
+                            self.assertEqual(caps[1], start[1])
+                            dx = caps[index][0] - start[index][0]
+                            self.assertGreater(dx * outward * (target - 1.25), 0.)
+                            other = 2 - index
+                            self.assertLess((caps[other][0] - start[other][0]) * dx, 0.)
+                            contrast, = drag((1.25,), dx, 15.)
+                            self.assertAlmostEqual(contrast, target)
+                            self.assertAlmostEqual(drag((contrast,), -dx, 0.)[0], 1.25)
+
+    def test_tone_draws_the_active_control_and_no_sliders(self):
         display = self.display
         settings = self.kernel.Settings()
         box = self.geometry.layout("TONE", 1200, 900)
-        with (patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(),
-                             _text=Mock(), _warp_slider=Mock(), _slider=Mock()),
+        with (patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(), _text=Mock(),
+                             _contrast_caps=Mock(), _follow_tab=Mock(), _black_disc=Mock(),
+                             _draw_tone_legend=Mock(), _warp_slider=Mock(), _exposure_slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_tone(box, None, "grade", settings.linear, settings.tone, settings.appearance,
-                               1, "saturation_knee")
-            self.assertEqual(display._warp_slider.call_count, 8)
-            display._circle.assert_any_call(self.geometry.knee_point(box["appearance"], .65),
+            g = self.distribution_geometry
+            for mode, label in (("saturation_knee", "Saturation Knee"), ("saturation_stops", "Saturation"),
+                                ("contrast_left", "Saturation Contrast"), ("contrast_right", "1.000×"),
+                                ("compression", "Compression Density"), ("tone_tangent_stops", "Tangent"),
+                                ("shadow_contrast", "Shadow Slope"), ("color_follows_contrast", "Color Follows Contrast"),
+                                ("exposure", "Exposure"), ("merged_black_level", "Black Level")):
+                display._text.reset_mock()
+                display._fill.reset_mock()
+                display._draw_tone(box, None, "grade", settings.linear, settings.tone, settings.appearance,
+                                   1, mode, self.tone_geometry.segments(box["curve"], settings.tone)[1, 20])
+                self.assertIn(label, display._text.call_args.args[0])
+                if mode in {"compression", "saturation_stops"}:
+                    display._fill.assert_any_call(g.region(box["appearance"], settings.appearance, mode),
+                                                  display._PALETTE["plot_highlight"])
+                caps = g.contrast_handles(box["appearance"], settings.appearance, 1.)
+                follow = self.tone_geometry.follow_point(box, 0.)
+                black = self.tone_geometry.black_point(box["curve"], 0.)
+                for icon, point, active in ((display._contrast_caps, caps, mode in g.CONTRAST_HANDLES),
+                                            (display._follow_tab, follow, mode == "color_follows_contrast"),
+                                            (display._black_disc, black, mode == "merged_black_level")):
+                    icon.assert_called_with(point, display._PALETTE["orange" if active else "ivory"], 1.)
+            display._draw_tone_legend.assert_not_called()
+            display._warp_slider.assert_not_called()
+            display._exposure_slider.assert_not_called()
+            display._circle.assert_any_call(g.knee_point(box["appearance"], .65),
                                             4., (*display._PALETTE["C"][:3], .96), 1.5)
+
+    def test_tone_idle_key_fits_the_readout_in_both_languages(self):
+        display = self.display
+        blf = Mock()
+        with (patch.dict(sys.modules, blf=blf),
+              patch.multiple(display, _contrast_caps=Mock(), _follow_tab=Mock(), _black_disc=Mock(), _text=Mock())):
+            for box in self.tone_boxes():
+                scale = box["scale"]
+                x, y, width, height = box["tone_readout"]
+                for locale in ("en", "zh_HANS"):
+                    with self.subTest(size=box["size"], locale=locale, scale=scale):
+                        tr = partial(display.localization.tr, locale=locale)
+                        advance = round(9 * scale) * (.57 if locale == "en" else 1.)
+                        blf.dimensions.side_effect = lambda font, label: (advance * len(label), 9 * scale)
+                        display._text.reset_mock()
+                        with patch.object(display.localization, "tr", tr):
+                            display._draw_tone_legend(box["tone_readout"], scale)
+                        labels = [call.args for call in display._text.call_args_list]
+                        prefix = "gizmo." if locale == "en" and box["size"][0] == 280 else "property."
+                        self.assertEqual([args[0] for args in labels], [
+                            tr(prefix + "saturation_contrast"), tr(prefix + "color_follows_contrast"),
+                            tr("property.merged_black_level"),
+                        ])
+                        centers = (display._contrast_caps.call_args.args[0][1],
+                                   display._follow_tab.call_args.args[0], display._black_disc.call_args.args[0])
+                        last = x
+                        for (cx, cy), (_, tx, ty, size, _, w) in zip(centers, labels, strict=True):
+                            self.assertLess(last, cx)
+                            self.assertLess(cx, tx)
+                            self.assertAlmostEqual(cy, y + height / 2)
+                            self.assertGreaterEqual(ty, y)
+                            self.assertLessEqual(ty + size, y + height)
+                            last = tx + w
+                        self.assertLessEqual(last, x + width)
 
     def test_warp_draws_identity_midpoints_and_selects_one_interval(self):
         display = self.display

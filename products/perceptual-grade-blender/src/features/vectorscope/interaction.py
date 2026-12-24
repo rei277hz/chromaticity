@@ -15,10 +15,8 @@ from ...kernel.settings import AppearanceSettings, D65, OUTPUT_LIMITS, OutputSet
 from ...kernel.tone_ui import TONE_DEFAULTS, TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS, TONE_LIMITS
 from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES, Warp6Settings
 from ...runtime import timing_recording
-from . import editor, geometry, output_geometry, warp_geometry
-from .geometry import (
-    HANDLE_AXES, SLIDER_RANGES, curve_point, tone_anchor_levels, tone_model, tone_peak_j,
-)
+from . import distribution_geometry, editor, geometry, output_geometry, tone_geometry, warp_geometry
+from .geometry import HANDLE_AXES, tone_peak_j
 from .white_drag import WhiteDrag
 
 if TYPE_CHECKING:
@@ -28,12 +26,10 @@ if TYPE_CHECKING:
 _POINTER_BUTTONS = {"LEFTMOUSE", "MIDDLEMOUSE", "RIGHTMOUSE", "BUTTON4MOUSE",
                     "BUTTON5MOUSE", "BUTTON6MOUSE", "BUTTON7MOUSE", "PEN", "ERASER"}
 _POINTER_MOVES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
-_KNEE = {"saturation_knee"}
 _TABS = ("linear_tab", "warp_tab", "tone_tab", "output_tab")
 _OUTPUT_BUTTONS = ("limit_to_gamut", "affected_only")
 _BUTTONS = {"close", *_TABS, *_OUTPUT_BUTTONS}
-_APPEARANCE_CONTROLS = _KNEE | geometry.DISTRIBUTION_DRAG_FIELDS | (set(geometry.TONE_RAILS) - TONE_SHAPE_LIMITS.keys())
-_HIGHLIGHT_CONTROLS = _APPEARANCE_CONTROLS | OUTPUT_LIMITS.keys()
+_TONE_CONTROLS = {"curve", *tone_geometry.FIELDS, *distribution_geometry.FIELDS}
 _WARP_FAMILIES = {
     "radial": ("warp_radial_density", "warp_radial_hue_offset"),
     "midpoint": ("warp_midpoint_density", "warp_midpoint_hue"),
@@ -92,17 +88,21 @@ class _Drag:
     limit_ray: str | None = None
 
 
-def _tone_hit(rect, point, model, selected, scale, peak_j):
-    sources, targets = tone_anchor_levels(model)
-    actual = model.remap(sources * 100.) / 100.
-    choices = ((math.dist(point, curve_point(rect, source, target, peak_j)),
-                index != selected, index)
-               for index, source in enumerate(sources) if index in TONE_EDITABLE_KNOTS
-               for target in ((targets[index], actual[index])
-                              if source <= peak_j and actual[index] <= peak_j
-                              else (targets[index],)))
-    distance, _, index = min(choices, default=(math.inf, False, None))
-    return index if distance <= 7 * scale else None
+def _tone_hit(box, tone, appearance, selected, point):
+    # Follow touches the right border, leaving the whole plot interior
+    # available for compression even when the knee is at its upper limit.
+    field = tone_geometry.control_at(box, tone, selected, point)
+    if field is not None:
+        return _ControlHit("curve" if field in TONE_LEVEL_FIELDS else field, (field,))
+    mode = distribution_geometry.control_at(box["appearance"], appearance, point, box["scale"])
+    if mode is not None:
+        return _ControlHit(mode, distribution_geometry.FIELDS[mode])
+    return None
+
+
+def _vertical_control(stage, mode):
+    return (mode.startswith("balance_") or mode in tone_geometry.VERTICAL
+            or (mode == "exposure" and stage == "LINEAR"))
 
 
 def _control_cursor(stage, mode):
@@ -111,18 +111,16 @@ def _control_cursor(stage, mode):
         return "HAND_POINT"
     if mode in {"warp_field", "warp_neutral_protection", "shared_limit"}:
         return "SCROLL_X"
-    if (mode in {"header", "scope", "warp_center", "warp_radial", "warp_midpoint"}
+    if (mode in {"header", "scope", "warp_center", "warp_radial", "warp_midpoint", "compression"}
             or mode in HANDLE_AXES or mode in OUTPUT_LIMITS):
         return "SCROLL_XY"
     if mode.startswith("resize_"):
         handle = mode.removeprefix("resize_")
         return {"w": "MOVE_X", "e": "MOVE_X", "s": "MOVE_Y", "n": "MOVE_Y"}.get(
             handle, "SCROLL_XY")
-    if (mode.startswith("balance_")
-            or (mode == "exposure" and stage == "LINEAR")):
+    if _vertical_control(stage, mode):
         return "SCROLL_Y"
-    if (mode in SLIDER_RANGES or mode == "curve"
-            or mode in geometry.DISTRIBUTION_DRAG_FIELDS):
+    if mode in _TONE_CONTROLS:
         return "SCROLL_X"
     return None
 
@@ -158,7 +156,7 @@ class Interaction:
         drag = self.drags.get(key[0])
         return drag is not None and drag.key == key and drag.token is not None
 
-    def _hover_point(self, key):
+    def hover_point(self, key):
         hover = self.control_hover.get(key[0])
         if hover is None:
             return None
@@ -170,17 +168,18 @@ class Interaction:
             pass
         return None
 
-    def active_appearance_control(self, key, box, tone, appearance):
-        drag = self.drags.get(key[0])
-        if drag is not None:
-            return (drag.mode if drag.key == key
-                    and drag.mode in _APPEARANCE_CONTROLS else None)
-        point = self._hover_point(key)
-        if point is not None:
-            return geometry.appearance_control_at(
-                box["appearance"], appearance, tone_peak_j(tone), point, box["scale"],
-            )
-        return None
+    def active_tone_control(self, key, box, tone, appearance):
+        control = self.drags.get(key[0])
+        if control is None:
+            point = self.hover_point(key)
+            if point is None:
+                return None
+            control = _tone_hit(box, tone, appearance, self.editors[key].tone_anchor, point)
+        elif control.key != key:
+            return None
+        if control is None or control.mode not in _TONE_CONTROLS:
+            return None
+        return control.fields[0] if control.mode == "curve" else control.mode
 
     def active_output_control(self, key, box, space, settings):
         if not settings.limit_to_gamut:
@@ -188,7 +187,7 @@ class Interaction:
         drag = self.drags.get(key[0])
         if drag is not None:
             return drag.mode if drag.key == key and drag.output_space == space else None
-        point = self._hover_point(key)
+        point = self.hover_point(key)
         if point is not None:
             return output_geometry.control_at(box, space, settings, point)
         return None
@@ -324,10 +323,9 @@ class Interaction:
             return (tone.input_ev[TONE_LEVEL_FIELDS.index(fields[0])],)
         if mode in TONE_SHAPE_LIMITS:
             return (getattr(self.callbacks.tone_settings(node), mode),)
-        if mode == "linear_spreads":
-            return self.callbacks.linear_settings(node).spread
-        if mode in _APPEARANCE_CONTROLS:
-            return (getattr(self.callbacks.appearance_settings(node), mode),)
+        if mode in distribution_geometry.FIELDS:
+            appearance = self.callbacks.appearance_settings(node)
+            return tuple(getattr(appearance, name) for name in fields)
         if mode == "warp_center":
             index = int(fields[0].rsplit("_", 1)[1])
             return self.callbacks.toning_settings(node).targets[index]
@@ -387,29 +385,14 @@ class Interaction:
                     return _ControlHit("warp_" + family, fields)
             return _ControlHit("body")
         if "curve" in box:
-            x, y, w, h = box["curve"]
-            # Endpoint markers straddle the plot border and the edge sliders.
-            pad = 3 * box["scale"]
-            if geometry.contains((x - pad, y - pad, w + 2 * pad, h + 2 * pad), point):
-                tone = self.callbacks.tone_settings(node)
-                index = _tone_hit(box["curve"], point, tone_model(tone),
-                                  self.editors[key].tone_anchor, box["scale"], tone_peak_j(tone))
-                if index is not None:
-                    return _ControlHit("curve", (TONE_LEVEL_FIELDS[TONE_EDITABLE_KNOTS.index(index)],))
-        if "appearance" in box:
-            tone = self.callbacks.tone_settings(node)
-            appearance = self.callbacks.appearance_settings(node)
-            appearance_control = geometry.appearance_control_at(
-                box["appearance"], appearance, tone_peak_j(tone), point, box["scale"],
+            hit = _tone_hit(
+                box, self.callbacks.tone_settings(node), self.callbacks.appearance_settings(node),
+                self.editors[key].tone_anchor, point,
             )
-            if appearance_control == "linear_spreads":
-                return _ControlHit(appearance_control, ("cr_spread", "yb_spread"))
-            if appearance_control is not None:
-                return _ControlHit(appearance_control, (appearance_control,))
-        for item in SLIDER_RANGES:
-            if item in box and geometry.contains(box[item], point):
-                return _ControlHit(item, (item,))
+            return hit if hit is not None else _ControlHit("body")
         if "scope" in box:
+            if geometry.contains(box["exposure"], point):
+                return _ControlHit("exposure", ("exposure",))
             positions = geometry.handle_positions(
                 box["scope"], self.callbacks.linear_settings(node), box["scale"],
             )
@@ -460,13 +443,10 @@ class Interaction:
                 else:
                     guides = output_geometry.guides(rect, output_space, settings, box["scale"])
                     limit_ray = min(guides, key=lambda g: math.dist(g.limit.center, point)).name
-        elif mode == "linear_spreads":
-            x, y, width, height = box["appearance"]
-            rect = (x, y, width * .5, height)
-        elif mode in geometry.TONE_RAILS and geometry.contains(box[mode], point):
-            rect = box[mode]
-        elif mode in _APPEARANCE_CONTROLS:
+        elif mode in distribution_geometry.FIELDS or mode == "color_follows_contrast":
             rect = box["appearance"]
+        elif "curve" in box and mode in _TONE_CONTROLS:
+            rect = box["curve"]
         elif mode in {"warp_radial", "warp_midpoint", "warp_center"}:
             rect = box["scope"]
         elif mode == "warp_field":
@@ -516,6 +496,14 @@ class Interaction:
                 return key, area, region, node, box, point
         return None
 
+    def _control_feedback(self, window, key, area, point, mode):
+        stage = self.editors[key].stage
+        self._set_hover_cursor(window, _control_cursor(stage, mode))
+        if mode in OUTPUT_LIMITS or (stage == "TONE" and mode in _TONE_CONTROLS):
+            self._set_control_hover(key[0], area, point)
+        else:
+            self._set_control_hover(key[0])
+
     def _press_plot(self, window, event):
         origin = event.mouse_x, event.mouse_y
         hit = self._plot_at(window, origin)
@@ -529,11 +517,7 @@ class Interaction:
         if recording is not None:
             recording.emit("white_drag_press", pointer=origin,
                            source_xy=drag.white.source_xy)
-        self._set_hover_cursor(window, _control_cursor(self.editors[key].stage, drag.mode))
-        if drag.mode in _HIGHLIGHT_CONTROLS:
-            self._set_control_hover(key[0], area, point)
-        else:
-            self._set_control_hover(key[0])
+        self._control_feedback(window, key, area, point, drag.mode)
         area.tag_redraw()
         return True
 
@@ -546,11 +530,7 @@ class Interaction:
         key, area, region, node, box, point = hit
         with bpy.context.temp_override(window=window, area=area, region=region):
             mode = self._control_at(key, node, box, point).mode
-        self._set_hover_cursor(window, _control_cursor(self.editors[key].stage, mode))
-        if mode in _HIGHLIGHT_CONTROLS:
-            self._set_control_hover(key[0], area, point)
-        else:
-            self._set_control_hover(key[0])
+        self._control_feedback(window, key, area, point, mode)
         return True
 
     def _chart_origin(self, node, mode, index):
@@ -610,19 +590,21 @@ class Interaction:
             response = AW * (level / 100.) ** (1. / GAMMA) / 3.05
             nits = REFERENCE / FL * (27.13 * response / (400. - response)) ** (1. / .42)
             return (math.log2(nits / dest),)
-        if drag.mode == "linear_spreads":
-            return geometry.drag_linear_spreads(drag.values, dx, drag.rect[2])
-        if drag.mode == "saturation_knee":
-            return (max(0., min(.95, drag.values[0] + dx / drag.rect[2])),)
+        if drag.mode in distribution_geometry.FIELDS:
+            stops = (self.callbacks.appearance_settings(node).saturation_stops
+                     if drag.mode in distribution_geometry.CONTRAST_HANDLES else 0.)
+            return distribution_geometry.drag_values(drag.mode, drag.values, dx, dy, drag.rect,
+                                                      saturation_stops=stops)
+        if drag.mode == "exposure" and self.editors[drag.key].stage == "LINEAR":
+            low, high = geometry.EXPOSURE_RANGE
+            value = drag.values[0] + dy / drag.rect[3] * (high - low)
+            return (min(high, max(low, value)),)
         if drag.mode.startswith("balance_"):
             low, high = geometry.BALANCE_RANGE
             sign = geometry.BALANCE_SIGNS[drag.mode.removeprefix("balance_")]
             value = drag.values[0] + sign * dy / drag.rect[3] * (high - low)
             return (min(high, max(low, value)),)
-        lo, hi = SLIDER_RANGES[drag.mode]
-        vertical = drag.mode == "exposure" and self.editors[drag.key].stage == "LINEAR"
-        delta = dy / drag.rect[3] if vertical else dx / drag.rect[2]
-        return (min(hi, max(lo, drag.values[0] + delta * (hi - lo))),)
+        return (tone_geometry.drag_value(drag.mode, drag.values[0], dx, dy, drag.rect, drag.scale),)
 
     @staticmethod
     def _warp_shape(mode, fields):
@@ -666,10 +648,9 @@ class Interaction:
                 values = (Warp6Settings.neutral_protection,)
             elif drag.white is not None:
                 values = D65
-            elif drag.mode == "linear_spreads":
-                values = drag.values
-            elif drag.mode in _APPEARANCE_CONTROLS:
-                values = (getattr(AppearanceSettings(), drag.mode),)
+            elif drag.mode in distribution_geometry.FIELDS:
+                defaults = AppearanceSettings()
+                values = tuple(getattr(defaults, name) for name in drag.fields)
             else:
                 values = (0.,) * len(drag.fields)
             rebase = drag.warp_origin is not None
@@ -750,16 +731,17 @@ class Interaction:
                 preferences.sizes[preferences.stage] = size
                 area.tag_redraw()
             elif drag.fields:
-                if drag.mode.startswith("balance_"):
+                if _vertical_control(self.editors[drag.key].stage, drag.mode):
                     distance = abs(mouse[1] - drag.origin[1])
-                elif drag.mode in geometry.DISTRIBUTION_DRAG_FIELDS or (drag.mode == "shared_limit" and drag.limit_ray is None):
+                elif ((drag.mode in _TONE_CONTROLS and drag.mode != "compression")
+                      or (drag.mode == "shared_limit" and drag.limit_ray is None)):
                     distance = abs(mouse[0] - drag.origin[0])
                 else:
                     distance = math.dist(mouse, drag.origin)
                 if drag.token is not None or distance >= 3 * drag.scale:
                     self._edit_drag(drag, node, self._drag_values(drag, node, mouse),
                                     handle_point=drag.mode in {"warp_radial", "warp_midpoint"})
-                    if drag.output_space is not None:
+                    if drag.output_space is not None or "curve" in box:
                         area.tag_redraw()
             if releasing and self.drags.pop(window_key, None) is drag:
                 recording = _white_recording(drag)

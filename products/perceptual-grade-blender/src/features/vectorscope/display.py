@@ -8,9 +8,10 @@ from ... import localization
 from ...color_core import linear as color_linear
 from ...kernel.settings import OutputSettings
 from ...kernel.a02_spec import HUES, TONING_NAMES
+from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES
-from . import appearance_scope, geometry, output_geometry, output_scope, warp_geometry
-from .geometry import SLIDER_RANGES as _SLIDER_RANGES
+from . import (appearance_scope, distribution_geometry, geometry, output_geometry,
+               output_scope, tone_geometry, warp_geometry)
 from .geometry import curve_point as _curve_point
 from .geometry import tone_anchor_levels as _tone_anchor_levels
 from .geometry import tone_model as _tone_model
@@ -27,6 +28,7 @@ _PALETTE = {
         "output_plot": "000000",
         "plot_highlight": "393939",
         "outline": "575757", "grid": "404040", "text": "e6e6e6",
+        "ivory": "fff6e3", "ink": "101010",
         "muted": "aaaaaa", "blue": "265787", "orange": "e87d0d",
         "reference": "9b9b9b", "hdr": "87a3bd",
         "R": "ff3352", "C": "4bc9cc", "M": "d66bd1",
@@ -46,21 +48,26 @@ def _quad(x, y, width, height):
 
 
 def _fill(rect, color):
+    _fill_polygon(_quad(*rect), color)
+
+
+def _fill_polygon(points, color):
     from gpu_extras.batch import batch_for_shader
     shader = _shader("UNIFORM_COLOR")
     shader.bind()
     shader.uniform_float("color", color)
-    key = ("fill", tuple(rect))
+    key = ("fill", points)
     batch = _BATCHES.get(key)
     if batch is None:
-        batch = batch_for_shader(shader, "TRI_FAN", {"pos": _quad(*rect)})
+        batch = batch_for_shader(shader, "TRI_FAN", {"pos": points})
         _remember_batch(key, batch)
     batch.draw(shader)
 
 
 def _remember_batch(key, batch):
     _BATCHES[key] = batch
-    while len(_BATCHES) > 32:
+    # Keep a full Tone draw, including the legend's small filled shapes.
+    while len(_BATCHES) > 64:
         _BATCHES.pop(next(iter(_BATCHES)))
 
 
@@ -186,28 +193,15 @@ def _balance_rail(rect, value, color, scale):
     _lines(((center_x - 4 * scale, knob), (center_x + 4 * scale, knob)), color, 2 * scale)
 
 
-def _slider(rect, field, value, scale, *, vertical=False, track=None):
-    lo, hi = _SLIDER_RANGES[field]
+def _exposure_slider(rect, value, scale):
+    lo, hi = geometry.EXPOSURE_RANGE
     x, y, width, height = rect
     amounts = (value - lo) / (hi - lo)
-    label = localization.tr("property." + field)
-    if track is not None:
-        start, end = track
-        if vertical:
-            _text(label, x + 5 * scale, y + height - 9 * scale, 8 * scale,
-                  _PALETTE["text"], width - 5 * scale)
-            _text(f"{value:+.2f}", x + 5 * scale, y, 8 * scale,
-                  _PALETTE["orange"], width - 5 * scale)
-        else:
-            label_y = start[1] - 36 * scale
-            _text(label, x, label_y, 9 * scale, _PALETTE["text"], width - 34 * scale)
-            _text(f"{value:+.2f}", x + width, label_y, 9 * scale,
-                  _PALETTE["orange"], 34 * scale, align=1.)
-    else:
-        _text(label, x + scale, y + height - 10 * scale, 9 * scale, _PALETTE["text"], width)
-        _text(f"{value:+.2f}", x + scale, y + 4 * scale, 9 * scale, _PALETTE["orange"], width)
-        start = x + width / 2, y + 21 * scale
-        end = start[0], y + height - 20 * scale
+    label = localization.tr("property.exposure")
+    _text(label, x + scale, y + height - 10 * scale, 9 * scale, _PALETTE["text"], width)
+    _text(f"{value:+.2f}", x + scale, y + 4 * scale, 9 * scale, _PALETTE["orange"], width)
+    start = x + width / 2, y + 21 * scale
+    end = start[0], y + height - 20 * scale
     middle = tuple((a + b) / 2 for a, b in zip(start, end))
     knob = tuple(a + amounts * (b - a) for a, b in zip(start, end))
     _lines((start, end), _PALETTE["outline"], 3 * scale)
@@ -261,10 +255,56 @@ def _draw_linear(box, state, key, linear):
         color = _PALETTE[label]
         _circle(point, 4.5 * scale, color, 1.6 * scale)
         _balance_rail(rails[label], geometry.handle_balance(linear, label), color, scale)
-    _slider(box["exposure"], "exposure", linear.exposure, scale, vertical=True)
+    _exposure_slider(box["exposure"], linear.exposure, scale)
 
 
-def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j):
+def _handle_face(center, width, height, color, scale):
+    """A bright tab with clipped corners and a one-pixel dark outline."""
+    x, y = center
+    for inset, tint in ((0, _PALETTE["ink"]), (1, color)):
+        a, b = (width / 2 - inset) * scale, (height / 2 - inset) * scale
+        cut = (2 - inset) * scale
+        _fill_polygon(((x - a + cut, y - b), (x + a - cut, y - b),
+                       (x + a, y - b + cut), (x + a, y + b - cut),
+                       (x + a - cut, y + b), (x - a + cut, y + b),
+                       (x - a, y + b - cut), (x - a, y - b + cut)), tint)
+
+
+def _contrast_caps(points, color, scale):
+    left, (x, y), right = points
+    _lines((left, right), color, 1.5 * scale)
+    for cap in (left, right):
+        _handle_face(cap, 10, 12, color, scale)
+    # The neutral diamond is a reference, even while both caps are active.
+    for radius, tint in ((4, "ink"), (3, "muted")):
+        r = radius * scale
+        _fill_polygon(((x, y - r), (x + r, y), (x, y + r), (x - r, y)), _PALETTE[tint])
+
+
+def _follow_tab(center, color, scale):
+    _handle_face(center, 14, 18, color, scale)
+    x, y = center
+    chevrons = []
+    for dy in (-scale, scale):
+        tip = x, y + 5 * dy
+        chevrons.extend(((x - 3.5 * scale, y + 1.75 * dy), tip,
+                         tip, (x + 3.5 * scale, y + 1.75 * dy)))
+    _lines(chevrons, _PALETTE["ink"], 1.8 * scale)
+
+
+def _black_disc(center, color, scale):
+    x, y = center
+    ink = _PALETTE["ink"]
+    _fill_polygon(tuple((x + 8 * scale * dx, y + 8 * scale * dy)
+                        for dx, dy in _CIRCLE[:-1:4]), ink)
+    _circle(center, 6 * scale, color, 2 * scale)
+    for dx in (-scale, scale):
+        for base, tip, half, tint in ((8, 15, 5, ink), (9, 14, 3.5, color)):
+            _fill_polygon(((x + base * dx, y - half * scale), (x + tip * dx, y),
+                           (x + base * dx, y + half * scale)), tint)
+
+
+def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_control, pointer):
     x, y, width, height = rect
     _fill(rect, _PALETTE["plot"])
     if histogram is not None and (maximum := histogram.max()) > 0:
@@ -299,28 +339,34 @@ def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j):
     peak_label = f"{peak_j:.2f}"
     _text(peak_label, right, y - 12 * scale, 8 * scale, _PALETTE["muted"], 24 * scale, align=1.)
     _text(peak_label, x - 4 * scale, top - 3 * scale, 8 * scale, _PALETTE["muted"], 24 * scale, align=1.)
-    _lines(((x, top), (right, top)), _PALETTE["outline"], scale,
-           cache=("curve top", rect))
+    _lines(((x, top), (right, top), (right, top), (right, y),
+            (right, y), (x, y), (x, y), (x, top)), _PALETTE["outline"], scale,
+           cache=("curve outline", rect))
     identity = []
     for index in range(0, 36, 2):
         for tick in (index, index + 1):
             level = peak_j * tick / 36
             identity.append(_curve_point(rect, level, level, peak_j))
     _lines(identity, _PALETTE["reference"], scale, cache=("curve identity", rect))
-    source = np.linspace(0., peak_j, 192)
-    target = model.remap(source * 100.) / 100.
-    visible = target <= peak_j
-    curve = [_curve_point(rect, a, b, peak_j) for a, b in zip(source[visible], target[visible])]
-    if curve and not visible.all():
-        position = float(np.interp(peak_j, target, source))
-        curve.append(_curve_point(rect, position, peak_j, peak_j))
-    if len(curve) > 1:
-        _lines([point for segment in zip(curve, curve[1:]) for point in segment],
-               _PALETTE["orange"], 1.6 * scale)
+    _black_disc(tone_geometry.black_point(rect, model.settings.merged_black_level),
+                _PALETTE["orange" if active_control == "merged_black_level" else "ivory"], scale)
+
+    curves = tone_geometry.segments(rect, model.settings)
+    strokes = np.stack((curves[:, :-1], curves[:, 1:]), axis=2)
+    _lines(strokes.reshape(-1, 2), _PALETTE["orange"], 1.6 * scale)
+    if active_control in {"tone_tangent_stops", "shadow_contrast"} and pointer is not None:
+        interval = 1 if active_control == "shadow_contrast" else tone_geometry.nearest_segment(
+            curves, pointer, tangent_only=True,
+        )[0]
+        _lines(strokes[interval].reshape(-1, 2), _PALETTE["text"], 2.6 * scale)
     sources, targets = _tone_anchor_levels(model)
     actual = model.remap(sources * 100.) / 100.
+    hovered = (TONE_EDITABLE_KNOTS[TONE_LEVEL_FIELDS.index(active_control)]
+               if active_control in TONE_LEVEL_FIELDS else None)
     for index, source_j in enumerate(sources):
         color = _PALETTE["orange" if index == selected else "reference"]
+        if index == hovered:
+            color = _PALETTE["text"]
         center = _curve_point(rect, source_j, targets[index], peak_j)
         if index == 2:
             # A square distinguishes fixed reference white from the draggable knots.
@@ -345,20 +391,21 @@ def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j):
           8 * scale, _PALETTE["muted"], width, align=.5)
 
 
-def _draw_appearance(box, state, key, peak_j, linear, appearance_settings, active_control):
+def _draw_appearance(box, state, key, peak_j, appearance_settings, active_control):
     rect, scale = box["appearance"], box["scale"]
     x, y, width, height = rect
     top, right = y + height, x + width
     left = box["rect"][0] + 12 * scale
     column_width = box["curve_title"][0] - left - 8 * scale
-    compact = height < 55 * scale
+    compact = width < 96 * scale
     distribution = None if state is None else state.appearance
     status = None if state is None else state.appearance_status
-    handle = geometry.knee_point(rect, appearance_settings.saturation_knee)
+    knee = appearance_settings.saturation_knee
+    handle = distribution_geometry.knee_point(rect, knee)
     _fill(rect, _PALETTE["plot"])
-    if active_control in geometry.DISTRIBUTION_DRAG_FIELDS:
-        start = x if active_control == "linear_spreads" else x + .5 * width
-        _fill((start, y, .5 * width, height), _PALETTE["plot_highlight"])
+    if active_control in {"saturation_stops", "compression"}:
+        _fill(distribution_geometry.region(rect, appearance_settings, active_control),
+              _PALETTE["plot_highlight"])
 
     guide = []
     for value in (0., .25, .5, .75, 1.):
@@ -397,7 +444,7 @@ def _draw_appearance(box, state, key, peak_j, linear, appearance_settings, activ
           x - 4 * scale, top + 1 * scale,
           8 * scale, _PALETTE["muted"], 22 * scale, align=1.)
     _text(localization.tr("scope.appearance.axis_lightness"),
-          left, top + 13 * scale, 8 * scale, _PALETTE["muted"], 58 * scale)
+          left, top + 24 * scale, 8 * scale, _PALETTE["muted"], 58 * scale)
     _text(localization.tr("scope.appearance.axis_saturation"),
           x + width * .5, y - 24 * scale, 8 * scale, _PALETTE["muted"],
           width, align=.5)
@@ -423,28 +470,93 @@ def _draw_appearance(box, state, key, peak_j, linear, appearance_settings, activ
     color = (*_PALETTE["C"][:3], .96 if active else .68)
     _lines((handle, (handle[0], top)), color, (1.8 if active else 1.) * scale)
     _circle(handle, 4 * scale, color, 1.5 * scale)
-    if active:
-        _text(f"{appearance_settings.saturation_knee:.3f}", handle[0], top + 2 * scale,
-              9 * scale, color, 40 * scale, align=.5)
+    caps = distribution_geometry.contrast_handles(rect, appearance_settings, scale)
+    left, _, right = distribution_geometry.contrast_samples(rect, appearance_settings)
+    active = active_control in distribution_geometry.CONTRAST_HANDLES
+    tint = _PALETTE["orange" if active else "ivory"]
+    _lines((left, caps[0], right, caps[2]), tint, 1.5 * scale)
+    _contrast_caps(caps, tint, scale)
 
 
-def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control):
+def _tone_readout(mode, linear, tone, appearance):
+    tr = localization.tr
+    if mode in TONE_LEVEL_FIELDS:
+        return f"{tr('property.' + mode)}  {tone.input_ev[TONE_LEVEL_FIELDS.index(mode)]:+.2f}"
+    if mode in distribution_geometry.CONTRAST_HANDLES:
+        return f"{tr('property.saturation_contrast')}  {appearance.saturation_contrast:.3f}×"
+    if mode == "compression":
+        return (f"← {tr('gizmo.sqrt_chroma_compression_strength')} "
+                f"{appearance.sqrt_chroma_compression_strength:.3f}    "
+                f"↓ {tr('property.compression_slope')} {appearance.compression_slope:+.3f}")
+    if mode == "saturation_knee":
+        return f"{tr('property.saturation_knee')}  {appearance.saturation_knee:.3f}"
+    if mode == "saturation_stops":
+        return tr("gizmo.stops", name=tr("property.saturation_stops"), value=f"{appearance.saturation_stops:+.3f}")
+    if mode == "exposure":
+        return f"{tr('property.exposure')}  {linear.exposure:+.2f} EV"
+    if mode == "merged_black_level":
+        return f"{tr('property.merged_black_level')}  {tone.merged_black_level:.3f} Jₐ"
+    if mode in tone_geometry.VERTICAL:
+        prefix = "property." if mode == "color_follows_contrast" else "gizmo."
+        return tr("gizmo.stops", name=tr(prefix + mode), value=f"{getattr(tone, mode):+.3f}")
+    return None
+
+
+def _draw_tone_legend(rect, scale):
+    """Fit the translated key to the readout row using Blender's font metrics."""
+    import blf
+    x, y, width, height = rect
+    size = round(9 * scale)
+    blf.size(0, size)
+    tr = localization.tr
+    icon_widths = (24 * scale, 10 * scale, 18 * scale)
+    padding = 5 * scale
+    gap = 16 * scale
+    for prefix in ("property.", "gizmo."):
+        labels = (tr(prefix + "saturation_contrast"), tr(prefix + "color_follows_contrast"),
+                  tr("property.merged_black_level"))
+        widths = tuple(blf.dimensions(0, label)[0] for label in labels)
+        total = sum(widths) + sum(icon_widths) + 3 * padding + 2 * gap
+        if total <= width:
+            break
+    x += (width - total) / 2
+    cy = y + height / 2
+    centers = []
+    for w, label, text_width in zip(icon_widths, labels, widths, strict=True):
+        centers.append((x + w / 2, cy))
+        x += w + padding
+        _text(label, x, cy - 3.5 * scale, size, _PALETTE["text"], text_width)
+        x += text_width + gap
+    pivot, follow, black = centers
+    tint = _PALETTE["ivory"]
+    span = 8 * scale
+    _contrast_caps(((pivot[0] - span, cy), pivot, (pivot[0] + span, cy)), tint, .6 * scale)
+    _follow_tab(follow, tint, .6 * scale)
+    _black_disc(black, tint, .6 * scale)
+
+
+def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control, tone_pointer=None):
     scale = box["scale"]
     model = _tone_model(tone)
     peak_j = _tone_peak_j(tone)
     histogram = None if state is None else state.tone_histogram
-    _draw_appearance(box, state, key, peak_j, linear, appearance, active_control)
-    _draw_tone_curve(box["curve"], model, histogram, selected, scale, peak_j)
-    _slider(box["exposure"], "exposure", linear.exposure, scale, track=box["exposure_track"])
-    for name in geometry.TONE_RAILS:
-        value = getattr(tone if hasattr(tone, name) else appearance, name)
-        _warp_slider(box[name], localization.tr("gizmo." + name), value, _SLIDER_RANGES[name], scale)
+    _draw_appearance(box, state, key, peak_j, appearance, active_control)
+    _follow_tab(tone_geometry.follow_point(box, tone.color_follows_contrast),
+                _PALETTE["orange" if active_control == "color_follows_contrast" else "ivory"], scale)
+    _draw_tone_curve(box["curve"], model, histogram, selected, scale, peak_j,
+                     active_control, tone_pointer)
     tx, ty, tw, _ = box["curve_title"]
     _text(localization.tr("gizmo.tone_curve"), tx, ty + 8 * scale,
-          _PLOT_TITLE_SIZE * scale, _PALETTE["text"], tw)
-    index = (0, 1, 3).index(selected)
+          _PLOT_TITLE_SIZE * scale, _PALETTE["text"], tw - 44 * scale)
+    index = TONE_EDITABLE_KNOTS.index(selected)
     _text(f"{tone.input_ev[index]:+.2f} EV", tx + tw, ty + 8 * scale,
           9 * scale, _PALETTE["orange"], 58 * scale, align=1.)
+    label = _tone_readout(active_control, linear, tone, appearance)
+    if label is None:
+        _draw_tone_legend(box["tone_readout"], scale)
+    else:
+        x, y, width, _ = box["tone_readout"]
+        _text(label, x + .5 * width, y, 10 * scale, _PALETTE["text"], width, align=.5)
 
 
 def _warp_slider(rect, label, value, limits, scale):
@@ -696,7 +808,7 @@ def _draw_status(box, state):
 
 def draw(region, box, state, key, stage, linear, tone, appearance, selected, active_control,
          warp=None, toning=None, warp_tone=5, warp_anchor=None, warp_family="radial",
-         output=None, output_only=False):
+         output=None, output_only=False, tone_pointer=None):
     """Draw only the supplied view, with GPU state restored on exit."""
     import gpu
     from mathutils import Matrix
@@ -721,7 +833,8 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
             elif stage == "OUTPUT":
                 _draw_output(box, state, key, output, active_control)
             else:
-                _draw_tone(box, state, key, linear, tone, appearance, selected, active_control)
+                _draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
+                           tone_pointer)
             _draw_status(box, state)
     finally:
         gpu.state.blend_set(blend)
@@ -740,6 +853,7 @@ def reset():
     _TEXTURES.clear()
     _BATCHES.clear()
     _tone_model.cache_clear()
+    tone_geometry.segments.cache_clear()
     appearance_scope.rescale.cache_clear()
 
 
