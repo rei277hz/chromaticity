@@ -258,6 +258,11 @@ async function assertDisplayedPair(page, expectedGeneration) {
   const after = await displayedPng(page, "slice-after");
   assert.ok(before.src && after.src, "Both current slices should be visible PNG images");
   assert.equal(before.generation, after.generation, "Before and After must publish atomically");
+  const statusLayout = await page.locator("#render-status").evaluate(element => {
+    const style = getComputedStyle(element);
+    return { whiteSpace: style.whiteSpace };
+  });
+  assert.equal(statusLayout.whiteSpace, "nowrap", "The render status should stay on one line");
   if (expectedGeneration !== undefined)
     assert.equal(before.generation, String(expectedGeneration), "The displayed pair should match the requested render generation");
   return { before, after };
@@ -689,6 +694,10 @@ try {
       constructor(...args) {
         super(...args);
         this.addEventListener("message", ({ data }) => {
+          if (data.type === "rendered") {
+            const copies = window.__viewportResponses ??= [];
+            if (copies.length < 2) copies.push(Array.from(data.viewport));
+          }
           if (window.__cancelFinishedFit && data.type === "fit-ready") {
             window.__cancelFinishedFit = false;
             document.querySelector("#cancel-button").click();
@@ -710,6 +719,37 @@ try {
   // The editor starts with a 33³ identity source. Grade edits, slices, and
   // export are available before a source cube is uploaded, while fitting stays
   // reserved for an uploaded LUT.
+  await currentRender(page);
+  const viewportCanvas = page.locator("#ucs-viewport");
+  const viewportCount = Number(await viewportCanvas.getAttribute("data-point-count"));
+  assert.ok(viewportCount > 100 && viewportCount <= 9 * (1 + 8 + 16 + 16 + 32 + 32 + 32 + 64 + 64 + 64), "Viewport should show the clipped cylindrical UCS grid and gamut boundary points");
+  const initialViewportPixels = await viewportCanvas.evaluate(canvas => canvas.toDataURL());
+  await page.locator("#vector-field").uncheck();
+  assert.notEqual(await viewportCanvas.evaluate(canvas => canvas.toDataURL()), initialViewportPixels, "Disabling the vector field should change the viewport drawing");
+  await page.locator("#vector-field").check();
+  const initialYaw = Number(await viewportCanvas.getAttribute("data-yaw"));
+  const viewportBox = await viewportCanvas.boundingBox();
+  await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + viewportBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(viewportBox.x + viewportBox.width / 2 + 40, viewportBox.y + viewportBox.height / 2 + 15);
+  await page.mouse.up();
+  assert.notEqual(Number(await viewportCanvas.getAttribute("data-yaw")), initialYaw, "Dragging the viewport should orbit the turntable");
+  const initialZoom = Number(await viewportCanvas.getAttribute("data-zoom"));
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(previous => Number(document.querySelector("#ucs-viewport")?.getAttribute("data-zoom")) > previous, initialZoom);
+  assert.ok(Number(await viewportCanvas.getAttribute("data-zoom")) > initialZoom, "Scrolling should zoom the viewport");
+  await page.locator('[data-mode="display"]').click();
+  await currentRender(page);
+  assert.equal(Number(await viewportCanvas.getAttribute("data-point-count")), viewportCount, "Both modes should use the same clipped source positions");
+  const viewportPayloads = await page.evaluate(() => window.__viewportResponses);
+  assert.ok(viewportPayloads.length >= 2);
+  for (let i = 0; i < viewportPayloads[0].length; i += 6) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      assert.ok(Math.abs(viewportPayloads[0][i + 3 + axis] - viewportPayloads[1][i + axis]) < 1e-4,
+        "Display comparison origins should be the LUT-transformed Open destinations");
+    }
+  }
+  await page.locator('[data-mode="open"]').click();
   await currentRender(page);
   assert.equal(await page.locator("#fit-button").isEnabled(), false);
   await goPage(page, "export");

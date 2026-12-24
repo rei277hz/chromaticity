@@ -32,7 +32,7 @@ export type Response = (
   | { type: "fit-ready" }
   | { type: "fitted"; controls: Control[]; loss: number | null; backend: Backend; sliceLayout: SliceLayout }
   | { type: "cancelled" }
-  | { type: "rendered"; gradeBackend: Backend; sliceBackend: Backend; sliceLayout: SliceLayout; before: Uint8Array; after: Uint8Array; trace: Float32Array }
+  | { type: "rendered"; gradeBackend: Backend; sliceBackend: Backend; sliceLayout: SliceLayout; before: Uint8Array; after: Uint8Array; trace: Float32Array; viewport: Float32Array }
   | { type: "exported"; contents: string }
   | { type: "error"; operation: "init" | Action["type"]; message: string }
 ) & { id: number; revision: number };

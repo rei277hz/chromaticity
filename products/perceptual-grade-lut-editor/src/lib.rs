@@ -6,12 +6,13 @@ mod fit;
 mod model;
 
 use std::fmt::Write as _;
+use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
 
 use codec::Codec;
 use cube::{Cube, Domain, SUPPORTED_SIZES};
 use fit::{Fit, Sample, Triple};
-use model::{controls, safe_white, slope_bound, ucs, xyz_from_ucs, PreparedGrade};
+use model::{controls, safe_white, signed_j_a, slope_bound, ucs, xyz_from_ucs, PreparedGrade};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode { Open, Display }
@@ -45,6 +46,7 @@ pub struct LutEditor {
     generation: u32,
     fit_serial: u32,
     fit: Option<Fit>,
+    viewport_sources: Option<Vec<Triple>>,
 }
 
 fn js_error(message: impl AsRef<str>) -> JsValue { JsValue::from_str(message.as_ref()) }
@@ -65,6 +67,7 @@ impl LutEditor {
             generation: 0,
             fit_serial: 0,
             fit: None,
+            viewport_sources: None,
         }
     }
 
@@ -77,6 +80,7 @@ impl LutEditor {
         let output_size = source_size.filter(|size| SUPPORTED_SIZES.contains(size)).unwrap_or(cube.size);
         let (video_in, video_out) = cube.video_flags();
         self.cube = Some(cube);
+        self.viewport_sources = None;
         self.source_uploaded = true;
         self.output_size = output_size;
         self.modes = [GradeState::new(Mode::Open), GradeState::new(Mode::Display)];
@@ -142,6 +146,7 @@ impl LutEditor {
         };
         if *current != codec {
             *current = codec;
+            if side == "input" { self.viewport_sources = None; }
             for mode in &mut self.modes { mode.loss = None; }
             self.changed();
         }
@@ -347,6 +352,34 @@ impl LutEditor {
         Ok(vec![j_min - j_margin, j_max + j_margin, (ab_extent + ab_margin).max(1.0e-3)])
     }
 
+    /// Return interleaved source and destination modCAM16-UCS positions for
+    /// the fixed gamut-aware viewport sample set.
+    pub fn viewport_points(&mut self) -> Result<Vec<f32>, JsValue> {
+        let sources = if let Some(sources) = &self.viewport_sources {
+            sources.clone()
+        } else {
+            let sources = self.build_viewport_sources()?;
+            self.viewport_sources = Some(sources.clone());
+            sources
+        };
+        let cube = self.cube()?;
+        let grade = self.grade()?;
+        let mut result = Vec::with_capacity(sources.len() * 6);
+        for source in sources {
+            let xyz = xyz_from_ucs(source).ok_or_else(|| js_error("Viewport source UCS coordinate could not be decoded"))?;
+            let encoded = self.input.encode(xyz);
+            let lut_rgb = cube.sample_tetrahedral(encoded);
+            let lut_xyz = self.output.decode(lut_rgb);
+            let destination_xyz = if self.mode.display() || !self.source_uploaded { grade.apply(lut_xyz) } else { lut_xyz };
+            let (from, to) = if self.mode.display() { (ucs(lut_xyz), ucs(destination_xyz)) } else { (source, ucs(destination_xyz)) };
+            if !finite(from) || !finite(to) || from.iter().chain(to.iter()).any(|value| !(*value as f32).is_finite()) {
+                return Err(js_error("Viewport Grade produced a non-finite UCS position"));
+            }
+            result.extend(from.into_iter().chain(to).map(|value| value as f32));
+        }
+        Ok(result)
+    }
+
     /// Return RGBA tuples containing normalized LUT input coordinates and a
     /// validity mask for a constant-J′ plane. `ab_extent` is shared by both
     /// chroma axes so the rendered UCS geometry remains undistorted.
@@ -469,6 +502,97 @@ impl LutEditor {
 }
 
 impl LutEditor {
+    fn build_viewport_sources(&self) -> Result<Vec<Triple>, JsValue> {
+        const BOUNDS_GRID: usize = 17;
+        const LIGHTNESS_LEVELS: usize = 9;
+        const RADIAL_LEVELS: usize = 9;
+        const HUE_COUNTS: [usize; 8] = [8, 16, 16, 32, 32, 32, 64, 64];
+        let cube = self.cube()?;
+        let domain = cube.range();
+        let mut j_min = f64::INFINITY;
+        let mut j_max = f64::NEG_INFINITY;
+        let mut radius_max: f64 = 0.;
+        let mut has_negative_j = false;
+        for b in 0..BOUNDS_GRID {
+            for g in 0..BOUNDS_GRID {
+                for r in 0..BOUNDS_GRID {
+                    let indexes = [r, g, b];
+                    let encoded = [0, 1, 2].map(|channel| {
+                        let t = indexes[channel] as f64 / (BOUNDS_GRID - 1) as f64;
+                        domain.min[channel] * (1. - t) + domain.max[channel] * t
+                    });
+                    let position = ucs(self.input.decode(encoded));
+                    if !finite(position) { return Err(js_error("Input gamut could not be mapped to finite UCS bounds")); }
+                    has_negative_j |= position[0] < 0.;
+                    if position[0] >= 0. {
+                        j_min = j_min.min(position[0]);
+                        j_max = j_max.max(position[0]);
+                        radius_max = radius_max.max(position[1].hypot(position[2]));
+                    }
+                }
+            }
+        }
+        if !j_max.is_finite() || !radius_max.is_finite() || j_max <= 0. || radius_max <= 0. {
+            return Err(js_error("Selected input gamut has no usable nonnegative-J_A viewport volume"));
+        }
+        if has_negative_j { j_min = 0.; } else { j_min = j_min.max(0.); }
+        let in_domain = |point: Triple| -> bool {
+            let Some(xyz) = xyz_from_ucs(point) else { return false; };
+            if signed_j_a(xyz) < -1.0e-10 { return false; }
+            let encoded = self.input.encode(xyz);
+            finite(encoded) && (0..3).all(|channel| {
+                let tolerance = 1.0e-8 * (1. + domain.min[channel].abs().max(domain.max[channel].abs()));
+                encoded[channel] >= domain.min[channel] - tolerance && encoded[channel] <= domain.max[channel] + tolerance
+            })
+        };
+        let mut samples = Vec::new();
+        let mut seen = HashSet::new();
+        let mut add = |point: Triple| {
+            if in_domain(point) {
+                let key = point.map(|value| (value * 100_000.).round() as i64);
+                if seen.insert(key) { samples.push(point); }
+            }
+        };
+        for j_index in 0..LIGHTNESS_LEVELS {
+            let j = j_min + (j_max - j_min) * j_index as f64 / (LIGHTNESS_LEVELS - 1) as f64;
+            add([j, 0., 0.]);
+            for radial_index in 1..RADIAL_LEVELS {
+                let radius = radius_max * radial_index as f64 / (RADIAL_LEVELS - 1) as f64;
+                let hue_count = HUE_COUNTS[radial_index - 1];
+                for hue_index in 0..hue_count {
+                    let hue = std::f64::consts::TAU * hue_index as f64 / hue_count as f64;
+                    add([j, radius * hue.cos(), radius * hue.sin()]);
+                }
+            }
+            // Add one actual gamut boundary point per hue ray. The regular rings
+            // remain circular and are simply clipped where they leave the gamut.
+            for hue_index in 0..64 {
+                let hue = std::f64::consts::TAU * hue_index as f64 / 64.;
+                const BOUNDARY_SCAN: usize = 32;
+                let mut previous_radius = 0.;
+                let mut previous_inside = in_domain([j, 0., 0.]);
+                for step in 1..=BOUNDARY_SCAN {
+                    let radius = radius_max * 1.5 * step as f64 / BOUNDARY_SCAN as f64;
+                    let inside = in_domain([j, radius * hue.cos(), radius * hue.sin()]);
+                    if previous_inside != inside {
+                        let (mut inside_radius, mut outside_radius) = if previous_inside { (previous_radius, radius) } else { (radius, previous_radius) };
+                        for _ in 0..24 {
+                            let middle = (inside_radius + outside_radius) * 0.5;
+                            let point_inside = in_domain([j, middle * hue.cos(), middle * hue.sin()]);
+                            if point_inside { inside_radius = middle; } else { outside_radius = middle; }
+                        }
+                        let boundary_radius = (inside_radius + outside_radius) * 0.5;
+                        add([j, boundary_radius * hue.cos(), boundary_radius * hue.sin()]);
+                    }
+                    previous_radius = radius;
+                    previous_inside = inside;
+                }
+            }
+        }
+        if samples.is_empty() { return Err(js_error("No viewport samples lie inside the nonnegative-J_A input volume")); }
+        Ok(samples)
+    }
+
     fn state(&self) -> &GradeState { &self.modes[self.mode.index()] }
 
     fn resolution_metadata(&self) -> String {
@@ -561,5 +685,50 @@ mod tests {
         assert!(exported.contains("LUT_3D_SIZE 33"));
         assert!(exported.contains("DOMAIN_MIN 0 0 0"));
         assert!(exported.contains("DOMAIN_MAX 1 1 1"));
+    }
+
+    #[test]
+    fn viewport_samples_form_a_fixed_nonnegative_nested_hue_grid() {
+        let editor = LutEditor::new();
+        let samples = editor.build_viewport_sources().unwrap();
+        assert!(samples.len() > 100);
+        assert!(samples.iter().all(|point| point[0] >= 0.));
+        assert!(samples.iter().all(|point| {
+            let radius = point[1].hypot(point[2]);
+            radius == 0. || {
+                let hue = point[2].atan2(point[1]).rem_euclid(std::f64::consts::TAU);
+                (hue * 64. / std::f64::consts::TAU - (hue * 64. / std::f64::consts::TAU).round()).abs() < 1e-7
+            }
+        }));
+        let unique: HashSet<[i64; 3]> = samples.iter().map(|point| point.map(|value| (value * 100_000.).round() as i64)).collect();
+        assert_eq!(unique.len(), samples.len());
+    }
+
+    #[test]
+    fn viewport_source_positions_survive_mode_and_resolution_changes() {
+        let mut editor = LutEditor::new();
+        let sources = editor.build_viewport_sources().unwrap();
+        let lightness_levels: HashSet<_> = sources.iter().map(|point| (point[0] * 100_000.).round() as i64).collect();
+        assert_eq!(lightness_levels.len(), 9);
+        editor.viewport_sources = Some(sources.clone());
+        editor.set_mode("display").unwrap();
+        editor.set_resolution("output", 17).unwrap();
+        editor.set_resolution("working", 17).unwrap();
+        assert_eq!(editor.viewport_sources.as_ref().unwrap(), &sources);
+        editor.set_control(0, 1.).unwrap();
+        assert_eq!(editor.viewport_sources.as_ref().unwrap(), &sources);
+    }
+
+    #[test]
+    fn viewport_grade_moves_destinations_without_moving_open_sources() {
+        let mut editor = LutEditor::new();
+        let before = editor.viewport_points().unwrap();
+        editor.set_control(0, 1.).unwrap();
+        let after = editor.viewport_points().unwrap();
+        assert_eq!(before.len(), after.len());
+        for (before, after) in before.chunks_exact(6).zip(after.chunks_exact(6)) {
+            assert_eq!(&before[..3], &after[..3]);
+        }
+        assert!(before.chunks_exact(6).zip(after.chunks_exact(6)).any(|(before, after)| before[3..] != after[3..]));
     }
 }

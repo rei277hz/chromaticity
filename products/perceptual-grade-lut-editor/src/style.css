@@ -60,7 +60,18 @@ button:disabled { cursor: default; opacity: .45; }
   min-height: 0;
 }
 .panel { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
-.editor-visuals { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: var(--gap); min-width: 0; min-height: 0; }
+.editor-visuals { display: grid; grid-template: "viewport slices" minmax(0, 1fr) "viewport diagrams" minmax(0, .8fr) / minmax(0, 1.2fr) minmax(250px, .8fr); gap: var(--gap); min-width: 0; min-height: 0; }
+.viewport-panel { grid-area: viewport; }
+.preview-panel { grid-area: slices; }
+.diagrams-panel { grid-area: diagrams; }
+.viewport-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; min-width: 0; min-height: 0; padding: 7px; }
+.viewport-header { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 11px; }
+.viewport-header strong { margin-right: auto; color: var(--text); font-size: 12px; }
+.viewport-header label { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+.viewport-header input { margin: 0; accent-color: #bfc5cf; }
+#ucs-viewport { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; touch-action: none; cursor: grab; }
+#ucs-viewport:active { cursor: grabbing; }
+.viewport-help { color: var(--muted); font-size: 10px; text-align: center; }
 .editor-page, .preview-panel, .diagrams-panel { min-width: 0; min-height: 0; padding: 8px; }
 .preview-panel { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 3px; }
 .slice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; min-height: 0; }
@@ -207,6 +218,7 @@ input.value-slider::-moz-range-thumb {
 #export-button { justify-self: start; }
 
 .app-footer { grid-area: status; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.2; overflow-wrap: anywhere; }
+.app-footer #render-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-footer #message { min-height: 2.4em; text-align: right; }
 .error-message { color: var(--danger); }
 .updating { opacity: .58; }
@@ -221,7 +233,7 @@ input.value-slider::-moz-range-thumb {
   :root { --gap: 6px; --control-row: 48px; }
   .app-shell { padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
   .workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1.25fr); }
-  .editor-visuals { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.18fr); }
+  .editor-visuals { grid-template: "viewport" minmax(0, 1.2fr) "slices" minmax(0, .8fr) "diagrams" minmax(0, .7fr) / minmax(0, 1fr); }
   .control {
     grid-template-columns: minmax(0, 1fr) 76px;
     grid-template-rows: 18px 26px;
@@ -230,7 +242,7 @@ input.value-slider::-moz-range-thumb {
   .control label { grid-column: 1; grid-row: 1; overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
   .control input[type="number"] { grid-column: 2; grid-row: 1; padding: 1px 0; border-color: transparent; background: transparent; font-size: 14px; }
   .control input[type="range"] { grid-column: 1 / -1; grid-row: 2; }
-  .preview-panel, .diagrams-panel, .editor-page { padding: 6px; }
+  .preview-panel, .diagrams-panel, .editor-page, .viewport-panel { padding: 6px; }
   .slice-footer span { grid-column: 1 / -1; }
   .slice-footer { grid-template-columns: minmax(0, 1fr) auto; }
   .app-footer { grid-template-columns: minmax(0, 1fr); }
@@ -239,7 +251,7 @@ input.value-slider::-moz-range-thumb {
 
 @media (min-width: 540px) and (max-height: 500px) {
   .workbench { grid-template-columns: minmax(0, 1.2fr) minmax(244px, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .editor-visuals { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.18fr); }
+  .editor-visuals { grid-template: "viewport slices" minmax(0, 1fr) "viewport diagrams" minmax(0, .7fr) / minmax(0, 1.2fr) minmax(244px, 1fr); }
   .app-footer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

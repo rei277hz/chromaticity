@@ -42,6 +42,9 @@ const beforeImage = byId<HTMLImageElement>("slice-before");
 const afterImage = byId<HTMLImageElement>("slice-after");
 const editedFigure = afterImage.closest("figure")!;
 const previewPanel = document.querySelector<HTMLElement>(".preview-panel")!;
+const viewport = byId<HTMLCanvasElement>("ucs-viewport");
+const vectorField = byId<HTMLInputElement>("vector-field");
+const viewportReset = byId<HTMLButtonElement>("viewport-reset");
 const worker = new Worker(new URL("./fit_worker.ts", import.meta.url), { type: "module" });
 const pixelSide = 256;
 
@@ -66,6 +69,14 @@ let gradePending = false;
 let latestTrace: Float32Array | null = null;
 let imageGeneration = 0;
 let imageUrls: { before: string | null; after: string } | null = null;
+let viewportPoints: Float32Array = new Float32Array(0);
+let viewportFailed = false;
+let viewportYaw = -0.65;
+let viewportPitch = 0.45;
+let viewportZoom = 1;
+let viewportDrag: { id: number; x: number; y: number } | null = null;
+const viewportPointers = new Map<number, { x: number; y: number }>();
+let viewportPinchDistance: number | null = null;
 let gradeAnchor = 0;
 const pendingEdits = new Map<number, number>();
 const controlRows = new Map<number, { row: HTMLElement; range: HTMLInputElement; number: HTMLInputElement; meta: Control }>();
@@ -79,6 +90,84 @@ function send(action: Action) {
 function status(text: string, error = false) {
   if (message.textContent !== text) message.textContent = text;
   message.classList.toggle("error-message", error);
+}
+
+function drawViewport() {
+  const bounds = viewport.getBoundingClientRect();
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round(bounds.width * dpr));
+  const height = Math.max(1, Math.round(bounds.height * dpr));
+  if (viewport.width !== width || viewport.height !== height) { viewport.width = width; viewport.height = height; }
+  const context = viewport.getContext("2d");
+  if (!context) return;
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  context.clearRect(0, 0, bounds.width, bounds.height);
+  context.fillStyle = "#101319";
+  context.fillRect(0, 0, bounds.width, bounds.height);
+  if (viewportPoints.length < 6) {
+    delete viewport.dataset.pointCount;
+    context.fillStyle = viewportFailed ? "#ef8795" : "#a0a8b5";
+    context.font = "12px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.fillText(viewportFailed ? "Viewport render failed" : "Waiting for LUT preview", bounds.width / 2, bounds.height / 2);
+    return;
+  }
+  viewport.dataset.pointCount = String(viewportPoints.length / 6);
+  viewport.dataset.yaw = String(viewportYaw);
+  viewport.dataset.zoom = String(viewportZoom);
+  const points: Array<{ source: [number, number, number]; destination: [number, number, number] }> = [];
+  for (let i = 0; i + 5 < viewportPoints.length; i += 6) {
+    const source = [viewportPoints[i], viewportPoints[i + 1], viewportPoints[i + 2]] as [number, number, number];
+    const destination = [viewportPoints[i + 3], viewportPoints[i + 4], viewportPoints[i + 5]] as [number, number, number];
+    points.push({ source, destination });
+  }
+  const low = [0, 1, 2].map(axis => Math.min(...points.map(point => point.source[axis])));
+  const high = [0, 1, 2].map(axis => Math.max(...points.map(point => point.source[axis])));
+  const center = low.map((value, axis) => (value + high[axis]) * 0.5) as [number, number, number];
+  const span = Math.max(...high.map((value, axis) => value - low[axis]), 1e-6);
+  const project = (point: [number, number, number]) => project3d(point.map((value, axis) => (value - center[axis]) / span) as [number, number, number], bounds.width, bounds.height);
+  context.font = "11px system-ui, sans-serif";
+  context.textAlign = "left";
+  const origin = project(center);
+  for (let axis = 0; axis < 3; axis += 1) {
+    const end = [...center]; end[axis] += span * 0.48;
+    const [x1, y1] = project(end as [number, number, number]);
+    context.strokeStyle = ["#e5a5a5", "#a7c9a8", "#a6b9e2"][axis];
+    context.lineWidth = 1.25;
+    context.beginPath(); context.moveTo(origin[0], origin[1]); context.lineTo(x1, y1); context.stroke();
+    context.fillStyle = context.strokeStyle;
+    context.fillText(["J′", "a′", "b′"][axis], x1 + 4, y1 - 3);
+  }
+  const sorted = points.map(point => ({ ...point, sourceScreen: project(point.source), destinationScreen: project(point.destination) })).sort((a, b) => a.destinationScreen[2] - b.destinationScreen[2]);
+  for (const point of sorted) {
+    const [sx, sy] = point.sourceScreen; const [dx, dy] = point.destinationScreen;
+    if (vectorField.checked) {
+      context.strokeStyle = "rgba(224,230,240,.34)"; context.lineWidth = 0.8;
+      context.beginPath(); context.moveTo(sx, sy); context.lineTo(dx, dy); context.stroke();
+      const angle = Math.atan2(dy - sy, dx - sx);
+      context.beginPath(); context.moveTo(dx, dy); context.lineTo(dx - 5 * Math.cos(angle - 0.45), dy - 5 * Math.sin(angle - 0.45)); context.lineTo(dx - 5 * Math.cos(angle + 0.45), dy - 5 * Math.sin(angle + 0.45)); context.closePath(); context.fillStyle = "rgba(224,230,240,.62)"; context.fill();
+    }
+    context.beginPath(); context.arc(sx, sy, 2.1, 0, Math.PI * 2); context.strokeStyle = "#c1c9d5"; context.lineWidth = 1; context.stroke();
+    context.beginPath(); context.arc(dx, dy, 2.5, 0, Math.PI * 2); context.fillStyle = pointColor(point.destination); context.fill();
+  }
+  function project3d(point: [number, number, number], w: number, h: number): [number, number, number] {
+    const cy = Math.cos(viewportYaw); const sy = Math.sin(viewportYaw);
+    const cp = Math.cos(viewportPitch); const sp = Math.sin(viewportPitch);
+    const x = point[1] * cy - point[2] * sy;
+    const z = point[1] * sy + point[2] * cy;
+    const y = point[0] * cp - z * sp;
+    const depth = point[0] * sp + z * cp;
+    const s = Math.min(w, h) * 0.42 * viewportZoom;
+    return [w / 2 + x * s, h / 2 - y * s, depth];
+  }
+  function pointColor(point: [number, number, number]) {
+    const chroma = Math.hypot(point[1], point[2]);
+    if (chroma < 1e-5) return "#9ea4ad";
+    const hue = (Math.atan2(point[2], point[1]) * 180 / Math.PI + 360) % 360;
+    const lightness = Math.max(32, Math.min(75, 48 + point[0] * 0.11));
+    const saturation = Math.max(16, Math.min(76, chroma * 1.4));
+    return `hsl(${hue} ${saturation}% ${lightness}%)`;
+  }
 }
 
 function imageBlob(bytes: Uint8Array) {
@@ -171,6 +260,10 @@ function formatRange(values: [number, number, number]) {
   return values.map((value, channel) => `${["R", "G", "B"][channel]} ${Number(value.toPrecision(5))}`).join(" · ");
 }
 
+function renderStatusText(gradeBackend: Backend, sliceBackend: Backend, state: "current" | "updating") {
+  return `${gradeBackend === "webgpu" ? "GPU" : "CPU"} grade · ${sliceBackend === "webgpu" ? "GPU" : "CPU"} slice · ${state}`;
+}
+
 function invalidateRender() {
   latestRenderSerial += 1;
   renderStatus.dataset.targetRevision = String(revision);
@@ -196,7 +289,7 @@ function queueRender() {
     renderWanted = false;
     previewPanel.setAttribute("aria-busy", "false");
     editedFigure.classList.remove("updating");
-    renderStatus.textContent = `${renderStatus.dataset.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${renderStatus.dataset.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · current`;
+    renderStatus.textContent = renderStatusText(renderStatus.dataset.gradeBackend === "webgpu" ? "webgpu" : "wasm", renderStatus.dataset.sliceBackend === "webgpu" ? "webgpu" : "wasm", "current");
     return;
   }
   renderWanted = true;
@@ -223,6 +316,9 @@ function changeGrade(action: Action) {
 function renderError(text: string, serial = latestRenderSerial) {
   readyRender = null;
   latestTrace = null;
+  viewportPoints = new Float32Array(0);
+  viewportFailed = true;
+  drawViewport();
   updateDiagrams();
   editedFigure.classList.remove("updating");
   previewPanel.setAttribute("aria-busy", "true");
@@ -489,6 +585,9 @@ async function presentRendered(data: Extract<Response, { type: "rendered" }>, re
       return;
     }
     applySliceLayout(data.sliceLayout);
+    viewportPoints = data.viewport;
+    viewportFailed = false;
+    drawViewport();
     latestTrace = data.trace;
     readyRender = { revision: render.revision, slice: render.slice };
     const currentSlice = render.slice === Number(slice.value) && !renderWanted;
@@ -499,7 +598,7 @@ async function presentRendered(data: Extract<Response, { type: "rendered" }>, re
     updateDiagrams();
     renderStatus.dataset.gradeBackend = data.gradeBackend;
     renderStatus.dataset.sliceBackend = data.sliceBackend;
-    renderStatus.textContent = `${data.gradeBackend === "webgpu" ? "WebGPU" : "WASM CPU"} Grade · ${data.sliceBackend === "webgpu" ? "WebGPU" : "CPU"} slice · ${currentSlice ? "current" : "latest finished slice · updating"}`;
+    renderStatus.textContent = renderStatusText(data.gradeBackend, data.sliceBackend, currentSlice ? "current" : "updating");
     setBusyControls();
   } catch (error) {
     if (render.revision !== revision || render.slice !== Number(slice.value) || renderWanted) {
@@ -641,6 +740,64 @@ worker.addEventListener("error", error => {
   engineBadge.textContent = "Engine unavailable"; engineBadge.dataset.state = "error";
   renderError(error.message || "Could not start the Rust/WASM worker.");
 });
+
+viewport.addEventListener("pointerdown", event => {
+  viewport.setPointerCapture(event.pointerId);
+  viewportPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  viewportDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  const pair = [...viewportPointers.values()];
+  viewportPinchDistance = pair.length === 2 ? Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) : null;
+});
+viewport.addEventListener("pointermove", event => {
+  if (!viewportPointers.has(event.pointerId)) return;
+  const previous = viewportPointers.get(event.pointerId)!;
+  viewportPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  const pair = [...viewportPointers.values()];
+  if (pair.length >= 2) {
+    const distance = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
+    if (viewportPinchDistance && distance > 0) viewportZoom = Math.max(0.25, Math.min(6, viewportZoom * distance / viewportPinchDistance));
+    viewportPinchDistance = distance;
+    viewportDrag = null;
+    drawViewport();
+    return;
+  }
+  if (!viewportDrag || viewportDrag.id !== event.pointerId) return;
+  const dx = event.clientX - previous.x; const dy = event.clientY - previous.y;
+  viewportDrag.x = event.clientX; viewportDrag.y = event.clientY;
+  viewportYaw += dx * 0.008;
+  viewportPitch = Math.max(-1.45, Math.min(1.45, viewportPitch + dy * 0.008));
+  drawViewport();
+});
+const finishViewportDrag = (event: PointerEvent) => {
+  viewportPointers.delete(event.pointerId);
+  if (viewportDrag?.id === event.pointerId) viewportDrag = null;
+  viewportPinchDistance = null;
+  const remaining = [...viewportPointers.entries()][0];
+  if (remaining) viewportDrag = { id: remaining[0], ...remaining[1] };
+};
+viewport.addEventListener("pointerup", finishViewportDrag);
+viewport.addEventListener("pointercancel", finishViewportDrag);
+viewport.addEventListener("lostpointercapture", finishViewportDrag);
+viewport.addEventListener("wheel", event => {
+  event.preventDefault();
+  viewportZoom = Math.max(0.25, Math.min(6, viewportZoom * Math.exp(-event.deltaY * 0.001)));
+  drawViewport();
+}, { passive: false });
+viewport.addEventListener("keydown", event => {
+  const step = event.shiftKey ? 0.18 : 0.08;
+  if (event.key === "ArrowLeft") viewportYaw -= step;
+  else if (event.key === "ArrowRight") viewportYaw += step;
+  else if (event.key === "ArrowUp") viewportPitch = Math.max(-1.45, viewportPitch - step);
+  else if (event.key === "ArrowDown") viewportPitch = Math.min(1.45, viewportPitch + step);
+  else if (event.key === "+" || event.key === "=") viewportZoom = Math.min(6, viewportZoom * 1.2);
+  else if (event.key === "-") viewportZoom = Math.max(0.25, viewportZoom / 1.2);
+  else return;
+  event.preventDefault();
+  drawViewport();
+});
+viewportReset.addEventListener("click", () => { viewportYaw = -0.65; viewportPitch = 0.45; viewportZoom = 1; drawViewport(); });
+vectorField.addEventListener("change", drawViewport);
+new ResizeObserver(drawViewport).observe(viewport);
 
 for (const button of pageButtons) button.addEventListener("click", () => showPage(button.dataset.pageTab!));
 workingSize.addEventListener("change", () => {

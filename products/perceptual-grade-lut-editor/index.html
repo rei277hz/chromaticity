@@ -20,7 +20,12 @@
       </nav>
 
       <div class="workbench">
-        <section id="editor-visuals" class="editor-visuals" aria-label="LUT preview and stage diagram">
+        <section id="editor-visuals" class="editor-visuals" aria-label="3D grade viewport and secondary previews">
+          <article class="panel viewport-panel" aria-label="Interactive modCAM16-UCS grade viewport">
+            <header class="viewport-header"><strong>modCAM16-UCS</strong><label><input id="vector-field" type="checkbox" checked /> Vectors</label><button id="viewport-reset" class="button" type="button">Reset view</button></header>
+            <canvas id="ucs-viewport" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + -" aria-label="Turntable 3D UCS viewport. Drag to orbit, scroll or pinch to zoom, or use arrow keys and plus or minus."></canvas>
+            <small class="viewport-help">Drag to orbit · scroll or pinch to zoom · hollow source · filled graded</small>
+          </article>
           <article class="panel preview-panel" aria-label="Constant-lightness modCAM16-UCS LUT slices in Rec.2020 PQ" aria-busy="false">
             <div class="slice-grid">
               <figure><div class="slice-image"><img id="slice-before" width="256" height="256" alt="Uploaded LUT slice" /></div><figcaption>Before</figcaption></figure>

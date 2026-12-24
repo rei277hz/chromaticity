@@ -321,6 +321,11 @@ pub(crate) fn ucs(xyz_value: Triple) -> Triple {
     [1.7 * j / (1. + 0.007 * j.abs()), a * gain, b * gain]
 }
 
+pub(crate) fn signed_j_a(xyz_value: Triple) -> f64 {
+    let cone = normalized_cones(xyz_value).map(|x| response(x, false));
+    chart(cone)[0]
+}
+
 fn rational(t: f64, rate: f64, l: f64, r: f64) -> (f64, f64) {
     let cross = t * (1. - t);
     let numerator = rate * t * t + l * cross;

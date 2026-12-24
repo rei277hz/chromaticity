@@ -263,6 +263,13 @@ impl Cube {
         self.source.three_d.as_ref().map_or(transformed, |table| sample_3d(table, transformed))
     }
 
+    pub(crate) fn sample_tetrahedral(&self, coordinate: [f64; 3]) -> [f64; 3] {
+        let transformed = self.source.one_d.as_ref().map_or(coordinate, |table| {
+            [0, 1, 2].map(|channel| sample_1d(table, coordinate[channel], channel))
+        });
+        self.source.three_d.as_ref().map_or(transformed, |table| sample_3d_tetrahedral(table, transformed))
+    }
+
     pub(crate) fn export(&self, size: usize, comments: &[String], values: &[[f64; 3]]) -> Result<String, String> {
         if values.len() != rows(size)? || !values.iter().flatten().all(|v| v.is_finite()) { return Err("The current Grade cannot produce a finite full cube".into()); }
         let mut result = String::with_capacity(values.len() * 32);
@@ -388,6 +395,26 @@ fn sample_3d(table: &ThreeD, coordinate: [f64; 3]) -> [f64; 3] {
     output
 }
 
+fn sample_3d_tetrahedral(table: &ThreeD, coordinate: [f64; 3]) -> [f64; 3] {
+    let last = table.size - 1;
+    let p = [0, 1, 2].map(|i| normalized(coordinate[i], table.range.min[i], table.range.max[i]) * last as f64);
+    let lo = p.map(|v| v.floor() as usize);
+    let hi = lo.map(|v| (v + 1).min(last));
+    let f = [0, 1, 2].map(|i| if hi[i] == lo[i] { 0. } else { p[i] - lo[i] as f64 });
+    let at = |r: usize, g: usize, b: usize| table.values[r + table.size * (g + table.size * b)];
+    let mut axes = [0, 1, 2];
+    axes.sort_by(|left, right| f[*right].total_cmp(&f[*left]));
+    let mut vertex = lo;
+    let mut output = at(vertex[0], vertex[1], vertex[2]);
+    for axis in axes {
+        let previous = at(vertex[0], vertex[1], vertex[2]);
+        vertex[axis] = hi[axis];
+        let next = at(vertex[0], vertex[1], vertex[2]);
+        for channel in 0..3 { output[channel] += f[axis] * (next[channel] - previous[channel]); }
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +474,26 @@ mod tests {
         assert_eq!(parsed.values[DEFAULT_SIZE - 1], [1.0, 0.0, 0.0]);
         assert_eq!(parsed.values[DEFAULT_SIZE * (DEFAULT_SIZE - 1)], [0.0, 1.0, 0.0]);
         assert_eq!(parsed.values[DEFAULT_SIZE * DEFAULT_SIZE * (DEFAULT_SIZE - 1)], [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn tetrahedral_sampling_walks_each_fractional_axis_order() {
+        let mut text = String::from("LUT_3D_SIZE 2\n");
+        for b in 0..2 { for g in 0..2 { for r in 0..2 {
+            let rg = (r * g) as f64;
+            let _ = writeln!(text, "{rg} {r} {b}");
+        }}}
+        let parsed = Cube::parse(&text).unwrap();
+        for [r, g, b] in [[0.8, 0.1, 0.3], [0.8, 0.3, 0.1], [0.3, 0.8, 0.1], [0.1, 0.8, 0.3], [0.3, 0.1, 0.8], [0.1, 0.3, 0.8], [0.5, 0.5, 0.5]] {
+            let tetrahedral = parsed.sample_tetrahedral([r, g, b]);
+            assert!((tetrahedral[0] - r.min(g)).abs() < 1e-12);
+            assert!((tetrahedral[1] - r).abs() < 1e-12);
+            assert!((tetrahedral[2] - b).abs() < 1e-12);
+        }
+        let tetrahedral = parsed.sample_tetrahedral([0.8, 0.1, 0.3]);
+        assert!((parsed.sample_coordinate([0.8, 0.1, 0.3])[0] - 0.08).abs() < 1e-12);
+        assert_eq!(parsed.sample_tetrahedral([0., 1., 0.]), [0., 0., 0.]);
+        assert_eq!(tetrahedral, [0.1, 0.8, 0.3]);
     }
 
     #[test]

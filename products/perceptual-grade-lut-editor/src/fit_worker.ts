@@ -22,6 +22,7 @@ let fit: FitJob | null = null;
 let cache: { generation: number; before: Float64Array; after: Float64Array; gradeBackend: Backend } | null = null;
 let cachedSliceLayout: SliceLayout | null = null;
 const positionCache = new Map<string, Float32Array>();
+let cachedViewport: { generation: number; points: Float32Array } | null = null;
 let gradeRenderer: Promise<FitWebGpuScorer | undefined> | undefined;
 let sliceRenderer: Promise<SliceWebGpuRenderer | undefined> | undefined;
 
@@ -189,6 +190,7 @@ async function renderLattices(generation: number) {
 async function render(request: Request & { type: "render" }) {
   const generation = editor.generation();
   const { before, after, gradeBackend } = await renderLattices(generation);
+  requireGeneration(generation);
   const latticeSize = resolution().working_size;
   const layout = sliceLayout();
   const jPrime = layout.jMin + request.slice * (layout.jMax - layout.jMin);
@@ -253,7 +255,10 @@ async function render(request: Request & { type: "render" }) {
   const beforePng = rec2020PqPng(beforeRgb, request.side, request.side);
   const afterPng = rec2020PqPng(afterRgb, request.side, request.side);
   const transfers = [beforePng.buffer, afterPng.buffer, result.after.buffer] as ArrayBuffer[];
-  send(request, { type: "rendered", before: beforePng, after: afterPng, trace: result.after, gradeBackend, sliceBackend, sliceLayout: layout }, transfers);
+  if (cachedViewport?.generation !== generation) cachedViewport = { generation, points: Float32Array.from(editor.viewport_points()) };
+  const viewport = Float32Array.from(cachedViewport.points);
+  transfers.push(viewport.buffer);
+  send(request, { type: "rendered", before: beforePng, after: afterPng, trace: result.after, viewport, gradeBackend, sliceBackend, sliceLayout: layout }, transfers);
 }
 
 function describe(error: unknown) { return error instanceof Error ? error.message : String(error); }
@@ -266,6 +271,7 @@ async function handle(request: Request) {
         const info: CubeInfo = JSON.parse(editor.load_cube(request.text));
         cache = null;
         cachedSliceLayout = null;
+        cachedViewport = null;
         positionCache.clear();
         send(request, { type: "loaded", info, name: request.name, controls: controls(), sliceLayout: sliceLayout() });
         break;
@@ -273,16 +279,20 @@ async function handle(request: Request) {
       case "resolution":
         editor.set_resolution(request.kind, request.size);
         if (request.kind === "working") { cancelFit(); cache = null; }
+        if (request.kind === "working") cachedViewport = null;
         send(request, { type: "resolution", kind: request.kind, info: resolution() });
         break;
       case "mode":
-        cancelFit(); editor.set_mode(request.mode); reportControls(request); break;
+        cancelFit(); editor.set_mode(request.mode); cache = null; cachedViewport = null; reportControls(request); break;
       case "codec":
         cancelFit(); editor.set_codec(request.side, request.codec.gamut, request.codec.transfer, request.codec.eiStops);
+        cache = null;
+        cachedViewport = null;
         if (request.side === "input") { cachedSliceLayout = null; positionCache.clear(); }
         reportControls(request); break;
       case "edit": {
         cancelFit();
+        cachedViewport = null;
         try {
           editor.set_controls(
             Uint32Array.from(request.edits, edit => edit.index),
@@ -295,7 +305,7 @@ async function handle(request: Request) {
         break;
       }
       case "reset":
-        cancelFit(); editor.reset_controls(); reportControls(request); break;
+        cancelFit(); cachedViewport = null; editor.reset_controls(); reportControls(request); break;
       case "fit": newFit(request); break;
       case "publish-fit": {
         const current = fit;
