@@ -802,6 +802,17 @@ python_test(
 )
 
 python_test(
+    name = "dctl_a02_parity",
+    srcs = ["packaging/test_dctl_a02_parity.py"],
+    base_module = "tests.perceptual_grade_blender",
+    resources = {
+        "dctl": "//products/perceptual-grade-dctl:dctl",
+        "precision.json": "//products/perceptual-grade-dctl:quality_report[json]",
+    },
+    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+)
+
+python_test(
     name = "installed_timing",
     srcs = [
         "installed/test_timing.py",

@@ -93,7 +93,10 @@ generate(
     name = "quality_report",
     outputs = {"json": "report.json", "markdown": "summary.md"},
     tool = ":quality",
-    visibility = ["//products/perceptual-grade-dctl/tests:quality_report"],
+    visibility = [
+        "//products/perceptual-grade-dctl/tests:quality_report",
+        "//products/perceptual-grade-next-blender/tests:dctl_a02_parity",
+    ],
 )
 
 export_file(
