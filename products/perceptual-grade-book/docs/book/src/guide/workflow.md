@@ -2,17 +2,17 @@
 
 ## Blender
 
-A Blender Grade processes colors in six ordered stages. **Linear** sets exposure and
-white balance. **Warp** changes selected hue families. **Tone** adjusts the
-lightness curve. **Adaptance** adds a tint based on lightness. **Appearance**
-shapes chroma. **Output** limits negative RGB channels and can lift weak channels
-before they reach zero.
+Both hosts use the same A02_1000 grade. In Blender, start in **Linear**
+with exposure and white balance. Use **Warp** to rotate a hue or adjust
+its density. **Tone** sets the brightness curve and **Black Level** lifts
+the deepest shadows. Use **Toning** to tint five lightness regions.
 
-Start with correctly decoded input and set exposure and white balance in
-Linear. Use Warp for hue-specific changes before setting Tone landmarks.
-Then adjust Adaptance, Appearance, and Output while watching neutrals, skin,
-and saturated colors together. A Grade is a global transform, so local
-lighting and an incorrect input color profile need separate correction.
+Adjust **Appearance** while watching skin, neutrals and saturated objects.
+The **Exposure** sliders in Warp use the resulting hue, so revisit them
+after setting saturation and compression. A Grade or Stack node applies
+its own **Output** once, at the end. Disable the limiter to retain negative
+RGB values. A Grade affects the whole image, so check the source color
+profile and correct any local lighting problems separately.
 
 ## DaVinci Resolve
 
@@ -33,4 +33,4 @@ versions. Scene-linear values can exceed display white, so judge them through
 the intended display transform.
 
 Continue with [Linear](linear.md), [Tone](tone.md), and
-[Warp, Adaptance, Appearance, and Output](color.md).
+[Warp, Toning, Appearance, and Output](color.md).

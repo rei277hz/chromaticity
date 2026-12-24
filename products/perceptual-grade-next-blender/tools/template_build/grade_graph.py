@@ -1,20 +1,19 @@
-"""Native six-stage Grade graphs driven by two parameter banks."""
+"""Native A02 Grade graphs driven by two parameter banks."""
 
-from types import SimpleNamespace
 import math
 
-from ..color_core.chroma_slope import SATURATION_AXIS_SCALE, SHADOW_J
+from ..kernel import a02_spec as spec
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
 from ..kernel.grade_parameters import (
     MATRIX_RED_SLOT, MATRIX_BLUE_SLOT, MATRIX_NEUTRAL_SLOT,
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
-    ADAPTANCE_TARGET_SLOTS,
-    APPEARANCE_SCALARS_SLOT, APPEARANCE_TONE_SLOT,
-    WARP_APPEARANCE_SLOT, WARP_ANCHOR_SLOTS,
+    TONING_ORIGIN_SLOT, TONE_BOUNDS_SLOTS, TONE_SEGMENT_SLOTS,
+    APPEARANCE_SCALARS_SLOT,
+    WARP_APPEARANCE_SLOT, WARP_ANCHOR_SLOTS, WARP_SEGMENT_SLOTS, WARP_DENSITY_SLOTS, WARP_EXPOSURE_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
-    PARAMETER_ROLE_SHAPES, PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
+    PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
     bind_parameter_bank, PARAMETER_ROLES,
 )
@@ -28,143 +27,277 @@ from ..kernel.grade_bindings import (
 
 
 class ParameterGraph(Graph):
-    """Evaluate the six Blender stages using sampled Grade parameters."""
-
-    def _safe_hypot(self, first, second):
-        scale = self.maximum(self.abs(first), self.abs(second))
-        safe_scale = self.select(self.lt(0., scale), scale, 1.)
-        x = self.div(first, safe_scale)
-        y = self.div(second, safe_scale)
-        return self.mul(scale, self.sqrt(self.madd(x, x, self.mul(y, y))))
+    """Evaluate the A02 stages using sampled Grade parameters."""
 
     def _state(self, ja, a, b):
-        return AppearanceSockets(self, ja, a, b, self._safe_hypot(a, b))
-
-    def tone(self, state, *, force=False):
-        """Apply Tone's lightness curve in the opened response chart."""
-        if state.graph is not self:
-            raise ValueError("Appearance sockets belong to another Graph")
-        return self.tone_curve(state)
+        return AppearanceSockets(self, ja, a, b, self.hypot(a, b))
 
     def _parameter_lanes(self, slot):
         color, alpha = self.parameters.sample(slot)
         return (*self.split(color), alpha)
 
-    def warp_exposure_weight(self, ja, a, b):
-        """Evaluate the exposure fade in the source chart, before moving the hue axes."""
-        half = self._parameter_lanes(WARP_APPEARANCE_SLOT)[0]
-        scale = self.maximum(self.abs(ja), self.maximum(self.abs(a), self.abs(b)))
-        x, y = self.div(a, scale), self.div(b, scale)
-        height = self.div(ja, scale)
-        chroma2 = self.madd(x, x, self.mul(y, y))
+    def _square(self, x):
+        return self.mul(x, x)
 
-        threshold = self.mul(half, height)
-        # Native Math nodes and the compute emitter both define 0/0 as zero.
-        return self.div(chroma2, self.madd(threshold, threshold, chroma2))
+    def _lerp(self, a, b, t):
+        return self.madd(t, self.sub(b, a), a)
 
-    def warp6(self, state):
-        """Apply the six-anchor cone Warp to an AppearanceSockets state."""
-        ja, a, b = state.J_A, state.a, state.b
-        chromatic = self.lt(0., self.maximum(self.abs(a), self.abs(b)))
-        angle = self.op('ARCTAN2', b, self.select(chromatic, a, 1.))
-        angle_degrees = self.div(angle, math.radians(1.))
-        position = self.div(self.op('FLOORED_MODULO',
-                                    self.sub(angle_degrees, 30.), 360.), 60.)
-        sector = self.minimum(5., self.op('FLOOR', position))
-        fraction = self.sub(position, sector)
+    def _scale(self, state, gain):
+        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(state.a, gain),
+                                 self.mul(state.b, gain), self.mul(state.chroma, gain))
 
-        # Select adjacent anchors from the prepared bank. Keep three
-        # matrix coefficients together until after interpolation.
-        matrices = tuple(self.parameters.sample(slot) for slot in WARP_ANCHOR_SLOTS[1::2])
-        stops = tuple(self._parameter_lanes(slot)[0] for slot in WARP_ANCHOR_SLOTS[::2])
+    def _radial(self, state, gain):
+        return AppearanceSockets(self, state.J_A, self.mul(state.a, gain), self.mul(state.b, gain),
+                                 self.mul(state.chroma, gain))
 
-        def select_anchor(offset):
-            coefficients, last = matrices[offset]
-            exposure = stops[offset]
-            for index in range(1, 6):
-                match = self.op('COMPARE', sector, float(index), .25)
-                anchor = (index + offset) % 6
-                coefficients = self.vselect(match, matrices[anchor][0], coefficients)
-                last = self.select(match, matrices[anchor][1], last)
-                exposure = self.select(match, stops[anchor], exposure)
-            return coefficients, last, exposure
+    def _ray_gain(self, ja, chroma, target):
+        half = self.mul(.5 * spec.HK, self.div(chroma, target))
+        return self.div(target, self.add(self.hypot(ja, half), half))
 
-        left, left_last, left_stops = select_anchor(0)
-        right, right_last, right_stops = select_anchor(1)
-        m00, m01, m10 = self.split(self._texture_mix(fraction, left, right, vector=True))
-        m11 = self._texture_mix(fraction, left_last, right_last)
-        out_a = self.add(self.mul(m00, a), self.mul(m01, b))
-        out_b = self.add(self.mul(m10, a), self.mul(m11, b))
-        hue_stops = self.madd(fraction, self.sub(right_stops, left_stops), left_stops)
-        weight = self.warp_exposure_weight(ja, a, b)
-        gain = self.power(2., self.mul(weight, hue_stops))
-        ja = self.mul(ja, gain)
-        a = self.mul(out_a, gain)
-        b = self.mul(out_b, gain)
-        return self._state(ja, a, b)
+    def _rational(self, t, rate, left, right):
+        u = self.sub(1., t)
+        denominator = self.madd(rate, self.add(self._square(t), self._square(u)),
+                                self.mul(self.add(left, right), self.mul(t, u)))
+        numerator = self.mul(t, self.madd(rate, t, self.mul(left, u)))
+        return self.div(numerator, denominator), denominator
 
-    def _adaptance_target(self, height):
-        # Domain's four lanes carry normalized Tone output anchors.
-        anchors_color, anchors_alpha = self.parameters.sample(TONE_DOMAIN_SLOT)
-        anchors = (*self.split(anchors_color), anchors_alpha)
-        targets = tuple(self.parameters.sample(slot)[0] for slot in ADAPTANCE_TARGET_SLOTS)
-        target = targets[3]
-        for index in (2, 1, 0):
-            left = self.mul(100., anchors[index])
-            right = self.mul(100., anchors[index + 1])
-            amount = self.clamp(self.div(self.sub(height, left), self.sub(right, left)))
-            candidate = self.vadd(targets[index],
-                                  self.vscale(self.vsub(targets[index + 1], targets[index]), amount))
-            target = self.vselect(self.lt(height, right), candidate, target)
-        low_amount = self.div(height, self.mul(100., anchors[0]))
-        low_target = self.vscale(targets[0], low_amount)
-        return self.vselect(self.lt(height, self.mul(100., anchors[0])), low_target, target)
+    def _inverse_rational(self, y, rate, left, right):
+        y = self.clamp(y)
+        v = self.sub(1., y)
+        b = self.sub(self.mul(left, v), self.mul(right, y))
+        root = self.sqrt(self.madd(self.mul(4., self._square(rate)), self.mul(y, v), self._square(b)))
+        negative = self.lt(b, 0.)
+        twice = self.mul(2., rate)
+        numerator = self.select(negative, self.sub(root, b), self.mul(twice, y))
+        other = self.select(negative, self.mul(twice, v), self.add(root, b))
+        return self.div(numerator, self.add(numerator, other))
 
-    def adaptance6(self, state):
-        target = self._adaptance_target(self.abs(state.J_A))
-        target_a, target_b, _ = self.split(target)
-        return self._state(state.J_A, self.add(state.a, target_a), self.add(state.b, target_b))
+    def _hue_angle(self, state, direction=None):
+        a, b = (state.a, state.b) if direction is None else direction
+        return self.op('ARCTAN2', b, self.select(self.lt(0., state.chroma), a, 1.))
 
-    def appearance6(self, state):
-        shaped = self.appearance_radial(state)
-        result, _ = self.chroma_shoulder(shaped)
-        return result
+    def _hue_sector(self, state, count, direction=None):
+        # Source hue and final exposure both have uniformly spaced knots.
+        relative = self.madd(self._hue_angle(state, direction), count / math.tau, -spec.HUE_ANGLES[0] * count / 360.)
+        position = self.op('FLOORED_MODULO', relative, float(count))
+        i = self.minimum(float(count - 1), self.op('FLOOR', position))
+        return i, self.sub(position, i)
 
-    def appearance_radial(self, state):
-        contrast, pivot, crossover = self.split(self.parameters.sample(APPEARANCE_SCALARS_SLOT)[0])
-        tone_color, tone_alpha = self.parameters.sample(APPEARANCE_TONE_SLOT)
-        shadow, highlight, width = self.split(tone_color)
-        enabled = tone_alpha
-        chroma = state.chroma
+    def _warp_inverse(self, state):
+        hue = self.div(self._hue_angle(state), math.radians(1.))
+        records = [self._parameter_lanes(s) for s in WARP_ANCHOR_SLOTS[::3]]
+        relative = self.sub(hue, spec.HUE_ANGLES[0])
+        x = self.op('FLOORED_MODULO', self.sub(relative, records[0][0]), 360.)
+        i, origin, edge = 0., 0., records[0][1]
+        for index, (_, gap, _, _) in enumerate(records[1:], 1):
+            before = self.lt(x, edge)
+            i = self.select(before, i, float(index))
+            origin = self.select(before, origin, edge)
+            edge = self.add(edge, gap)
+
+        def record(offset):
+            return self.split(self.parameters.indexed(WARP_ANCHOR_SLOTS[offset], i, stride=3)[0])
+
+        _, gap, split = record(0)
+        low, mid, high = record(1)
+        t = self.clamp(self.div(self.sub(x, origin), gap))
+        lower = self.lt(t, split)
+        upper = self.sub(1., lower)
+        width = self.select(lower, split, self.sub(1., split))
+        start = self.mul(upper, split)
+        rate = self.mul(1./30., self.mul(gap, width))
+        left, right = self.select(lower, low, mid), self.select(lower, mid, high)
+        x = self._inverse_rational(self.div(self.sub(t, start), width), rate, left, right)
+        t = self.mul(.5, self.add(upper, x))
+        angle = self.sub(self.madd(60., self.add(i, t), spec.HUE_ANGLES[0]), hue)
+        left, middle, right = record(2)
+        gain = self._lerp(self.select(lower, left, middle), self.select(lower, middle, right), x)
+        return self.mul(math.radians(1.), angle), self.div(1., gain)
+
+    def _warp_forward(self, state):
+        i, t = self._hue_sector(state, 12)
+        coeff, curvature = self.parameters.indexed(WARP_SEGMENT_SLOTS[0], i)
+        offset, width, left = self.split(coeff)
+        u = self.sub(1., t)
+        # Divide the rational quadratic by its positive segment secant.
+        # The resulting denominator is >= 1 - 2 t (1 - t) >= 1/2.
+        y = self.div(self.mul(t, self.madd(left, u, t)), self.madd(curvature, self.mul(t, u), 1.))
+        angle = self.madd(-math.pi / 6., t, self.madd(width, y, offset))
+        start, delta, _ = self.split(self.parameters.indexed(WARP_DENSITY_SLOTS[0], i)[0])
+        return angle, self.madd(delta, t, start)
+
+    def warp6(self, state, *, inverse=False, defer_density=False):
+        """Map hue with two exact monotone segments per sector, then apply density."""
+        angle, gain = self._warp_inverse(state) if inverse else self._warp_forward(state)
+        _, rotates, _, scales = self._parameter_lanes(GRADE_FLAGS_SLOT)
+        radians = self.select(rotates, angle, 0.)
+        c, s = self.op('COSINE', radians), self.op('SINE', radians)
+        a = self.sub(self.mul(c, state.a), self.mul(s, state.b))
+        b = self.madd(s, state.a, self.mul(c, state.b))
+        rotated = AppearanceSockets(self, state.J_A, a, b, state.chroma)
+        if defer_density:
+            return rotated, gain
+        radial = self._radial(rotated, gain)
+        moved = self._scale(radial, self._ray_gain(radial.J_A, radial.chroma, state.magnitude))
+        return AppearanceSockets(self, *(self.select(scales, getattr(moved, key), getattr(rotated, key))
+                                         for key in ('J_A', 'a', 'b', 'chroma')))
+
+    def expose(self, state, *, inverse=False, direction=None):
+        """Interpolate stops on the final hue, with rational neutral protection."""
+        sector, t = self._hue_sector(state, 6, direction)
+        left, delta, _ = self.split(self.parameters.indexed(WARP_EXPOSURE_SLOTS[0], sector)[0])
+        ev = self.madd(delta, t, left)
+        protective = self.mul(self._parameter_lanes(WARP_APPEARANCE_SLOT)[0], state.J_A)
+        scale = self.maximum(self.abs(protective), state.chroma)
+        c2 = self._square(self.div(state.chroma, scale))
+        weight = self.div(c2, self.add(c2, self._square(self.div(protective, scale))))
+        gain = self.power(2., self.mul(weight, self.mul(-1., ev) if inverse else ev))
+        if direction is None:
+            return self._scale(state, gain)
+        radius = self.mul(state.chroma, gain)
+        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(direction[0], radius),
+                                 self.mul(direction[1], radius), radius)
+
+    def _interval(self, value, boundaries):
+        # Count the knots above the sample. This also selects the upper
+        # interval at a knot, including the final extrapolation segment.
+        index = float(len(boundaries))
+        for edge in boundaries:
+            index = self.sub(index, self.lt(value, edge))
+        return index
+
+    def _tone_curve(self, h, inverse):
+        knots = ((*spec.TONE_J[:2], 100., spec.TONE_J[2]) if inverse else
+                 self._parameter_lanes(TONE_DOMAIN_SLOT))
+        i = self._interval(h, knots[:-1])
+        coeff, _ = self.parameters.indexed(TONE_SEGMENT_SLOTS[0], i)
+        d, left, right = self.split(coeff)
+        bounds, dy = self.parameters.indexed(TONE_BOUNDS_SLOTS[0], i)
+        x0, y0, dx = self.split(bounds)
+        t = self.clamp(self.div(self.sub(h, y0 if inverse else x0), dy if inverse else dx))
+        tail = self.lt(knots[-1], h)
+        if inverse:
+            t = self._inverse_rational(t, d, left, right)
+        value, denominator = self._rational(t, d, left, right)
+        if inverse:
+            x = self.select(tail, self.add(x0, self.div(self.sub(h, y0), d)), self.madd(t, dx, x0))
+            y = h
+        else:
+            x = h
+            y = self.select(tail, self.madd(self.sub(h, x0), d, y0), self.madd(value, dy, y0))
+        u = self.sub(1., t)
+        weight = self.madd(left, self._square(u), self.madd(right, self._square(t),
+                           self.mul(self.mul(2., d), self.mul(t, u))))
+        slope = self.mul(self._square(self.div(d, denominator)), weight)
+        response = self.mul(self.select(tail, d, slope), self.div(x, y))
+        return x, y, self.select(self.lt(0., y), response, 1.)
+
+    def tone(self, state, *, inverse=False, density=None):
+        x, y, response = self._tone_curve(state.magnitude, inverse)
+        follow = self._parameter_lanes(TONE_SCALARS_SLOT)[1]
+        squared = self._square(response)
+        amount = self.div(self.sub(squared, 1.), self.add(squared, 1.))
+        gain = self.power(2., self.mul(self.mul(-1., follow) if inverse else follow, amount))
+        target = x if inverse else y
+        active, _, _, scales = self._parameter_lanes(GRADE_FLAGS_SLOT)
+        if density is not None:
+            # Warp preserves the original H-K magnitude used by Tone. Its
+            # normalization is a uniform factor on the same ray and cancels
+            # in the final normalization after applying Density and Follow.
+            gain = self.mul(density, self.select(active, gain, 1.))
+            target = self.select(active, target, state.magnitude)
+            active = self.maximum(active, scales)
+        ray = self._ray_gain(state.J_A, self.mul(gain, state.chroma), target)
+        radial = self.select(active, self.mul(gain, ray), 1.)
+        return AppearanceSockets(self, self.select(active, self.mul(state.J_A, ray), state.J_A),
+                                 self.mul(state.a, radial), self.mul(state.b, radial),
+                                 self.mul(state.chroma, radial))
+
+    def black(self, state, *, inverse=False):
+        lift = self._parameter_lanes(TONE_SCALARS_SLOT)[0]
+        endpoint = spec.TONE_J[1]
+        b = self.div(lift, endpoint)
+        k = self.sub(2., b)
+        j = state.J_A
+        t = self.clamp(self.div(j, endpoint), -1., 1.)
+        if inverse:
+            delta = self.sub(b, t)
+            a = self.mul(b, self.add(2., k))
+            d = self.mul(b, self.madd(2., k, 3.))
+            c = self.sub(1., self.mul(b, k))
+            m = self.div(self.madd(2., k, 3.), self.mul(3., self.add(2., k)))
+            h = self.madd(d, m, c)
+            def factor(x):
+                return self.madd(x, self.sub(d, self.mul(a, x)), c)
+            v = self.div(self.sub(self.maximum(delta, 0.), self.mul(m, factor(m))), h)
+            arg = self.mul(1.5, self.mul(self.sqrt(self.div(self.mul(3., a), h)), v))
+            w = self.mul(2., self.op('SINE', self.div(self.op('ARCSINE', self.clamp(arg, -1., 1.)), 3.)))
+            x = self.add(m, self.div(v, self.sub(1., self.div(self._square(w), 3.))))
+            negative = self.div(self.mul(-endpoint, delta), factor(x))
+            positive = self.div(self.sub(j, lift), self.madd(b, self.maximum(self.sub(t, b), 0.),
+                                                          self._square(self.sub(1., b))))
+            value = self.select(self.lt(0., delta), negative, positive)
+            ja = self.select(self.lt(self.abs(j), endpoint), value, j)
+        else:
+            # Both branches taper by (1 - |t|)², which vanishes exactly
+            # beyond either endpoint because t has already been clamped.
+            taper = self._square(self.sub(1., self.abs(t)))
+            negative = self.sub(1., self.mul(self.add(2., k), t))
+            positive = self.div(1., self.sub(1., self.mul(b, t)))
+            delta = self.mul(taper, self.select(self.lt(t, 0.), negative, positive))
+            ja = self.madd(lift, delta, j)
+        return AppearanceSockets(self, ja, state.a, state.b, state.chroma)
+
+    def toning(self, state, *, inverse=False):
+        return self.toning_with_direction(state, inverse=inverse)[0]
+
+    def toning_with_direction(self, state, *, inverse=False):
         height = self.abs(state.J_A)
-        pivot_chroma = self.mul(height, self.div(self.mul(SATURATION_AXIS_SCALE, pivot),
-                                                 self.sqrt(self.sub(1., self.mul(pivot, pivot)))))
-        below = self.lt(chroma, pivot_chroma)
-        ratio = self.div(self.minimum(chroma, pivot_chroma), self.maximum(chroma, pivot_chroma))
-        blend = self.add(self.mul(contrast, self.sub(1., ratio)), ratio)
-        total = self.select(below, self.div(1., blend), blend)
-        after = self.mul(chroma, total)
-        safe_width = self.maximum(width, .25)
-        offset = self.div(self.sub(self.div(height, self.mul(100., crossover)), 1.), safe_width)
-        fade = self.clamp(self.abs(offset))
-        fade = self.mul(self.mul(fade, fade), self.madd(-2., fade, 3.))
-        amount = self.mul(self.select(self.lt(offset, 0.), shadow, highlight), fade)
-        knee = self.mul(35. / (75. * 9.), height)
-        saturation_weight = self.div(after, self.add(after, knee))
-        tone_gain = self.power(2., self.mul(amount, saturation_weight))
-        total = self.select(enabled, self.mul(total, tone_gain), 1.)
-        # The radial gain is positive, so it also scales the existing chroma.
-        return AppearanceSockets(self, state.J_A, self.mul(state.a, total), self.mul(state.b, total),
-                                 self.mul(chroma, total))
+        knots = spec.TONING_J
+        i = self._interval(height, knots[:-1])
+        left, inverse_width = self.parameters.indexed(TONING_ORIGIN_SLOT, i)
+        right, _ = self.parameters.indexed(TONING_ORIGIN_SLOT + 1, i)
+        u = self.mul(self.sub(height, self.split(left)[2]), inverse_width)
+        # Smooth only the first interval. The last one continues past white.
+        smooth = self.clamp(u)
+        smooth = self.mul(self._square(smooth), self.madd(-2., smooth, 3.))
+        t = self.select(self.lt(i, .5), smooth, u)
+        da, db = (self._lerp(x, y, t) for x, y in zip(self.split(left)[:2], self.split(right)[:2]))
+        # Warp and Tone propagate their chroma. Avoid recovering it a
+        # second time when converting the current opponents to raw units.
+        # Safe division gives a zero pair at the neutral origin.
+        norm = state.chroma
+        old = self.mul(1204./spec.AW, self._hue_eccentricity(
+            self.div(state.a, norm), self.div(state.b, norm),
+        ))
+        op = self.sub if inverse else self.add
+        u, v = op(self.div(state.a, old), da), op(self.div(state.b, old), db)
+        c, s, radius = self._direction_radius(u, v)
+        gain = self.mul(1204./spec.AW, self._hue_eccentricity(c, s))
+        result = AppearanceSockets(self, state.J_A, self.mul(u, gain), self.mul(v, gain),
+                                   self.mul(radius, gain))
+        return result, (c, s), gain
+
+    def saturate(self, state, *, inverse=False):
+        contrast, gain, pivot, _ = self._parameter_lanes(APPEARANCE_SCALARS_SLOT)
+        chroma = state.chroma
+        if inverse:
+            contrast, gain = self.div(1., contrast), self.div(1., gain)
+            chroma = self.mul(chroma, gain)
+        knee = self.mul(self.abs(state.J_A), pivot)
+        ratio = self.div(self.minimum(chroma, knee), self.maximum(chroma, knee))
+        blend = self.madd(contrast, self.sub(1., ratio), ratio)
+        total = self.select(self.lt(chroma, knee), self.div(1., blend), blend)
+        return self._radial(state, self.mul(total, gain))
 
     def _slope_intersection(self, position, rate):
         """Solve F(j) - rate * j = position, using the stable root below the join."""
         gain = self.sub(1., rate)
-        lower = self.lt(position, self.mul(gain, SHADOW_J))
+        lower = self.lt(position, self.mul(gain, spec.TRANSITION))
         # Guard the unused shadow root on the straight segment.
-        b = self.maximum(self.add(1., rate), self.sub(2., self.div(position, SHADOW_J)))
+        b = self.maximum(self.add(1., rate), self.sub(2., self.div(position, spec.TRANSITION)))
         root = self.sqrt(self.sub(1., self.div(self.div(self.mul(4., rate), b), b)))
-        shadow = self.div(self.div(2. * SHADOW_J, b), self.add(1., root))
+        shadow = self.div(self.div(2. * spec.TRANSITION, b), self.add(1., root))
         return self.select(lower, shadow, self.div(position, gain))
 
     def chroma_shoulder(self, state, *, inverse=False):
@@ -175,29 +308,31 @@ class ParameterGraph(Graph):
         chroma = state.chroma
         active = self.mul(self.lt(0., strength), self.lt(self.mul(knee, height), chroma))
         steer = self.mul(self.lt(0., height), self.abs(self.sign(slope)))
-        level = self.select(steer, height, SHADOW_J)
-        low = self.sub(2. * SHADOW_J, self.div(SHADOW_J**2, level))
-        axis = self.select(self.lt(level, SHADOW_J), low, level)
+        level = self.select(steer, height, spec.TRANSITION)
+        low = self.sub(2. * spec.TRANSITION, self.div(spec.TRANSITION**2, level))
+        axis = self.select(self.lt(level, spec.TRANSITION), low, level)
 
         position = self.sub(axis, self.mul(slope, chroma))
         intersection = self._slope_intersection(position, self.mul(slope, knee))
         start = self.mul(knee, self.select(steer, intersection, height))
         excess = self.select(active, self.sub(chroma, start), 0.)
-        denominator = self.madd(self.mul(-.01 if inverse else .01, strength), excess, 1.)
-        radius = self.add(start, self.div(excess, denominator))
+        denominator = self.madd(self.mul(-.1 if inverse else .1, strength),
+                                self.sqrt(self.maximum(excess, 0.)), 1.)
+        radius = self.add(start, self.div(excess, self._square(denominator)))
         gain = self.select(active, self.div(radius, chroma), 1.)
 
         # Invert the reciprocal axis directly after moving along the path.
         shifted = self.madd(slope, self.sub(radius, chroma), axis)
-        low = self.div(SHADOW_J**2, self.add(SHADOW_J, self.maximum(0., self.sub(SHADOW_J, shifted))))
-        mapped = self.select(self.lt(shifted, SHADOW_J), low, shifted)
+        low = self.div(spec.TRANSITION**2, self.maximum(spec.TRANSITION, self.sub(2. * spec.TRANSITION, shifted)))
+        mapped = self.select(self.lt(shifted, spec.TRANSITION), low, shifted)
         ja = self.select(self.mul(active, steer), self.mul(self.sign(state.J_A), mapped), state.J_A)
-        result = self._state(ja, self.mul(state.a, gain), self.mul(state.b, gain))
+        result = AppearanceSockets(self, ja, self.mul(state.a, gain), self.mul(state.b, gain),
+                                   self.select(active, radius, chroma))
         return result, self.lt(0., denominator)
 
 
 class ParameterBindings:
-    """Compose fixed texel reads with Graph; no update edits any socket."""
+    """Sample immutable banks with fixed slots or bounded integer offsets."""
 
     def __init__(self, graph, parameters, images=None, *, active_bank=0):
         self.graph = graph
@@ -269,24 +404,19 @@ class ParameterBindings:
                                   selected.inputs['Off' if bank == 0 else 'On'])
                 self.sources[role] = selected.outputs['Image']
         self.selector_node[PARAMETER_SELECTOR] = True
-        scalars, high = self.sample(TONE_SCALARS_SLOT)
-        black, span, slope = graph.split(scalars)
-        # Tone owns only the scalar lightness curve. Appearance and Output
-        # controls are read by their dedicated stage methods below.
-        grade_flags = graph.split(self.sample(GRADE_FLAGS_SLOT)[0])
-        curve_active = grade_flags[0]
-        self.tone = SimpleNamespace(
-            active=curve_active, black=black, span=span, slope=slope, high=high,
-        )
-        # Tone Domain carries the four normalized output anchors. The table
-        # domain is packed in the second lane of the Grade flags record.
-        self.domain = grade_flags[1]
 
     def sample(self, slot):
         if slot not in self.scalar_samples:
             uv = self.graph.vector(((slot + .5) / PARAMETER_SHAPE[1], .5, 1.))
             self.scalar_samples[slot] = self.sample_uv(uv, label=f"Grade parameter slot {slot}")
         return self.scalar_samples[slot]
+
+    def indexed(self, base, index, *, stride=1):
+        # Every nearest sample is centered on a texel. With a power-of-two
+        # width of 512, every possible coordinate is exact even in binary16.
+        width = PARAMETER_SHAPE[1]
+        u = self.graph.madd(stride / width, index, (base + .5) / width)
+        return self.sample_uv(self.graph.vector((u, .5, 1.)), label=f"Grade records from slot {base}")
 
     @staticmethod
     def _tag_reader(node, bank, role):
@@ -333,73 +463,6 @@ class ParameterBindings:
         separate[PARAMETER_SAMPLE_ROLE] = role
         return sample.outputs['Image'], separate.outputs['Alpha']
 
-    def sample_field(self, role, table, coordinate, row, *, interpolation='Linear',
-                     physical_row=False):
-        """Read discrete records or interpolate along the field's scalar axis."""
-        graph = self.graph
-        height, width, _ = PARAMETER_ROLE_SHAPES[role]
-
-        def sample(x):
-            uv = graph.vector((graph.madd(1. / width, x, .5 / width),
-                               graph.madd(1. / height, row, .5 / height), 1.))
-            return self.sample_uv(
-                uv, role=role, label='Grade ' + role,
-                interpolation=interpolation,
-            )
-
-        if table.segments > 1 and interpolation != 'Closest' and not physical_row:
-            segment = graph.minimum(table.segments - 1,
-                graph.op('FLOOR', graph.div(coordinate, table.segment_cells)))
-            coordinate = graph.sub(coordinate, graph.mul(segment, table.segment_cells))
-            row = graph.madd(row, table.segments, segment)
-        if interpolation != 'Closest':
-            coordinate = graph.clamp(coordinate, 0., width - 1.)
-        if interpolation == 'Closest' or graph.tree.bl_idname == 'CompositorNodeTree':
-            color, alpha = sample(coordinate)
-        else:
-            # Interpolate the RGB coefficients together. Nearest texels keep
-            # both Shader reads at level zero even under viewport minification.
-            low = graph.op('FLOOR', coordinate)
-            fraction = graph.sub(coordinate, low)
-            left, right = sample(low), sample(graph.add(low, 1.))
-            color = graph._texture_mix(fraction, left[0], right[0], vector=True)
-            alpha = graph._texture_mix(fraction, left[1], right[1])
-        return (*graph.split(color), alpha)
-
-    def sample_rect_field(self, role, x, y, first_row, cells):
-        """Return the three RGB coefficients at this physical rectangle coordinate."""
-        graph = self.graph
-        height, width, _ = PARAMETER_ROLE_SHAPES[role]
-
-        def uv(column, row):
-            return graph.vector((graph.madd(1. / width, column, .5 / width),
-                                 graph.madd(1. / height, row, (first_row + .5) / height),
-                                 1.))
-        label = 'Grade ' + role + ' Scale weights'
-        if graph.tree.bl_idname == 'CompositorNodeTree':
-            rgb, _ = self.sample_uv(uv(x, y), role=role, label=label, interpolation='Linear')
-            return graph.split(rgb)
-
-        # Sample level zero explicitly. The last endpoint uses fraction one
-        # in the last cell, keeping all four reads inside the rectangle.
-        x0 = graph.minimum(cells - 1., graph.op('FLOOR', x))
-        y0 = graph.minimum(cells - 1., graph.op('FLOOR', y))
-        origin = uv(x0, y0)
-        tx, ty = graph.sub(x, x0), graph.sub(y, y0)
-
-        def texel(dx, dy):
-            position = graph.vadd(origin, (dx / width, dy / height, 0.)) if dx or dy else origin
-            return self.sample_uv(position, role=role, label=label)[0]
-
-        lower = graph._texture_mix(tx, texel(0, 0), texel(1, 0), vector=True)
-        upper = graph._texture_mix(tx, texel(0, 1), texel(1, 1), vector=True)
-        return graph.split(graph._texture_mix(ty, lower, upper, vector=True))
-
-    @property
-    def image(self):
-        """Compatibility view for graph helpers that expect one tone image."""
-        return self.images[self.active_bank]
-
     def matrix(self, rgb):
         graph = self.graph
         red, green, blue = graph.split(rgb)
@@ -430,8 +493,6 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
     """Build the fixed Grade tree and optionally record surviving nodes by phase."""
     if tree_type not in TREE_TYPES:
         raise ValueError("Grade nodes require a Shader or Compositor tree")
-    if prepared.table is None:
-        raise ValueError("Grade requires a complete Tone table")
     parameters = prepared.parameters or prepare_parameters(prepared)
     if parameter_image is not None:
         if parameter_images is not None:
@@ -503,22 +564,31 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         cones = graph.parameters.matrix(source_color)
         state = graph.encode_open_cones(cones)
         record_nodes("linear")
-        state = graph.warp6(state)
+        state, density = graph.warp6(state, defer_density=True)
         record_nodes("warp")
-        state = graph.tone(state)
+        state = graph.tone(state, density=density)
         record_nodes("tone")
-        state = graph.adaptance6(state)
-        record_nodes("adaptance")
-        state = graph.appearance6(state)
+        state = graph.black(state)
+        record_nodes("black")
+        # Remaining stages only scale the opponent vector by positive
+        # factors. Its eccentricity is unchanged all the way to decode.
+        state, direction, opponent_gain = graph.toning_with_direction(state)
+        record_nodes("toning")
+        state, _ = graph.chroma_shoulder(graph.saturate(state))
         record_nodes("appearance")
-        decoded = graph.decode_chart(state.J_A, state.a, state.b)
+        state = graph.expose(state, direction=direction)
+        record_nodes("warp_exposure")
+        decoded = graph.decode_chart(state.J_A, state.a, state.b, opponent_gain=opponent_gain)
         identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
         opened = graph.vselect(identity, source_color, decoded.color)
         record_nodes("decode_aux")
         mapped = apply_output(graph, opened, source)
+        # Both possible values of opened are checked. The identity path
+        # observes the input below and the decoder validates its RGB vector
+        # before selection.
         color, output_valid = finite_color(
             graph, mapped,
-            observed=(state.J_A, state.a, state.b, *graph.split(source_color), *graph.split(opened)),
+            observed=(state.J_A, state.a, state.b, *graph.split(source_color)),
             valid=graph.select(identity, 1., decoded.valid),
         )
         record_nodes("output")

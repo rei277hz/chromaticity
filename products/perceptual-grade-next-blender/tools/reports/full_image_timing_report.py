@@ -155,7 +155,7 @@ def write_report(output_dir, report):
              f"Run `{report['run_id']}` measured the {report['profile']} profile in {SPACE}.", ""]
     for blender, cpu, renderer in hosts:
         lines += [f"* Blender {blender} on {cpu} with {renderer}."]
-    lines += ["", "Each row pairs an all-stage Grade with a direct image passthrough. "
+    lines += ["", "Each row pairs a fixed nonidentity Grade with a direct image passthrough. "
               "The warm value is the median of three fresh-input evaluations following the first.", ""]
     for key, title, explanation in (
             ("request", "Request to completed image",

@@ -12,15 +12,15 @@ from tools.perceptual_grade.reports.grade_tree_benchmark_report import (
 
 
 BUCKETS = (
-    "linear", "warp", "tone", "adaptance",
+    "linear", "warp", "tone", "black", "toning", "warp_exposure",
     "appearance", "output", "parameter_binding_aux",
     "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 )
 ROLE_SIZES = {
     "parameter": (512, 1),
 }
-EDITS = {"linear.exposure": 1., "tone.fit": 1.}
-REFERENCE = {"linear.exposure": 0., "tone.fit": 0.}
+EDITS = {"linear.exposure": 1., "tone.input_midtones_ev": 1.}
+REFERENCE = {"linear.exposure": 0., "tone.input_midtones_ev": 0.}
 
 
 def image_rows():
@@ -158,7 +158,7 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
 
     def test_reports_parameter_preparation_write_pack_bytes_and_reuse(self):
         summary = summarize_report(make_report())
-        roles = summary["trees"]["ShaderNodeTree"]["cases"]["tone.fit"]["roles"]
+        roles = summary["trees"]["ShaderNodeTree"]["cases"]["tone.input_midtones_ev"]["roles"]
         self.assertEqual(roles["parameter"]["writes"], 1)
         self.assertEqual(roles["parameter"]["bytes_written"],
                          ROLE_SIZES["parameter"][0] * 16)

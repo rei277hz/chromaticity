@@ -17,7 +17,7 @@
   <text x="48" y="43" font-size="16" text-anchor="start" fill="#68706a" letter-spacing="2">PERCEPTUAL GRADE</text>
   <rect x="310" y="55" width="580" height="95" rx="7" fill="#e3efea" stroke="#46816f" stroke-width="2"/>
   <text x="600" y="93" font-size="23">Grading models</text>
-  <text x="600" y="123" font-size="16" fill="#59645e">Blender analytic reference · Resolve A02 at 1,000 nits</text>
+  <text x="600" y="123" font-size="16" fill="#59645e">A02_1000 · Blender and Resolve · 1,000-nit Highlights</text>
 
   <rect x="35" y="220" width="530" height="520" rx="8" fill="#fff" stroke="#b9c3bc"/>
   <rect x="635" y="220" width="530" height="520" rx="8" fill="#fff" stroke="#b9c3bc"/>

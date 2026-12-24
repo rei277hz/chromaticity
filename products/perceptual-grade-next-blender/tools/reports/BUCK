@@ -235,7 +235,7 @@ python_library(
     name = "reference_grade",
     srcs = ["reference_grade.py"],
     base_module = "tools.perceptual_grade.reports",
-    deps = ["//libraries/perceptual-grade-reference:model_code"],
+    deps = ["//libraries/perceptual-grade-lut-fit:a02_reference"],
 )
 
 python_library(
@@ -500,6 +500,70 @@ python_binary(
     visibility = ["PUBLIC"],
     deps = [":appearance_distribution_e2e_timing_sources"],
 )
+
+# Materialize native measurements entirely on the remote worker.
+[
+    generate(
+        name = name + "_report",
+        args = args + ([
+            "--baseline",
+            "$(location " + read_root_config(name, "baseline", "") + ")",
+        ] if name.endswith("_display_timing") and read_root_config(name, "baseline", "") else []),
+        outputs = {
+            "json": "report.json",
+            "markdown": "report.md",
+        },
+        tool = ":" + name,
+        visibility = ["PUBLIC"],
+    )
+    for name, args in (
+        (
+            "appearance_distribution_timing",
+            [
+                "--iterations",
+                read_root_config("appearance_distribution_timing", "iterations", "100"),
+                "--warmup",
+                read_root_config("appearance_distribution_timing", "warmup", "10"),
+            ],
+        ),
+        (
+            "appearance_distribution_e2e_timing",
+            [
+                "--iterations",
+                read_root_config("appearance_distribution_e2e_timing", "iterations", "10"),
+                "--warmup",
+                read_root_config("appearance_distribution_e2e_timing", "warmup", "2"),
+            ],
+        ),
+        ("grade_preparation_timing", []),
+        (
+            "grade_update_timing",
+            [
+                "--stage",
+                "both",
+                "--viewport",
+                read_root_config("grade_update_timing", "viewport", "rendered"),
+            ],
+        ),
+        ("stack_lut_timing", []),
+        (
+            "shader_display_timing",
+            [
+                "--sessions",
+                read_root_config("shader_display_timing", "sessions", "5"),
+                "--samples",
+                read_root_config("shader_display_timing", "samples", "100"),
+            ],
+        ),
+        (
+            "compositor_display_timing",
+            [
+                "--sessions",
+                read_root_config("compositor_display_timing", "sessions", "5"),
+            ],
+        ),
+    )
+]
 
 python_library(
     name = "shader_display_timing_report_sources",

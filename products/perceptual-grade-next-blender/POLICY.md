@@ -136,11 +136,11 @@ buck2 test //products/perceptual-grade-next-blender/tests:policy_node --remote-o
 buck2 test //products/perceptual-grade-next-blender/tests:policy_helper //products/perceptual-grade-next-blender/tests:policy_resources //products/perceptual-grade-next-blender/tests:policy_bank_publication //products/perceptual-grade-next-blender/tests:policy_gesture --remote-only
 ```
 
-CI checks this product automatically on pushes and pull requests. Its selection
-includes policy proofs, the extension package, and unit, runtime, numerical, GPU,
-installed-Blender, and native UI acceptance tests. Tests and proofs from
-`libraries/perceptual-grade-core` and `products/perceptual-grade-blender` are
-excluded; shared source dependencies may still build as prerequisites.
+On pushes and pull requests, [CI](../../tools/ci/README.md#product-builds-proofs-and-tests)
+checks this product's policies, A02_1000 equations and extension package.
+The selected tests include numerical comparisons with LUT-fit, GPU checks,
+installed Blender behavior and native UI acceptance. All selected targets
+belong to this product. They can build shared sources and tools as prerequisites.
 
 The product's verifier regressions exercise assumption-guided expansion using
 the helper policy and focused safety cases. They check that unreachable branches

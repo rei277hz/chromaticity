@@ -38,7 +38,7 @@ del area
 MATERIAL = "Native keyframe material"
 COMPOSITOR = "Native keyframe compositor"
 NODE = 'Keyframe Grade "quoted"'
-FIELDS = ("exposure", "fit")
+FIELDS = ("exposure", "input_shadows_ev")
 tree_type = nodes.SHADER_TREE
 report = {"passed": False, "cases": []}
 
@@ -366,7 +366,7 @@ def run_case():
     bpy.context.scene.frame_set(2)
     yield from wait_for(
         lambda: abs(current_node().exposure - 1.0) < 1e-6
-        and current_node().fit == 1,
+        and current_node().input_shadows_ev == 1,
         "Native sidebar keys did not evaluate the authoritative Grade settings",
     )
 
@@ -401,12 +401,12 @@ def run_case():
     }
     assert case["auto_key_frames"] == [1, 3, 5], case
     assert case["channel_count"] == 2, case
-    assert len(curve("fit").keyframe_points) == 2
+    assert len(curve("input_shadows_ev").keyframe_points) == 2
 
     bpy.context.scene.frame_set(2, subframe=.25)
     yield from wait_for(
         lambda: abs(current_node().exposure - 1.25) < 1e-6
-        and current_node().fit == 1,
+        and current_node().input_shadows_ev == 1.25,
         "Grade conversion fixture did not evaluate its current subframe",
     )
     with bpy.context.temp_override(window=current_window(), area=current_area(),
@@ -417,10 +417,10 @@ def run_case():
     grade = current_node().pg_grade
     case["converted_values"] = {
         "exposure": float(grade.pg_linear.exposure),
-        "fit": float(grade.pg_tone.fit),
+        "input_shadows_ev": float(grade.pg_tone.input_shadows_ev),
     }
     assert abs(case["converted_values"]["exposure"] - 1.25) < 1e-6
-    assert case["converted_values"]["fit"] == 1
+    assert case["converted_values"]["input_shadows_ev"] == 1.25
     del grade
 
     send("Z", "PRESS", position, ctrl=True)
@@ -431,7 +431,7 @@ def run_case():
     )
     assert len(curves()) == 2
     assert len(curve("exposure").keyframe_points) == 3
-    assert len(curve("fit").keyframe_points) == 2
+    assert len(curve("input_shadows_ev").keyframe_points) == 2
     send("Z", "PRESS", position, ctrl=True, shift=True)
     send("Z", "RELEASE", position, ctrl=True, shift=True)
     yield from wait_for(
@@ -442,7 +442,7 @@ def run_case():
     bpy.context.scene.frame_set(3)
     grade = current_node().pg_grade
     assert abs(grade.pg_linear.exposure - 1.25) < 1e-6
-    assert grade.pg_tone.fit == 1
+    assert grade.pg_tone.input_shadows_ev == 1.25
     del grade
     case["conversion_undo_redo"] = True
 

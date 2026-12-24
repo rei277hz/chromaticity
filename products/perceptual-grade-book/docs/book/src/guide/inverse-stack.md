@@ -4,11 +4,11 @@ A **Grade Stack** combines an ordered list of shared Grades into one sampled
 transform. Enabled entries run from top to bottom. Use the direction selector
 on each entry to choose **Forward** (the default) or **Inverse**. An Inverse
 entry can appear anywhere, including alone or next to another Inverse. It
-searches for an input to the Grade that reproduces the target RGB. It checks
-that input against the open-range Forward result before final Stack Output.
-Grading can discard information, so the
-recovered input can be approximate or one of several possible inputs. Inverse
-requires an invertible Linear transform.
+undoes the open Grade in reverse order and requires an invertible Linear
+transform. Chroma Compression can leave some target colors out of reach.
+For those LUT vertices, Blender applies the inverse Linear transform alone.
+Blender checks every candidate with the open Forward Grade and warns if
+the residual exceeds tolerance.
 
 Each entry passes its result to the next in linear ACEScg RGB, in both
 directions. The LUT samples inputs from 0 to 1024 per component and

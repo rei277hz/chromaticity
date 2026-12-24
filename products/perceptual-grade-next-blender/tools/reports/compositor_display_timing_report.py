@@ -8,7 +8,7 @@ from .shader_display_timing_report import summarize_report as _summarize_report
 
 
 SCHEMA = 1
-CONTROLS = ("exposure", "fit")
+CONTROLS = ("exposure", "input_midtones_ev")
 
 
 def _profile_errors(report):
@@ -28,7 +28,7 @@ def _profile_errors(report):
                     for value in controls]
         if (not all(isinstance(value, str) for value in controls)
                 or set(controls) != set(CONTROLS) or len(controls) != len(CONTROLS)):
-            errors.append("profile.controls must contain exposure and fit exactly once")
+            errors.append("profile.controls must contain exposure and input_midtones_ev exactly once")
     return errors
 
 
@@ -89,7 +89,7 @@ def summarize_report(report):
     for session in result["sessions"]:
         present = {(row["control"], row["scenario"]) for row in session["groups"]}
         if present != expected:
-            errors.append(f"session {session['session']} must contain drag samples for exposure and fit only")
+            errors.append(f"session {session['session']} must contain drag samples for exposure and input_midtones_ev only")
     sessions = report.get("sessions", [])
     if isinstance(sessions, list):
         for ordinal, session in enumerate(sessions):
@@ -219,7 +219,7 @@ def write_report(output_dir, report, baseline=None):
                   "readback and sampling delay; it does not establish physical monitor scanout. "
                   "Comparisons require identical environment and Compositor profile, including "
                   "measurement-harness hashes. Product hashes identify the measured subject. "
-                  "Only drag observations for both exposure and Fit are accepted by this report. "
+                  "Only drag observations for both exposure and Midtones EV are accepted by this report. "
                   "Each pixel witness requires a logged, completed Compositor evaluation of those "
                   "accepted settings with current Grade output allowed before capture starts. "
                   "Timing warnings require changes beyond baseline session variation and capture "

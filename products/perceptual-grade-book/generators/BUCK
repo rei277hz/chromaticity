@@ -37,7 +37,7 @@ export_file(
 
 TOOLS = {
     "figures": [
-        "//libraries/perceptual-grade-reference:model_code",
+        "//libraries/perceptual-grade-lut-fit:a02_reference",
         "//products/perceptual-grade-next-blender:kernel_code",
     ],
     "screenshots": ["//third_party:pillow"],
@@ -64,7 +64,7 @@ FIGURES = [
     "linear-basis",
     "tone-curves",
     "tone-saturation",
-    "adaptance-targets",
+    "toning-targets",
     "appearance-chroma",
     "warp-exposure-effectiveness",
     "output-rgb-compression",

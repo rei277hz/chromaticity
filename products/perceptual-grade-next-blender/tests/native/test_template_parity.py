@@ -5,7 +5,10 @@ import unittest
 
 import numpy as np
 
-from color_tools.kernel import OutputSettings, inspect_output_rgb, output_rgb
+from color_tools.kernel import (
+    OutputSettings, Settings, ToneSettings, ToningSettings, Warp6Settings,
+    a02_spec, inspect_output_rgb, output_rgb, prepare,
+)
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.node_templates import (
     instantiate_grade, instantiate_stack, structure_digest,
@@ -38,8 +41,8 @@ def clipped_samples():
 
 
 SOFT_OUTPUT = OutputSettings(
-    cyan_threshold=.25, cyan_limit=1.9, magenta_threshold=.4, magenta_limit=1.6,
-    yellow_threshold=.5, yellow_limit=1.3, roll_off=1.45,
+    cyan_threshold=.25, magenta_threshold=.4,
+    yellow_threshold=.5, shared_limit=1.45,
 )
 
 
@@ -100,9 +103,40 @@ class TemplateParityTests(unittest.TestCase):
             np.testing.assert_array_equal(actual["embedded_alpha"], values[:, 3])
         return actual["rgb"]
 
+    def assert_dynamic_knots(self, context):
+        grade = prepare(Settings(
+            warp=Warp6Settings(
+                radial_hue_offset=(3., -5., 7., 5., -4., 2.),
+                radial_density=(12., -11., 9., -15., 17., -8.),
+                midpoint_hue=(7., 2., -3., 9., -11., 2.),
+                midpoint_density=(.1, .2, -.1, .15, -.2, .3),
+                exposure_stops=(.3, -.15, -.25, .1, .2, -.2),
+            ),
+            tone=ToneSettings(input_ev=(.75, -.7, .5), shadow_contrast=.25, color_follows_contrast=.5),
+            toning=ToningSettings(targets=((1., -.5), (-.3, .9), (-1., -1.), (.5, .25), (.25, -.4))),
+        ))
+        # Bracket every primary and midpoint, then every Tone and Toning
+        # boundary, including both ends of the signed lightness axis.
+        offsets = np.array([-.02, 0., .02])
+        angles = np.deg2rad((np.arange(0., 360., 30.)[:, None] + offsets).ravel())
+        wheel = np.column_stack((np.full_like(angles, 48.), 20.*np.cos(angles), 20.*np.sin(angles)))
+        tone = grade.tone.source[1:] * 100.
+        heights = np.r_[tone, grade.tone.inverse(a02_spec.TONING_J)]
+        heights = (heights[:, None] + offsets).ravel()
+        heights = np.r_[heights, -heights]
+        neutral = np.column_stack((heights, np.zeros((len(heights), 2))))
+        rgb = grade._decode(np.vstack((wheel, neutral)))
+        values = np.column_stack((rgb, np.linspace(0., 1., len(rgb)))).astype(np.float32)
+        actual = self.assert_parity(grade, context, build_grade_group, instantiate_grade, values)
+        expected = output_rgb(grade.forward_rgb(values))[:, :3]
+        peak = np.max(np.abs(expected), axis=1)
+        np.testing.assert_array_less(np.max(np.abs(actual - expected), axis=1),
+                                     np.maximum(1.e-6, .001*peak))
+
     def test_grade_production_rgb_and_alpha_match_emitter(self):
         values = samples()
         context = os.environ["PG_TEMPLATE_CONTEXT"]
+        self.assert_dynamic_knots(context)
         for space in SPACES:
             for adjusted in (False, True):
                 prepared = complete_prepared(space, adjusted=adjusted)

@@ -2,14 +2,9 @@
 
 ## Blender
 
-Grade 按 **Linear → Warp → Tone → Adaptance → Appearance → Output** 的顺序处理颜色。
-**Linear** 设置曝光和白平衡；**Warp** 调整选择性色相；**Tone** 设置明度曲线；
-**Adaptance** 按明度为颜色着色；**Appearance** 塑造彩度；**Output** 可将负通道值裁切为零，也可在通道值降至零之前开始平滑压缩。
+两个宿主使用相同的 A02_1000 调色模型。在 Blender 中，先用 **Linear** 调整曝光和白平衡，再用 **Warp** 旋转特定色相或调整密度。**Tone** 设定明度曲线，**Black Level** 提升最暗的阴影。用 **Toning** 为五个明度区间分别着色。
 
-先确认输入已正确解码，再设置 Linear 中的曝光与白平衡。在 Warp 中调整需要的色相，
-随后依据图像动态范围设置 Tone 锚点。最后调整 Adaptance、Appearance 和 Output，
-并同时观察中性色、肤色与高彩度颜色。Grade 是全局变换，无法补偿局部光照或错误的
-输入色彩配置。
+调整 **Appearance** 时，同时观察肤色、中性色和高彩度物体。Warp 中的分色相 **Exposure** 按最终色相生效，所以设置饱和度和彩度压缩后，最好再检查一次曝光。每个 Grade 或 Stack 节点在末尾应用一次自己的 **Output**。关闭色域限制即可保留负 RGB 值。Grade 对整幅图像生效，请先检查源色彩配置，并单独处理局部光照问题。
 
 ## DaVinci Resolve
 
@@ -25,4 +20,4 @@ Rec.709 模式。三种模式均输出线性 XYZ D65。裁切会丢失信息，�
 显示白；应通过预期的显示变换判断，而不是截断源高光。
 
 接下来阅读 [Linear](linear.md)、[Tone](tone.md) 和
-[Warp、Adaptance、Appearance 与 Output](color.md)。
+[Warp、Toning、Appearance 与 Output](color.md)。

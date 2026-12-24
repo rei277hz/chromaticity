@@ -2,28 +2,28 @@
 
 This is the approved design for the Blender extension. See
 [CHECKLIST.md](CHECKLIST.md) for implementation and verification status.
-Read the repository's root `AGENTS.md` before working. The root handoff files
-concern a separate scheduling project.
+The shared A02_1000 specification in `libraries/perceptual-grade-lut-fit`
+defines the controls. Read the repository's root `AGENTS.md` before working.
 
 ## What the grader should be able to do
 
 Open Output for a Grade or Grade Stack, see the colored pixel density on the
 CIE 1931 xy diagram, and adjust gamut compression directly on three cyan,
-magenta and yellow guides. Each guide carries two independently draggable
-cross-ticks. A single horizontal Roll-off slider controls the shared shoulder.
+magenta and yellow guides. Each guide has an independent Threshold tick.
+The three outer ticks and a horizontal slider all adjust Shared Limit.
 The sidebar and Gizmo edit the same authoritative Output settings.
 
 | Control | Range | Default | Position |
 | --- | --- | --- | --- |
 | Each Threshold | 0–1 | 0.8 | White to gamut border |
-| Each Limit | 1–2 | 1.0 | Gamut border to outer stop |
-| Shared Roll-off | 0.5–4 | 1.2 | Logarithmic, increasing to the right |
+| Shared Limit | 1–2 | 1.0 | Gamut border to outer stop or horizontal slider |
 
-The defaults give hard clipping. Raising a Limit introduces compression
-when its Threshold is below 1. Each channel uses `1 − channel / peak`
-in the scene working space. Cyan controls red, Magenta controls green
+The defaults clip negative RGB channels to zero. Raising Shared Limit above
+1 introduces compression for each channel whose Threshold is below 1.
+For a positive peak the deficit is `1 − channel / peak` in the working
+space. Cyan controls red, Magenta controls green
 and Yellow controls blue. See [RGB Output](docs/kernel/OUTPUT.md).
-Keep all seven controls editable at the defaults. Disabling **Limit to Gamut**
+Keep all four controls editable at the defaults. Disabling **Limit to Gamut**
 dims and disables the controls and bypasses both compression and clipping.
 
 ## Settled appearance and geometry
@@ -33,14 +33,14 @@ dims and disables the controls and bypasses both compression and clipping.
   marker, working-space label, status, and both bottom toggles. Use equal xy
   scale and the current axes of x = 0–0.8 and y = 0–0.9.
 - Keep a permanent right column with three color-coded C, M, Y rows, read-only
-  Threshold and Limit columns, and the labeled Roll-off slider beneath them.
-  Show all seven numbers to three decimal places. Mark 1.2 on the slider.
-  There is no curve preview. Keep the column beside the diagram at the
-  minimum panel size of 280 × 232 logical pixels.
-- Follow the working space automatically. The user chose native white over
-  fixed D65 for ACEScg. Use D65 for Rec.709 and Rec.2020 and ACES white for
-  ACEScg. Convert equal-channel secondaries C = (0,1,1), M = (1,0,1),
-  Y = (1,1,0) through the native RGB-to-XYZ matrix, then normalize to xy.
+  Threshold values and the labeled Shared Limit slider beneath them.
+  Show all four numbers to three decimal places. Mark 1.0 on the slider.
+  Keep the column beside the diagram at the minimum panel size of
+  280 × 232 logical pixels.
+- Follow the working space automatically. Use D65 for Rec.709 and Rec.2020
+  and ACES white for ACEScg. Convert equal-channel secondaries C = (0,1,1),
+  M = (1,0,1), Y = (1,1,0) through the native RGB-to-XYZ matrix, then
+  normalize to xy.
   Each point lies on its corresponding triangle edge.
 - Position a tick for deficit d by projecting the native RGB mixture
   `(1, 1, 1) − d eᵢ` into xy. Normalize distance to the white-to-secondary
@@ -48,19 +48,21 @@ dims and disables the controls and bypasses both compression and clipping.
   column sum divided by the RGB-to-XYZ matrix sum. Shorten only the dashed
   outer segment if needed to keep Limit 2 reachable. Invert this projection
   on drag. Both values of 1 must land exactly at the secondary. Slider
-  position t maps to Roll-off = 0.5 × 8^t.
+  position t maps to Shared Limit = 1 + t.
 - Threshold has a shorter stroke than Limit. Center each stroke across its
   guide, perpendicular to it. Where they crowd together, offset the strokes
   along the perpendicular in opposite directions and connect them to the true
   anchors. Fan the three zero thresholds around the white marker. Keep each
-  stroke independently selectable. Use UI-scaled hit areas, dark outlines
-  and matching hover or drag highlights on the guide, tick and readout.
+  stroke independently selectable. Use UI-scaled hit areas and dark
+  outlines. Underline the active number. Highlight all three outer ticks together
+  when Shared Limit is active.
 
 ## Gesture and preview contract
 
 Project motion from the press position onto the guide, using the press-time
 geometry. Ignore sideways motion and clamp to the existing bounds. Offset
-handles must never jump on press. Drag Roll-off horizontally. **R** resets
+handles must never jump on press. Use the pressed guide to project motion
+for Shared Limit or drag the horizontal slider directly. **R** resets
 the held control to its default and continues the drag from there. Escape
 or right-click restores the original press-time state, including unset RNA
 properties. Release confirms a single undo step. Output stays static with Auto Key

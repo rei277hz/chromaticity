@@ -88,12 +88,12 @@ class ArchitectureTests(unittest.TestCase):
             templates=importlib.import_module(namespace+'.kernel.node_templates')
             importlib.import_module(namespace+'.kernel.grade_bindings')
             prepared=api.prepare(api.Settings(
-                tone=api.ToneSettings(input_nits=(8.,40.,1150.)),
+                tone=api.ToneSettings(input_ev=(1., -.25, .5)),
             ))
             self.assertFalse(hasattr(prepared, "boundary"))
             self.assertTrue(callable(api.output_rgb))
             self.assertEqual(prepared.space,'Linear Rec.709')
-            self.assertEqual(prepared.table.cells,256)
+            self.assertEqual(len(prepared.tone.source), 5)
             self.assertTrue(callable(templates.instantiate_grade))
             self.assertTrue(callable(templates.instantiate_stack))
             self.assertTrue(callable(templates.instantiate_wrapper))

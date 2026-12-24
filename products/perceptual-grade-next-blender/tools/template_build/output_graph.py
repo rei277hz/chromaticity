@@ -11,32 +11,33 @@ def add_output_inputs(tree):
         socket.hide_value = True
 
 
-def _channel(g, c, peak, threshold, limit, power):
-    width = g.sub(1., threshold)
-    reach = g.sub(limit, 1.)
-    soft = g.mul(g.lt(0., width), g.lt(0., reach))
-    interior = g.mul(g.lt(c, g.mul(peak, width)), g.lt(g.mul(peak, g.sub(1., limit)), c))
-    active = g.mul(soft, interior)
-    # Inactive nodes execute too. Keep divisions and fractional powers in domain.
-    w = g.select(active, width, 1.)
-    ratio = g.div(g.select(active, c, 0.), g.select(active, peak, 1.))
-    excess = g.maximum(0., g.sub(w, ratio))
-    k = g.sub(1., g.power(g.div(w, g.add(w, reach)), power))
-    shoulder = g.div(excess, g.power(
-        g.add(1., g.mul(k, g.power(g.div(excess, w), power))), g.div(1., power)))
-    hard = g.maximum(c, 0.)
-    return g.select(active, g.maximum(hard, g.mul(peak, g.sub(w, shoulder))), hard)
+def _channels(g, opened, peak, controls):
+    """Apply all three quadratic shoulders with one vector expression.
+
+    Blender Vector Math division returns zero on a zero denominator. The
+    join is zero when either shoulder width vanishes, including when both
+    vanish. Clamping before division bounds the ratio even at a tiny peak.
+    """
+    zero, one = (0.,)*3, (1.,)*3
+    threshold = g.vector(tuple(controls[hue + "_threshold"] for hue in ("cyan", "magenta", "yellow")))
+    width = g.vsub(one, threshold)
+    reach = g.sub(controls["shared_limit"], 1.)
+    join = g.vdiv(g.vscale(width, g.mul(.5, reach)), g.vadd(width, g.vector((reach,)*3)))
+    positive = g.vop("MAXIMUM", opened, zero)
+    # A clamped Mix factor chooses the positive or negative half-width.
+    # At zero either width gives t = 1, including a zero-width hard join.
+    side = g.vselect_components(g.vop("SIGN", opened), width, g.vector((reach,)*3))
+    span = g.vscale(side, peak)
+    distance = g.vop("MINIMUM", g.vop("ABSOLUTE", opened), span)
+    t = g.vsub(one, g.vdiv(distance, span))
+    return g.vadd(positive, g.vscale(g.vmul(join, g.vmul(t, t)), peak))
 
 
 def apply_output(g, opened, source):
     controls = {key: source.outputs[name] for key, name in OUTPUT_INPUTS.items()}
     rgb = g.split(opened)
     peak = g.maximum(0., g.maximum(rgb[0], g.maximum(rgb[1], rgb[2])))
-    mapped = g.vector(tuple(
-        _channel(g, channel, peak, controls[hue + "_threshold"],
-                 controls[hue + "_limit"], controls["roll_off"])
-        for channel, hue in zip(rgb, ("cyan", "magenta", "yellow"))
-    ))
+    mapped = _channels(g, opened, peak, controls)
     dr, dg, db = g.split(g.vsub(mapped, opened))
     affected = g.lt(0., g.maximum(g.abs(dr), g.maximum(g.abs(dg), g.abs(db))))
     color = g.vselect(controls["limit_to_gamut"], mapped, opened)

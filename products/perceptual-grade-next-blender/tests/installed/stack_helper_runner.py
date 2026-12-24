@@ -90,7 +90,7 @@ try:
 
         # A second calculation must reuse the live helper and regenerate its
         # receipt from the changed settings, including the Tone path.
-        node.pg_stack_entries[0].grade.pg_tone.fit = 1
+        node.pg_stack_entries[0].grade.pg_tone.input_shadows_ev = 1
         settle(node)
         assert_clean_stack_images()
         contexts.append(tree.bl_idname)

@@ -7,74 +7,106 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
-## Direct cone decoding in Blender 5.2.6
+## A02_1000 in Blender 5.2.6
 
-The generated Grade templates now pass the closed cone responses straight
-to the physical inverse. This saves 83 nodes per tree compared with
-`2f9cd3a16b20`. The decoder saves 79 nodes after checking all three
-response magnitudes independently. Reusing the cone signs saves four
-more at entry. The first use of the scaled opponent pair moved from Warp
-to Linear, shifting two nodes between those counts.
+The reference is revision `867be55facef`. Both revisions used the same
+[operation counter](../../tools/generate_node_templates.py) on the generated
+Grade templates, after pruning. For the reference measurement we added the
+counter to a separate checkout and kept the original graph unchanged.
 
-| Production tree | Previous total | Direct total | Previous decode | Direct decode |
+| Graph | Nodes | Per-pixel scalar operations | CPU estimate | GPU estimate |
 | --- | ---: | ---: | ---: | ---: |
-| Shader | 917 | 834 | 211 | 132 |
-| Compositor | 862 | 779 | 205 | 126 |
+| Compositor reference | 779 | 758 | 1,641 | 1,211 |
+| Compositor A02_1000 | 537 | 610 | 1,206 | 942 |
+| Reduction | 31.1% | 19.5% | 26.5% | 22.2% |
+| Shader reference | 834 | 768 | 1,653 | 1,227 |
+| Shader A02_1000 | 568 | 645 | 1,248 | 998 |
+| Reduction | 31.9% | 16.0% | 24.5% | 18.7% |
 
-Rebuild `//products/perceptual-grade-next-blender:node_templates[report]`
-with `buck2 build --remote-only --show-output`. The lengths of the arrays
-in `grade_node_attribution` give the counts after pruning. Timing and FPS
-were outside this comparison.
+The package test requires every count to stay below the corresponding
+reference. Halving both costs would require at most 389 nodes and 379
+scalar operations for Compositor, or 417 nodes and 384 operations for
+Shader. Linear, chart decoding and Output together use 297 operations
+in each graph, leaving 82 or 87 for all other stages under that target.
 
-### Experimental reductions
+### Work by stage
 
-Each temporary variant used the same production interfaces, two parameter
-banks and pruning rules. Savings are relative to direct decoding. Only the
-direct decoder is in the extension.
-
-| Experiment | Shader | Saved | Compositor | Saved |
+| Stage | Compositor nodes | Compositor operations | Shader nodes | Shader operations |
 | --- | ---: | ---: | ---: | ---: |
-| Indexed Warp anchors | 761 | 73 | 722 | 57 |
-| Vector RGB Output | 770 | 64 | 715 | 64 |
-| Vector cone operations | 801 | 33 | 746 | 33 |
-| All three | 664 | 170 | 625 | 154 |
+| Linear and chart encoding | 71 | 100 | 77 | 100 |
+| Warp Hue and Density | 39 | 38 | 45 | 48 |
+| Tone and shared H–K rescaling | 89 | 85 | 97 | 95 |
+| Black Level | 17 | 16 | 17 | 16 |
+| Toning | 67 | 84 | 71 | 94 |
+| Saturation and Chroma Compression | 75 | 61 | 79 | 61 |
+| Warp Exposure | 29 | 29 | 31 | 34 |
+| Decode | 69 | 102 | 75 | 102 |
+| Output and validity | 73 | 95 | 73 | 95 |
+| Bank binding, endpoints and alpha | 8 | 0 | 3 | 0 |
 
-- **Warp** sampled two adjacent records with nearest filtering and wrapped
-  the last sector to the first. The number of image samplers fell from 60
-  to 44 in Shader and from 30 to 22 in Compositor. Verify the seam and
-  texel addressing at reduced precision before adopting this change.
-- **Output** used vector powers and per-channel masks for the CMY shoulders.
-  Check rounding close to the activation boundaries, especially for Affected Only.
-- **Cone operations** used vector opening, closing and expansion. Keep the
-  independent domain checks and test both signs at the response join and pole.
+Warp and Tone share one rescaling along the final ray because Warp
+preserves the magnitude that Tone reads. The [real-number proof](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
+establishes this equivalence in `fused_matches_stages`. The direction after Toning
+stays fixed through Saturation, Compression and Exposure. The graph
+reuses this direction and its eccentricity through decode. Output
+chooses the positive or negative shoulder width in each channel and
+evaluates one vector expression. The [coefficient banks](../kernel/COLOR_TABLES.md)
+still use two 8 KiB images and nearest reads of exact segment data.
+The old parameter layout assigned 285 texels, including 257 samples
+for Tone. A02_1000 assigns 73 texels in total. Four exact Tone segments
+take eight texels for endpoints and coefficients. Preparation computes
+these values directly from the controls, with no per-color grid sweep.
 
-### Render comparison
+### Counting method
 
-Each variant and the direct decoder rendered 1,024 Linear Rec.709 samples
-per tree with an active Grade. The samples covered signed HDR values, neutrals,
-both signs of lightness near all six Warp sector boundaries and stepped alpha.
-The five Output cases covered bypass, hard clipping, soft shoulders, extreme
-mixed thresholds and Affected Only. The Compositor also received NaN, infinity
-and a finite input large enough to round a closed response to the pole.
+```sh
+buck2 build --remote-only --show-output '//products/perceptual-grade-next-blender:node_templates[report]'
+```
 
-Cycles CPU, EEVEE and the GPU Compositor matched the direct decoder's RGB
-exactly on these samples. The GPU paths used Mesa software rendering. In the
-CPU Compositor, only vector Output and the combined variant differed, both
-at the extreme thresholds. The peak per-pixel error was `1.85e-8`, measured
-as `max(abs(variant - direct)) / (1 + max(abs(direct)))` across RGB.
-All channels and decode margins agreed within absolute and relative
-tolerances of `2e-6`. No variant changed decode validity, visible pixels
-in Affected Only, alpha, or the magenta result for invalid inputs.
+`grade_work` reports totals for the whole tree and for nodes downstream
+of pixel Color or Alpha. The latter excludes uniform settings and bank
+selection work independent of the pixel. Dynamic texture reads count
+once per sample. Scalar arithmetic counts once per lane, multiply-add
+twice, a three-lane dot product five times, and a binary selection once
+per lane. Packing, unpacking and wiring are free in this model. A vector
+operation can reduce node count while leaving the scalar work unchanged.
 
-Against the Blender NumPy path, the peak error by the same measure was
-`4.87e-6` on CPU and `7.19e-6` with Mesa for both production and prototypes.
-That comparison covered valid pixels and excluded Affected Only.
+The weights follow the [fit cost model](../../../../libraries/perceptual-grade-lut-fit/src/warp_cost.py).
+
+| Operation | CPU | GPU |
+| --- | ---: | ---: |
+| Arithmetic | 1 | 1 |
+| Texture lookup | 2 | 4 |
+| Division or modulo | 6 | 4 |
+| Square root | 4 | 4 |
+| Exponential or logarithm | 12 | 4 |
+| General power | 24 | 10 |
+| Trigonometric | 16 | 8 |
+| Inverse trigonometric | 24 | 16 |
+
+These estimates precede compiler optimization. Throughput depends on
+the backend, texture cache behavior and hardware. Measure playback
+and render time independently.
+
+## Installed preparation times
+
+In the [Blender 5.2.6 benchmark](grade-tree-baseline.json), each of six
+controls was edited five times per tree. The ranges below span the six
+per-control medians. Each edit wrote one 8,192-byte bank, with no image
+replacements. This run measures the installed extension on the Linux
+worker. The old benchmark used a different Blender build and control set,
+so a timing speedup cannot be inferred from the two runs.
+
+| Graph | Preparation | Edit through publication |
+| --- | ---: | ---: |
+| Compositor | 2.13–2.47 ms | 9.60–10.48 ms |
+| Shader | 2.46–2.90 ms | 12.20–13.70 ms |
 
 ## Read a run
 
 - **Node counts.** Every surviving kernel node counts once, under the first
   construction phase that emitted it. Linear includes the appearance encoding,
-  followed by Warp, Tone, Adaptance and Appearance. Separate counts
+  followed by the open stages in the table above. Separate counts
   cover parameter binding, group endpoints, decode, RGB Output and alpha
   restoration. Scope capture adds no nodes to the resident Grade kernel.
 - **Helper bytes.** Each of the two banks holds one 512 × 1 RGBA32F
@@ -94,7 +126,7 @@ That comparison covered valid pixels and excluded Affected Only.
 
 The report checks each complete Grade tree against a strict limit of
 1,000 nodes and each mutable bank against a strict limit of 10 MiB.
-Neither result blocks CI. The current 8,192-byte bank has ample headroom.
+These two limits are diagnostic. CI enforces the stricter reference counts above.
 Check its exact image shape, per-edit writes and reuse when reviewing a
 change to parameter storage.
 

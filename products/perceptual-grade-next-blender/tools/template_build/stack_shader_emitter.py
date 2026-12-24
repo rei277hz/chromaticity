@@ -1,4 +1,4 @@
-"""Emit Stack compute GLSL from the native six-stage Grade equations."""
+"""Emit Stack compute GLSL from the native A02 Grade equations."""
 
 from numbers import Real
 from types import SimpleNamespace
@@ -6,11 +6,6 @@ from types import SimpleNamespace
 from .grade_graph import ParameterBindings, ParameterGraph
 from .stack_inverse_shader import INVERSE_SOURCE
 from ..kernel.prepare import GAMMA, prepare_linear, viewing
-from ..kernel.grade_parameters import (
-    APPEARANCE_TONE_SLOT, GRADE_FLAGS_SLOT,
-    TONE_JET_COUNT, TONE_SCALARS_SLOT,
-    WARP_ANCHOR_SLOTS,
-)
 
 
 class _Expression:
@@ -34,12 +29,6 @@ class _ComputeParameters:
 
     def __init__(self, graph):
         self.graph = graph
-        black, span, slope, high = self.scalar(TONE_SCALARS_SLOT)
-        active, domain, _, _ = self.scalar(GRADE_FLAGS_SLOT)
-        self.tone = SimpleNamespace(
-            active=active, black=black, span=span, slope=slope, high=high,
-        )
-        self.domain = domain
 
     def scalar(self, slot):
         value = self.graph._emit(
@@ -52,20 +41,22 @@ class _ComputeParameters:
         values = self.scalar(slot)
         return self.graph.vector(values[:3]), values[3]
 
+    def indexed(self, base, index, *, stride=1):
+        return self.sample(f"{base} + {stride} * int({_code(index)})")
+
     matrix = ParameterBindings.matrix
     output_matrix = ParameterBindings.output_matrix
 
 
 class _ComputeGraph(ParameterGraph):
-    """Use ParameterGraph's six-stage math with GLSL expression sockets."""
+    """Use ParameterGraph's A02 math with GLSL expression sockets."""
 
     def __init__(self):
         self.tree = SimpleNamespace(bl_idname="ShaderNodeTree")
         self.lines = []
         self._expressions = {}
         fl, aw = viewing()
-        self.prepared = SimpleNamespace(fl=fl, aw=aw, gamma=GAMMA,
-                                        table=SimpleNamespace(cells=TONE_JET_COUNT - 1))
+        self.prepared = SimpleNamespace(fl=fl, aw=aw, gamma=GAMMA)
         self.parameters = _ComputeParameters(self)
 
     def _emit(self, kind, expression):
@@ -92,6 +83,7 @@ class _ComputeGraph(ParameterGraph):
             "FLOOR": f"floor({a[0]})",
             "FLOORED_MODULO": f"mod({a[0]}, {a[1]})",
             "SINE": f"sin({a[0]})",
+            "ARCSINE": f"asin({a[0]})",
             "COSINE": f"cos({a[0]})",
             "SIGN": f"sign({a[0]})",
             "LESS_THAN": f"float({a[0]} < {a[1]})",
@@ -152,12 +144,6 @@ class _ComputeGraph(ParameterGraph):
         kind = "vec3" if vector else "float"
         return self._emit(kind, f"mix({_code(low)}, {_code(high)}, {_code(factor)})")
 
-    def _sample(self, index):
-        slot = f"int({_code(index)})"
-        return self._emit(
-            "vec3", f"texelFetch(grade_parameters, ivec2({slot}, grade_index), 0).xyz",
-        )
-
 
 def grade_source():
     """Generate Stack Grade GLSL from the canonical native equations."""
@@ -181,14 +167,24 @@ def grade_source():
     cones = graph.matrix(_Expression("rgb", "vec3"), linear.to_cones)
     emit("vec3 target_cones(vec3 rgb)", graph, _code(cones))
 
-    for name in ("warp6", "tone", "adaptance6", "appearance6"):
-        graph = _ComputeGraph()
-        ja, a, b = graph.split(_Expression("chart", "vec3"))
-        state = graph._state(ja, a, b)
-        result = getattr(graph, name)(state)
-        emit(f"vec3 stage_{name}(vec3 chart)", graph,
-             _code(graph.vector((result.J_A, result.a, result.b))))
+    stages = ("warp6", "tone", "black", "toning", "saturate", "chroma_shoulder", "expose")
 
+    def emit_stages(inverse):
+        for name in stages:
+            graph = _ComputeGraph()
+            state = graph._state(*graph.split(_Expression("chart", "vec3")))
+            result = getattr(graph, name)(state, inverse=inverse)
+            prefix = "undo" if inverse else "stage"
+            if name == "chroma_shoulder":
+                result, valid = result
+                if inverse:
+                    emit("vec4 undo_shoulder(vec3 chart)", graph,
+                         f"vec4({_code(result.J_A)}, {_code(result.a)}, {_code(result.b)}, {_code(valid)})")
+                    continue
+            emit(f"vec3 {prefix}_{name}(vec3 chart)", graph,
+                 _code(graph.vector((result.J_A, result.a, result.b))))
+
+    emit_stages(False)
     for name, cones_only in (("stack_release", False), ("decode_cones", True)):
         graph = _ComputeGraph()
         ja, a, b = graph.split(_Expression("chart", "vec3"))
@@ -199,34 +195,16 @@ def grade_source():
     sections.append("""vec3 grade_value(vec3 input_value) {
     vec3 chart = stage_warp6(stack_enter(input_value));
     chart = stage_tone(chart);
-    chart = stage_adaptance6(chart);
-    chart = stage_appearance6(chart);
+    chart = stage_black(chart);
+    chart = stage_toning(chart);
+    chart = stage_saturate(chart);
+    chart = stage_chroma_shoulder(chart);
+    chart = stage_expose(chart);
     return stack_release(chart);
 }""")
-    graph = _ComputeGraph()
-    remapped = graph.remap(_Expression("height"))
-    emit("float tone_height(float height)", graph, _code(remapped))
     sections.append("#ifdef STACK_INVERSE")
-    graph = _ComputeGraph()
-    radial = graph.appearance_radial(graph._state(_Expression("height"), _Expression("radius"), 0.))
-    emit("float appearance_radius(float height, float radius)", graph, _code(radial.a))
-    graph = _ComputeGraph()
-    ja, a, b = graph.split(_Expression("chart", "vec3"))
-    restored, valid = graph.chroma_shoulder(graph._state(ja, a, b), inverse=True)
-    emit("vec4 undo_shoulder(vec3 chart)", graph,
-         f"vec4({_code(restored.J_A)}, {_code(restored.a)}, {_code(restored.b)}, {_code(valid)})")
-    graph = _ComputeGraph()
-    weight = graph.warp_exposure_weight(*graph.split(_Expression("chart", "vec3")))
-    emit("float warp_exposure_weight(vec3 chart)", graph, _code(weight))
-    graph = _ComputeGraph()
-    target = graph._adaptance_target(_Expression("height"))
-    emit("vec3 adaptance_target(float height)", graph, _code(target))
-    sections.extend((
-        f"const int warp_base = {WARP_ANCHOR_SLOTS[0]};",
-        f"const int appearance_tone = {APPEARANCE_TONE_SLOT};",
-        f"const int grade_flags = {GRADE_FLAGS_SLOT};",
-        INVERSE_SOURCE, "#endif",
-    ))
+    emit_stages(True)
+    sections.extend((INVERSE_SOURCE, "#endif"))
     return "\n".join(sections)
 
 

@@ -208,20 +208,20 @@ def commit_handle(name, value):
     nodes._end_gesture(window_key, token)
 
 
-# Undo each edit together with all of its projected companion handles.
+# Undo a clamped primary and an independent transition edit.
 commit_handle("warp_radial_hue_offset_0", 130.)
 first_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
-assert 0. < first_warp.radial_hue_offset[0] < 90.
-assert first_warp.radial_hue_offset[1] > 0.
-assert first_warp.perpendicular_hue_offset == (0.,) * 6
-commit_handle("warp_perpendicular_hue_offset_4", -90.)
+assert 59. < first_warp.radial_hue_offset[0] < 60.
+assert first_warp.radial_hue_offset[1:] == (0.,) * 5
+assert first_warp.midpoint_hue == (0.,) * 6
+commit_handle("warp_midpoint_hue_4", -90.)
 second_warp = nodes._warp_settings(current_node().pg_grade.pg_settings)
-assert second_warp.perpendicular_hue_offset[4] < 0.
+assert second_warp.midpoint_hue[4] == -90.
+assert second_warp.midpoint_density == first_warp.midpoint_density
 assert second_warp.radial_hue_offset == first_warp.radial_hue_offset
-assert second_warp.radial_spread == first_warp.radial_spread
-for field in ("perpendicular_spread", "perpendicular_hue_offset"):
-    for index in set(range(6)) - {4}:
-        assert second_warp.field(field)[index] == first_warp.field(field)[index]
+assert second_warp.radial_density == first_warp.radial_density
+for index in set(range(6)) - {4}:
+    assert second_warp.midpoint_hue[index] == first_warp.midpoint_hue[index]
 undo()
 assert nodes._warp_settings(current_node().pg_grade.pg_settings) == first_warp
 undo()
@@ -230,23 +230,23 @@ assert push_results == [True] * 5, push_results
 
 node = current_node()
 color = node.pg_grade.pg_settings
-fields = ("adaptance_a_1", "adaptance_b_1")
+fields = ("toning_a_1", "toning_b_1")
 token = nodes._begin_pair_gesture(window_key, node, node.pg_grade, color, fields)
 assert token is not None
 assert nodes._edit_color_gesture(window_key, token, node, (1.0, -0.5))
 assert nodes._end_color_gesture(window_key, token, node)
-assert (color.adaptance_a_1, color.adaptance_b_1) == (1.0, -0.5)
+assert (color.toning_a_1, color.toning_b_1) == (1.0, -0.5)
 assert push_results == [True] * 6, push_results
 token = nodes._begin_pair_gesture(window_key, node, node.pg_grade, color, fields)
 assert token is not None
 assert nodes._edit_color_gesture(window_key, token, node, (0.5, 0.25))
 nodes._cancel_color_gesture(window_key, token)
-assert (color.adaptance_a_1, color.adaptance_b_1) == (1.0, -0.5)
+assert (color.toning_a_1, color.toning_b_1) == (1.0, -0.5)
 assert push_results == [True] * 6, push_results
 del node, color
 undo()
 color = current_node().pg_grade.pg_settings
-assert (color.adaptance_a_1, color.adaptance_b_1) == (0.0, 0.0)
+assert (color.toning_a_1, color.toning_b_1) == (0.0, 0.0)
 del color
 
 # Scripted undo leaves reconciliation queued until Blender returns to its event loop.

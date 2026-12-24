@@ -20,7 +20,7 @@ _FINISHED = False
 _SAMPLES = []
 _SOURCE_CAPTURE = {"jobs": [], "runtime_timings": []}
 _ITERATION = 0
-_FIT_VALUES = []
+_MIDTONE_VALUES = []
 _REPORT = {
     "schema": 1,
     "completed": False,
@@ -204,12 +204,12 @@ def _timing_record(stage, started, finished, ticket, metadata):
     })
 
 
-def _begin_edit(node, runtime, appearance_key, editor_key, fit, measured):
+def _begin_edit(node, runtime, appearance_key, editor_key, input_midtones_ev, measured):
     global _ACTIVE
     old_scope = runtime.displays.get(appearance_key)
     _ACTIVE = {
         "measured": measured,
-        "fit": fit,
+        "input_midtones_ev": input_midtones_ev,
         "editor_key": editor_key,
         "edit_started_ns": time.perf_counter_ns(),
         "old_scope": old_scope,
@@ -223,7 +223,9 @@ def _begin_edit(node, runtime, appearance_key, editor_key, fit, measured):
         "appearance_capture_jobs": [],
         "runtime_timings": [],
     }
-    node.pg_grade.pg_tone.fit = fit
+    node.pg_grade.pg_tone.input_midtones_ev = input_midtones_ev
+    if node.pg_grade.pg_tone.input_midtones_ev != input_midtones_ev:
+        raise RuntimeError("Input Midtones EV was clamped during the timing workload")
 
 
 def _install_instrumentation(nodes, ui, display, appearance_scope,
@@ -355,11 +357,11 @@ def _finish_active():
         _ACTIVE = None
         return
     if active["appearance_publish_ns"] is None or active["appearance_draw_ns"] is None:
-        raise RuntimeError("Tone Fit edit did not publish and draw its derived appearance trace")
+        raise RuntimeError("Midtones EV edit did not publish and draw its derived appearance trace")
     if active["appearance_capture_tasks"] or active["appearance_capture_jobs"]:
-        raise RuntimeError("Tone Fit edit started an appearance capture task")
+        raise RuntimeError("Midtones EV edit started an appearance capture task")
     if active["appearance_scope"] is active["old_scope"]:
-        raise RuntimeError("Tone Fit edit reused the previous appearance trace")
+        raise RuntimeError("Midtones EV edit reused the previous appearance trace")
     edit_started = active["edit_started_ns"]
     appearance_publish = active["appearance_publish_ns"]
     appearance_draw = active["appearance_draw_ns"]
@@ -372,7 +374,7 @@ def _finish_active():
     source_jobs_after_edit = [job for job in active["source_capture_jobs"]
                               if job["started_ns"] >= edit_started]
     _SAMPLES.append({
-        "fit": active["fit"],
+        "input_midtones_ev": active["input_midtones_ev"],
         "cached_input_analysis_tasks_after_edit": len(
             source_tasks_after_edit
         ) - len(source_recapture_tasks_after_edit),
@@ -392,25 +394,23 @@ def _finish_active():
     _ACTIVE = None
 
 
-def _fit_values(node, count):
-    prop = node.pg_grade.pg_tone.bl_rna.properties["fit"]
-    minimum, maximum = float(prop.hard_min), float(prop.hard_max)
-    if not maximum > minimum:
-        raise RuntimeError("Tone Fit property has no usable range")
-    initial = float(node.pg_grade.pg_tone.fit)
-    candidates = [
-        minimum + (maximum - minimum) * (index + 1) / (count * 2 + 3)
-        for index in range(count * 2 + 2)
-    ]
-    values = [value for value in candidates
-              if abs(value - initial) > 1e-6]
+def _midtone_values(nodes, node, count):
+    controls = node.pg_grade.pg_tone
+    prop = controls.bl_rna.properties["input_midtones_ev"]
+    anchors = nodes._tone_input_ev(controls)
+    # The smallest allowed Midtones value also depends on Shadows. Sample
+    # inside the ordered interval so two requested edits cannot collapse.
+    minimum = nodes.clamp_tone_anchor(anchors, 1, float(prop.hard_min))
+    maximum = nodes.clamp_tone_anchor(anchors, 1, float(prop.hard_max))
+    candidates = np.linspace(minimum, maximum, count + 3, dtype=np.float32)[1:-1]
+    values = list(dict.fromkeys(float(value) for value in candidates if value != anchors[1]))
     if len(values) < count:
-        raise RuntimeError("Could not select distinct Tone Fit values for the benchmark")
+        raise RuntimeError("Could not select distinct Midtones EV values for the benchmark")
     return values[:count]
 
 
 def main():
-    global _FIT_VALUES, _ITERATION
+    global _MIDTONE_VALUES, _ITERATION
     repository = Path(CONFIG["repository"])
     bpy.context.preferences.extensions.repos.new(
         name="Perceptual Grade Appearance timing",
@@ -451,7 +451,7 @@ def main():
     window.workspace = workspace
 
     def start_workspace():
-        global _FIT_VALUES
+        global _MIDTONE_VALUES
         try:
             area_types = {area.type for area in window.screen.areas}
             if not {"NODE_EDITOR", "VIEW_3D"} <= area_types:
@@ -494,8 +494,8 @@ def main():
                 window, node_area, region, editor_key,
             )
             runtime = ui._runtime
-            fit_values = _fit_values(grade, CONFIG["warmup"] + CONFIG["iterations"])
-            _FIT_VALUES = fit_values
+            midtone_values = _midtone_values(nodes, grade, CONFIG["warmup"] + CONFIG["iterations"])
+            _MIDTONE_VALUES = midtone_values
             context = {"scene": scene, "node": grade, "stack": stack,
                        "node_area": node_area, "region": region,
                        "runtime": runtime, "appearance_key": appearance_key,
@@ -541,7 +541,7 @@ def main():
                     return 0.01
                 _finish_active()
                 _ITERATION += 1
-                if _ITERATION >= len(_FIT_VALUES):
+                if _ITERATION >= len(_MIDTONE_VALUES):
                     _REPORT["samples"] = _SAMPLES
                     _REPORT["source_capture"] = _source_capture_report()
                     _REPORT["completed"] = True
@@ -549,10 +549,10 @@ def main():
                     _write_report()
                     return None
 
-            fit = _FIT_VALUES[_ITERATION]
+            input_midtones_ev = _MIDTONE_VALUES[_ITERATION]
             measured = _ITERATION >= CONFIG["warmup"]
             _begin_edit(grade, runtime, context["appearance_key"],
-                        context["appearance_key"].editor, fit, measured)
+                        context["appearance_key"].editor, input_midtones_ev, measured)
             node_area.tag_redraw()
             return 0.01
         except BaseException as error:

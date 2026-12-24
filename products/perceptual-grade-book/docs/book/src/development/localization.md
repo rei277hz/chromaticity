@@ -21,8 +21,9 @@ layout or meaning depends on the host UI.
 
 ## Resolve DCTL controls
 
-DCTL UI declarations are generated from the source fragments and specifications
-in `products/perceptual-grade-dctl/src/`. Localized catalogs supply the
+DCTL UI declarations take their controls from
+`libraries/perceptual-grade-lut-fit/src/a02_spec.py`. The catalog in
+`products/perceptual-grade-dctl/src/cone-locales.json` supplies the
 English and Simplified Chinese labels. The DCTL interface tests check generated
 declarations, slider types, counts, and locale coverage. Numerical and
 portability tests check the generated entry points independently of Resolve's

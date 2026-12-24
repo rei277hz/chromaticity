@@ -431,7 +431,7 @@ for fail_count, silent in ((1, False), (1, True)):
     assert_clean_shared_image(users)
 assert not bpy.ops.image.save_all_modified.poll()
 
-# Fail after the edited Warp, Adaptance and Appearance are written to the
+# Fail after the edited Warp, Toning and Appearance are written to the
 # inactive parameter image. Readers must retain the previous complete bank.
 image = assert_clean_shared_image(users)
 active_roles = tuple(nodes.parameter_bank_images(image).items())
@@ -453,7 +453,7 @@ nodes._write_grade_parameters = fail_parameter_upload
 try:
     grade.pg_settings.saturation_contrast = 0.125
     grade.pg_settings.warp_radial_hue_offset_1 = 12.0
-    grade.pg_settings.adaptance_a_1 = 0.125
+    grade.pg_settings.toning_a_1 = 0.125
     reconcile()
 finally:
     nodes._write_grade_parameters = original_writer

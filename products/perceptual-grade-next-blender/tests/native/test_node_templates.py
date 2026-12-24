@@ -601,11 +601,11 @@ class NodeTemplateTests(unittest.TestCase):
                     record = node_templates._STORE.record(
                         node_templates.TemplateVariant("grade", tree_type),
                     )
-                    self.assertNotIn("adaptance_inverse", record.slots)
+                    self.assertNotIn("toning_inverse", record.slots)
                     self.assertNotIn("capacity", record.slots)
                     self.assertEqual(len(instance.images), 2)
                     private = next(item for item in tree.interface.items_tree
-                                   if item.name == OUTPUT_INPUTS["cyan_limit"])
+                                   if item.name == OUTPUT_INPUTS["shared_limit"])
                     private.hide_value = False
                     self.assertFalse(node_templates.validate_grade_template(tree))
                 finally:

@@ -62,7 +62,7 @@ class VectorscopeTests(unittest.TestCase):
         cls.white_drag = importlib.import_module(scope + "white_drag")
         cls.kernel = importlib.import_module(package_name + ".kernel")
         cls.modcam16 = importlib.import_module(package_name + ".color_core.modcam16")
-        cls.peaks = importlib.import_module(package_name + ".kernel.settings").TONE_PEAKS
+        cls.peaks = (1000.,)
 
     def setUp(self):
         self._grade_settings = self.kernel.Settings()
@@ -700,9 +700,9 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=tree)
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        first_tone = self.kernel.ToneSettings(fit=0)
-        intermediate_tone = self.kernel.ToneSettings(fit=1)
-        latest_tone = self.kernel.ToneSettings(fit=2)
+        first_tone = self.kernel.ToneSettings(shadow_contrast=0)
+        intermediate_tone = self.kernel.ToneSettings(shadow_contrast=1)
+        latest_tone = self.kernel.ToneSettings(shadow_contrast=2)
         key = runtime._task_key(1)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
@@ -1105,6 +1105,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_tone_switch_and_edits_reuse_the_linear_capture(self):
         pixels = np.ones((2, 2, 4), dtype=np.float32)
+        pixels[..., :3] = .25  # 203-nit white is fixed for every curve.
         backend = Mock()
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False)
@@ -1116,7 +1117,7 @@ class VectorscopeTests(unittest.TestCase):
         route = {"owner_kind": "compositor", "capture_signature": "frame one",
                  "source_signature": "source"}
         tone = self.kernel.ToneSettings()
-        edited = replace(tone, input_nits=(*tone.input_nits[:2], 400.))
+        edited = replace(tone, input_ev=(0., .75, 0.))
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels) as capture):
             self.assertEqual(self.input_result(self.observe(runtime, node)),
@@ -1210,7 +1211,7 @@ class VectorscopeTests(unittest.TestCase):
             prerequisites[0] = (grade_key, stack_key)
             scheduler.submit(grade_key, "consistency", grade_consistency)
             scheduler.submit(stack_key, "consistency", stack_consistency)
-            changed_tone = self.kernel.ToneSettings(fit=1)
+            changed_tone = self.kernel.ToneSettings(shadow_contrast=1)
             upstream_ready.reset_mock()
             self.observe(runtime, node, tone=changed_tone)
             task = scheduler._tasks[runtime._task_key(1)]
@@ -1226,7 +1227,7 @@ class VectorscopeTests(unittest.TestCase):
             stack_consistency.assert_not_called()
             upstream_ready.assert_not_called()
 
-            intermediate_tone = self.kernel.ToneSettings(fit=-2)
+            intermediate_tone = self.kernel.ToneSettings(shadow_contrast=-2)
             self.observe(runtime, node, tone=intermediate_tone)
             intermediate_ticket = runtime.demands[1]
             intermediate_result, _timings = runtime._analyze_payload(
@@ -1237,7 +1238,7 @@ class VectorscopeTests(unittest.TestCase):
 
             latest_tone = None
             for fit in (0, 1, 2, -1):
-                latest_tone = self.kernel.ToneSettings(fit=fit)
+                latest_tone = self.kernel.ToneSettings(shadow_contrast=fit)
                 self.observe(runtime, node, tone=latest_tone)
                 self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
                 self.assertEqual(scheduler._tasks[plot_key].resources, ())
@@ -1340,8 +1341,8 @@ class VectorscopeTests(unittest.TestCase):
             )
             route = {"owner_kind": "compositor", "capture_signature": "frame",
                      "source_signature": "source"}
-            original_tone = self.kernel.ToneSettings(fit=0)
-            edited_tone = self.kernel.ToneSettings(fit=1)
+            original_tone = self.kernel.ToneSettings(shadow_contrast=0)
+            edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
             with (patch.object(self.runtime.routes, "describe_vectorscope",
                                return_value=route),
                   patch.object(self.runtime, "capture_loaded_image", return_value=None)):
@@ -1393,7 +1394,7 @@ class VectorscopeTests(unittest.TestCase):
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        tone = self.kernel.ToneSettings(fit=0)
+        tone = self.kernel.ToneSettings(shadow_contrast=0)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe_appearance(runtime, node, tone=tone)
@@ -1446,7 +1447,7 @@ class VectorscopeTests(unittest.TestCase):
 
             previous_histogram = runtime.displays[1]
             previous_trace = trace
-            edited_tone = self.kernel.ToneSettings(fit=1)
+            edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
             runtime.tone_changed(node)
             edited_trace, status, error = dragging(edited_tone)
             self.assertEqual((status, error), ("current", None))
@@ -1714,7 +1715,7 @@ class VectorscopeTests(unittest.TestCase):
         scope = self.appearance_scope
         for peak in self.peaks:
             with self.subTest(peak=peak):
-                tone = self.kernel.ToneSettings(peak_nits=peak)
+                tone = self.kernel.ToneSettings()
                 peak_j = self.tone_scope.peak_j(tone)
                 maximum = 100. * self.kernel.prepare_tone(tone).target[-1]
                 positions = scope.lightness_position([0., 100., maximum], peak_j)
@@ -1736,7 +1737,7 @@ class VectorscopeTests(unittest.TestCase):
         offsets = step * np.arange(-3, 4)
         for peak in self.peaks:
             with self.subTest(peak=peak):
-                peak_j = self.tone_scope.peak_j(self.kernel.ToneSettings(peak_nits=peak))
+                peak_j = self.tone_scope.peak_j(self.kernel.ToneSettings())
                 left, near_left, before, center, after, near_right, right = (
                     self.appearance_scope.lightness_position(100. + offsets, peak_j)
                 )
@@ -1765,7 +1766,7 @@ class VectorscopeTests(unittest.TestCase):
         scope = self.appearance_scope
         for peak in self.peaks:
             with self.subTest(peak=peak):
-                peak_j = self.tone_scope.peak_j(self.kernel.ToneSettings(peak_nits=peak))
+                peak_j = self.tone_scope.peak_j(self.kernel.ToneSettings())
                 for level, row in ((0., 0), (100., 115), (100. * peak_j, 143)):
                     density = scope.analyze([[[level, 0., 0., 1.]]], peak_j).rgba[..., 3]
                     self.assertEqual(np.unravel_index(np.argmax(density), density.shape), (row, 0))
@@ -1779,7 +1780,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.tone_scope.peak_j(self.kernel.ToneSettings(peak_nits=nits))
+        low, high = (self.kernel.a02_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -1836,7 +1837,7 @@ class VectorscopeTests(unittest.TestCase):
         defaults = self.kernel.ToneSettings()
         for peak in self.peaks:
             with self.subTest(peak=peak):
-                tone = replace(defaults, peak_nits=peak, input_nits=(*defaults.input_nits[:2], peak))
+                tone = defaults
                 # J_A uses a 100-point scale, while plot coordinates are J_A / 100.
                 ja = 100. * self.tone_scope.peak_j(tone) * .999
                 samples = np.array(
@@ -1852,19 +1853,18 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_tone_histogram_uses_final_grade_chroma_and_lightness(self):
         pixels = np.array([[[.07, .03, .015, 1.], [.015, .12, .025, .5]]])
-        tone = self.kernel.ToneSettings(input_nits=(3., 80., 1200.))
+        tone = self.kernel.ToneSettings(input_ev=(1., .5, .25))
         settings = self.kernel.Settings(
             warp=self.kernel.Warp6Settings(
-                radial_spread=(35., -20., 25., -15., 30., -25.),
+                radial_density=(35., -20., 25., -15., 30., -25.),
             ),
             tone=tone,
-            adaptance=self.kernel.AdaptanceSettings(
-                targets=((12., -8.), (-10., 9.), (8., 11.), (-9., -7.)),
+            toning=self.kernel.ToningSettings(
+                targets=((12., -8.), (-10., 9.), (8., 11.), (-9., -7.), (4., 2.)),
             ),
             appearance=self.kernel.AppearanceSettings(
                 saturation_contrast=2.8,
-                shadow_chroma=1.2, highlight_chroma=-.8,
-                tone_crossover_width=.5,
+                saturation_stops=.4, sqrt_chroma_compression_strength=.5,
             ),
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -1889,7 +1889,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25],
                             [.4, .2, .1, 0.]]], dtype=np.float32)
         settings = self.kernel.Settings(
-            tone=self.kernel.ToneSettings(fit=1),
+            tone=self.kernel.ToneSettings(shadow_contrast=1),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=1.7),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -2006,230 +2006,70 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertNotIn(1, runtime.playback_inputs)
 
-    def test_warp_geometry_handles_reference_and_tone_centers(self):
+    def test_warp_handles_round_trip_at_all_five_toning_destinations(self):
         geometry = self.warp_geometry
-        prepare = importlib.import_module(self.kernel.__name__ + ".prepare")
-        expected_radius = prepare.saturation_position(.75 * prepare.saturation_value(.9))
-
-        warp = self.kernel.Warp6Settings(
-            radial_spread=(17.,) * 6,
-            radial_hue_offset=(5.,) * 6,
-            perpendicular_spread=(-11.,) * 6,
-            perpendicular_hue_offset=(8.,) * 6,
-        )
-        np.testing.assert_allclose(
-            geometry.radial_values(warp, 2, geometry.radial_point(warp, 2)),
-            (17., 5.), atol=1.e-10,
-        )
-
-        tone = self.kernel.ToneSettings(fit=1, peak_nits=2000.)
-        prepared_tone = prepare.prepare_tone(tone)
-        adaptance = self.kernel.AdaptanceSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.)))
-        view = geometry.web(warp, adaptance, tone)
-        np.testing.assert_allclose(
-            [np.linalg.norm(point) for point in view.reference],
-            expected_radius, atol=1.e-14,
-        )
-        neutral = geometry.web(self.kernel.Warp6Settings(), adaptance, tone)
-        np.testing.assert_allclose(neutral.corners, neutral.reference, atol=1.e-14)
-        np.testing.assert_array_equal(view.centers, neutral.centers)
-        self.assertFalse(view.centers.flags.writeable)
-        for tone_index, target in enumerate(adaptance.targets):
-            with self.subTest(tone_index=tone_index):
-                output_height = 100. * prepared_tone.target[tone_index + 1]
-                point = view.centers[tone_index]
-                np.testing.assert_allclose(
-                    point, self.appearance_scope.saturation_coordinates(output_height, target),
-                    atol=1.e-14,
-                )
-                np.testing.assert_allclose(
-                    geometry.center_values(tone_index, point, tone=tone), target, atol=1.e-12,
-                )
-
-    def test_warp_perpendicular_pairs_follow_midpoints_and_independent_axis(self):
-        geometry = self.warp_geometry
-        settings = self._grade_settings
-        warp = settings.warp
-        neutral = geometry.web(warp, settings.adaptance, settings.tone)
-        pairs = neutral.perpendicular_segments
-        self.assertEqual(pairs.shape, (6, 2, 2))
-        self.assertFalse(pairs.flags.writeable)
-        # Rotate the displayed radial vectors 90 degrees in the chart plane.
-        # A neutral diamond is 20% of the default spoke length from its midpoint.
-        tangent = .2 * np.column_stack((-neutral.corners[:, 1], neutral.corners[:, 0]))
-        for side, points in zip((-1, 1), pairs.transpose(1, 0, 2), strict=True):
-            np.testing.assert_allclose(points, .5 * neutral.corners + side * tangent, atol=1e-14)
-
-        radial_edit = replace(warp, radial_spread=(-45.,) * 6, radial_hue_offset=(20.,) * 6)
-        turned = geometry.web(radial_edit, settings.adaptance, settings.tone)
-        midpoints = .5 * turned.corners
-        np.testing.assert_allclose(turned.perpendicular_segments.mean(axis=1), midpoints, atol=1e-14)
-        np.testing.assert_allclose(turned.perpendicular_segments[:, 1] - midpoints, tangent, atol=1e-14)
-        edited = replace(radial_edit, perpendicular_spread=(50.,) * 6,
-                         perpendicular_hue_offset=(-15.,) * 6)
-        view = geometry.web(edited, settings.adaptance, settings.tone)
-        angle = np.deg2rad(-15.)
-        rotation = np.array(((np.cos(angle), -np.sin(angle)), (np.sin(angle), np.cos(angle))))
-        offsets = 1.5 * (tangent @ rotation.T)
-        for side, points in zip((-1, 1), view.perpendicular_segments.swapaxes(0, 1), strict=True):
-            np.testing.assert_allclose(points, midpoints + side * offsets, atol=1e-14)
+        warp = self.kernel.Warp6Settings(radial_density=(30., 20., 0., 0., 0., -40.),
+                                          radial_hue_offset=(15., -4., 8., -3., 5., 10.),
+                                          midpoint_hue=(20., 10., -10., -40., 60., 50.),
+                                          midpoint_density=(.1, .2, .3, -.4, -.2, .3))
+        targets = ((4., 2.), (3., 4.), (-2., -3.), (-2., 3.), (.5, 1.))
+        toning = self.kernel.ToningSettings(targets=targets)
+        web = geometry.web(warp, toning)
+        rect = (0., 0., 800., 800.)
+        for index, point in enumerate(web.centers):
+            np.testing.assert_allclose(geometry.center_values(index, point), targets[index], atol=1.e-12)
+            self.assertEqual(geometry.handle_at(rect, warp, index, 400.*(1.+point), 1.,
+                                                toning=toning), ("center", index))
+        for kind, points in (("radial", web.corners), ("midpoint", web.midpoints)):
+            self.assertFalse(points.flags.writeable)
             for index, point in enumerate(points):
-                endpoint = geometry.perpendicular_point(edited, index, side)
-                np.testing.assert_allclose(endpoint, point, atol=1e-14)
-                self.assertEqual(geometry.project_handle(edited, index, point, side), edited)
+                self.assertEqual(geometry.handle_at(rect, warp, None, 400.*(1.+point), 1.,
+                                                    toning=toning), (kind, index))
+                self.assertIs(geometry.project_handle(warp, index, point, midpoint=kind=="midpoint"), warp)
+        self.assertEqual(web.edges.shape, (12, 2, 2))
+        np.testing.assert_array_equal(web.edges[:,1], np.roll(web.edges[:,0], -1, axis=0))
+        with self.assertRaises(ValueError):
+            geometry.handle_at(rect, warp, 5, (0.,0.), 1., toning=toning)
+        for bad in ((np.nan,1.), (0.,), (1.,np.inf)):
+            with self.assertRaises(ValueError):
+                geometry.project_handle(warp, 0, bad)
 
-    def test_straight_warp_handle_drags_preserve_all_hues_at_spread_limits(self):
+    def test_midpoint_density_and_hue_are_relative_to_both_adjacent_anchors(self):
         geometry = self.warp_geometry
-        warp = self.kernel.Warp6Settings(radial_hue_offset=(13.5,) * 6,
-                                         perpendicular_hue_offset=(13.5,) * 6)
+        base = self.kernel.Warp6Settings(radial_density=(44., -36., 0., 0., 0., 0.),
+                                          radial_hue_offset=(10., -10., 0., 0., 0., 0.))
         for index in range(6):
-            tip = geometry.radial_point(warp, index)
-            for side in (None, -1, 1):
-                for factor in (1.05, 2.2):
-                    with self.subTest(index=index, side=side, factor=factor):
-                        if side is None:
-                            target = factor * tip
-                            field = "radial_spread"
-                        else:
-                            midpoint = .5 * tip
-                            start = geometry.perpendicular_point(warp, index, side)
-                            target = midpoint + factor * (start - midpoint)
-                            field = "perpendicular_spread"
-                        moved = geometry.project_handle(warp, index, target, side)
-                        self.assertGreater(moved.field(field)[index], warp.field(field)[index])
-                        self.assertEqual(moved.radial_hue_offset, warp.radial_hue_offset)
-                        self.assertEqual(moved.perpendicular_hue_offset, warp.perpendicular_hue_offset)
+            for density, hue in ((1.,90.),(-1.,-90.),(.35,15.)):
+                goal = replace(base, midpoint_density=(density,)*6, midpoint_hue=(hue,)*6)
+                point = geometry.midpoint_point(goal,index)
+                projected = geometry.project_handle(base, index, point, midpoint=True)
+                np.testing.assert_allclose(geometry.midpoint_point(projected, index), point, atol=1.e-7)
+                self.assertEqual(projected.radial_density, base.radial_density)
+                self.assertEqual(projected.radial_hue_offset, base.radial_hue_offset)
+                self.assertAlmostEqual(projected.midpoint_hue[index], hue)
+                self.assertAlmostEqual(projected.midpoint_density[index], density)
+                self.assertEqual(sum(bool(v) for v in projected.midpoint_density), 1)
 
-    def test_warp_diamond_clamps_without_moving_its_spoke(self):
-        geometry = self.warp_geometry
+    def test_warp_straight_drags_preserve_hue_and_obey_limits(self):
         warp = self.kernel.Warp6Settings()
-        index = 2
-        midpoint = .5 * geometry.radial_point(warp, index)
-        radial_point = geometry.radial_point(warp, index)
-        # Both targets exceed the tangent controls. The diamond clamps at its
-        # original midpoint rather than turning or resizing the radial spoke.
-        for side in (-1, 1):
-            with self.subTest(side=side):
-                start = geometry.perpendicular_point(warp, index, side)
-                tangent = start - midpoint
-                target = midpoint + 3. * tangent + .2 * np.array((-tangent[1], tangent[0]))
-                projected = geometry.project_handle(warp, index, target, side)
-                self.assertGreater(projected.perpendicular_spread[index],
-                                   warp.perpendicular_spread[index])
-                self.assertFalse(np.allclose(
-                    geometry.perpendicular_point(projected, index, side), target,
-                ))
-                np.testing.assert_array_equal(geometry.radial_point(projected, index), radial_point)
-                for field in ("radial_spread", "radial_hue_offset"):
-                    self.assertEqual(projected.field(field), warp.field(field))
-                for field in ("perpendicular_spread", "perpendicular_hue_offset"):
-                    before = warp.field(field)
-                    after = projected.field(field)
-                    self.assertEqual(after[:index] + after[index + 1:],
-                                     before[:index] + before[index + 1:])
-
-    def test_perpendicular_diamond_slides_at_certification_boundary(self):
-        geometry = self.warp_geometry
-        warp = self.kernel.Warp6Settings(exposure_stops=(.25,) * 6)
-        index = 0
-        for side in (-1, 1):
-            midpoint = .5 * geometry.radial_point(warp, index)
-            tangent = geometry.perpendicular_point(warp, index, side) - midpoint
-            normal = np.array((-tangent[1], tangent[0]))
-            # Increasing both controls first reaches the reported 66.56 limit.
-            # Swing farther around the spoke to cross the former switch from
-            # the combined candidate to the offset-only candidate.
-            targets = []
-            for offset in np.arange(62., 129., 1.):
-                angle = np.deg2rad(offset)
-                spread = min(offset, 90.)
-                targets.append(midpoint + (1. + spread / 100.) *
-                               (np.cos(angle) * tangent + np.sin(angle) * normal))
-
-            moves = [geometry.project_handle(warp, index, target, side) for target in targets]
-            for moved in moves:
-                self.assertTrue(self.kernel.certificate(moved))
-                self.assertEqual(replace(
-                    moved, perpendicular_spread=(0.,) + moved.perpendicular_spread[1:],
-                    perpendicular_hue_offset=(0.,) + moved.perpendicular_hue_offset[1:],
-                ), warp)
-            spreads = [moved.perpendicular_spread[index] for moved in moves]
-            offsets = [moved.perpendicular_hue_offset[index] for moved in moves]
-            # A one-degree pointer step used to reset the spread by ~66 points.
-            self.assertLess(np.max(np.abs(np.diff(spreads))), 6.)
-            self.assertLess(np.max(np.abs(np.diff(offsets))), 6.)
-            self.assertGreater(max(offsets) - offsets[0], 8.)
-            for i in range(len(targets) - 1, -1, -8):
-                self.assertEqual(geometry.project_handle(warp, index, targets[i], side), moves[i])
-
-    def test_perpendicular_diamond_routes_around_the_minimum_spread(self):
-        geometry = self.warp_geometry
-        warp = self.kernel.Warp6Settings()
-        index = 0
-        for side in (-1, 1):
-            midpoint = .5 * geometry.radial_point(warp, index)
-            tangent = geometry.perpendicular_point(warp, index, side) - midpoint
-            at_center = geometry.project_handle(warp, index, midpoint, side)
-            self.assertEqual(at_center.perpendicular_spread[index], -95.)
-            self.assertEqual(at_center.perpendicular_hue_offset[index],
-                             warp.perpendicular_hue_offset[index])
-
-            # Cross the midpoint and keep dragging behind it. An exact
-            # crossing must take a reproducible arc rather than flip 90° at
-            # the first pointer event beyond the midpoint.
-            targets = [midpoint - distance * tangent for distance in np.linspace(0., .25, 101)]
-            moves = [geometry.project_handle(warp, index, target, side) for target in targets]
-            self.assertTrue(all(self.kernel.certificate(moved) for moved in moves))
-            offsets = [moved.perpendicular_hue_offset[index] for moved in moves]
-            self.assertLess(np.max(np.abs(np.diff(offsets))), 6.)
-            self.assertGreater(abs(offsets[-1]), 10.)
-            for i in range(len(targets) - 1, -1, -20):
-                self.assertEqual(geometry.project_handle(warp, index, targets[i], side), moves[i])
-
-    def test_perpendicular_diamond_stays_continuous_at_an_aligned_drag(self):
-        geometry = self.warp_geometry
-        index = 5
-        warp = self.kernel.Warp6Settings(perpendicular_hue_offset=(0.,) * 5 + (70.,))
-        midpoint = .5 * geometry.radial_point(warp, index)
-        for side in (-1, 1):
-            tangent = geometry.perpendicular_point(warp, index, side) - midpoint
-            normal = np.array((-tangent[1], tangent[0]))
-            target = midpoint + 1.9 * tangent
-            aligned = geometry.project_handle(warp, index, target, side)
-            for sign in (-1., 1.):
-                nearby = geometry.project_handle(warp, index, target + sign * 1.e-7 * normal, side)
-                self.assertAlmostEqual(nearby.perpendicular_spread[index],
-                                       aligned.perpendicular_spread[index], delta=.001)
-                self.assertAlmostEqual(nearby.perpendicular_hue_offset[index],
-                                       aligned.perpendicular_hue_offset[index], delta=.001)
-
-    def test_warp_picks_diamonds_and_spoke_tip_independently(self):
-        geometry = self.warp_geometry
-        settings = self._grade_settings
-        rect = (18., 41., 400., 400.)
-        view = geometry.web(settings.warp, settings.adaptance, settings.tone)
-
-        def hit(point, tone_index=None):
-            mouse = np.array(rect[:2]) + .5 * np.array(rect[2:]) * (1. + point)
-            return geometry.handle_at(
-                rect, settings.warp, tone_index, mouse, 1.,
-                adaptance=settings.adaptance, tone=settings.tone,
-            )
-
-        for index, center in enumerate(view.centers):
-            self.assertIsNone(hit(center))
-            self.assertEqual(hit(center, index), ("center", index, None))
-        for index, (minus, plus) in enumerate(view.perpendicular_segments):
-            self.assertEqual(hit(minus), ("perpendicular", index, -1))
-            self.assertEqual(hit(plus), ("perpendicular", index, 1))
-            self.assertIsNone(hit(.5 * (minus + plus)))
-            self.assertIsNone(hit(.25 * minus + .75 * plus))
-            self.assertEqual(hit(view.corners[index]), ("radial", index, None))
+        g = self.warp_geometry
+        for i in range(6):
+            for scale, expected in ((0., -95.), (3., 150.)):
+                moved = g.project_handle(warp, i, scale * g.radial_point(warp, i))
+                self.assertEqual(moved.radial_hue_offset, warp.radial_hue_offset)
+                self.assertEqual(moved.radial_density[i], expected)
+                mid = g.project_handle(warp, i, scale * g.midpoint_point(warp, i), midpoint=True)
+                self.assertEqual(mid.midpoint_hue, warp.midpoint_hue)
+                self.assertEqual(mid.midpoint_density[i], -1. if scale == 0. else 1.)
+            moved = g.project_handle(warp, i, g.radial_point(warp, (i+1)%6))
+            self.assertLess(moved.radial_hue_offset[i], 60.)
+            self.assertGreater(moved.radial_hue_offset[i], 59.)
+            self.assertEqual(moved.midpoint_hue, warp.midpoint_hue)
 
     def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
         size = 65
-        tone_target = (0., .2, .5, .8, 1.)
-        heights = np.array((15., -35., 65., -90.))
+        anchors = np.asarray(self.warp_scope.TONING_J)
+        heights = np.r_[anchors[0], (anchors[1:4]+anchors[:3])*.5] * [1.,-1.,1.,-1.]
         directions = np.array(((0., 1.), (0., -1.), (1., 0.), (-1., 0.)))
         raw_saturation = .35
         ab = raw_saturation * np.abs(heights[:, None]) * directions
@@ -2238,15 +2078,15 @@ class VectorscopeTests(unittest.TestCase):
         colors = np.array(((.2, .4, .8), (.2, .5, .1), (.9, .3, .1), (.6, .2, .6)))
         rgb = self.linear_pixels(colors, weights)[..., :3]
         traces = self.warp_scope.analyze(
-            rgb, appearance, tone_target, "Linear Rec.709", size=size,
+            rgb, appearance, "Linear Rec.709", size=size,
         )
-        self.assertEqual(len(traces), 5)
+        self.assertEqual(len(traces), 6)
         compressed = self.appearance_scope.saturation_position(raw_saturation)
         low, high = (int(.5 * size * (1. + offset)) for offset in (-compressed, compressed))
         center = size // 2
         # Every sample after S lies exactly on a midpoint and belongs to the upper band.
         bins = ((center, low), (center, high), (high, center), (low, center))
-        all_pixels = traces[4]
+        all_pixels = traces[5]
         peak_densities = []
         for trace, peak, color in zip(traces[:4], bins, colors, strict=True):
             self.assertEqual(trace.shape, (size, size, 4))
@@ -2267,15 +2107,15 @@ class VectorscopeTests(unittest.TestCase):
                          [1., 2., 3., -1.], [1., np.nan, 3., 1.], [1., 2., 3., 1.]]])
         rgb = np.ones((1, 6, 3))
         rgb[0, -1, 2] = np.inf
-        args = ((0., .2, .5, .8, 1.), "Linear Rec.709")
+        args = ("Linear Rec.709",)
         traces = self.warp_scope.analyze(rgb, cam, *args, size=size)
         expected = self.warp_scope.analyze(rgb[:, :2], cam[:, :2], *args, size=size)
         np.testing.assert_array_equal(traces, expected)
         center = size // 2
         self.assertGreater(traces[0][-1, center, 3], 0.)
         self.assertGreater(traces[0][center, center, 3], 0.)
-        self.assertFalse(np.any(traces[1:4]))
-        np.testing.assert_array_equal(traces[0], traces[4])
+        self.assertFalse(np.any(traces[1:5]))
+        np.testing.assert_array_equal(traces[0], traces[5])
 
     def test_warp_scope_reuses_capture_when_switching_stage_and_refreshes_current(self):
         pixels = np.array([[[.18, .04, .02, 1.], [.02, .1, .4, .5]]],
@@ -2306,7 +2146,7 @@ class VectorscopeTests(unittest.TestCase):
             current = self.observe_warp(runtime, node)
             self.assertEqual((current.status, current.error), ("current", None))
             self.assertIsNotNone(current.warp)
-            self.assertEqual(len(current.warp), 5)
+            self.assertEqual(len(current.warp), 6)
             self.assertIsNone(current.rgba)
             self.assertIs(self.observe_warp(runtime, node).warp, current.warp)
             self.assertEqual(analyze.call_count, 1)
@@ -2332,13 +2172,13 @@ class VectorscopeTests(unittest.TestCase):
                           dtype=np.float32)
         settings = self.kernel.Settings(
             linear=self.kernel.LinearSettings(exposure=2.),
-            warp=self.kernel.Warp6Settings(radial_spread=(20., 0., 0., 0., 0., 0.)),
-            tone=self.kernel.ToneSettings(fit=2, peak_nits=2000),
+            warp=self.kernel.Warp6Settings(radial_density=(20., 0., 0., 0., 0., 0.)),
+            tone=self.kernel.ToneSettings(shadow_contrast=2, input_ev=(0., 0., 1.)),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
         )
         result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value
         identity = self.kernel.Settings(
-            tone=self.kernel.ToneSettings(peak_nits=2000),
+            tone=self.kernel.ToneSettings(input_ev=(0., 0., 1.)),
         )
         expected_appearance = self.kernel.prepare(identity).appearance_from_rgb(pixels)
         np.testing.assert_array_equal(

@@ -49,44 +49,19 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertTrue(self.geometry.contains(box["scope"], (x + 1, y + 1)))
         self.assertLess(box["exposure"][0] + box["exposure"][2], x)
 
-    def test_tone_layout_has_side_by_side_plots_and_edge_controls(self):
-        for width, height, scale in ((1200, 900, 1.), (304, 256, 1.), (608, 512, 2.)):
-            with self.subTest(width=width, height=height, scale=scale):
-                box = self.geometry.layout("TONE", width, height, scale)
-                self.assertIsNotNone(box)
-                for name in ("appearance", "curve", "curve_title", "exposure",
-                             "exposure_track", "fit", "fit_track", "peak"):
-                    self.assertIn(name, box)
-                appearance, curve = box["appearance"], box["curve"]
-                self.assertNotIn("before", box)
-                self.assertNotIn("after", box)
-                self.assertEqual(appearance[3], curve[3])
-                self.assertGreaterEqual(appearance[0], box["rect"][0])
-                self.assertEqual(appearance[1], curve[1])
-                self.assertAlmostEqual(curve[0] - appearance[0] - appearance[2], 34 * scale)
-                self.assertGreaterEqual(curve[2], 84 * scale)
-                self.assertGreaterEqual(curve[3], 74 * scale)
-
-                curve_x, curve_y, curve_width, curve_height = curve
-                curve_right = curve_x + curve_width
-                curve_top = curve_y + curve_height
-                self.assertEqual(box["exposure_track"],
-                                 ((curve_x, curve_y), (curve_right, curve_y)))
-                self.assertEqual(box["fit_track"],
-                                 ((curve_right, curve_y), (curve_right, curve_top)))
-                self.assertEqual(box["exposure"][1] + box["exposure"][3], curve_y)
-                self.assertEqual(box["exposure"][0], curve_x)
-                self.assertEqual(box["exposure"][2], curve_width)
-                self.assertEqual(box["fit"][0], curve_right)
-                self.assertEqual(box["fit"][1], curve_y)
-                self.assertEqual(box["fit"][3], curve_height)
-
-                title, peak = box["curve_title"], box["peak"]
-                self.assertEqual(title[1], peak[1])
-                self.assertEqual(title[3], peak[3])
-                self.assertAlmostEqual(title[0] + title[2] + 6 * scale, peak[0])
-                self.assertLessEqual(peak[0] + peak[2],
-                                     box["rect"][0] + box["rect"][2] - 12 * scale)
+    def test_tone_layout_has_two_plots_and_independent_controls(self):
+        for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (2048, 1600, 2.)):
+            box = self.geometry.layout("TONE", width, height, scale)
+            sliders = [box[name] for name in self.geometry.TONE_RAILS]
+            self.assertEqual(len(sliders), 8)
+            self.assertEqual(set(self.geometry.TONE_RAILS), set(self.settings.TONE_LIMITS)
+                             | (set(self.settings.APPEARANCE_LIMITS) - {"saturation_knee"}))
+            for rect in sliders:
+                self.assertGreaterEqual(rect[1], box["status"][1] + box["status"][3])
+                self.assertLess(rect[1] + rect[3], box["exposure"][1])
+            for (a,b,w,h), (x,y,u,v) in combinations([*sliders,box["curve"],box["appearance"]], 2):
+                self.assertTrue(a+w <= x or x+u <= a or b+h <= y or y+v <= b)
+            self.assertEqual(box["exposure"][2], box["curve"][2])
 
     def output_boxes(self):
         for width, height, scale, size in (
@@ -109,9 +84,9 @@ class GizmoGeometryTests(unittest.TestCase):
                 self.assertGreater(plot_height, 0.)
                 self.assertEqual(box["output_title"][0], box["rect"][0] + 12 * scale)
                 self.assertTrue(self.geometry.contains(box["rect"], (x, y)))
-                self.assertEqual(set(box["output_values"]), set(self.settings.OUTPUT_LIMITS) - {"roll_off"})
+                self.assertEqual(set(box["output_values"]), set(self.settings.OUTPUT_LIMITS) - {"shared_limit"})
                 column = (*box["output_headers"].values(), *box["output_labels"].values(),
-                          *box["output_values"].values(), box["roll_off_title"], box["roll_off"])
+                          *box["output_values"].values(), box["shared_limit_title"], box["shared_limit"])
                 buttons_top = max(b + h for _, b, _, h in (box["limit_to_gamut"], box["affected_only"]))
                 for left, bottom, width, height in column:
                     self.assertGreater(left, x + plot_width)
@@ -120,13 +95,13 @@ class GizmoGeometryTests(unittest.TestCase):
                     self.assertLessEqual(left + width, box["rect"][0] + box["rect"][2])
                 for (a, b, w, h), (c, d, u, v) in combinations(column, 2):
                     self.assertTrue(a + w <= c or c + u <= a or b + h <= d or d + v <= b)
-                for left, bottom, width, height in (*box["output_values"].values(), box["roll_off_title"]):
+                for left, bottom, width, height in (*box["output_values"].values(), box["shared_limit_title"]):
                     point = left + width / 2, bottom + height / 2
                     self.assertIsNone(self.output_geometry.control_at(
                         box, "Linear Rec.709", self.settings.OutputSettings(), point))
 
     def test_output_guides_use_native_white_and_rgb_secondaries(self):
-        settings = self.settings.OutputSettings(cyan_limit=1.5, magenta_limit=1.5, yellow_limit=1.5)
+        settings = self.settings.OutputSettings(shared_limit=1.5)
         for box in self.output_boxes():
             rect, scale = box["output"], box["scale"]
             x, y, width, height = rect
@@ -171,7 +146,7 @@ class GizmoGeometryTests(unittest.TestCase):
                 for threshold, limit in ((.8, 1.), (1., 1.), (0., 1.), (.8, 2.), (0., 2.), (.98, 1.02)):
                     settings = self.settings.OutputSettings(
                         cyan_threshold=threshold, magenta_threshold=threshold, yellow_threshold=threshold,
-                        cyan_limit=limit, magenta_limit=limit, yellow_limit=limit)
+                        shared_limit=limit)
                     disabled = replace(settings, limit_to_gamut=False)
                     for guide in geometry.guides(rect, space, settings, scale):
                         if threshold == limit == 1.:
@@ -197,7 +172,8 @@ class GizmoGeometryTests(unittest.TestCase):
                                 axis = np.subtract(end, start)
                                 self.assertAlmostEqual(np.dot(np.subtract(tick.end, tick.start), axis), 0.)
                                 self.assertAlmostEqual(np.dot(np.subtract(tick.center, tick.anchor), axis), 0.)
-                                drag = partial(geometry.drag_value, rect, space, tick.field, value, scale=scale)
+                                drag = partial(geometry.drag_value, rect, space, tick.field, value, scale=scale,
+                                               ray=guide.name if tick is guide.limit else None)
                                 self.assertEqual(drag(0., 0.), value)
                                 self.assertAlmostEqual(drag(-axis[1], axis[0]), value)
                                 low, high = self.settings.OUTPUT_LIMITS[tick.field]
@@ -234,29 +210,25 @@ class GizmoGeometryTests(unittest.TestCase):
                                 press = tuple(map(round, tick.center))
                                 self.assertEqual(geometry.control_at(box, space, settings, press), tick.field)
 
-    def test_output_roll_off_uses_logarithmic_horizontal_motion(self):
+    def test_output_shared_limit_uses_linear_motion_and_moves_all_ticks(self):
         geometry = self.output_geometry
         settings = self.settings.OutputSettings()
-        self.assertEqual(settings.roll_off, 1.2)
         for box in self.output_boxes():
-            rect, scale = box["roll_off"], box["scale"]
-            x, y, width, height = rect
-            for value, position in ((.5, 0.), (1.2, math.log(2.4, 8)), (math.sqrt(2.), .5), (4., 1.)):
-                self.assertAlmostEqual(geometry.roll_off_position(value), position)
-                point = round(x + width * position), round(y + height / 2)
-                hit = partial(geometry.control_at, box, "ACEScg", point=point)
-                self.assertEqual(hit(settings), "roll_off")
-                self.assertIsNone(hit(replace(settings, limit_to_gamut=False)))
-                drag = partial(geometry.drag_value, rect, "ACEScg", "roll_off", value, scale=scale)
-                self.assertEqual(drag(0., 150.), value)
-                self.assertAlmostEqual(drag((.5 - position) * width, -30.), math.sqrt(2.))
-                self.assertEqual(drag(-width, 0.), .5)
-                self.assertEqual(drag(width, 0.), 4.)
+            rect, scale = box["shared_limit"], box["scale"]
+            for value in (1., 1.25, 1.5, 2.):
+                self.assertEqual(geometry.shared_limit_position(value), value-1.)
+                moved = geometry.drag_value(rect, "ACEScg", "shared_limit", 1.,
+                                            (value-1.) * rect[2], -80., scale)
+                self.assertAlmostEqual(moved, value)
+                guides = geometry.guides(box["output"], "ACEScg", replace(settings, shared_limit=moved), scale)
+                self.assertEqual([g.limit.field for g in guides], ["shared_limit"] * 3)
+                for g in guides:
+                    self.assertEqual(g.boundary == g.limit.anchor, value == 1.)
 
     def test_output_highlights_follow_the_tick_and_dim_when_disabled(self):
         display = self.display
         box = self.geometry.layout("OUTPUT", 304, 256)
-        settings = self.settings.OutputSettings(magenta_threshold=1., magenta_limit=1., roll_off=2.3456)
+        settings = self.settings.OutputSettings(magenta_threshold=1., shared_limit=1.)
         guide = self.output_geometry.guides(box["output"], "ACEScg", settings, 1.)[1]
 
         def render(active=None, enabled=True):
@@ -282,10 +254,9 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(space.kwargs["align"], 1.)
         self.assertGreater(space.args[1] - space.args[5], title.args[1] + title.args[5])
         self.assertIn("Threshold", values)
-        self.assertIn("Limit", values)
-        self.assertIn("Roll-off", values)
+        self.assertIn("Shared Limit", values)
         self.assertEqual([v for v in values if len(v) == 5 and v[1] == "."],
-                         ["0.800", "1.000", "1.000", "1.000", "0.800", "1.000", "2.346"])
+                         ["0.800", "1.000", "0.800", "1.000"])
         tick = guide.threshold
         for a, b in ((guide.origin, guide.boundary), (tick.start, tick.end)):
             color, width = stroke(normal, a, b)
@@ -301,12 +272,12 @@ class GizmoGeometryTests(unittest.TestCase):
         highlighted = [call.args for call in hover.text.call_args_list if call.args[4] == display._PALETTE["M"]]
         self.assertEqual([args[0] for args in highlighted], ["M", "1.000"])
         self.assertEqual(highlighted[1][1], box["output_values"][tick.field][0])
-        x, y, width, height = box["roll_off"]
-        notch = x + math.log(2.4, 8) * width
+        x, y, width, height = box["shared_limit"]
+        notch = x
         self.assertTrue(any(math.isclose(a[0], notch) and a[0] == b[0] and y <= a[1] < b[1] <= y + height
                             for call in normal.lines.call_args_list if len(call.args[0]) == 2
                             for a, b in [call.args[0]]))
-        self.assertGreater(render("roll_off").circle.call_args.args[1], normal.circle.call_args.args[1])
+        self.assertGreater(render("shared_limit").circle.call_args.args[1], normal.circle.call_args.args[1])
         self.assertLess(disabled.circle.call_args.args[2][3], normal.circle.call_args.args[2][3])
 
     def test_output_underlines_only_the_active_number_at_its_rendered_width(self):
@@ -335,53 +306,32 @@ class GizmoGeometryTests(unittest.TestCase):
                         ((x, underline_y), (x + text_width, underline_y)), color, scale,
                     )
             render(None).assert_not_called()
-            render("roll_off").assert_not_called()
-            render("cyan_limit", enabled=False).assert_not_called()
+            render("shared_limit").assert_not_called()
+            render("shared_limit", enabled=False).assert_not_called()
 
-    def test_tone_curve_uses_selected_peak_as_both_axis_maxima(self):
-        rect = (10., 20., 400., 240.)
-        for peak in (500., 1000., 2000., 4000.):
-            with self.subTest(peak=peak):
-                tone = self.settings.ToneSettings(peak_nits=peak)
-                maximum = self.geometry.tone_peak_j(tone)
-                point = self.geometry.curve_point(rect, maximum, maximum, maximum)
-                self.assertEqual(point, (410., 260.))
+    def test_exact_tone_at_all_drag_targets_and_fixed_white(self):
+        for ev in ((0., 0., 0.), (-1., .5, -1.), (2., -.25, 1.)):
+            tone = self.settings.ToneSettings(input_ev=ev, shadow_contrast=.8)
+            model = self.geometry.tone_model(tone)
+            sources, targets = self.geometry.tone_anchor_levels(model)
+            self.assertEqual(sources[2], 1.)
+            self.assertEqual(targets[2], 1.)
+            self.assertEqual(self.geometry.tone_peak_j(tone), targets[-1])
+            np.testing.assert_allclose(model.remap(sources*100.), targets*100., atol=1e-10)
 
-    def test_saturation_pivot_uses_appearance_axis_at_each_size(self):
-        default = self.settings.AppearanceSettings().saturation_pivot
-        self.assertEqual(default, .5)
-        values = (.01, default, .99)
-        for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (1600, 1200, 2.)):
-            with self.subTest(width=width, height=height, scale=scale):
-                rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
-                x, y, plot_width, plot_height = rect
-                for value in values:
-                    appearance = self.settings.AppearanceSettings(saturation_pivot=value)
-                    marker = self.geometry.saturation_pivot_point(rect, value)
-                    self.assertAlmostEqual(marker[0], x + plot_width * value)
-                    self.assertEqual(marker[1], y)
-                    guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
-                    self.assertEqual(guide_x, marker[0])
-                    direction = 1. if value <= .5 else -1.
-                    hit = self.geometry.saturation_pivot_hit
-                    self.assertEqual(hit(rect, appearance, marker, scale), "handle")
-                    self.assertEqual(hit(rect, appearance, (marker[0], y - 4 * scale), scale), "handle")
-                    near_guide = marker[0] + direction * 4 * scale, y + plot_height / 2
-                    self.assertEqual(hit(rect, appearance, near_guide, scale), "segment")
-                    for point in ((marker[0] + direction * 6 * scale, y + plot_height / 2),
-                                  (marker[0], y + plot_height + scale)):
-                        self.assertIsNone(hit(rect, appearance, point, scale))
-
-    def test_saturation_pivot_guide_splits_spreads_and_contrast_at_the_marker(self):
-        rect = (10., 20., 180., 90.)
-        for pivot in (.01, .5, .99):
-            appearance = self.settings.AppearanceSettings(saturation_pivot=pivot)
-            guide = self.geometry.saturation_pivot_guide_x(rect, appearance)
-            handle = self.geometry.saturation_pivot_point(rect, pivot)
-            self.assertEqual(guide, handle[0])
-            regions = self.geometry.appearance_gain_regions(rect, guide, 55.)
-            self.assertEqual(regions["linear_spreads"][2], guide - rect[0])
-            self.assertEqual(regions["saturation_contrast"][0], guide)
+    def test_saturation_knee_tracks_appearance_and_pivot_stays_fixed(self):
+        g = self.geometry
+        for scale in (1., 2.):
+            rect = g.layout("TONE", 1800, 1200, scale)["appearance"]
+            x,y,w,h = rect
+            for value in (0., .25, .65, .95):
+                settings = self.settings.AppearanceSettings(saturation_knee=value)
+                marker = g.knee_point(rect, value)
+                self.assertEqual(marker, (x+w*value,y))
+                for offset, field in ((value,"saturation_knee"), (.13,"linear_spreads"), (.82,"saturation_contrast")):
+                    self.assertEqual(g.appearance_control_at(rect, settings, 1.5,
+                                                             (x+w*offset,y+.4*h), scale), field)
+                self.assertIsNone(g.appearance_control_at(rect, settings, 1.5, (x,y-15*scale), scale))
 
     def test_shared_scale_uses_axis_lengths_and_stops_at_first_limit(self):
         drag = self.geometry.drag_linear_spreads
@@ -392,299 +342,39 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(drag((-100., -100.), 80., 80.), (-100., -100.))
         self.assertEqual(drag((150., 0.), 80., 80.), (150., 0.))
 
-    def test_saturation_pivot_drag_clamps_to_finite_range(self):
-        rect = (10., 20., 180., 90.)
-        point = self.geometry.saturation_pivot_point
-        drag = self.geometry.drag_saturation_pivot
-        default = self.settings.AppearanceSettings().saturation_pivot
-        for start in (.01, default, .99):
-            for end in (.01, default, .99):
-                with self.subTest(start=start, end=end):
-                    self.assertAlmostEqual(drag(rect, start, point(rect, end)[0] - point(rect, start)[0]), end)
-        self.assertEqual(drag(rect, default, -180.), .01)
-        self.assertEqual(drag(rect, default, 180.), .99)
-        self.assertEqual(drag(rect, default, 0.), default)
-
-    def test_tone_crossover_width_uses_quarter_to_two_times_range(self):
-        rect = (10., 20., 180., 90.)
-        scale = 1.
-        width_range = self.geometry.TONE_CROSSOVER_WIDTH_RANGE
-        self.assertEqual(width_range, (.25, 2.))
-        self.assertEqual(self.settings.AppearanceSettings().tone_crossover_width, 1.)
-        points = [self.geometry.tone_crossover_width_point(rect, value, scale)[0]
-                  for value in width_range]
-        midpoint = self.geometry.tone_crossover_width_point(rect, 1., scale)[0]
-        self.assertAlmostEqual(midpoint, sum(points) / 2.)
-        drag = self.geometry.drag_tone_crossover_width
-        for start in width_range + (1.,):
-            for end in width_range + (1.,):
-                x0 = self.geometry.tone_crossover_width_point(rect, start, scale)[0]
-                x1 = self.geometry.tone_crossover_width_point(rect, end, scale)[0]
-                self.assertAlmostEqual(drag(rect, start, x1 - x0, scale), end)
-        self.assertEqual(drag(rect, 1., -500., scale), .25)
-        self.assertEqual(drag(rect, 1., 500., scale), 2.)
-
-    def test_tone_crossover_uses_normalized_output_lightness_for_position_and_drag(self):
-        tone = self.settings.ToneSettings(peak_nits=2000.)
-        appearance = self.settings.AppearanceSettings()
-        self.assertEqual(appearance.tone_crossover, .45)
-        rect = self.geometry.layout("TONE", 1200, 900)["appearance"]
-        peak_j = self.geometry.tone_peak_j(tone)
-        point = self.geometry.tone_crossover_point
-        marker, pinned = point(rect, peak_j, appearance.tone_crossover)
-        self.assertFalse(pinned)
-        expected_y = rect[1] + self.appearance_scope.lightness_position(45., peak_j) * rect[3]
-        self.assertAlmostEqual(marker[1], expected_y)
-        for target in (.1, .45, 1., 1.4):
-            end, _ = point(rect, peak_j, target)
-            actual = self.geometry.drag_tone_crossover(
-                rect, peak_j, appearance.tone_crossover, end[1] - marker[1],
-            )
-            self.assertAlmostEqual(actual, target)
-
-    def test_tone_crossover_pins_above_peak_and_clamps_drag_to_range(self):
-        rect = self.geometry.layout("TONE", 1200, 900)["appearance"]
-        peak_j = 1.3
-        point = self.geometry.tone_crossover_point
-        drag = self.geometry.drag_tone_crossover
-        marker, pinned = point(rect, peak_j, 1.4)
-        self.assertTrue(pinned)
-        self.assertEqual(marker, (rect[0], rect[1] + rect[3]))
-        moved = drag(rect, peak_j, 1.4, -12.)
-        self.assertGreaterEqual(moved, .1)
-        self.assertLess(moved, peak_j)
-        self.assertFalse(point(rect, peak_j, moved)[1])
-        self.assertEqual(drag(rect, peak_j, .1, -1000.), .1)
-        self.assertEqual(drag(rect, peak_j, 1.4, 1000.), 1.4)
-        self.assertEqual(drag(rect, 2., .45, 1000.), 1.4)
-
-    def test_appearance_crossover_hit_priority_prefers_tone_handle_at_intersection(self):
-        tone = self.settings.ToneSettings()
-        peak_j = self.geometry.tone_peak_j(tone)
-        appearance = self.settings.AppearanceSettings(saturation_pivot=.01)
-        rect = self.geometry.layout("TONE", 1200, 900)["appearance"]
-        marker, pinned = self.geometry.tone_crossover_point(
-            rect, peak_j, appearance.tone_crossover,
-        )
-        self.assertFalse(pinned)
-        self.assertEqual(
-            self.geometry.appearance_control_at(rect, appearance, peak_j, marker, 1.),
-            "tone_crossover",
-        )
-        saturation = self.geometry.saturation_pivot_point(rect, appearance.saturation_pivot)
-        self.assertEqual(
-            self.geometry.appearance_control_at(
-                rect, appearance, peak_j, (saturation[0], marker[1]), 1.,
-            ),
-            "tone_crossover",
-        )
-        other = replace(appearance, saturation_pivot=.7)
-        other_marker, _ = self.geometry.tone_crossover_point(
-            rect, peak_j, other.tone_crossover,
-        )
-        saturation_x = self.geometry.saturation_pivot_guide_x(rect, other)
-        self.assertEqual(
-            self.geometry.appearance_control_at(
-                rect, other, peak_j, (saturation_x, other_marker[1]), 1.,
-            ),
-            "saturation_pivot",
-        )
-
-    def test_appearance_gain_hover_regions_and_horizontal_priority(self):
-        for width, height, scale in ((304, 256, 1.), (1200, 900, 1.), (1600, 1200, 2.)):
-            with self.subTest(width=width, height=height, scale=scale):
-                tone = self.settings.ToneSettings()
-                peak_j = self.geometry.tone_peak_j(tone)
-                appearance = self.settings.AppearanceSettings(saturation_pivot=.5)
-                rect = self.geometry.layout("TONE", width, height, scale)["appearance"]
-                x, y, plot_width, plot_height = rect
-                saturation_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
-                (_, tone_y), _ = self.geometry.tone_crossover_point(
-                    rect, peak_j, appearance.tone_crossover,
-                )
-                strips = self.geometry.appearance_gain_strips(rect, tone_y, scale)
-                self.assertAlmostEqual(strips["shadow_chroma"][3], plot_height * .12)
-                self.assertAlmostEqual(strips["highlight_chroma"][3], plot_height * .12)
-                guide_clearance = 6 * scale
-                body_y = max(
-                    (y + plot_height * .25, y + plot_height * .75),
-                    key=lambda candidate: abs(candidate - tone_y),
-                )
-                left_area = (saturation_x - guide_clearance, body_y)
-                right_area = (saturation_x + guide_clearance, body_y)
-                self.assertEqual(self.geometry.appearance_control_at(
-                    rect, appearance, peak_j, left_area, scale,
-                ), "linear_spreads")
-                self.assertEqual(self.geometry.appearance_control_at(
-                    rect, appearance, peak_j, right_area, scale,
-                ), "saturation_contrast")
-                handle_x = self.geometry.saturation_pivot_point(
-                    rect, appearance.saturation_pivot,
-                )[0]
-                self.assertEqual(
-                    self.geometry.appearance_control_at(
-                        rect, appearance, peak_j, (handle_x, body_y), scale,
-                    ),
-                    "saturation_pivot",
-                )
-
-                # Moving vertically through the plot body preserves the horizontal selection.
-                right_body = (right_area[0], y + plot_height * .85)
-                self.assertEqual(self.geometry.appearance_control_at(
-                    rect, appearance, peak_j, right_body, scale,
-                ), "saturation_contrast")
-                top_strip = (right_area[0], y + plot_height * .9)
-                self.assertEqual(
-                    self.geometry.appearance_control_at(
-                        rect, appearance, peak_j, top_strip, scale,
-                    ),
-                    "highlight_chroma",
-                )
-                bottom_strip = (left_area[0], y + plot_height * .1)
-                self.assertEqual(
-                    self.geometry.appearance_control_at(
-                        rect, appearance, peak_j, bottom_strip, scale,
-                    ),
-                    "shadow_chroma",
-                )
-
-                self.assertEqual(
-                    self.geometry.appearance_control_at(
-                        rect, appearance, peak_j,
-                        (saturation_x, y + plot_height * .5), scale,
-                    ),
-                    "saturation_pivot",
-                )
-                self.assertEqual(
-                    self.geometry.appearance_control_at(
-                        rect, appearance, peak_j, (x + 12 * scale, tone_y), scale,
-                    ),
-                    "tone_crossover",
-                )
-
-    def test_appearance_gain_edge_strips_hide_when_tone_guide_intersects_edge(self):
-        rect = self.geometry.layout("TONE", 1200, 900)["appearance"]
-        strips = self.geometry.appearance_gain_strips(rect, rect[1] + rect[3] - 3., 1.)
-        self.assertNotIn("highlight_chroma", strips)
-        self.assertIn("shadow_chroma", strips)
-
-    def test_appearance_draws_background_grid_trace_and_crossover_guides(self):
-        tone = self.settings.ToneSettings()
-        appearance = self.settings.AppearanceSettings()
-        box = self.geometry.layout("TONE", 1200, 900)
-        rect = box["appearance"]
-        x, y, width, height = rect
-        peak_j = self.geometry.tone_peak_j(tone)
-        trace = self.appearance_scope.analyze([[[75., 5., 5., 1.]]], peak_j)
-        state = SimpleNamespace(appearance=trace, appearance_status="current",
-                                tone_histogram=None)
-        draw = Mock()
+    def test_tone_draws_knee_curve_and_editable_rails(self):
         display = self.display
-        colors = display._PALETTE
-        with (patch.multiple(display, _fill=draw.fill, _lines=draw.lines, _circle=draw.circle,
-                             _text=draw.text, _draw_trace=draw.trace),
+        settings = self.kernel.Settings()
+        box = self.geometry.layout("TONE", 1200, 900)
+        with (patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(),
+                             _text=Mock(), _warp_slider=Mock(), _slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_appearance(box, state, "grade", peak_j, self.settings.LinearSettings(spread=(50., -50.)),
-                                     appearance, "linear_spreads")
+            display._draw_tone(box, None, "grade", settings.linear, settings.tone, settings.appearance,
+                               1, "saturation_knee")
+            self.assertEqual(display._warp_slider.call_count, 8)
+            display._circle.assert_any_call(self.geometry.knee_point(box["appearance"], .65),
+                                            4., (*display._PALETTE["C"][:3], .96), 1.5)
 
-        self.assertIn("CR Spread +50.0%   YB Spread -50.0%", [call.args[0] for call in draw.text.call_args_list])
-        self.assertEqual(draw.fill.call_args_list[0].args, (rect, colors["plot"]))
-        guide_x = self.geometry.saturation_pivot_guide_x(rect, appearance)
-        self.assertEqual(draw.fill.call_args_list[1].args,
-                         ((x, y, guide_x - x, height), colors["plot_highlight"]))
-        self.assertGreater(colors["plot_highlight"][0], colors["plot"][0])
-        self.assertEqual(colors["plot_highlight"][3], 1.)
-        edge_indicators = [call.args for call in draw.lines.call_args_list
-                           if call.args[1] == (*colors["text"][:3], .42)]
-        self.assertEqual(edge_indicators, [])
-        names = [call[0] for call in draw.mock_calls]
-        self.assertLess(names.index("fill", 1), names.index("lines"))
-        self.assertLess(names.index("lines"), names.index("trace"))
-
-        grid = draw.lines.call_args_list[0].args
-        self.assertEqual(grid[1], colors["grid"])
-        reference_y = y + height * .8
-        np.testing.assert_allclose(grid[0][6:8], [(x, reference_y), (x + width, reference_y)])
-        ticks = [call.args for call in draw.text.call_args_list if call.args[0] == "1"]
-        self.assertEqual(len(ticks), 2)
-        self.assertTrue(all(tick[4] == colors["muted"] for tick in ticks))
-
-        segments = [call.args[0] for call in draw.lines.call_args_list
-                    if call.args[1][:3] == colors["C"][:3]]
-        marker_x = x + width * .5
-        self.assertEqual(segments[0][:4], [(guide_x, y), (guide_x, y + 5.),
-                                           (guide_x, y + 10.), (guide_x, y + 15.)])
-        radius = self.geometry.CROSSOVER_HANDLE_RADIUS
-        self.assertEqual(set(segments[1]), {(marker_x - radius, y), (marker_x, y + radius),
-                                            (marker_x + radius, y), (marker_x, y - radius)})
-        circle = draw.circle.call_args.args
-        tone_y = self.geometry.tone_crossover_point(
-            rect, peak_j, appearance.tone_crossover,
-        )[0][1]
-        self.assertEqual(circle[:2], ((x, tone_y), radius))
-        self.assertEqual(circle[2][:3], colors["orange"][:3])
-        horizontal = next(call.args[0] for call in draw.lines.call_args_list
-                          if call.args[1][:3] == colors["orange"][:3])
-        self.assertEqual(horizontal[:4], [(x, tone_y), (x + 5., tone_y),
-                                           (x + 10., tone_y), (x + 15., tone_y)])
-
-        appearance_title = next(
-            call.args for call in draw.text.call_args_list
-            if call.args[0] == "Appearance Distribution"
-        )
-        with (patch.multiple(display, _fill=draw.fill, _lines=draw.lines,
-                             _circle=draw.circle, _text=draw.text,
-                             _draw_appearance=Mock(), _draw_tone_curve=Mock(),
-                             _slider=Mock()),
-              patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_tone(
-                box, None, "grade", self.settings.LinearSettings(), tone,
-                appearance, None, None,
-            )
-        tone_title = next(
-            call.args for call in draw.text.call_args_list
-            if call.args[0] == "Tone Curve"
-        )
-        self.assertEqual(appearance_title[3], tone_title[3])
-        self.assertEqual(tone_title[3], 10 * box["scale"])
-
-    def test_warp_draws_connected_diamonds_and_highlights_the_selected_pair(self):
+    def test_warp_draws_identity_midpoints_and_selects_one_interval(self):
         display = self.display
         settings = self.kernel.Settings()
         box = self.geometry.layout("WARP", 1200, 900)
-        x, y, width, height = box["scope"]
-        strokes = {}
-
-        def edge(start, end):
-            return frozenset(tuple(np.round(p, 6)) for p in (start, end))
-
-        def record_lines(points, color, *_args, **_kwargs):
-            vertices = iter(points)
-            for start, end in zip(vertices, vertices, strict=True):
-                strokes[edge(start, end)] = color
-
-        with (patch.multiple(display, _lines=record_lines, _fill=Mock(), _circle=Mock(),
+        with (patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(),
                              _text=Mock(), _warp_slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_warp(box, None, "grade", settings.warp, settings.adaptance,
-                               settings.tone, selection=4, anchor=2, family="perpendicular")
-
-        view = display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone)
-        for index, pair in enumerate(view.perpendicular_segments):
-            color = display._PALETTE["text" if index == 2 else "orange"]
-            endpoints = np.array((x, y)) + (pair + 1.) * (width / 2., height / 2.)
-            self.assertEqual(strokes[edge(*endpoints)], color)
-            for px, py in endpoints:
-                corners = ((px, py + 3.5), (px + 3.5, py), (px, py - 3.5), (px - 3.5, py))
-                for start, end in zip(corners, corners[1:] + corners[:1]):
-                    self.assertEqual(strokes[edge(start, end)], color)
+            display._draw_warp(box, None, "grade", settings.warp, settings.toning, settings.tone,
+                               5, 1, "midpoint")
+            self.assertEqual(display._warp_slider.call_count, 6)
+            strokes = [args.args for args in display._lines.call_args_list if len(tuple(args.args[0])) == 8]
+            self.assertEqual(sum(s[1] == display._PALETTE["text"] for s in strokes), 1)
+            self.assertGreaterEqual(sum(s[1] == display._PALETTE["orange"] for s in strokes), 5)
 
     def test_warp_views_share_web_strokes_and_select_trace_and_center(self):
         display = self.display
         settings = self.kernel.Settings()
-        adaptance = self.kernel.AdaptanceSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.)))
+        toning = self.kernel.ToningSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.), (.4, 1.)))
         box = self.geometry.layout("WARP", 1200, 900)
-        state = SimpleNamespace(warp=tuple(object() for _ in range(5)))
+        state = SimpleNamespace(warp=tuple(object() for _ in range(6)))
 
         def render(selection):
             draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock())
@@ -695,7 +385,7 @@ class GizmoGeometryTests(unittest.TestCase):
             with (patch.multiple(display, _lines=record_lines, _circle=draw.circle, _fill=Mock(),
                                  _text=Mock(), _warp_slider=draw.slider, _draw_trace=draw.trace),
                   patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-                display._draw_warp(box, state, "grade", settings.warp, adaptance,
+                display._draw_warp(box, state, "grade", settings.warp, toning,
                                    settings.tone, selection, None, "radial")
             draw.trace.assert_called_once_with(box["scope"], state.warp[selection], ("grade", "warp"))
             draw.slider.assert_called_once_with(
@@ -704,10 +394,10 @@ class GizmoGeometryTests(unittest.TestCase):
             )
             return draw
 
-        all_view = render(4)
+        all_view = render(5)
         x, y, side, _ = box["scope"]
         radius = side / 2
-        view = display.warp_geometry.web(settings.warp, adaptance, settings.tone)
+        view = display.warp_geometry.web(settings.warp, toning)
         for index, (cx, cy) in enumerate(view.centers):
             with self.subTest(selection=index):
                 selected = render(index)
@@ -752,27 +442,6 @@ class GizmoGeometryTests(unittest.TestCase):
                     if call.args[1] == (*colors["reference"][:3], .32))
         self.assertEqual(skin[0][0], center)
         self.assertEqual(skin[2], 1.)
-
-    def test_appearance_gain_drag_and_prepared_stage_stays_finite(self):
-        rect = (0., 0., 200., 100.)
-        for field in ("saturation_contrast", "shadow_chroma", "highlight_chroma"):
-            with self.subTest(field=field):
-                low, high = self.settings.APPEARANCE_LIMITS[field]
-                value = 1. if field == "saturation_contrast" else 0.
-                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, 1000., self.settings.AppearanceSettings()), high)
-                self.assertEqual(self.geometry.drag_appearance_gain(rect, field, value, -1000., self.settings.AppearanceSettings()), low)
-
-        points = np.asarray(((-85., 28., -14.), (72., 24., 31.), (130., -52., 17.)))
-        for contrast, shadow, highlight in ((4., -4., 4.), (.1, 4., -4.)):
-            with self.subTest(contrast=contrast):
-                settings = self.settings.AppearanceSettings(
-                    saturation_contrast=contrast,
-                    shadow_chroma=shadow, highlight_chroma=highlight,
-                )
-                prepared = self.kernel.prepare(self.kernel.Settings(appearance=settings))
-                result = prepared._appearance_gain(points, settings)
-                self.assertTrue(np.isfinite(result).all())
-                self.assertEqual(result.shape, points.shape)
 
     def test_moved_panel_obeys_region_bounds_and_dpi(self):
         normal = self.geometry.layout("LINEAR", 900, 660, 1.0, (40, 50))
@@ -823,7 +492,7 @@ class GizmoGeometryTests(unittest.TestCase):
         linear = self.geometry.layout("LINEAR", 1200, 900)
         tone = self.geometry.layout("TONE", 1200, 900)
         self.assertEqual(linear["size"], 300.)
-        self.assertEqual(tone["size"], (500., 340.))
+        self.assertEqual(tone["size"], (580., 388.))
 
     def test_targets_and_handles_start_at_all_four_targets(self):
         box = self.geometry.layout("LINEAR", 1200, 900)

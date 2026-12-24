@@ -70,7 +70,7 @@ def audit_sources(docs: Path, generators: Path) -> dict:
         if re.search(r"<(?:video|audio|iframe)\b", text, re.IGNORECASE):
             raise ValueError("The active manual must not embed time-based media")
         controls = (
-            "Linear", "Warp", "Tone", "Adaptance", "Appearance", "Output",
+            "Linear", "Warp", "Tone", "Black Level", "Toning", "Appearance", "Output",
             "Bake", "Use Bake", "Node-Owned Grade", "65³",
         )
         for control in controls:

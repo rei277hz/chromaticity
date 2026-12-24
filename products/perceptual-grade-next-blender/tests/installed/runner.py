@@ -123,7 +123,7 @@ for tree in trees:
     check_inspection(tree)
 
 # The benchmark observes the exact worker settings through publication, even
-# when Linear, Warp, Tone, Adaptance, Appearance and Output all differ.
+# when Linear, Warp, Tone, Toning, Appearance and Output all differ.
 probe = runpy.run_path(str(probe_file))
 preparation = importlib.import_module(extension.__name__ + ".features.grade.preparation")
 node = nodes.create_per_node_node(trees[0])
@@ -132,8 +132,8 @@ with probe["collect_probes"](nodes, node, detailed=True) as timing:
     with nodes._suspend(node):
         node.source_x = .32
         node.warp_radial_hue_offset_0 = 5.
-        node.black_compression_nits = .25
-        node.adaptance_a_0 = 1.
+        node.merged_black_level = .25
+        node.toning_a_0 = 1.
     node.saturation_contrast = .85
     node.limit_to_gamut = False
     assert not nodes._drain_preparations((node,))

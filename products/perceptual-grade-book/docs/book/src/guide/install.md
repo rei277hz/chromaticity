@@ -10,7 +10,7 @@ that package snapshot.
 
 In a Shader or Compositor editor, use **Add → Color → Grade** or **Grade Stack**.
 Select a node and open the **Perceptual Grade** sidebar in the editor's N-panel.
-The sidebar provides Linear, Warp, Tone, Adaptance, Appearance, and Output
+The sidebar provides Linear, Warp, Tone, Black Level, Toning, Appearance, and Output
 panels. Choose an existing Grade in the node's selector, or use **New Grade**
 to create one, before editing the shared controls. Select a Stack entry to edit
 its shared Grade. For interactive scopes, select a Grade node with an assigned

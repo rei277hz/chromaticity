@@ -156,22 +156,24 @@ def configure(name):
     if name != "reset":
         grade.pg_linear.exposure = .5 if name == "exposure" else 1.
     if name == "tone":
-        grade.pg_tone.fit = -1
+        grade.pg_tone.input_shadows_ev = -1
     elif name in ("anchors", "steep"):
         # Input white is fixed at 203 nits. Keep the three editable landmarks
         # in sync with the native Grade fixture and reject a changed layout.
         highlights = 235. if name == "steep" else 1150.
-        for field, value in zip(nodes.TONE_LEVEL_FIELDS, (8., 40., highlights), strict=True):
-            setattr(grade.pg_tone, field, value)
-        grade.pg_tone.fit = 2
+        source = (8., 40., highlights)
+        dest = (203. / 1024., 203. / 4., 1000.)
+        for field, nits, anchor in zip(nodes.TONE_LEVEL_FIELDS, source, dest, strict=True):
+            setattr(grade.pg_tone, field, float(np.log2(nits / anchor)))
+        grade.pg_tone.tone_tangent_stops = 2
     elif name == "color":
-        grade.pg_tone.fit = 1
-        grade.pg_settings.highlight_chroma = -.0625
+        grade.pg_tone.input_shadows_ev = 1
+        grade.pg_settings.saturation_stops = -.0625
         grade.pg_settings.saturation_contrast = .875
-        grade.pg_settings.adaptance_a_1 = .0625
-        grade.pg_settings.adaptance_b_2 = -.03125
+        grade.pg_settings.toning_a_1 = .0625
+        grade.pg_settings.toning_b_2 = -.03125
         grade.pg_settings.warp_radial_hue_offset_0 = 12.
-        grade.pg_settings.warp_radial_spread_2 = 4.
+        grade.pg_settings.warp_radial_density_2 = 4.
         grade.pg_settings.warp_exposure_stops_3 = .125
 
 

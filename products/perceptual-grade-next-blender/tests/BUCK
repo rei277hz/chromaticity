@@ -304,7 +304,6 @@ python_test(
     base_module = "tests.perceptual_grade_blender",
     labels = ["native"],
     deps = [
-        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:template_build",
         "//products/perceptual-grade-next-blender/tools/reports:native_fixture_sources",
         "//third_party:bpy",
@@ -320,7 +319,6 @@ python_library(
     ],
     base_module = "tests.perceptual_grade_blender",
     deps = [
-        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:kernel_runtime",
         "//products/perceptual-grade-next-blender:template_build",
         "//products/perceptual-grade-next-blender/tools/reports:native_fixture_sources",
@@ -438,8 +436,8 @@ python_test(
         "numerical/test_tone_ui.py",
     ],
     base_module = "tests.perceptual_grade_blender",
+    resources = {"a02-fixtures.json": "//libraries/perceptual-grade-lut-fit:a02_fixtures[json]"},
     deps = [
-        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:kernel_preparation",
         "//third_party:numpy",
     ],
@@ -488,8 +486,8 @@ python_test(
     name = "stack_cpu",
     srcs = ["numerical/test_stack_cpu.py"],
     base_module = "tests.perceptual_grade_blender",
+    resources = {"a02-fixtures.json": "//libraries/perceptual-grade-lut-fit:a02_fixtures[json]"},
     deps = [
-        "//libraries/perceptual-grade-reference:numerical_oracle_for_tests",
         "//products/perceptual-grade-next-blender:grade_stack_runtime",
         "//third_party:numpy",
     ],
@@ -510,6 +508,7 @@ python_test(
     srcs = ["native/test_persistent.py"],
     base_module = "tests.perceptual_grade_blender",
     labels = ["native"],
+    resources = {"a02-fixtures.json": "//libraries/perceptual-grade-lut-fit:a02_fixtures[json]"},
     deps = [
         "//products/perceptual-grade-next-blender:kernel_runtime",
         "//products/perceptual-grade-next-blender:template_build",
@@ -700,6 +699,7 @@ python_test(
     resources = {
         "extension.zip": "//products/perceptual-grade-next-blender:extension[zip]",
         "package-report.json": "//products/perceptual-grade-next-blender:extension[report]",
+        "grade-work.json": "//products/perceptual-grade-next-blender:node_templates[report]",
     },
 )
 
@@ -714,8 +714,8 @@ python_test(
         "dctl_sources": "//products/perceptual-grade-dctl:sources",
         "next_sources": "//products/perceptual-grade-next-blender:book_reference_sources",
         "next_tests": ":technical_report_audit_tests",
-        "reference_sources": "//libraries/perceptual-grade-reference:sources",
-        "warp_proof": "//products/perceptual-grade-next-blender:warp6_sources",
+        "reference_sources": "//libraries/perceptual-grade-lut-fit:a02_sources",
+        "warp_proof": "//libraries/perceptual-grade-lut-fit/proofs:sources",
     },
     deps = ["//products/perceptual-grade-next-blender:technical_report_audit_code"],
 )
@@ -1732,4 +1732,10 @@ python_test(
             "image_save_runner.py": "installed/image_save_runner.py",
         },
     }),
+)
+
+export_file(
+    name = "gui_display_source",
+    src = "installed/gui_support.py",
+    visibility = ["//products/hdr-color-picker-blender/tests:"],
 )

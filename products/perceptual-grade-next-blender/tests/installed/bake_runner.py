@@ -1298,7 +1298,7 @@ stale.pg_grade = stale_grade
 link_source(shader_tree, stale, source, uv=True)
 wait_ready(stale)
 nodes._bake.request(stale, shader_context(material, scene, obj, stale))
-stale_grade.pg_settings.warp_radial_spread_1 = .75
+stale_grade.pg_settings.warp_radial_density_1 = .75
 wait_bake(stale)
 assert not stale.pg_use_bake and stale.pg_bake_image is None
 assert nodes._bake.manager._node_key(stale) not in nodes._bake.manager.jobs
@@ -1481,7 +1481,7 @@ scene.compositing_node_group = stack_tree
 entry_context = SimpleNamespace(pg_stack_node=stack)
 assert nodes.PG_OT_stack_action.execute(SimpleNamespace(action="ADD"), entry_context) == {"FINISHED"}
 assert nodes.PG_OT_new_stack_grade.execute(SimpleNamespace(index=0), entry_context) == {"FINISHED"}
-stack.pg_stack_entries[0].grade.pg_settings.warp_radial_spread_1 = .125
+stack.pg_stack_entries[0].grade.pg_settings.warp_radial_density_1 = .125
 stack_tree.links.new(stack.outputs["Color"], stack_output.inputs["Image"])
 try:
     wait_ready(stack, stack=True)
@@ -1756,4 +1756,3 @@ assert nodes._bake.manager is None
 assert not bpy.app.timers.is_registered(nodes._bake_tick)
 report["teardown"] = True
 report_path.write_text(json.dumps(report))
-

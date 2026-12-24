@@ -11,7 +11,6 @@ from numbers import Real
 
 FLOAT_MAX = 3.4028234663852886e38
 RESPONSE_LIMIT = 400.0
-SAFE_RESPONSE = 399.999969482421875  # The float32 predecessor of 400.
 TREE_TYPES = ("ShaderNodeTree", "CompositorNodeTree")
 INVERSE_OPPONENT = ((460/1403, 451/1403, 288/1403),
                     (460/1403, -891/1403, -261/1403),
@@ -357,19 +356,24 @@ class Graph:
         neutral = self.vscale(tuple(math.fsum(float(x) for x in row) for row in matrix), green)
         return self.vadd(self.vadd(red_delta, blue_delta), neutral)
 
-    def _eccentricity(self, a, b):
+    def _direction_radius(self, a, b):
         scale = self.maximum(self.abs(a), self.abs(b))
-        safe_scale = self.select(self.lt(0., scale), scale, 1.)
-        an, bn = self.div(a, safe_scale), self.div(b, safe_scale)
+        # Both Blender Math and the Stack emitter define zero / zero as
+        # zero. Scaling first avoids squaring unbounded chart coordinates.
+        an, bn = self.div(a, scale), self.div(b, scale)
         norm = self.sqrt(self.madd(an, an, self.mul(bn, bn)))
-        # Derive hue before reconstructing a possibly overflowing radius.
-        # Two finite float32 opponents can have a norm above FLOAT_MAX.
-        safe_norm = self.select(self.lt(0., norm), norm, 1.)
-        c, s = self.div(an, safe_norm), self.div(bn, safe_norm)
+        c, s = self.div(an, norm), self.div(bn, norm)
         radius = self.mul(scale, norm)
+        return c, s, radius
+
+    def _eccentricity(self, a, b):
+        c, s, radius = self._direction_radius(a, b)
+        return self._hue_eccentricity(c, s), radius
+
+    def _hue_eccentricity(self, c, s):
         p = self.madd(self.madd(self.madd(self.madd(.2312, c, -.5388), c, -.2828), c, .3459), c, 1.0547)
         q = self.madd(self.madd(self.madd(.0768, c, .154), c, -.1), c, -.186)
-        return self.madd(s, q, p), radius
+        return self.madd(s, q, p)
 
     def _response_state(self, responses):
         red, green, blue = responses
@@ -388,40 +392,23 @@ class Graph:
         powers = self.vop('POWER', self.vscale(self.vop('ABSOLUTE', cones), self.prepared.fl), (.42,) * 3)
         denominator = self.vadd(powers, (27.13,) * 3)
         magnitudes = self.vdiv(self.vscale(powers, 400.), denominator)
-        signs = self.split(self.vop('SIGN', cones))
-        # 40000 / (400 - response) equals 40000 * (power + 27.13) / 10852.
-        responses = tuple(
-            self.mul(sign, self.select(
-                self.lt(27.13, power), self.mul(40000./10852., denom), magnitude,
-            ))
-            for sign, power, denom, magnitude in zip(
-                signs, self.split(powers), self.split(denominator), self.split(magnitudes),
-            )
-        )
-        return self._response_state(responses)
+        signs = self.vop('SIGN', cones)
+        # The continuation is linear in the same denominator as the
+        # low branch. Keep three independent tests at the join.
+        high = self.vscale(denominator, 40000./10852.)
+        mask = self.vector(tuple(self.lt(27.13, p) for p in self.split(powers)))
+        responses = self.vmul(signs, self.vselect_components(mask, high, magnitudes))
+        return self._response_state(self.split(responses))
 
-    def chart_responses(self, ja, a, b):
-        eccentricity, _ = self._eccentricity(a, b)
-        factor = self.mul(1204 / self.prepared.aw, eccentricity)
+    def chart_responses(self, ja, a, b, *, opponent_gain=None):
+        factor = opponent_gain
+        if factor is None:
+            eccentricity, _ = self._eccentricity(a, b)
+            factor = self.mul(1204 / self.prepared.aw, eccentricity)
         ach = self.mul(self.mul(self.prepared.aw, self.sign(ja)),
                        self.power(self.mul(.01, self.abs(ja)), 1/self.prepared.gamma))
         components = self.vector((ach, self.div(a, factor), self.div(b, factor)))
         return tuple(self.dot(components, row) for row in INVERSE_OPPONENT)
-
-    def _close_responses(self, responses):
-        closed = []
-        for response in responses:
-            magnitude = self.abs(response)
-            tail = self.sub(RESPONSE_LIMIT, self.div(40000., self.maximum(magnitude, 200.)))
-            closed.append(self.select(self.lt(200., magnitude),
-                                      self.mul(self.sign(response), tail), response))
-        return tuple(closed)
-
-    def _table_image(self):
-        if self.parameters is not None:
-            return self.parameters.image
-        return self._packed_image(self.prepared.table.pixels, key=('tone', id(self.prepared.table)),
-                                  label='Perceptual Grade tone coefficients')
 
     def _packed_image(self, pixels, *, key=None, label='Perceptual Grade coefficients'):
         """Create one caller-owned RGBA32F image per immutable table identity."""
@@ -544,138 +531,29 @@ class Graph:
         self.cache[sampler_key] = result
         return result
 
-    def sample_field(self, table, coordinate, row, *, interpolation='Linear'):
-        """Read an RGBA field using floating pixel coordinates (centers at integers)."""
-        height, width, _ = table.pixels.shape
-        segments = getattr(table, 'segments', 1)
-        if segments > 1 and interpolation == 'Linear':
-            cells = table.segment_cells
-            segment = self.minimum(segments-1, self.op('FLOOR', self.div(coordinate, cells)))
-            coordinate = self.sub(coordinate, self.mul(segment, cells))
-            row = self.madd(row, segments, segment)
-        if self.tree.bl_idname == 'ShaderNodeTree' and interpolation == 'Linear':
-            color, alpha = self._sample_shader_linear(table.pixels, coordinate, row,
-                key=('field', id(table)), label=getattr(table, 'name', 'Perceptual Grade fields'),
-                interpolate_y=False)
-            return (*self.split(color), alpha)
-        u, v = self.madd(1./width, coordinate, .5/width), self.madd(1./height, row, .5/height)
-        color, alpha = self.sample_texture(table.pixels, u, v,
-            key=('field', id(table)), interpolation=interpolation)
-        if self.tree.bl_idname == 'CompositorNodeTree':
-            image = self.cache[('packed_image', ('field', id(table)))]
-            return self.cache[('sample_components', image.as_pointer(), _key(u), _key(v), interpolation)]
-        return (*self.split(color), alpha)
-
-    def _sample(self, index):
-        image = None if self.parameters is not None else self._table_image()
-        width, height = (self.parameters.images[0].size if self.parameters is not None
-                         else image.size)
-        row = self.op("FLOOR", self.div(index, width))
-        col = self.madd(-width, row, index)
-        uv = self.vector((self.madd(1./width, col, .5/width), self.madd(1./height, row, .5/height), 1.0))
-        if self.parameters is not None:
-            return self.parameters.sample_uv(uv, label="Tone endpoint jet")[0]
-        if self.tree.bl_idname == "ShaderNodeTree":
-            node = self.node("ShaderNodeTexImage", "Tone endpoint jet")
-            node.image = image
-            node.interpolation = "Closest"
-            node.extension = "EXTEND"
-            self.connect(uv, node.inputs["Vector"])
-            return node.outputs["Color"]
-        source_key = ('coefficient_image', image.as_pointer())
-        source = self.cache.get(source_key)
-        if source is None:
-            source = self.node("CompositorNodeImage", "Tone endpoint jets")
-            source.image = image
-            self.cache[source_key] = source
-        node = self.node("CompositorNodeMapUV", "Tone endpoint jet")
-        node.inputs["Interpolation"].default_value = "Nearest"
-        node.inputs["Extension X"].default_value = "Extend"
-        node.inputs["Extension Y"].default_value = "Extend"
-        self.connect(source.outputs["Image"], node.inputs["Image"])
-        self.connect(uv, node.inputs["UV"])
-        return node.outputs["Image"]
-
-    def lookup(self, z):
-        cells = self.prepared.table.cells
-        p = self.mul(self.minimum(1, self.maximum(0, z)), cells)
-        cell = self.minimum(cells - 1, self.op("FLOOR", p))
-        u = self.sub(p, cell)
-        v = self.sub(1, u)
-        u2, v2 = self.mul(u, u), self.mul(v, v)
-        u3, v3 = self.mul(u2, u), self.mul(v2, v)
-        blend = self.mul(u3, self.madd(u, self.madd(6, u, -15), 10))
-        left = self.vector((self.sub(1, blend), self.mul(self.mul(u, v3), self.madd(3, u, 1)), self.mul(.5, self.mul(u2, v3))))
-        right = self.vector((blend, self.mul(self.mul(u3, v), self.madd(3, u, -4)), self.mul(.5, self.mul(u3, v2))))
-        return self.add(self.dot(self._sample(cell), left), self.dot(self._sample(self.add(cell, 1)), right))
-
-    @property
-    def tone_parameters(self):
-        return self.prepared.tone if self.parameters is None else self.parameters.tone
-
-    def tone_position(self, magnitude):
-        tone = self.tone_parameters
-        x = self.mul(.01, magnitude)
-        # x * (x + black) / (x + 2 * black), including exact reset.
-        weight = self.div(tone.black, self.madd(2., tone.black, x))
-        return self.div(self.mul(x, self.sub(1., weight)), tone.span)
-
-    def remap_normalized(self, t):
-        tone = self.tone_parameters
-        # A uniform source-position grid keeps the accepted Fit range within
-        # the scalar error gate. Beyond the prepared domain, lookup clamps to
-        # the analytic residual asymptote while the linear tail keeps growing.
-        domain = self.prepared.table.domain if self.parameters is None else self.parameters.domain
-        z = self.div(t, domain)
-        value = self.madd(tone.slope, t, self.lookup(z))
-        return self.select(self.op("COMPARE", t, 1, 0), tone.high, value)
-
-    def remap(self, magnitude, *, force=False):
-        active = self.tone_parameters.active
-        if isinstance(active, Real) and not active:
-            return magnitude
-        mapped = self.mul(100., self.remap_normalized(self.tone_position(magnitude)))
-        return self.select(active, mapped, magnitude)
-
-    def tone_curve(self, state):
-        active = self.tone_parameters.active
-        if isinstance(active, Real) and not active:
-            return state
-        h = state.magnitude
-        target = self.mul(100., self.remap_normalized(self.tone_position(h)))
-        ratio = self.div(target, h)
-        scale = self.maximum(1, ratio)
-        rs = self.div(ratio, scale)
-        x = self.mul(self.div(state.J_A, h), rs)
-        y = self.div(self.div(self.div(self.mul(33, state.chroma), h), h), scale)
-        maximum = self.maximum(self.abs(x), y)
-        xn, yn = self.div(x, maximum), self.div(y, maximum)
-        norm = self.mul(maximum, self.sqrt(self.madd(xn, xn, self.mul(yn, yn))))
-        gain = self.mul(self.div(rs, self.add(norm, y)), ratio)
-        gain = self.select(active, gain, 1.)
-        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(state.a, gain),
-                                 self.mul(state.b, gain), self.mul(state.chroma, gain))
-
     def _expand_responses(self, responses, absolute):
-        cones = []
-        for response, a in zip(responses, absolute):
-            # Bound only operands of the unused invalid inverse.
-            safe = self.minimum(a, SAFE_RESPONSE)
-            p = self.div(self.mul(27.13, safe), self.sub(RESPONSE_LIMIT, safe))
-            value = self.mul(self.sign(response), self.div(self.power(p, 1/.42), self.prepared.fl))
-            cones.append(value)
-        return self.vector(cones)
+        # Split at the tangent. The rational term stops at 200, after
+        # which only the linear excess contributes to the recovered power.
+        r = self.vector(absolute)
+        lo = self.vop('MINIMUM', r, (200.,)*3)
+        hi = self.vsub(r, lo)
+        p = self.vdiv(self.vscale(lo, 27.13), self.vsub((RESPONSE_LIMIT,)*3, lo))
+        p = self.vop('MULTIPLY_ADD', hi, (.2713,)*3, p)
+        cones = self.vop('POWER', p, (1/.42,)*3)
+        return self.vmul(self.vop('SIGN', self.vector(responses)),
+                         self.vscale(cones, 1. / self.prepared.fl))
 
-    def decode_chart(self, ja, a, b, *, cones_only=False):
-        """Close the grading chart once and expand the same physical responses."""
-        responses = self._close_responses(self.chart_responses(ja, a, b))
+    def decode_chart(self, ja, a, b, *, cones_only=False, opponent_gain=None):
+        """Expand opened responses directly, avoiding a rounded pole at 400."""
+        responses = self.chart_responses(ja, a, b, opponent_gain=opponent_gain)
         absolute = tuple(self.abs(r) for r in responses)
         maximum = self.maximum(absolute[0], self.maximum(absolute[1], absolute[2]))
-        margin = self.sub(RESPONSE_LIMIT, maximum)
+        margin = self.select(self.lt(200., maximum), self.div(40000., maximum),
+                             self.sub(RESPONSE_LIMIT, maximum))
         # A maximum can hide a NaN in one lane. Test each before bounding it.
         valid = 1.
         for magnitude in absolute:
-            valid = self.mul(valid, self.lt(magnitude, RESPONSE_LIMIT))
+            valid = self.mul(valid, self.lt(magnitude, FLOAT_MAX))
         vector = self._expand_responses(responses, absolute)
         if not cones_only:
             vector = (self.parameters.output_matrix(vector)
@@ -684,7 +562,8 @@ class Graph:
         components = self.split(vector)
         for component in components:
             valid = self.mul(valid, self.lt(self.abs(component), FLOAT_MAX))
-        safe_vector = self.vector(tuple(self.mul(valid, self.minimum(FLOAT_MAX, self.maximum(-FLOAT_MAX, v))) for v in components))
+        bounded = self.vop('MINIMUM', (FLOAT_MAX,)*3, self.vop('MAXIMUM', (-FLOAT_MAX,)*3, vector))
+        safe_vector = self.vscale(bounded, valid)
         return DecodeSockets(safe_vector, valid, margin)
 
 
@@ -719,7 +598,7 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
 
 
 def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
-    """Build the complete current six-stage Grade node group."""
+    """Build the complete A02 Grade node group."""
     from .grade_graph import build_grade_group
 
     return build_grade_group(prepared, tree_type, name=name)

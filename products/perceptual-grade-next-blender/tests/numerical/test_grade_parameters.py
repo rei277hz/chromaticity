@@ -8,7 +8,7 @@ import numpy as np
 
 from color_tools.kernel import (
     AppearanceSettings,
-    AdaptanceSettings,
+    ToningSettings,
     LinearSettings,
     Settings,
     ToneSettings,
@@ -16,9 +16,9 @@ from color_tools.kernel import (
     prepare,
 )
 from color_tools.kernel.grade_parameters import (
-    ADAPTANCE_TARGET_SLOTS,
+    TONING_TARGET_SLOTS,
     APPEARANCE_SCALARS_SLOT,
-    APPEARANCE_TONE_SLOT,
+    TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, TONE_SEGMENT_SLOTS,
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
     OUTPUT_MATRIX_ROW_SLOTS,
@@ -31,7 +31,7 @@ from color_tools.kernel.grade_parameters import (
     PARAMETER_SHAPE,
     PARAMETER_ROLES,
     PreparedParameters,
-    WARP_ANCHOR_SLOTS,
+    WARP_ANCHOR_SLOTS, WARP_DENSITY_SLOTS, WARP_EXPOSURE_SLOTS, WARP_SEGMENT_SLOTS,
     bind_parameter_bank,
     parameter_bank_images,
     parameter_bank_pair_images,
@@ -42,29 +42,28 @@ from color_tools.kernel.grade_parameters import (
     prepare_parameters,
 )
 from color_tools.kernel.settings import SPACES
-from color_tools.kernel.warp6 import anchor_matrix
+from color_tools.kernel.warp6 import rational, sectors
+from color_tools.kernel.prepare import raw_opponents, _compression, saturation_value
 
 
 def _settings():
     return Settings(
         linear=LinearSettings(exposure=.35),
-        tone=ToneSettings(black_compression_nits=2.),
+        tone=ToneSettings(input_ev=(1., -1., .4), merged_black_level=2., shadow_contrast=.4),
         warp=Warp6Settings(
             exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
             neutral_protection=.625,
-            radial_spread=(2., -3., 4., -5., 6., -7.),
+            radial_density=(2., -3., 4., -5., 6., -7.),
             radial_hue_offset=(1., -2., 3., -4., 5., -6.),
-            perpendicular_spread=(7., -8., 9., -10., 11., -12.),
-            perpendicular_hue_offset=(13., -14., 15., -16., 17., -18.),
+            midpoint_density=(.7, -.8, .9, -1., .1, -.2),
+            midpoint_hue=(13., -14., 15., -16., 17., -18.),
         ),
-        adaptance=AdaptanceSettings(
-            targets=((1., -2.), (3., -4.), (5., -6.), (7., -8.)),
+        toning=ToningSettings(
+            targets=((1., -2.), (3., -4.), (5., -6.), (7., -8.), (9., -10.)),
         ),
         appearance=AppearanceSettings(
-            saturation_contrast=.8, saturation_pivot=.7,
-            shadow_chroma=-.3, highlight_chroma=.4,
-            tone_crossover=.55, tone_crossover_width=1.6,
-            chroma_compression_strength=1.3, saturation_knee=.75, compression_slope=-.4,
+            saturation_contrast=.8, saturation_stops=.7,
+            sqrt_chroma_compression_strength=1.3, saturation_knee=.75, compression_slope=-.4,
         ),
     )
 
@@ -98,7 +97,7 @@ class GradeParameterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.settings = _settings()
-        cls.prepared = prepare(cls.settings, full_fields=True)
+        cls.prepared = prepare(cls.settings)
         cls.parameters = prepare_parameters(cls.prepared)
 
     def test_single_parameter_role_and_shape(self):
@@ -112,89 +111,97 @@ class GradeParameterTests(unittest.TestCase):
     def test_all_new_stage_controls_are_packed(self):
         pixels = self.parameters.pixels[0]
         appearance = self.settings.appearance
-        np.testing.assert_allclose(
-            pixels[APPEARANCE_SCALARS_SLOT],
-            (appearance.saturation_contrast, appearance.saturation_pivot, appearance.tone_crossover,
-             appearance.chroma_compression_strength),
-        )
-        self.assertEqual(WARP_APPEARANCE_SLOT, 272)
-        self.assertEqual(LAST_PARAMETER_SLOT, 284)
-        np.testing.assert_allclose(
-            pixels[WARP_APPEARANCE_SLOT],
-            (self.settings.warp.neutral_protection, (34.09902169100728 / 75.) * .75 / np.sqrt(1. - .75**2),
-             -.4, 1.),
-        )
-        np.testing.assert_allclose(
-            pixels[APPEARANCE_TONE_SLOT],
-            (appearance.shadow_chroma, appearance.highlight_chroma,
-             appearance.tone_crossover_width, 1.),
-        )
-        self.assertEqual(ADAPTANCE_TARGET_SLOTS[0], GRADE_FLAGS_SLOT + 1)
-        np.testing.assert_allclose(
-            pixels[ADAPTANCE_TARGET_SLOTS, :2], self.settings.adaptance.targets,
-        )
-        for index in range(6):
-            slot = WARP_ANCHOR_SLOTS[2 * index]
-            warp = self.settings.warp
-            self.assertEqual(pixels[slot, 0], warp.exposure_stops[index])
-            self.assertEqual(pixels[slot, 1], warp.radial_hue_offset[index])
-            np.testing.assert_array_equal(
-                pixels[slot + 1], anchor_matrix(warp, index).astype(np.float32).ravel(),
-            )
-        self.assertEqual(pixels[GRADE_FLAGS_SLOT, 0], 1.)
+        np.testing.assert_allclose(pixels[APPEARANCE_SCALARS_SLOT],
+                                   (appearance.saturation_contrast, 2.**appearance.saturation_stops,
+                                    saturation_value(.5), appearance.sqrt_chroma_compression_strength))
+        np.testing.assert_allclose(pixels[WARP_APPEARANCE_SLOT],
+                                   (self.settings.warp.neutral_protection, saturation_value(.75), -.4, 1.))
+        np.testing.assert_allclose(pixels[TONE_SCALARS_SLOT], (2., 0., 0., .4))
+        tone = self.prepared.tone
+        np.testing.assert_allclose(pixels[TONE_DOMAIN_SLOT], tone.source[1:] * 100.)
+        np.testing.assert_allclose(pixels[TONE_SEGMENT_SLOTS, :3],
+                                   np.column_stack((tone.rates, tone.slopes[:-1], tone.slopes[1:])))
+        np.testing.assert_allclose(pixels[TONING_TARGET_SLOTS, :2], raw_opponents(self.settings.toning.targets))
+        np.testing.assert_allclose(pixels[list(WARP_ANCHOR_SLOTS)], sectors(self.settings.warp).reshape(-1, 4))
+        np.testing.assert_array_equal(pixels[GRADE_FLAGS_SLOT], (1., 1., 0., 1.))
         np.testing.assert_array_equal(pixels[LAST_PARAMETER_SLOT + 1], (0., 0., 0., 1.))
+
+    def test_direct_warp_records_match_the_sector_equations(self):
+        pixels = self.parameters.pixels[0].astype(np.float64)
+        wheel = sectors(self.settings.warp)
+        t = np.linspace(0., 1., 33)
+        for i, (sector, tangent, density) in enumerate(wheel):
+            offset, gap, split, ev = sector
+            base, delta = pixels[WARP_EXPOSURE_SLOTS[i], :2]
+            np.testing.assert_allclose(base + t*delta, ev + t*(tangent[3] - ev), atol=1e-7)
+            for half in range(2):
+                k = 2*i + half
+                origin, span, left, curvature = pixels[WARP_SEGMENT_SLOTS[k]]
+                y = t*(t + left*(1.-t)) / (1. + curvature*t*(1.-t))
+                actual = origin + span*y - np.radians(30.*t)
+                width = (split, 1.-split)[half]
+                f = rational(t, gap*width / 30., tangent[half], tangent[half+1])
+                expected = offset + gap*(half*split + width*f) - 30.*(half + t)
+                np.testing.assert_allclose(actual, np.deg2rad(expected), atol=1e-7)
+                base, delta = pixels[WARP_DENSITY_SLOTS[k], :2]
+                expected = (1.-t)*density[half] + t*density[half+1]
+                np.testing.assert_allclose(base + t*delta, expected, atol=1e-7)
 
     def test_shoulder_enables_appearance_independently(self):
         for strength in (0., 1.):
             settings = Settings(appearance=AppearanceSettings(
-                chroma_compression_strength=strength, saturation_knee=.95, compression_slope=.6,
+                sqrt_chroma_compression_strength=strength, saturation_knee=.95, compression_slope=.6,
             ))
-            prepared = prepare(settings, full_fields=True)
+            prepared = prepare(settings)
             pixels = prepare_parameters(prepared).pixels[0]
-            self.assertEqual(pixels[APPEARANCE_TONE_SLOT, 3], strength)
+            self.assertEqual(pixels[APPEARANCE_SCALARS_SLOT, 3], strength)
             self.assertEqual(prepared.identity_grade, strength == 0.)
         for slope in (-.7, .7):
             with self.assertRaises(ValueError):
                 AppearanceSettings(saturation_knee=.95, compression_slope=slope)
 
     def test_shoulder_continues_above_cube_white_and_preserves_sign(self):
-        settings = AppearanceSettings(chroma_compression_strength=1., saturation_knee=0., compression_slope=-.5)
+        settings = AppearanceSettings(sqrt_chroma_compression_strength=1., saturation_knee=0., compression_slope=-.5)
         source = np.array([[0., 120., 160.], [1050., 120., 160.], [-1200., 120., 160.]])
-        mapped = self.prepared._appearance_gain(source, settings)
-        np.testing.assert_allclose(mapped[:, 1:], source[:, 1:] / 3.)
-        np.testing.assert_allclose(mapped[:, 0], [0., 1050. + 200. / 3., -1200. - 200. / 3.])
+        mapped = _compression(source, settings)
+        gain = 1. / (1. + np.sqrt(2.))**2
+        np.testing.assert_allclose(mapped[:, 1:], source[:, 1:] * gain)
+        np.testing.assert_allclose(mapped[:, 0], [0., 1050. + 100. * (1. - gain), -1200. - 100. * (1. - gain)])
 
     def test_decode_matrix_is_packed_for_each_working_space(self):
         for index, space in enumerate(SPACES):
             with self.subTest(space=space):
-                prepared = prepare(replace(self.settings, space=space),
-                                   full_fields=True)
+                prepared = prepare(replace(self.settings, space=space))
                 parameters = prepare_parameters(prepared)
                 pixels = parameters.pixels[0]
                 np.testing.assert_allclose(
                     pixels[OUTPUT_MATRIX_ROW_SLOTS, :3], prepared.linear.from_cones,
                 )
                 self.assertEqual(
-                    pixels[GRADE_FLAGS_SLOT, 3], float(space == "ACEScg"),
+                    pixels[GRADE_FLAGS_SLOT, 3], float(self.settings.warp.scales),
                 )
 
     def test_reject_invalid_packed_shoulder(self):
         for slot, channel, value in (
-            (APPEARANCE_SCALARS_SLOT, 3, -1.), (APPEARANCE_TONE_SLOT, 3, 0.),
+            (APPEARANCE_SCALARS_SLOT, 3, -1.), (APPEARANCE_SCALARS_SLOT, 1, 0.),
             (WARP_APPEARANCE_SLOT, 1, 1.5), (WARP_APPEARANCE_SLOT, 2, -1.1),
         ):
             with self.subTest(slot=slot, channel=channel, value=value):
                 values = self.parameters.pixels.copy()
                 values[0, slot, channel] = value
-                with self.assertRaisesRegex(ValueError, "chroma compression"):
+                with self.assertRaisesRegex(ValueError, "Appearance"):
                     PreparedParameters(values)
         values = self.parameters.pixels.copy()
         values[0, WARP_APPEARANCE_SLOT, 1:3] = 1.2, .8
-        with self.assertRaisesRegex(ValueError, "chroma compression"):
+        with self.assertRaisesRegex(ValueError, "Appearance"):
             PreparedParameters(values)
 
     def test_reject_invalid_warp_and_grade_flags(self):
         for slot, channel, value in (
+            (WARP_ANCHOR_SLOTS[0], 1, 0.), (WARP_ANCHOR_SLOTS[2], 0, -1.),
+            (WARP_DENSITY_SLOTS[0], 0, 0.), (WARP_EXPOSURE_SLOTS[3], 3, 0.),
+            (WARP_SEGMENT_SLOTS[9], 3, -2.), (WARP_SEGMENT_SLOTS[11], 1, 0.),
+            (TONE_SEGMENT_SLOTS[0], 1, 0.), (TONE_DOMAIN_SLOT, 0, 0.),
             (WARP_APPEARANCE_SLOT, 0, -.1), (WARP_APPEARANCE_SLOT, 3, 0.), (GRADE_FLAGS_SLOT, 0, .5),
         ):
             with self.subTest(slot=slot, channel=channel, value=value):

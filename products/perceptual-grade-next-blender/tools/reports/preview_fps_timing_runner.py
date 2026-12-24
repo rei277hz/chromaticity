@@ -42,22 +42,22 @@ def _load_image(path, space):
 
 
 class _BankSettingsVariation(NamedTuple):
-    fit: int
-    peak_nits: int
+    tangent_stops: float
+    shadow_contrast: float
     anchor_scale: float
     exposure_offset: float
-    adaptance_offset: float
+    toning_offset: float
     warp_hue_offset: float
-    warp_spread_offset: float
+    warp_density_offset: float
     neutral_protection: float
 
 
 _BANK_SETTINGS_VARIATIONS = (
-    _BankSettingsVariation(-1, 500, 0.50, -0.25, -0.10, -0.25, -0.10, 0.15),
-    _BankSettingsVariation(0, 1000, 0.75, 0.25, 0.10, 0.25, 0.10, 0.25),
-    _BankSettingsVariation(0, 2000, 1.25, -0.125, 0.20, 0.50, -0.20, 0.35),
-    _BankSettingsVariation(1, 4000, 2.0, 0.125, -0.20, -0.50, 0.20, 0.45),
-    _BankSettingsVariation(1, 1000, 0.65, 0.0, 0.30, 0.75, 0.15, 0.55),
+    _BankSettingsVariation(-1., -.5, 0.50, -0.25, -0.10, -0.25, -0.10, 0.15),
+    _BankSettingsVariation(0., -.25, 0.75, 0.25, 0.10, 0.25, 0.10, 0.25),
+    _BankSettingsVariation(0., 0., 1.25, -0.125, 0.20, 0.50, -0.20, 0.35),
+    _BankSettingsVariation(1., .25, 2.0, 0.125, -0.20, -0.50, 0.20, 0.45),
+    _BankSettingsVariation(1., .5, 0.65, 0.0, 0.30, 0.75, 0.15, 0.55),
 )
 
 
@@ -73,37 +73,37 @@ def _clamped_handle_row(values, offset, limit):
 def _bank_settings(settings, sample_index, anchor_limits):
     variation = _BANK_SETTINGS_VARIATIONS[sample_index]
     anchors = tuple(
-        max(low, min(high, variation.anchor_scale * value))
-        for value, (low, high) in zip(settings.tone.input_nits, anchor_limits)
+        max(low, min(high, value + np.log2(variation.anchor_scale)))
+        for value, (low, high) in zip(settings.tone.input_ev, anchor_limits)
     )
     linear = replace(
         settings.linear,
         exposure=max(-6., min(6., settings.linear.exposure + variation.exposure_offset)),
     )
-    tone = replace(settings.tone, input_nits=anchors,
-                   fit=variation.fit, peak_nits=variation.peak_nits)
-    adaptance = replace(
-        settings.adaptance,
-        targets=_clamped_rows(settings.adaptance.targets, variation.adaptance_offset, 100.),
+    tone = replace(settings.tone, input_ev=anchors,
+                   tone_tangent_stops=variation.tangent_stops, shadow_contrast=variation.shadow_contrast)
+    toning = replace(
+        settings.toning,
+        targets=_clamped_rows(settings.toning.targets, variation.toning_offset, 100.),
     )
     warp = replace(
         settings.warp,
         neutral_protection=variation.neutral_protection,
         radial_hue_offset=_clamped_handle_row(
             settings.warp.radial_hue_offset, variation.warp_hue_offset, 90.),
-        perpendicular_hue_offset=_clamped_handle_row(
-            settings.warp.perpendicular_hue_offset, variation.warp_hue_offset, 90.),
-        radial_spread=_clamped_handle_row(
-            settings.warp.radial_spread, variation.warp_spread_offset, 10.),
-        perpendicular_spread=_clamped_handle_row(
-            settings.warp.perpendicular_spread, variation.warp_spread_offset, 10.),
+        midpoint_hue=_clamped_handle_row(
+            settings.warp.midpoint_hue, variation.warp_hue_offset, 90.),
+        radial_density=_clamped_handle_row(
+            settings.warp.radial_density, variation.warp_density_offset, 10.),
+        midpoint_density=_clamped_handle_row(
+            settings.warp.midpoint_density, variation.warp_density_offset, 1.),
     )
     appearance = replace(
         settings.appearance,
         saturation_contrast=(0.8, 0.9, 1.0, 1.15, 1.3)[sample_index],
-        tone_crossover_width=(0.5, 0.75, 1.0, 1.25, 1.5)[sample_index],
+        saturation_stops=(-.5, -.25, 0., .25, .5)[sample_index],
     )
-    return replace(settings, linear=linear, tone=tone, warp=warp, adaptance=adaptance,
+    return replace(settings, linear=linear, tone=tone, warp=warp, toning=toning,
                    appearance=appearance)
 
 
@@ -353,12 +353,11 @@ def _shader(scene, area, mode, nodes, workload):
 
 def _grade_path(nodes, tree, incoming, workload):
     from tools.perceptual_grade.reports.grade_tree_benchmark_runner import (
-        _configure_grade, _reference_values,
+        _configure_image_grade,
     )
 
-    authored = _reference_values()
     node = tree.nodes.new(nodes.PER_NODE_NODE_TYPES[tree.bl_idname])
-    observed = _configure_grade(nodes, node, authored)
+    observed = _configure_image_grade(nodes, node)
     failures = nodes._refresh_nodes((node,))
     if failures:
         raise failures[-1][1]

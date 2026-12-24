@@ -6,8 +6,7 @@ Perceptual Grade is developed in
 problems and [pull requests](https://github.com/rei277hz/chromaticity/pulls)
 for source, tests, documentation, and translations.
 
-Blender follows the analytic model in `libraries/perceptual-grade-reference`.
-Resolve follows A02 with 1,000-nit highlights in `libraries/perceptual-grade-lut-fit`.
+Both Blender and Resolve follow A02_1000 in `libraries/perceptual-grade-lut-fit`.
 Blender and Resolve each own their host adapter and observable
 behavior. The [model chapter](contributing-model.md) describes where a change
 belongs. Update the relevant product tests and this report when a change

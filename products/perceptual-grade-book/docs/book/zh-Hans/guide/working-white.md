@@ -8,7 +8,7 @@ Blender 扩展的 Grade 参考白固定为 D65。Linear 面板将 **Working Whit
 矩阵并协调派生节点图。不同空间下相同的 RGB 数字不代表相同颜色；若要保持色度学
 等价，输入 RGB 也应由 Blender 正确转换。
 
-普通 Grade 节点在原生 Warp／Tone／Adaptance／Appearance／Output 节点图之前应用 Linear 矩阵。
+普通 Grade 节点在原生 色相和密度／Tone／Black Level／Toning／Appearance／分色相曝光／Output 节点图之前应用 Linear 矩阵。
 Grade Stack 在固定
 的线性 ACEScg／ACES 白点坐标中采样完整序列，并在 LUT 两端转换场景坐标。LUT 采样白点
 是实现边界，不会改变 Grade 固定的 D65 外观参考。

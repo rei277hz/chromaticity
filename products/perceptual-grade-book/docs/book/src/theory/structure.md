@@ -1,8 +1,8 @@
 # Appearance coordinates and grading
 
-Linear correction precedes modCAM16 cone encoding. Warp, Tone, Adaptance and Appearance operate in the opened appearance chart. After the chart closes, the cone responses decode to signed linear color. Optional Output compression then acts on individual RGB channels. This chapter introduces the coordinates used by those stages.
+Linear correction precedes modCAM16 cone encoding. Hue and Density, Tone, Black Level, Toning, Saturation, Compression and Warp Exposure operate in the opened appearance chart. After the chart closes, the cone responses decode to signed linear color. Optional Output compression then acts on individual RGB channels. This chapter introduces the coordinates used by those stages.
 
-This chapter describes the analytic model in `libraries/perceptual-grade-reference`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
+This chapter describes the analytic model in `libraries/perceptual-grade-lut-fit`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
 
 modCAM16 is a revised color appearance model in the CAM16 family. It describes how a color looks under specified viewing conditions, separating lightness, chromatic strength and hue. Perceptual Grade uses its revised relationships and Helmholtz–Kohlrausch compensation, which accounts for chroma’s contribution to perceived lightness.
 
@@ -12,9 +12,9 @@ modCAM16 is a revised color appearance model in the CAM16 family. It describes h
 
 The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters the saturation calculation.
 
-Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Appearance changes the radius, Warp transforms the plane, and Adaptance uses signed \(a\) and \(b\) destinations.
+Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Appearance changes the radius, Warp transforms the plane, and Toning uses signed \(a\) and \(b\) destinations.
 
-In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. Adaptance moves the opponent pair toward a tonal destination while leaving \(J_A\) fixed. The current controls are described in [Warp, Adaptance and Appearance](color.md).
+In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. Toning moves the opponent pair toward a tonal destination while leaving \(J_A\) fixed. The current controls are described in [Warp, Toning and Appearance](color.md).
 
 $$
 H=J_{\mathrm{HK}}=\sqrt{J_A^2+66C}\quad (J_A\ge0),\qquad
@@ -27,7 +27,7 @@ $$
 H=2B-\sqrt{J_A^2+B^2}=2B-M\quad (J_A<0).
 $$
 
-The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). The implementation carries this signed energy separately through grading so tiny achromatic values survive even when rounded \(H\) equals \(B\).
+The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). A02_1000 carries signed \(J_A\) in the open chart so it survives even when rounded \(H\) equals \(B\).
 
 ![Published relationship between modCAM16 lightness, chroma and hue](../assets/illustrations/modcam16-lightness-chroma.png)
 
@@ -39,8 +39,9 @@ On the nonnegative branch, normalized lightness is \(j=H/100=M/100\). A referenc
 
 The reference fixes \(Y_b=10\) on Colour's scale where the test white has \(Y_w=100\), with the illuminant discounted. Internally, XYZ and the white \(W\) use \(Y=1\) units; normalized cone inputs are \((A\,XYZ)/(A\,W)\), with \(A\) the CAT16 matrix. The background setting is distinct from the adapting luminance of 20.3 nits.
 
-The complete analytic `Model` accepts Grade white D65 with Reference Nits 203. Its lower-level appearance and Tone helpers accept a wider effective reference range. Product controls may expose a different subset of those lower-level parameters.
+A02_1000 fixes D65 and the 203-nit reference. Tone remaps \(M\)
+and preserves the sign of \(J_A\). Black Level follows Tone. Toning uses
+absolute achromatic lightness after Black Level. Appearance then compresses
+chroma before Warp Exposure reads the resulting hue and saturation.
 
-The distinction matters on the negative branch. Tone remaps \(M\), preserves the sign of \(J_A\), then reconstructs \(H\). Adaptance and Appearance select their tonal controls using post-Tone \(|J_A|\).
-
-The [Tone model](tone.md) describes the saturation-preserving curve. [Warp, Adaptance and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains RGB gamut compression, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.
+The [Tone model](tone.md) describes the exact spline and its chroma response. [Warp, Toning and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains RGB gamut compression, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.

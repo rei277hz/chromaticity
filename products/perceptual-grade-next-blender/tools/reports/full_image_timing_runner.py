@@ -40,10 +40,10 @@ class Fixture:
 
     def grade(self, tree):
         from tools.perceptual_grade.reports.grade_tree_benchmark_runner import (
-            _configure_grade, _reference_values,
+            _configure_image_grade,
         )
         grade = self.nodes._make_grade()
-        self.authored = _configure_grade(self.nodes, grade, _reference_values())
+        self.authored = _configure_image_grade(self.nodes, grade)
         node = tree.nodes.new(self.nodes.NODE_TYPES[tree.bl_idname])
         node.pg_grade = grade
         self.settings = self.nodes._grade_settings(grade, self.space)

@@ -73,11 +73,10 @@ def check_stage_panels(nodes, tree):
         (nodes.PG_PT_warp, ("warp_neutral_protection",
                             *(f"warp_{field}_{index}" for field in nodes.FIELD_RANGES
                               for index in range(6)))),
-        (nodes.PG_PT_adaptance, tuple(f"adaptance_{axis}_{i}" for i in range(4) for axis in "ab")),
+        (nodes.PG_PT_toning, tuple(f"toning_{axis}_{i}" for i in range(5) for axis in "ab")),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
-        (nodes.PG_PT_output, ("limit_to_gamut", "magenta_threshold", "magenta_limit",
-                              "yellow_threshold", "yellow_limit", "cyan_threshold",
-                              "cyan_limit", "roll_off")),
+        (nodes.PG_PT_output, ("limit_to_gamut", "cyan_threshold", "magenta_threshold",
+                              "yellow_threshold", "shared_limit")),
     )
 
     def assert_settings(node, owner, enabled=True):
@@ -126,10 +125,10 @@ def check_stage_panels(nodes, tree):
         assert_settings(stack, grade.pg_settings)
         assert stack.limit_to_gamut
         original = nodes._settings_signature_for(stack)
-        stack.yellow_limit = 1.75
+        stack.shared_limit = 1.75
         assert nodes._settings_signature_for(stack) == original
-        assert nodes._output_settings(stack).yellow_limit == 1.75
-        assert not hasattr(grade.pg_settings, "yellow_limit")
+        assert nodes._output_settings(stack).shared_limit == 1.75
+        assert not hasattr(grade.pg_settings, "shared_limit")
         stack.limit_to_gamut = False
         stack.pg_active_index = 1
         assert_settings(stack, other.pg_settings)

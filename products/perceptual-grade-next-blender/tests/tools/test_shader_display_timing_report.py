@@ -416,11 +416,11 @@ class ShaderDisplayTimingReportTests(unittest.TestCase):
 
     def test_profile_requires_each_expected_control_and_scenario_per_session(self):
         report = make_report([sample(1, 100)])
-        report["profile"]["controls"] = ["pg_linear.exposure", "pg_tone.fit"]
+        report["profile"]["controls"] = ["pg_linear.exposure", "pg_tone.input_midtones_ev"]
         report["profile"]["scenarios"] = ["isolated", "drag"]
         result = summarize_report(report)
         self.assertFalse(result["valid"])
-        self.assertTrue(any("has no fit/isolated samples" in error for error in result["errors"]))
+        self.assertTrue(any("has no input_midtones_ev/isolated samples" in error for error in result["errors"]))
         self.assertTrue(any("has no exposure/drag samples" in error for error in result["errors"]))
 
     def test_post_release_final_capture_may_reobserve_current_signature(self):

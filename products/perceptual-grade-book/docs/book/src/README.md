@@ -4,7 +4,7 @@ In Blender, you can share a
 Grade between Shader and Compositor nodes, animate a node-owned Grade, or
 combine multiple Grades in a Stack. In DaVinci Resolve, use a single DCTL
 node for the A02 model. The [Technical Report](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
-describes the two grading models and their host implementations.
+describes the shared A02_1000 model and its host implementations.
 
 <div class="download-grid">
 <a class="download primary" href="downloads/perceptual_grade-v0.1.0-alpha.zip"><strong>Blender extension</strong><span>Latest published snapshot · ZIP</span></a>
@@ -17,7 +17,7 @@ source and may describe controls added after those package snapshots.
 Begin with [installation and node connections](guide/install.md), then follow
 the [workflow for your host](guide/workflow.md). In Blender, set white balance and exposure
 in **Linear**, adjust hues in **Warp**, and set the tone landmarks in **Tone**.
-Use **Adaptance**, **Appearance**, and **Output** to refine the result.
+Use **Black Level**, **Toning**, **Appearance**, and **Output** to refine the result.
 
 The [reference chapters](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
 explain the mathematics of the grading stages. The [Blender runtime policy chapter](https://rei277hz.github.io/perceptual-grade/technical/en/development/policies.html)

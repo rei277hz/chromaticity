@@ -32,7 +32,7 @@ def make_report(*, context="compositor", scenario="drag", device="GPU",
                 precision="AUTO", image_size=(438, 841), measurement=None):
     samples, captures, drags, evaluations = [], [], [], []
     sample_id = 0
-    for control_index, control in enumerate(("exposure", "fit")):
+    for control_index, control in enumerate(("exposure", "input_midtones_ev")):
         base = control_index * 1000
         first = {
             "control": control, "scenario": scenario, "sample_id": sample_id,
@@ -66,7 +66,7 @@ def make_report(*, context="compositor", scenario="drag", device="GPU",
     profile = {
         "context": context,
         "scenarios": [scenario],
-        "controls": ["pg_linear.exposure", "pg_tone.fit"],
+        "controls": ["pg_linear.exposure", "pg_tone.input_midtones_ev"],
         "compositor_device": device,
         "compositor_precision": precision,
         "image_size": list(image_size),
@@ -89,7 +89,7 @@ class CompositorDisplayTimingReportTests(unittest.TestCase):
         result = summarize_report(report)
         self.assertTrue(result["valid"], result["errors"])
         self.assertEqual({(row["control"], row["scenario"]) for row in result["groups"]},
-                         {("exposure", "drag"), ("fit", "drag")})
+                         {("exposure", "drag"), ("input_midtones_ev", "drag")})
         for row in result["groups"]:
             self.assertEqual(row["counts"]["accepted"], 2)
             self.assertEqual(row["counts"]["displayed"], 1)
@@ -115,7 +115,7 @@ class CompositorDisplayTimingReportTests(unittest.TestCase):
         ]
         result = summarize_report(report)
         self.assertFalse(result["valid"])
-        self.assertTrue(any("exposure and fit" in error for error in result["errors"]))
+        self.assertTrue(any("exposure and input_midtones_ev" in error for error in result["errors"]))
 
     def test_bad_final_witness_invalidates_report(self):
         report = make_report()

@@ -11,7 +11,7 @@ class PlaybackDisplayNativeTests(unittest.TestCase):
             report_path = files(__package__.removesuffix(".tools")) / f"{surface}.json"
             report = json.loads(report_path.read_text(encoding="utf8"))
             self.assertTrue(report["completed"])
-            for control in ("exposure", "fit"):
+            for control in ("exposure", "input_midtones_ev"):
                 with self.subTest(surface=surface, control=control):
                     playback = report["controls"][control]["playback"]
                     values = {frame["value"] for frame in playback["evaluated_frames"]}

@@ -13,7 +13,6 @@ import numpy as np
 
 from color_tools.kernel import LinearSettings, Settings, prepare
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
-from color_tools.perceptual_grade_reference import output_rgb
 from color_tools.template_build.compositor_output import finite_color
 from color_tools.template_build.graph import BuiltGrade, Graph, count_nodes
 from color_tools.template_build.grade_graph import build_grade_group
@@ -99,7 +98,7 @@ class CompositorValidityTests(unittest.TestCase):
         values = np.asarray(((.2, .3, .4, .25), (np.inf, .3, .4, .5),
                              (.2, np.nan, .4, .75), (.2, .3, -np.inf, 1.),
                              (0., 0., 0., .125)), dtype=np.float32)
-        prepared = prepare(Settings(), full_fields=True)
+        prepared = prepare(Settings())
         fixture = NativeFixture(
             prepared,
             values,
@@ -118,15 +117,15 @@ class CompositorValidityTests(unittest.TestCase):
         np.testing.assert_array_equal(actual["valid"], (1., 0., 0., 0., 1.))
         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
 
-    def test_active_grade_reports_closed_pole_margin_and_rejects_a_rounded_pole(self):
-        grade = prepare(Settings(linear=LinearSettings(exposure=1.)), full_fields=True)
+    def test_active_grade_continues_past_the_closed_pole_and_rejects_overflow(self):
+        grade = prepare(Settings(linear=LinearSettings(exposure=1.)))
         # An exposure-only edit exercises both sides of the response join without
-        # changing chroma. The last finite input closes to exactly 400 in float32.
+        # changing chroma. Only overflow of the exposed input should fail.
         join = 27.13 ** (1. / .42) / grade.fl
         levels = np.array((0., .18, -.18, join * .99, join, join * 1.01, -2. * join))
         neutral = np.repeat(levels[:, None], 3, axis=1)
         mixed = join * np.array(((1.5, .8, -.5), (-.8, -1.5, 2.)))
-        cones = np.vstack((neutral, mixed, (1.e24,) * 3))
+        cones = np.vstack((neutral, mixed, (1.e24,) * 3, (5.e38,) * 3))
         values = np.column_stack((cones @ grade.from_cones.T / 2.,
                                   np.arange(1, len(cones) + 1) / 16.)).astype(np.float32)
         fixture = NativeFixture(grade, values, "compositor", device=self.compositor_device(),
@@ -142,7 +141,7 @@ class CompositorValidityTests(unittest.TestCase):
         np.testing.assert_allclose(actual["margin"][:-1], 10852. / (27.13 + power), rtol=2.e-5)
         np.testing.assert_allclose(actual["rgb"][:-1], values[:-1, :3] * 2., rtol=2.e-5)
         np.testing.assert_array_equal(actual["valid"][:-1], 1.)
-        self.assertEqual(actual["margin"][-1], 0.)
+        self.assertFalse(actual["margin"][-1] > 0.)
         self.assertEqual(actual["valid"][-1], 0.)
         np.testing.assert_array_equal(actual["rgb"][-1], (1., 0., 1.))
         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
@@ -158,8 +157,8 @@ class CompositorValidityTests(unittest.TestCase):
         ), dtype=np.float32)
         values = np.tile(np.asarray((.25, .5, .75, .75), dtype=np.float32), (64, 1))
         values[:len(probes)] = probes
-        prepared = prepare(Settings(space="ACEScg"), full_fields=True)
-        expected = output_rgb(probes[:, :3])
+        prepared = prepare(Settings(space="ACEScg"))
+        expected = np.maximum(probes[:, :3], 0.)  # Shared Limit 1 clips negative channels.
 
         emitted = partial(build_grade_group, diagnostics=True)
         routes = [("compositor", "CYCLES", emitted)]

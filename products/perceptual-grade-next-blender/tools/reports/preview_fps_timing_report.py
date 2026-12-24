@@ -35,7 +35,7 @@ MODE_LABELS = {
 RGB_TOLERANCE = 4
 FRAME_LIMIT = 8**4
 NS_PER_SECOND = 1_000_000_000
-REPORT_SCHEMA = 8
+REPORT_SCHEMA = 9
 SEQUENCE_REQUEST_ID = "sequence"
 BANK_PREPARATION_SAMPLES = 5
 BANK_PREPARATION_FPS_RATIO = 0.5
@@ -49,17 +49,16 @@ BANK_EXCLUDED_COMPONENTS = (
 )
 LINEAR_SETTINGS_FIELDS = {"exposure", "source_xy", "balance", "spread", "heading", "matrix"}
 TONE_SETTINGS_FIELDS = {
-    "input_nits", "fit", "reference_nits", "peak_nits", "black_compression_nits",
+    "input_ev", "tone_tangent_stops", "shadow_contrast", "color_follows_contrast", "merged_black_level",
 }
 WARP_ANCHOR_FIELDS = {
-    "exposure_stops", "radial_spread", "radial_hue_offset",
-    "perpendicular_spread", "perpendicular_hue_offset",
+    "exposure_stops", "radial_density", "radial_hue_offset",
+    "midpoint_density", "midpoint_hue",
 }
-ADAPTANCE_SETTINGS_FIELDS = {"targets"}
+TONING_SETTINGS_FIELDS = {"targets"}
 APPEARANCE_SETTINGS_FIELDS = {
-    "saturation_contrast", "saturation_pivot", "shadow_chroma",
-    "highlight_chroma", "tone_crossover", "tone_crossover_width",
-    "chroma_compression_strength", "saturation_knee", "compression_slope",
+    "saturation_contrast", "saturation_stops",
+    "sqrt_chroma_compression_strength", "saturation_knee", "compression_slope",
 }
 
 
@@ -258,14 +257,14 @@ def _finite_rows(value, rows, columns):
 
 def _complete_grade_snapshot(settings):
     if (not isinstance(settings, dict) or set(settings) != {
-            "linear", "tone", "warp", "adaptance", "appearance", "space",
+            "linear", "tone", "warp", "toning", "appearance", "space",
     }
             or settings.get("space") != SPACE):
         return False
     linear = settings["linear"]
     tone = settings["tone"]
     warp = settings["warp"]
-    adaptance = settings["adaptance"]
+    toning = settings["toning"]
     appearance = settings["appearance"]
     if (not isinstance(linear, dict) or set(linear) != LINEAR_SETTINGS_FIELDS
             or not _finite_number(linear.get("exposure"))
@@ -276,20 +275,18 @@ def _complete_grade_snapshot(settings):
                 and not _finite_rows(linear["matrix"], 3, 3))):
         return False
     if (not isinstance(tone, dict) or set(tone) != TONE_SETTINGS_FIELDS
-            or not _finite_vector(tone.get("input_nits"), 3)
+            or not _finite_vector(tone.get("input_ev"), 3)
             or not all(_finite_number(tone.get(field)) for field in TONE_SETTINGS_FIELDS
-                       if field != "input_nits")
-            or isinstance(tone.get("fit"), bool)
-            or not _finite_number(tone.get("fit"))
-            or tone["fit"] not in (-2, -1, 0, 1, 2)):
+                       if field != "input_ev")
+            or not -4. <= tone["tone_tangent_stops"] <= 4.):
         return False
     if (not isinstance(warp, dict)
             or set(warp) != WARP_ANCHOR_FIELDS | {"neutral_protection"}
             or any(not _finite_vector(warp.get(field), 6) for field in WARP_ANCHOR_FIELDS)
             or not _finite_number(warp.get("neutral_protection"))):
         return False
-    if (not isinstance(adaptance, dict) or set(adaptance) != ADAPTANCE_SETTINGS_FIELDS
-            or not _finite_rows(adaptance.get("targets"), 4, 2)):
+    if (not isinstance(toning, dict) or set(toning) != TONING_SETTINGS_FIELDS
+            or not _finite_rows(toning.get("targets"), 5, 2)):
         return False
     if (not isinstance(appearance, dict) or set(appearance) != APPEARANCE_SETTINGS_FIELDS
             or not all(_finite_number(appearance.get(field))

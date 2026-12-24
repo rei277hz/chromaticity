@@ -1,4 +1,4 @@
-"""Create one detached native group in a host with this component on sys.path.
+"""Create a detached group with the kernel and template_build Buck dependencies.
 
 No active scene, material, compositor, render settings, or user data is replaced.
 The returned BuiltGrade owns the new group and its packed parameter images.
@@ -11,10 +11,10 @@ def build_example(tree_type='ShaderNodeTree'):
     settings = Settings(
         linear=LinearSettings(exposure=.7, source_xy=(.34, .36),
                               balance=(.15, -.12), spread=(20., -15.), heading=(8., -12.)),
-        tone=ToneSettings(input_nits=(8., 40., 1150.)),
+        tone=ToneSettings(input_ev=(1., -.5, .25)),
         space='Linear Rec.709',
     )
-    prepared = prepare(settings, full_fields=True)
+    prepared = prepare(settings)
     built = build_group(prepared, tree_type, name='Linear + Tone example')
     print('Created detached group:', built.tree.name)
     print('Expanded nodes:', built.stats.expanded_nodes)

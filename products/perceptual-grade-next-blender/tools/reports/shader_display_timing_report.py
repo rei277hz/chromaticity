@@ -7,7 +7,7 @@ from statistics import median
 
 
 SCHEMA = 1
-CONTROLS = ("exposure", "fit")
+CONTROLS = ("exposure", "input_midtones_ev")
 SCENARIOS = ("isolated", "drag")
 OBSERVATION_SCENARIOS = (*SCENARIOS, "plot_pressure")
 METRICS = ("accepted_to_capture", "injected_to_capture")

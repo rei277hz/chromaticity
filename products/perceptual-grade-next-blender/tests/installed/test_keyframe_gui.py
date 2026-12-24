@@ -68,16 +68,16 @@ class KeyframeGuiTests(unittest.TestCase):
                             "frame": 1,
                             "value": value,
                         }
-                        for field, value in (("exposure", 1.25), ("fit", 1))
+                        for field, value in (("exposure", 1.25), ("input_shadows_ev", 1))
                     ], details)
-                    self.assertEqual(case["keyed_fields"], ["exposure", "fit"], details)
-                    self.assertEqual(case["deleted_fields"], ["exposure", "fit"], details)
+                    self.assertEqual(case["keyed_fields"], ["exposure", "input_shadows_ev"], details)
+                    self.assertEqual(case["deleted_fields"], ["exposure", "input_shadows_ev"], details)
                     self.assertEqual(case["auto_key_frames"], [1, 3, 5], details)
                     self.assertEqual(case["channel_count"], 2, details)
                     self.assertEqual(case["ownership_conversions"],
                                      ["NODE", "DATABLOCK"], details)
                     self.assertEqual(case["converted_values"],
-                                     {"exposure": 1.25, "fit": 1}, details)
+                                     {"exposure": 1.25, "input_shadows_ev": 1.25}, details)
                     self.assertTrue(case["conversion_undo_redo"], details)
 
 

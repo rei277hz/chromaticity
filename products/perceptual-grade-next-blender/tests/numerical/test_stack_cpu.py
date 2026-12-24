@@ -1,21 +1,22 @@
-from dataclasses import asdict, replace
+from dataclasses import replace
+from importlib.resources import files
+import json
 import unittest
 
 import numpy as np
 
 from color_tools.kernel.settings import (
-    AdaptanceSettings,
+    ToningSettings,
     AppearanceSettings,
     LinearSettings,
-    OutputSettings,
     Settings,
     ToneSettings,
     Warp6Settings,
+    from_a02,
 )
 from color_tools.kernel.prepare import prepare
 from color_tools.kernel.lut import axis
 from color_tools.features.grade.stack.lut_cpu import StackCPUBackend
-from color_tools.perceptual_grade_reference import Settings as ReferenceSettings, Stack
 
 
 def bake_until_receipt(job, expected_quality):
@@ -29,7 +30,33 @@ def bake_until_receipt(job, expected_quality):
 
 
 class CPUStackLUTTests(unittest.TestCase):
-    def test_mixed_warp_pivots_match_reference_stack(self):
+    def test_stack_vertices_use_the_live_a02_forward_and_inverse(self):
+        report = json.loads((files("tests.perceptual_grade_blender") / "a02-fixtures.json").read_text())
+        mixed = {case["name"]: case for case in report["cases"]}
+        for name in ("mixed", "inverse"):
+            case = mixed[name]
+            settings, _ = from_a02(case["controls"])
+            grade = prepare(settings)
+            direction = "INVERSE" if case["inverse"] else "FORWARD"
+            job = StackCPUBackend().create_prepared(
+                (grade,), "ACEScg", True, settings=(settings,), directions=(direction,),
+            )
+            try:
+                source = np.asarray(case["xyz"]) @ grade.linear.xyz_to_rgb.T
+                if case["inverse"]:
+                    rgb, residual = job._inverse(source, 0)
+                    np.testing.assert_array_less(residual, 1.)
+                else:
+                    rgb = job._forward(source, grade)
+                expected = np.asarray(case["expected_xyz"])
+                error = np.max(np.abs(rgb @ grade.linear.rgb_to_xyz.T - expected), axis=-1)
+                limit = np.maximum(report["xyz_absolute_floor"],
+                                   report["xyz_relative_limit"] * np.max(np.abs(expected), axis=-1))
+                np.testing.assert_array_less(error, limit)
+            finally:
+                job.close()
+
+    def test_mixed_warp_pivots_match_prepared_grade(self):
         first = Settings(space="ACEScg", warp=Warp6Settings(
             exposure_stops=(.5, -.25, .375, -.5, .125, .25),
             radial_hue_offset=(4., -3., 1., 0., -2., 3.),
@@ -38,7 +65,7 @@ class CPUStackLUTTests(unittest.TestCase):
         second = replace(first, warp=replace(first.warp, neutral_protection=.75))
         settings = (first, second)
         directions = ("FORWARD", "INVERSE")
-        grades = tuple(prepare(item, full_fields=True) for item in settings)
+        grades = tuple(prepare(item) for item in settings)
         job = StackCPUBackend().create_prepared(
             grades, "ACEScg", True, settings=settings, directions=directions,
         )
@@ -49,10 +76,8 @@ class CPUStackLUTTests(unittest.TestCase):
 
         ids = np.array(((0, 0, 0), (18, 18, 18), (12, 13, 12), (13, 10, 15), (26, 25, 24)))
         source = axis()[::2][ids]
-        reference = Stack([ReferenceSettings(warp=asdict(item.warp))
-                           for item in settings],
-                          directions)
-        expected = reference.apply_native(source)
+        rgba = np.column_stack((source, np.ones(len(source))))
+        expected = grades[1].inverse_rgb(grades[0].forward_rgb(rgba))[:, :3]
         self.assertGreater(np.max(np.abs(source - expected) / (1. + np.abs(source))), .01)
         np.testing.assert_allclose(cube.values[tuple(ids.T)], expected, rtol=3e-4, atol=3e-4)
 
@@ -88,7 +113,7 @@ class CPUStackLUTTests(unittest.TestCase):
 
     def test_default_forward_grade_bakes_full_finite_lut(self):
         settings = Settings(space="ACEScg")
-        grade = prepare(settings, full_fields=True)
+        grade = prepare(settings)
         backend = StackCPUBackend()
         job = backend.create_prepared(
             (grade,), "ACEScg", False, settings=(settings,), directions=("FORWARD",),
@@ -114,8 +139,8 @@ class CPUStackLUTTests(unittest.TestCase):
 
     def test_unreachable_chroma_is_reported_as_approximate(self):
         settings = Settings(space="ACEScg", appearance=AppearanceSettings(
-            chroma_compression_strength=4., saturation_knee=0., compression_slope=.2))
-        grade = prepare(settings, full_fields=True)
+            sqrt_chroma_compression_strength=2., saturation_knee=0., compression_slope=.2))
+        grade = prepare(settings)
         job = StackCPUBackend().create_prepared(
             (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
         )
@@ -129,8 +154,8 @@ class CPUStackLUTTests(unittest.TestCase):
 
     def test_inverse_opens_hdr_targets_without_reapplying_linear(self):
         settings = Settings(space="ACEScg", linear=LinearSettings(exposure=4.),
-                            adaptance=AdaptanceSettings(targets=((20., -10.),) * 4))
-        grade = prepare(settings, full_fields=True)
+                            toning=ToningSettings(targets=((20., -10.),) * 5))
+        grade = prepare(settings)
         source = np.array(((.18, .18, .18), (1024., 870., 700.), (820., 1024., 640.)))
         targets = grade.forward_rgb(np.column_stack((source, np.ones(len(source)))))[:, :3]
         job = StackCPUBackend().create_prepared(
@@ -150,15 +175,15 @@ class CPUStackLUTTests(unittest.TestCase):
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .1, .3, -.5, .2),
                                neutral_protection=.6),
-            tone=ToneSettings(fit=1, black_compression_nits=0.15),
-            adaptance=AdaptanceSettings(
-                targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15)),
+            tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15, shadow_contrast=.25),
+            toning=ToningSettings(
+                targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15), (-.2, .3)),
             ),
-            appearance=AppearanceSettings(saturation_contrast=.9, shadow_chroma=.2,
-                                          chroma_compression_strength=.35, saturation_knee=.35,
+            appearance=AppearanceSettings(saturation_contrast=.9, saturation_stops=.2,
+                                          sqrt_chroma_compression_strength=.35, saturation_knee=.35,
                                           compression_slope=.3),
         )
-        grade = prepare(settings, full_fields=True)
+        grade = prepare(settings)
         backend = StackCPUBackend()
         job = backend.create_prepared(
             (grade, grade), "Linear Rec.2020", True,

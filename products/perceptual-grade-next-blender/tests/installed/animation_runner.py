@@ -161,17 +161,17 @@ bpy.data.node_groups.remove(shared_grade)
 
 # Auto Key captures the current frame for the current Grade fields. Warp handles
 # are projected by the authoring callback while keyframes retain the requested
-# frame and path. Adaptance pair gestures share the same undo/keyframe adapter.
+# frame and path. Toning pair gestures share the same undo/keyframe adapter.
 scene.frame_set(6)
 scene.tool_settings.use_keyframe_insert_auto = True
 window_key = 744
-shader_node.fit = -1
-fit_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("fit",))
-assert nodes._edit_gizmo_gesture(window_key, fit_gesture, shader_node, (1.75,))
-assert shader_node.fit == 2
-nodes._cancel_color_gesture(window_key, fit_gesture)
-assert shader_node.fit == -1
-shader_node.property_unset("fit")
+shader_node.input_shadows_ev = -1
+tone_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("input_shadows_ev",))
+assert nodes._edit_gizmo_gesture(window_key, tone_gesture, shader_node, (1.75,))
+assert shader_node.input_shadows_ev == 1.75
+nodes._cancel_color_gesture(window_key, tone_gesture)
+assert shader_node.input_shadows_ev == -1
+shader_node.property_unset("input_shadows_ev")
 gesture_token = nodes._begin_gesture(window_key, shader_node)
 assert gesture_token in nodes._gesture_keyframe_baselines
 shader_node.exposure = 1.25
@@ -194,14 +194,14 @@ warp_curve = next(item for item in strip.channelbag(animation_data.action_slot).
 assert any(abs(point.co.x - 6) < 1e-6 and abs(point.co.y - 30.0) < 1e-6
            for point in warp_curve.keyframe_points)
 
-fields = ('adaptance_a_0', 'adaptance_b_0')
+fields = ('toning_a_0', 'toning_b_0')
 keyframe_frame = scene.frame_current
 scene.tool_settings.use_keyframe_insert_auto = True
 gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
 assert gesture_token is not None
 assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (0.75, 0.0))
 assert nodes._end_color_gesture(window_key, gesture_token, shader_node)
-assert (shader_node.adaptance_a_0, shader_node.adaptance_b_0) == (0.75, 0.0)
+assert (shader_node.toning_a_0, shader_node.toning_b_0) == (0.75, 0.0)
 pair_paths = tuple(shader_node.path_from_id(name) for name in fields)
 pair_curves = tuple(item for item in strip.channelbag(animation_data.action_slot).fcurves
                     if item.data_path in pair_paths)
@@ -214,75 +214,77 @@ nodes._cancel_color_gesture(window_key, gesture_token)
 assert not nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.5, 1.0))
 assert not nodes._end_color_gesture(window_key, gesture_token, shader_node)
 assert gesture_token not in nodes._gesture_keyframe_baselines
-assert (shader_node.adaptance_a_0, shader_node.adaptance_b_0) == (0.75, 0.0)
-assert not shader_node.is_property_set("adaptance_b_0")
+assert (shader_node.toning_a_0, shader_node.toning_b_0) == (0.75, 0.0)
+assert not shader_node.is_property_set("toning_b_0")
 assert tuple(item.data_path for item in strip.channelbag(animation_data.action_slot).fcurves if item.data_path in pair_paths) == pair_paths[:1]
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
 strip.channelbag(animation_data.action_slot).fcurves.remove(pair_curves[0])
-shader_node.property_unset("adaptance_a_0")
+shader_node.property_unset("toning_a_0")
 scene.tool_settings.use_keyframe_insert_auto = False
 
 stack = nodes.create_stack_node(material.node_tree)
 # Output belongs to the Stack, even with no entry selected.
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("yellow_limit",))
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("shared_limit",))
 assert output_token is not None
 assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (2.5,))
-assert stack.yellow_limit == 2.
+assert stack.shared_limit == 2.
 nodes._cancel_color_gesture(window_key, output_token)
-assert stack.yellow_limit == 1.
+assert stack.shared_limit == 1.
 stack.limit_to_gamut = False
-assert nodes._begin_gizmo_gesture(window_key, stack, ("roll_off",)) is None
+assert nodes._begin_gizmo_gesture(window_key, stack, ("magenta_threshold",)) is None
 stack.limit_to_gamut = True
 first_grade = nodes._make_grade()
 second_grade = nodes._make_grade()
 for grade in (first_grade, first_grade, second_grade):
     stack.pg_stack_entries.add().grade = grade
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("cyan_limit",))
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("shared_limit",))
 assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (1.5,))
 stack.pg_active_index = 2
 assert nodes._end_color_gesture(window_key, output_token, stack)
-assert nodes._scope_output_settings(stack)[1].cyan_limit == 1.5
-assert not hasattr(first_grade.pg_settings, "cyan_limit")
+assert nodes._scope_output_settings(stack)[1].shared_limit == 1.5
+assert not hasattr(first_grade.pg_settings, "shared_limit")
 shared = nodes.create_node(material.node_tree)
 shared.pg_grade = first_grade
-output_token = nodes._begin_gizmo_gesture(window_key, shared, ("cyan_limit",))
+output_token = nodes._begin_gizmo_gesture(window_key, shared, ("shared_limit",))
 assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (1.25,))
-assert shared.cyan_limit == 1.25 and stack.cyan_limit == 1.5
+assert shared.shared_limit == 1.25 and stack.shared_limit == 1.5
 nodes._cancel_color_gesture(window_key, output_token)
-assert shared.cyan_limit == 1.
+assert shared.shared_limit == 1.
 material.node_tree.nodes.remove(shared)
-first_grade.pg_settings.adaptance_a_0 = -1.0
+first_grade.pg_settings.toning_a_0 = -1.0
 for next_index in (1, 2):
     stack.pg_active_index = 0
     gesture_token = nodes._begin_pair_gesture(window_key, stack, first_grade, first_grade.pg_settings, fields)
     assert gesture_token is not None
     assert nodes._edit_color_gesture(window_key, gesture_token, stack, (1.0, 0.5))
-    assert (first_grade.pg_settings.adaptance_a_0, first_grade.pg_settings.adaptance_b_0) == (1.0, 0.5)
+    assert (first_grade.pg_settings.toning_a_0, first_grade.pg_settings.toning_b_0) == (1.0, 0.5)
     stack.pg_active_index = next_index
     assert nodes._gesture_token(window_key) is None
     assert not nodes._edit_color_gesture(window_key, gesture_token, stack, (1.5, 1.0))
-    assert (first_grade.pg_settings.adaptance_a_0, first_grade.pg_settings.adaptance_b_0) == (-1.0, 0.0)
-    assert (second_grade.pg_settings.adaptance_a_0, second_grade.pg_settings.adaptance_b_0) == (0.0, 0.0)
+    assert (first_grade.pg_settings.toning_a_0, first_grade.pg_settings.toning_b_0) == (-1.0, 0.0)
+    assert (second_grade.pg_settings.toning_a_0, second_grade.pg_settings.toning_b_0) == (0.0, 0.0)
 
 # Reset starts a new mouse trajectory. Switching Stack entries still cancels
 # to the original press, including changes made before the reset.
 stack.pg_active_index = 2
 settings = second_grade.pg_settings
 shape_fields = tuple(nodes._WARP_SHAPE_FIELDS)
-settings.warp_perpendicular_hue_offset_0 = 10.
+settings.warp_midpoint_hue_0 = 10.
 initial = nodes._property_values(settings, shape_fields)
 initial_by_name = dict(initial)
 initial_warp = nodes._warp_settings(settings)
 other = nodes._warp_settings(first_grade.pg_settings)
-gesture_token = nodes._begin_gizmo_gesture(window_key, stack, ("warp_perpendicular_hue_offset_0",))
+gesture_token = nodes._begin_gizmo_gesture(window_key, stack, ("warp_midpoint_hue_0",))
 assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (90.,))
-after_skew = nodes._property_values(settings, shape_fields)
-after_skew_by_name = dict(after_skew)
+after_midpoint = nodes._property_values(settings, shape_fields)
+after_midpoint_by_name = dict(after_midpoint)
 assert nodes._warp_settings(settings).radial_hue_offset == initial_warp.radial_hue_offset
-assert nodes._warp_settings(settings).radial_spread == initial_warp.radial_spread
+assert nodes._warp_settings(settings).radial_density == initial_warp.radial_density
 for name, (field, anchor) in nodes._WARP_SHAPE_FIELDS.items():
-    if field.startswith("radial_") or anchor != 0:
-        assert after_skew_by_name[name] == initial_by_name[name], name
+    if (field, anchor) == ("midpoint_hue", 0):
+        assert after_midpoint_by_name[name] == 90.
+    else:
+        assert after_midpoint_by_name[name] == initial_by_name[name], name
 assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (0.,), rebase=True)
 reset = nodes._warp_settings(settings)
 assert nodes._edit_gizmo_gesture(window_key, gesture_token, stack, (-90.,))
@@ -334,21 +336,21 @@ for frame, exposure in ((1, 0.0), (3, 2.0)):
     scene.frame_set(frame)
     shader_node.exposure = exposure
     compositor_node.exposure = exposure
-    shader_node.fit = -1 if frame == 1 else 1
+    shader_node.input_shadows_ev = -1 if frame == 1 else 1
     shader_node.warp_radial_hue_offset_1 = -15.0 if frame == 1 else 15.0
     shader_node.warp_neutral_protection = .25 if frame == 1 else .75
-    compositor_node.adaptance_a_1 = 0.0 if frame == 1 else 0.125
+    compositor_node.toning_a_1 = 0.0 if frame == 1 else 0.125
     assert material.node_tree.keyframe_insert(data_path=exposure_path, frame=frame)
-    fit_path = shader_node.path_from_id() + ".fit"
-    assert material.node_tree.keyframe_insert(data_path=fit_path, frame=frame)
+    tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+    assert material.node_tree.keyframe_insert(data_path=tone_path, frame=frame)
     warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
     assert material.node_tree.keyframe_insert(data_path=warp_path, frame=frame)
     protection_path = shader_node.path_from_id("warp_neutral_protection")
     assert material.node_tree.keyframe_insert(data_path=protection_path, frame=frame)
     compositor_path = compositor_node.path_from_id() + ".exposure"
     assert compositor_tree.keyframe_insert(data_path=compositor_path, frame=frame)
-    adaptance_path = compositor_node.path_from_id() + ".adaptance_a_1"
-    assert compositor_tree.keyframe_insert(data_path=adaptance_path, frame=frame)
+    toning_path = compositor_node.path_from_id() + ".toning_a_1"
+    assert compositor_tree.keyframe_insert(data_path=toning_path, frame=frame)
 
 
 def action_curve(owner, data_path):
@@ -359,11 +361,11 @@ def action_curve(owner, data_path):
 
 
 for curve in (action_curve(material.node_tree, exposure_path),
-              action_curve(material.node_tree, fit_path),
+              action_curve(material.node_tree, tone_path),
               action_curve(material.node_tree, warp_path),
               action_curve(material.node_tree, protection_path),
               action_curve(compositor_tree, compositor_path),
-              action_curve(compositor_tree, adaptance_path)):
+              action_curve(compositor_tree, toning_path)):
     for point in curve.keyframe_points:
         point.interpolation = "LINEAR"
 for frame, expected in ((1, 0.0), (2, 1.0), (3, 2.0)):
@@ -371,28 +373,28 @@ for frame, expected in ((1, 0.0), (2, 1.0), (3, 2.0)):
     assert abs(shader_node.exposure - expected) < 1e-6, (
         frame, shader_node.exposure, expected,
     )
-    assert shader_node.fit == expected - 1.0, (
-        frame, shader_node.fit, expected,
+    assert shader_node.input_shadows_ev == expected - 1.0, (
+        frame, shader_node.input_shadows_ev, expected,
     )
     assert abs(compositor_node.exposure - expected) < 1e-6, (
         frame, compositor_node.exposure, expected,
     )
     assert abs(shader_node.warp_radial_hue_offset_1 - (expected * 15.0 - 15.0)) < 1e-6
     assert abs(shader_node.warp_neutral_protection - (.25 + .25 * expected)) < 1e-6
-    assert abs(compositor_node.adaptance_a_1 - expected * .0625) < 1e-6
+    assert abs(compositor_node.toning_a_1 - expected * .0625) < 1e-6
 animated_nodes, _, _ = nodes._animation_snapshot(scene)
 assert shader_node in animated_nodes and compositor_node in animated_nodes
 
 # Blender should keep node property paths attached to a renamed node.
 shader_node.name = "Animated Shader Grade Renamed"
 exposure_path = shader_node.path_from_id() + ".exposure"
-fit_path = shader_node.path_from_id() + ".fit"
+tone_path = shader_node.path_from_id() + ".input_shadows_ev"
 assert len(action_curve(material.node_tree, exposure_path).keyframe_points) == 3
-assert len(action_curve(material.node_tree, fit_path).keyframe_points) == 2
+assert len(action_curve(material.node_tree, tone_path).keyframe_points) == 2
 warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
 assert len(action_curve(material.node_tree, warp_path).keyframe_points) == 3
 assert len(action_curve(compositor_tree,
-                        compositor_node.path_from_id() + ".adaptance_a_1").keyframe_points) == 2
+                        compositor_node.path_from_id() + ".toning_a_1").keyframe_points) == 2
 
 # Exercise the actual .blend persistence boundary for both tree Actions.
 scene.frame_start, scene.frame_end, scene.frame_step = (1, 3, 1)
@@ -411,23 +413,23 @@ obj = scene.objects["Animated Grade test object"]
 shader_node = material.node_tree.nodes[node_names[0]]
 compositor_node = compositor_tree.nodes[node_names[1]]
 exposure_path = shader_node.path_from_id() + ".exposure"
-fit_path = shader_node.path_from_id() + ".fit"
+tone_path = shader_node.path_from_id() + ".input_shadows_ev"
 warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
 compositor_path = compositor_node.path_from_id() + ".exposure"
-adaptance_path = compositor_node.path_from_id() + ".adaptance_a_1"
+toning_path = compositor_node.path_from_id() + ".toning_a_1"
 assert len(action_curve(material.node_tree, exposure_path).keyframe_points) == 3
-assert len(action_curve(material.node_tree, fit_path).keyframe_points) == 2
+assert len(action_curve(material.node_tree, tone_path).keyframe_points) == 2
 assert len(action_curve(material.node_tree, warp_path).keyframe_points) == 3
 assert len(action_curve(compositor_tree, compositor_path).keyframe_points) == 2
-assert len(action_curve(compositor_tree, adaptance_path).keyframe_points) == 2
+assert len(action_curve(compositor_tree, toning_path).keyframe_points) == 2
 
 scene.frame_set(2, subframe=0.25)
 assert abs(shader_node.exposure - 1.25) < 1e-6
-assert shader_node.fit == 0
+assert shader_node.input_shadows_ev == .25
 assert abs(compositor_node.exposure - 1.25) < 1e-6
 assert abs(shader_node.warp_radial_hue_offset_1 - 3.75) < 1e-6
 assert abs(shader_node.warp_neutral_protection - .5625) < 1e-6
-assert abs(compositor_node.adaptance_a_1 - 0.078125) < 1e-6
+assert abs(compositor_node.toning_a_1 - 0.078125) < 1e-6
 failures = nodes._refresh_nodes((shader_node, compositor_node))
 assert not failures, failures
 failures = nodes._drain_preparations()
@@ -1010,7 +1012,7 @@ def on_render_pre(current_scene, *_args):
                 exposure=float(shader_node.exposure),
                 compositor_exposure=float(compositor_node.exposure),
                 warp_hue=float(shader_node.warp_radial_hue_offset_1),
-                adaptance=float(compositor_node.adaptance_a_1),
+                toning=float(compositor_node.toning_a_1),
                 signature=signature,
                 ready=ready, error=error,
             )
@@ -1092,7 +1094,7 @@ def finish_test():
                 0.0, 1.0, 2.0,
             ], receipts
             assert [round(item["warp_hue"], 4) for item in receipts[:3]] == [-15.0, 0.0, 15.0]
-            assert [round(item["adaptance"], 4) for item in receipts[:3]] == [0.0, .0625, .125]
+            assert [round(item["toning"], 4) for item in receipts[:3]] == [0.0, .0625, .125]
             assert len({item["signature"] for item in receipts[:3]}) == 3, receipts
 
         sequence_files = sorted(report_path.parent.glob("grade_sequence_*.png"))

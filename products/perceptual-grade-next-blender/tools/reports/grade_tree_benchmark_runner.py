@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 NODE_BUCKETS = (
-    "linear", "warp", "tone", "adaptance",
+    "linear", "warp", "tone", "black", "toning", "warp_exposure",
     "appearance", "output", "parameter_binding_aux",
     "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 )
@@ -23,12 +23,25 @@ NODE_BUCKETS = (
 def _reference_values():
     return {
         "linear.exposure": (0., .5),
-        "tone.fit": (0, 1),
+        "tone.input_midtones_ev": (0, 1),
         "grade.warp_exposure_stops_0": (0., .5),
-        "grade.adaptance_a_0": (0., 5.),
+        "grade.toning_a_0": (0., 5.),
         "grade.saturation_contrast": (1., 1.25),
-        "grade.tone_crossover_width": (1., 1.5),
+        "grade.saturation_stops": (0., .5),
     }
+
+
+def _configure_image_grade(nodes, grade):
+    # Use a fixed, nonidentity Grade for the connected versus muted image
+    # workloads. The tree benchmark starts from reset for each isolated edit.
+    return _configure_grade(nodes, grade, {
+        "linear.exposure": -.5,
+        "tone.input_midtones_ev": .25,
+        "grade.warp_exposure_stops_0": .125,
+        "grade.toning_a_0": 1.,
+        "grade.saturation_contrast": 1.2,
+        "grade.saturation_stops": .125,
+    })
 
 
 def _configure_grade(nodes, grade, values):
@@ -41,12 +54,12 @@ def _configure_grade(nodes, grade, values):
     with ExitStack() as stack:
         for controls, _fields in controls_by_group.values():
             stack.enter_context(nodes._suspend(controls))
-        for setting, pair in values.items():
+        for setting, value in values.items():
             group, field = setting.split(".", 1)
             controls, fields = controls_by_group[group]
             if field not in fields:
                 raise ValueError(f"Unknown Grade benchmark control {setting}")
-            setattr(controls, field, pair[0])
+            setattr(controls, field, value)
     for setting in values:
         group, field = setting.split(".", 1)
         controls = controls_by_group[group][0]
@@ -127,7 +140,7 @@ def _host_graph(bpy, nodes, tree_type):
 
 @contextmanager
 def _trace_helpers(nodes, preparation, kernel_prepare):
-    """Time the six-stage preparation and its parameter-image publication."""
+    """Time the A02 preparation and its parameter-image publication."""
     roles = {
         role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}
@@ -170,8 +183,8 @@ def _trace_helpers(nodes, preparation, kernel_prepare):
 
     with ExitStack() as stack:
         for owner, name, hook in (
-                (kernel_prepare, "build_runtime_table",
-                 timed_role("parameter", kernel_prepare.build_runtime_table, "tone_table")),
+                (kernel_prepare, "prepare_tone",
+                 timed_role("parameter", kernel_prepare.prepare_tone, "tone_spline")),
                 (preparation, "prepare_parameters",
                  timed_role("parameter", preparation.prepare_parameters, "parameter_assembly")),
                 (nodes, "_write_grade_parameters", write), (nodes, "_pack_grade_parameters", pack),
@@ -271,7 +284,7 @@ def _run_cases(config, report, bpy, nodes, modules, attribution):
                 # The candidate bank must also contain the reference. Reusing the
                 # previous edit's inactive bank would charge unrelated upload work.
                 grade = nodes._make_grade()
-                reference = _configure_grade(nodes, grade, values)
+                reference = _configure_grade(nodes, grade, {key: pair[0] for key, pair in values.items()})
                 node = tree.nodes.new(nodes.NODE_TYPES[tree_type])
                 with _capture_requests(nodes) as requests:
                     node.pg_grade = grade

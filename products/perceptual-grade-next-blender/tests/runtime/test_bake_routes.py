@@ -103,10 +103,10 @@ def settings():
         pg_linear=SimpleNamespace(exposure=0., source_x=.3127, source_y=.329,
                                   cr_balance=0., yb_balance=0., cr_spread=0.,
                                   yb_spread=0., cr_heading=0., yb_heading=0.),
-        pg_tone=SimpleNamespace(input_shadows=1., input_midtones=36.54,
-                                input_highlights=1000.,
-                                black_compression_nits=0., fit=0.,
-                                peak_nits="1000"))
+        pg_tone=SimpleNamespace(input_shadows_ev=0., input_midtones_ev=0.,
+                                input_highlights_ev=0., tone_tangent_stops=0.,
+                                merged_black_level=0., color_follows_contrast=0.,
+                                shadow_contrast=0.))
 
 
 class BakeRouteTests(unittest.TestCase):
@@ -277,14 +277,14 @@ class BakeRouteTests(unittest.TestCase):
         upstream.pg_grade = self.grade.pg_grade
         link(upstream, "Color", self.grade, "Color")
         original = self.module.describe(self.grade, self.context)
-        self.grade.cyan_limit = 1.5
+        self.grade.shared_limit = 1.5
         target = self.module.describe(self.grade, self.context)
-        self.grade.cyan_limit = 1.
-        upstream.cyan_limit = 1.5
+        self.grade.shared_limit = 1.
+        upstream.shared_limit = 1.5
         source = self.module.describe(self.grade, self.context)
         for key in ("request_signature", "receipt_signature"):
             self.assertEqual(len({route[key] for route in (original, target, source)}), 3)
-        upstream.cyan_limit = 1.
+        upstream.shared_limit = 1.
         self.assertEqual(original, self.module.describe(self.grade, self.context))
 
     def test_stack_uses_semantic_entries(self):
@@ -297,7 +297,7 @@ class BakeRouteTests(unittest.TestCase):
         self.assertNotEqual(first["request_signature"], cpu["request_signature"])
         self.assertNotEqual(first["receipt_signature"], cpu["receipt_signature"])
         self.grade.pg_stack_backend = "GPU"
-        self.grade.pg_stack_entries[0].grade.pg_tone.fit = 1
+        self.grade.pg_stack_entries[0].grade.pg_tone.tone_tangent_stops = 1
         changed = self.module.describe(self.grade, self.context)
         self.assertNotEqual(first["request_signature"], changed["request_signature"])
 
@@ -401,7 +401,7 @@ class BakeRouteTests(unittest.TestCase):
                                            self.grade_ui.GRADE_FIELDS)
 
     def test_upstream_and_stack_grade_edits_change_bake_identity(self):
-        names = ("warp_neutral_protection", "adaptance_b_3",
+        names = ("warp_neutral_protection", "toning_b_3",
                  "warp_radial_hue_offset_2", "saturation_contrast")
         for kind in ("PGShaderGrade", "PGShaderGradePerNode", "PGShaderGradeStack"):
             with self.subTest(upstream=kind):
@@ -1097,7 +1097,7 @@ class BakeRouteTests(unittest.TestCase):
 
         before = self.scope.describe_vectorscope(target, context)
         target.pg_grade.pg_linear.exposure = 1.0
-        target.pg_grade.pg_tone.peak_nits = "2000"
+        target.pg_grade.pg_tone.input_highlights_ev = 1.
         after = self.scope.describe_vectorscope(target, context)
 
         self.assertEqual(before["source_signature"], after["source_signature"])

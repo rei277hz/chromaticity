@@ -33,7 +33,7 @@ from .grade_parameters import (
 )
 
 
-SCHEMA = 19
+SCHEMA = 20
 MANIFEST_NAME = "node_templates.json"
 BLEND_NAME = "node_templates.blend"
 STACK_SHADER_NAME = "grade_stack.glsl"
@@ -790,8 +790,7 @@ def instantiate_grade(prepared, tree_type, parameter_images=None, active_bank=0,
     if active_bank not in (0, 1) or type(generation) is not int or generation < 0:
         raise TemplateAssetError("Grade publication metadata is invalid")
     store = _STORE if store is None else store
-    if (getattr(prepared, "table", None) is None
-            or prepared.tone.reference != 203.):
+    if getattr(getattr(prepared, "tone", None), "reference", None) != 203.:
         raise TemplateAssetError("Grade templates require complete Tone preparation")
     variant = TemplateVariant("grade", tree_type)
     record = store.record(variant)

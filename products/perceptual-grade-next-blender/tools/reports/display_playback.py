@@ -181,8 +181,8 @@ def material_playback(bpy, nodes, scene, window, editor, node, config, *, captur
         jobs.append(time.perf_counter_ns())
         return job
 
-    def observed_draw(region, box, state, editor_key, stage, *args):
-        draw(region, box, state, editor_key, stage, *args)
+    def observed_draw(region, box, state, editor_key, stage, *args, **kwargs):
+        draw(region, box, state, editor_key, stage, *args, **kwargs)
         if editor_key != key or stage != "TONE" or state is None:
             return
         histogram, appearance = state.tone_histogram, state.appearance

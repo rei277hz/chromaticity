@@ -696,7 +696,7 @@ def scenario():
         ticket = runtime.demands[scope_editor_key]
         samples = runtime._cached_samples(ticket.capture_signature)
         settings = pointer.settings(shared)
-        processed = expected_grade.prepare(settings).forward_rgb(samples)
+        processed = expected_grade.analyze(settings, samples)[0]
         expected = scope_analysis.analyze(processed, np.eye(3), settings.space)
         np.testing.assert_allclose(state().rgba, expected, rtol=0., atol=1e-5,
                                    err_msg=label)
@@ -894,8 +894,8 @@ def scenario():
     assert red_density > blue_density, (red_density, blue_density)
     report["mixed_trace_rgb"] = True
 
-    # Fit changes the mapping only when the source and target anchors differ.
-    shared.pg_grade.pg_tone.input_midtones = 85.
+    # A non-identity tone curve makes tangent edits visible on both plots.
+    shared.pg_grade.pg_tone.input_midtones_ev = -1.
     input_captures = capture_jobs.count("input")
     yield from pointer.click_control("tone_tab", shared)
     yield from wait_for(
@@ -910,18 +910,16 @@ def scenario():
     appearance_captures = capture_jobs.count("appearance")
     assert appearance_captures == 0
 
-    shared.pg_grade.pg_tone.input_highlights = 600.0
-    with bpy.context.temp_override(window=window, area=node_area, region=node_region):
-        assert bpy.ops.perceptual_grade.gizmo_set_peak(peak_nits="1000") == {"FINISHED"}
-    assert shared.pg_grade.pg_tone.input_highlights == 1000.0
+    shared.pg_grade.pg_tone.input_highlights_ev = -.5
+    assert np.isclose(pointer.settings(shared).tone.input_nits[2], 1000. * 2.**-.5)
     yield from wait_for(
         lambda: (value := state()) is not None and value.appearance_status == "current"
         and value.appearance is not None and value.appearance.rgba is not original_appearance,
-        "Same-value peak selection did not set shared Grade Highlights",
+        "Highlights EV edit did not refresh shared Grade appearance",
     )
     previous_appearance = state().appearance
     panel_edit_started = time.monotonic()
-    shared.pg_grade.pg_tone.fit = -1
+    shared.pg_grade.pg_tone.tone_tangent_stops = -1
     yield from wait_for(
         lambda: (value := state()) is not None
         and value.appearance_status in {"retained", "updating"}
@@ -942,8 +940,8 @@ def scenario():
     appearance_captures = capture_jobs.count("appearance")
 
     before = pointer.settings(shared)
-    start = pointer.control_point("fit", shared)
-    yield from pointer.press_at(start, "fit", shared)
+    start = pointer.control_point("tone_tangent_stops", shared)
+    yield from pointer.press_at(start, "tone_tangent_stops", shared)
     drag_started = time.monotonic()
     previous_trace = state().appearance.rgba
     previous_histogram = complete_tone_histogram(state())
@@ -955,7 +953,7 @@ def scenario():
     move_count = 48
     for index in range(move_count):
         delta = 58 if index == move_count - 1 else 12 + index * 7 % 37
-        end = start[0], start[1] + delta
+        end = start[0] + delta, start[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
         yield 0.02
         value = state()
@@ -967,7 +965,7 @@ def scenario():
         )
         stream_observations.append({
             "index": index,
-            "fit": pointer.settings(shared).tone.fit,
+            "tone_tangent_stops": pointer.settings(shared).tone.tone_tangent_stops,
             "appearance_status": value.appearance_status,
             "trace_identity": id(value.appearance.rgba),
             "tone_status": value.status,
@@ -983,36 +981,36 @@ def scenario():
                 histogram_publication_index = index
     report["appearance_drag_stream_observations"] = stream_observations
     assert stream_publication_index is not None, (
-        "Appearance Distribution did not publish during the continuous Fit drag",
+        "Appearance Distribution did not publish during the continuous tangent drag",
     )
     assert stream_publication_index < move_count - 1, (
         "Appearance Distribution only published after the drag stream ended",
         stream_publication_index,
     )
     assert histogram_publication_index is not None, (
-        "Tone histogram did not publish during the continuous Fit drag",
+        "Tone histogram did not publish during the continuous tangent drag",
     )
     assert histogram_publication_index < move_count - 1, (
         "Tone histogram only published after the drag stream ended",
         histogram_publication_index,
     )
-    assert pointer.settings(shared).tone.fit > before.tone.fit, (
-        "Tone drag did not change Fit",
+    assert pointer.settings(shared).tone.tone_tangent_stops > before.tone.tone_tangent_stops, (
+        "Tone drag did not change the tangent",
     )
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     edited = pointer.settings(shared)
-    assert edited.tone.fit > before.tone.fit
-    assert shared.pg_grade.pg_tone.fit == edited.tone.fit
+    assert edited.tone.tone_tangent_stops > before.tone.tone_tangent_stops
+    assert shared.pg_grade.pg_tone.tone_tangent_stops == edited.tone.tone_tangent_stops
     assert pointer.settings(grade) == baseline
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
         and value.tone_histogram is not None
         and value.tone_histogram is not previous_histogram,
-        "Shared Shader Tone Fit did not refresh the histogram",
+        "Shared Shader Tone tangent did not refresh the histogram",
     )
     yield from wait_for(
         lambda: appearance_current(previous_trace),
-        "Shared Shader Tone Fit did not refresh final appearance",
+        "Shared Shader Tone tangent did not refresh final appearance",
     )
     drag_to_current_seconds = time.monotonic() - drag_started
     assert capture_jobs.count("input") == input_captures
@@ -1043,7 +1041,7 @@ def scenario():
     ticket = scheduler_runtime.demands[scope_editor_key]
     samples = scheduler_runtime._cached_samples(ticket.capture_signature)
     settings = pointer.settings(shared)
-    processed = expected_grade.prepare(settings).forward_rgb(samples)
+    processed = expected_grade.analyze(settings, samples)[0]
     expected_vectorscope = scope_analysis.analyze(processed, np.eye(3), settings.space)
     yield from pointer.click_control("linear_tab", shared)
     yield from wait_for(current, "Warp did not publish the Shader Linear vectorscope")
@@ -1056,38 +1054,30 @@ def scenario():
     appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
     appearance.saturation_contrast = 1.8
-    appearance.shadow_chroma = -2.0
-    appearance.tone_crossover = .50
+    appearance.saturation_knee = .2
+    appearance.sqrt_chroma_compression_strength = .65
     yield from wait_for(lambda: appearance_current(before_chroma),
                         "Shared Shader Tone controls did not refresh final appearance")
-    for field, delta in (("saturation_pivot", (32, 0)), ("tone_crossover", (0, 18)),
-                         ("tone_crossover_width", (24, 0))):
-        before_crossover = state().appearance.rgba
+    for field, delta in (("saturation_knee", (30, 0)), ("compression_slope", (18, 0)),
+                         ("sqrt_chroma_compression_strength", (20, 0)), ("saturation_stops", (12, 0))):
+        before_control = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
-        crossover = getattr(appearance, field)
+        original_value = getattr(appearance, field)
         start = pointer.control_point(field, shared)
         yield from pointer.press_at(start, field, shared)
         end = start[0] + delta[0], start[1] + delta[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        yield from wait_for(lambda: getattr(appearance, field) > crossover,
+        yield from wait_for(lambda: getattr(appearance, field) > original_value,
                             f"{field} drag did not change its control")
-        assert getattr(appearance, field) > crossover
+        assert getattr(appearance, field) > original_value
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
-        yield from wait_for(lambda: appearance_current(before_crossover),
+        yield from wait_for(lambda: appearance_current(before_control),
                             f"{field} did not publish its final appearance")
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures
         report[field + "_derived_update"] = True
 
-    previous_appearance = state().appearance.rgba
-    appearance.tone_crossover = .20
-    yield from wait_for(
-        lambda: appearance_current(previous_appearance),
-        "Lower tone crossover did not publish its exact appearance",
-    )
-    pointer.appearance_gain_point("highlight_chroma", shared)
-
-    gain_fields = ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma")
+    gain_fields = ("linear_spreads", "saturation_contrast")
     for field in gain_fields:
         before_gain = pointer.settings(shared)
         before_appearance = state().appearance.rgba

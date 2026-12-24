@@ -8,7 +8,7 @@ import numpy as np
 
 from color_tools.kernel import lut
 from color_tools.kernel.settings import (
-    AdaptanceSettings, AppearanceSettings, LinearSettings, Settings, ToneSettings, Warp6Settings,
+    ToningSettings, AppearanceSettings, LinearSettings, Settings, ToneSettings, Warp6Settings,
 )
 from color_tools.features.grade.stack.lut_codec import (
     freeze_prepared, freeze_settings, thaw_prepared, thaw_settings,
@@ -109,11 +109,11 @@ class LUTWorkerTests(unittest.TestCase):
         settings = (Settings(
             linear=LinearSettings(exposure=.5, balance=(.1, .2),
                                   matrix=((1., 0., 0.), (0., 2., 0.), (0., 0., 3.))),
-            tone=ToneSettings(fit=1, black_compression_nits=.4), space="ACEScg",
+            tone=ToneSettings(tone_tangent_stops=1, merged_black_level=.4), space="ACEScg",
             appearance=AppearanceSettings(saturation_contrast=1.2,
-                                          shadow_chroma=.3, highlight_chroma=-.25,
-                                          tone_crossover=.6, tone_crossover_width=1.4),
-            adaptance=AdaptanceSettings(targets=((1., -.5),)*4),
+                                          saturation_stops=.3, compression_slope=-.25,
+                                          saturation_knee=.6, sqrt_chroma_compression_strength=1.4),
+            toning=ToningSettings(targets=((1., -.5),)*5),
             warp=Warp6Settings(radial_hue_offset=(2.,)*6, exposure_stops=(.2,)*6),
         ),)
         self.assertEqual(thaw_settings(freeze_settings(settings)), settings)

@@ -90,7 +90,7 @@ class TemplateReceiptTests(unittest.TestCase):
         with patch.object(node_templates, "_validate_tree", audit_validate):
             for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
                 bpy.ops.wm.set_working_color_space(working_space=space)
-                prepared = prepare(Settings(space=space), full_fields=True)
+                prepared = prepare(Settings(space=space))
                 for tree_type in node_templates.TREE_TYPES:
                     with self.subTest(space=space, tree_type=tree_type):
                         instance = node_templates.instantiate_grade(prepared, tree_type)

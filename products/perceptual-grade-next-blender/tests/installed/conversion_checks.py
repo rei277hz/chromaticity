@@ -123,24 +123,24 @@ def _menu(nodes, tree, node):
             bpy.data.node_groups.remove(unrelated)
 
 
-def _adaptance_limits(nodes, node, assert_grade_current):
+def _toning_limits(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
     controls = nodes._grade_controls(owner)
-    for row in range(4):
+    for row in range(5):
         for axis in ("a", "b"):
-            prop = controls.bl_rna.properties[f"adaptance_{axis}_{row}"]
+            prop = controls.bl_rna.properties[f"toning_{axis}_{row}"]
             assert (prop.hard_min, prop.hard_max) == (-100.0, 100.0)
             assert prop.precision == 1
             assert prop.step == 10.0
-    controls.adaptance_a_1 = 100.0
-    controls.adaptance_b_1 = -100.0
+    controls.toning_a_1 = 100.0
+    controls.toning_b_1 = -100.0
     raw = nodes._raw_grade_settings(owner, "Linear Rec.709")
-    assert raw.adaptance.targets[1] == (100.0, -100.0)
-    assert (controls.adaptance_a_1, controls.adaptance_b_1) == (100.0, -100.0)
+    assert raw.toning.targets[1] == (100.0, -100.0)
+    assert (controls.toning_a_1, controls.toning_b_1) == (100.0, -100.0)
     assert not nodes._drain_preparations()
     assert_grade_current(node)
-    controls.adaptance_a_1 = 0.0
-    controls.adaptance_b_1 = 0.0
+    controls.toning_a_1 = 0.0
+    controls.toning_b_1 = 0.0
 
 
 def _slope_limits(nodes, node, assert_grade_current):
@@ -158,7 +158,7 @@ def _slope_limits(nodes, node, assert_grade_current):
     assert .89257 < controls.saturation_knee < .89258
     for field in ("shadow_slope_transition", "highlight_slope_transition"):
         assert field not in controls.bl_rna.properties
-    controls.chroma_compression_strength = 1.2
+    controls.sqrt_chroma_compression_strength = 1.2
     assert not nodes._drain_preparations()
     assert_grade_current(node)
     # A loaded or evaluated pair bypasses the authoring stop. Reconciliation
@@ -184,38 +184,45 @@ def _round_trip(nodes, tree, assert_grade_current):
         shared.pg_linear.exposure = 1.5
     local = nodes.convert_grade_node(shared, "NODE")
     _assert_values(_settings(nodes, local), neutral)
-    _adaptance_limits(nodes, local, assert_grade_current)
+    _toning_limits(nodes, local, assert_grade_current)
     _slope_limits(nodes, local, assert_grade_current)
     _menu(nodes, tree, local)
     shared = nodes.convert_grade_node(local, "DATABLOCK")
     assert shared.pg_grade is not None
     _assert_values(_settings(nodes, shared.pg_grade), neutral)
     original_grade = shared.pg_grade
-    _adaptance_limits(nodes, shared, assert_grade_current)
+    _toning_limits(nodes, shared, assert_grade_current)
     _slope_limits(nodes, shared, assert_grade_current)
     with nodes._suspend(original_grade.pg_linear):
         original_grade.pg_linear.exposure = 0.625
         original_grade.pg_linear.cr_balance = 0.125
         original_grade.pg_linear.yb_heading = -17.0
     with nodes._suspend(original_grade.pg_tone):
-        original_grade.pg_tone.fit = 1
-        original_grade.pg_tone.peak_nits = "4000"
+        original_grade.pg_tone.input_shadows_ev = 1
+        original_grade.pg_tone.input_midtones_ev = -.5
+        original_grade.pg_tone.input_highlights_ev = 2.
+        original_grade.pg_tone.tone_tangent_stops = 1.75
+        original_grade.pg_tone.shadow_contrast = .25
+        original_grade.pg_tone.color_follows_contrast = -.5
+        original_grade.pg_tone.merged_black_level = 1.
     with nodes._suspend(original_grade.pg_settings):
         original_grade.pg_settings.saturation_contrast = 0.5
-        original_grade.pg_settings.highlight_chroma = -0.125
-        original_grade.pg_settings.tone_crossover_width = 1.75
-        original_grade.pg_settings.chroma_compression_strength = .75
+        original_grade.pg_settings.saturation_stops = -0.125
+        original_grade.pg_settings.warp_midpoint_hue_1 = -12.5
+        original_grade.pg_settings.warp_midpoint_density_4 = .625
+        original_grade.pg_settings.sqrt_chroma_compression_strength = .75
         original_grade.pg_settings.saturation_knee = .4
         original_grade.pg_settings.compression_slope = -.2
-        original_grade.pg_settings.adaptance_a_1 = 0.25
+        original_grade.pg_settings.toning_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
     shared.limit_to_gamut = False
-    shared.yellow_limit = 1.75
+    shared.shared_limit = 1.75
     controls = original_grade.pg_settings
     projected = nodes.project_warp(nodes._warp_settings(controls), active_field="radial_hue_offset",
                                    active_index=0, requested=75.0)
     controls.warp_radial_hue_offset_0 = 75.0
-    assert projected.radial_hue_offset[0] > 0.0
+    assert 0.0 < projected.radial_hue_offset[0] < 60.0
+    assert projected.radial_hue_offset[1:] == (0.,) * 5
     assert nodes._warp_settings(controls) == projected, (nodes._warp_settings(controls), projected)
     copied_grade = nodes._make_grade(original_grade)
     _assert_values(_settings(nodes, copied_grade), _settings(nodes, original_grade))
@@ -223,7 +230,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     expected = _settings(nodes, original_grade)
     other = nodes.create_node(tree)
     other.pg_grade = original_grade
-    assert other.limit_to_gamut and other.yellow_limit == 1.
+    assert other.limit_to_gamut and other.shared_limit == 1.
     parent = tree.nodes.new("NodeFrame")
     shared.parent = parent
     shared.location = (25.0, -75.0)
@@ -265,7 +272,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert nodes.PG_OT_convert_grade.execute(operator, context) == {"FINISHED"}, errors
     local = tree.nodes[original_name]
     assert nodes._is_per_node_grade_node(local)
-    assert not local.limit_to_gamut and local.yellow_limit == 1.75
+    assert not local.limit_to_gamut and local.shared_limit == 1.75
     assert_subtract_inputs(local)
     assert _edges(tree) == original_edges
     _assert_values(_settings(nodes, local), expected)
@@ -331,8 +338,8 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         scene.frame_set(frame)
         local.exposure = value
         assert local.keyframe_insert(data_path="exposure", frame=frame)
-        local.chroma_compression_strength = value
-        assert local.keyframe_insert(data_path="chroma_compression_strength", frame=frame)
+        local.sqrt_chroma_compression_strength = value
+        assert local.keyframe_insert(data_path="sqrt_chroma_compression_strength", frame=frame)
         local.warp_radial_hue_offset_0 = value * 0.25
         assert local.keyframe_insert(data_path="warp_radial_hue_offset_0", frame=frame)
         local.location.x = 10 + value * 10
@@ -380,7 +387,7 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         [(curve.data_path, tuple(tuple(point.co) for point in curve.keyframe_points))
          for curve in _curves(animation.action, animation.action_slot)],
     )
-    assert abs(local.chroma_compression_strength - 1.25) < 1e-6
+    assert abs(local.sqrt_chroma_compression_strength - 1.25) < 1e-6
     assert abs(local.saturation_contrast - 0.225) < 1e-6, (
         tree.bl_idname, scene.frame_current, scene.frame_subframe, local.saturation_contrast,
     )
@@ -499,11 +506,11 @@ def prepare_persistence(nodes, trees):
         shared = nodes.create_node(tree)
         shared.pg_grade = nodes._make_grade()
         shared.pg_grade.pg_linear.exposure = 0.4375
-        shared.pg_grade.pg_tone.fit = -1
+        shared.pg_grade.pg_tone.input_shadows_ev = -1
         shared.pg_grade.pg_settings.saturation_contrast = 0.625
-        shared.magenta_limit = 1.625
+        shared.shared_limit = 1.625
         local = nodes.convert_grade_node(shared, "NODE")
-        assert local.magenta_limit == 1.625
+        assert local.shared_limit == 1.625
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)
         local.exposure = 1.4375
@@ -517,7 +524,7 @@ def prepare_persistence(nodes, trees):
         })
         local = nodes.create_per_node_node(tree)
         local.exposure = -0.625
-        local.fit = 2
+        local.input_shadows_ev = 2
         local.cyan_threshold = .375
         local.limit_to_gamut = False
         shared = nodes.convert_grade_node(local, "DATABLOCK")
@@ -579,7 +586,7 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
     node.cr_balance = 0.25
     assert node.keyframe_insert(data_path="cr_balance", frame=frame)
     node["generic_driver"] = 0.0
-    node.driver_add("fit").driver.expression = "frame / 10.0"
+    node.driver_add("input_shadows_ev").driver.expression = "frame / 10.0"
     node.driver_add("cr_balance").driver.expression = "frame / 20.0"
     node.driver_add('["generic_driver"]').driver.expression = "0.75"
     failures = nodes._refresh_nodes((node,))
@@ -666,7 +673,7 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
     action = tree.animation_data.action
     slot = tree.animation_data.action_slot
     driver_state = _driver_state(tree)
-    grade_driver_paths = {node.path_from_id("fit"), node.path_from_id("cr_balance")}
+    grade_driver_paths = {node.path_from_id("input_shadows_ev"), node.path_from_id("cr_balance")}
     try:
         rename = nodes._rename_conversion_node
         for fail_at, mutate in ((1, False), (2, True)):

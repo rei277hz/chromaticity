@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -26,6 +25,77 @@ def _install_packages(path):
     sys.modules[package.__name__] = package
 
 
+def _grade_work(tree, attribution):
+    """Count scalar work in the live graph, before backend-specific fusion.
+
+    Report both the full graph and the subgraph downstream of pixel data.
+    A selector uses the same per-lane count as in the fitting study. A Mix
+    with a binary factor counts as a select, and multiply-add counts twice.
+    Rewiring, packing, and alpha routing have no arithmetic cost.
+    """
+    from collections import Counter, defaultdict
+    weights = {
+        "cpu": dict(arithmetic=1, lookup=2, division=6, sqrt=4, exp_log=12, pow=24, trig=16, inverse_trig=24),
+        "gpu": dict(arithmetic=1, lookup=4, division=4, sqrt=4, exp_log=4, pow=10, trig=8, inverse_trig=16),
+    }
+    stages = {name: stage for stage, names in attribution.items() for name in names}
+    edges = defaultdict(list)
+    pending = []
+    for link in tree.links:
+        if link.from_node.bl_idname == "NodeGroupInput" and link.from_socket.name in ("Color", "Alpha"):
+            pending.append(link.to_node.name)
+        edges[link.from_node.name].append(link.to_node.name)
+    varying = set()
+    while pending:
+        name = pending.pop()
+        if name not in varying:
+            varying.add(name)
+            pending.extend(edges[name])
+
+    def cost(node):
+        kind = node.bl_idname
+        if kind in ("ShaderNodeTexImage", "CompositorNodeMapUV"):
+            return Counter(lookup=1)
+        if kind == "ShaderNodeClamp":
+            return Counter(arithmetic=2)
+        if kind == "ShaderNodeMix":
+            return Counter(arithmetic=3 if node.data_type == "VECTOR" else 1)
+        if kind in ("CompositorNodeSwitch", "CompositorNodeImage", "NodeGroupInput", "NodeGroupOutput",
+                    "ShaderNodeValue", "ShaderNodeSeparateXYZ", "ShaderNodeCombineXYZ",
+                    "CompositorNodeSeparateColor", "CompositorNodeSetAlpha"):
+            return Counter()
+        if kind not in ("ShaderNodeMath", "ShaderNodeVectorMath"):
+            raise ValueError(f"Uncounted Grade node {kind}")
+        op = node.operation
+        lanes = 3 if kind == "ShaderNodeVectorMath" else 1
+        if op == "DOT_PRODUCT":
+            return Counter(arithmetic=5)
+        if op in ("ADD", "SUBTRACT", "MULTIPLY", "MAXIMUM", "MINIMUM", "ABSOLUTE", "SIGN",
+                  "SCALE", "FLOOR", "LESS_THAN", "GREATER_THAN", "COMPARE", "MULTIPLY_ADD"):
+            return Counter(arithmetic=lanes * (2 if op == "MULTIPLY_ADD" else 1))
+        category = {
+            "DIVIDE": "division", "FLOORED_MODULO": "division", "SQRT": "sqrt", "POWER": "pow",
+            "EXPONENT": "exp_log", "LOGARITHM": "exp_log", "SINE": "trig", "COSINE": "trig",
+            "ARCTAN2": "inverse_trig",
+        }[op]
+        return Counter({category: lanes})
+
+    def summary(count):
+        return {"counts": dict(count), "scalar_ops": sum(count.values()), **{
+            name: sum(w[key] * n for key, n in count.items()) for name, w in weights.items()
+        }}
+
+    pixel, all_nodes = defaultdict(Counter), Counter()
+    for node in tree.nodes:
+        count = cost(node)
+        all_nodes.update(count)
+        if node.name in varying:
+            pixel[stages[node.name]].update(count)
+    return {"nodes": len(tree.nodes), "all": summary(all_nodes),
+            "per_pixel": summary(sum(pixel.values(), Counter())),
+            "per_pixel_by_stage": {stage: summary(count) for stage, count in pixel.items()}}
+
+
 def generate(packages, output_dir):
     """Emit every supported production topology from the canonical builders."""
     import bpy
@@ -33,8 +103,8 @@ def generate(packages, output_dir):
 
     _install_packages(packages)
     from color_tools.kernel import lut
-    from color_tools.kernel.prepare import prepare, prepare_tone
-    from color_tools.kernel.settings import SPACES, Settings, ToneSettings
+    from color_tools.kernel.prepare import prepare
+    from color_tools.kernel.settings import SPACES, Settings
     from color_tools.kernel.grade_bindings import (
         PARAMETER_BANK_BINDINGS,
     )
@@ -55,13 +125,11 @@ def generate(packages, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     variants = {}
     grade_node_attribution = {}
+    grade_work = {}
     roots = set()
     tree_types = ("ShaderNodeTree", "CompositorNodeTree")
-    tone = ToneSettings()
-
     space = SPACES[0]
-    base = prepare(Settings(tone=tone, space=space))
-    prepared = replace(base, tone=prepare_tone(tone, full_fields=True))
+    prepared = prepare(Settings(space=space))
     for tree_type in tree_types:
         key = f"grade:{tree_type}"
         node_attribution = {}
@@ -71,6 +139,7 @@ def generate(packages, output_dir):
             node_attribution=node_attribution,
         )
         grade_node_attribution[tree_type] = node_attribution
+        grade_work[tree_type] = _grade_work(built.tree, node_attribution)
         record = tag_template(built.tree, key, "grade")
         parameter_primaries = [built.tree[key] for key in PARAMETER_BANK_BINDINGS]
         parameter_images = [
@@ -168,6 +237,7 @@ def generate(packages, output_dir):
                          for path in (blend_path, manifest_path, shader_path)},
         "variants": variants,
         "grade_node_attribution": grade_node_attribution,
+        "grade_work": grade_work,
         "structure_receipts": {
             tree[TEMPLATE_VARIANT]: structure_receipt(tree)
             for tree in roots

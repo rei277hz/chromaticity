@@ -22,7 +22,7 @@ from .shader_display_timing_report import write_report
 from .stack_lut_timing import blender_binary, software_display
 
 
-CONTROLS = ("pg_linear.exposure", "pg_tone.fit")
+CONTROLS = ("pg_linear.exposure", "pg_tone.input_midtones_ev")
 TARGET = "//products/perceptual-grade-next-blender/tools/reports:shader_display_timing"
 
 

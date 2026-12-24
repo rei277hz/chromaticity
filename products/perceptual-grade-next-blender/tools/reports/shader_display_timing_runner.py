@@ -334,7 +334,7 @@ def main():
             "source_colors": inputs.tolist(), "pixel_tolerance": 2,
             "capture_patch_size": [5, 5], "window_size": [window.width, window.height],
             "drag_motion": "alternating endpoint scrub through a held native numeric slider",
-            "reference": "Independent six-stage reference with neutral in-gamut patches",
+            "reference": "lut-fit A02_1000 reference with neutral in-gamut patches",
             "observer_off": "external capture disabled; draw cadence counter retained; acceptance snapshots disabled",
             "plot_pressure": {
                 "kind": "same-scheduler synthetic foreground plot task",
@@ -345,10 +345,6 @@ def main():
             },
         }
         plot_pressure_scheduler.focus(scheduler_editor_key)
-        # Strongly nonidentity anchors make Fit changes distinguishable. Setting
-        # up the fixture uses RNA, while every measured edit uses native events.
-        for name, value in zip(nodes.TONE_LEVEL_FIELDS, (10., 20., 300., 1200.)):
-            setattr(nodes._tone_controls(grade), name, value)
         report["profile"]["baseline_settings"] = asdict(nodes._grade_settings(grade, nodes._working_space()))
 
         def current_window():
@@ -598,7 +594,7 @@ def main():
                             continue
                         bpy.ops.ui.copy_data_path_button()
                         path = manager.clipboard
-                    for control, suffix in (("exposure", "pg_linear.exposure"), ("fit", "pg_tone.fit")):
+                    for control, suffix in (("exposure", "pg_linear.exposure"), ("input_midtones_ev", "pg_tone.input_midtones_ev")):
                         if path.endswith(grade_node.path_from_id(control) if playback else suffix) and control not in found:
                             found[control] = (x, y - 2)
                     if len(found) == 2:
@@ -650,7 +646,7 @@ def main():
             nonlocal active
             active = None
             nodes._linear_controls(grade).exposure = 0.
-            nodes._tone_controls(grade).fit = 0
+            nodes._tone_controls(grade).input_midtones_ev = 0
             yield from wait_for(current, "Baseline Grade did not become current")
             cache_settings(signature(), snap())
 
@@ -727,10 +723,10 @@ def main():
             widgets = yield from find_widgets()
             report["widgets"] = {name: list(point) for name, point in widgets.items()}
             save()
-            controls = [value.rsplit(".", 1)[-1] for value in config.get("controls", ("exposure", "fit"))]
+            controls = [value.rsplit(".", 1)[-1] for value in config.get("controls", ("exposure", "input_midtones_ev"))]
             # Calibration replays the same endpoint recipes with observation
             # timing disabled. No oracle work occurs inside acceptance hooks.
-            recipes = {"exposure": (12, -6, 18), "fit": (-110, 6, 110)}
+            recipes = {"exposure": (12, -6, 18), "input_midtones_ev": (15, -10, 24)}
             report["profile"]["native_slider_recipes"] = {
                 "activation_offset_px": 6,
                 "endpoint_offsets_px": {control: list(recipes[control]) for control in controls},
@@ -756,15 +752,14 @@ def main():
                     cache_settings(sig, settings)
                 unique = {sig: palette_cache[sig] for sig, _settings in calibration_callbacks[before:]}
                 if len(unique) != 3:
-                    accepted = [getattr(settings.linear if control == "exposure" else settings.tone,
-                                        control) for _, settings in calibration_callbacks[before:]]
+                    accepted = [settings.a02_controls()[control] for _, settings in calibration_callbacks[before:]]
                     raise RuntimeError(f"{control} needs three distinct endpoints; accepted {accepted}")
                 values = list(unique.values())
                 for index, left in enumerate(values):
                     if any(palette_matches(left, right, tolerance=4) for right in values[index + 1:]):
                         raise RuntimeError("Calibrated slider endpoints are not distinguishable within pixel tolerance")
                 report["profile"]["calibrated_endpoints"][control] = [
-                    {"value": getattr(settings.linear if control == "exposure" else settings.tone, control),
+                    {"value": settings.a02_controls()[control],
                      "expected": palette_cache[sig]}
                     for sig, settings in calibration_callbacks[before:]
                 ]

@@ -55,7 +55,7 @@ export_file(
 
 alias(
     name = "perceptual_grade",
-    actual = "//products/perceptual-grade-blender:extension",
+    actual = ":perceptual_grade_next",
     visibility = ["PUBLIC"],
 )
 
@@ -107,15 +107,14 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# Retained color mathematics and all source-bound shared machine requirements.
+# A02 mathematics and source-bound shared machine requirements.
 verification_group(
     name = "verify",
     visibility = ["PUBLIC"],
     deps = [
         "//libraries/blender-runtime:verify",
         "//libraries/invariant:verify",
-        "//libraries/perceptual-grade-reference/proofs:color_model",
-        "//libraries/perceptual-grade-core/proofs:verify",
+        "//products/perceptual-grade-next-blender:a02_proof",
     ],
 )
 

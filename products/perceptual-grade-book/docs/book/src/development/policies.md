@@ -92,50 +92,18 @@ policies share a sequence when they participate in the same interaction.
 
 <a id="grade-policy.warp-projection"></a>
 
-Warp checks the geometry of all six anchors together. Perpendicular edits can
-change only the selected anchor's perpendicular spread and hue offset. A
-diamond drag follows a continuous certified path from its press-time position.
-When the pointer crosses a limit, the diamond slides along the reachable
-boundary while it can move closer to the pointer. Each perpendicular slider
-changes a single coordinate up to its first limit.
+The six primary destination hues must remain distinct and wind once
+around the circle. Blender checks the angular gaps in both the authored
+and float32 representations. Each gap must be at least 0.0001 degrees.
+A midpoint lies between 5% and 95% of its destination interval, and all
+primary and midpoint density gains are positive. These constraints let
+the inverse locate a unique half-sector, recover the source hue and undo
+the density gain. Warp Exposure runs after compression. Its common
+positive gain preserves the ratio used by Neutral Protection.
 
-Radial edits can push the immediate neighboring radial hue to preserve its
-certified gap. The push is capped at the selected hue movement times
-`clamp(1 + radial spread / 100, 0, 1)`, measured from the gesture's starting
-settings. The cap is zero at −100% radial spread and reaches one-to-one at 0%
-and above. Only the selected anchor and its immediate neighbor can change shape
-settings. If this cap is insufficient, the selected radial edit clamps. Every
-accepted result passes the determinant and angular-derivative checks in every
-sector and preserves degree-one winding of the radial hue ring. Retracing the
-drag unwinds the adjustments. Release keeps the final positions, and cancel
-restores the positions from the start of the drag when the frame still matches.
+![Blender Warp authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
 
-Blender can interpolate animated shape channels independently. When an evaluated
-frame fails the certificate, the host moves its shape values together toward
-identity until they pass. It uses that result for the frame and preserves both
-the authored keyframes and the evaluated exposure settings.
-
-![Blender Warp Gizmo authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
-
-<p class="figure-caption">Each Warp Gizmo movement uses the gesture origin and the new pointer position. Blender writes the certified shape to the Grade. Cancelling on the same frame restores the original shape values, including fields that were unset at press.</p>
-
-The Warp numerical tests cover boundary projection, neighboring-handle
-compensation, control-family isolation, and forward/inverse round trips. The
-reference model also records a conservative analytic box and its
-invertibility witness. All six anchors in this box can simultaneously use
-independent radial and perpendicular spreads in [-10%, 10%], hue offsets in
-[-12°, 12°], and exposure in [-0.5, 0.5] stops. The entire Warp Neutral Protection
-range [0.05, 1] preserves this guarantee. Exposure scales each
-source ray by a positive factor and leaves the hue compensation decision
-independent of the six stops and the saturation setting. The local matrix's
-squared Frobenius distance from identity is at most
-2(0.01 + 1.1(1309/6250)^2), below (171/500)^2. Convex interpolation preserves
-the resulting operator-norm bound e = 171/500. It gives positive determinant
-at least (1-e)^2, and the angular Jacobian numerator stays above
-116137/39250000. Adjacent radial-hue destinations have gaps of at least 36°,
-which sum to 360° around the wheel. The positive, strictly increasing hue map
-therefore has degree one, and the positive radial scale preserves one-to-one
-mapping. The detailed derivation is in the reference model's Warp documentation.
+<p class="figure-caption">An edit supplies a complete candidate for the Warp certificate. The authored settings determine the resulting prepared Grade.</p>
 
 ## Preparation: latest demand, one worker
 
@@ -437,7 +405,7 @@ The first 257 texels hold the Tone residual's value, slope, and curvature at
 the endpoints of its 256 lookup cells.
 The remaining used texels hold conversion matrices, Tone anchors and scalars,
 stage flags, the six Warp anchors and Neutral Protection, the four
-Adaptance targets, and the Appearance controls. Output edits leave both banks untouched.
+five Toning targets, and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
 Before selection, the consumer checks the parameter schema, the
@@ -614,7 +582,7 @@ Images selectable.
 
 The bake settings digest uses the same Linear, Tone, and Grade field lists as
 the host. It records Warp anchors and Neutral Protection, Tone controls,
-Adaptance targets, Appearance controls, and Output settings. The
+five Toning targets, Appearance controls, and Output settings. The
 target, its enabled Stack entries, and live upstream Grades or Stacks
 therefore contribute their numerical settings to the receipt.
 
@@ -954,10 +922,9 @@ behavior. For example:
   exercise selection among queued tasks, resource ownership, and completion
   polling. Installed Blender tests exercise publication and recovery with
   real Grade and Stack nodes.
-* The Warp Lean proof bounds matrix error, angular derivative and adjacent
-  anchor gaps inside the conservative control box. Numerical tests exercise
-  projection for individual Grades. Native Blender tests cover slider
-  admission and projection of evaluated frames with their keyframes preserved.
+* The A02 Lean proofs check real-arithmetic properties of the Linear map,
+  spline and chroma operations. Numerical parity tests exercise finite
+  precision. The Warp certificate checks wrapped hue gaps and one full turn.
 * Runtime Grade preparation tests cover numerical preparation followed by image
   assembly, failure delivery, and cancellation that waits for worker retirement.
 * `src/features/grade/requirements/node.inv` proves current/full/error presentation decisions;
@@ -1062,7 +1029,7 @@ The links below open the policy implementations, formal requirements, and
 runtime consumers.
 
 * Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/requirements/preparation.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/runtime/preparation.py).
-* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/kernel/warp6.py) · [conservative box derivation](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-reference/src/README.md#warp-invertibility) · [Lean bounds](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/proofs/PerceptualGrade/Warp6.lean) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/tests/native/test_warp_rna.py).
+* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/kernel/warp6.py) · [A02 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/a02_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/tests/native/test_warp_rna.py).
 * The Grade preparation runtime prepares the snapshot and packs its parameter image. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/tests/runtime/test_grade_preparation.py).
 * Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/requirements/node.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/features/grade/host.py).
 * Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/requirements/helper.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-next-blender/src/runtime/execution.py).
@@ -1114,4 +1081,3 @@ These checks are deliberately scoped to `products/perceptual-grade-next-blender`
 They complement runtime and installed-host tests; passing the `.inv` proofs
 alone is not evidence that a native image write, process operation, or gesture
 observer succeeded.
-

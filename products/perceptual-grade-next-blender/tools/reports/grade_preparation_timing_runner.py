@@ -51,7 +51,7 @@ def main():
     template_module._make_image = timed_upload
     try:
         for index in range(config["samples"]):
-            tone = ToneSettings(fit=0.0 if index == 0 else min(2.0, 0.25 * index))
+            tone = ToneSettings(input_ev=(0., min(1.5, 0.25 * index), 0.))
             settings = Settings(
                 linear=LinearSettings(exposure=0.0 if index == 0 else 0.1 * index),
                 tone=tone,

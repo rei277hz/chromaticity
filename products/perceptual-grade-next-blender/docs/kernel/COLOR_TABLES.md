@@ -1,68 +1,68 @@
-# Six-stage Grade parameters
+# A02_1000 Grade parameters
 
-## Current parameter contract
+Each of the two Grade banks contains one 512 × 1 RGBA32F image of
+8,192 bytes. Schema 26 packs an exact Tone spline and the parameters
+for every open stage. The consuming node supplies [Output](OUTPUT.md)
+through private inputs.
 
-Next uses parameter schema 25. Processing follows Linear → Warp → Tone →
-Adaptance → Appearance → Output. Each of the two Grade banks contains one
-512 × 1 RGBA32F parameter image. It packs the Tone table, Linear and decode
-matrices, stage flags, Adaptance targets, Appearance controls, and
-six Warp anchor records. Each image is 8,192 bytes.
-
-The Tone stage includes Black Compression up to 10 nits. Appearance stores
-Saturation Contrast, Saturation Pivot, Shadow and Highlight Chroma,
-Tone Crossover, its 0.25×–2× width, and three chroma compression controls.
-Private inputs on each consuming node carry the Output controls.
-
-Each Warp anchor uses two texels. The first holds exposure stops and the
-radial hue offset used to find inverse sectors. The second stores the 2 × 2
-anchor matrix in row-major order. Native and compute paths interpolate
-the same coefficients. The matrix is calculated once per preparation.
-The red channel of `WARP_APPEARANCE_SLOT` holds Warp's shared Neutral Protection. The reference model certifies every active Warp before evaluation.
-
-### Parameter slots
+## Parameter slots
 
 | Slots | Contents |
 | --- | --- |
-| 0–256 | 257 Tone jets |
-| 257–259 | Linear-to-cone matrix red column, blue column, and neutral row sums |
-| 260–261 | Tone scalars and four Tone domain targets |
-| 262–264 | Three decode matrix rows, with neutral gains in alpha |
-| 265 | Grade flags |
-| 266–269 | Four Adaptance target texels |
-| 270 | Saturation Contrast, Saturation Pivot, Tone Crossover and Chroma Compression Strength |
-| 271 | Shadow Chroma, Highlight Chroma, Tone Crossover Width and Appearance active flag |
-| 272 | Warp Neutral Protection, decoded Saturation Knee, Compression Slope and constant 1 |
-| 273–284 | Six Warp records, two texels each |
-| 285–511 | Reserved |
+| 0–2 | Linear-to-cone matrix red column, blue column and neutral row sums |
+| 3 | Black Level, Color Follows Contrast, Tone Tangent stops and Shadow Contrast |
+| 4 | Four positive Tone source landmarks in H–K brightness units |
+| 5–8 | Four Tone segments, each with a secant and its two endpoint tangents |
+| 9–12 | Source start, destination start and both widths per segment |
+| 13–15 | Decode matrix rows with neutral gains in alpha |
+| 16 | Tone active, Warp rotates, Grade identity and Warp scales flags |
+| 17–22 | Toning origin and five targets in raw opponents, with lightness and reciprocal outgoing interval width |
+| 23 | Saturation Contrast, linear saturation gain, decoded pivot and square root of compression strength |
+| 24 | Warp Neutral Protection, decoded Saturation Knee, Compression Slope and constant 1 |
+| 25–42 | Six Warp sectors with three texels each |
+| 43–54 | Twelve forward half-sectors with angular offset, arc width, normalized left tangent and curvature |
+| 55–66 | Density at each half-sector start and the change to its end |
+| 67–72 | Exposure at each primary and the change to the next one |
+| 73–511 | Reserved |
 
-Every bank uses the same fixed layout. Texels in reserved slots have zero in
-RGB and one in alpha. The slot constants and packing checks live in
-[`src/kernel/grade_parameters.py`](../../src/kernel/grade_parameters.py).
+Reserved slots contain zero in RGB and one in alpha. The slot constants and
+packing checks live in [grade_parameters.py](../../src/kernel/grade_parameters.py).
 
-### Warp exposure
+## Warp
 
-Warp interpolates exposure stops between adjacent input hues. For input
-chroma `C`, lightness `J_A` and shared Neutral Protection `h`, the
-effective exposure in stops is `exposure × C² / (C² + (h × J_A)²)`.
-Neutral colors, including black, always receive zero stops. At modCAM16
-saturation `C / |J_A| = h`, half the interpolated exposure applies. The gain
-approaches full strength at high saturation and scales both lightness and
-the transformed opponent coordinates.
+The inverse uses three texels per destination sector. The first contains the hue offset, destination
+gap, midpoint fraction and starting Exposure. The second contains the left,
+middle and right hue tangents and ending Exposure. The third contains the
+three density gains and a reserved one. [Warp preparation](../../src/kernel/warp6.py)
+requires six positive gaps winding exactly once. The two half-sectors
+interpolate hue with rational quadratics and density with linear gain.
 
-### Appearance shoulder
+The forward graph indexes equal 30° half-sectors directly. The first
+coefficient pair is in radians. Dividing both tangents by the secant gives
+a normalized left tangent L and right tangent R. With local position t,
+the arc fraction is `t × (L × (1 − t) + t) / (1 + (L + R − 2) × t × (1 − t))`.
+The curvature slot holds `L + R − 2`. These are exact segment coefficients.
+There is no color grid or sampled hue approximation.
 
-The Grade stores the compressed Saturation Knee `u` in [0, 0.95], default
-0.65. Preparation decodes it to `k = (34.09902169100728 / 75) u / sqrt(1 − u²)`
-for the green channel of slot 272. The absolute slope times `k` must be
-at most 0.90. The graph uses a fixed reciprocal curve below `|J_A| = 60`
-and a straight line through all higher values. Positive strength activates
-Appearance even when all earlier chroma adjustments are neutral.
-The shoulder acts last in Appearance. Stack inversion expands it before
-solving the earlier radial mapping.
+Exposure uses the final hue to interpolate the six stops linearly. For
+chroma `C`, lightness `J_A` and Neutral Protection `h`, the effective stops
+are `exposure × C² / (C² + (h × J_A)²)`. Neutral colors, including black,
+receive zero stops. At saturation `C / |J_A| = h`, half the exposure applies.
+The gain scales all three chart coordinates.
 
-### Stack Output
+## Appearance
 
-Grade Stack uses composition schema 17 and inverse schema 13. Its single
+The compressed saturation pivot is fixed at 0.5. The compressed Saturation
+Knee ranges from 0 to 0.95 and defaults to 0.65. Preparation decodes both
+with `k(u) = (34.09902169100728 / 75) u / sqrt(1 − u²)`. The magnitude of
+Compression Slope times the decoded knee must be at most 0.90. Compression
+uses a reciprocal shadow axis below `|J_A| = 80` and a straight line above it.
+Stack inversion expands the shoulder before undoing Saturation and Contrast.
+A point beyond the inverse shoulder has no open preimage.
+
+## Stack Output
+
+Grade Stack uses composition schema 18 and inverse schema 14. Its single
 RGBA32F configuration texel holds the LUT size, its square and cube, and
 the reciprocal atlas height. See [stack_config_pixels](../../src/kernel/lut.py).
 The packed LUT stores the base and three edge vectors for interpolation.

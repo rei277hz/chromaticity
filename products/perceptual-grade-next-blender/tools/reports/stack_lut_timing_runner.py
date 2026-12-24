@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import math
 from pathlib import Path
 import shutil
 import sys
@@ -254,14 +255,14 @@ def main():
 
     def timed_advance(self):
         job = state["jobs"].get(id(self))
-        had_group = self.group is not None
+        had_handle = self.handle is not None
         try:
             receipt = original_advance(self)
         except Exception:
             print(traceback.format_exc(), file=sys.stderr, flush=True)
             raise
         received_at = time.perf_counter()
-        if job is not None and not had_group and self.group is not None:
+        if job is not None and not had_handle and self.handle is not None:
             job["submitted_at"] = received_at
             requested_at = state["request_at"].get(
                 (job["signature"], job["progressive"])
@@ -273,7 +274,7 @@ def main():
                 ] = max(0.0, received_at - requested_at)
             print("PG_STACK_LUT helper job submitted", flush=True)
         if (job is not None and state["gpu_probe_started_at"] is not None
-                and not state["gpu_probe_recorded"] and self.group is not None):
+                and not state["gpu_probe_recorded"] and self.handle is not None):
             state["gpu_probe_seconds"] = max(
                 0.0, received_at - state["gpu_probe_started_at"]
             )
@@ -282,7 +283,7 @@ def main():
         if receipt is not None:
             quality, prepared = receipt
             signature = nodes._stack_settings_signature(
-                prepared.settings, prepared.space, prepared.directions,
+                prepared.settings, prepared.space, prepared.directions, self.solver,
             )
             state["ready_at"][(signature, quality)] = received_at
             job = state["jobs"].get(id(self)) or next(
@@ -302,7 +303,7 @@ def main():
 
     original_request = runtime.request
 
-    def timed_request(self, source, signature, payload, *, lane="linear",
+    def timed_request(self, source, signature, payload, *, lane=None,
                       progressive=None, playback_session=None):
         sample = state["active_sample"]
         if lane == "lut" and sample is not None:
@@ -338,10 +339,10 @@ def main():
 
     original_replace = nodes._replace_node_kernel
 
-    def timed_replace(node, kernel):
+    def timed_replace(node, kernel, *, emergency=False):
         context = state["build_context"]
         started = time.perf_counter()
-        result = original_replace(node, kernel)
+        result = original_replace(node, kernel, emergency=emergency)
         elapsed = time.perf_counter() - started
         if context is not None:
             phase_record(context["sample"], context["quality"])["kernel_swap_seconds"] += elapsed
@@ -351,7 +352,7 @@ def main():
 
     original_build_install = nodes._build_and_install
 
-    def timed_build_install(signature, authorized_records, prepared, quality="full"):
+    def timed_build_install(signature, authorized_records, prepared, quality="full", *, recovery=None):
         sample = state["sample_by_signature"].get(signature)
         started = time.perf_counter()
         ready_at = state["ready_at"].get((signature, quality))
@@ -365,7 +366,7 @@ def main():
         else:
             state["build_context"] = None
         try:
-            result = original_build_install(signature, authorized_records, prepared, quality)
+            result = original_build_install(signature, authorized_records, prepared, quality, recovery=recovery)
         finally:
             elapsed = time.perf_counter() - started
             state["build_context"] = None
@@ -535,7 +536,7 @@ def main():
         exposure = -0.75 + 1.5 * fraction + 0.2 * current_sample_index
         grade = node.pg_stack_entries[node.pg_active_index].grade
         if config.get("stage", "tone") == "tone":
-            grade.pg_tone.input_midtones = 22.0 + 28.0 * fraction + current_sample_index
+            grade.pg_tone.input_midtones_ev = math.log2((22. + 28. * fraction + current_sample_index) / 50.75)
         else:
             grade.pg_linear.exposure = exposure
         sample["updates"] += 1

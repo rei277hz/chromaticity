@@ -78,9 +78,8 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
             parameters_release.set()
             prepared = await task
 
-        self.assertIsNotNone(prepared.tone.table)
         self.assertFalse(prepared.tone.active)
-        self.assertTrue(prepared.full_fields)
+        self.assertEqual(prepared.tone.rates.shape, (4,))
         self.assertIsNotNone(prepared.parameters)
         self.assertEqual(set(event[1] for event in traces), {"grade", "join"})
         self.assertTrue(all(event[4] == coordinator_thread for event in traces))
@@ -89,10 +88,10 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
         preparer = self.preparer()
         settings = self.settings.Settings()
         original = await preparer.prepare(settings)
-        changed_settings = replace(settings, tone=replace(settings.tone, fit=1))
+        changed_settings = replace(settings, tone=replace(settings.tone, tone_tangent_stops=1))
         changed = await preparer.prepare(changed_settings)
         self.assertIs(changed.tone.settings, changed_settings.tone)
-        self.assertIsNotNone(changed.tone.table)
+        self.assertEqual(changed.tone.slopes.shape, (5,))
         self.assertFalse(original.parameters.pixels.flags.writeable)
         self.assertFalse(changed.parameters.pixels.flags.writeable)
         self.assertFalse((original.parameters.pixels == changed.parameters.pixels).all())
@@ -144,7 +143,7 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(publications), 1)
         self.assertEqual(publications[0].signature, "grade")
         self.assertIsNone(publications[0].error)
-        self.assertIsNotNone(publications[0].prepared.tone.table)
+        self.assertEqual(publications[0].prepared.tone.rates.shape, (4,))
         self.assertIsNotNone(publications[0].prepared.parameters)
 
     async def test_close_rejects_new_preparation(self):

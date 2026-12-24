@@ -95,28 +95,26 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("gizmo_hover_and_resize"), details)
         for check in ("warp_page_switch", "warp_tone_filters", "warp_neutral_protection",
                       "warp_neutral_protection_autokey_undo", "warp_center_drag_offset_cancel",
-                      "warp_radial_drag_offset_cancel", "warp_perpendicular_mirrored_drag_reset_cancel",
-                      "warp_perpendicular_rebalance_undo",
-                      "output_gizmo_controls", "output_panel_pixels", "output_seven_drags", "output_sidebar_reset_cancel",
+                      "warp_radial_drag_offset_cancel", "warp_midpoint_drag_reset_cancel",
+                      "warp_midpoint_clamp_undo",
+                      "output_gizmo_controls", "output_panel_pixels", "output_shared_limit_and_thresholds", "output_sidebar_reset_cancel",
                       "output_stale_cancel", "output_disabled", "output_soft_inspection",
                       "output_static_undo_redo", "output_stack_drag"):
             self.assertTrue(data.get(check), details)
         self.assertTrue(data.get("tone_gizmo_controls"), details)
         self.assertTrue(data.get("fixed_white_marker_is_read_only"), details)
-        self.assertTrue(data.get("saturation_pivot_sidebar_sync"), details)
-        self.assertTrue(data.get("saturation_pivot_reset_and_cancel"), details)
-        self.assertTrue(data.get("saturation_pivot_autokey_undo"), details)
-        self.assertTrue(data.get("tone_crossover_reset_and_cancel"), details)
-        self.assertTrue(data.get("tone_crossover_upper_range_drag"), details)
-        self.assertTrue(data.get("tone_crossover_autokey_undo"), details)
-        self.assertTrue(data.get("tone_crossover_width_autokey_undo"), details)
+        self.assertTrue(data.get("saturation_knee_sidebar_sync"), details)
+        self.assertTrue(data.get("saturation_knee_reset_and_cancel"), details)
+        self.assertTrue(data.get("tone_rails"), details)
         self.assertTrue(data.get("appearance_distribution_drag_and_vertical_lock"), details)
         self.assertTrue(data.get("appearance_distribution_reset_and_cancel"), details)
-        for field in ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
+        for field in ("saturation_knee", "linear_spreads", "saturation_contrast", "saturation_stops",
+                      "compression_slope", "sqrt_chroma_compression_strength", "shadow_contrast",
+                      "tone_tangent_stops", "merged_black_level", "color_follows_contrast"):
             self.assertTrue(data.get(field + "_autokey_undo"), details)
         self.assertTrue(data.get("tone_gizmo_drawn"), details)
-        self.assertTrue(data.get("fit_reset_before_motion"), details)
-        self.assertTrue(data.get("fit_reset_continues_and_cancels"), details)
+        self.assertTrue(data.get("tangent_reset_before_motion"), details)
+        self.assertTrue(data.get("tangent_reset_continues_and_cancels"), details)
         self.assertTrue(data.get("highlight_reset_to_peak"), details)
         self.assertTrue(data.get("appearance_final_warp_and_endpoints"), details)
         self.assertTrue(data.get("vectorscope_final_tracks_warp"), details)
@@ -170,10 +168,8 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("appearance_final_current_after_drag"), details)
         self.assertTrue(data.get("appearance_stream_publication_during_drag"), details)
         self.assertTrue(data.get("tone_histogram_stream_publication_during_drag"), details)
-        self.assertTrue(data.get("saturation_pivot_derived_update"), details)
-        self.assertTrue(data.get("tone_crossover_derived_update"), details)
-        self.assertTrue(data.get("tone_crossover_width_derived_update"), details)
-        for field in ("linear_spreads", "saturation_contrast", "shadow_chroma", "highlight_chroma"):
+        for field in ("saturation_knee", "compression_slope", "sqrt_chroma_compression_strength",
+                      "saturation_stops", "linear_spreads", "saturation_contrast"):
             self.assertTrue(data.get(field + "_derived_update"), details)
         timing = data.get("appearance_timing_seconds", {})
         self.assertEqual(set(timing), {"panel_to_current", "drag_to_current"}, details)

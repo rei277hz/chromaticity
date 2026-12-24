@@ -6,14 +6,14 @@ from the repository root.
 
 ## Output and ownership
 
-- [x] Decode to signed RGB and apply the independent CMY shoulders once at
-  the consuming node. Grade parameters and Stack lookup data stay open.
-- [x] Store the switch and seven controls on each node. Reconcile private
-  inputs on publication, file load and render preflight. Track Output in
-  bake and capture dependencies.
+- [x] Decode to signed RGB and apply the A02_1000 quadratic shoulders once
+  at the consuming node. Grade parameters and Stack lookup data stay open.
+- [x] Store the switch, three Thresholds and Shared Limit on each node.
+  Reconcile private inputs on publication, file load and render preflight.
+  Track Output in bake and capture dependencies.
 - [x] Include `src/features/vectorscope/output_geometry.py` in the extension.
 - [x] That module implements native secondary rays, shortened outer segments,
-  offset ticks, hit testing, projected drag values and logarithmic Roll-off.
+  offset ticks, hit testing, projected drag values and a linear Shared Limit slider.
   `guides(rect, space, settings, scale)` returns C, M, Y in order. Each Guide
   has origin, boundary, end, threshold and limit. Each Tick has field, anchor,
   center, start and end. Use center for simulated presses and anchor for
@@ -34,18 +34,19 @@ from the repository root.
 - [x] `tests/runtime/test_gizmo_geometry.py` derives native white and CMY
   secondaries independently from the RGB-to-XYZ matrices in all three spaces.
   It checks border coincidence at 1, shortened tracks, projected drags,
-  perpendicular motion, bounds and logarithmic Roll-off at default, minimum,
-  enlarged and high-DPI sizes.
+  perpendicular motion, bounds and the linear Shared Limit slider across
+  default, minimum, enlarged and high-DPI sizes.
 - [x] Rounded center hits cover defaults, coincident ticks, zero thresholds,
-  mixed thresholds and maximum limits. The white ring scales with the ticks.
+  mixed thresholds and maximum Shared Limit. The white ring scales with the ticks.
   Neighboring thresholds separate along their normals and overlapping strokes
   favor the closest center. Tests also cover read-only values, highlights,
   disabled controls and clearance from the chart and buttons.
 - [x] `tests/installed/vectorscope_drag_checks.py` presses the visible tick
-  centers and the logarithmically positioned Roll-off thumb.
-- [x] `tests/installed/vectorscope_runner.py` drives all seven controls through
-  Blender pointer events, including an empty Stack. It verifies isolated
-  edits, sidebar synchronization, disabled controls, R with continued motion,
+  centers and the Shared Limit thumb.
+- [x] `tests/installed/vectorscope_runner.py` drives all six ticks and the
+  slider through Blender pointer events. It verifies that each outer tick
+  edits the same limit and tests the slider on an empty Stack. It checks
+  isolated edits, sidebar synchronization, disabled controls, **R** with continued motion,
   Escape and right-click, including restoration of unset properties. Changes
   to limiting, working space, frame, stage or selection cancel the drag.
   Affected Only shows soft compression, the original color during bypass
@@ -53,10 +54,9 @@ from the repository root.
   the trace as updating until the replacement is ready.
 - [x] The native Blender test verifies static Output with Auto Key enabled, undo, redo and
   the open Output page with fresh node wrappers.
-- [x] Updated `docs/GIZMO_DESIGN.md`, `README.md` and both handbook color
-  guides in English and Simplified Chinese. They explain the guide ratios,
-  shorter exterior tracks, tick separation, readouts, logarithmic slider,
-  reset, cancellation and inspection.
+- [x] [Gizmo design](docs/GIZMO_DESIGN.md#output-chromaticity-diagram)
+  explains the guide ratios, shorter exterior tracks, tick separation,
+  readouts, shared slider, reset, cancellation and inspection.
 
 ## Verification commands
 
@@ -79,4 +79,4 @@ sl status
 
 Use Bash for brace expansion. If formatting needs changes, use the approved
 `buck2 run //tools/ci:format -- --fix` runner and rerun the affected checks.
-Do not validate legacy Blender, core or unrelated products.
+Keep all validation scoped to this extension.

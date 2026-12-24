@@ -15,7 +15,7 @@ import numpy as np
 
 
 WORKLOADS = (("typical_96x64", 96, 64), ("maximum_512x512", 512, 512))
-FIT_VALUES = (-1, 1)
+MIDTONE_VALUES = (-1, 1)
 
 
 def _cpu_model():
@@ -110,7 +110,7 @@ def main():
             package + ".features.vectorscope.tone_scope"
         )
         kernel = importlib.import_module(package + ".kernel")
-        tones = tuple(kernel.ToneSettings(fit=fit) for fit in FIT_VALUES)
+        tones = tuple(kernel.ToneSettings(input_ev=(0., ev, 0.)) for ev in MIDTONE_VALUES)
 
         for workload_name, width, height in WORKLOADS:
             print(f"Appearance timing: warming {workload_name}", flush=True)

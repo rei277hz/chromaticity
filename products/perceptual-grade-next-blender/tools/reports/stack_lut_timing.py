@@ -164,7 +164,8 @@ def run(args):
                     )
             process_seconds = time.perf_counter() - started
         if not result_path.is_file():
-            raise RuntimeError(f"Blender produced no report (exit {code}); see native.log")
+            raise RuntimeError(f"Blender produced no report (exit {code})\n" +
+                               (output / "native.log").read_text(errors="replace")[-6000:])
         report = json.loads(result_path.read_text(encoding="utf8"))
         report["process_returncode"] = code
         report["process_wall_seconds"] = process_seconds
@@ -173,7 +174,8 @@ def run(args):
                               if key not in {"repository", "report", "output_dir"}}
         write_report(output, report)
         if code or not report.get("completed"):
-            raise RuntimeError(f"Stack LUT timing session failed; see {output / 'native.log'}")
+            raise RuntimeError("Stack LUT timing session failed\n" +
+                               (output / "native.log").read_text(errors="replace")[-6000:])
         print(f"Wrote {output / 'report.json'} and {output / 'report.md'}")
         return report
 

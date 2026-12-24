@@ -5,8 +5,8 @@ icons, and policy diagrams. Source producers declare their inputs explicitly, so
 media changes rebuild their outputs while chapter-only edits do not. Provenance
 records stable logical paths instead of checkout or sandbox paths.
 
-The numerical producer samples the current reference for Linear, Tone,
-Adaptance, Appearance, output H–K coordinates and effects, and Blender LUT
+The numerical producer samples the A02_1000 reference for Linear, Tone,
+Toning, Appearance, Warp Exposure, RGB Output, and Blender LUT
 behavior. Its two LUT figures read the live Blender kernel's 65-point ACEScg axis
 and interpolation address. All figures declare current-reference scope in
 `figures.json`. Python produces the numerical tables and PGFPlots source, then

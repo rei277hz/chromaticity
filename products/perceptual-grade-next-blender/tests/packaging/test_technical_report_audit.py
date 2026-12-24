@@ -12,7 +12,7 @@ from product_build.technical_report_audit import PRODUCT, audit_report
 
 
 BOOK = "products/perceptual-grade-book"
-REFERENCE = "libraries/perceptual-grade-reference/src"
+REFERENCE = "libraries/perceptual-grade-lut-fit/src"
 
 
 class TechnicalReportAuditTests(unittest.TestCase):
@@ -203,7 +203,7 @@ class DeclaredTechnicalReportAuditTests(unittest.TestCase):
             PRODUCT + "/tests": resources / "next_tests",
             BOOK: resources / "book_evidence",
             REFERENCE: resources / "reference_sources",
-            "products/perceptual-grade-next-blender/proofs": resources / "warp_proof",
+            "libraries/perceptual-grade-lut-fit/proofs": resources / "warp_proof",
             "products/perceptual-grade-dctl/src": resources / "dctl_sources",
         })
         summary = (resources / "book_report/src/report/SUMMARY.md").read_text(encoding="utf-8")

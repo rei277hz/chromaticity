@@ -10,14 +10,19 @@ the float64 A02 fit model using the fixed 1,000-nit highlight anchor.
 Check Open Forward, Open Inverse, and the three forward gamut modes.
 Exercise the shared Limit with distinct cyan, magenta and yellow thresholds.
 The Blender tests compare prepared Grades with the analytic reference,
-including the signed XYZ path and the separate RGB Output. The LUT fitter
-tests compare differentiable calculations with reference replay.
+including the signed XYZ path and the separate RGB Output. Public fixtures are generated from the
+same float64 grade used in fitting. The independent nine-look study replays
+private charts with photographic and uniform weights. It measures normalized
+AP1 reconstruction error against a fixed 2 × 10⁻⁸ limit. That study has a
+different sample population from the public product parity checks.
+The current frozen replay passes 17 of 18 fits. The uniform open Fuji 8547
+fit exceeds the limit at 38 AP1 samples and 10 Hue and Density probes.
+See the [study results](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/README.md#numerical-soundness) for the full verdict.
 
 ```sh
 buck2 test --remote-only \
   //products/perceptual-grade-dctl/tests:numerical \
-  //libraries/perceptual-grade-reference/tests:warp6 \
-  //libraries/perceptual-grade-reference/tests:output \
+  //libraries/perceptual-grade-lut-fit:a02_reference_tests \
   //libraries/perceptual-grade-lut-fit:tests
 ```
 

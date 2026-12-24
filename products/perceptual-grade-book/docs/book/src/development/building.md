@@ -31,8 +31,7 @@ resources declared by its Buck graph.
 
 ## Source ownership
 
-Blender uses the analytic model in `libraries/perceptual-grade-reference`.
-Resolve follows A02 with 1,000-nit highlights in `libraries/perceptual-grade-lut-fit`.
+Blender and Resolve use the same A02_1000 model in `libraries/perceptual-grade-lut-fit`.
 Blender runtime features live in
 `products/perceptual-grade-next-blender/src/features/`, with host-neutral
 primitives in `src/runtime/` and numerical preparation in `src/kernel/`.

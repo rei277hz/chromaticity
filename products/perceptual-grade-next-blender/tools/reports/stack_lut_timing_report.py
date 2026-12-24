@@ -80,9 +80,9 @@ def write_report(output_dir, report):
         "run back-to-back inside that operation. GPU dispatch values are CPU-side submission "
         "time; texture readback is synchronous and includes waiting for queued GPU work.",
         "",
-        "The default scenario edits Tone. Per-Grade Linear and Tone-table "
-        "preparation and their aggregate join are included in JSON diagnostics. The stack "
-        "then evaluates each complete Grade in order on the GPU.",
+        "The default scenario edits Input Midtones EV. The JSON diagnostics include "
+        "per-Grade coefficient preparation and the aggregate join. The Stack then "
+        "evaluates each complete Grade in order on the GPU.",
         "",
         "Request-to-helper-submit measures foreground queueing and GPU-probe delay. "
         "Helper-submit-to-result includes worker calculation, IPC, and foreground polling. "

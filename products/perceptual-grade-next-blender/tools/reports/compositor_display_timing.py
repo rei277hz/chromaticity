@@ -17,7 +17,7 @@ from .shader_display_timing import _cpu_model, _host_snapshot, _merge_fixture, _
 from .stack_lut_timing import blender_binary
 
 
-CONTROLS = ("pg_linear.exposure", "pg_tone.fit")
+CONTROLS = ("pg_linear.exposure", "pg_tone.input_midtones_ev")
 TARGET = "//products/perceptual-grade-next-blender/tools/reports:compositor_display_timing"
 
 

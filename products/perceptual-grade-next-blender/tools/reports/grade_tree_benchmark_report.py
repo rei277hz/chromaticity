@@ -9,7 +9,7 @@ from statistics import median
 SCHEMA = 2
 TREE_TYPES = ("ShaderNodeTree", "CompositorNodeTree")
 NODE_BUCKETS = {
-    "linear", "warp", "tone", "adaptance",
+    "linear", "warp", "tone", "black", "toning", "warp_exposure",
     "appearance", "output", "parameter_binding_aux",
     "group_endpoints_aux", "decode_aux", "alpha_restore_aux",
 }

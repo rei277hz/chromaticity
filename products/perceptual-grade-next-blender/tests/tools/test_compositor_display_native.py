@@ -21,7 +21,7 @@ class CompositorDisplayNativeTests(unittest.TestCase):
         self.assertEqual(report["profile"]["scenarios"], ["drag"])
         session = report["sessions"][0]
         groups = {row["control"]: row for row in report["summary"]["groups"]}
-        for control in ("exposure", "fit"):
+        for control in ("exposure", "input_midtones_ev"):
             self.assertGreater(groups[control]["counts"]["accepted"], 0)
             self.assertGreater(groups[control]["counts"]["displayed"], 0)
             self.assertEqual(groups[control]["counts"]["missing"], 0)

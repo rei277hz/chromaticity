@@ -1,4 +1,4 @@
-"""Caller-owned six-stage Grade graphs with transactional parameter updates."""
+"""Caller-owned A02 Grade graphs with transactional parameter updates."""
 
 from dataclasses import dataclass
 import time
@@ -110,8 +110,7 @@ class PersistentGrade:
         if tuple(image.as_pointer() for image in self.images) != self._image_ids:
             raise ValueError("Persistent Grade image inventory changed")
         if (not isinstance(getattr(prepared, "space", None), str)
-                or prepared.space != self.prepared.space
-                or prepared.table is None):
+                or prepared.space != self.prepared.space):
             raise ValueError("Persistent Grade context or Tone preparation changed")
         if len(self._banks) != 2 or any(
                 not parameter_image_matches(bank.image) for bank in self._banks):
@@ -187,11 +186,9 @@ class PersistentGrade:
 def build_persistent(prepared, tree_type="ShaderNodeTree", *,
                      name="Perceptual Grade Persistent", candidate_owner="",
                      candidate_revision=0, diagnostics=False):
-    """Build the current fixed six-stage graph for caller-excluded updates."""
+    """Build the current fixed A02 graph for caller-excluded updates."""
     if tree_type not in TREE_TYPES:
         raise ValueError("Expected a ShaderNodeTree or CompositorNodeTree")
-    if prepared.table is None:
-        raise ValueError("Persistent Grade requires complete Tone preparation")
     from .grade_graph import build_grade_group
 
     built = build_grade_group(prepared, tree_type, name=name,

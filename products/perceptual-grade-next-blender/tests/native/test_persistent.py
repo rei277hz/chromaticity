@@ -1,13 +1,15 @@
 """Native invariants for caller-owned parameter-image Grade graphs."""
 
 from functools import partial
+from importlib.resources import files
+import json
 from unittest import mock
 import unittest
 
 import numpy as np
 
 from color_tools.kernel import (
-    AdaptanceSettings,
+    ToningSettings,
     AppearanceSettings,
     output_rgb,
     Settings,
@@ -29,6 +31,8 @@ from color_tools.kernel.grade_parameters import (
     parameter_image_matches,
     prepare_parameters,
 )
+from color_tools.kernel.grade_ui import OUTPUT_INPUTS
+from color_tools.kernel.settings import from_a02
 from color_tools.template_build.persistent import build_persistent
 from tools.perceptual_grade.reports.native import NativeFixture
 
@@ -38,26 +42,22 @@ def active_settings():
         warp=Warp6Settings(
             exposure_stops=(.2, -.1, .05, -.15, .1, -.05),
             neutral_protection=.5,
-            radial_spread=(5., -4., 3., -2., 1., -3.),
+            radial_density=(5., -4., 3., -2., 1., -3.),
             radial_hue_offset=(3., -2., 1., -3., 2., -1.),
-            perpendicular_spread=(2., -1., 1., -2., 1., -1.),
-            perpendicular_hue_offset=(2., -1., 1., -2., 1., -1.),
+            midpoint_density=(.2, -.1, .1, -.2, .1, -.1),
+            midpoint_hue=(2., -1., 1., -2., 1., -1.),
         ),
         tone=ToneSettings(
-            input_nits=(8., 40., 1150.),
-            black_compression_nits=.25,
+            input_ev=(1., -.25, .5),
+            merged_black_level=.25,
         ),
-        adaptance=AdaptanceSettings(
-            targets=((1., -.5), (-.5, 1.), (1.5, .5), (-1., -.5)),
+        toning=ToningSettings(
+            targets=((1., -.5), (-.5, 1.), (1.5, .5), (.25, -.25), (-1., -.5)),
         ),
         appearance=AppearanceSettings(
             saturation_contrast=1.15,
-            saturation_pivot=.45,
-            shadow_chroma=.1,
-            highlight_chroma=-.1,
-            tone_crossover=.5,
-            tone_crossover_width=.75,
-            chroma_compression_strength=.75,
+            saturation_stops=.15,
+            sqrt_chroma_compression_strength=.75,
             saturation_knee=.55,
             compression_slope=.4,
         ),
@@ -79,11 +79,49 @@ def read_pixels(image):
 
 
 class PersistentTests(unittest.TestCase):
+    def test_native_pixels_against_lut_fit_with_and_without_output(self):
+        report = json.loads((files("tests.perceptual_grade_blender") / "a02-fixtures.json").read_text())
+        cases = {case["name"]: case for case in report["cases"]}
+        source = cases["mixed"]
+        settings, _ = from_a02(source["controls"])
+        grade = prepare(settings)
+        # Blender clamps tiny render dimensions. Fill an 8 × 8 tile so
+        # each camera ray addresses exactly one source texel.
+        indices = np.arange(max(64, len(source["xyz"]))) % len(source["xyz"])
+        rgb = np.asarray(source["xyz"])[indices] @ grade.linear.xyz_to_rgb.T
+        values = np.column_stack((rgb, np.linspace(0., 1., len(rgb)))).astype(np.float32)
+        for context in ("compositor", "shader"):
+            fixture = NativeFixture(grade, values, context, threads=2,
+                                    builder=partial(build_persistent, diagnostics=True))
+            try:
+                tree = (fixture.comp if context == "compositor" else
+                        fixture.scene.objects["Evaluation Plane"].active_material.node_tree)
+                node = next(n for n in tree.nodes if getattr(n, "node_tree", None) == fixture.built.tree)
+                for name in ("mixed", "output_ap1"):
+                    with self.subTest(context=context, case=name):
+                        case = cases[name]
+                        current, output = from_a02(case["controls"], limit_to_gamut=case["gamut"] is not None)
+                        self.assertEqual(current, settings)
+                        self.assertEqual(case["xyz"], source["xyz"])
+                        for field, socket in OUTPUT_INPUTS.items():
+                            node.inputs[socket].default_value = float(getattr(output, field))
+                        result = fixture.render()
+                        np.testing.assert_array_equal(result["alpha"], values[:, 3])
+                        np.testing.assert_array_equal(result["valid"], 1.)
+                        actual = result["rgb"] @ grade.linear.rgb_to_xyz.T
+                        expected = np.asarray(case["expected_xyz"])[indices]
+                        error = np.max(np.abs(actual - expected), axis=-1)
+                        limit = np.maximum(report["xyz_absolute_floor"],
+                                           report["xyz_relative_limit"] * np.max(np.abs(expected), axis=-1))
+                        np.testing.assert_array_less(error, limit)
+            finally:
+                fixture.close()
+
     def test_parameter_updates_preserve_graph_identity_and_render_result(self):
         import bpy
 
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        reset = prepare(Settings(), full_fields=True)
+        reset = prepare(Settings())
         fixture = NativeFixture(
             reset, sample_pixels(), "compositor",
             builder=partial(build_persistent, diagnostics=True),
@@ -102,7 +140,7 @@ class PersistentTests(unittest.TestCase):
             active_render = fixture.render()
             expected = output_rgb(prepared.forward_rgb(fixture.values))
             self.assertTrue(np.isfinite(active_render["rgb"][0]).all(),
-                            "a black pixel with active Adaptance targets must stay finite")
+                            "a black pixel with active Toning targets must stay finite")
             np.testing.assert_allclose(active_render["rgb"], expected[:, :3],
                                        rtol=2e-4, atol=3e-5)
             np.testing.assert_array_equal(active_render["alpha"], expected[:, 3])
@@ -146,7 +184,7 @@ class PersistentTests(unittest.TestCase):
             fixture.close()
 
     def test_partial_parameter_write_rolls_back_pixels_and_revision(self):
-        reset = prepare(Settings(), full_fields=True)
+        reset = prepare(Settings())
         fixture = NativeFixture(
             reset, sample_pixels(), "compositor",
             builder=partial(build_persistent, diagnostics=True),
@@ -188,7 +226,7 @@ class PersistentTests(unittest.TestCase):
         import bpy
 
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        built = build_persistent(prepare(Settings(), full_fields=True), "CompositorNodeTree")
+        built = build_persistent(prepare(Settings()), "CompositorNodeTree")
         try:
             prepared = prepare_update(active_settings(), built.prepared)
             image = built.parameter_images[0]

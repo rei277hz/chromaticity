@@ -196,7 +196,7 @@ class ScopePointer:
     def plot_rect(self):
         return tuple(map(round, self.box()["scope"][:3]))
 
-    def control_point(self, control, node, *, side=1):
+    def control_point(self, control, node):
         box = self.box()
         geometry = self.ui.editor.geometry
         if control in ("R", "C", "B", "Y"):
@@ -214,9 +214,9 @@ class ScopePointer:
         if control in self.nodes.OUTPUT_LIMITS:
             output = self.ui.display.output_geometry
             space, settings, _ = self.nodes._scope_output_settings(node)
-            if control == "roll_off":
-                x, y, width, height = box["roll_off"]
-                return x + width * output.roll_off_position(settings.roll_off), y + height / 2
+            if control == "shared_limit":
+                x, y, width, height = box["shared_limit"]
+                return x + width * output.shared_limit_position(settings.shared_limit), y + height / 2
             guides = output.guides(box["output"], space, settings, box["scale"])
             return next(tick.center for guide in guides for tick in (guide.threshold, guide.limit)
                         if tick.field == control)
@@ -227,38 +227,24 @@ class ScopePointer:
                 box["curve"], tone.source[-1], tone.target[-1],
                 geometry.tone_peak_j(settings),
             )
-        if control == "saturation_pivot":
-            settings = self.settings(node).appearance
-            return geometry.saturation_pivot_point(
-                box["appearance"], settings.saturation_pivot,
-            )
-        if control == "tone_crossover":
-            settings = self.settings(node)
-            point, _pinned = geometry.tone_crossover_point(
-                box["appearance"], geometry.tone_peak_j(settings.tone), settings.appearance.tone_crossover,
-            )
-            return point
-        if control == "tone_crossover_width":
-            return geometry.tone_crossover_width_point(
-                box["appearance"], self.settings(node).appearance.tone_crossover_width,
-                box["scale"],
-            )
+        if control == "saturation_knee":
+            return geometry.knee_point(box["appearance"], self.settings(node).appearance.saturation_knee)
         if control.startswith("warp_tone_"):
             index = int(control.rsplit("_", 1)[1])
             x, y, width, height = box["warp_tones"][index]
             return x + width / 2, y + height / 2
-        if control in {"warp_radial", "warp_perpendicular", "warp_center"}:
+        if control in {"warp_radial", "warp_midpoint", "warp_center"}:
             settings = self.settings(node)
             key = self.ui.editor.key(self.window, self.area)
             preferences = self.ui._editors[key]
-            tone_index = None if preferences.warp_tone == 4 else preferences.warp_tone
-            view = self.ui.display.warp_geometry.web(settings.warp, settings.adaptance, settings.tone)
+            tone_index = None if preferences.warp_tone == 5 else preferences.warp_tone
+            view = self.ui.display.warp_geometry.web(settings.warp, settings.toning)
             index = (preferences.warp_anchor if preferences.warp_anchor is not None else 0)
             if control == "warp_center":
-                assert tone_index is not None, "All view must not expose an editable Adaptance center"
+                assert tone_index is not None, "All view must not expose an editable Toning center"
                 point = view.centers[tone_index]
-            elif control == "warp_perpendicular":
-                point = view.perpendicular_segments[index, (side + 1) // 2]
+            elif control == "warp_midpoint":
+                point = view.midpoints[index]
             else:
                 point = view.corners[index]
             x, y, width, height = box["scope"]
@@ -277,31 +263,12 @@ class ScopePointer:
         tone, appearance = settings.tone, settings.appearance
         scale = box["scale"]
         x, y, width, height = rect
-        saturation_x = geometry.saturation_pivot_guide_x(rect, appearance)
-        (_tone_x, tone_y), _pinned = geometry.tone_crossover_point(
-            rect, geometry.tone_peak_j(tone), appearance.tone_crossover,
-        )
-        inset = 2.5 * scale
-        guide_clearance = 6. * scale
-
-        if control in {"linear_spreads", "saturation_contrast"}:
-            if control == "linear_spreads":
-                x0, x1 = x + inset, saturation_x - guide_clearance
-            else:
-                x0, x1 = saturation_x + guide_clearance, x + width - inset
-            y_options = (y + height * .25, y + height * .75)
-            point = ((x0 + x1) * .5,
-                     max(y_options, key=lambda candidate: abs(candidate - tone_y)))
-        else:
-            left_segment = (x + inset, saturation_x - guide_clearance)
-            right_segment = (saturation_x + guide_clearance, x + width - inset)
-            x0, x1 = max((left_segment, right_segment), key=lambda segment: segment[1] - segment[0])
-            point_x = (x0 + x1) * .5
-            strip = geometry.appearance_gain_strips(rect, tone_y, scale)[control]
-            point = (point_x, strip[1] + strip[3] * .5)
-
+        # Pick a spot inside the requested half and clear of the knee guide.
+        candidates = ((.125, .375) if control == "linear_spreads" else (.625, .875))
+        fraction = max(candidates, key=lambda value: abs(value - appearance.saturation_knee))
+        point = (x + width * fraction, y + height * .5)
         active = geometry.appearance_control_at(rect, appearance, geometry.tone_peak_j(tone), point, scale)
-        assert active == control, (control, point, active, rect, saturation_x, tone_y)
+        assert active == control, (control, point, active, rect)
         return point
 
     def hover_appearance_control(self, control, node):
@@ -379,8 +346,9 @@ class ScopePointer:
         yield .05
         return preferences.sizes[preferences.stage]
 
-    def drag_control(self, control, node, delta, *, cancel=False):
-        start = self.control_point(control, node)
+    def drag_control(self, control, node, delta, *, cancel=False, start=None):
+        if start is None:
+            start = self.control_point(control, node)
         end = tuple(value + change for value, change in zip(start, delta))
         snapshot = self.nodes._output_settings if control in self.nodes.OUTPUT_LIMITS else self.settings
         before = snapshot(node)

@@ -83,14 +83,16 @@ def run(args):
                 ) from error
         process_seconds = time.perf_counter() - started
         if not result_path.is_file():
-            raise RuntimeError(f"Blender produced no report (exit {code}); see native.log")
+            raise RuntimeError(f"Blender produced no report (exit {code})\n" +
+                               (output / "native.log").read_text(errors="replace")[-6000:])
         report = json.loads(result_path.read_text(encoding="utf8"))
         report["process_returncode"] = code
         report["process_wall_seconds"] = process_seconds
         report["target"] = "//products/perceptual-grade-next-blender/tools/reports:grade_preparation_timing"
         write_report(output, report)
         if code or not report.get("completed"):
-            raise RuntimeError(f"Grade preparation timing failed; see {output / 'native.log'}")
+            raise RuntimeError("Grade preparation timing failed\n" +
+                               (output / "native.log").read_text(errors="replace")[-6000:])
     print(f"Wrote {output / 'report.json'} and {output / 'report.md'}")
     return report
 

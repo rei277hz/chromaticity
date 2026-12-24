@@ -1,11 +1,11 @@
 # Technical Report
 
-This report documents Perceptual Grade's grading models, product
-implementations, and development contracts. The theory chapters follow
-`libraries/perceptual-grade-reference`, the analytic reference for Blender.
-The [Resolve DCTL](development/architecture.md#resolve-dctl-product) uses
-the A02 model with 1,000-nit highlights from `libraries/perceptual-grade-lut-fit`.
-Its controls, processing order and inverse differ from Blender's.
+This report documents Perceptual Grade's A02_1000 model, host adapters
+and development contracts. The reference in `libraries/perceptual-grade-lut-fit`
+evaluates the same signed scene-linear transform used for fitting. The
+[Resolve DCTL](development/architecture.md#resolve-dctl-product) and Blender
+Next implement that model with 203-nit diffuse white and a shared 1,000-nit
+Highlights landmark. Each adapter has its own precision and execution path.
 
 The companion User Manual describes the Blender controls and Resolve node
 setup. Both editions link the latest published packages, which may lag the

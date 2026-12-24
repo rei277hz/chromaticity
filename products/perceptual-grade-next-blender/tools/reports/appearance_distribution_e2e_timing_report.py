@@ -123,14 +123,14 @@ def write_report(output_dir, report):
     lines = [
         "# Appearance Distribution end-to-end timing",
         "",
-        "Each sample starts immediately before a Tone Fit value change and ends at "
+        "Each sample starts immediately before a Midtones EV value change and ends at "
         "the first completed draw of the current derived Appearance Distribution "
         "trace for that value. It includes task scheduling, the Grade transform "
         "of cached source pixels, both plot analyses, publication, and diagram "
         "drawing. Grade edits must "
         "reuse the input scope capture and must not start an appearance capture. "
         "The runner changes the "
-        "Tone Fit RNA property used by the Shading control, without simulating mouse "
+        "Midtones EV RNA property used by the Shading control, without simulating mouse "
         "delivery. Its Linux display fixture uses Mesa llvmpipe.",
         "",
         f"Blender `{report.get('blender', 'unknown')}`; GPU backend "
