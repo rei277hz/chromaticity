@@ -75,6 +75,71 @@ function blackCube() {
   return Buffer.from("TITLE black\nLUT_3D_SIZE 65\nLUT_3D_INPUT_RANGE 0 1e-24\n" + "0 0 0\n".repeat(65 ** 3));
 }
 
+// Replay the scorer's WGSL apply() directly to catch an incorrect stage even
+// when the optimizer picks reset or aggregate losses happen to agree.
+async function checkA02Shader(page) {
+  const cases = JSON.parse(await readFile(argument("--cases"), "utf8"));
+  const shader = await readFile(argument("--shader"), "utf8");
+  const candidates = [], samples = [], references = [];
+  for (const [name, packed, inputs, expected] of cases) {
+    for (const [index, xyz] of inputs.entries()) {
+      samples.push(...xyz, candidates.length);
+      references.push({ name, xyz, target: expected[index] });
+    }
+    candidates.push(...packed);
+  }
+  assert.ok(references.length > 0);
+  const outputs = await page.evaluate(async ({ shader, candidates, samples }) => {
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    try {
+      const module = device.createShaderModule({ code: `
+        @group(0) @binding(0) var<storage, read> candidates: array<f32>;
+        @group(0) @binding(1) var<storage, read> samples: array<vec4<f32>>;
+        @group(0) @binding(2) var<storage, read_write> results: array<vec4<f32>>;
+        ${shader}
+        @compute @workgroup_size(64)
+        fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+          if (id.x >= arrayLength(&samples)) { return; }
+          let sample = samples[id.x];
+          results[id.x] = vec4<f32>(apply(sample.xyz, u32(sample.w)), 1.);
+        }` });
+      const pipeline = await device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" } });
+      const { STORAGE, COPY_DST, COPY_SRC, MAP_READ } = GPUBufferUsage;
+      const size = samples.length * 4;
+      const input = values => {
+        const buffer = device.createBuffer({ size: values.length * 4, usage: STORAGE | COPY_DST });
+        device.queue.writeBuffer(buffer, 0, new Float32Array(values));
+        return buffer;
+      };
+      const result = device.createBuffer({ size, usage: STORAGE | COPY_SRC });
+      const readback = device.createBuffer({ size, usage: MAP_READ | COPY_DST });
+      const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [input(candidates), input(samples), result].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      });
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(samples.length / (4 * 64)));
+      pass.end();
+      encoder.copyBufferToBuffer(result, 0, readback, 0, size);
+      device.queue.submit([encoder.finish()]);
+      await readback.mapAsync(GPUMapMode.READ);
+      return Array.from(new Float32Array(readback.getMappedRange()));
+    } finally {
+      device.destroy();
+    }
+  }, { shader, candidates, samples });
+  for (const [i, { name, xyz, target }] of references.entries()) {
+    const actual = outputs.slice(4 * i, 4 * i + 3);
+    assert.equal(outputs[4 * i + 3], 1);
+    const error = Math.max(...actual.map((x, k) => Math.abs(x - target[k])));
+    const limit = Math.max(1e-7, 1e-3 * Math.max(...target.map(Math.abs)));
+    assert.ok(error <= limit, `${name} at ${xyz} gave ${actual}, expected ${target}, error ${error}, limit ${limit}`);
+  }
+}
+
 async function checkFullGridFit(page, backend) {
   assert.equal(await page.locator("#working-size").inputValue(), "65");
   await goPage(page, "grade");
@@ -447,11 +512,23 @@ try {
     };
   });
   await page.goto(siteUrl, { waitUntil: "networkidle" });
+  if (webgpuMode) await checkA02Shader(page);
   assert.equal(await page.locator("h1").textContent(), "LUT editor");
   assert.equal(await page.locator("#controls-heading").textContent(), "Grade");
   await currentRender(page);
   assert.equal(await page.locator("#grade-stage option").count(), 6);
   assert.equal(await page.locator("#control-groups .control").count(), 62);
+  for (const id of [9, 10, 11]) {
+    const label = await page.locator(`label[for="number-${id}"]`).textContent();
+    assert.match(label, / EV$/);
+    assert.equal(await page.locator(`#number-${id}`).inputValue(), "0");
+    assert.equal(await page.locator(`label[for="number-${id}"] + input`).inputValue(), "0");
+  }
+  for (const [id, limit] of [[12, 4], [15, 1], [61, 1]]) {
+    const input = page.locator(`#number-${id}`);
+    assert.equal(Number(await input.getAttribute("min")), -limit);
+    assert.equal(Number(await input.getAttribute("max")), limit);
+  }
   assert.equal(await page.locator('[data-diagram="output"]').count(), 0);
   assert.equal(await page.locator('#input-gamut option[value="Sony S-Gamut3"]').count(), 1);
   assert.equal(await page.locator('#input-gamut option[value="Sony S-Gamut3.Cine"]').count(), 1);
@@ -547,7 +624,7 @@ try {
   const diagram = page.locator("#linear-diagram");
   const linearTrace = await diagram.evaluate(canvas => canvas.toDataURL());
   await setControls(page, {
-    "Exposure": 0.35, "Input Midtones Nits": 40, "Color Follows Contrast": 0.2,
+    "Exposure": 0.35, "Input Midtones EV": -0.35, "Color Follows Contrast": 0.2,
     "Radial Density Red": 20, "Merged Black Level": 2, "Shadows A": 6,
     "Saturation Contrast": 1.15, "Sqrt Chroma Compression Strength": 0.4, "Saturation Stops": 0.25,
   });

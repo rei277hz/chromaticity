@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 use codec::Codec;
 use cube::{Cube, Domain, SUPPORTED_SIZES};
 use fit::{Fit, Sample, Triple};
-use model::{controls, safe_white, signed_j_a, slope_bound, ucs, xyz_from_ucs, PreparedGrade};
+use model::{controls, midtones_min, safe_white, shadows_max, signed_j_a, slope_bound, ucs, xyz_from_ucs, PreparedGrade};
 
 struct GradeState {
     values: Vec<f64>,
@@ -137,8 +137,8 @@ impl LutEditor {
             if i > 0 { json.push(','); }
             let (mut min, mut max) = (c.min, c.max);
             match i {
-                9 => max = max.min(values[10].next_down()),
-                10 => min = min.max(values[9].next_up()),
+                9 => max = max.min(shadows_max(values[10])),
+                10 => min = min.max(midtones_min(values[9])),
                 61 => { max = slope_bound(values[60]); min = -max; }
                 _ => {}
             }
@@ -168,7 +168,7 @@ impl LutEditor {
         }
         let white = safe_white([next[1], next[2]]);
         next[1..3].copy_from_slice(&white);
-        next[10] = next[10].max(next[9].next_up());
+        next[10] = next[10].max(midtones_min(next[9]));
         let slope = slope_bound(next[60]);
         next[61] = next[61].clamp(-slope, slope);
         if PreparedGrade::new(&next).is_none() {

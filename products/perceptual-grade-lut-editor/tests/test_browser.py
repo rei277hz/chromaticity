@@ -34,7 +34,10 @@ class BrowserTests(unittest.TestCase):
                 TMP=directory,
                 TMPDIR=directory,
             )
-            browser_mode = ["--webgpu"] if os.environ.get("PG_LUT_EDITOR_GPU_TEST") == "1" else []
+            browser_mode = []
+            if "PG_LUT_EDITOR_GPU_CASES" in os.environ:
+                browser_mode = ["--webgpu", "--cases", os.environ["PG_LUT_EDITOR_GPU_CASES"],
+                                "--shader", os.environ["PG_LUT_EDITOR_GPU_SHADER"]]
             subprocess.run([
                 str(resources / "node/bin/node"),
                 str(resources / "acceptance.mjs"),

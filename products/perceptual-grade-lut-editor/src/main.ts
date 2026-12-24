@@ -311,12 +311,12 @@ for (const side of ["input", "output"] as const) {
 }
 
 function title(name: string) {
-  return name.replace(/^warp_|^toning_/, "").replace(/_/g, " ").replace(/\b\w/g, char => char.toUpperCase()).replace(/^Cr /, "CR ").replace(/^Yb /, "YB ");
+  return name.replace(/^warp_|^toning_/, "").replace(/_ev$/, " EV").replace(/_/g, " ").replace(/\b\w/g, char => char.toUpperCase()).replace(/^Cr /, "CR ").replace(/^Yb /, "YB ");
 }
 
 function unit(name: string) {
-  if (name.endsWith("_nits")) return "nits";
-  if (name === "exposure" || name.includes("exposure_stops")) return "EV";
+  if (name === "exposure" || name.includes("_stops") || name.includes("midpoint_density")) return "EV";
+  if (name.includes("midpoint_hue")) return "%";
   if (name.includes("hue") || name.includes("heading")) return "°";
   if (name.includes("radial_density") || name.endsWith("_spread")) return "%";
   return "";
@@ -434,7 +434,9 @@ function showControls(controls: Control[]) {
       const label = title(control.name);
       const row = document.createElement("div"); row.className = "control"; row.hidden = true;
       const text = document.createElement("label"); text.textContent = label; text.title = label; text.htmlFor = `number-${control.index}`;
-      const range = document.createElement("input"); range.type = "range"; range.className = "value-slider"; range.step = String(control.step);
+      const range = document.createElement("input"); range.type = "range"; range.className = "value-slider";
+      // EV bounds come from nits and seldom fall on an exact multiple of the step.
+      range.step = control.name.endsWith("_ev") ? "any" : String(control.step);
       const number = document.createElement("input"); number.type = "number"; number.step = "any"; number.inputMode = "decimal"; number.id = text.htmlFor;
       const suffix = unit(control.name);
       range.setAttribute("aria-label", `${label}${suffix ? ` (${suffix})` : ""}`);

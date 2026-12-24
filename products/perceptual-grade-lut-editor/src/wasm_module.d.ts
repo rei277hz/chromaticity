@@ -25,3 +25,8 @@ declare module "*perceptual_grade_lut_editor_wasm.js" {
     export_cube(): string;
   }
 }
+
+declare module "*.wgsl?raw" {
+  const source: string;
+  export default source;
+}
