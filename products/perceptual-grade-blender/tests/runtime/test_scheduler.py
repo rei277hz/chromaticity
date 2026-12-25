@@ -1,7 +1,10 @@
 """Exercise shared work selection, replacement, and cooperative yielding."""
 
 import unittest
+from unittest.mock import patch
 
+import color_tools.policy.scheduler as scheduler_policy
+import color_tools.runtime.scheduler as scheduler_runtime
 from color_tools.runtime.scheduler import WorkScheduler
 
 
@@ -18,6 +21,92 @@ class SchedulerTests(unittest.TestCase):
     def advance(self, turns):
         for _ in range(turns):
             self.scheduler.advance()
+
+    def deny_selection(self):
+        original_step = scheduler_runtime.step
+
+        def deny(state, event):
+            if event.kind == "select":
+                return state, scheduler_policy.Effects()
+            return original_step(state, event)
+
+        return patch.object(scheduler_runtime, "step", side_effect=deny)
+
+    def deny_policy_event(self, kind):
+        original_step = scheduler_runtime.step
+
+        def deny(state, event):
+            if event.kind == kind:
+                return state, scheduler_policy.Effects()
+            return original_step(state, event)
+
+        return patch.object(scheduler_runtime, "step", side_effect=deny)
+
+    def test_policy_denial_blocks_ordinary_advance(self):
+        self.submit("grade", "consistency")
+
+        with self.deny_selection():
+            self.scheduler.advance()
+
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.scheduler.has("grade"))
+
+    def test_policy_denial_blocks_playback_capture(self):
+        self.submit("scope", "plot", playback_capture=True)
+
+        with self.deny_selection():
+            dispatched = self.scheduler.dispatch_playback_capture("scope")
+
+        self.assertFalse(dispatched)
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.scheduler.has("scope"))
+
+    def test_policy_denial_preserves_task_on_withdrawal(self):
+        self.submit("grade", "consistency", action=lambda: 1.0, resources=("gpu",))
+        self.scheduler.advance()
+
+        with self.deny_policy_event("withdraw"):
+            self.scheduler.withdraw("grade")
+
+        self.assertTrue(self.scheduler.has("grade"))
+        self.assertEqual(self.scheduler.resources("grade"), ("gpu",))
+
+    def test_withdrawal_policy_removes_old_task_before_reentrant_pause(self):
+        def replace_during_pause():
+            self.submit("grade", "consistency",
+                        action=lambda: self.events.append("replacement"))
+
+        self.submit(
+            "grade", "consistency", action=lambda: 1.0,
+            resources=("gpu",), on_pause=replace_during_pause,
+        )
+        self.scheduler.advance()
+
+        self.assertTrue(self.scheduler.withdraw("grade"))
+        self.assertTrue(self.scheduler.has("grade"))
+        self.scheduler.advance()
+        self.assertEqual(self.events, ["replacement"])
+
+    def test_policy_denial_preserves_reserved_resource(self):
+        self.submit("grade", "consistency", action=lambda: 1.0, resources=("gpu",))
+        self.scheduler.advance()
+
+        with self.deny_policy_event("release"):
+            released = self.scheduler.release_resources("grade", ("gpu",))
+
+        self.assertFalse(released)
+        self.assertEqual(self.scheduler.resources("grade"), ("gpu",))
+
+    def test_policy_denial_blocks_frame_boundary_service(self):
+        self.submit("frame", "frame")
+        self.submit("grade", "consistency", image_preview=True)
+
+        with self.deny_selection():
+            self.scheduler.service_playback_frame("frame")
+
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.scheduler.has("frame"))
+        self.assertTrue(self.scheduler.has("grade"))
 
     def test_foreground_plot_promotes_only_its_transitive_prerequisites(self):
         self.scheduler.focus("main editor")
@@ -50,7 +139,7 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(self.events, ["latest", "background"])
 
-    def test_interactive_cached_plot_gets_the_next_ordinary_turn(self):
+    def test_interactive_cached_plot_alternates_with_preview(self):
         self.submit("grade preview", "consistency", image_preview=True,
                     action=lambda: self.events.append("preview") or .01)
         self.advance(1)
@@ -60,9 +149,166 @@ class SchedulerTests(unittest.TestCase):
         self.advance(1)
         self.now = 0.02
         self.advance(1)
+        self.now = 0.04
+        self.advance(1)
 
-        self.assertEqual(self.events, ["preview", "plot", "plot"])
-        self.assertFalse(self.scheduler._plot_turn_due)
+        self.assertEqual(self.events, ["preview", "plot", "preview", "plot"])
+
+    def test_replacing_drag_work_cannot_starve_a_new_grade_preview(self):
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("grade") or 0.)
+        for tick in range(10):
+            self.now = tick * .02
+            self.submit("scope", "plot")
+            self.scheduler.prioritize_plot("scope")
+            self.advance(1)
+        self.assertEqual(self.events, ["scope", "grade"] * 5)
+
+    def test_drag_priority_cannot_transfer_to_an_unrelated_capture(self):
+        self.submit("grade", "consistency", image_preview=True)
+        self.submit("scope", "plot", ready=lambda: False)
+        self.assertTrue(self.scheduler.prioritize_plot("scope"))
+        self.submit("capture", "plot", playback_capture=True, resources=("gpu",))
+        self.assertFalse(self.scheduler.prioritize_plot("capture"))
+        self.advance(2)
+        self.assertEqual(self.events, ["grade", "capture"])
+
+    def test_interactive_plot_must_wait_for_foreground_capture_ownership(self):
+        self.scheduler.focus("foreground")
+        self.submit("owner", "plot", pause_group="capture", editor="foreground",
+                    action=lambda: self.events.append("owner") or .5)
+        self.advance(1)
+        self.submit("grade", "consistency", image_preview=True)
+        self.submit("scope", "plot", pause_group="capture", editor="background")
+        self.scheduler.prioritize_plot("scope")
+        self.advance(2)
+        self.assertEqual(self.events, ["owner", "grade"])
+        self.scheduler.withdraw("owner")
+        self.advance(1)
+        self.assertEqual(self.events[-1], "scope")
+
+    def test_interactive_priority_can_be_revoked_before_the_plot_finishes(self):
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("preview") or .01)
+        self.advance(1)
+        self.submit("scope", "plot", action=lambda: self.events.append("plot") or .01)
+        self.assertTrue(self.scheduler.prioritize_plot("scope"))
+        self.advance(1)
+
+        self.scheduler.prioritize_plot("scope", enabled=False)
+        self.now = .02
+        self.advance(1)
+
+        self.assertEqual(self.events, ["preview", "plot", "preview"])
+
+    def test_unrelated_preview_retyping_preserves_playback_pin(self):
+        playing = [False]
+
+        def scope():
+            self.events.append("scope")
+            playing[0] = True
+            return .02
+
+        self.submit("old preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("old preview") or .01)
+        self.advance(1)
+        self.submit("scope", "plot", action=scope, playback_scope=True,
+                    playback_scope_active=lambda: playing[0])
+        self.now = .1
+        self.advance(1)
+        self.submit("new preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("new preview") or .01)
+        self.submit("old preview", "consistency",
+                    action=lambda: self.events.append("retyped preview"))
+
+        self.now = .12
+        self.advance(1)
+
+        self.assertEqual(self.events[-1], "scope")
+
+    def test_disabling_playback_scope_clears_its_pin(self):
+        playing = [False]
+
+        def scope():
+            self.events.append("scope")
+            playing[0] = True
+            return .02
+
+        self.submit("scope", "plot", action=scope, playback_scope=True,
+                    playback_scope_active=lambda: playing[0])
+        self.advance(1)
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("grade") or .01)
+        self.scheduler.mark_playback_scope("scope", False)
+
+        self.advance(1)
+
+        self.assertEqual(self.events[-1], "grade")
+
+    def test_replacing_playback_scope_clears_its_task_instance_pin(self):
+        playing = [False]
+
+        def scope():
+            self.events.append("scope")
+            playing[0] = True
+            return .02
+
+        self.submit("scope", "plot", action=scope, playback_scope=True,
+                    playback_scope_active=lambda: playing[0])
+        self.advance(1)
+        self.submit("scope", "plot",
+                    action=lambda: self.events.append("replacement scope") or .02,
+                    playback_scope=True,
+                    playback_scope_active=lambda: playing[0])
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("grade") or .01)
+
+        self.advance(1)
+
+        self.assertEqual(self.events[-1], "grade")
+
+    def test_same_key_preview_replacement_preserves_its_fair_turn(self):
+        def first_preview():
+            self.events.append("first preview")
+            self.submit(
+                "grade", "consistency",
+                action=lambda: self.events.append("replacement preview") or .1,
+                image_preview=True,
+            )
+            return .1
+
+        self.submit("grade", "consistency", action=first_preview,
+                    image_preview=True)
+        self.advance(1)
+        self.submit("scope", "plot", action=lambda: self.events.append("plot") or .01)
+        self.scheduler.prioritize_plot("scope")
+
+        self.advance(1)
+        self.now = .02
+        self.advance(1)
+
+        self.assertEqual(
+            self.events, ["first preview", "plot", "replacement preview"],
+        )
+
+    def test_preempt_callback_registration_runs_lifecycle_before_drag_plot(self):
+        def owner_pause():
+            self.events.append("owner paused")
+            self.submit("retirement", "lifecycle",
+                        action=lambda: self.events.append("retirement"))
+
+        self.submit("owner", "consistency", resources=("gpu",),
+                    pause_group="capture", on_pause=owner_pause,
+                    action=lambda: self.events.append("owner") or .1)
+        self.advance(1)
+        self.submit("scope", "plot", resources=("gpu",), pause_group="scope",
+                    action=lambda: self.events.append("plot"))
+        self.scheduler.prioritize_plot("scope")
+
+        self.advance(1)
+        self.assertEqual(self.events, ["owner", "owner paused", "retirement"])
+        self.advance(1)
+        self.assertEqual(self.events[-1], "plot")
 
     def test_replacement_updates_reserved_resources(self):
         self.submit("stack", "consistency", resources=("gpu",))
@@ -89,6 +335,18 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.events[-1], "grade")
         self.advance(1)
         self.assertEqual(self.events[-1], "render")
+
+    def test_playback_boundary_does_not_dispatch_drag_plot(self):
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("grade") or .1)
+        self.submit("scope", "plot", action=lambda: self.events.append("scope"))
+        self.scheduler.prioritize_plot("scope")
+        self.submit("frame", "frame", action=lambda: self.events.append("frame"))
+
+        self.scheduler.service_playback_frame("frame")
+
+        self.assertEqual(self.events, ["frame", "grade"])
+        self.assertTrue(self.scheduler.has("scope"))
 
     def test_boundary_cannot_overtake_a_deferred_frame_or_run_other_features(self):
         calls = []
@@ -294,23 +552,8 @@ class SchedulerTests(unittest.TestCase):
         for tick in range(1, 10):
             self.now = tick * 0.011
             self.submit("scope", "plot", action=plot)
-            self.assertTrue(
-                self.scheduler._is_preview_turn(self.scheduler._tasks["direct grade"]),
-                (tick, self.scheduler._preview_turn_deadline,
-                 self.scheduler._preview_resume_key, self.scheduler._plot_turn_due),
-            )
-            choice = self.scheduler._choice(self.now)[0]
-            self.assertEqual(
-                None if choice is None else choice.key, "direct grade",
-                (tick, self.scheduler._plot_turn_due, self.scheduler.pending()),
-            )
             self.advance(1)
-            self.assertEqual(
-                self.events[-1][0], "preview",
-                (tick, self.events, self.scheduler._preview_turn_key,
-                 self.scheduler._preview_turn_deadline,
-                 self.scheduler._plot_turn_due),
-            )
+            self.assertEqual(self.events[-1][0], "preview")
         self.assertEqual(len(self.events), 10)
         self.assertTrue(all(event[0] == "preview" for event in self.events))
 
@@ -351,14 +594,13 @@ class SchedulerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "consistency task"):
             self.submit("invalid", "plot", image_preview=True)
 
-    def test_preview_turn_is_cleared_when_key_becomes_ordinary_work(self):
+    def test_retyped_preview_key_does_not_keep_preview_service(self):
         self.submit("grade", "consistency", action=lambda: 0.1,
                     image_preview=True)
         self.advance(1)
-        self.assertEqual(self.scheduler._preview_turn_key, "grade")
 
-        self.submit("grade", "consistency")
-        self.assertIsNone(self.scheduler._preview_turn_key)
+        self.submit("grade", "consistency",
+                    action=lambda: self.events.append("ordinary grade"))
         self.submit("new preview", "consistency", image_preview=True,
                     action=lambda: self.events.append("new preview"))
 
@@ -466,6 +708,19 @@ class SchedulerTests(unittest.TestCase):
         self.scheduler.set_phase("ready")
         self.advance(3)
         self.assertEqual(self.events, ["grade", "startup", "plot", "bake"])
+
+    def test_close_remains_terminal(self):
+        self.submit("plot", "plot")
+        self.scheduler.close()
+
+        self.assertEqual(self.scheduler.phase, "closed")
+        self.assertFalse(self.scheduler.has_work())
+        self.assertIsNone(self.scheduler.advance())
+        with self.assertRaises(RuntimeError):
+            self.submit("later", "plot")
+
+        self.scheduler.set_phase("ready")
+        self.assertEqual(self.scheduler.phase, "closed")
 
     def test_failure_reports_to_owner_then_waits_for_backoff(self):
         def fail():

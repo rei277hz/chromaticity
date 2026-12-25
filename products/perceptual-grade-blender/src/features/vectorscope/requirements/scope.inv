@@ -198,6 +198,108 @@
       "assert": "not transition.state.scheduler.busy and transition.state.scope.active_generation is None"
     },
     {
+      "name": "superseded_analysis_failure_resumes_latest_with_same_pixels",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "linear": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear', revision=revision))",
+        "generation": "linear.state.scope.desired_generation",
+        "running": "step(linear.state, Event('schedule', ticket_generation=generation))",
+        "tone": "step(running.state, Event('request', capture_signature='frame', source_signature='source', analysis_signature='tone', revision=revision))",
+        "result": "step(tone.state, Event('capture_result', ticket_generation=generation, analysis_signature='linear', success=False, allow_lagging=False, revision=revision))"
+      },
+      "assert": "result.effects == Effects(enqueue=True, retain_samples=True) and not result.state.scheduler.busy and result.state.scope.active_generation is None and result.state.scope.queued_generation == tone.state.scope.desired_generation and result.state.scope.failure_error is None"
+    },
+    {
+      "name": "worker_poll_requires_the_exact_active_owner",
+      "variables": {
+        "scope": "ScopeState",
+        "generation": "int",
+        "other": "int"
+      },
+      "assume": [
+        "scope.active_generation == generation",
+        "other != generation"
+      ],
+      "lets": {
+        "stale": "scheduler_decision(scope, SchedulerEvent('poll', ticket_generation=other, worker_generation=other, worker_matches=True))",
+        "owner": "scheduler_decision(scope, SchedulerEvent('poll', ticket_generation=generation, worker_generation=generation, worker_matches=True))"
+      },
+      "assert": "not stale.poll_worker and owner.poll_worker"
+    },
+    {
+      "name": "cached_drag_priority_requires_current_queued_samples",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='tone'))",
+        "drag": "scheduler_decision(requested.state.scope, SchedulerEvent('reconcile', task_present=True, task_configured=True, phase_admitted=True, cached_samples=True, dragging=True))",
+        "uncached": "scheduler_decision(requested.state.scope, SchedulerEvent('reconcile', task_present=True, task_configured=True, phase_admitted=True, cached_samples=False, dragging=True))"
+      },
+      "assert": "drag.prioritize_plot == True and uncached.prioritize_plot == False"
+    },
+    {
+      "name": "capture_pause_requires_the_exact_active_owner",
+      "variables": {
+        "scope": "ScopeState",
+        "generation": "int",
+        "other": "int"
+      },
+      "assume": [
+        "scope.active_generation == generation",
+        "other != generation"
+      ],
+      "lets": {
+        "stale": "scheduler_decision(scope, SchedulerEvent('pause_capture', ticket_generation=other, worker_generation=other, worker_matches=True))",
+        "owner": "scheduler_decision(scope, SchedulerEvent('pause_capture', ticket_generation=generation, worker_generation=generation, worker_matches=True))"
+      },
+      "assert": "not stale.cancel_capture and not stale.register_retirement and owner.cancel_capture and owner.register_retirement"
+    },
+    {
+      "name": "uncached_capture_waits_for_gpu_reservation",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
+        "without_gpu": "scheduler_decision(requested.state.scope, SchedulerEvent('ready', phase_admitted=True, gpu_required=True, gpu_reserved=False, capture_ready=True))",
+        "with_gpu": "scheduler_decision(requested.state.scope, SchedulerEvent('ready', phase_admitted=True, gpu_required=True, gpu_reserved=True, capture_ready=True))"
+      },
+      "assert": "not without_gpu.ready and with_gpu.ready"
+    },
+    {
+      "name": "another_scopes_worker_is_arbitrated_by_the_shared_scheduler",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
+        "other_scope_worker": "scheduler_decision(requested.state.scope, SchedulerEvent('ready', phase_admitted=True, gpu_required=True, gpu_reserved=True, capture_ready=True, worker_generation=9, ticket_generation=requested.state.scope.desired_generation, worker_matches=False))",
+        "other_scope_analysis": "scheduler_decision(requested.state.scope, SchedulerEvent('ready', phase_admitted=True, gpu_required=True, gpu_reserved=True, capture_ready=True, worker_generation=9, ticket_generation=requested.state.scope.desired_generation, worker_matches=False, worker_is_analysis=True))",
+        "same_scope_worker": "scheduler_decision(requested.state.scope, SchedulerEvent('ready', phase_admitted=True, gpu_required=True, gpu_reserved=True, capture_ready=True, worker_generation=9, ticket_generation=requested.state.scope.desired_generation, worker_matches=True))"
+      },
+      "assert": "other_scope_worker.ready and not other_scope_analysis.ready and not same_scope_worker.ready"
+    },
+    {
+      "name": "playback_capture_requires_a_registered_reserved_task",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
+        "missing": "scheduler_decision(requested.state.scope, SchedulerEvent('playback_capture', phase_admitted=True, gpu_required=True, gpu_reserved=True, capture_ready=True, playback_requested=True))",
+        "registered": "scheduler_decision(requested.state.scope, SchedulerEvent('playback_capture', task_present=True, task_configured=True, phase_admitted=True, gpu_required=True, gpu_reserved=True, capture_ready=True, playback_requested=True))"
+      },
+      "assert": "not missing.dispatch_playback_capture and registered.dispatch_playback_capture"
+    },
+    {
+      "name": "idle_scope_withdraws_its_scheduler_task",
+      "lets": {
+        "idle": "scheduler_decision(initial_state().scope, SchedulerEvent('reconcile', task_present=True, task_configured=True, phase_admitted=True))",
+        "retiring": "scheduler_decision(ScopeState(active_generation=3), SchedulerEvent('reconcile', task_present=True, task_configured=True, phase_admitted=False))"
+      },
+      "assert": "idle.withdraw_task and not retiring.withdraw_task and retiring.prioritize_plot == False"
+    },
+    {
+      "name": "owner_poll_is_reachable",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
+        "active": "step(requested.state, Event('schedule', ticket_generation=requested.state.scope.desired_generation))",
+        "decision": "scheduler_decision(active.state.scope, SchedulerEvent('poll', ticket_generation=active.state.scope.active_generation, worker_generation=active.state.scope.active_generation, worker_matches=True))"
+      },
+      "assert": "decision.poll_worker"
+    },
+    {
       "name": "preempted_capture_resumes_pending_demand",
       "variables": {
         "state": "State",
@@ -286,6 +388,73 @@
         "transition": "step(state, Event('unavailable', revision=revision, error=error))"
       },
       "assert": "transition == Transition(state, Effects())"
+    }
+  ],
+  "witnesses": [
+    {
+      "name": "analysis_worker_can_retire",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
+        "active": "step(requested.state, Event('schedule', ticket_generation=requested.state.scope.desired_generation))",
+        "decision": "scheduler_decision(active.state.scope, SchedulerEvent('poll', ticket_generation=active.state.scope.active_generation, worker_generation=active.state.scope.active_generation, worker_matches=True))"
+      },
+      "assert": "decision.poll_worker"
+    }
+  ],
+  "mutations": [
+    {
+      "name": "unbounded_cached_drag_priority",
+      "function": "scheduler_decision",
+      "target": "queued and event.dragging and event.cached_samples",
+      "replacement": "queued and event.dragging",
+      "detects": [
+        "property.cached_drag_priority_requires_current_queued_samples"
+      ]
+    },
+    {
+      "name": "retain_task_without_active_or_queued_demand",
+      "function": "scheduler_decision",
+      "target": "not needed and event.task_present",
+      "replacement": "False",
+      "detects": [
+        "property.idle_scope_withdraws_its_scheduler_task"
+      ]
+    },
+    {
+      "name": "allow_poll_of_non_owner",
+      "function": "scheduler_decision",
+      "target": "scope.active_generation == event.worker_generation",
+      "replacement": "True",
+      "detects": [
+        "property.worker_poll_requires_the_exact_active_owner"
+      ]
+    },
+    {
+      "name": "allow_uncached_without_gpu_reservation",
+      "function": "scheduler_decision",
+      "target": "not event.gpu_required or event.gpu_reserved",
+      "replacement": "True",
+      "detects": [
+        "property.uncached_capture_waits_for_gpu_reservation"
+      ]
+    },
+    {
+      "name": "block_scope_work_for_every_active_worker",
+      "function": "scheduler_decision",
+      "target": "event.worker_matches and not owner",
+      "replacement": "event.worker_generation is not None and not owner or event.worker_is_analysis",
+      "detects": [
+        "property.another_scopes_worker_is_arbitrated_by_the_shared_scheduler"
+      ]
+    },
+    {
+      "name": "analysis_worker_can_be_preempted",
+      "function": "scheduler_decision",
+      "target": "event.worker_is_analysis",
+      "replacement": "False",
+      "detects": [
+        "property.another_scopes_worker_is_arbitrated_by_the_shared_scheduler"
+      ]
     }
   ]
 }

@@ -15,6 +15,9 @@ MEASUREMENTS = (
 
 BREAKDOWN_STAGES = (
     "route_signature",
+    "grade_settings",
+    "analysis_signature",
+    "cache_lookup",
     "grade_prepare",
     "grade_transform",
     "tone_histogram",
@@ -61,6 +64,57 @@ def summarize_scenarios(scenarios):
                 if sample.get(measurement) is not None
             )
     return result
+
+
+def summarize_drag(drag):
+    """Count each edit once and require a current draw for the final value."""
+    edits = drag["edits"]
+    sample_count = drag["captured_samples_per_generation"]
+    if not edits or edits[-1]["appearance_draw_ns"] is None:
+        raise ValueError("Continuous drag did not draw the final edit")
+    if sample_count <= 0:
+        raise ValueError("Continuous drag requires cached input pixels")
+    jobs = sum(edit["source_capture_job_count"] for edit in edits)
+    misses = sum(edit["input_capture_tasks_without_cached_samples"] for edit in edits)
+    if jobs or misses:
+        raise ValueError("Continuous drag did not reuse the original input pixels")
+    publications = 0
+    draws = []
+    for index, edit in enumerate(edits):
+        started = edit["edit_started_ns"]
+        published = edit["appearance_publish_ns"]
+        drawn = edit["appearance_draw_ns"]
+        if ((published is not None and published < started)
+                or (drawn is not None and (published is None or drawn < published))):
+            raise ValueError("Continuous drag has out-of-order publication or draw timings")
+        if index + 1 < len(edits):
+            following = edits[index + 1]["edit_started_ns"]
+            if any(t is not None and t > following for t in (started, published, drawn)):
+                raise ValueError("Continuous drag attributed a stale result to an earlier edit")
+        if published is not None:
+            publications += 1
+        if drawn is not None:
+            draws.append(drawn)
+    gaps = summary((right - left) / 1e9 for left, right in zip(draws, draws[1:]))
+    return {
+        "control": "Input Midtones EV",
+        "requested_edits": len(edits),
+        "current_publication_generations": publications,
+        "current_draw_generations": len(draws),
+        "lagging_draws": drag["lagging_draws"],
+        "superseded_edit_count": len(edits) - publications,
+        "captured_samples_per_generation": sample_count,
+        "first_current_draw_seconds": (draws[0] - edits[0]["edit_started_ns"]) / 1e9,
+        "last_edit_to_current_draw_seconds": (draws[-1] - edits[-1]["edit_started_ns"]) / 1e9,
+        "inter_draw_gap_seconds": {
+            "count": len(draws) - 1,
+            "p50": None if gaps is None else gaps["p50_seconds"],
+            "maximum": None if gaps is None else gaps["maximum_seconds"],
+        },
+        "input_capture_task_count": sum(edit["input_capture_task_count"] for edit in edits),
+        "input_capture_tasks_without_cached_samples": misses,
+        "source_capture_job_count": jobs,
+    }
 
 
 def summarize_breakdown(scenarios):
@@ -200,25 +254,26 @@ def write_report(output_dir, report):
             "## Continuous full-sample Tone drag",
             "",
             "The runner submits a stream of Midtones EV values against the same full captured pixel set. "
-            "It records exact current publications and completed appearance draws, including the final value.",
+            "Each edit counts once when its current result is published or drawn. "
+            "Lagging draws count changed traces shown while updating. Draw times cover current results only.",
             "",
-            "| Scenario | Edits | Current publications | Draws | Superseded edits | Samples | First draw (ms) | Last edit to draw (ms) | Maximum draw gap (ms) | Recaptures |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "| Scenario | Edits | Current publications | Current draws | Lagging draws | Superseded edits | Samples | First draw (ms) | Last edit to draw (ms) | Maximum draw gap (ms) | Recaptures |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ))
         for scenario, drag in drag_scenarios.items():
             if not isinstance(drag, dict):
                 continue
-            gap = drag.get("inter_draw_gap_seconds", {})
+            maximum_gap = drag["inter_draw_gap_seconds"]["maximum"]
+            gap_text = "n/a" if maximum_gap is None else f"{1000 * maximum_gap:.3f}"
             lines.append(
-                f"| {scenario} | {drag.get('requested_edits', 0)} | "
-                f"{drag.get('current_publication_generations', 0)} | "
-                f"{drag.get('current_draw_generations', 0)} | "
-                f"{drag.get('superseded_edit_count', 0)} | "
-                f"{drag.get('captured_samples_per_generation', 0)} | "
-                f"{1000 * (drag.get('first_current_draw_seconds') or 0.):.3f} | "
-                f"{1000 * drag.get('last_edit_to_current_draw_seconds', 0.):.3f} | "
-                f"{1000 * gap.get('maximum', 0.):.3f} | "
-                f"{drag.get('source_capture_job_count', 0) + drag.get('input_capture_tasks_without_cached_samples', 0)} |"
+                f"| {scenario} | {drag['requested_edits']} | "
+                f"{drag['current_publication_generations']} | "
+                f"{drag['current_draw_generations']} | {drag['lagging_draws']} | "
+                f"{drag['superseded_edit_count']} | "
+                f"{drag['captured_samples_per_generation']} | "
+                f"{1000 * drag['first_current_draw_seconds']:.3f} | "
+                f"{1000 * drag['last_edit_to_current_draw_seconds']:.3f} | "
+                f"{gap_text} | {drag['input_capture_tasks_without_cached_samples']} |"
             )
     lines.extend((
         "",
@@ -232,7 +287,7 @@ def write_report(output_dir, report):
 
 
 __all__ = (
-    "BREAKDOWN_STAGES", "MEASUREMENTS", "summary", "summarize_breakdown",
+    "BREAKDOWN_STAGES", "MEASUREMENTS", "summary", "summarize_breakdown", "summarize_drag",
     "summarize_scenarios", "validate_profile",
     "validate_scenarios", "write_report",
 )

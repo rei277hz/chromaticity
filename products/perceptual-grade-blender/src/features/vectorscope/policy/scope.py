@@ -90,6 +90,125 @@ class State:
 
 
 @dataclass(frozen=True)
+class SchedulerEvent:
+    kind: Literal[
+        "reconcile", "ready", "poll", "analysis_started", "pause_capture",
+        "playback_capture",
+    ]
+    task_present: bool = False
+    task_configured: bool = False
+    renew: bool = False
+    wake: bool = False
+    phase_admitted: bool = False
+    cached_samples: bool = False
+    dragging: bool = False
+    gpu_required: bool = False
+    gpu_reserved: bool = False
+    capture_ready: bool = False
+    worker_generation: Optional[int] = None
+    ticket_generation: Optional[int] = None
+    worker_matches: bool = False
+    worker_is_analysis: bool = False
+    playback_active: Optional[bool] = None
+    playback_requested: bool = False
+
+
+@dataclass(frozen=True)
+class SchedulerDecision:
+    register_task: bool = False
+    wake_task: bool = False
+    withdraw_task: bool = False
+    prioritize_plot: Optional[bool] = None
+    ready: bool = False
+    poll_worker: bool = False
+    release_gpu: bool = False
+    cancel_capture: bool = False
+    register_retirement: bool = False
+    dispatch_playback_capture: bool = False
+    set_playback_scope: Optional[bool] = None
+
+
+def scheduler_decision(scope: ScopeState, event: SchedulerEvent) -> SchedulerDecision:
+    """Authorize one coordinator operation from the current scope receipts."""
+    if event.kind == "reconcile":
+        active = scope.active_generation is not None
+        queued = (
+            scope.desired_generation is not None
+            and scope.queued_generation == scope.desired_generation
+        )
+        needed = active or queued and event.phase_admitted
+        register = needed and (
+            not event.task_present or not event.task_configured or event.renew
+        )
+        withdraw = not needed and event.task_present
+        wake = (
+            needed and event.task_present and event.task_configured
+            and not event.renew and event.wake
+        )
+        priority = None
+        if needed and (event.task_present or register):
+            priority = queued and event.dragging and event.cached_samples
+        playback = None
+        if event.playback_active is not None and (event.task_present or register):
+            playback = event.playback_active
+        return SchedulerDecision(
+            register_task=register,
+            wake_task=wake,
+            withdraw_task=withdraw,
+            prioritize_plot=priority,
+            set_playback_scope=playback,
+        )
+
+    owner = (
+        event.worker_matches
+        and
+        event.worker_generation is not None
+        and event.ticket_generation == event.worker_generation
+        and scope.active_generation == event.worker_generation
+    )
+    if event.kind == "ready":
+        if owner:
+            return SchedulerDecision(ready=True)
+        # Capture workers can be paused by the shared scheduler. CPU analysis
+        # workers cannot be handed off, so another scope must wait for its
+        # owner to poll and retire it.
+        if (event.worker_matches and not owner) or event.worker_is_analysis:
+            return SchedulerDecision()
+        queued = (
+            scope.desired_generation is not None
+            and scope.queued_generation == scope.desired_generation
+            and not scope.waiting
+        )
+        return SchedulerDecision(ready=(
+            queued and event.phase_admitted
+            and (not event.gpu_required or event.gpu_reserved)
+            and event.capture_ready
+        ))
+    if event.kind == "poll":
+        return SchedulerDecision(poll_worker=owner)
+    if event.kind == "analysis_started":
+        return SchedulerDecision(release_gpu=owner and event.gpu_reserved)
+    if event.kind == "pause_capture":
+        return SchedulerDecision(
+            cancel_capture=owner,
+            register_retirement=owner,
+        )
+    if event.kind == "playback_capture":
+        queued = (
+            event.playback_requested
+            and event.phase_admitted
+            and event.task_present and event.task_configured
+            and scope.desired_generation is not None
+            and scope.queued_generation == scope.desired_generation
+            and not scope.waiting
+            and event.worker_generation is None
+            and event.gpu_required and event.gpu_reserved and event.capture_ready
+        )
+        return SchedulerDecision(dispatch_playback_capture=queued)
+    raise ValueError("Unknown Vectorscope scheduler event")
+
+
+@dataclass(frozen=True)
 class Event:
     kind: Literal[
         "request", "schedule", "started", "deferred", "capture_result",
@@ -217,7 +336,7 @@ def step(state: State, event: Event) -> Transition:
             published_source_generation = source_generation
             publish = True
         elif active_same_capture:
-            enqueue = False
+            queued_generation = None
         else:
             queued_generation = generation
             enqueue = True
@@ -457,12 +576,25 @@ def step(state: State, event: Event) -> Transition:
             failure_revision = event.revision
             failure_error = event.error if event.error is not None else "Vectorscope capture failed"
         remove_queue = scope.queued_generation == event.ticket_generation
+        # Requests for another analysis of the same pixels coalesce while the
+        # worker runs. Its samples are valid even if the old reducer failed.
+        resume = (
+            scope.desired_generation is not None
+            and scope.desired_generation != event.ticket_generation
+            and scope.published_current_generation != scope.desired_generation
+            and scope.queued_generation is None
+            and scope.source_generation == scope.active_source_generation
+            and scope.capture_signature == scope.active_capture_signature
+            and event.analysis_signature is not None
+            and event.analysis_signature != scope.analysis_signature
+        )
+        queued_generation = None if remove_queue else scope.queued_generation
         scope = replace(
             scope,
             active_generation=None,
             active_capture_signature=None,
             active_source_generation=None,
-            queued_generation=None if remove_queue else scope.queued_generation,
+            queued_generation=scope.desired_generation if resume else queued_generation,
             published_capture_generation=published_capture_generation,
             published_current_generation=published_current_generation,
             published_source_generation=published_source_generation,
@@ -474,8 +606,9 @@ def step(state: State, event: Event) -> Transition:
             State(scope, scheduler),
             Effects(
                 remove_queue=remove_queue,
+                enqueue=resume,
                 publish=decision.publish,
-                retain_samples=event.success and same_source,
+                retain_samples=resume or (event.success and same_source),
             ),
         )
 
