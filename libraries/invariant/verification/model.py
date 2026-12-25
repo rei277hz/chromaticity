@@ -28,12 +28,26 @@ INTRINSICS = {'len'}
 
 
 class Source:
-    def __init__(self, text):
+    def __init__(self, text, filename="<automaton>"):
+        self.filename = str(filename)
         try:
-            self.tree = ast.parse(text)
-            compile(self.tree, "<automaton>", "exec")
+            self.tree = ast.parse(text, filename=self.filename)
+            compile(self.tree, self.filename, "exec")
         except SyntaxError as error:
-            raise VerificationError(str(error)) from error
+            raise VerificationError(
+                f"{self.filename}:{error.lineno}:{error.offset}: {error.msg}") from error
+        self._checking = self.tree
+        try:
+            self._load()
+        except VerificationError as error:
+            raise VerificationError(f"{self.position(self._checking)}: {error}") from error
+        self.locations = {node: self.position(node) for node in ast.walk(self.tree)
+                          if isinstance(node, (ast.expr, ast.stmt))}
+
+    def position(self, node):
+        return f"{self.filename}:{getattr(node, 'lineno', 1)}:{getattr(node, 'col_offset', 0) + 1}"
+
+    def _load(self):
         self.records = {}
         self.defaults = {}
         self.functions = {}
@@ -42,6 +56,7 @@ class Source:
         self.locals = {}
         self.imports = set()
         for index, node in enumerate(self.tree.body):
+            self._checking = node
             if index == 0 and docstring(node):
                 continue
             if isinstance(node, ast.ImportFrom):
@@ -76,6 +91,7 @@ class Source:
         if len(names) != len(set(names)) or any(n in {"replace", "dataclass", "Literal", "Optional", "int", "bool", "str", "tuple", "ValueError", *INTRINSICS} for n in names):
             raise VerificationError("Duplicate or reserved declaration name")
         for name, node in list(self.records.items()):
+            self._checking = node
             if node.bases or node.keywords or len(node.decorator_list) != 1:
                 raise VerificationError("Records must be frozen dataclasses without inheritance")
             dec = node.decorator_list[0]
@@ -86,6 +102,7 @@ class Source:
                 raise VerificationError("Records must use @dataclass(frozen=True)")
             fields, defaults = {}, {}
             for index, field in enumerate(node.body):
+                self._checking = field
                 if isinstance(field, ast.Pass) or index == 0 and docstring(field):
                     continue
                 if not isinstance(field, ast.AnnAssign) or not isinstance(field.target, ast.Name):
@@ -101,6 +118,7 @@ class Source:
             self.records[name] = fields
             self.defaults[name] = defaults
         for name, node in self.functions.items():
+            self._checking = node
             a = node.args
             if node.decorator_list or a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg:
                 raise VerificationError("Functions use plain typed positional/keyword parameters")
@@ -120,6 +138,8 @@ class Source:
         self._check_declaration_order()
 
     def annotation(self, node):
+        if node is not None:
+            self._checking = node
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return self.annotation(ast.parse(node.value, mode="eval").body)
         if isinstance(node, ast.Name):
@@ -158,6 +178,7 @@ class Source:
         raise VerificationError("Unsupported or missing type annotation: " + ast.dump(node) if node is not None else "Missing type annotation")
 
     def validate_expression(self, node):
+        self._checking = node
         if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
             raise VerificationError("Collection slices belong in trusted runtime code")
         allowed = (ast.Constant, ast.Name, ast.Attribute, ast.Tuple, ast.Subscript, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp, ast.Call)
@@ -198,6 +219,7 @@ class Source:
 
     def validate_statements(self, statements):
         for index, node in enumerate(statements):
+            self._checking = node
             if isinstance(node, ast.Pass) or index == 0 and docstring(node):
                 continue
             if isinstance(node, ast.Return):
@@ -229,6 +251,7 @@ class Source:
         graph = {n: {c.func.id for c in ast.walk(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in self.functions} for n, f in self.functions.items()}
         def visit(name, stack):
             if name in stack:
+                self._checking = self.functions[name]
                 raise VerificationError("Recursive helper calls are unsupported")
             for child in graph[name]:
                 visit(child, stack | {name})
@@ -236,6 +259,8 @@ class Source:
             visit(name, set())
         def record_visit(name, stack):
             if name in stack:
+                self._checking = next(node for node in self.tree.body
+                                      if isinstance(node, ast.ClassDef) and node.name == name)
                 raise VerificationError("Recursive records are unsupported")
             def children(typ):
                 if typ.kind == "record":
@@ -256,6 +281,7 @@ class Source:
                 return
             for part in ast.walk(expression):
                 if isinstance(part, ast.Name) and part.id not in bound:
+                    self._checking = part
                     raise VerificationError("Declaration references an unbound name: " + part.id)
         for node in self.tree.body:
             if isinstance(node, ast.ImportFrom):

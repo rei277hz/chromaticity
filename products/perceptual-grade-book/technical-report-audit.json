@@ -348,6 +348,7 @@
       "kind": "production",
       "sources": [
         "products/perceptual-grade-blender/src/policy/preparation.py",
+        "products/perceptual-grade-blender/src/policy/host_preparation.py",
         "products/perceptual-grade-blender/src/runtime/preparation.py"
       ],
       "evidence": [
@@ -456,12 +457,14 @@
       "kind": "production",
       "sources": [
         "products/perceptual-grade-blender/src/policy/resources.py",
+        "products/perceptual-grade-blender/src/policy/lifecycle.py",
         "products/perceptual-grade-blender/src/runtime/resource_lifecycle.py",
         "products/perceptual-grade-blender/src/runtime/lifecycle.py",
         "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_resources.py",
+        "products/perceptual-grade-blender/tests/runtime/test_lifecycle.py",
         "products/perceptual-grade-blender/tests/native/test_fallback_pool.py"
       ]
     },

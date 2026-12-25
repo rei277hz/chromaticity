@@ -15,18 +15,17 @@ def _proof_impl(ctx):
     })
     inputs = ctx.actions.copied_dir("inputs", {
         "source.py": ctx.attrs.source,
-        "requirements.inv": ctx.attrs.requirements,
+        "proof.py": ctx.attrs.requirements,
         "inventory.json": inventory,
         "verifier": ctx.attrs.verifier_sources[DefaultInfo].default_outputs[0],
         "solver/z3.whl": ctx.attrs.solver[DefaultInfo].default_outputs[0],
     })
-    output = ctx.actions.declare_output("proof", dir = True)
     args = cmd_args(
         ctx.attrs.verifier[RunInfo],
         ctx.attrs.source,
         ctx.attrs.requirements,
-        "--output",
-        output.as_output(),
+        "--policy-module",
+        ctx.attrs.policy_module,
         "--input-closure",
         inputs,
         "--timeout-ms",
@@ -39,8 +38,23 @@ def _proof_impl(ctx):
     ]:
         for name in names:
             args.add(flag, name)
-    ctx.actions.run(args, category = "invariant_proof", identifier = ctx.label.name)
+    # Only the assembled proof provides package evidence. Development
+    # targets do not depend on mutation jobs or on a successful full build.
+    base = _run(ctx, args, "base")
+    gate = base.project("result.json")
+    parts = cmd_args("--base", base)
+    for name in sorted(ctx.attrs.required_mutations):
+        shard = _run(ctx, args, "mutate", name, ["--base", gate, "--mutation", name])
+        parts.add("--part", shard)
+    # Timings are useful for profiling but must not invalidate the package.
+    timings = ctx.actions.declare_output("timings.json")
+    parts.add("--timings-output", timings.as_output())
+    output = _run(ctx, args, "assemble", extra = parts)
     return [DefaultInfo(default_output = output, sub_targets = {
+        "check": [DefaultInfo(default_output = _run(ctx, args, "check"))],
+        "focus": [DefaultInfo(default_output = _run(ctx, args, "focus", extra = ["--focus", ctx.attrs.focus]))],
+        "inventory": [DefaultInfo(default_output = _run(ctx, args, "inventory").project("inventory.txt"))],
+        "timings": [DefaultInfo(default_output = timings)],
         "receipt": [DefaultInfo(default_output = output.project("receipt.json"))],
         "report": [DefaultInfo(default_output = output.project("report.json"))],
         "inputs": [DefaultInfo(default_output = inputs)],
@@ -50,8 +64,19 @@ def _proof_impl(ctx):
         runtime_source = ctx.attrs.runtime_source,
     )]
 
+def _run(ctx, args, mode, name = None, extra = []):
+    output = ctx.actions.declare_output(mode if name == None else "mutate/" + name, dir = True)
+    ctx.actions.run(
+        cmd_args(args, "--mode", mode, "--output", output.as_output(), extra),
+        category = "invariant_" + mode,
+        identifier = name or ctx.label.name,
+    )
+    return output
+
 invariant_proof = rule(impl = _proof_impl, attrs = {
     "source": attrs.source(),
+    "policy_module": attrs.string(),
+    "focus": attrs.string(default = read_root_config("invariant", "focus", "")),
     "requirements": attrs.source(),
     "required_properties": attrs.list(attrs.string(), default = []),
     "required_witnesses": attrs.list(attrs.string(), default = []),

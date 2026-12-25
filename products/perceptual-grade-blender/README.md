@@ -646,7 +646,9 @@ To build just the shared template artifact, run
 buck2 build --remote-only //products/perceptual-grade-blender:node_templates
 ```
 
-Build the ZIP and run the policy and A02_1000 proof checks from the
+For a policy change, follow the [Grade proof workflow](POLICY.md#working-on-a-grade-proof)
+to check one claim and review any changes to the required proof inventory.
+Build the ZIP and run the full policy and A02_1000 proof checks from the
 repository root. The tests below cover packaging, installed behavior,
 numerical agreement with LUT-fit and the DCTL parity report.
 

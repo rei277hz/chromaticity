@@ -43,4 +43,4 @@ COORDINATOR_REQUIREMENTS = {
     },
 }
 
-COORDINATOR_PROOFS = ["//libraries/blender-runtime:proof_execution_coordinator", "//libraries/blender-runtime:proof_lifecycle_coordinator"]
+COORDINATOR_PROOFS = ["//libraries/blender-runtime:proof_" + name + "_coordinator" for name in COORDINATOR_REQUIREMENTS]

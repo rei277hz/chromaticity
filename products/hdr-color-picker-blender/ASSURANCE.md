@@ -6,7 +6,8 @@ It shares color mathematics with Perceptual Grade and has an independent lifecyc
 
 The picker uses handwritten Python policies for attempt, GPU health, retry,
 startup and ownership, plus shared lifecycle and execution coordinators.
-Owner-local `.inv` requirements are proved against those sources with Z3. Shared
+Invariant checks the [runtime proofs](../../libraries/blender-runtime/proofs/)
+against those sources with Z3. Shared
 actor-owned Stores validate typed inputs and results. The Blender adapter
 retains exact App/Store identities and tracks physical retirement.
 Native observations remain explicit premises with separate integration checks.

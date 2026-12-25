@@ -58,13 +58,13 @@ thin around the feature's state and policy.
 same contract and neither feature's eligibility rules need to become implicit.
 3. Put Blender handler and timer ownership behind `HostCallbackRouter`, while
 keeping callback behavior with the feature that responds to the event.
-4. Keep feature policy modules under `features/<feature>/policy/` and their
-formal requirements in the sibling `requirements/` directory. Product-wide
-policies and requirements live together under `src/policy/` and
-`src/requirements/`. Build the installed extension and exercise behavior
-through the existing product test categories.
+4. Keep feature policies under `src/features/<feature>/policy/` and product-wide
+policies under `src/policy/`. Write the corresponding Python proof modules under
+[`proofs/`](proofs/) and register them in the [reviewed inventory](proofs/inventory.bzl).
+Follow the [policy workflow](POLICY.md#working-on-a-grade-proof) to check a
+change, then exercise the installed extension through the product tests.
 
 The extension ZIP is the runtime boundary. `tools/` contains template emitters,
 packaging, and report code. Runtime feature modules belong under `src/` and
-are discovered by the Buck extension target. Proof requirements are build
-inputs and are not shipped as runtime modules.
+are discovered by the Buck extension target. The proof modules and their
+verification reports stay outside the ZIP.

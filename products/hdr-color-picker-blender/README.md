@@ -82,8 +82,9 @@ hosts install the ZIPs into a disposable repository and exercise the real
 Blender GPU, native display conversion, brush writes, CPU worker dispatch and
 independent extension lifecycles. Linux uses a private software GPU display.
 macOS/Metal, physical HDR displays and manual painting acceptance remain open.
-Framework policies are handwritten Python checked against owner-local `.inv`
-requirements by the shared verifier. Packaging requires proofs for the shipped
+Invariant checks handwritten Python policies against the
+[runtime proofs](../../libraries/blender-runtime/proofs/).
+Packaging requires proofs for the shipped
 policy sources, then checks the final ZIP's exact source
 inventory and bytes. Native tests separately cover picker UI behavior and
 Blender interactions; the proofs do not establish Blender's native memory

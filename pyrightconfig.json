@@ -1,0 +1,14 @@
+{
+  "include": [
+    "libraries/invariant/proofs",
+    "libraries/blender-runtime/proofs",
+    "products/perceptual-grade-blender/proofs"
+  ],
+  "stubPath": "libraries/invariant/typing",
+  "reportMissingModuleSource": "none",
+  "executionEnvironments": [
+    { "root": "libraries/invariant" },
+    { "root": "libraries/blender-runtime" },
+    { "root": "products/perceptual-grade-blender" }
+  ]
+}

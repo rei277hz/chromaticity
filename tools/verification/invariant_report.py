@@ -62,6 +62,38 @@ def _names(values, label):
     return values
 
 
+def _queries(root, checks):
+    hashes = _hashes(root / 'obligations')
+    required = {'obligations/' + name: digest for name, digest in hashes.items()}
+    if (len(checks) != len(required)
+            or {item.get('smt2'): item.get('smt2_sha256') for item in checks} != required):
+        raise ValueError('Missing, extra or changed solver queries')
+
+
+def _mutation(root, control, spec, base):
+    name = control['name']
+    if not name.isidentifier():
+        raise ValueError('Invalid mutation name')
+    obligations = control.get('obligations', [])
+    if ([(item.get('name'), item.get('expected')) for item in obligations] != base
+            or any(item.get('actual') not in ('sat', 'unsat')
+                   or item.get('ok') is not (item['expected'] == item['actual'])
+                   for item in obligations)):
+        raise ValueError('Mutation proof coverage differs from base')
+    _queries(root / 'mutations' / name, obligations)
+    failed = [item['name'] for item in obligations
+              if item['expected'] == 'unsat' and item.get('actual') == 'sat']
+    replay = control.get('replay', {})
+    cases = replay.get('cases', [])
+    detects = spec.get('detects')
+    if (not detects or control.get('detects') != detects
+            or control.get('detected_by') != failed or not set(detects).issubset(failed)
+            or control.get('ok') is not True or replay.get('ok') is not True
+            or [case.get('obligation') for case in cases] != detects
+            or any(case.get('counterexample') is not True for case in cases)):
+        raise ValueError('Mutation lacks a replayed counterexample: ' + name)
+
+
 def validate_bundle(root, entries):
     """Bind build-only proof receipts to exact runtime policy source bytes."""
     root = Path(root)
@@ -91,7 +123,7 @@ def validate_bundle(root, entries):
         receipt, receipt_bytes = _read(directory / 'proof/receipt.json')
         report, report_bytes = _read(directory / 'proof/report.json')
         inventory, _ = _read(directory / 'inputs/inventory.json')
-        requirements, _ = _read(directory / 'inputs/requirements.inv')
+        requirements, normalized = _read(directory / 'proof/requirements.json')
         if set(inventory) != {'version', 'properties', 'witnesses', 'mutations'} or inventory['version'] != 1:
             raise ValueError('Invalid proof requirement inventory')
         for kind in ('properties', 'witnesses', 'mutations'):
@@ -105,7 +137,7 @@ def validate_bundle(root, entries):
         verifier = receipt.get('verifier_sha256')
         if type(verifier) is not dict or not verifier:
             raise ValueError('Missing verifier input identities')
-        expected = {'source.py', 'requirements.inv', 'inventory.json', 'solver/z3.whl'}
+        expected = {'source.py', 'proof.py', 'inventory.json', 'solver/z3.whl'}
         expected.update('verifier/' + str(_path(key)) for key in verifier)
         if (set(hashes) != expected
                 or any(hashes['verifier/' + key] != value for key, value in verifier.items())):
@@ -113,18 +145,21 @@ def validate_bundle(root, entries):
         closure = _digest(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode())
         if receipt.get('input_sha256') != hashes or receipt.get('closure_sha256') != closure:
             raise ValueError('Proof input closure differs')
-        if receipt.get('version') != 2 or report.get('version') != 1 or report.get('ok') is not True:
+        if (receipt.get('version') != 3 or report.get('version') != 2
+                or report.get('mode') != 'full' or report.get('ok') is not True):
             raise ValueError('Unsuccessful or unsupported proof-only evidence')
         if receipt.get('report_sha256') != _digest(report_bytes):
             raise ValueError('Proof report bytes differ')
         if (receipt.get('source_sha256') != hashes['source.py']
                 or _digest(entries[source]) != hashes['source.py']):
             raise ValueError('Shipped policy differs from proved source')
-        if receipt.get('requirements_sha256') != hashes['requirements.inv']:
+        if (receipt.get('specification_sha256') != hashes['proof.py']
+                or receipt.get('normalized_sha256') != _digest(normalized)):
             raise ValueError('Proof specification bytes differ')
         obligations = report.get('obligations')
         if type(obligations) is not list or not obligations:
             raise ValueError('Missing proof obligations')
+        _queries(directory / 'proof', obligations)
         checks = {}
         for check in obligations:
             if check.get('name') in checks or check.get('ok') is not True:
@@ -142,9 +177,10 @@ def validate_bundle(root, entries):
             raise ValueError('Mutation evidence inventory differs')
         if len(mutations) != len(inventory['mutations']):
             raise ValueError('Duplicate mutation evidence')
+        specs = {item['name']: item for item in requirements.get('mutations', [])}
+        base = [(check['name'], check['expected']) for check in obligations]
         for item in mutations:
-            if item.get('ok') is not True or item.get('replay', {}).get('ok') is not True:
-                raise ValueError('Mutation lacks a replayed counterexample')
+            _mutation(directory / 'proof', item, specs[item['name']], base)
         accepted[name] = {
             'receipt_sha256': _digest(receipt_bytes),
             'report_sha256': _digest(report_bytes),

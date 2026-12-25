@@ -54,7 +54,8 @@ invariant_proof(
         "closed_is_absorbing",
     ],
     required_witnesses = ["admit_initial_worker"],
-    requirements = "requirements/lifecycle.inv",
+    policy_module = "src.lifecycle",
+    requirements = "proofs/lifecycle_proof.py",
     runtime_source = "invariant/lifecycle.py",
     source = PREFIX + "lifecycle.py",
     visibility = ["PUBLIC"],
@@ -75,11 +76,11 @@ python_library(
 
 python_test(
     name = "tests",
-    srcs = ["tests/test_verification.py"],
+    srcs = glob(["tests/test_*.py"]),
     base_module = "invariant_tests",
     resources = {
         "lifecycle.py": PREFIX + "lifecycle.py",
-        "lifecycle.inv": "requirements/lifecycle.inv",
+        "lifecycle_proof.py": "proofs/lifecycle_proof.py",
     },
     deps = [":test_verification"],
 )

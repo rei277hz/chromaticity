@@ -1,4 +1,4 @@
-"""Required checked claims, independent of .inv declaration admission."""
+"""Mandatory policy claims and controls reviewed independently of the Python proofs."""
 
 LEAF_REQUIREMENTS = {
     "native_evaluation": {
@@ -150,3 +150,12 @@ LEAF_REQUIREMENTS = {
 }
 
 LEAF_PROOFS = ["//libraries/blender-runtime:proof_" + name for name in LEAF_REQUIREMENTS]
+
+def require_proof_files(paths, coordinators):
+    """Check all proof sources against both mandatory inventories."""
+    expected = ["proofs/" + name + "_proof.py" for name in LEAF_REQUIREMENTS]
+    expected += ["proofs/coordinators/" + name + "_proof.py" for name in coordinators]
+    missing = sorted([path for path in expected if path not in paths])
+    extra = sorted([path for path in paths if path not in expected])
+    if missing or extra:
+        fail("Proof files differ from runtime inventories. Missing {}, unregistered {}".format(missing, extra))

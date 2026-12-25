@@ -51,8 +51,8 @@ The common safety rules are:
 * The consumer executes effects in order and reports success or failure. Policy
   code never performs a best-effort side effect in an exception handler.
 
-The `.inv` files in `src/requirements/` and beside feature policy packages
-describe these transition contracts and examples. The verifier checks the
+The `proofs/*_proof.py` modules describe these transition contracts and
+examples. Invariant parses each module as restricted Python and checks the
 declared properties against the Python source under their stated assumptions.
 It does not prove Blender's native observations, image validity, thread
 affinity, worker implementation, or collection bookkeeping. The runtime tests
@@ -123,8 +123,10 @@ when a newer request exists, authorizes the newest successor.
 
 Progressive Stack preparation can publish an intermediate LUT while its worker
 continues toward the final resolution. Direct Grade preparation produces one
-full result. In both lanes, only the running job's final receipt frees the
-physical slot, even after the caller withdraws demand.
+full result. `src/policy/host_preparation.py` governs the physical Stack writer.
+Preview delivery and cancellation keep the writer occupied. If closing the
+writer fails, the runtime can deliver the failure while it retries retirement.
+The slot remains blocked until close succeeds or the backend confirms shutdown.
 
 The owning runtime also fences source lifetimes. `runtime/preparation.py`
 coordinates the asynchronous Grade preparer and the main-thread-polled Stack
@@ -698,7 +700,10 @@ The lifecycle coordinator attempts gesture restoration, subscription cleanup,
 Bake withdrawal, and cache invalidation before Blender replaces IDs on load,
 undo, or redo. A failed gesture restoration still allows the remaining steps
 to run. Reconciliation releases the pinned resources and repairs installed
-output after Blender finishes replacing the data.
+output after Blender finishes replacing the data. `src/policy/lifecycle.py`
+tracks the generation of each replacement and ignores receipts from an older
+generation. Recovery needs a complete inventory and a fresh check that
+published outputs are current before it can reopen ordinary work.
 
 The reducer sequences disposal, retention, and retirement. Disposal fences subscriptions,
 then detaches the node's Grade and kernel references. Retirement observes the
@@ -912,12 +917,15 @@ edits, source changes, and playback.
 
 ## How the proofs should be read
 
-The policy requirements are executable contracts, not a model of all Blender
-behavior. For example:
+A proof describes properties of the policy under stated assumptions.
+Runtime and installed tests check the observations supplied by Blender.
 
-* `src/requirements/preparation.inv` proves latest-demand replacement and receipt
-  correlation; it does not prove executor cancellation.
-* `src/requirements/scheduler.inv` checks scalar priority comparisons,
+* `proofs/preparation_proof.py` proves latest-demand replacement and receipt
+  correlation. `proofs/host_preparation_proof.py` checks exclusive writer
+  admission and retirement. Worker tests cover executor cancellation.
+* `proofs/lifecycle_proof.py` checks generation fencing, complete inventory
+  admission and the conditions for reopening after recovery.
+* `proofs/scheduler_proof.py` checks scalar priority comparisons,
   preemption, lifecycle admission, and bounded retry delays. Runtime tests
   exercise selection among queued tasks, resource ownership, and completion
   polling. Installed Blender tests exercise publication and recovery with
@@ -927,11 +935,11 @@ behavior. For example:
   precision. The Warp certificate checks wrapped hue gaps and one full turn.
 * Runtime Grade preparation tests cover numerical preparation followed by image
   assembly, failure delivery, and cancellation that waits for worker retirement.
-* `src/features/grade/requirements/node.inv` proves current/full/error presentation decisions;
-  runtime checks and host tests must establish kernel structure, image contents,
+* `proofs/node_proof.py` proves current/full/error presentation decisions.
+  Runtime checks and host tests must establish kernel structure, image contents,
   and graph ownership.
-* `src/requirements/helper.inv` proves job and deadline-stage fencing, escalation,
-  exit ordering, and cleanup ownership; transport session/token validation and
+* `proofs/helper_proof.py` proves job and deadline-stage fencing, escalation,
+  exit ordering, and cleanup ownership. Transport session/token validation and
   queue ordering remain adapter contracts.
 * The bank and resource requirements prove fail-closed sequencing and
   eligibility predicates, including the bank's per-phase closure retry bound
@@ -940,16 +948,16 @@ behavior. For example:
   `retain_for_undo` observation cannot authorize removal; native undo pointer
   lifetimes, fake-user persistence, and acyclic restored graphs remain host-test
   premises.
-* `src/features/interaction/requirements/gesture.inv` proves scalar token, phase, participant, and undo
+* `proofs/gesture_proof.py` proves scalar token, phase, participant, and undo
   decisions. It does not prove the coordinator's collection bookkeeping.
-* `src/requirements/render_preflight.inv` proves scene/time correlation, exact
+* `proofs/render_preflight_proof.py` proves scene/time correlation, exact
   publication signatures, and fail-closed mismatches. It does not prove
   Blender's live scene observations or exclusive host-scope premises.
-* `src/features/vectorscope/requirements/authority.inv` proves scalar
-  publication conditions. `scope.inv` proves per-scope freshness and active
+* `proofs/vectorscope_proof.py` proves scalar
+  publication conditions. `proofs/vectorscope_scope_proof.py` proves per-scope freshness and active
   capture admission. The runtime owns editor-keyed storage, establishes
   capture identity, and applies publication effects on Blender's main thread.
-* `src/features/bake/requirements/bake.inv` proves bounded queue capacity, signature admission,
+* `proofs/bake_proof.py` proves bounded queue capacity, signature admission,
   current-input checks, stale-result discard, cancellation, publication and
   activation rollback, and the derived live/baked/error output policy.
   `src/features/bake/manager.py` consumes those decisions. `src/features/bake/routes.py` and
@@ -1028,17 +1036,17 @@ The generated figure hashes, layout flags, and renderer pin are recorded in the
 The links below open the policy implementations, formal requirements, and
 runtime consumers.
 
-* Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/preparation.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/preparation.py).
+* Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/preparation_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/preparation.py).
 * Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [A02 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/a02_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
 * The Grade preparation runtime prepares the snapshot and packs its parameter image. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/runtime/test_grade_preparation.py).
-* Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/requirements/node.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
-* Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/helper.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/execution.py).
-* Production bank publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/bank_publication.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/requirements/bank_publication.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/bank_publication.py), called from `features/grade/host.py`.
-* Resource lifecycle: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/resources.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/resources.inv) · [consumers](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/resource_lifecycle.py), [Grade resources](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/resources.py), and [fallback acquisition](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
-* Gesture coordination: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/policy/gesture.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/requirements/gesture.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/runtime.py).
-* Render preflight: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/render_preflight.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/render_preflight.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/publication.py), resolved from `features/grade/host.py`.
-* Bake requests: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/policy/bake.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/requirements/bake.inv) · [manager](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/manager.py) · [routes](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/routes.py) · [worker](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/worker.py) · [wrapper graph](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/graph.py).
-* Live scope publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/policy/scope.py) · [publication requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/requirements/authority.inv) · [scope requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/requirements/scope.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/runtime.py).
+* Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/node_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
+* Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/helper_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/execution.py).
+* Production bank publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/bank_publication.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/bank_publication_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/bank_publication.py), called from `features/grade/host.py`.
+* Resource lifecycle: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/resources.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/resources_proof.py) · [consumers](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/resource_lifecycle.py), [Grade resources](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/resources.py), and [fallback acquisition](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
+* Gesture coordination: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/policy/gesture.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/gesture_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/runtime.py).
+* Render preflight: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/render_preflight.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/render_preflight_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/publication.py), resolved from `features/grade/host.py`.
+* Bake requests: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/policy/bake.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/bake_proof.py) · [manager](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/manager.py) · [routes](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/routes.py) · [worker](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/worker.py) · [wrapper graph](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/graph.py).
+* Live scope publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/policy/scope.py) · [publication requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/vectorscope_proof.py) · [scope requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/vectorscope_scope_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/runtime.py).
 
 Regenerate the diagram assets and both English reading formats from the
 repository root with the declared Buck2 targets:
@@ -1078,6 +1086,5 @@ buck2 test //products/perceptual-grade-blender/tests:vectorscope \
 ```
 
 These checks are deliberately scoped to `products/perceptual-grade-blender`.
-They complement runtime and installed-host tests; passing the `.inv` proofs
-alone is not evidence that a native image write, process operation, or gesture
-observer succeeded.
+The proofs establish the policy decisions. Runtime and installed-host tests
+exercise native image writes, process operations and gesture observers.

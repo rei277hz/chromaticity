@@ -448,6 +448,7 @@ class Interpreter:
         }
         self.requirements = requirements
         self.safety = []
+        self._origin = None
         self.domains = []
         self.stack = []
         self.assumptions = []
@@ -803,7 +804,10 @@ class Interpreter:
             result = choose(normalized == i, value[i], result, self)
         return result
 
-    def require(self, condition, guard, reason):
+    def require(self, condition, guard, reason, *, node=None):
+        origin = self.source.locations.get(node, self._origin)
+        if origin:
+            reason = f"{origin} {reason}"
         self.safety.append((reason, z3.Implies(z3.And(*self.assumptions, boolean(guard)), boolean(condition))))
 
     def scalar(self, value, kind, guard):
@@ -816,11 +820,28 @@ class Interpreter:
             value = sort.optional_value(value)
         return {'int': integer, 'bool': boolean, 'str': text_value}[kind](value)
 
-    def expression(self, text, env, guard=True):
-        return self.expr(self.source.expression(text), env, boolean(guard))
-
+    def expression(self, text, env, guard=True, *, origin=None):
+        previous = self._origin
+        self._origin = origin or previous
+        try:
+            return self.expr(self.source.expression(text), env, boolean(guard))
+        finally:
+            self._origin = previous
 
     def expr(self, node, env, guard):
+        previous = self._origin
+        self._origin = self.source.locations.get(node, previous)
+        try:
+            return self._expr(node, env, guard)
+        except VerificationError as error:
+            if node in self.source.locations and not getattr(error, "located", False):
+                error.args = (f"{self._origin} {error}",)
+                error.located = True
+            raise
+        finally:
+            self._origin = previous
+
+    def _expr(self, node, env, guard):
         if isinstance(node, ast.Constant):
             return node.value
         if isinstance(node, ast.Name):
@@ -1015,15 +1036,15 @@ class Interpreter:
                     active = z3.And(active, boolean(condition))
             active, paths = self.execute(fn.body, [(boolean(guard), env)])
             for path, _ in active:
-                self.require(False, path, name + ' return coverage')
-            self.require(z3.Or(*(path for path, _ in paths)), guard, name + " return coverage")
+                self.require(False, path, name + ' return coverage', node=fn)
+            self.require(z3.Or(*(path for path, _ in paths)), guard, name + " return coverage", node=fn)
             if not paths:
                 # A premise can select only a raising or falling-through path.
                 # Keep its failed coverage obligation and a typed placeholder
                 # so the checker can report the actual counterexample.
                 return self.symbol(str(z3.FreshInt('no_return.' + name)), returns)
             for path, result in paths:
-                self.require(self.typed(result, returns), path, name + " return type")
+                self.require(self.typed(result, returns), path, name + " return type", node=fn)
             result = paths[-1][1]
             for path, value in reversed(paths[:-1]):
                 result = choose(path, value, result, self)
@@ -1042,7 +1063,7 @@ class Interpreter:
                 if isinstance(node, ast.Return):
                     returned.append((guard, self.expr(node.value, env, guard)))
                 elif isinstance(node, ast.Raise):
-                    self.require(False, guard, 'exception: ' + node.exc.args[0].value)
+                    self.require(False, guard, 'exception: ' + node.exc.args[0].value, node=node)
                 elif isinstance(node, ast.Pass) or docstring(node):
                     next_active.append((guard, env))
                 elif isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -1052,7 +1073,7 @@ class Interpreter:
                                   else self.local_types.get(self.stack[-1], {}).get(target.id)
                                   if isinstance(target, ast.Name) else None)
                     if annotation is not None:
-                        self.require(self.typed(value, annotation), guard, 'local assignment type')
+                        self.require(self.typed(value, annotation), guard, 'local assignment type', node=node)
                         if annotation.kind == 'sequence' and isinstance(value, tuple):
                             value = self.sequence(value, annotation.args[0])
                     if isinstance(target, ast.Name):

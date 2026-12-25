@@ -186,7 +186,56 @@ validity, clean packing, GPU behavior, and thread affinity still require adapter
 and installed-Blender tests. These proofs do not establish those host premises
 or replace the real widget, save-dialog, and populated-Stack acceptance tests.
 
-Build and test through remote execution:
+## Working on a Grade proof
+
+Start with the module that owns the decision. For example, the
+[scheduler](src/policy/scheduler.py) decides whether a render takes priority
+over a foreground plot. Its [proof](proofs/scheduler_proof.py) names the
+claim `render_precedes_plot`. The mutation `ignore_class_order` changes the
+priority comparison and requires that claim to detect the regression.
+See the [Invariant authoring guide](../../libraries/invariant/README.md)
+for the proof syntax.
+
+From the repository root, focus on the claim or its mutation while editing.
+Use the function name for `invariant.focus`.
+
+```sh
+buck2 build --remote-only -c invariant.focus=render_precedes_plot \
+  '//products/perceptual-grade-blender:proof_scheduler[focus]'
+buck2 build --remote-only -c invariant.focus=ignore_class_order \
+  '//products/perceptual-grade-blender:proof_scheduler[focus]'
+```
+
+Run `[check]` for the scheduler's base obligations and mutation selectors.
+It skips the solver runs on mutated policies. Use `[inventory]` to find
+missing or newly declared names. Open the `inventory.txt` path printed by
+the second command.
+
+```sh
+buck2 build --remote-only '//products/perceptual-grade-blender:proof_scheduler[check]'
+buck2 build --remote-only --show-output '//products/perceptual-grade-blender:proof_scheduler[inventory]'
+```
+
+Review each difference against the intended behavior before editing
+[`proofs/inventory.bzl`](proofs/inventory.bzl). Its `scheduler` entry maps the
+runtime path `policy/scheduler.py` to the required claims, witnesses and
+mutations. The same key selects `proofs/scheduler_proof.py` and the Buck target
+`:proof_scheduler`. One runtime source can have multiple proof modules, as
+`vectorscope` and `vectorscope_scope` do for `features/vectorscope/policy/scope.py`.
+
+Build the full target to check the reviewed inventory and replay the mutation
+counterexamples. Only the full proof supplies packaging evidence. The
+[CI formatter](../../tools/ci/README.md#lint-and-local-formatting) checks
+formatting and runs Ruff on the product's Python proof modules.
+
+```sh
+buck2 run //tools/ci:format --
+buck2 build --remote-only //products/perceptual-grade-blender:proof_scheduler
+```
+
+## Product verification
+
+Run the complete policy suite and the relevant runtime tests remotely.
 
 ```sh
 buck2 build //products/perceptual-grade-blender:verify_policies --remote-only

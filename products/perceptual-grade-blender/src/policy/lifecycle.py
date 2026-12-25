@@ -1,5 +1,7 @@
 """Fence replacement of Blender IDs until the new Grade inventory is current."""
 
+# pg-book: technical-report/en#grade-policy.resources
+
 from dataclasses import dataclass
 from typing import Literal, Optional
 
