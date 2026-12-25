@@ -88,6 +88,43 @@ invariant_proof = rule(impl = _proof_impl, attrs = {
     "solver": attrs.dep(default = "//third_party:z3-solver_wheel"),
 })
 
+def require_proof_files(inventory):
+    """Match every local proof to one flat key in proofs/inventory.bzl."""
+    expected = {}
+    for key in inventory:
+        if not key or "/" in key or "\\" in key:
+            fail("Expected a flat proof key in proofs/inventory.bzl, got {!r}".format(key))
+        expected[key] = "proofs/" + key + "_proof.py"
+
+    # Search recursively so moving a proof into a subdirectory cannot hide it.
+    paths = glob(["proofs/**/*_proof.py"])
+    missing = sorted([path for path in expected.values() if path not in paths])
+    extra = sorted([path for path in paths if path not in expected.values()])
+    if missing or extra:
+        fail("Proof files differ from proofs/inventory.bzl. Missing {}, unregistered {}".format(missing, extra))
+    return expected
+
+def invariant_proofs(inventory, runtime_prefix = "", target_format = "proof_{}"):
+    """Declare the reviewed proofs for src/ and return their labels in inventory order."""
+    files = require_proof_files(inventory)
+    labels = []
+    for key, required in inventory.items():
+        name = target_format.format(key)
+        source = required["runtime_source"]
+        invariant_proof(
+            name = name,
+            policy_module = "src." + source.removesuffix(".py").replace("/", "."),
+            required_mutations = required["mutations"],
+            required_properties = required["properties"],
+            required_witnesses = required["witnesses"],
+            requirements = files[key],
+            runtime_source = runtime_prefix + source,
+            source = "src/" + source,
+            visibility = ["PUBLIC"],
+        )
+        labels.append(":" + name)
+    return labels
+
 def _bundle_impl(ctx):
     files, manifest = {}, {}
     names = []

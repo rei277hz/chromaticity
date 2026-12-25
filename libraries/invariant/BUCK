@@ -1,5 +1,6 @@
 load("//build_defs:artifacts.bzl", "source_tree", "verification_group")
-load("//build_defs:invariant.bzl", "invariant_proof")
+load("//build_defs:invariant.bzl", "invariant_proofs")
+load("//libraries/invariant/proofs:inventory.bzl", "POLICY_REQUIREMENTS")
 
 PREFIX = "src/"
 
@@ -38,33 +39,16 @@ source_tree(
     visibility = ["PUBLIC"],
 )
 
-invariant_proof(
-    name = "lifecycle_proof",
-    required_mutations = [
-        "early_reclaim",
-        "admit_busy_worker",
-        "drop_generation_fence",
-    ],
-    required_properties = [
-        "cancellation_retains_occupancy",
-        "terminal_is_not_quiescence",
-        "reclaim_waits_for_terminal",
-        "no_double_start",
-        "stale_event_ignored",
-        "closed_is_absorbing",
-    ],
-    required_witnesses = ["admit_initial_worker"],
-    policy_module = "src.lifecycle",
-    requirements = "proofs/lifecycle_proof.py",
-    runtime_source = "invariant/lifecycle.py",
-    source = PREFIX + "lifecycle.py",
-    visibility = ["PUBLIC"],
+POLICY_PROOFS = invariant_proofs(
+    POLICY_REQUIREMENTS,
+    runtime_prefix = "invariant/",
+    target_format = "{}_proof",
 )
 
 verification_group(
     name = "verify",
     visibility = ["PUBLIC"],
-    deps = [":lifecycle_proof"],
+    deps = POLICY_PROOFS,
 )
 
 python_library(

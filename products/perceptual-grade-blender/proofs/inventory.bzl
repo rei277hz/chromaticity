@@ -859,11 +859,3 @@ POLICY_REQUIREMENTS = {
         ],
     },
 }
-
-def require_proof_files(paths):
-    """Check proof file coverage separately from packaged policy coverage."""
-    expected = ["proofs/" + name + "_proof.py" for name in POLICY_REQUIREMENTS]
-    missing = sorted([path for path in expected if path not in paths])
-    extra = sorted([path for path in paths if path not in expected])
-    if missing or extra:
-        fail("Proof files differ from proofs/inventory.bzl. Missing {}, unregistered {}".format(missing, extra))

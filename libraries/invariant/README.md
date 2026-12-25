@@ -58,6 +58,15 @@ buck2 test --remote-only //libraries/invariant:tests
 
 ## Write a proof
 
+Put each proof in `proofs/<key>_proof.py` directly under the owning component.
+Use the same key in `POLICY_REQUIREMENTS` in that component's `proofs/inventory.bzl`.
+Set `runtime_source` relative to `src/` and list the required `properties`,
+`witnesses` and `mutations`. Buck rejects missing, unregistered or nested proofs.
+For example, the [framework inventory](proofs/inventory.bzl) uses `lifecycle`
+for [`lifecycle_proof.py`](proofs/lifecycle_proof.py). A product that only uses
+shared proofs can list those dependencies in its
+[own inventory](../../products/hdr-color-picker-blender/proofs/inventory.bzl).
+
 Use an explicit `from src.… import …` for the policy and import only the
 markers you use from `invariant_spec`. The policy path must match the module in
 the Buck rule. Imports precede one `machine(State, Event, step, initializers=(new,))`
@@ -117,8 +126,7 @@ buck2 build --remote-only -c invariant.focus=admit_busy_worker \
 ```
 
 When adding or renaming a claim, witness or mutation, inspect `[inventory]`
-and update the reviewed lists in the owning [Buck rule](BUCK) or
-[product inventory](../../products/perceptual-grade-blender/proofs/inventory.bzl).
+and update the reviewed lists for that key in `proofs/inventory.bzl`.
 The full build rejects omissions, unexpected names and duplicates.
 
 ## Read a failure

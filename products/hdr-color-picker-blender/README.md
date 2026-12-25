@@ -99,14 +99,11 @@ hosts install the ZIPs into a disposable repository and exercise the real
 Blender GPU, native display conversion, brush writes, CPU worker dispatch and
 independent extension lifecycles. Linux uses a private software GPU display.
 macOS/Metal, physical HDR displays and manual painting acceptance remain open.
-Invariant checks handwritten Python policies against the
-[runtime proofs](../../libraries/blender-runtime/proofs/).
-Packaging requires proofs for the shipped
-policy sources, then checks the final ZIP's exact source
-inventory and bytes. Native tests separately cover picker UI behavior and
-Blender interactions; the proofs do not establish Blender's native memory
-management. See
-[ASSURANCE.md](ASSURANCE.md) for the validation boundaries.
+The [picker proof inventory](proofs/inventory.bzl) selects shared Blender runtime
+proofs for the shipped policies. Packaging checks that evidence against the
+policy sources and verifies the final ZIP's exact source inventory and bytes.
+Native tests cover picker UI behavior and Blender interactions.
+See [ASSURANCE.md](ASSURANCE.md) for the validation boundaries.
 
 Buck downloads pinned dependencies and generates numerical resources without
 requiring sibling source repositories. Blender supplies NumPy at installation;

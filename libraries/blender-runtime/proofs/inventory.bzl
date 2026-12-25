@@ -1,7 +1,8 @@
 """Mandatory policy claims and controls reviewed independently of the Python proofs."""
 
-LEAF_REQUIREMENTS = {
+POLICY_REQUIREMENTS = {
     "native_evaluation": {
+        "runtime_source": "policies/native_evaluation.py",
         "properties": [
             "out_of_order_observation_preserves_state",
             "foreign_generation_preserves_authority",
@@ -35,6 +36,7 @@ LEAF_REQUIREMENTS = {
         ],
     },
     "attempt": {
+        "runtime_source": "policies/attempt.py",
         "properties": [
             "foreign_attempt_ignored",
             "cancellation_retains_occupancy",
@@ -52,6 +54,7 @@ LEAF_REQUIREMENTS = {
         ],
     },
     "edge_effect": {
+        "runtime_source": "policies/edge_effect.py",
         "properties": [
             "foreign_effect_does_not_change_state",
             "retired_effect_is_absorbing",
@@ -69,6 +72,7 @@ LEAF_REQUIREMENTS = {
         ],
     },
     "gpu": {
+        "runtime_source": "policies/gpu.py",
         "properties": [
             "validation_binds_probe",
             "probing_disables_gpu",
@@ -85,6 +89,7 @@ LEAF_REQUIREMENTS = {
         ],
     },
     "ownership": {
+        "runtime_source": "policies/ownership.py",
         "properties": [
             "recovery_waits_for_borrows",
             "recovery_requires_current_safe_token",
@@ -118,6 +123,7 @@ LEAF_REQUIREMENTS = {
         ],
     },
     "retry": {
+        "runtime_source": "policies/retry.py",
         "properties": [
             "crash_retry_bounded",
             "deterministic_failure_not_retried",
@@ -133,6 +139,7 @@ LEAF_REQUIREMENTS = {
         ],
     },
     "startup": {
+        "runtime_source": "policies/startup.py",
         "properties": [
             "startup_budget_bounded",
             "failed_start_is_recorded",
@@ -147,15 +154,46 @@ LEAF_REQUIREMENTS = {
             "exhausted_start_is_retried",
         ],
     },
+    "execution_coordinator": {
+        "runtime_source": "coordinators/execution.py",
+        "properties": [
+            "deliver_waits_for_physical_retirement",
+            "stale_attempt_cannot_deliver",
+            "probe_never_retries_or_falls_back",
+            "cancelled_attempt_cannot_deliver",
+            "startup_rebind_preserves_job_budget",
+            "local_rejection_never_falls_back",
+        ],
+        "witnesses": [
+            "delivery_is_possible",
+            "probe_failure_finishes_without_retry",
+            "confirmed_startup_rebind_is_possible",
+            "local_payload_rejection_is_possible",
+        ],
+        "mutations": [
+            "delivery_ignores_terminal_receipt",
+            "probe_failure_falls_back",
+            "rebind_consumes_job_retry",
+        ],
+    },
+    "lifecycle_coordinator": {
+        "runtime_source": "coordinators/lifecycle.py",
+        "properties": [
+            "native_replacement_requires_quiescence",
+            "activation_requires_inspection",
+            "closed_requires_physical_release",
+            "external_replacement_never_authorizes_replacement",
+            "disable_release_waits_for_every_worker_and_debt",
+            "external_post_requires_recorded_pre",
+            "manual_inspection_does_not_advance_generation",
+        ],
+        "witnesses": [
+            "replacement_can_retire_detached_workers_later",
+            "clean_disable_can_release",
+            "manual_inspection_is_possible",
+        ],
+        "mutations": [
+            "replacement_ignores_repair_debt",
+        ],
+    },
 }
-
-LEAF_PROOFS = ["//libraries/blender-runtime:proof_" + name for name in LEAF_REQUIREMENTS]
-
-def require_proof_files(paths, coordinators):
-    """Check all proof sources against both mandatory inventories."""
-    expected = ["proofs/" + name + "_proof.py" for name in LEAF_REQUIREMENTS]
-    expected += ["proofs/coordinators/" + name + "_proof.py" for name in coordinators]
-    missing = sorted([path for path in expected if path not in paths])
-    extra = sorted([path for path in paths if path not in expected])
-    if missing or extra:
-        fail("Proof files differ from runtime inventories. Missing {}, unregistered {}".format(missing, extra))

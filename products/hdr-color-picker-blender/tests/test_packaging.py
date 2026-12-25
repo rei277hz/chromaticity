@@ -2,6 +2,7 @@
 import ast
 import hashlib
 from importlib.resources import files
+import json
 import tomllib
 import unittest
 import zipfile
@@ -10,6 +11,17 @@ import zipfile
 class PackagingTests(unittest.TestCase):
     def setUp(self):
         self.resources = files('tests.hdr_picker')
+
+    def test_shared_proofs_cover_shipped_policies_and_coordinators(self):
+        report = json.loads((self.resources / 'package-report.json').read_text())
+        proved = {entry['runtime_source'] for entry in report['machine_proofs'].values()}
+        with zipfile.ZipFile(self.resources / 'hdr_color_picker.zip') as archive:
+            shipped = {
+                name for name in archive.namelist()
+                if name.startswith(('blender_runtime/policies/', 'blender_runtime/coordinators/'))
+                and name.endswith('.py') and not name.endswith('/__init__.py')
+            }
+        self.assertEqual(proved, shipped)
 
     def test_release_license_and_corresponding_source_grant(self):
         with zipfile.ZipFile(self.resources / 'hdr_color_picker.zip') as archive:

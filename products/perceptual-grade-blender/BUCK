@@ -1,7 +1,7 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree", "verification_group")
-load("//build_defs:invariant.bzl", "invariant_bundle", "invariant_proof")
+load("//build_defs:invariant.bzl", "invariant_bundle", "invariant_proofs")
 load("//build_defs:python_packages.bzl", "component_library", "extension_tree")
-load("//products/perceptual-grade-blender/proofs:inventory.bzl", "POLICY_REQUIREMENTS", "require_proof_files")
+load("//products/perceptual-grade-blender/proofs:inventory.bzl", "POLICY_REQUIREMENTS")
 
 PREFIX = "src/"
 
@@ -303,7 +303,7 @@ python_library(
     ],
 )
 
-require_proof_files(glob(["proofs/**/*_proof.py"]))
+POLICY_PROOFS = invariant_proofs(POLICY_REQUIREMENTS)
 
 # Existing public aliases for consumers of individual sources.
 [
@@ -330,23 +330,6 @@ require_proof_files(glob(["proofs/**/*_proof.py"]))
         ),
     ]
 ]
-
-[
-    invariant_proof(
-        name = "proof_" + name,
-        policy_module = "src." + required["runtime_source"][:-3].replace("/", "."),
-        required_mutations = required["mutations"],
-        required_properties = required["properties"],
-        required_witnesses = required["witnesses"],
-        requirements = "proofs/" + name + "_proof.py",
-        runtime_source = required["runtime_source"],
-        source = PREFIX + required["runtime_source"],
-        visibility = ["PUBLIC"],
-    )
-    for name, required in POLICY_REQUIREMENTS.items()
-]
-
-POLICY_PROOFS = [":proof_" + name for name in POLICY_REQUIREMENTS]
 
 verification_group(
     name = "verify_policies",

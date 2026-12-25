@@ -17,19 +17,24 @@ and positive witnesses. It also checks helper calls, result types, definedness
 and exceptional paths. Runtime code supplies observations such as collection
 membership and native receipt identity. Adapter tests cover those premises.
 
-The [Blender runtime proofs](../../libraries/blender-runtime/proofs/) have
-separate reviewed inventories for [policies](../../libraries/blender-runtime/requirements/inventory.bzl)
-and [coordinators](../../libraries/blender-runtime/requirements/coordinators/inventory.bzl).
-Grade has its [own inventory](../../products/perceptual-grade-blender/proofs/inventory.bzl)
-and [workflow for checking a single claim](../../products/perceptual-grade-blender/POLICY.md#working-on-a-grade-proof).
+Each proof owner lists its reviewed obligations in `POLICY_REQUIREMENTS` in
+`proofs/inventory.bzl`. Each key selects `proofs/<key>_proof.py`. See the
+[Invariant example](../../libraries/invariant/proofs/inventory.bzl),
+[Blender runtime policies and coordinators](../../libraries/blender-runtime/proofs/inventory.bzl)
+and [Grade policies](../../products/perceptual-grade-blender/proofs/inventory.bzl).
+The [picker inventory](../../products/hdr-color-picker-blender/proofs/inventory.bzl)
+lists only its shared proof dependencies.
+The [Grade workflow](../../products/perceptual-grade-blender/POLICY.md#working-on-a-grade-proof)
+shows how to check a single claim.
 
-Each `invariant_proof` target declares the policy, proof module, required
-inventory, verifier sources and pinned Z3 wheel. The checker verifies that its
-running modules and solver match those inputs. Buck runs the base proof first,
-then checks each source mutation independently. Each mutation must produce a
-concrete counterexample for every designated claim, and the verifier must
-reproduce it in Python. Unsupported syntax, inconclusive solver answers,
-timeouts and vacuous premises fail verification.
+The [`invariant_proofs` macro](../../build_defs/invariant.bzl) checks file coverage
+and declares one `invariant_proof` target per local key. Each target binds the
+policy, proof module, required inventory, verifier sources and pinned Z3 wheel.
+The checker verifies that its running modules and solver match those inputs.
+Buck runs the base proof first, then checks each source mutation independently.
+Each mutation must produce a concrete counterexample for every designated
+claim, and the verifier must reproduce it in Python. Unsupported syntax,
+inconclusive solver answers, timeouts and vacuous premises fail verification.
 
 The final action checks the results against the same inputs and assembles
 the SMT queries, normalized requirements, report and receipt. The receipt
