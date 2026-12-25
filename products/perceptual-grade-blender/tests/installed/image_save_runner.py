@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import time
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -604,10 +605,6 @@ assert_clean_shared_image(users)
 # replacement remains current for both users of the successfully updated image.
 current_shader_kernel = nodes._kernel_for_node(shader)
 previous_kernel = current_shader_kernel.copy()
-if nodes._bake_wrapper(shader) is not None:
-    nodes.bake_graph.replace_live(shader, previous_kernel)
-else:
-    shader.node_tree = previous_kernel
 replacement_failures = []
 replacement_retirements = []
 
@@ -620,6 +617,12 @@ def failing_previous_retirement(kernels):
 
 
 def record_replacement_publication(*args, **kwargs):
+    # Switch after request validation. A foreign copy present before the
+    # request is rejected and retired by that earlier integrity check.
+    if nodes._bake_wrapper(shader) is not None:
+        nodes.bake_graph.replace_live(shader, previous_kernel)
+    else:
+        shader.node_tree = previous_kernel
     result = original_publication(*args, **kwargs)
     replacement_failures.extend(error for _nodes, error in result)
     return result
@@ -641,6 +644,114 @@ assert nodes._kernel_for_node(shader) == current_shader_kernel
 assert_clean_shared_image(users)
 assert not original_retirement((previous_kernel,))
 del previous_kernel, current_shader_kernel
+
+
+def check_unconfirmed_repair(mode):
+    """A reported error on one reader must not permit writing through another."""
+    shader, compositor = users
+    original = nodes._fail_installation
+    presented = []
+    failures = []
+
+    def present(records, *args, **kwargs):
+        presented.extend(record["node"] for record in records)
+        if mode == "silent" and records[0]["node"] == compositor:
+            return ()
+        result = original(records, *args, **kwargs)
+        if len(presented) == 1:
+            if mode == "superseded":
+                nodes._lifecycle.reset()
+            elif mode == "displaced":
+                other = compositor if presented[0] == shader else shader
+                pointer = other.as_pointer()
+                nodes._node_stores[pointer] = dict(nodes._node_stores[pointer])
+        return result
+
+    def publish(*args, **kwargs):
+        # Simulate a mismatched content hash without invalidating the graph
+        # before the publication transaction has observed its readers.
+        with (patch.object(nodes, "_parameter_image_content_matches", return_value=False),
+              patch.object(nodes, "_fail_installation", side_effect=present),
+              patch.object(nodes, "_write_grade_parameters") as write):
+            if mode == "incomplete":
+                partial = nodes.grade_inventory.Inventory((shader,), (ReferenceError("unreadable"),))
+                with patch.object(nodes, "_grade_inventory", return_value=partial):
+                    result = original_publication(*args, **kwargs)
+            elif mode in ("unregistered", "foreign"):
+                # The compositor still consumes the same native bank while
+                # its subscription is missing or points to a different owner.
+                source, authorized, prepared = args
+                records = tuple(r for r in authorized if r["node"] == shader)
+                pointer = compositor.as_pointer()
+                record = nodes._node_stores[pointer]
+                if mode == "unregistered":
+                    del nodes._node_stores[pointer]
+                else:
+                    record["source"] = object()
+                try:
+                    result = original_publication(source, records, prepared, **kwargs)
+                    assert nodes._error_output_installed(compositor)
+                finally:
+                    if mode == "foreign":
+                        record["source"] = source
+            else:
+                result = original_publication(*args, **kwargs)
+            write.assert_not_called()
+        failures.extend(error for _nodes, error in result)
+        return result
+
+    with patch.object(nodes, "_publish_grade_parameters", side_effect=publish):
+        grade.pg_linear.exposure += 0.03125
+        reconcile()
+    assert any("reliable output" in str(error) for error in failures), (mode, failures)
+    assert presented
+    if mode == "superseded":
+        assert len(presented) == 1
+    elif mode in ("unregistered", "foreign"):
+        assert presented == [shader, shader]
+        assert nodes._error_output_installed(compositor)
+    elif mode == "displaced":
+        assert presented == [presented[0]] * 2
+    else:
+        assert presented.count(shader) == presented.count(compositor) == 2
+    reconcile()
+    assert_clean_shared_image(users)
+
+
+for mode in ("silent", "incomplete", "displaced", "superseded", "unregistered", "foreign"):
+    check_unconfirmed_repair(mode)
+
+
+def check_unconfirmed_delivery(mode):
+    """Both dispatch and notification can appear successful while leaving stale readers."""
+    shader, compositor = users
+    tag = nodes._tag_compositor_outputs
+
+    def dispatch(node, event, *args, **kwargs):
+        if (mode == "silent" and node == compositor and event.kind == "installation_result"
+                and event.error is None):
+            return ()
+        return original_dispatch(node, event, *args, **kwargs)
+
+    def notify(records):
+        tag(records)
+        if mode == "drift":
+            kernel = nodes._kernel_for_node(shader)
+            nodes._set_parameter_selector(kernel, 1 - kernel[nodes.PARAMETER_ACTIVE_BANK])
+
+    with (patch.object(nodes, "_dispatch", side_effect=dispatch),
+          patch.object(nodes, "_tag_compositor_outputs", side_effect=notify)):
+        grade.pg_linear.exposure += 0.03125
+        failures = reconcile()
+    assert any("delivery was not confirmed" in str(error) for _, error in failures), failures
+    assert all(nodes._error_output_installed(node) for node in users)
+    reconcile()
+    assert_clean_shared_image(users)
+
+
+for mode in ("silent", "drift"):
+    check_unconfirmed_delivery(mode)
+
 
 # The save handler retains a policy-authorized fallback for a derived image
 # dirtied outside ordinary publication, without advancing its signature.

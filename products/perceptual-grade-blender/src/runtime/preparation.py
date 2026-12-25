@@ -674,8 +674,10 @@ class PreparationRuntime:
                     async with lane.serial_lock:
                         with self._lock:
                             self._raise_failure()
-                            if not self._has_demand_locked(snapshot.request_signature):
-                                raise RuntimeError("Queued preparation is no longer demanded")
+                            admission = preparation_policy.serial_admission(
+                                self._has_demand_locked(snapshot.request_signature))
+                            if admission != "prepare":
+                                raise self._unavailable_error_locked(admission)
                         if lane is self._lanes.get("grade") and timing_recording.active() is not None:
                             with timing_recording.preparation(snapshot.signature):
                                 prepared = await lane.prepare(snapshot.payload)

@@ -46,7 +46,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
                 if name == "select":
                     return {"selected_bank": bank}
                 if name == "deliver":
-                    return {"delivered": True}
+                    return {"complete": True, "verified": True}
                 return {}
             return run
 
@@ -56,7 +56,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
                 "stage", "repair", "select", "deliver", "restore_selector",
                 "fail_closed",
             )},
-            admitted=True, active_valid=True,
+            admitted=True, active_valid=True, current=lambda: True,
         )
         self.assertEqual(result, self.result_type("committed", ()))
         self.assertEqual(actions, [("stage", 1), ("select", 1), ("deliver", 1)])
@@ -68,7 +68,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
             actions.append("fail_closed")
             if actions.count("fail_closed") == 1:
                 raise RuntimeError("first close attempt failed")
-            return {"closed": True}
+            return {"complete": True, "verified": True}
 
         def repair(bank, _errors):
             actions.append(("repair", bank))
@@ -80,14 +80,14 @@ class BankPublicationRuntimeTests(unittest.TestCase):
 
         def deliver(bank, _errors):
             actions.append(("deliver", bank))
-            return {"delivered": True}
+            return {"complete": True, "verified": True}
 
         result = self.runner(
             0,
             {"stage": lambda *_args: self.fail("ordinary stage must not run"),
              "repair": repair, "select": select, "deliver": deliver,
              "restore_selector": lambda *_args: {}, "fail_closed": fail_closed},
-            admitted=True, active_valid=False,
+            admitted=True, active_valid=False, current=lambda: True,
         )
         self.assertEqual(result.outcome, "committed")
         self.assertEqual(len(result.errors), 1)
@@ -112,11 +112,11 @@ class BankPublicationRuntimeTests(unittest.TestCase):
             "deliver": lambda *_args: self.fail("delivery requires candidate readback"),
             "restore_selector": restore,
             "fail_closed": lambda _bank, _errors: (
-                actions.append("fail_closed") or {"closed": True}
+                actions.append("fail_closed") or {"complete": True, "verified": True}
             ),
         }
         result = self.runner(
-            0, operations, admitted=True, active_valid=True,
+            0, operations, admitted=True, active_valid=True, current=lambda: True,
         )
         self.assertEqual(result, self.result_type("failed_closed", ()))
         self.assertEqual(actions, [("select", 1), ("restore", 0), "fail_closed"])
@@ -136,7 +136,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
         def fail_closed(bank, errors):
             self.assertEqual(bank, 0)
             self.assertEqual(errors, (delivery_error, restoration_error))
-            return {"closed": True}
+            return {"complete": True, "verified": True}
 
         result = self.runner(
             0,
@@ -144,7 +144,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
              "select": lambda bank, _errors: {"selected_bank": bank},
              "deliver": deliver, "restore_selector": restore,
              "fail_closed": fail_closed},
-            admitted=True, active_valid=True,
+            admitted=True, active_valid=True, current=lambda: True,
         )
         self.assertEqual(result, self.result_type(
             "failed_closed", (delivery_error, restoration_error)
@@ -155,7 +155,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
 
         def fail_closed(_bank, _errors):
             actions.append("fail_closed")
-            return {"closed": True}
+            return {"complete": True, "verified": True}
 
         result = self.runner(
             0,
@@ -165,7 +165,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
              "deliver": lambda *_args: self.fail("denied work must not deliver"),
              "restore_selector": lambda *_args: self.fail("no selector changed"),
              "fail_closed": fail_closed},
-            admitted=False, active_valid=True,
+            admitted=False, active_valid=True, current=lambda: True,
         )
         self.assertEqual(result, self.result_type("failed_closed", ()))
         self.assertEqual(actions, ["fail_closed"])
@@ -177,12 +177,12 @@ class BankPublicationRuntimeTests(unittest.TestCase):
 
                 def fail_closed(bank, _errors):
                     actions.append(("fail_closed", bank))
-                    return {"closed": False}
+                    return {"complete": True, "verified": False}
 
                 result = self.runner(
                     1, {"stage": lambda *_args: {"clean": False},
                         "fail_closed": fail_closed},
-                    admitted=True, active_valid=active_valid,
+                    admitted=True, active_valid=active_valid, current=lambda: True,
                 )
                 self.assertEqual(actions, [("fail_closed", 1), ("fail_closed", 1)])
                 self.assertEqual(result.outcome, "indeterminate")
@@ -198,7 +198,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
 
         def fail_closed(bank, _errors):
             actions.append(("fail_closed", bank))
-            return {"closed": next(close_receipts)}
+            return {"complete": next(close_receipts), "verified": True}
 
         def repair(bank, _errors):
             actions.append(("repair", bank))
@@ -206,7 +206,7 @@ class BankPublicationRuntimeTests(unittest.TestCase):
 
         result = self.runner(
             1, {"repair": repair, "fail_closed": fail_closed},
-            admitted=True, active_valid=False,
+            admitted=True, active_valid=False, current=lambda: True,
         )
         self.assertEqual(actions, [
             ("fail_closed", 1), ("fail_closed", 1), ("repair", 0),
@@ -218,6 +218,35 @@ class BankPublicationRuntimeTests(unittest.TestCase):
             "Banked helper image could not be packed cleanly",
             "Grade failure output was not confirmed",
         ])
+
+    def test_superseded_transaction_does_not_rollback_into_new_lifecycle(self):
+        operations = {
+            "stage": lambda *_args: {"clean": True},
+            "select": lambda bank, _errors: {"selected_bank": bank},
+        }
+
+        def displace(_bank, _errors):
+            operations.clear()
+            return {"complete": True, "verified": True}
+
+        operations["deliver"] = displace
+        result = self.runner(0, operations, admitted=True, active_valid=True,
+                             current=lambda: bool(operations))
+        self.assertEqual(result.outcome, "indeterminate")
+        self.assertEqual(len(result.errors), 1)
+
+    def test_legacy_success_flags_cannot_confirm_reader_installation(self):
+        actions = []
+        operations = {
+            "stage": lambda *_args: {"clean": True},
+            "select": lambda bank, _errors: {"selected_bank": bank},
+            "deliver": lambda *_args: {"delivered": True},
+            "restore_selector": lambda bank, _errors: actions.append("restore") or {"selected_bank": bank},
+            "fail_closed": lambda *_args: actions.append("close") or {"closed": True},
+        }
+        result = self.runner(0, operations, admitted=True, active_valid=True, current=lambda: True)
+        self.assertEqual(result.outcome, "indeterminate")
+        self.assertEqual(actions, ["restore", "close", "close"])
 
 
 if __name__ == "__main__":

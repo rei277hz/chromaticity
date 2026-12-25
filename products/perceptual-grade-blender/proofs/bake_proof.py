@@ -12,6 +12,8 @@ from src.features.bake.policy.bake import (
     _current,
     step,
     publish_image_validity,
+    invalidation_scope,
+    input_change,
     restored_source_stale,
     bake_toggle_available,
     persist_source_invalidation,
@@ -188,6 +190,26 @@ def image_validity_requires_verified_metadata_and_clean_pack(
 
 
 @claim
+def incomplete_batches_cover_all_tracked_sources(complete: bool, matched: bool) -> None:
+    scope = invalidation_scope(complete, matched)
+    assert (scope == "all") == (not complete)
+    assert (scope == "matched") == (complete and matched)
+    assert (scope is None) == (complete and not matched)
+
+
+@claim
+def input_receipts_require_unchanged_live_sources(
+    same_ids: bool, same_route: bool, revised: bool, dirty: bool
+) -> None:
+    change_kind = input_change(same_ids, same_route, revised, dirty)
+    assert (change_kind is None) == (same_ids and not revised and not dirty)
+    assert (change_kind == "source") == (revised or dirty or (same_route and not same_ids))
+    assert (change_kind == "route") == (
+        not same_ids and not same_route and not revised and not dirty
+    )
+
+
+@claim
 def restoration_needs_an_unchanged_source_baseline(
     matches: Optional[bool],
     pending: bool,
@@ -303,6 +325,15 @@ def live_failure_overrides_baked_output(artifact_valid: bool) -> None:
 
 
 @witness
+def same_route_replacement_rejects_completed_bake() -> None:
+    replaced = input_change(False, True, False, False)
+    current = "a" if replaced is None else None
+    result = step(State("ready", "a"), Event("publish", current_signature=current))
+    assert persist_source_invalidation(True, replaced == "source")
+    assert result == (State("terminal"), Effects("discard"))
+
+
+@witness
 def failed_restoration_retries_only_containment() -> None:
     failed = step(State("activating", "a"), Event("activated", successful=False))
     restore = step(failed[0], Event("restored", successful=False))
@@ -403,6 +434,21 @@ def forget_pending_source_edit_on_restoration(
         pending or baseline_matches is None or not baseline_matches,
         to=baseline_matches is None or not baseline_matches,
     )
+
+
+@mutation(invalidation_scope, detects=(incomplete_batches_cover_all_tracked_sources,))
+def trust_partial_update_batch(complete: bool) -> None:
+    change(not complete, to=False)
+
+
+@mutation(input_change, detects=(input_receipts_require_unchanged_live_sources,))
+def forget_replaced_input_identity(same_route: bool, same_ids: bool) -> None:
+    change(same_route and not same_ids, to=False)
+
+
+@mutation(input_change, detects=(input_receipts_require_unchanged_live_sources,))
+def persist_reversible_route_change() -> None:
+    change("route", to="source")
 
 
 @mutation(

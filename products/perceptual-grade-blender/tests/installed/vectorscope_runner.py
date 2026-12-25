@@ -1613,6 +1613,23 @@ def scenario():
     report["direct_sampling_avoids_helper"] = report.get("helper_jobs", 0) == 0
     assert report["direct_sampling_avoids_helper"], "Direct Image sampling started a helper job"
 
+    # Stable names, dimensions and sampling settings can refer to a new Image ID.
+    original_name = image.name
+    image.name = "Old vectorscope source"
+    replacement = bpy.data.images.new(
+        original_name, width=WIDTH, height=HEIGHT, alpha=True, float_buffer=True,
+    )
+    replacement.colorspace_settings.name = image.colorspace_settings.name
+    replacement.alpha_mode = image.alpha_mode
+    replacement.pixels.foreach_set(np.tile(np.asarray(GREEN, dtype=np.float32), WIDTH * HEIGHT))
+    replacement.update()
+    source.image = replacement
+    yield from wait_for(lambda: current(GREEN), "Same-name Image replacement kept old pixels")
+    source.image = image
+    bpy.data.images.remove(replacement)
+    image.name = original_name
+    yield from wait_for(lambda: current(RED), "Restoring the original Image kept replaced pixels")
+
     checkpoint("native Linear and Tone Gizmo controls")
     yield from exercise_gizmo_controls()
 

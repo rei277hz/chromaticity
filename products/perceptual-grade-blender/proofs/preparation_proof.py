@@ -1,5 +1,5 @@
 from invariant_spec import machine, contract, ensures, claim, witness, assume, mutation, change
-from src.policy.preparation import State, Event, Effects, new, step
+from src.policy.preparation import State, Event, Effects, new, serial_admission, step
 
 
 machine(State, Event, step, initializers=(new,))
@@ -81,6 +81,12 @@ def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> 
         result[1].prepare_signature is None
         or result[1].prepare_signature == result[0].running_signature
     )
+
+
+@claim
+def serial_worker_only_starts_for_live_demand(demanded: bool) -> None:
+    assert (serial_admission(demanded) == "prepare") == demanded
+    assert (serial_admission(demanded) == "withdrawn") == (not demanded)
 
 
 @claim
@@ -187,3 +193,8 @@ def preview_does_not_consume_latest_queued_request() -> None:
 @mutation(step, detects=(clean_withdrawal_restarts_latest_demand_even_if_equal,))
 def withdrawn_request_loses_returning_demand(event: Event) -> None:
     change(event.kind == "preparation_withdrawn", to=False)
+
+
+@mutation(serial_admission, detects=(serial_worker_only_starts_for_live_demand,))
+def run_undemanded_work(demanded: bool) -> None:
+    change(demanded, to=True)

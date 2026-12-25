@@ -8,6 +8,7 @@ from invariant_spec import (
     ensures,
     claim,
     assume,
+    witness,
     mutation,
     change,
 )
@@ -18,6 +19,10 @@ from src.features.grade.policy.node import (
     new,
     output_allowed,
     output_mode,
+    inspection_action,
+    effective_bake,
+    branch_verified,
+    selection_verified,
     _transition,
     step,
 )
@@ -275,6 +280,72 @@ def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> 
             else (event.grade_referenced if event.kind == "grade_changed" else False)
         )
     )
+
+
+@claim
+def only_current_admitted_inspection_can_write(
+    current: bool, admitted: bool, requested: bool, live: bool
+) -> None:
+    action = inspection_action(current, admitted, requested, live)
+    assert (action is None) == (not current)
+    assert (action == "defer") == (current and not admitted)
+    assert (action == "inspect") == (current and admitted and requested and live)
+    assert (action == "restore") == (current and admitted and (not requested or not live))
+
+
+@claim
+def inspection_and_failure_override_bake(requested: bool, inspecting: bool, failed: bool) -> None:
+    assert effective_bake(requested, inspecting, failed) == (
+        requested and not (inspecting or failed)
+    )
+
+
+@claim
+def ordinary_output_requires_cleared_inspection(
+    baked: bool,
+    inspecting: bool,
+    observed: Optional[bool],
+    wrapped: bool,
+    image: bool,
+    color: Optional[bool],
+    alpha: Optional[bool],
+    shader: bool,
+) -> None:
+    assume(
+        selection_verified(baked, inspecting, observed, True, wrapped, image, color, alpha, shader)
+    )
+    assert not inspecting and observed == False
+    assert not baked or wrapped
+
+
+@claim
+def wrapper_requires_image_and_matching_channels(
+    requested: bool,
+    inspecting: bool,
+    observed: Optional[bool],
+    image: bool,
+    color: Optional[bool],
+    alpha: Optional[bool],
+    shader: bool,
+) -> None:
+    baked = effective_bake(requested, inspecting, False)
+    verified = selection_verified(
+        baked, inspecting, observed, False, True, image, color, alpha, shader
+    )
+    assert verified == (
+        observed == inspecting and image and color == baked and (not shader or alpha == baked)
+    )
+
+
+@witness
+def baked_inspection_restores_both_channels() -> None:
+    live = effective_bake(True, True, False)
+    restored = effective_bake(True, False, False)
+    assert inspection_action(True, False, True, True) == "defer"
+    assert inspection_action(True, True, True, True) == "inspect"
+    assert selection_verified(live, True, True, False, True, True, False, False, True)
+    assert inspection_action(True, True, False, True) == "restore"
+    assert selection_verified(restored, False, False, True, True, True, True, True, True)
 
 
 @claim
@@ -575,6 +646,26 @@ def disposed_demand_rejects_correlated_late_receipts() -> None:
         and late[1].build_signature is None
         and late[1].output_mode == "pending"
     )
+
+
+@mutation(inspection_action, detects=(only_current_admitted_inspection_can_write,))
+def inspect_while_blocked(admitted: bool) -> None:
+    change(not admitted, to=False)
+
+
+@mutation(effective_bake, detects=(inspection_and_failure_override_bake,))
+def inspect_baked_output(inspecting: bool) -> None:
+    change(not inspecting, to=True)
+
+
+@mutation(branch_verified, detects=(wrapper_requires_image_and_matching_channels,))
+def ignore_alpha_selection(alpha_baked: Optional[bool], baked: bool) -> None:
+    change(alpha_baked == baked, to=True)
+
+
+@mutation(selection_verified, detects=(ordinary_output_requires_cleared_inspection,))
+def render_inspection(require_normal: bool, inspecting: bool) -> None:
+    change(require_normal and inspecting, to=False)
 
 
 @mutation(_transition, detects=(lagging_full_playback_receipt_requires_authorization_at_delivery,))

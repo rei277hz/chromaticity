@@ -137,8 +137,12 @@ class FallbackPoolTests(unittest.TestCase):
                           "state": host.node_policy.new(desired_signature="request")}
                 prepared = SimpleNamespace(space="Linear Rec.709", cube=SimpleNamespace(size=size))
                 before = set(bpy.data.images)
-                with patch.dict(host._node_stores, {node.as_pointer(): record}):
+                # This fixture imports the host without registering the extension.
+                # Exercise the same graph admission as an installed Stack.
+                with patch.object(host, "_grade_resources", host.GradeResources(bpy)), \
+                        patch.dict(host._node_stores, {node.as_pointer(): record}):
                     failures = host._build_and_install("request", (record,), prepared, quality)
+                    self.assertTrue(host._error_output_installed(node))
                 self.assertIn("quality does not match", str(failures[0][1]))
                 self.assertTrue(node.get(host._NODE_ERROR))
                 self.assertTrue(self.node_templates.validate_fallback_instance(node.node_tree, "error"))

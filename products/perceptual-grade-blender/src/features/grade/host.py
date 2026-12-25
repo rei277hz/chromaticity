@@ -86,6 +86,7 @@ from ...kernel.settings import APPEARANCE_LIMITS, OUTPUT_LIMITS
 from .policy import compositor as compositor_policy
 from .policy import node as node_policy
 from ...policy import resources as resource_policy
+from ...policy import lifecycle as lifecycle_policy
 from ..interaction import runtime as gesture_policy
 from ...runtime import timing_recording
 from ...runtime.preparation import PreparationCoordinatorError, PreparationRuntime
@@ -152,7 +153,10 @@ _LIFECYCLE_TASK = ("grade", "recover")
 _STARTUP_TASK = ("grade", "startup")
 _RENDER_TASK = ("grade", "render-preflight")
 _FRAME_TASK = ("grade", "frame")
+_INSPECTION_TASK = ("grade", "inspection")
 _PREPARATION_FAILURE_TASK = ("grade", "preparation-failure")
+_FALLBACK_TASK = ("grade", "fallback")
+_deferred_fallbacks = {}
 _preparation_runtime = None
 _grade_preparer = None
 _grade_resources = None
@@ -186,7 +190,6 @@ _NODE_ERROR_REASON = "_perceptual_grade_kernel_error_reason"
 _NODE_PENDING = "_perceptual_grade_kernel_pending"
 _NODE_ANIMATION_ERROR = "_perceptual_grade_animation_error"
 _CONVERSION_BACKUP = "_perceptual_grade_conversion_backup"
-_render_validated_scenes = {}
 _LINEAR_FIELDS = (
     "exposure",
     "source_x",
@@ -358,16 +361,53 @@ def _inspecting(node):
 
 
 def _showing_bake(node):
-    return bool(getattr(node, "pg_use_bake", False)) and not _inspecting(node)
+    return node_policy.effective_bake(
+        bool(getattr(node, "pg_use_bake", False)), _inspecting(node),
+        _bake_live_error(node) is not None)
+
+
+def _observed_inspection(node):
+    socket = node.inputs.get("Affected Only")
+    if (socket is None or socket.is_linked or not socket.hide
+            or socket.default_value not in (0., 1.)):
+        return None
+    return bool(socket.default_value)
+
+
+def _effective_output_bound(node, *, require_normal=False):
+    """Read the actual outer socket, image and selectors of this reader."""
+    try:
+        wrapped = _bake_wrapper(node) is not None
+        baked = _showing_bake(node)
+        image, color, alpha = bake_graph.selection(node) if wrapped else (False, None, None)
+        return node_policy.selection_verified(
+            baked, _inspecting(node), _observed_inspection(node), require_normal, wrapped,
+            image and (not baked or _bake.image_valid(node)), color, alpha,
+            node.id_data.bl_idname == SHADER_TREE,
+        )
+    except (AttributeError, KeyError, ReferenceError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+def _select_bake_branch(node, *, use_bake):
+    """Apply and verify both the selector values and the native connections."""
+    changed = bake_graph.synchronize(node, use_bake=use_bake)
+    image, color, alpha = bake_graph.selection(node)
+    if not node_policy.branch_verified(
+            use_bake, image, color, alpha,
+            node.id_data.bl_idname == SHADER_TREE):
+        raise RuntimeError("Bake wrapper did not select the requested output")
+    return changed
 
 
 def _synchronize_bake_output(node, *, use_bake):
-    use_bake = use_bake and not _inspecting(node)
+    use_bake = node_policy.effective_bake(
+        use_bake, _inspecting(node), _bake_live_error(node) is not None)
     tree = getattr(node, "node_tree", None)
     wrapper_present = bool(tree is not None and tree.get(bake_graph.WRAPPER))
     if use_bake or wrapper_present:
         _ensure_bake_wrapper(node)
-        selection_changed = bake_graph.synchronize(node, use_bake=use_bake)
+        selection_changed = _select_bake_branch(node, use_bake=use_bake)
         if node.id_data.bl_idname == COMPOSITOR_TREE:
             pointer = node.as_pointer()
             record = _node_stores.get(pointer)
@@ -435,7 +475,11 @@ def _prepare_bake_kernels(node, upstream_grades):
         for candidate in candidates:
             if error := _bake_live_error(candidate):
                 raise RuntimeError(error)
-        return not _consistency_keys(candidates)
+        if _consistency_keys(candidates):
+            return False
+        if not all(_effective_output_bound(item, require_normal=True) for item in candidates):
+            raise RuntimeError("Bake requires verified ordinary Grade output")
+        return True
     failures = _refresh_nodes(candidates)
     if failures:
         raise RuntimeError("Bake requires current Grade kernels: "
@@ -452,6 +496,7 @@ def _prepare_bake_kernels(node, upstream_grades):
         if (state.error is not None or state.applied_quality != "full"
                 or state.applied_signature != state.desired_signature
                 or not _output_bound(candidate)
+                or not _effective_output_bound(candidate, require_normal=True)
                 or not _kernel_is_current(candidate, state)):
             raise RuntimeError("Bake source Grade kernel is not current")
     return True
@@ -820,35 +865,106 @@ def _scope_output_settings(node):
     return _working_space(), _output_settings(node), _inspecting(node)
 
 
+def _schedule_inspections():
+    if _scheduler is not None:
+        if _scheduler.phase != "closed" and not _scheduler.has(_INSPECTION_TASK):
+            _scheduler.submit(_INSPECTION_TASK, "consistency", _retry_inspections)
+    elif not _timer_registered(_retry_inspections):
+        _register_host_timer(_retry_inspections, first_interval=0.02)
+
+
+def _advance_inspection(pointer, record):
+    """Keep the last admitted output until the current editor request can run."""
+    key = record["inspection_request"]
+    node = record["node"]
+
+    def decide(admitted):
+        current = (not _lifecycle.reset_pending and _node_stores.get(pointer) is record
+                   and "inspection_request" in record and record["inspection_request"] == key)
+        return node_policy.inspection_action(
+            current, admitted, key is not None,
+            current and record["state"].applied_signature is not None and not node.mute)
+
+    try:
+        with _grade_resources.gate.graph_commit():
+            action = decide(True)
+            if action is None:
+                return
+            del record["inspection_request"]
+            if action == "inspect":
+                record["inspection_editor"] = key
+            failures = _dispatch(node, node_policy.Event(
+                "inspection", affected_only=action == "inspect"))
+            if failures:
+                raise ExceptionGroup("Grade inspection failed", list(failures))
+    except PublicationDeferred:
+        if decide(False) == "defer":
+            _schedule_inspections()
+
+
+def _retry_inspections():
+    if _lifecycle.reset_pending:
+        return None
+    for pointer, record in tuple(_node_stores.items()):
+        if "inspection_request" in record:
+            try:
+                _advance_inspection(pointer, record)
+            except ReferenceError:
+                record.pop("inspection_request", None)
+            except Exception as error:
+                # A failed reader has its own error output. Continue restoring
+                # the other readers even if this timer will now retire.
+                print("Perceptual Grade inspection failed:", error)
+    return 0.02 if any("inspection_request" in record for record in _node_stores.values()) else None
+
+
 def _set_inspection(node, key=None):
-    record = _node_stores.get(node.as_pointer())
+    pointer = node.as_pointer()
+    record = _node_stores.get(pointer)
     if record is None or _lifecycle.reset_pending:
         return
-    failures = _dispatch(node, node_policy.Event("inspection", affected_only=key is not None))
-    if failures:
-        raise ExceptionGroup("Grade inspection failed", list(failures))
-    if record["state"].affected_only:
-        record["inspection_editor"] = key
+    record["inspection_request"] = key
+    _advance_inspection(pointer, record)
+
+
+def _inspection_requested(node):
+    record = _node_stores.get(node.as_pointer())
+    return record is not None and record.get(
+        "inspection_request", record.get("inspection_editor")) is not None
 
 
 def _end_inspection(key):
     for record in tuple(_node_stores.values()):
-        if record.get("inspection_editor") == key:
+        if record.get("inspection_request", record.get("inspection_editor")) == key:
             _set_inspection(record["node"])
 
 
 def _end_all_inspections():
     failures = []
+    deferred = False
     for record in tuple(_node_stores.values()):
-        if record["state"].affected_only:
-            try:
-                _set_inspection(record["node"])
-            except ReferenceError:
+        node = record["node"]
+        try:
+            if _node_stores.get(node.as_pointer()) is not record:
                 continue
-            except Exception as error:
-                failures.append(error)
+            if ("inspection_request" in record or record["state"].affected_only
+                    or (record["state"].applied_signature is not None
+                        and _observed_inspection(node) is not False)):
+                _set_inspection(node)
+                if "inspection_request" in record:
+                    deferred = True
+                    continue
+                if (record["state"].applied_signature is not None
+                        and not _effective_output_bound(node, require_normal=True)):
+                    raise RuntimeError("Could not verify ordinary Grade output")
+        except ReferenceError:
+            continue
+        except Exception as error:
+            failures.append(error)
     if failures:
         raise ExceptionGroup("Could not restore Grade output", failures)
+    if deferred:
+        raise PublicationDeferred("Waiting to restore ordinary Grade output")
 
 
 def _toggle_output(key, node, control):
@@ -856,7 +972,7 @@ def _toggle_output(key, node, control):
         node.limit_to_gamut = not node.limit_to_gamut
         _push_gesture_undo(key[0])
     elif control == "affected_only":
-        if _inspecting(node):
+        if _inspection_requested(node):
             _set_inspection(node)
         elif not node.mute:
             _end_inspection(key)
@@ -1609,7 +1725,7 @@ def _replace_node_kernel(node, kernel, *, emergency=False):
             if bake_graph.structure_valid(previous):
                 try:
                     bake_graph.replace_live(node, kernel)
-                    bake_graph.synchronize(node, use_bake=_showing_bake(node))
+                    _select_bake_branch(node, use_bake=_showing_bake(node))
                 except Exception:
                     bake_graph.replace_live(node, previous_live)
                     raise
@@ -1625,7 +1741,7 @@ def _replace_node_kernel(node, kernel, *, emergency=False):
     try:
         _restore_kernel_snapshot(node, candidate, snapshot)
         if bake_graph.eligible(node) and candidate.get(bake_graph.WRAPPER):
-            bake_graph.synchronize(node, use_bake=_showing_bake(node))
+            _select_bake_branch(node, use_bake=_showing_bake(node))
             # Lazy wrapper installation can recreate sockets outside a Grade
             # request or publication. Reapply this reader's inspection policy.
             _reconcile_inspection(node)
@@ -1709,29 +1825,47 @@ def _apply_output_binding(node, effects):
 def _apply_inspection_effect(node, effects):
     """The outer input belongs to this node, even for shared Grade readers."""
     enabled = effects.affected_only
-    if enabled is None:
+    if enabled is None or effects.dispose:
         return
-    record = _node_stores.get(node.as_pointer())
-    if effects.dispose and record is None:
-        return
+    pointer = node.as_pointer()
+    record = _node_stores.get(pointer)
     if record is not None and not enabled:
         record.pop("inspection_editor", None)
+        if effects.error is not None:
+            record.pop("inspection_request", None)
     socket = node.inputs.get("Affected Only")
     if socket is None:
-        if enabled:
+        if enabled or effects.output_mode in ("preview", "current"):
             raise RuntimeError("Grade kernel has no inspection input")
         return
     if socket.is_linked:
         raise RuntimeError("The private Grade inspection input cannot be linked")
-    if not socket.hide:
-        socket.hide = True
-    changed = socket.default_value != float(enabled)
-    if changed:
-        socket.default_value = float(enabled)
-    if effects.dispose:
+    if _observed_inspection(node) == enabled and (
+            _bake_wrapper(node) is None or _effective_output_bound(node)):
         return
-    if _bake_wrapper(node) is not None and getattr(node, "pg_use_bake", False):
-        changed |= bake_graph.synchronize(node, use_bake=not enabled)
+    try:
+        # Request and copy callbacks also replay this effect outside publication.
+        with _grade_resources.gate.graph_commit():
+            if record is not _node_stores.get(pointer):
+                return
+            if not socket.hide:
+                socket.hide = True
+            changed = socket.default_value != float(enabled)
+            if changed:
+                socket.default_value = float(enabled)
+            if _observed_inspection(node) != enabled:
+                raise RuntimeError("Grade inspection input rejected the requested value")
+            if _bake_wrapper(node) is not None:
+                changed |= _select_bake_branch(node, use_bake=_showing_bake(node))
+    except PublicationDeferred:
+        if _lifecycle.reset_pending:
+            return
+        if record is None:
+            record = _record_for(node)
+        if record is _node_stores.get(pointer):
+            record.setdefault("inspection_request", record.get("inspection_editor"))
+            _schedule_inspections()
+        return
     if changed:
         # The selector changes this reader's trace before the next scope poll.
         vectorscope_ui.appearance_changed(node)
@@ -1753,6 +1887,75 @@ def _reconcile_inspection(node, *, copied=False):
 def _apply_output_effect(node, effects, *, retire=True):
     if effects.output_mode is None:
         return
+    if effects.output_mode not in ("pending", "error"):
+        _apply_output_in_scope(node, effects, retire=retire)
+        return
+    # Fallback replacement also writes a Blender graph. Even a nested error
+    # handler must recheck native readers after the operation that failed.
+    pointer = node.as_pointer()
+    record = _node_stores.get(pointer) if retire else None
+    state = record["state"] if record is not None else None
+    generation = _lifecycle.generation
+
+    def current():
+        return (generation == _lifecycle.generation and
+                (record is None or (_node_stores.get(pointer) is record
+                                    and record["state"] is state)))
+
+    gate = _grade_publication_gate()
+    if gate is None:
+        raise PublicationDeferred("Grade fallback has no publication gate")
+    try:
+        with gate.graph_commit():
+            if lifecycle_policy.fallback(current(), True).action != "apply":
+                raise PublicationDeferred("Grade fallback was superseded")
+            _apply_output_in_scope(node, effects, retire=retire)
+            if effects.output_mode == "error" and not _error_output_installed(
+                    node, during_reset=not retire):
+                raise RuntimeError("Grade failure output did not match its error group")
+    except Exception as error:
+        # Ordinary error delivery can also fail after admission (for example
+        # a silent write rejection). Scoped attempts own their own retries.
+        deferred = isinstance(error, PublicationDeferred)
+        incomplete = deferred or (
+            effects.output_mode == "error" and not _error_output_installed(node))
+        retry = lifecycle_policy.fallback(
+            incomplete and record is not None and current() and _lifecycle.admits(None)
+            and not gate.has_render_preflight, False)
+        if retry.retry_ms is not None:
+            _deferred_fallbacks[pointer] = (record, state, effects)
+            _ensure_timer()
+            if effects.output_mode == "pending":
+                return retry.retry_ms / 1000
+        raise
+    if current():
+        _deferred_fallbacks.pop(pointer, None)
+
+
+def _advance_fallbacks():
+    if _lifecycle.reset_pending:
+        return None
+    delay = None
+    for pointer, attempt in tuple(_deferred_fallbacks.items()):
+        if _deferred_fallbacks.get(pointer) is not attempt:
+            continue
+        record, state, effects = attempt
+        if _node_stores.get(pointer) is not record or record["state"] is not state:
+            _deferred_fallbacks.pop(pointer)
+            continue
+        try:
+            retry = _apply_output_effect(record["node"], effects)
+            if retry is not None:
+                return retry
+        except PublicationDeferred:
+            return 0.02
+        except Exception as error:
+            print("Perceptual Grade fallback retry failed:", error)
+            delay = 0.2
+    return (delay or 0.02) if _deferred_fallbacks else None
+
+
+def _apply_output_in_scope(node, effects, *, retire):
     failures = []
     previous = getattr(node, "node_tree", None)
     previous_live = bake_graph.live_tree(previous)
@@ -1859,7 +2062,8 @@ def _ensure_timer():
     if _scheduler is not None:
         return
     if (_preparation_runtime is not None
-            and (_preparation_runtime.pending or (_grade_resources is not None and _grade_resources.pending))
+            and (_deferred_fallbacks or _preparation_runtime.pending
+                 or (_grade_resources is not None and _grade_resources.pending))
             and not _timer_registered(_preparation_tick)):
         _register_host_timer(_preparation_tick, first_interval=0.0)
 
@@ -2360,6 +2564,9 @@ def _publish_grade_parameters(source, authorized_records, prepared, *, admitted,
         node_stores=_node_stores,
         resources=_grade_resources,
         all_grade_nodes=_all_grade_nodes,
+        source_matches=lambda node, space: _preparation_sources.get(_source_key(node, space)) is source,
+        error_output_installed=_error_output_installed,
+        output_bound=_output_bound,
         kernel_for_node=_kernel_for_node,
         snapshot_values=_snapshot_values,
         preparation_signature=_preparation_signature,
@@ -2639,7 +2846,7 @@ def _deliver_preparation_failure(runtime, *, recovery=None):
     attempt = None
     complete = protected = False
     try:
-        with resources.gate.commit():
+        with resources.gate.graph_commit():
             attempt = runtime.begin_failure_delivery(admitted=current())
             if attempt is None:
                 return 0.02
@@ -2705,6 +2912,10 @@ def _preparation_tick():
                 return 0.02
     if runtime.pending_failure is not None:
         delay = _deliver_preparation_failure(runtime)
+        if delay is not None:
+            return delay
+    if _deferred_fallbacks:
+        delay = _advance_fallbacks()
         if delay is not None:
             return delay
     pending = runtime.pending or bool(_grade_resources and _grade_resources.pending)
@@ -3076,11 +3287,11 @@ def _block_nodes(nodes, error, *, during_reset=False, recovery=None):
     return tuple(failures)
 
 
-def _error_output_installed(node):
+def _error_output_installed(node, *, during_reset=False):
     try:
         kernel = node.node_tree
         record = _node_stores.get(node.as_pointer())
-        return (record is not None and record["state"].error is not None
+        return ((during_reset or record is not None and record["state"].error is not None)
                 and not getattr(node, "pg_use_bake", False) and bool(node.get(_NODE_ERROR))
                 and kernel is not None and kernel.get(_ERROR_KERNEL_KIND) == _KERNEL_SCHEMA
                 and validate_fallback_instance(
@@ -3107,6 +3318,7 @@ def _forget_node(node):
 
 
 def _forget_node_pointer(pointer):
+    _deferred_fallbacks.pop(pointer, None)
     _bake.forget(pointer)
     record = _node_stores.pop(pointer, None)
     _output_registry.discard(pointer)
@@ -3206,8 +3418,8 @@ def _invalidate_node_stores():
     if _lifecycle_displaced_kernels is None:
         _lifecycle_displaced_kernels = {}
     _frame_reconcile_scenes.clear()
+    _deferred_fallbacks.clear()
     _playback_sessions.clear()
-    _render_validated_scenes.clear()
     if _grade_resources is not None:
         _grade_resources.invalidate()
     sources = tuple(_preparation_sources.values())
@@ -4750,6 +4962,7 @@ def _discard_lifecycle_work():
     if _scheduler is not None:
         _scheduler.withdraw(_STARTUP_TASK)
         _scheduler.withdraw(_LIFECYCLE_TASK)
+        _scheduler.withdraw(_FALLBACK_TASK)
         _scheduler.discard_ordinary()
 
 
@@ -4880,15 +5093,41 @@ def _publish_lifecycle_outputs(recovery):
     return Changes(tuple(failed.values()))
 
 
+def _protect_grade_outputs(inventory, current, error, *, recovery=None, during_reset=False):
+    """Protect readable outputs, then verify the live inventory under the same authority."""
+    retried = False
+    while current():
+        observed = inventory()
+        for node in observed.nodes:
+            if not current():
+                return
+            if retried and _error_output_installed(node, during_reset=during_reset):
+                continue
+            failures = _block_nodes((node,), error, recovery=recovery, during_reset=during_reset)
+            for _nodes, failure in failures:
+                print("Perceptual Grade could not install failure output:", failure)
+        if not current():
+            return
+        # Callbacks can silently replace a reader or ignore a graph write.
+        final = inventory() if observed.complete else observed
+        protected = final.complete and all(
+            _error_output_installed(node, during_reset=during_reset) for node in final.nodes)
+        effect = lifecycle_policy.containment(current(), final.complete, protected, retried)
+        if effect.action == "repeat":
+            retried = True
+            continue
+        if effect.action == "unconfirmed":
+            raise RuntimeError("Could not verify error output on every live Grade reader") from error
+        return
+
+
 def _fail_lifecycle_outputs(error, recovery):
     print("Perceptual Grade lifecycle repair failed:", error)
     if _preparation_runtime.failure is not None:
         _deliver_preparation_failure(_preparation_runtime, recovery=recovery)
         return
-    failures = _block_nodes(_grade_inventory().nodes, error, recovery=recovery)
-    if failures:
-        raise ExceptionGroup("Could not install Grade recovery error output",
-                             [failure for _, failure in failures])
+    _protect_grade_outputs(_grade_inventory, lambda: _lifecycle.admits(recovery),
+                           error, recovery=recovery)
 
 
 def _undo_redo_reconcile_tick():
@@ -5033,47 +5272,50 @@ def _prepare_render_frame(gate, ticket):
                     if any(node.as_pointer() in node_ids for node in failed_nodes)]
         if relevant:
             raise relevant[-1]
+        # A single render lease spans many frame handlers. They can replace
+        # a native reader or selector without changing any Grade metadata.
         ready, error = _animation_outputs_current(
-            current_nodes, current_signatures,
-            validate_graph=recovery is not None
-            or _render_validated_scenes.get(request.scene_identity) != ticket.lease.epoch)
-        if not ready:
-            raise RuntimeError(error or "Grade output did not become current for this render frame")
+            current_nodes, current_signatures, validate_graph=True)
+        if error is not None:
+            raise RuntimeError(error)
         _require_render_preflight(gate, ticket)
         _bake.require_contained(current_nodes)
-        effects = gate.publish_render_preflight(
+        gate.publish_render_preflight(
             ticket, scene_identity=scene.as_pointer(), frame=scene.frame_current,
             subframe=float(scene.frame_subframe).hex(), signature=signature,
             published_signature=current_signature,
-            inventory_complete=initial.complete and final.complete,
+            inventory_complete=initial.complete and final.complete, bindings_verified=ready,
         )
-        if effects.action == "release":
-            # A replacement can start between publication and this write.
-            _render_validated_scenes[request.scene_identity] = ticket.lease.epoch
 
 
 def _revoke_render_output(gate, ticket):
+    generation = _lifecycle.generation
+
     def current():
-        return (not _lifecycle.changing and _grade_resources is not None
+        return (generation == _lifecycle.generation and not _lifecycle.changing
+                and _grade_resources is not None
                 and _grade_resources.gate is gate and gate.render_failure_current(ticket))
 
     if not current():
         return
     scene = next((candidate for candidate in bpy.data.scenes
                   if candidate.as_pointer() == ticket.state.scene_identity), None)
-    if scene is not None:
-        error = RuntimeError(ticket.state.error or "Render preflight failed")
-        observed = _scene_inventory(
+    if scene is None:
+        raise RuntimeError("Failed render scene is no longer available")
+
+    def inventory():
+        return _scene_inventory(
             scene, compositor_mode="render",
             known=(record["node"] for record in tuple(_node_stores.values())))
-        if not observed.complete:
-            print("Perceptual Grade could not enumerate all failed render outputs:", error)
-        for node in observed.nodes:
-            if not current():
-                return
-            failures = _block_nodes((node,), error, during_reset=_lifecycle.reset_pending)
-            for _nodes, failure in failures:
-                print("Perceptual Grade could not install render failure output:", failure)
+
+    error = RuntimeError(ticket.state.error or "Render preflight failed")
+    try:
+        _protect_grade_outputs(inventory, current, error, during_reset=_lifecycle.reset_pending)
+    except Exception:
+        if current() and not _lifecycle.reset_pending:
+            # After wakeup only fresh demand may act, never the failed ticket.
+            _observe_evaluated_frame(scene)
+        raise
 
 
 def _fail_render_preflight(gate, ticket, error=None):
@@ -5116,6 +5358,8 @@ def observe_scheduled_work():
         return
     if _grade_resources.gate.has_render_preflight and not _scheduler.has(_RENDER_TASK):
         _scheduler.submit(_RENDER_TASK, "render", _advance_render_preflight)
+    if _deferred_fallbacks and not _lifecycle.reset_pending and not _scheduler.has(_FALLBACK_TASK):
+        _scheduler.submit(_FALLBACK_TASK, "lifecycle", _advance_fallbacks)
     runtime = _preparation_runtime
     if (runtime is not None and runtime.pending_failure is not None
             and not _lifecycle.reset_pending and not _scheduler.has(_PREPARATION_FAILURE_TASK)):
@@ -5137,7 +5381,6 @@ def collect_viewer_receipts():
 @persistent
 def _render_init(scene, *_args):
     if _grade_resources is not None:
-        _render_validated_scenes.pop(scene.as_pointer(), None)
         with _grade_resources.gate.callback():
             _grade_resources.gate.evaluation_started("render", scene.as_pointer())
 
@@ -5145,7 +5388,6 @@ def _render_init(scene, *_args):
 @persistent
 def _render_finished(scene, *_args):
     if _grade_resources is not None:
-        _render_validated_scenes.pop(scene.as_pointer(), None)
         with _grade_resources.gate.callback():
             _grade_resources.gate.evaluation_finished("render", scene.as_pointer())
 
@@ -5153,7 +5395,6 @@ def _render_finished(scene, *_args):
 @persistent
 def _render_cancelled(scene, *_args):
     if _grade_resources is not None:
-        _render_validated_scenes.pop(scene.as_pointer(), None)
         with _grade_resources.gate.callback():
             _grade_resources.gate.evaluation_finished(
                 "render", scene.as_pointer(), successful=False)
@@ -5286,12 +5527,12 @@ def _depsgraph_update_post(_scene, _depsgraph=None):
     global _last_working_space
     if _lifecycle.reset_pending:
         return
-    # Images, Mesh geometry and Object transforms invalidate their readers.
-    # Object geometry-only updates also arise from material/selector changes.
+    # Bake and Gizmo share the evaluated geometry classification. A plain
+    # Mesh's Object can also be tagged by harmless material/selector changes.
     changed_ids = []
     scope_ids = []
     scope_geometry = set()
-    scope_complete = True
+    batch_complete = True
     scope_types = tuple(
         value for value in (
             getattr(bpy.types, name, None) for name in (
@@ -5308,7 +5549,7 @@ def _depsgraph_update_post(_scene, _depsgraph=None):
                 try:
                     identifier = update.id
                     if identifier is None:
-                        scope_complete = False
+                        batch_complete = False
                         continue
                     include_scope = isinstance(identifier, scope_types)
                     evaluated_geometry = False
@@ -5317,8 +5558,6 @@ def _depsgraph_update_post(_scene, _depsgraph=None):
                     elif isinstance(identifier, bpy.types.Object):
                         transform = getattr(update, "is_updated_transform", None)
                         geometry = getattr(update, "is_updated_geometry", None)
-                        if transform is None or transform:
-                            changed_ids.append(identifier)
                         simple_mesh = (identifier.type == "MESH" and not identifier.modifiers
                                        and identifier.data is not None
                                        and getattr(identifier.data, "shape_keys", None) is None
@@ -5326,6 +5565,8 @@ def _depsgraph_update_post(_scene, _depsgraph=None):
                         change = scope_invalidation.object_update(transform, geometry, simple_mesh)
                         include_scope = change is not None
                         evaluated_geometry = change == "geometry"
+                        if include_scope:
+                            changed_ids.append(identifier)
                     elif isinstance(identifier, bpy.types.Mesh):
                         geometry = getattr(update, "is_updated_geometry", None)
                         if geometry is None or geometry:
@@ -5337,17 +5578,17 @@ def _depsgraph_update_post(_scene, _depsgraph=None):
                         scope_ids.append(source)
                         if evaluated_geometry:
                             scope_geometry.add(int(source.as_pointer()))
-                except (AttributeError, ReferenceError, RuntimeError, TypeError):
+                except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
                     # Depsgraph wrappers can become invalid during iteration.
                     # Preserve independent observations from the rest of the batch.
-                    scope_complete = False
-        except (AttributeError, ReferenceError, RuntimeError, TypeError):
+                    batch_complete = False
+        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
             # An iterator failure must not discard notifications already read.
-            scope_complete = False
-    if changed_ids and not _restoring_capture_sources:
-        _bake.mark_sources(changed_ids)
-    if (scope_ids or not scope_complete) and not _restoring_capture_sources:
-        vectorscope_ui.invalidate(_scene, scope_ids, complete=scope_complete,
+            batch_complete = False
+    if (changed_ids or not batch_complete) and not _restoring_capture_sources:
+        _bake.mark_sources(changed_ids, complete=batch_complete)
+    if (scope_ids or not batch_complete) and not _restoring_capture_sources:
+        vectorscope_ui.invalidate(_scene, scope_ids, complete=batch_complete,
                                   geometry_pointers=scope_geometry)
     try:
         working_space = _working_space()
@@ -5474,7 +5715,7 @@ def _source_white_changed(axis):
 def _selection_changed(node, _context):
     if node.as_pointer() in _syncing:
         return
-    if _inspecting(node):
+    if _inspection_requested(node):
         _set_inspection(node)
     _cancel_stale_color_gestures(node)
     _index_output_node(node)
@@ -5879,7 +6120,7 @@ def _bake_image_changed(node, context):
 
 
 def _bake_use_changed(node, context):
-    if node.as_pointer() not in _bake.mode_updates and _inspecting(node):
+    if node.as_pointer() not in _bake.mode_updates and _inspection_requested(node):
         _set_inspection(node)
     _bake.use_changed(node, context)
     vectorscope_ui.appearance_changed(node)
@@ -6627,7 +6868,7 @@ def _animation_snapshot(scene, *, inventory=None):
     return nodes, dict(signatures), digest
 
 
-def _animation_outputs_current(nodes, signatures, *, validate_graph=True):
+def _animation_outputs_current(nodes, signatures, *, validate_graph=True, require_normal=True):
     for node in nodes:
         pointer = node.as_pointer()
         signature = signatures.get(pointer)
@@ -6642,6 +6883,8 @@ def _animation_outputs_current(nodes, signatures, *, validate_graph=True):
                 or state.applied_quality != "full"
                 or not node_policy.output_allowed(state)):
             return False, None
+        if not _effective_output_bound(node, require_normal=require_normal):
+            return False, "Effective Grade output does not match the selected branch"
         if not _output_bound(node) or not _kernel_is_current(node, state, validate_graph=validate_graph):
             return False, "Installed Grade kernel does not match the evaluated frame"
     return True, None
@@ -7288,7 +7531,7 @@ def _scope_upstream_ready(grades):
     signatures = {node.as_pointer(): _settings_signature_for(node) for node in grades}
     if any(signature is None for signature in signatures.values()):
         raise RuntimeError("Could not read evaluated upstream Grade settings")
-    current, error = _animation_outputs_current(grades, signatures)
+    current, error = _animation_outputs_current(grades, signatures, require_normal=False)
     if error is not None:
         raise RuntimeError(error)
     return current
@@ -7424,6 +7667,10 @@ def unregister():
         errors.append(exc)
     try:
         _unregister_timer(_gesture_router_tick)
+    except Exception as exc:
+        errors.append(exc)
+    try:
+        _unregister_timer(_retry_inspections)
     except Exception as exc:
         errors.append(exc)
     try:

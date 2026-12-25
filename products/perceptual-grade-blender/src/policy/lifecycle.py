@@ -55,6 +55,26 @@ def inventory_effect(complete: bool, same_generation: bool) -> Effects:
     return Effects(retry_ms=20)
 
 
+def containment(current: bool, complete: bool, protected: bool, retried: bool) -> Effects:
+    """One immediate retry is possible while a synchronous render is parked."""
+    if not current:
+        return Effects()
+    if complete and protected:
+        return Effects("confirmed")
+    if not retried:
+        return Effects("repeat")
+    return Effects("unconfirmed")
+
+
+def fallback(current: bool, admitted: bool) -> Effects:
+    """A deferred node effect loses its authority when its demand changes."""
+    if not current:
+        return Effects()
+    if not admitted:
+        return Effects(retry_ms=20)
+    return Effects("apply")
+
+
 def next_delay_ms(state: State, generation: int, retry_ms: Optional[int]) -> Optional[int]:
     """Keep a shared timer alive if a nested change replaced its current turn."""
     if generation != state.generation:

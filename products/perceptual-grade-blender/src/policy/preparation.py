@@ -33,6 +33,11 @@ def new() -> State:
     return State(None, None)
 
 
+def serial_admission(demanded: bool) -> Literal["prepare", "withdrawn"]:
+    """An obsolete queue entry has no backend outcome, even if demand returns."""
+    return "prepare" if demanded else "withdrawn"
+
+
 def step(state: State, event: Event) -> tuple[State, Effects]:
     """Finish active work before starting the latest requested replacement.
 

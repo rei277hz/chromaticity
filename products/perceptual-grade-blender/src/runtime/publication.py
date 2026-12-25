@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from collections import deque
 from dataclasses import dataclass, field, replace
 import threading
-from typing import Optional
+from typing import Literal, Optional
 
 from ..policy import publication, render_preflight
 
@@ -88,6 +88,13 @@ class RenderPreflightTicket:
         self._finished.wait()
         if self._error is not None:
             raise self._error
+
+
+@dataclass(frozen=True)
+class _RenderScope:
+    ticket: RenderPreflightTicket
+    expected_job: Optional[str]
+    authority: Literal["publish", "protect"]
 
 
 class PublicationGate:
@@ -209,13 +216,13 @@ class PublicationGate:
         receipts = self._evaluations.get(("render", ticket.state.scene_identity), ())
         observed = ended if ended is not None else (receipts[0] if receipts else None)
         scope = self._preflight_scope
-        entered = scope is not None and scope[0] is ticket
+        entered = scope is not None and scope.ticket is ticket
         return render_preflight.ticket_effect(ticket.state, render_preflight.TicketEvent(
             kind, position=position,
             lease_epoch=None if ticket.lease is None else ticket.lease.epoch,
             observed_epoch=None if observed is None else observed.epoch,
             lease_conflict=len(receipts) > 1,
-            occupied=self._preflight_active is not None or scope is not None,
+            occupied=self._preflight_active is not None or (scope is not None and not entered),
             blocked=bool(self._state.callbacks or len(self._evaluations) != 1
                          or self._committing and not entered),
             entered=entered, delivered=ticket._finished.is_set(),
@@ -316,13 +323,14 @@ class PublicationGate:
             return "Could not inspect Blender publication state: " + _error_text(error)
         return None
 
-    def _observation_locked(self, kind, epoch, *, clear=False, ticket=None, entering=False):
+    def _observation_locked(self, kind, epoch, *, clear=False, ticket=None, entering=None):
         scope = self._preflight_scope
+        request = entering or "publish"
         if kind != "render" and scope is not None:
-            ticket = scope[0]
+            ticket = scope.ticket
+            request = scope.authority
         authority = None
         if ticket is not None:
-            request = "enter" if entering else "publish"
             authority = self._ticket_action_locked(ticket, request) == request
         return publication.Event(
             kind, observed_epoch=epoch, native_clear=clear,
@@ -331,7 +339,7 @@ class PublicationGate:
         )
 
     @contextmanager
-    def _admit(self, kind, *, epoch=None, ticket=None, entering=False):
+    def _admit(self, kind, *, epoch=None, ticket=None, entering=None):
         """Inspect outside the lock, then consume the policy decision under it.
 
         Callers leave this internal context before running any Blender code.
@@ -346,7 +354,7 @@ class PublicationGate:
             if exclusion is not None and kind != "reset":
                 raise PublicationDeferred(exclusion)
             scope = self._preflight_scope
-            expected_job = scope[1] if scope is not None and event.render_authority else None
+            expected_job = scope.expected_job if scope is not None and event.render_authority else None
         if entering:
             try:
                 jobs = tuple(job for job in ("RENDER", "RENDER_PREVIEW") if self._job_running(job))
@@ -442,8 +450,8 @@ class PublicationGate:
         error = None
         failure_event = None
         try:
-            with self._admit("render", ticket=ticket, entering=True) as (_, expected_job):
-                self._preflight_scope = ticket, expected_job
+            with self._admit("render", ticket=ticket, entering="enter") as (_, expected_job):
+                self._preflight_scope = _RenderScope(ticket, expected_job, "publish")
             yield
         except BaseException as failure:
             error = failure
@@ -453,7 +461,7 @@ class PublicationGate:
             with self._lock:
                 retry = (isinstance(error, PublicationDeferred)
                          and self._ticket_action_locked(ticket, "defer", worker=defer) == "requeue")
-                if self._preflight_scope is not None and self._preflight_scope[0] is ticket:
+                if self._preflight_scope is not None and self._preflight_scope.ticket is ticket:
                     self._preflight_scope = None
                 if retry:
                     self._preflight_active = None
@@ -475,13 +483,14 @@ class PublicationGate:
             pass
 
     def publish_render_preflight(self, ticket, *, scene_identity, frame, subframe,
-                                 signature, published_signature, inventory_complete):
+                                 signature, published_signature, inventory_complete,
+                                 bindings_verified):
         """Resolve the admitted ticket from the main thread's observed frame."""
         with self._admit("render", ticket=ticket):
             return ticket._resolve(render_preflight.Event(
                 "published", scene_identity=scene_identity, frame=frame, subframe=subframe,
                 signature=signature, published_signature=published_signature,
-                inventory_complete=inventory_complete,
+                inventory_complete=inventory_complete, bindings_verified=bindings_verified,
             ))
 
     def fail_render_preflight(self, ticket, error):
@@ -510,7 +519,13 @@ class PublicationGate:
                 self._deliver_locked(ticket)
         if action == "revoke":
             try:
-                revoke(self, ticket)
+                with self._admit("render", ticket=ticket, entering="protect") as (_, expected_job):
+                    self._preflight_scope = _RenderScope(ticket, expected_job, "protect")
+                try:
+                    revoke(self, ticket)
+                finally:
+                    with self._lock:
+                        self._preflight_scope = None
             finally:
                 self.finish_render_preflight_failure(ticket)
 

@@ -205,6 +205,23 @@ def publish_image_validity(packed_clean: bool, metadata_verified: bool) -> bool:
     return packed_clean and metadata_verified
 
 
+def invalidation_scope(complete: bool, matched: bool) -> Optional[str]:
+    """A missing ID may have been any tracked input, including a pending request."""
+    if not complete:
+        return "all"
+    return "matched" if matched else None
+
+
+def input_change(same_ids: bool, same_route: bool, revised: bool,
+                 became_dirty: bool) -> Optional[str]:
+    """Reject either change for work in flight. Only source edits are durable."""
+    if revised or became_dirty or (same_route and not same_ids):
+        return "source"
+    if not same_ids:
+        return "route"
+    return None
+
+
 def restored_source_stale(baseline_matches: Optional[bool], pending: bool) -> bool:
     """An absent baseline cannot certify the restored pixels as fresh."""
     return pending or baseline_matches is None or not baseline_matches

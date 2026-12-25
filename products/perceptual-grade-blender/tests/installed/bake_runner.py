@@ -195,14 +195,72 @@ def check_baked_inspection(node, branch):
     key = (2, 3)
     image = node.pg_bake_image
     assert node.inputs["Affected Only"].hide
-    nodes._toggle_output(key, node, "affected_only")
+    gate = nodes._grade_resources.gate
+    identity = node.as_pointer()
+
+    # A gesture cancelled while a reader is active must never inspect later.
+    gate.evaluation_started("compositor", identity)
+    try:
+        nodes._toggle_output(key, node, "affected_only")
+        assert runtime.scheduler.has(nodes._INSPECTION_TASK)
+        assert not nodes._inspecting(node)
+        branch(node, use_bake=True)
+        nodes._end_inspection(key)
+    finally:
+        gate.evaluation_finished("compositor", identity)
+    wait_until(lambda: not runtime.scheduler.has(nodes._INSPECTION_TASK),
+               "Cancelled inspection did not retire")
+    assert nodes._effective_output_bound(node, require_normal=True)
+
+    gate.evaluation_started("compositor", identity)
+    try:
+        nodes._toggle_output(key, node, "affected_only")
+        assert node.inputs["Affected Only"].default_value == 0.
+        branch(node, use_bake=True)
+    finally:
+        gate.evaluation_finished("compositor", identity)
+    wait_until(lambda: nodes._inspecting(node), "Inspection did not resume")
     assert node.pg_use_bake and node.pg_bake_image == image
     branch(node, use_bake=False)
     assert node.inputs["Affected Only"].default_value == 1.
-    nodes._end_inspection(key)
+    assert nodes._effective_output_bound(node)
+    assert not nodes._effective_output_bound(node, require_normal=True)
+    gate.evaluation_started("compositor", identity)
+    try:
+        nodes._end_inspection(key)
+        branch(node, use_bake=False)
+        assert node.inputs["Affected Only"].default_value == 1.
+    finally:
+        gate.evaluation_finished("compositor", identity)
+    wait_until(lambda: not nodes._inspecting(node), "Inspection did not restore the bake")
     assert node.pg_use_bake and node.pg_bake_image == image
     branch(node, use_bake=True)
     assert node.inputs["Affected Only"].default_value == 0.
+
+    reader = nodes.bake_graph.marked(node.node_tree, nodes.bake_graph.READER)
+    reader.image = None
+    assert nodes.bake_graph.structure_valid(node.node_tree)
+    assert not nodes._effective_output_bound(node)
+    with patch.object(nodes.bake_graph, "synchronize", return_value=False):
+        try:
+            nodes._synchronize_bake_output(node, use_bake=True)
+        except RuntimeError as error:
+            assert "did not select" in str(error), error
+        else:
+            raise AssertionError("Accepted a reader that lost its image")
+    nodes._bake.reconcile((node,))
+    assert reader.image == image
+    if node.id_data.bl_idname == nodes.SHADER_TREE:
+        alpha = next(item for item in node.node_tree.nodes
+                     if item.get(nodes.bake_graph.SELECTOR) == "Alpha")
+        live = nodes.bake_graph.marked(node.node_tree, nodes.bake_graph.LIVE)
+        node.node_tree.links.new(live.outputs["Alpha"], alpha.inputs[1])
+        alpha.inputs[0].default_value = 0.
+        assert nodes.bake_graph.structure_valid(node.node_tree)
+        assert not nodes._effective_output_bound(node)
+        nodes._bake.reconcile((node,))
+    branch(node, use_bake=True)
+    assert nodes._effective_output_bound(node, require_normal=True)
 
 
 def foreground_cycles_settings(scene):
@@ -904,6 +962,15 @@ try:
     assert_shader_uses_image(shader, source_bake)
     assert_bake_controls(shader, image_context)
     with patch.object(nodes.vectorscope_ui, "invalidate") as scope_invalidate:
+        baseline = nodes._bake.sources.bindings[shader.as_pointer()]
+        assert nodes._bake.sources.matches(baseline)
+        nodes._depsgraph_update_post(scene, SimpleNamespace(updates=(SimpleNamespace(id=None),)))
+        scope_invalidate.assert_called_once_with(
+            scene, [], complete=False, geometry_pointers=set(),
+        )
+        assert shader.as_pointer() in nodes._bake.pending_invalidations
+        assert not nodes._bake.sources.matches(baseline)
+        scope_invalidate.reset_mock()
         nodes._depsgraph_update_post(scene, SimpleNamespace(updates=(
             SimpleNamespace(id=unrelated_image),
             RemovedDependencyUpdate(),
@@ -911,11 +978,6 @@ try:
         )))
         scope_invalidate.assert_called_once_with(
             scene, [unrelated_image, source_image], complete=False, geometry_pointers=set(),
-        )
-        scope_invalidate.reset_mock()
-        nodes._depsgraph_update_post(scene, SimpleNamespace(updates=(SimpleNamespace(id=None),)))
-        scope_invalidate.assert_called_once_with(
-            scene, [], complete=False, geometry_pointers=set(),
         )
     nodes._bake.reconcile((shader,))
     assert_shader_uses_image(shader, source_bake)
@@ -1114,6 +1176,21 @@ assert uv_node.pg_use_bake and nodes._bake.toggle_available(uv_node), (
     nodes._bake.receipt_signature(uv_node),
 )
 assert_bake_controls(uv_node, uv_context)
+
+# An object-only notification can also report evaluated deformation without
+# any change to the base mesh or object transform.
+obj.shape_key_add(name="Basis")
+shape = obj.shape_key_add(name="Raised corner")
+shape.data[0].co.z += .05
+shape.value = .5
+nodes._depsgraph_update_post(scene, SimpleNamespace(updates=(
+    SimpleNamespace(id=obj, is_updated_geometry=True, is_updated_transform=False),
+)))
+assert uv_node.as_pointer() in nodes._bake.pending_invalidations
+nodes._bake.reconcile((uv_node,))
+assert_shader_uses_image(uv_node, uv_image)
+assert_bake_controls(uv_node, uv_context, "status.bake_stale_source")
+obj.shape_key_clear()
 
 # Blender evaluates named mesh data from the snapshot.
 attribute_color = (.18, .35, .62, 1.)

@@ -362,16 +362,15 @@ class _ScopeWatch:
     has_render_layers: bool
     target_grade_pointer: int | None = None
     target_kernel_pointer: int | None = None
-    superseded_output_pointers: frozenset = frozenset()
+    input_identities: frozenset = frozenset()
 
     @property
     def output_only_pointers(self):
-        current = frozenset(
+        return frozenset(
             pointer for pointer in (self.target_grade_pointer,
                                     self.target_kernel_pointer)
             if pointer is not None
         )
-        return current | self.superseded_output_pointers
 
 
 class ScopeRuntime:
@@ -1160,6 +1159,59 @@ class ScopeRuntime:
             revision=appearance_ticket.revision, success=True,
         ), trace=analysis_result.appearance)
 
+    def _observe_inputs(self, key, route, dependencies, watch):
+        """Install one coherent set of live inputs and mesh baselines."""
+        # Notifications use pointers. A new ID may reuse a pointer or the
+        # stable name used in a capture route.
+        pointers = set()
+        identities = set()
+        images = set()
+        meshes = {}
+        needs_meshes = (route["owner_kind"] in {"material", "world"}
+                        or route["owner_kind"] == "compositor"
+                        and route.get("has_render_layers", False))
+        for item in dependencies:
+            pointer = int(item.as_pointer())
+            if not pointer:
+                raise ValueError("Vectorscope input is unavailable")
+            pointers.add(pointer)
+            identities.add(routes.identity(item))
+            kind = str(getattr(getattr(item, "bl_rna", None), "identifier", type(item).__name__))
+            if kind == "Image":
+                images.add(pointer)
+            elif needs_meshes and kind == "Mesh":
+                meshes[pointer] = item
+
+        grade = watch.get("target_grade_pointer")
+        kernel = watch.get("target_kernel_pointer")
+        with self._observations:
+            previous = self.watches.get(key)
+            replace_inputs = invalidation.replace_inputs(
+                None if previous is None else previous.input_identities == identities
+            )
+            previous_meshes = ({} if previous is None or replace_inputs
+                               else previous.mesh_witnesses)
+            witnesses = {
+                pointer: (previous_meshes[pointer] if pointer in previous_meshes
+                          else self._mesh_witness(mesh))
+                for pointer, mesh in meshes.items()
+            }
+            scope_watch = _ScopeWatch(
+                frozenset(images), witnesses, frozenset(watch.get("input_tree_pointers", ())),
+                watch.get("owner_pointer"), watch.get("owner_tree_pointer"),
+                bool(watch.get("input_graph_covered", False)),
+                bool(watch.get("coverage_invariant", False)),
+                route["owner_kind"], bool(route.get("has_render_layers", False)),
+                invalidation.output_only(grade, grade in pointers),
+                invalidation.output_only(kernel, kernel in pointers),
+                frozenset(identities),
+            )
+            self.dependencies[key] = frozenset(pointers) | scope_watch.output_only_pointers
+            self.watches[key] = scope_watch
+            if key not in self.source_epochs or replace_inputs:
+                self.source_epochs[key] = next(self.epoch)
+            return self.source_epochs[key], replace_inputs
+
     def _observe(self, key, context, node, viewport, affected_only):
         if threading.current_thread() is not self._main_thread:
             raise RuntimeError("Vectorscope observation must run on Blender's main thread")
@@ -1199,58 +1251,12 @@ class ScopeRuntime:
                     _capture_domain(route, space, affected_only) == frozen.domain).release:
                 self._release_playback_demand(key)
                 return None
-            pointers = frozenset(
-                int(item.as_pointer()) for item in dependencies
-                if getattr(item, "as_pointer", None) is not None
-            )
-            with self._observations:
-                self.dependencies[key] = pointers
-                previous_watch = self.watches.get(key)
-                epoch = self.source_epochs.get(key)
-                if epoch is None:
-                    epoch = next(self.epoch)
-                    self.source_epochs[key] = epoch
-            mesh_witnesses = {}
-            needs_mesh_witnesses = (route["owner_kind"] in {"material", "world"}
-                                    or route["owner_kind"] == "compositor"
-                                    and route.get("has_render_layers", False))
-            if needs_mesh_witnesses:
-                previous_meshes = ({} if previous_watch is None
-                                   else previous_watch.mesh_witnesses)
-                for dependency in dependencies:
-                    kind = str(getattr(getattr(dependency, "bl_rna", None),
-                                       "identifier", type(dependency).__name__))
-                    if kind != "Mesh":
-                        continue
-                    pointer = int(dependency.as_pointer())
-                    if pointer in previous_meshes:
-                        mesh_witnesses[pointer] = previous_meshes[pointer]
-                    else:
-                        mesh_witnesses[pointer] = self._mesh_witness(dependency)
-            input_dependencies = frozenset(watch.get("input_dependency_pointers", ()))
-            superseded_outputs = frozenset() if previous_watch is None else frozenset(
-                pointer for pointer in previous_watch.output_only_pointers
-                if pointer in pointers and pointer not in input_dependencies
-            )
-            scope_watch = _ScopeWatch(
-                frozenset(pointer for pointer, kind in (
-                    (int(item.as_pointer()), str(getattr(
-                        getattr(item, "bl_rna", None), "identifier", type(item).__name__)))
-                    for item in dependencies
-                    if getattr(item, "as_pointer", None) is not None
-                ) if kind == "Image"),
-                mesh_witnesses,
-                frozenset(watch.get("input_tree_pointers", ())),
-                watch.get("owner_pointer"), watch.get("owner_tree_pointer"),
-                bool(watch.get("input_graph_covered", False)),
-                bool(watch.get("coverage_invariant", False)),
-                route["owner_kind"], bool(route.get("has_render_layers", False)),
-                watch.get("target_grade_pointer"),
-                watch.get("target_kernel_pointer"),
-                superseded_outputs,
-            )
-            with self._observations:
-                self.watches[key] = scope_watch
+            epoch, replace_inputs = self._observe_inputs(key, route, dependencies, watch)
+            if replace_inputs:
+                self.last_captures.pop(key, None)
+                self._release_playback_demand(key)
+                if playing:
+                    return None
             source_signature = self._digest((selection, route["source_signature"]))
             capture_identity = (route["capture_signature"], selection, epoch,
                                 bool(affected_only) if route.get("stack") else False)

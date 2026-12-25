@@ -16,6 +16,9 @@ from src.features.grade.policy.bank_publication import (
     Event,
     Effects,
     _inactive_bank,
+    acknowledged,
+    protect_native,
+    reader_allowed,
     request_save_packing,
     finish_save_packing,
     new,
@@ -83,7 +86,50 @@ def repair_requires_successful_closed_receipt(state: State, event: Event) -> Non
         state.phase == "repair_gate"
         and event.kind == "closed"
         and not event.failed
+        and event.complete
+        and event.verified
         and transition[1].bank == 1 - state.active_bank
+    )
+
+
+@claim
+def reader_writes_require_current_ownership(
+    admitted: bool, same_record: bool, same_source: bool
+) -> None:
+    assert reader_allowed(admitted, same_record, same_source) == (
+        admitted and same_record and same_source
+    )
+
+
+@claim
+def native_protection_requires_a_current_affected_reader(
+    admitted: bool, unchanged: bool, shares_bank: bool, registered: bool, same_source: bool
+) -> None:
+    assert protect_native(admitted, unchanged, shares_bank, registered, same_source) == (
+        admitted and unchanged and (shares_bank or (not registered and same_source))
+    )
+
+
+@claim
+def acknowledged_readers_require_complete_readback(event: Event) -> None:
+    assert acknowledged(event) == (not event.failed and event.complete and event.verified)
+
+
+@claim
+def unchecked_delivery_restores_selector(event: Event) -> None:
+    assume(event.kind == "delivered" and (not event.complete or not event.verified))
+    assert step(State("deliver", 0), event) == (
+        State("restore_selector", 0),
+        Effects("restore_selector", 0),
+    )
+
+
+@claim
+def superseded_work_cannot_rollback_or_repair(state: State) -> None:
+    assume(state.phase != "terminal")
+    assert step(state, Event("superseded")) == (
+        State("terminal"),
+        Effects(outcome="indeterminate"),
     )
 
 
@@ -192,16 +238,19 @@ def failed_delivery_restores_original_selector(bank: int) -> None:
 def terminal_outcome_requires_its_receipt(state: State, event: Event) -> None:
     transition = step(state, event)
     outcome = transition[1].outcome
+    confirmed = not event.failed and event.complete and event.verified
     assert outcome == (
         "committed"
-        if state.phase == "deliver" and event.kind == "delivered" and not event.failed
+        if state.phase == "deliver" and event.kind == "delivered" and confirmed
         else "failed_closed"
-        if state.phase == "fail" and event.kind == "closed" and not event.failed
+        if state.phase == "fail" and event.kind == "closed" and confirmed
+        else "indeterminate"
+        if event.kind == "superseded" and state.phase != "terminal"
         else "indeterminate"
         if state.phase in ("repair_gate", "fail")
         and state.close_retried
         and event.kind == "closed"
-        and event.failed
+        and not confirmed
         else None
     ) and (outcome is None or transition == (State("terminal"), Effects(outcome=outcome)))
 
@@ -232,7 +281,7 @@ def inactive_bank_is_staged_then_selected() -> None:
     started = step(new(), Event("begin", active_bank=0, admitted=True, active_valid=True))
     staged = step(started[0], Event("staged", clean=True))
     selected = step(staged[0], Event("selected", selected_bank=1))
-    delivered = step(selected[0], Event("delivered"))
+    delivered = step(selected[0], Event("delivered", complete=True, verified=True))
     assert (
         started[1] == Effects("stage", 1)
         and staged[1] == Effects("select", 1)
@@ -245,7 +294,7 @@ def inactive_bank_is_staged_then_selected() -> None:
 def dirty_stage_fails_without_selector_change() -> None:
     started = step(new(), Event("begin", active_bank=0, admitted=True, active_valid=True))
     failed = step(started[0], Event("staged", clean=False))
-    closed = step(failed[0], Event("closed"))
+    closed = step(failed[0], Event("closed", complete=True, verified=True))
     assert failed == (State("fail", 0), Effects("fail_closed", 0)) and closed == (
         State("terminal"),
         Effects(outcome="failed_closed"),
@@ -261,10 +310,10 @@ def unauthorized_begin_fails_without_staging() -> None:
 @witness
 def damaged_active_bank_is_closed_before_repair() -> None:
     started = step(new(), Event("begin", active_bank=0, admitted=True, active_valid=False))
-    repaired = step(started[0], Event("closed"))
+    repaired = step(started[0], Event("closed", complete=True, verified=True))
     staged = step(repaired[0], Event("staged", clean=True))
     selected = step(staged[0], Event("selected", selected_bank=1))
-    delivered = step(selected[0], Event("delivered"))
+    delivered = step(selected[0], Event("delivered", complete=True, verified=True))
     assert (
         started == (State("repair_gate", 0), Effects("fail_closed", 0))
         and repaired == (State("stage", 0), Effects("repair", 1))
@@ -278,10 +327,10 @@ def damaged_active_bank_is_closed_before_repair() -> None:
 def repair_and_final_closure_have_separate_retries() -> None:
     started = step(new(), Event("begin", active_bank=1, admitted=True, active_valid=False))
     repair_retry = step(started[0], Event("closed", failed=True))
-    repair = step(repair_retry[0], Event("closed"))
+    repair = step(repair_retry[0], Event("closed", complete=True, verified=True))
     failed = step(repair[0], Event("staged", clean=False))
     final_retry = step(failed[0], Event("closed", failed=True))
-    closed = step(final_retry[0], Event("closed"))
+    closed = step(final_retry[0], Event("closed", complete=True, verified=True))
     assert (
         repair_retry[1] == Effects("fail_closed", 1)
         and repair[1] == Effects("repair", 0)
@@ -323,7 +372,32 @@ def selector_readback_is_ignored(event: Event, candidate_bank: Optional[int]) ->
 
 @mutation(step, detects=(failed_delivery_restores_original_selector,))
 def failed_delivery_is_accepted(event: Event) -> None:
-    change(event.kind == "delivered" and event.failed, to=False)
+    change(event.kind == "delivered" and not acknowledged(event), to=False)
+
+
+@mutation(reader_allowed, detects=(reader_writes_require_current_ownership,))
+def displaced_reader_is_updated(same_record: bool) -> None:
+    change(same_record, to=True)
+
+
+@mutation(protect_native, detects=(native_protection_requires_a_current_affected_reader,))
+def ignore_foreign_bank_reader(shares_bank: bool) -> None:
+    change(shares_bank, to=False)
+
+
+@mutation(acknowledged, detects=(repair_requires_successful_closed_receipt,))
+def incomplete_closure_permits_repair(event: Event) -> None:
+    change(event.complete, to=True)
+
+
+@mutation(acknowledged, detects=(unchecked_delivery_restores_selector,))
+def delivery_ignores_native_output(event: Event) -> None:
+    change(event.verified, to=True)
+
+
+@mutation(step, detects=(superseded_work_cannot_rollback_or_repair,))
+def continue_after_lifecycle_replacement(event: Event) -> None:
+    change(event.kind == "superseded", to=False)
 
 
 @mutation(step, detects=(closure_retry_exhaustion_is_indeterminate,))

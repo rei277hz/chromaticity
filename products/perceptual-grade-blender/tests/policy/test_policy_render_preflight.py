@@ -15,11 +15,20 @@ class RenderPreflightPolicyTests(unittest.TestCase):
             "published", scene_identity=self.scene_identity,
             frame=self.frame, subframe=self.subframe,
             signature="grade-17", published_signature="grade-17", inventory_complete=True,
+            bindings_verified=True,
         ))
         self.assertEqual(state, State(
             "released", self.scene_identity, self.frame, self.subframe,
         ))
         self.assertEqual(effects, Effects("release"))
+
+    def test_matching_metadata_cannot_replace_current_binding_evidence(self):
+        state, effects = step(self.waiting, Event(
+            "published", self.scene_identity, self.frame, self.subframe,
+            signature="grade-17", published_signature="grade-17", inventory_complete=True,
+        ))
+        self.assertEqual(state.phase, "failed")
+        self.assertIn("bindings", effects.error)
 
     def test_matching_partial_inventories_are_insufficient(self):
         state, effects = step(self.waiting, Event(

@@ -1,6 +1,6 @@
 """Exercise lifecycle admission and retries against the installed coordinator."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import importlib
 from importlib.resources import files
 from pathlib import Path
@@ -122,6 +122,32 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(coordinator.admits(permit))
         self.assertIsNone(self.reconcile(release, repair, fail_closed))
         self.assertFalse(coordinator.reset_pending)
+
+    def test_error_output_needs_a_fresh_admission_after_repair(self):
+        self.replace_host_data()
+        entries = []
+        inside = []
+
+        @contextmanager
+        def commit():
+            entries.append(True)
+            if len(entries) == 2:
+                raise self.lifecycle.PublicationDeferred("compositor started during failure")
+            inside.append(True)
+            try:
+                yield
+            finally:
+                inside.pop()
+
+        repair = Mock(side_effect=RuntimeError("repair failed"))
+        protect = Mock(side_effect=lambda *_: self.assertTrue(inside))
+        self.assertEqual(self.reconcile(Mock(), repair, protect, commit=commit), 0.02)
+        protect.assert_not_called()
+        self.assertTrue(self.coordinator.reset_pending)
+        self.assertEqual(self.reconcile(Mock(), repair, protect, commit=commit), 0.2)
+        protect.assert_called_once()
+        self.assertEqual(len(entries), 4)
+        self.assertFalse(inside)
 
     def test_failed_error_output_keeps_the_fence(self):
         self.replace_host_data()

@@ -865,6 +865,61 @@ class BakeManagerTests(unittest.TestCase):
         self.assertNotIn(1, controller.pending_invalidations)
         self.assertNotIn(1, controller.pending_reconciliations)
 
+    def receipt_reader(self):
+        class Reader(dict):
+            bl_idname = "PGShaderGrade"
+
+            def as_pointer(self):
+                return 1
+
+        reader = Reader()
+        controller = self.controller_for(None, None)
+        controller.nodes = lambda: (reader,)
+        controller.write_receipt(reader, "route", "backend")
+        controller.sources.bind(1, (SimpleNamespace(session_uid=23),))
+        return controller, reader
+
+    def test_same_name_source_replacement_disqualifies_pending_and_bound_bakes(self):
+        controller, reader = self.receipt_reader()
+        request = ("request", 1)
+        baseline = controller.sources.bind_snapshot(request, controller.sources.bindings[1])
+        route = {"source_revisions": baseline, "request_signature": "pending",
+                 "receipt_signature": "route"}
+        image = SimpleNamespace(session_uid=23)
+
+        def observe(_reader, _context, *, dependencies, call_site):
+            dependencies.append(image)
+            return {"route": route}
+
+        with patch.object(self.controller.bake_routes, "observe", side_effect=observe):
+            self.assertEqual(controller.current_signature(reader, route), "pending")
+            image.session_uid += 1
+            self.assertIsNone(controller.current_signature(reader, route))
+            controller.observed_signature(reader, None, track_sources=True)
+            self.assertEqual(
+                self.controller.BakeReceipt.decode(reader[self.controller.BAKE_NODE_SIGNATURE]),
+                self.controller.BakeReceipt("route", "backend", True),
+            )
+            controller.sources.forget(request)
+            image.session_uid -= 1
+            self.assertIsNone(controller.current_signature(reader, route))
+
+    def test_unverified_source_marker_remains_pending_until_retry(self):
+        controller, reader = self.receipt_reader()
+        controller.mark_sources((), complete=False)
+        with patch.object(self.controller, "write_metadata", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "verify Bake source receipt"):
+                controller.flush_source_invalidations()
+        self.assertIn(1, controller.pending_invalidations)
+        self.assertIn(1, controller.sources.bindings)
+        controller.flush_source_invalidations()
+        self.assertNotIn(1, controller.pending_invalidations)
+        self.assertNotIn(1, controller.sources.bindings)
+        self.assertEqual(
+            self.controller.BakeReceipt.decode(reader[self.controller.BAKE_NODE_SIGNATURE]),
+            self.controller.BakeReceipt("route", "backend", True),
+        )
+
     def test_partial_inventory_and_schema_failure_still_block_all_known_readers(self):
         image = {self.controller.BAKE_IMAGE_SCHEMA: self.controller.BAKE_SCHEMA}
         first, second, third = (self.node(key) for key in range(1, 4))

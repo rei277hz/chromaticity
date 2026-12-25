@@ -218,12 +218,20 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
                     view_layer=str(layer.name), engine=str(scene.render.engine),
                     width=width, height=height)
 
+    def inspection_for(reader):
+        # A different editor can be inspecting an upstream Grade. The capture
+        # samples the live native output even when Use Bake remains selected.
+        if same(reader, node):
+            return inspect_output
+        socket = reader.inputs.get("Affected Only")
+        return socket is not None and socket.default_value == 1.
+
     collected_dependencies = []
     walker = Walker(
         bpy, scene, owner_kind=kind, owner=owner, full=False,
         compositor=compositor, compositor_locator=locator,
         dependencies=collected_dependencies, allow_dynamic_images=True,
-        inspection_node=node if inspect_output and not node.mute else None,
+        inspection_for=inspection_for,
     )
     stack = node_type in STACK_TYPES
     # A Stack must be sampled after its LUT. Individual Grades can be
@@ -338,15 +346,10 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
                                 else int(grade_data_pointer()))
         target_kernel_pointer = (None if kernel_pointer is None
                                  else int(kernel_pointer()))
-        if target_grade_pointer in walker.dependency_pointers:
-            target_grade_pointer = None
-        if target_kernel_pointer in walker.dependency_pointers:
-            target_kernel_pointer = None
         watch.update(
             input_graph_covered=input_graph_covered,
             coverage_invariant=coverage_invariant,
             input_tree_pointers=tuple(sorted(walker.input_tree_pointers)),
-            input_dependency_pointers=tuple(sorted(walker.dependency_pointers)),
             owner_pointer=None if owner_pointer is None else int(owner_pointer()),
             owner_tree_pointer=(None if owner_tree_pointer is None
                                 else int(owner_tree_pointer())),

@@ -53,7 +53,7 @@ class PublicationGateTests(unittest.TestCase):
         effects = gate.publish_render_preflight(
             ticket, scene_identity=scene_identity, frame=frame,
             subframe=subframe, signature=signature,
-            published_signature=signature, inventory_complete=True,
+            published_signature=signature, inventory_complete=True, bindings_verified=True,
         )
         self.assertEqual(effects.action, "release")
 
@@ -573,6 +573,7 @@ class PublicationGateTests(unittest.TestCase):
             effects = gate.publish_render_preflight(
                 ticket, scene_identity=17, frame=1, subframe=float(0.0).hex(),
                 signature="partial", published_signature="partial", inventory_complete=False,
+                bindings_verified=True,
             )
             self.assertEqual(effects.action, "fail")
         self.assertFalse(ticket._finished.is_set())
@@ -591,6 +592,7 @@ class PublicationGateTests(unittest.TestCase):
             effects = gate.publish_render_preflight(
                 ticket, scene_identity=17, frame=1, subframe=float(0.5).hex(),
                 signature="grade-frame", published_signature="grade-frame", inventory_complete=True,
+                bindings_verified=True,
             )
             self.assertEqual(effects.action, "fail")
 
@@ -700,6 +702,49 @@ class PublicationGateTests(unittest.TestCase):
         self.assertFalse(ticket._finished.is_set())
         self.assertTrue(gate.finish_render_preflight_failure(ticket))
         self.assertFalse(gate.finish_render_preflight_failure(ticket))
+        self.assertFalse(gate.has_render_preflight)
+
+    def test_failed_ticket_rechecks_readers_and_still_wakes_worker_on_conflict(self):
+        for conflict in ("tracked", "native"):
+            with self.subTest(conflict=conflict):
+                gate, running, _ = self.gate(jobs=("RENDER",))
+                gate.evaluation_started("render", 17)
+                ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+                self.assertIs(gate.take_render_preflight(), ticket)
+                gate.fail_render_preflight(ticket, RuntimeError("preflight failed"))
+                if conflict == "tracked":
+                    gate.evaluation_started("compositor", 21)
+                else:
+                    running.add("OBJECT_BAKE")
+                revoke = Mock()
+                with self.assertRaises(self.module.PublicationDeferred):
+                    gate.reconcile_render_failure(ticket, revoke)
+                revoke.assert_not_called()
+                self.assertTrue(ticket._finished.is_set())
+                self.assertFalse(gate.has_render_preflight)
+                self.assertEqual(ticket.state.error, "preflight failed")
+
+    def test_revocation_scope_only_allows_graph_writes_for_the_parked_ticket(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        gate.fail_render_preflight(ticket, RuntimeError("inline dispatch failed"))
+        writes = []
+
+        def revoke(owner, failed):
+            self.assertTrue(owner.render_failure_current(failed))
+            with owner.graph_commit():
+                writes.append(failed)
+            with self.assertRaises(self.module.PublicationDeferred):
+                owner.require_render_preflight(failed)
+            owner.evaluation_started("compositor", 21)
+            with self.assertRaises(self.module.PublicationDeferred):
+                with owner.graph_commit():
+                    self.fail("a second reader began during revocation")
+
+        gate.reconcile_render_failure(ticket, revoke)
+        self.assertEqual(writes, [ticket])
+        self.assertTrue(ticket._finished.is_set())
         self.assertFalse(gate.has_render_preflight)
 
     def test_error_formatting_and_revocation_run_outside_gate_lock(self):

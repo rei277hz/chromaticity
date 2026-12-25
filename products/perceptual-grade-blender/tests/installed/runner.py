@@ -102,6 +102,10 @@ def check_inspection(tree):
         nodes._toggle_output(key, local, "affected_only")
         nodes._save_pre(None)
         assert local.inputs["Affected Only"].default_value == 0.
+        local.inputs["Affected Only"].default_value = 1.
+        assert not nodes._effective_output_bound(local, require_normal=True)
+        nodes._save_pre(None)
+        assert nodes._effective_output_bound(local, require_normal=True)
     finally:
         for item in (selected, sibling, local):
             tree.nodes.remove(item)

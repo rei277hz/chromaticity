@@ -6,6 +6,8 @@ from src.policy.lifecycle import (
     new,
     recovering,
     admits,
+    containment,
+    fallback,
     inventory_effect,
     next_delay_ms,
     step,
@@ -18,6 +20,40 @@ machine(State, Event, step, initializers=(new,))
 @contract(new)
 def new_contract(result: State) -> None:
     ensures(result == State(0, "ready"))
+
+
+@claim
+def fallback_requires_current_admitted_demand(current: bool, admitted: bool) -> None:
+    effect = fallback(current, admitted)
+    assert (effect.action == "apply") == (current and admitted)
+    assert (effect.retry_ms == 20) == (current and not admitted)
+    assert current or effect == Effects()
+
+
+@claim
+def only_verified_readers_confirm_containment(
+    current: bool, complete: bool, protected: bool, retried: bool
+) -> None:
+    effect = containment(current, complete, protected, retried)
+    assert (effect.action == "confirmed") == (current and complete and protected)
+    assert current or effect == Effects()
+
+
+@claim
+def incomplete_protection_gets_one_immediate_retry(complete: bool, protected: bool) -> None:
+    assume(not complete or not protected)
+    assert containment(True, complete, protected, False) == Effects("repeat")
+    assert containment(True, complete, protected, True) == Effects("unconfirmed")
+
+
+@mutation(containment, detects=(only_verified_readers_confirm_containment,))
+def ignore_unverified_fallback(protected: bool) -> None:
+    change(protected, to=True)
+
+
+@mutation(fallback, detects=(fallback_requires_current_admitted_demand,))
+def apply_without_admission(admitted: bool) -> None:
+    change(not admitted, to=False)
 
 
 @claim

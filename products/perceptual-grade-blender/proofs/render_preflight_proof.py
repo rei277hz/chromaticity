@@ -95,6 +95,21 @@ def revocation_requires_current_failure_authority(state: State, event: TicketEve
 
 
 @claim
+def failure_writes_require_exclusive_current_ticket(state: State, event: TicketEvent) -> None:
+    assume(event.kind == "protect")
+    assert (ticket_effect(state, event).action == "protect") == (
+        state.phase == "failed"
+        and not event.blocked
+        and not event.invalidated
+        and not event.delivered
+        and not event.lease_conflict
+        and event.lease_epoch is not None
+        and event.observed_epoch == event.lease_epoch
+        and (event.position == "active" or (event.position == "queued" and not event.occupied))
+    )
+
+
+@claim
 def live_failure_revokes_before_delivery(state: State, event: TicketEvent) -> None:
     assume(state.phase == "failed")
     assume(event.kind == "finish")
@@ -127,6 +142,7 @@ def release_requires_correlated_exact_publication(state: State, event: Event) ->
     assert transition[1].action != "release" or (
         event.kind == "published"
         and event.inventory_complete
+        and event.bindings_verified
         and event.scene_identity == state.scene_identity
         and event.frame == state.frame
         and event.subframe == state.subframe
@@ -185,6 +201,12 @@ def failure_event_fails_closed(state: State, event: Event) -> None:
 
 
 @claim
+def unverified_bindings_block_the_frame(state: State, event: Event) -> None:
+    assume(state.phase == "waiting" and event.kind == "published" and not event.bindings_verified)
+    assert step(state, event)[0].phase == "failed" and step(state, event)[1].action == "fail"
+
+
+@claim
 def incomplete_render_inventory_fails_closed(state: State, event: Event) -> None:
     assume(state.phase == "waiting" and event.kind == "published" and not event.inventory_complete)
     assert step(state, event)[0].phase == "failed" and step(state, event)[1].action == "fail"
@@ -227,6 +249,7 @@ def matching_frame_releases_after_exact_publication() -> None:
             signature="grade-17",
             published_signature="grade-17",
             inventory_complete=True,
+            bindings_verified=True,
         ),
     )
     assert released == (State("released", 20, 17, "0x0.0p+0"), Effects("release"))
@@ -245,6 +268,7 @@ def previous_frame_observation_fails_closed() -> None:
             signature="grade-17",
             published_signature="grade-17",
             inventory_complete=True,
+            bindings_verified=True,
         ),
     )
     assert stale[0].phase == "failed" and stale[1].action == "fail"
@@ -255,7 +279,15 @@ def equal_partial_inventories_cannot_release() -> None:
     waiting = new(20, 17, "0x0.0p+0")
     partial = step(
         waiting,
-        Event("published", 20, 17, "0x0.0p+0", signature="same", published_signature="same"),
+        Event(
+            "published",
+            20,
+            17,
+            "0x0.0p+0",
+            signature="same",
+            published_signature="same",
+            bindings_verified=True,
+        ),
     )
     assert partial[0].phase == "failed" and partial[1].action == "fail"
 
@@ -318,3 +350,13 @@ def release_accepts_changed_scene_time(state: State, event: Event) -> None:
 @mutation(step, detects=(incomplete_render_inventory_fails_closed,))
 def release_on_incomplete_inventory(event: Event) -> None:
     change(not event.inventory_complete, to=False)
+
+
+@mutation(step, detects=(unverified_bindings_block_the_frame,))
+def trust_cached_render_bindings(event: Event) -> None:
+    change(not event.bindings_verified, to=False)
+
+
+@mutation(ticket_effect, detects=(failure_writes_require_exclusive_current_ticket,))
+def overwrite_concurrent_reader(event: TicketEvent) -> None:
+    change(not event.blocked, to=True)

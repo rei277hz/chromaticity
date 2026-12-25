@@ -1103,6 +1103,37 @@ class BakeRouteTests(unittest.TestCase):
         self.assertEqual(before["source_signature"], after["source_signature"])
         self.assertEqual(before["capture_signature"], after["capture_signature"])
 
+    def test_vectorscope_observes_upstream_inspection_and_restoration(self):
+        tree = Tree("Compositor", "CompositorNodeTree")
+        self.scene.compositing_node_group = tree
+        self.scene.view_layers = Collection((ID("View Layer"),))
+        target = self.make_grade(tree)
+        target.inputs["Color"].type = "RGBA"
+        upstream = self.make_grade(tree, "Upstream")
+        upstream.inputs.append(Socket(upstream, "Affected Only", 0.))
+        upstream.pg_bake_image = Image("Saved result")
+        upstream.pg_use_bake = True
+        link(upstream, "Color", target, "Color")
+        context = SimpleNamespace(
+            scene=self.scene, object=None,
+            space_data=SimpleNamespace(id=self.scene, node_tree=tree, path=()),
+        )
+
+        baked = self.scope.describe_vectorscope(target, context)
+        self.assertTrue(baked["images"][0]["baked"])
+        upstream.inputs["Affected Only"].default_value = 1.
+        grades = []
+        inspected = self.scope.describe_vectorscope(target, context, upstream_grades=grades)
+        self.assertEqual(inspected["images"], ())
+        self.assertIs(grades[0], upstream)
+        self.assertNotEqual(inspected["capture_signature"], baked["capture_signature"])
+        upstream.inputs["Affected Only"].default_value = 0.
+        restored = self.scope.describe_vectorscope(target, context)
+        self.assertEqual(restored["capture_signature"], baked["capture_signature"])
+        upstream.pg_use_bake = False
+        ordinary = self.scope.describe_vectorscope(target, context)
+        self.assertNotEqual(inspected["capture_signature"], ordinary["capture_signature"])
+
     def test_vectorscope_stack_inspection_uses_live_stack_output_when_baked(self):
         tree = Tree("Compositor", "CompositorNodeTree")
         self.scene.compositing_node_group = tree

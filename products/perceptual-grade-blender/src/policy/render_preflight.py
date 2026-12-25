@@ -25,6 +25,7 @@ class Event:
     published_signature: Optional[str] = None
     error: Optional[str] = None
     inventory_complete: bool = False
+    bindings_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,10 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
         failed = State("failed", state.scene_identity, state.frame,
                        state.subframe, error=error)
         return failed, Effects("fail", error)
+    if not event.bindings_verified:
+        error = "Grade bindings were not verified for this render frame"
+        return (State("failed", state.scene_identity, state.frame, state.subframe, error),
+                Effects("fail", error))
     released = State("released", state.scene_identity, state.frame,
                      state.subframe)
     return released, Effects("release")
@@ -76,7 +81,7 @@ class TicketEvent:
 
     kind: Literal[
         "request", "claim", "enter", "publish", "defer", "fail",
-        "finish", "cancel", "invalidate", "reset",
+        "finish", "protect", "cancel", "invalidate", "reset",
     ]
     position: Optional[str] = None
     lease_epoch: Optional[int] = None
@@ -113,6 +118,13 @@ def ticket_effect(state: State, event: TicketEvent) -> Effects:
     if event.kind == "reset" or event.kind == "cancel" and matches:
         return Effects("detach")
     current = matches and not event.invalidated
+    # A request to revoke output still needs fresh exclusive admission.
+    # The worker remains parked until we finish attempting containment.
+    if event.kind == "protect":
+        if (state.phase == "failed" and current and not event.lease_conflict
+                and not event.blocked and (active or not event.occupied)):
+            return Effects("protect")
+        return Effects()
     if event.kind == "finish" and state.phase == "failed":
         if (current and not event.lease_conflict and (active or not event.occupied)
                 and not event.failure_handled):

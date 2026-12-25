@@ -186,6 +186,13 @@ class LifecycleCoordinator:
                 if effects.action == "fail_closed":
                     if failure is None:
                         failure = RuntimeError("Grade recovery could not verify every live output")
-                    fail_closed(failure, recovery)
+                    # The repair writer has already exited, or release failed
+                    # before it was acquired. Never borrow that old admission.
+                    try:
+                        with commit():
+                            self.require(recovery)
+                            fail_closed(failure, recovery)
+                    except PublicationDeferred:
+                        effects = self._step("deferred", generation)
         delay = policy.next_delay_ms(self._state, generation, effects.retry_ms)
         return None if delay is None else delay / 1000

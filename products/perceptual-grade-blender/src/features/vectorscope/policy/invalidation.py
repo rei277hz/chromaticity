@@ -39,6 +39,16 @@ def new() -> State:
     return State()
 
 
+def replace_inputs(same_ids: Optional[bool]) -> bool:
+    """Retire the previous capture and its playback pin when live IDs change."""
+    return same_ids is not None and not same_ids
+
+
+def output_only(pointer: Optional[int], used_as_input: bool) -> Optional[int]:
+    """An output also used by the sampled graph must remain observable."""
+    return None if used_as_input else pointer
+
+
 def object_update(transform: Optional[bool], geometry: Optional[bool],
                   simple_mesh: bool) -> Optional[str]:
     """A plain mesh reports its own geometry. Material edits also tag its object."""

@@ -128,6 +128,21 @@ class BakeFreshnessTests(unittest.TestCase):
         self.assertEqual(self.sources.invalidate((image, image, image)), {10})
         self.assertEqual(self.sources.generations[self.module.source_key(image)], 1)
 
+    def test_incomplete_batch_advances_every_tracked_source_once(self):
+        image, mesh = Image(1), Mesh(2)
+        request = ("request", 20)
+        receipt = self.sources.bind(10, (image,))
+        pending = self.sources.bind(request, (mesh,))
+        self.assertEqual(self.sources.invalidate((), complete=False), {10, request})
+        self.assertFalse(self.sources.matches(receipt))
+        self.assertFalse(self.sources.matches(pending))
+        self.assertTrue(self.sources.changed(request, (mesh,)))
+        invalid = SimpleNamespace(as_pointer=lambda: 0)
+        self.assertEqual(self.sources.invalidate((image, invalid, image)), {10, request})
+        self.assertEqual(self.sources.generations, {
+            self.module.source_key(image): 2, self.module.source_key(mesh): 2,
+        })
+
     def test_evaluated_id_update_uses_the_original_source_identity(self):
         image = Image(1)
         evaluated = SimpleNamespace(original=image, session_uid=99)
@@ -166,6 +181,7 @@ class BakeFreshnessTests(unittest.TestCase):
 
         self.assertTrue(self.sources.changed(10, (replacement,)))
         self.assertFalse(self.sources.source_changed(10, (replacement,)))
+        self.assertTrue(self.sources.source_changed(10, (replacement,), same_route=True))
         self.assertFalse(self.sources.source_changed(10, (original,)))
 
     def test_dependency_event_invalidates_even_when_source_was_already_dirty(self):

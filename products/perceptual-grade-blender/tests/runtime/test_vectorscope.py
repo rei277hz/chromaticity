@@ -2367,10 +2367,9 @@ class VectorscopeTests(unittest.TestCase):
             frozenset({image_pointer}), {}, frozenset({41}), 31, 41,
             True, True, "material", False,
             target_grade_pointer, target_kernel_pointer,
-            frozenset({59}),
         )
         runtime = self.make_watch_runtime(
-            watch, (image_pointer, target_grade_pointer, target_kernel_pointer, 59),
+            watch, (image_pointer, target_grade_pointer, target_kernel_pointer),
         )
         grade_data = self.changed_id(target_grade_pointer, "NodeTree")
         kernel = self.changed_id(target_kernel_pointer, "NodeTree")
@@ -2384,6 +2383,72 @@ class VectorscopeTests(unittest.TestCase):
         image = self.changed_id(image_pointer, "Image")
         self.assertEqual(runtime.invalidate(None, (image,)), (1,))
         self.assertEqual(runtime.source_epochs[1], 2)
+
+    def test_current_and_former_outputs_used_as_inputs_remain_observable(self):
+        runtime, node, _executor, route, _capture = self.pending_scope()
+        route["owner_kind"] = "material"
+        shared = self.changed_id(47, "NodeTree", session_uid=201)
+        former = self.changed_id(53, "NodeTree", session_uid=202)
+        inputs = []
+
+        def describe(*_args, dependencies, watch, **_options):
+            dependencies.extend(inputs)
+            watch.update(target_grade_pointer=47, target_kernel_pointer=61 if inputs else 53)
+            return route
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        self.observe(runtime, node)
+        self.assertEqual(runtime.watches[1].output_only_pointers, {47, 53})
+        self.assertEqual(runtime.invalidate(None, (shared, former)), ())
+        inputs.extend((shared, former))
+        self.observe(runtime, node)
+        self.assertEqual(runtime.watches[1].output_only_pointers, {61})
+        self.assertEqual(runtime.invalidate(None, (shared,)), (1,))
+        self.assertEqual(runtime.invalidate(None, (former,)), (1,))
+
+    def test_same_route_replacement_fences_in_flight_tone_and_playback_results(self):
+        runtime, node, executor, route, capture = self.pending_scope()
+        image = self.changed_id(43, "Image", session_uid=100)
+
+        def describe(*_args, dependencies, **_options):
+            dependencies.append(image)
+            return route
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        tone = self._grade_settings.tone
+        self.observe(runtime, node, tone=tone)
+        runtime.poll()
+        original = runtime.demands[1]
+        # A completion is waiting to be consumed when the ID is replaced.
+        executor.complete()
+        image.session_uid += 1
+        self.observe(runtime, node, tone=tone)
+        self.assertNotEqual(runtime.demands[1].capture_signature, original.capture_signature)
+        runtime.poll()
+        pending = self.observe(runtime, node, tone=tone)
+        self.assertEqual((pending.status, pending.appearance_status), ("updating", "updating"))
+        self.assertIsNone(pending.tone_histogram)
+        self.assertIsNone(pending.appearance)
+        runtime.poll()
+        self.assertEqual(capture.call_count, 2)
+        executor.complete()
+        runtime.poll()
+        current = self.observe(runtime, node, tone=tone)
+        self.assertEqual((current.status, current.appearance_status), ("current", "current"))
+
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIn(1, runtime.playback_inputs)
+        image.session_uid += 1
+        withdrawn = self.observe(runtime, node, tone=tone)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        self.assertIsNone(withdrawn.tone_histogram)
+        self.assertIsNone(withdrawn.appearance)
+        self.assertEqual(capture.call_count, 2)
+        runtime.playback_end(self.FRAME[0])
+        self.observe(runtime, node, tone=tone)
+        runtime.poll()
+        self.assertEqual(capture.call_count, 3)
 
     def test_mesh_witness_compares_only_on_geometry_updates_and_advances_baseline(self):
         pointer = 37

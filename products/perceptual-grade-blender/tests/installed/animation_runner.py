@@ -905,6 +905,93 @@ def assert_recovery_error_output():
                for link in compositor_error.links)
 
 
+def check_reader_drift_during_render():
+    gate = nodes._grade_resources.gate
+    render_time = (scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+    drain = nodes._drain_preparations_in_scope
+    install = nodes._apply_output_kernel
+    attempts = []
+
+    def change_selector(*args, **kwargs):
+        result = drain(*args, **kwargs)
+        kernel = nodes._kernel_for_node(shader_node)
+        nodes._set_parameter_selector(kernel, 1 - kernel[nodes.PARAMETER_ACTIVE_BANK])
+        return result
+
+    def drop_first_write(node, mode):
+        if node == compositor_node and mode == "error":
+            attempts.append(ticket._finished.is_set())
+            if len(attempts) == 1:
+                return
+        install(node, mode)
+
+    nodes._render_init(scene)
+    try:
+        first = gate.request_render_preflight(*render_time)
+        nodes._service_render_preflight()
+        assert first.state.phase == "released", first.state
+        # Same lease, same settings, different native reader at the final check.
+        ticket = gate.request_render_preflight(*render_time)
+        with patch.object(nodes, "_drain_preparations_in_scope", change_selector), \
+                patch.object(nodes, "_apply_output_kernel", drop_first_write):
+            nodes._service_render_preflight()
+        assert ticket.state.phase == "failed" and ticket._finished.is_set(), ticket.state
+        assert attempts == [False, False], attempts
+        assert_recovery_error_output()
+    finally:
+        nodes._render_finished(scene)
+    assert not nodes._refresh_nodes((shader_node, compositor_node))
+    assert not nodes._drain_preparations()
+    assert all(nodes._node_kernel_current(node) for node in (shader_node, compositor_node))
+
+
+def check_deferred_fallback():
+    pointer = shader_node.as_pointer()
+    with patch.object(nodes, "_apply_output_kernel", return_value=None):
+        assert nodes._block_nodes((shader_node,), RuntimeError("Injected silent failure"))
+        assert pointer in nodes._deferred_fallbacks
+        assert not nodes._error_output_installed(shader_node)
+    deadline = time.monotonic() + 10
+    while pointer in nodes._deferred_fallbacks and time.monotonic() < deadline:
+        runtime._scheduler_tick()
+        time.sleep(.01)
+    assert pointer not in nodes._deferred_fallbacks
+    assert nodes._error_output_installed(shader_node)
+    assert not nodes._refresh_nodes((shader_node,))
+    assert not nodes._drain_preparations()
+
+    for supersede in (False, True):
+        kernel = shader_node.node_tree
+        nodes._compositor_pre(scene)
+        try:
+            nodes._block_nodes((shader_node,), RuntimeError("Injected deferred failure"))
+            assert pointer in nodes._deferred_fallbacks
+            assert nodes._advance_fallbacks() is not None
+            assert shader_node.node_tree == kernel and not shader_node.get(nodes._NODE_ERROR)
+        finally:
+            nodes._compositor_post(scene)
+        if supersede:
+            assert not nodes._refresh_nodes((shader_node,))
+            assert not nodes._drain_preparations()
+        nodes._advance_fallbacks()
+        assert pointer not in nodes._deferred_fallbacks
+        if supersede:
+            assert nodes._node_kernel_current(shader_node) and not shader_node.get(nodes._NODE_ERROR)
+        else:
+            assert nodes._error_output_installed(shader_node)
+            assert not nodes._refresh_nodes((shader_node,))
+            assert not nodes._drain_preparations()
+
+    with patch.object(nodes, "_apply_output_kernel", return_value=None):
+        nodes._block_nodes((shader_node,), RuntimeError("Injected stale failure"))
+    nodes.observe_scheduled_work()
+    assert runtime.scheduler.has(nodes._FALLBACK_TASK)
+    defer_undo_reconciliation()
+    assert not nodes._deferred_fallbacks and not runtime.scheduler.has(nodes._FALLBACK_TASK)
+    pump_lifecycle_recovery()
+    assert nodes._node_kernel_current(shader_node) and not shader_node.get(nodes._NODE_ERROR)
+
+
 def check_coordinator_failure_delivery():
     pump_frame_reconciliation(scene.as_pointer())
     assert not nodes._drain_preparations()
@@ -1059,7 +1146,7 @@ def check_incomplete_inventories():
             nodes._service_render_preflight()
             assert ticket._finished.is_set() and ticket.state.phase == "failed", ticket.state
             assert "inventory" in ticket.state.error, ticket.state
-            assert len(calls) == fail_at + 1  # Includes the revocation scan.
+            assert len(calls) == fail_at + 2  # One retry of the incomplete revocation scan.
             assert_recovery_error_output()
         finally:
             nodes._scene_inventory = original_scene
@@ -1320,6 +1407,8 @@ if bpy.app.background:
     check_edits_during_recovery()
     check_render_recovery_failure()
     check_render_recovery_shared_bank()
+    check_reader_drift_during_render()
+    check_deferred_fallback()
     check_coordinator_failure_delivery()
 
 

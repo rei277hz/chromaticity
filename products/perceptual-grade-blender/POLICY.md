@@ -12,6 +12,9 @@ snapshot prepares, each request replaces the newest demand. Completion retires
 the active work and immediately authorizes the latest successor. A successful
 superseded result can become a pending preview; an obsolete failure does not
 invalidate the newest demand. Absence is `None`, never an empty signature.
+Serial workers check demand again when they reach the front of the queue.
+Withdrawal retires that attempt. If the same signature is requested again
+before its receipt arrives, the coordinator starts it again.
 
 If the coordinator itself fails, ordinary preparation stops. Both the scheduler
 and the legacy timer use the same admitted delivery pass. It withdraws queued
@@ -46,7 +49,9 @@ Gizmo invalidation combines dependency observations into the strongest
 required action. A route change requests a fresh signature comparison.
 Changed pixels, unverified evaluated geometry and incomplete observations
 invalidate the captured samples. Output-only updates leave input samples
-intact. The Tone histogram and Appearance Distribution receive the same
+intact, unless the output is also a sampled input. Replacing a live input
+ID retires its capture and playback pin even if its name stays the same.
+The Tone histogram and Appearance Distribution receive the same
 invalidation. Reusing an analysis requires matching source, source generation,
 capture and analysis signatures.
 
@@ -73,6 +78,11 @@ full-quality current installation is ready for rendering. A current failure
 selects magenta output until a new request. Reducer effects alone authorize
 preparation, reconciliation, result delivery, graph installation, and
 presentation.
+
+Inspection temporarily selects the live branch without changing Use Bake.
+The host rechecks the current reader under the graph writer before changing
+or restoring inspection. Verification checks the actual inspection control,
+bound Image, Color selector and independent Shader Alpha selector.
 
 Native template instantiation is part of those existing graph-installation and
 bank-staging effects. The consumer appends a schema-checked bundled tree, binds
@@ -148,7 +158,11 @@ lease, scene, frame, subframe and published Grade signature. The adapter
 observes ticket identity, queue membership and native activity under the
 gate's synchronization rules. A waiting worker can defer before admission.
 Inline render callbacks require immediate service of their own ticket. A
-live failure requests visible error output before delivery. Detached or
+live failure requests visible error output before delivery. Every frame
+requires fresh validation of native graphs and effective output bindings.
+The failed ticket must reacquire exclusive access before changing any graph.
+Render and lifecycle failures recheck the live inventory after installing
+error groups and retry once on incomplete or unverified protection. Detached or
 lifecycle-invalidated tickets cannot revoke a replacement render's output.
 The gate delivers each terminal result once. Thread wakeups, native activity
 observations and Blender graph operations are covered by runtime and installed
@@ -160,6 +174,8 @@ callback and native job checks. An unreadable job or a callback during the
 inspection defers the write. Only the exact parked render ticket can allow
 its own render lease during preflight. Releasing lifecycle resources after a
 reset requires an unchanged epoch and no outstanding ticket.
+Ordinary fallback writes blocked by native readers are retried only while
+the same record and node state still own the original output effect.
 
 Viewer freshness is tracked per scene and live Compositor node. A successful
 evaluation acknowledges only the generations in its start snapshot. Every
@@ -169,8 +185,10 @@ after a failed evaluation request allocate new generations. Rollback is
 conditional on the binding still belonging to the failed transaction.
 
 Parameter publication stages and packs the inactive bank before selecting it.
-A damaged active bank requires a confirmed error output before repair. Delivery
-requires a successful selector readback. A selection or delivery failure attempts
+A damaged active bank requires verified error groups on all affected readers
+before repair. Delivery checks the selector and the installed signatures on
+every current reader, including previews. Losing publication authority stops
+the transaction without rolling back a replacement. A selection or delivery failure attempts
 selector restoration, checks the Blender readback, and fails closed for the
 source's current users. During file save, the bank policy authorizes packing
 dirty generated parameter images. The save handler verifies that Blender
@@ -184,7 +202,9 @@ to that request by the manager. The execution runtime correlates receipts by
 session and job ID. The manager validates the result signature before reporting
 completion. Each request writes `bake.exr` in a unique artifact directory.
 Publication and activation recheck the current source signature and freshness
-observations, including dependency generations. A deferred publication retains
+observations, including dependency generations. Incomplete update batches
+invalidate all tracked sources. A new ID behind an unchanged route also
+invalidates its receipt. A deferred publication retains
 its finished artifact until admission is available, while an edit
 discards it. The runtime serializes helper work and keeps snapshot files alive
 until physical cancellation completes. Publication, activation, and rollback

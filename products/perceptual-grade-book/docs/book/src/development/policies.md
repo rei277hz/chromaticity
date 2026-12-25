@@ -132,6 +132,9 @@ The owning runtime also fences source lifetimes. `runtime/preparation.py`
 coordinates the asynchronous Grade preparer and the main-thread-polled Stack
 helper. The Grade preparer owns its worker pool. Withdrawing demand leaves the
 physical slot occupied until the Grade work or Stack helper retires.
+When a serial worker reaches a withdrawn request, it reports withdrawal.
+If demand changes from A to B and back to A before that receipt arrives,
+the coordinator starts A again after the old attempt retires.
 
 If the coordinator itself fails, it keeps the original exception and discards
 undelivered preparations. Later requests and render waits report that cause.
@@ -328,6 +331,11 @@ kernel, pending presentation may use an identity placeholder. A current error
 selects visible magenta output with alpha preserved; render preflight must not
 release a frame with this error or with merely pending/preview output.
 
+An ordinary pending or error group can replace a graph only after the
+publication gate checks for native readers. A blocked replacement is retried
+while its node record and demand still match. A later edit or lifecycle
+change prevents the old effect from overwriting newer output.
+
 The Compositor also waits for the Viewer. Each live scene and node pair
 gets a new generation on publication, reattachment or return from Bake.
 The Viewer policy checks each visible scene against the newest successful
@@ -431,7 +439,8 @@ images before reporting a clean staging result.
 
 The consumer reads the selector back before delivery. Delivery invalidates
 the selected image, records the bound generation, and dispatches installation
-results to the affected nodes. It then requests compositor recalculation for
+results to the affected nodes. It verifies the actual installation and
+signature on each current reader, including a preview. It then requests compositor recalculation for
 each consuming scene, including nested Grade users, by assigning the scene's
 current `compositing_node_group` through its RNA setter.
 
@@ -445,12 +454,16 @@ current `compositing_node_group` through its RNA setter.
 
 The reducer derives the candidate as `1 - active_bank` from a valid active
 index. An invalid active image enters `repair_gate` and requests failure-output
-closure. A confirmed closure enters `stage` with the repair effect, which
+closure. The host checks for a complete set of affected readers and reads
+back each visible error group before repair. A confirmed closure enters
+`stage` with the repair effect, which
 rebuilds both banks. Ordinary staging enters the same phase and updates the
 inactive bank.
 
 A failed stage or unclean pack requests failure output. A selector readback or
 delivery failure first attempts to restore the old selector and graph bindings.
+If the original readers or lifecycle no longer authorize the transaction,
+the policy stops it before it can overwrite a successor.
 The reducer authorizes one retry at each closure phase. A second failed
 closure reports `indeterminate`. Confirmed final closure reports
 `failed_closed`, and successful delivery reports `committed`. All three
@@ -611,13 +624,13 @@ Output selection separately fails closed for an invalid Image or failed live
 Grade.
 
 Dependency notifications advance generations for changed Images, Mesh geometry,
-and Object transforms. When Blender supplies update flags, an Object notification
-with geometry or shading set but no transform update is ignored: Blender also
-emits those flags for material changes, node changes, and derived selector
-reconciliation. Mesh data has its own generation, while Object transforms,
-material slots, modifiers, and other relevant metadata are observed separately.
-Mesh shading-only notifications are also ignored. Recovery and synchronization
-of the managed graph can emit these notifications.
+Object transforms and changes to evaluated geometry. Bake and Gizmo share
+the Object classifier. Plain meshes report their own geometry changes.
+Objects with modifiers or shape keys can change evaluated geometry even when
+their base mesh is unchanged. Shading-only notifications can come from
+selector reconciliation and leave the input intact. An incomplete update
+batch invalidates all tracked Bake sources, including pending work. A
+replacement ID behind the same route also invalidates the source receipt.
 
 After file load or undo, transient per-ID generations are rebaselined against
 the cheap persisted metadata. A matching receipt with no recorded source update
@@ -861,13 +874,23 @@ match a publication to that ticket and lease.
 
 The main-thread consumer resolves the requested scene, sets its requested
 frame and subframe, reconciles the affected Grade nodes, and waits for their
-preparations. It validates the exact Grade signature and current outputs, then
+preparations. Affected Only inspection temporarily selects the live branch
+without changing Use Bake. The host restores normal output under the graph
+writer and verifies the inspection control, actual Image and selectors,
+including both Color and Alpha in a Shader wrapper. Every frame requires
+fresh graph validation because a handler can modify a native selector
+without changing Grade settings. The consumer validates the exact Grade signature and current outputs, then
 reads the live Blender scene and time again before publishing. Publication
 rechecks that this remains the sole native evaluation and that no other host
 reader is active. Only a receipt for the active ticket with matching scene,
 time, and Grade signature releases the render. Any mismatch or failure
 enters `failed` with an error. The consumer attempts to install visible
-failure output before delivering the failed ticket. When a render lease
+failure output before delivering the failed ticket. This needs fresh
+exclusive access for the same parked ticket. Render and lifecycle repair
+both rescan the live readers and verify their error groups. An incomplete
+scan or a silent write failure permits one immediate retry. A failure to
+establish protection is reported and cannot release a successful frame.
+When a render lease
 ends, the gate invalidates and wakes any ticket bound to that lease.
 
 The foreground timer services render preflight before collecting compositor
@@ -925,7 +948,9 @@ An output-only change can leave input samples intact. A transform can be
 checked against a fresh route signature. Evaluated geometry changes such
 as shape-key edits can change pixel coverage while the base mesh stays
 identical. Those changes and incomplete observations invalidate captured
-pixels. Both Tone plots receive the same invalidation.
+pixels. Replacing an input with a same-named Blender ID retires the old
+capture and playback pin. Current or former outputs that also supply input
+pixels remain dependencies. Both Tone plots receive the same invalidation.
 
 After capture, one CPU worker applies the open Grade and node Output to the input
 pixels and re-encodes the resulting working RGB in the appearance chart. For

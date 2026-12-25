@@ -1330,6 +1330,35 @@ class PreparationRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.lane_busy(runtime.default_lane))
         self.assertFalse(runtime.is_running(first))
 
+    def test_serial_withdrawal_restarts_equal_demand_before_receipt(self):
+        runtime = self.runtime()
+        started = []
+
+        async def prepare(value):
+            started.append(value)
+            return value
+
+        runtime.register_async_lane(runtime.default_lane, prepare, serial=True)
+        source = object()
+        execute = runtime._execute
+
+        async def return_demand(snapshot):
+            if snapshot.payload != "original":
+                return await execute(snapshot)
+            # The queued task sees B at admission. A returns before the
+            # coordinator can consume the withdrawal of the original A.
+            runtime.request(source, "B", "superseded")
+            outcome = await execute(snapshot)
+            runtime.request(source, "A", "returning")
+            return outcome
+
+        with patch.object(runtime, "_execute", return_demand):
+            runtime.request(source, "A", "original")
+            receipt, = runtime.wait()
+        self.assertIsNone(receipt.error)
+        self.assertEqual((receipt.signature, receipt.prepared), ("A", "returning"))
+        self.assertEqual(started, ["returning"])
+
     def test_forgotten_host_request_is_removed_before_gpu_job_starts(self):
         created = []
 

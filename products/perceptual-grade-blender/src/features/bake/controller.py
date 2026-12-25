@@ -333,10 +333,12 @@ class BakeController:
 
     def write_receipt(self, node, signature, backend_signature=None,
                       source_invalidated=False):
-        write_metadata(((node, BAKE_NODE_SIGNATURE,
-                         None if signature is None else BakeReceipt(
-                             signature, backend_signature, source_invalidated,
-                         ).encode()),))
+        encoded = None if signature is None else BakeReceipt(
+            signature, backend_signature, source_invalidated,
+        ).encode()
+        write_metadata(((node, BAKE_NODE_SIGNATURE, encoded),))
+        if node.get(BAKE_NODE_SIGNATURE) != encoded:
+            raise RuntimeError("Could not verify Bake source receipt")
 
     def _image_metadata(self, image, route, result):
         return (
@@ -679,14 +681,16 @@ class BakeController:
             return
 
     def current_signature(self, node, route):
-        if not self.sources.matches(route["source_revisions"]):
+        key = ("request", node.as_pointer())
+        baseline = route["source_revisions"]
+        if self.sources.bindings.get(key) != baseline or not self.sources.matches(baseline):
             return None
         dependencies = []
         current = bake_routes.observe(
             node, route, dependencies=dependencies,
             call_site="bake_current_signature",
         )["route"]
-        if current is None or self.sources.changed(("request", node.as_pointer()), dependencies):
+        if current is None or self.sources.changed(key, dependencies):
             return None
         return current["request_signature"]
 
@@ -707,7 +711,9 @@ class BakeController:
             return None
         if track_sources:
             pointer = node.as_pointer()
-            if self.sources.source_changed(pointer, dependencies):
+            if self.sources.source_changed(
+                    pointer, dependencies,
+                    same_route=route["receipt_signature"] == self.receipt_signature(node)):
                 self._persist_source_change(node)
                 self.sources.bind(pointer, dependencies)
             elif pointer not in self.sources.bindings:
@@ -766,7 +772,7 @@ class BakeController:
                 self.ensure_wrapper(node)
             write_metadata(((node, BAKE_ERROR, None),))
             request_key = ("request", pointer)
-            self.sources.bind(request_key, dependencies)
+            self.sources.bind_snapshot(request_key, route["source_revisions"])
             try:
                 self.manager.request(
                     node, route, self._publish, self.current_signature,
@@ -888,8 +894,8 @@ class BakeController:
         else:
             self.queue_reconcile((node,))
 
-    def mark_sources(self, dependencies):
-        affected = self.sources.invalidate(dependencies)
+    def mark_sources(self, dependencies, *, complete=True):
+        affected = self.sources.invalidate(dependencies, complete=complete)
         self.pending_invalidations.update(key for key in affected if isinstance(key, int))
         if affected:
             self.ensure_timer()

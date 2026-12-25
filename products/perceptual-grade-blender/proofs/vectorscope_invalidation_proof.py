@@ -8,12 +8,26 @@ from src.features.vectorscope.policy.invalidation import (
     new,
     step,
     _impact,
+    replace_inputs,
+    output_only,
     object_update,
     reusable,
 )
 
 
 machine(State, Event, step, initializers=(new,))
+
+
+@claim
+def live_input_replacement_retires_previous_capture(matches: Optional[bool]) -> None:
+    assert replace_inputs(matches) == (matches == False)
+
+
+@claim
+def sampled_outputs_are_never_suppressed(pointer: Optional[int], sampled: bool) -> None:
+    ignored = output_only(pointer, sampled)
+    assert ignored is None or (ignored == pointer and not sampled)
+    assert (ignored is None) == (sampled or pointer is None)
 
 
 @claim
@@ -113,6 +127,13 @@ def cached_analysis_requires_the_entire_receipt(
 
 
 @witness
+def shared_output_can_invalidate_the_input_route() -> None:
+    ignored = output_only(31, True)
+    shared = Event("semantic", output_only=ignored == 31, shader=True)
+    assert step(new(), shared) == (State("route"), Effects())
+
+
+@witness
 def geometry_wins_over_a_later_route_edit() -> None:
     geometry = step(new(), Event("geometry", shader=True))[0]
     mixed = step(geometry, Event("semantic", shader=True))[0]
@@ -129,6 +150,16 @@ def unchanged_route_can_reuse_a_complete_analysis() -> None:
 @mutation(object_update, detects=(evaluated_geometry_requires_fresh_pixels,))
 def discard_deformation_flag(simple_mesh: bool) -> None:
     change(not simple_mesh, to=False)
+
+
+@mutation(replace_inputs, detects=(live_input_replacement_retires_previous_capture,))
+def trust_unchanged_semantic_route(same_ids: Optional[bool]) -> None:
+    change(same_ids is not None and not same_ids, to=False)
+
+
+@mutation(output_only, detects=(sampled_outputs_are_never_suppressed,))
+def suppress_shared_output(used_as_input: bool) -> None:
+    change(used_as_input, to=False)
 
 
 @mutation(_impact, detects=(incomplete_updates_force_recapture,))
