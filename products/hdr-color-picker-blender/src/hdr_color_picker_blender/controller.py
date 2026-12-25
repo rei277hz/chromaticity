@@ -9,13 +9,16 @@ from ..blender_runtime.execution.contracts import JobSpec
 @dataclass(frozen=True)
 class SliceIdentity:
     lightness: float
-    full_rec2020: bool
+    mode: str
     width: int = 160
     height: int = 160
 
     def inputs(self):
-        return dict(j=self.lightness, width=self.width, height=self.height,
-                    full_rec2020=self.full_rec2020)
+        return dict(j=self.lightness, width=self.width, height=self.height, mode=self.mode)
+
+    @classmethod
+    def from_settings(cls, settings):
+        return cls(float(settings.lightness), settings.mode)
 
 
 class Controller:
@@ -32,32 +35,40 @@ class Controller:
         self.view = None
         self.identity = None
         self.pending = None
-        self.message = ''
+        self.message = None
         self.gpu_failed = False
         self.failure = None
         self.view_failure = None
+
+    def _discard_slice(self):
+        if self.pending is not None:
+            self.pending.cancel()
+        self.pending = None
+        self.identity = None
+        self.texture_ref = None
+        self.slice_pixels = None
+
+    def slice_changed(self, settings, window_manager):
+        if self.identity is not None and SliceIdentity.from_settings(settings) != self.identity:
+            self._discard_slice()
+            self.native_preview.update(window_manager, None, None, None)
 
     def reset(self):
         if self.closed:
             return
         self.native_preview.close()
         self.renderer.reset()
-        if self.pending is not None:
-            self.pending.cancel()
-            self.pending = None
+        self._discard_slice()
         if self.view is not None:
             self.view.close()
         self.view = None
-        self.identity = None
-        self.texture_ref = None
-        self.slice_pixels = None
         self.arena.begin()
         self.arena.native_replaced()
         self.arena.recovered(self.arena.state.token)
         self.gpu_failed = False
         self.failure = None
         self.view_failure = None
-        self.message = ''
+        self.message = None
 
     def require_view(self, scene, window=None):
         """Prepare the real presentation before admitting interaction or writes."""
@@ -89,21 +100,18 @@ class Controller:
     def update(self, scene, settings, window=None):
         self.app.drain_finalizers()
         view_key = display.signature(scene, window)
-        identity = SliceIdentity(float(settings.lightness), bool(settings.full_rec2020))
+        identity = SliceIdentity.from_settings(settings)
+        if identity != self.identity:
+            self._discard_slice()
         if self.failure == (view_key, identity):
             return False
         self.require_view(scene, window)
         if identity != self.identity:
-            if self.pending is not None:
-                self.pending.cancel()
-            self.pending = None
             self.identity = identity
-            self.texture_ref = None
-            self.slice_pixels = None
             if not self.gpu_failed:
                 try:
                     self._upload(self.renderer.render_slice(**identity.inputs()))
-                    self.message = ''
+                    self.message = None
                     return True
                 except Exception:
                     logging.getLogger(__name__).exception('Picker GPU slice failed; using CPU helper')
@@ -113,11 +121,12 @@ class Controller:
                                                        key=identity.inputs()))
             self.message = 'Preparing color slice…'
         if self.pending is not None:
+            handle = self.pending
             self.app.execution.get_runtime().poll()
-            if self.pending.done():
-                handle, self.pending = self.pending, None
+            if self.pending is handle and self.identity == identity and handle.done():
+                self.pending = None
                 self._upload(handle.result())
-                self.message = ''
+                self.message = None
         return True
 
     def _upload(self, rgba):
@@ -168,16 +177,10 @@ class Controller:
         except Exception as exc:
             self.message = str(exc)
             try:
-                self.failure = (display.signature(scene, window),
-                                SliceIdentity(float(settings.lightness), bool(settings.full_rec2020)))
+                self.failure = (display.signature(scene, window), SliceIdentity.from_settings(settings))
             except Exception:
                 self.failure = None
-            if self.pending is not None:
-                self.pending.cancel()
-                self.pending = None
-            self.texture_ref = None
-            self.slice_pixels = None
-            self.identity = None
+            self._discard_slice()
         return False
 
     def close(self):

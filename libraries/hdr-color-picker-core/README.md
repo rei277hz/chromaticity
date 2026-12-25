@@ -1,47 +1,41 @@
 # HDR picker numerical core
 
-`color_tools.hdr_color_picker_core` owns the picker coordinate model, controls,
-and authoring rules. Its fixed ACES 2 HDR Rec.2020 forward/inverse profile is
-shared from `color_tools.color_core.aces2`. It depends on `color-core` and
-NumPy. The Blender GPU renderer, display processor and brush adapters are in
-`hdr-color-picker-blender`.
+`color_tools.hdr_color_picker_core` decodes the web picker's modCAM16-HK
+coordinates into XYZ-D65. It checks the selected linear RGB cube and maps
+valid picks to scene-linear ACEScg with Bradford adaptation. The five modes
+share the same coordinate system. Each mode specifies an RGB basis and channel
+limit for cube membership. The Blender adapter handles display transforms and
+brush assignment.
 
-`//libraries/hdr-color-picker-core/tests:math` checks the current coordinate
-mapping, appearance round trips, D65 center, lightness independence, and
-independent ACES transform references. The historical picker vectors in
-`tests/fixtures/legacy_rust.json` are archived; they describe the superseded
-finite log-radius mapping and are not current coordinate conformance data.
-Their old generator has been removed.
+`//libraries/hdr-color-picker-core/tests:math` checks coordinate parity with
+the independent web reference, round trips, and all five gamut boundaries.
+The fixtures in `tests/fixtures/legacy_rust.json` archive the earlier
+finite log-radius mapping.
 
-## Saturation radius
+## Coordinates
 
-The current mapping is `u = s / K`, `t = u + A*u^3`,
-`r = t / sqrt(1 + t^2)`. The `radius_fit.json` report from
-`//libraries/hdr-color-picker-core:radius_fit` gives `K = 34.09902169100728`
-and `A = 0`. The curve is C2-smooth at neutral; finite saturation maps inside the
-unit circle, whose edge represents infinite saturation and is rejected by the
-decoder. The mapping preserves the D65 neutral center, and its radius is
-independent of J′.
+Lightness is absolute `J_HK`, with the 203-nit reference white at 100. The
+disk uses centered Cartesian coordinates `(-r sin(h), r cos(h))`, where
+`r = s / hypot(k, s)`, raw saturation `s = C / |J_A|`, and
+`k = 34.09902169100728 / 75`. The D65 neutral lies at the center. Hue and raw
+saturation are independent of lightness. The decoder rejects the unit-circle
+rim, which represents infinite saturation.
 
-`tools/fit_radius.py` and `//libraries/hdr-color-picker-core:radius_fit` are
-the current fitting tool and Buck2 target. The fitter uses deterministic RGB
-endpoint pairs with 70% Rec.709 SDR, 20% P3 HDR, and 10% Rec.2020 HDR weights,
-then scores equal-step CAM16-UCS distances along linear J′/x′/y′ interpolation.
-The generated JSON report records the input workload, optimizer settings,
-parameters, and held-out scores. No archived fixture-generation command is
-part of the current workflow.
+## Radius fit provenance
 
-Reproduce the fit and audit report with:
+The original fit expressed saturation in units of `75 * s` and chose
+`K = 34.09902169100728` with no cubic term. The deployed scale `k` expresses
+the same curve in raw saturation units. `tools/fit_radius.py` reproduces the
+original fit using deterministic RGB endpoint pairs with 70% Rec.709 SDR,
+20% P3 HDR, and 10% Rec.2020 HDR weights. The report records the workload,
+optimizer settings, and held-out CAM16-UCS interpolation scores.
 
 ```sh
-buck2 build //libraries/hdr-color-picker-core:radius_fit
+buck2 build --remote-only //libraries/hdr-color-picker-core:radius_fit
 ```
 
-The workload samples D65 linear RGB cubes: Rec.709 `[0,1]` for SDR,
-Display-P3 `[0,10]` for HDR, and Rec.2020 `[0,10]` for HDR. XYZ is divided by
-2.03 in the picker model, and the HDR cap is 1000 nits.
 `//libraries/hdr-color-picker-core/tests:radius_fit` checks the generated
-report against the runtime mapping.
+report and the rescaled runtime constant.
 
-See [GOAL.md](GOAL.md) for the scope and acceptance criteria and
-[CHECKLIST.md](CHECKLIST.md) for the implementation status.
+See [GOAL.md](GOAL.md) and [CHECKLIST.md](CHECKLIST.md) for the original fit's
+scope and acceptance criteria.

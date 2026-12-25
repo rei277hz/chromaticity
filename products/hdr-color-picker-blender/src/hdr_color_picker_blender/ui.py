@@ -1,19 +1,39 @@
-"""Persistent viewport picker; edits stay in preview until explicit confirmation."""
+"""Persistent viewport picker with deferred brush confirmation."""
+import math
+from types import SimpleNamespace
+
 import bpy
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty
+
 from . import brush, display
+from .controller import SliceIdentity
 from .. import hdr_color_picker_core as model
 
 _PROPERTY = 'hdr_color_picker_settings'
 _BOUNDARIES = ('undo_pre', 'redo_pre', 'load_pre')
 
 
-from types import SimpleNamespace
-
-
 def create_ui(session):
     native_marker = None
+    # Blender supplies the enum's integer value to its custom getter and setter.
+    # Keep it for this enable cycle, independently of the current file and view.
+    mode_number: int | None = None
+
+    def _default_mode():
+        try:
+            space = display.working_space()
+        except display.DisplayUnavailable:
+            space = None
+        mode = model.ACESCG if space == 'ACEScg' else model.REC709_SDR
+        return model.MODES[mode].number
+
+    def _mode_get(self):
+        return _default_mode() if mode_number is None else mode_number
+
+    def _mode_set(self, value):
+        nonlocal mode_number
+        mode_number = value
 
     def _settings(context):
         return getattr(context.window_manager, _PROPERTY)
@@ -31,10 +51,51 @@ def create_ui(session):
                 target[1].tag_redraw()
 
 
+    def _slice_changed(self, context):
+        controller = session.current_controller()
+        if controller is not None:
+            controller.slice_changed(self, context.window_manager)
+        _redraw(self, context)
+
+
     def _visibility(self, context):
-        if not self.visible:
+        nonlocal mode_number
+        if self.visible:
+            if mode_number is None:
+                mode_number = _default_mode()
+        else:
             session.reset()
         _redraw(self, context)
+
+
+    def _lightness_get(self):
+        return float(self.get('_hdr_picker_j_hk', model.REFERENCE_WHITE_J))
+
+
+    def _lightness_set(self, value):
+        if math.isfinite(value):
+            self['_hdr_picker_j_hk'] = min(max(value, 0.0), model.j_hk_max(self.mode))
+
+
+    def _slider_get(self):
+        maximum = model.j_hk_max(self.mode)
+        return min(1.0, math.log1p(max(0.0, self.lightness) / 100.0) / math.log1p(maximum / 100.0))
+
+
+    def _slider_set(self, position):
+        maximum = model.j_hk_max(self.mode)
+        if math.isfinite(position):
+            self.lightness = (maximum if position >= 1.0 else
+                              100.0 * math.expm1(max(0.0, position) * math.log1p(maximum / 100.0)))
+
+
+    def _pick(settings):
+        return model.evaluate(settings.lightness, settings.x, settings.y, settings.mode)
+
+
+    def _drag_identity(context, settings):
+        return (brush.capture(context), display.signature(context.scene, context.window),
+                SliceIdentity.from_settings(settings))
 
 
     def _applicable(context):
@@ -47,12 +108,20 @@ def create_ui(session):
 
     class HDRPickerSettings(bpy.types.PropertyGroup):
         visible: BoolProperty(name='Show Color Picker', default=False, update=_visibility)
-        lightness: FloatProperty(name='J′', description='Normalized HK lightness', default=model.REFERENCE_WHITE_J,
-                                 min=0, max=1, update=_redraw)
-        x: FloatProperty(name='x′', default=.5, min=0, max=1, update=_redraw)
-        y: FloatProperty(name='y′', default=.5, min=0, max=1, update=_redraw)
-        full_rec2020: BoolProperty(name='Rec.2020 gamut', description='Disable to restrict authoring to P3',
-                                  default=True, update=_redraw)
+        mode: EnumProperty(name='Picking Mode', items=[
+            (name, value.label, f'Pick in the {value.label.removeprefix("Direct ")} linear RGB cube',
+             0, value.number)
+            for name, value in model.MODES.items()], default=model.REC709_SDR,
+            get=_mode_get, set=_mode_set, update=_slice_changed)
+        lightness: FloatProperty(name='J_HK', description='Absolute lightness, with 203-nit appearance white at 100',
+                                 min=0, max=max(model.j_hk_max(mode) for mode in model.MODES),
+                                 precision=2, default=model.REFERENCE_WHITE_J,
+                                 get=_lightness_get, set=_lightness_set, update=_slice_changed)
+        lightness_slider: FloatProperty(name='J_HK ruler', description='Logarithmic lightness range of the selected cube',
+                                        min=0, max=1, subtype='FACTOR',
+                                        get=_slider_get, set=_slider_set)
+        x: FloatProperty(name='Disk X', default=0, min=-1, max=1, update=_redraw)
+        y: FloatProperty(name='Disk Y', default=0, min=-1, max=1, update=_redraw)
 
 
     class HDRPICKER_OT_confirm(bpy.types.Operator):
@@ -71,9 +140,9 @@ def create_ui(session):
             try:
                 # Fidelity is a gate for both interaction and writing.
                 session.controller().require_view(context.scene, context.window)
-                pick = model.evaluate(settings.lightness, settings.x, settings.y, settings.full_rec2020)
+                pick = _pick(settings)
                 if not pick.valid:
-                    raise brush.BrushUnavailable('Choose a color inside the authoring gamut')
+                    raise brush.BrushUnavailable('Choose a color inside the selected RGB cube')
                 brush.commit(context, brush.capture(context), pick.acescg)
             except (brush.BrushUnavailable, display.DisplayUnavailable) as exc:
                 self.report({'WARNING'}, str(exc))
@@ -110,15 +179,15 @@ def create_ui(session):
             settings = _settings(context)
             if self.preset == 'BRUSH':
                 try:
-                    code, valid = model.from_acescg(brush.current_acescg(context))
+                    code, valid = model.from_acescg(brush.current_acescg(context), settings.mode)
                     if not valid:
-                        self.report({'WARNING'}, 'The brush color is outside the picker domain')
+                        self.report({'WARNING'}, 'The brush color is unavailable in the selected RGB cube')
                         return {'CANCELLED'}
                 except brush.BrushUnavailable as exc:
                     self.report({'WARNING'}, str(exc))
                     return {'CANCELLED'}
             else:
-                code = (model.REFERENCE_WHITE_J if self.preset == 'WHITE' else 0., .5, .5)
+                code = (model.REFERENCE_WHITE_J if self.preset == 'WHITE' else 0., 0., 0.)
             settings.lightness, settings.x, settings.y = code
             return {'FINISHED'}
 
@@ -138,42 +207,40 @@ def create_ui(session):
             if not session.controller().draw(context.scene, settings, self._origin, self._size,
                                              context.window):
                 return
-            x = self._origin[0] + settings.x*self._size[0]
-            y = self._origin[1] + settings.y*self._size[1]
+            x = self._origin[0] + (settings.x + 1) * self._size[0] / 2
+            y = self._origin[1] + (settings.y + 1) * self._size[1] / 2
             _crosshair(x, y)
 
         def test_select(self, context, location):
-            x, y = location
             ox, oy = self._origin
             w, h = self._size
-            return 0 if ox <= x <= ox+w and oy <= y <= oy+h else -1
+            x, y = 2 * (location[0] - ox) / w - 1, 2 * (location[1] - oy) / h - 1
+            return 0 if math.hypot(x, y) < 1 else -1
 
         def _preview(self, context, event):
             settings = _settings(context)
             ox, oy = self._origin
             w, h = self._size
-            settings.x = min(1, max(0, (event.mouse_region_x-ox)/w))
-            settings.y = min(1, max(0, (event.mouse_region_y-oy)/h))
-            context.area.tag_redraw()
+            x = min(1, max(-1, 2 * (event.mouse_region_x - ox) / w - 1))
+            y = min(1, max(-1, 2 * (event.mouse_region_y - oy) / h - 1))
+            settings.x, settings.y = x, y
 
         def invoke(self, context, event):
             settings = _settings(context)
             self._initial = (settings.x, settings.y)
-            self._active = False
+            self._drag = None
             try:
-                self._brush = brush.capture(context)
-                self._view = display.signature(context.scene, context.window)
+                identity = _drag_identity(context, settings)
                 session.controller().require_view(context.scene, context.window)
             except (brush.BrushUnavailable, display.DisplayUnavailable):
                 return {'CANCELLED'}
-            self._active = True
+            self._drag = identity
             self._preview(context, event)
             return {'RUNNING_MODAL'}
 
         def modal(self, context, event, tweak):
             try:
-                if (brush.capture(context) != self._brush
-                        or display.signature(context.scene, context.window) != self._view):
+                if _drag_identity(context, _settings(context)) != self._drag:
                     return {'CANCELLED'}
             except (brush.BrushUnavailable, display.DisplayUnavailable):
                 return {'CANCELLED'}
@@ -181,20 +248,19 @@ def create_ui(session):
             return {'RUNNING_MODAL'}
 
         def exit(self, context, cancel):
-            if not getattr(self, '_active', False):
+            identity = getattr(self, '_drag', None)
+            if identity is None:
                 return
-            self._active = False
+            self._drag = None
             settings = _settings(context)
-            if cancel:
-                settings.x, settings.y = self._initial
-            else:
+            if not cancel:
                 try:
-                    if (brush.capture(context) != self._brush
-                            or display.signature(context.scene, context.window) != self._view):
+                    if _drag_identity(context, settings) == identity:
+                        bpy.ops.hdr_color_picker.confirm('EXEC_DEFAULT')
                         return
-                    bpy.ops.hdr_color_picker.confirm('EXEC_DEFAULT')
                 except (brush.BrushUnavailable, display.DisplayUnavailable):
                     pass
+            settings.x, settings.y = self._initial
 
 
     class HDRPICKER_GGT_picker(bpy.types.GizmoGroup):
@@ -223,31 +289,36 @@ def create_ui(session):
             layout = self.layout
             settings = _settings(context)
             layout.prop(settings, 'visible')
-            layout.prop(settings, 'lightness')
-            row = layout.row(align=True)
-            row.prop(settings, 'x')
-            row.prop(settings, 'y')
-            layout.prop(settings, 'full_rec2020')
             layout.operator('hdr_color_picker.open_native_preview')
+            if not settings.visible:
+                return
+            layout.prop(settings, 'mode')
+            layout.prop(settings, 'lightness_slider', slider=True)
+            layout.prop(settings, 'lightness')
+            if settings.lightness > model.j_hk_max(settings.mode):
+                layout.label(text='J_HK exceeds this ruler', icon='INFO')
             row = layout.row(align=True)
             for preset, label in [('WHITE','White'), ('BLACK','Black'), ('BRUSH','Brush')]:
                 row.operator('hdr_color_picker.preset', text=label).preset = preset
-            pick = model.evaluate(settings.lightness, settings.x, settings.y, settings.full_rec2020)
+            pick = _pick(settings)
+            hue, saturation = model.disk_hue_saturation(settings.x, settings.y)
+            if math.isfinite(saturation):
+                hue_text = f'{math.degrees(hue) % 360:.2f}°' if saturation > 0 else '—'
+                layout.label(text=f'Hue  {hue_text}')
+                layout.label(text=f'Raw saturation  {saturation:.5g}')
             if pick.valid:
-                layout.label(text='ACEScg  ' + '  '.join(f'{v:.4g}' for v in pick.acescg))
+                layout.label(text='Linear RGB  ' + '  '.join(f'{v:.5g}' for v in pick.rgb))
             else:
-                layout.label(text='Outside authoring gamut', icon='ERROR')
+                layout.label(text='Unavailable in selected cube', icon='ERROR')
             row = layout.row()
             row.enabled = pick.valid and _applicable(context)
             row.operator('hdr_color_picker.confirm')
-            message = session.controller().message
-            if message:
-                layout.label(text=message, icon='INFO')
+            if settings.visible:
+                layout.label(text='Viewport preview limited to SDR range', icon='INFO')
             controller = session.current_controller()
             if controller is not None:
-                view = controller.view
-                if view is not None and (view.identity.display != 'sRGB' or context.window.support_hdr_color):
-                    layout.label(text='Viewport preview limited to SDR range', icon='INFO')
+                if controller.message:
+                    layout.label(text=controller.message, icon='INFO')
                 native_status = controller.native_preview.status(context.window_manager)
                 if native_status:
                     layout.label(text=native_status, icon='INFO')
@@ -281,7 +352,10 @@ def create_ui(session):
         if target is None or context.area != target[1] or context.space_data.image is None:
             return
         settings = _settings(context)
-        x, y = context.region.view2d.view_to_region(settings.x, settings.y, clip=False)
+        if controller.identity != SliceIdentity.from_settings(settings):
+            return
+        x, y = context.region.view2d.view_to_region((settings.x + 1) / 2,
+                                                    (settings.y + 1) / 2, clip=False)
         _crosshair(x, y)
 
 

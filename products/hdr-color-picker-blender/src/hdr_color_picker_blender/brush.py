@@ -50,8 +50,9 @@ def commit(context, identity, acescg):
     if capture(context) != identity:
         raise BrushUnavailable('The active brush or its color changed; reopen the picker')
     from mathutils import Color
-    color = Color(acescg).from_acescg_to_scene_linear()
-    if not all(math.isfinite(v) and v >= 0 for v in color):
-        raise BrushUnavailable('This color cannot be stored by the active working space')
     _, brush = _borrow(context)
+    color = Color(acescg).from_acescg_to_scene_linear()
+    limits = brush.bl_rna.properties['color']
+    if not all(math.isfinite(v) and max(0., limits.hard_min) <= v <= limits.hard_max for v in color):
+        raise BrushUnavailable('This color cannot be stored by the active working space')
     brush.color = color

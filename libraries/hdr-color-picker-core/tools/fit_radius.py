@@ -1,4 +1,4 @@
-"""Fit the current compact saturation radius from deterministic RGB workloads."""
+"""Reproduce the historical compact saturation radius fit."""
 from __future__ import annotations
 
 import argparse
@@ -9,16 +9,11 @@ from pathlib import Path
 import numpy as np
 
 from color_tools.color_core.linear import rgb_to_xyz
-from color_tools.hdr_color_picker_core import (
-    PICKER_J_PEAK,
-    XYZ_TO_P3,
-    _radius_from_saturation,
-    _saturation_from_radius,
-    _xyz_to_jsh,
-)
+from color_tools.hdr_color_picker_core import XYZ_TO_P3, _appearance as _xyz_appearance
 
 
 REFERENCE_SCALE = 2.03
+PICKER_J_PEAK = 217.2768649129496
 SEED = 20260912
 TRAIN_COUNT = 5000
 VALIDATION_COUNT = 5000
@@ -39,6 +34,25 @@ GAMUTS = (
 )
 
 
+def _radius_from_saturation(saturation, k, cubic):
+    with np.errstate(all="ignore"):
+        log_u = np.log(saturation) - np.log(k)
+        log_t = log_u if cubic == 0 else np.logaddexp(log_u, np.log(cubic) + 3.0*log_u)
+        small = np.exp(log_t)
+        radius = np.where(log_t < 0,
+                          small / np.hypot(1.0, small),
+                          1.0 / np.sqrt(1.0 + np.exp(-2.0*log_t)))
+    return np.minimum(np.where(saturation == 0, 0.0, radius), np.nextafter(1.0, 0.0))
+
+
+def _saturation_from_radius(radius, k, cubic):
+    t = radius / np.sqrt((1.0-radius)*(1.0+radius))
+    if cubic == 0:
+        return k*t
+    scale = np.sqrt(3.0*cubic)
+    return k*((2.0/scale)*np.sinh(np.arcsinh(1.5*scale*t)/3.0))
+
+
 def _counts(count):
     rec709 = int(round(count * 0.70))
     p3 = int(round(count * 0.20))
@@ -47,7 +61,11 @@ def _counts(count):
 
 def _appearance(rgb, matrix):
     xyz = (rgb @ matrix.T) / REFERENCE_SCALE
-    jhk, saturation, hue, _ = _xyz_to_jsh(xyz)
+    lightness, chroma, hue = _xyz_appearance(xyz)
+    # Preserve the scaling and arithmetic used for the original fit.
+    jhk = np.sqrt(np.maximum(lightness*lightness+66*chroma, 0))
+    ja = np.sqrt(np.maximum(jhk*jhk-66*chroma, 0))
+    saturation = np.divide(.525*chroma, .007*ja, out=np.zeros_like(chroma), where=ja > 0)
     valid = (np.isfinite(jhk) & (jhk >= 0.0) & (jhk <= PICKER_J_PEAK)
              & np.isfinite(saturation) & (saturation >= 0.0) & np.isfinite(hue))
     return np.column_stack((jhk, saturation, hue)), valid

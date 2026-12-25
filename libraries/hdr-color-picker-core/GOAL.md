@@ -1,5 +1,8 @@
 # Picker Saturation Radius Goal
 
+This document records the original radius-fitting work. The [core README](README.md)
+describes the current picker coordinates and gamut rules.
+
 Give the HDR color picker a future-proof radial coordinate for modCAM16-HK
 saturation. Every finite saturation must map inside the unit circle so that the
 control remains usable as supported color gamuts grow. The D65 reference white
@@ -7,7 +10,7 @@ stays at the center, and the radial coordinate remains independent of lightness.
 
 Fit the radial curve to support even perceived pacing when interpolating
 J′/x′/y′. The fitting workload represents achievable linear Rec.709 SDR, P3 HDR,
-and Rec.2020 HDR colors rather than unreachable model-coordinate samples.
+and Rec.2020 HDR colors.
 
 ## Acceptance
 
@@ -27,8 +30,7 @@ and Rec.2020 HDR colors rather than unreachable model-coordinate samples.
 
 ## Tool status
 
-- Current: `tools/fit_radius.py`, exposed as
+- Reproduce the fit with `tools/fit_radius.py`, exposed as
   `//libraries/hdr-color-picker-core:radius_fit`.
-- Archived: `tests/fixtures/legacy_rust.json`, which records the old finite
-  log-radius picker coordinates and source hashes. Its fixture generator has
-  been removed; the archived coordinates do not define current behavior.
+- `tests/fixtures/legacy_rust.json` archives the old finite log-radius picker
+  coordinates and source hashes.

@@ -17,16 +17,17 @@ inputs and requires proofs bound to the shipped policy sources.
 Unsafe paths, destination conflicts, missing or altered source members,
 and build/proof payloads reject the archive. The ZIP contains private dependency
 packages and product resources. The picker has no runtime JSON resources.
-Archive integrity checks establish what is shipped, not its native correctness.
+Archive integrity checks establish what is shipped. Native integration tests
+cover Blender behavior separately.
 
-Picker math tests retain archived Rust output only for independent ACES2
-forward-transform references; archived radial coordinates do not define the
-current mapping. Current coordinate behavior is checked with round trips,
-lightness independence, the D65 center, and the Buck2 fit report. GPU
-conformance and installed Blender tests separately exercise display conversion,
-brush writes, workers and independent extension lifecycles. Driver lifetimes,
-Python finalizer scheduling and Blender internals remain beyond those finite
-tests. Grade's Lean proofs apply to A02_1000. The picker uses a separate color model.
+Picker math tests compare against the web picker's independent appearance
+reference and check all five linear RGB cubes, the D65 center, and coordinate
+round trips. A separate radius-fit test checks the provenance of the saturation
+scale. GPU conformance and installed Blender tests exercise slice computation,
+the active display conversion, brush writes, workers, and independent extension
+lifecycles. Driver lifetimes, Python finalizer scheduling, and Blender internals
+remain beyond those finite tests. Grade's Lean proofs apply to A02_1000. The
+picker uses a separate color model.
 
 The picker ships the Blender host's private actor runtime. Its lifecycle
 coordinator runs the policy in `blender_runtime/coordinators/lifecycle.py`.
