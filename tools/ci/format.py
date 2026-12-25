@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Check or fix Perceptual Grade formatting, then lint the product's Starlark."""
+"""Check or fix Perceptual Grade formatting and lint its Python proofs and Starlark."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = Path("products/perceptual-grade-blender")
+PROOFS = PRODUCT / "proofs"
 VERSION_REGISTRY = Path("products/versions.toml")
 TAPLO_CONFIG = Path(__file__).resolve().with_name("taplo.toml")
 EXCLUDED_DIRECTORIES = {
@@ -21,7 +21,7 @@ EXCLUDED_DIRECTORIES = {
 
 def inventory():
     files = repository_files()
-    groups = {"build": [], "starlark": [], "toml": [], "json": []}
+    groups = {"build": [], "starlark": [], "toml": [], "proofs": []}
     for name in sorted(files):
         path = Path(name)
         if ((not path.is_relative_to(PRODUCT) and path != VERSION_REGISTRY)
@@ -34,8 +34,8 @@ def inventory():
             groups["starlark"].append(name)
         elif path.suffix == ".toml" or path.name.endswith(".toml.in"):
             groups["toml"].append(name)
-        elif path.suffix == ".inv":
-            groups["json"].append(name)
+        elif path.is_relative_to(PROOFS) and path.name.endswith("_proof.py"):
+            groups["proofs"].append(name)
     if not any(groups.values()):
         raise ValueError(f"No formatting files found in {PRODUCT}; refusing an empty formatting check")
     return groups
@@ -101,46 +101,12 @@ def run(command):
     return subprocess.run(command, cwd=ROOT, env=env).returncode
 
 
-def canonical_json(contents):
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"duplicate key {key!r}")
-            result[key] = value
-        return result
-
-    def reject_constant(value):
-        raise ValueError(f"nonfinite number {value}")
-
-    value = json.loads(contents, object_pairs_hook=unique_object, parse_constant=reject_constant)
-    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-
-
-def format_json(paths, *, fix=False):
-    failed = False
-    for name in paths:
-        path = ROOT / name
-        try:
-            contents = path.read_bytes()
-            formatted = canonical_json(contents.decode("utf-8")).encode("utf-8")
-            if formatted != contents:
-                if fix:
-                    path.write_bytes(formatted)
-                else:
-                    print(f"{name}: JSON formatting differs. Run buck2 run //tools/ci:format -- --fix", file=sys.stderr)
-                    failed = True
-        except (OSError, ValueError, UnicodeError) as error:
-            print(f"{name}: cannot format JSON: {error}", file=sys.stderr)
-            failed = True
-    return int(failed)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fix", action="store_true", help="apply formatting before linting")
     parser.add_argument("--buildifier", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--taplo", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("--ruff", required=True, help=argparse.SUPPRESS)
     args = parser.parse_args()
     groups = inventory()
     mode = "fix" if args.fix else "check"
@@ -153,14 +119,22 @@ def main():
     if groups["toml"]:
         results.append(run([args.taplo, "fmt", "--config", str(TAPLO_CONFIG),
                             *([] if args.fix else ["--check"]), *groups["toml"]]))
-    results.append(format_json(groups["json"], fix=args.fix))
+    if groups["proofs"]:
+        # Explicit paths and isolated settings keep user configuration and
+        # unrelated Python sources out of both checks.
+        options = ["--isolated", "--no-cache", "--line-length", "100"]
+        results.append(run([args.ruff, "format", *options,
+                            *([] if args.fix else ["--check"]), *groups["proofs"]]))
+        # Proofs distinguish an optional False effect from an absent effect.
+        # Replacing "value == False" with "not value" loses that distinction.
+        results.append(run([args.ruff, "check", *options, "--ignore", "E712", *groups["proofs"]]))
     lint_paths = [name for name in groups["starlark"] if Path(name).suffix in {".bzl", ".bxl"}]
     if lint_paths:
         results.append(run([tool("buck2"), "starlark", "lint", *lint_paths]))
     print(
         f"Formatting {'fix' if args.fix else 'check'} for {PRODUCT} and product metadata: "
         f"{len(groups['build'])} Buck files, {len(groups['starlark'])} Starlark/package files, "
-        f"{len(groups['toml'])} TOML files, {len(groups['json'])} .inv files as JSON. "
+        f"{len(groups['toml'])} TOML files, {len(groups['proofs'])} Python proofs. "
         f"Starlark lint: {len(lint_paths)} files."
     )
     return 1 if any(results) else 0

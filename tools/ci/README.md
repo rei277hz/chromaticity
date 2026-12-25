@@ -40,28 +40,27 @@ that metadata without requiring worker Internet access.
 
 ## Lint and local formatting
 
-The shared `//tools/ci:format` runner is the single formatting and Starlark lint
-entry point for CI and local work. It checks the product's maintained
-Buck/Starlark files and TOML with pinned Buildifier and Taplo versions, formats
-`.inv` requirements as JSON, and runs Buck's Starlark linter. Separate CI gates
-validate the target graph and CI target selection. It does not run
-repository-wide formatting or npm/Rust dependency freshness checks.
+The shared `//tools/ci:format` runner checks formatting and runs Ruff and Buck's
+Starlark linter in CI and locally. Under `products/perceptual-grade-blender`, Buildifier
+formats `BUCK`, `BUCK_TREE`, `PACKAGE`, `.bzl` and `.bxl` files, including the
+reviewed proof inventory in `proofs/inventory.bzl`. Taplo formats TOML
+configuration, `.toml.in` templates and the shared `products/versions.toml`
+registry. Ruff formats and lints only `*_proof.py` files under the product's
+`proofs/` directory. This includes new, untracked proofs. Runtime Python,
+tests, other products and JSON files stay outside this Python check.
 
-**Formatting does not cover Rust, Python, or other program source files.** The
-maintained `BUCK`, `PACKAGE`, `.bzl`, and `.bxl` files, TOML configuration, and
-`.inv` requirements under `products/perceptual-grade-blender` are included.
-The shared `products/versions.toml` registry and the product's `.toml.in`
-templates are checked with the same pinned Taplo version.
-Requirements use two-space JSON indentation and a trailing newline; invalid JSON
-and duplicate keys are rejected. The formatter has the same fixed product scope
-when invoked locally. Files ending in `.json` are outside its scope.
+The proof formatter uses a line length of 100 and isolated settings. Ruff
+rule E712 is disabled because a policy effect can be `Optional[bool]`.
+The assertion `value == False` must reject `None`. The `--fix` option applies
+formatting and reports any remaining lint errors without rewriting assertions
+to satisfy lint rules.
 
 Run the same Buck2 command locally from a Git or Sapling working copy root. Buck2
-resolves checksum-pinned Buildifier and Taplo inputs for the shared runner.
+resolves checksum-pinned Buildifier, Ruff and Taplo inputs for the shared runner.
 
 ```sh
 buck2 run //tools/ci:format --
-# Apply Buck/Starlark, TOML, and .inv formatting for the extension:
+# Apply Buck, Starlark, TOML and Python proof formatting for the extension
 buck2 run //tools/ci:format -- --fix
 ```
 
@@ -69,7 +68,10 @@ buck2 run //tools/ci:format -- --fix
 
 [The CI selection](targets.json) builds `:verify_policies`, `:a02_proof`
 and `:extension`. The first two check the runtime policies and the Lean
-proofs for the A02_1000 equations. The selected tests cover Grade preparation,
+proofs for the A02_1000 equations. The CI selection check requires every
+declared Grade proof in both `:verify_policies` and `:policy_evidence`, and
+requires the extension to consume that evidence bundle. This covers distinct
+proofs for the same policy source. The selected tests cover Grade preparation,
 CPU and GPU behavior, packaging and installation. Native Blender tests
 exercise render preflight, continuous slider dragging, undo, image saving
 and Stack preparation.
