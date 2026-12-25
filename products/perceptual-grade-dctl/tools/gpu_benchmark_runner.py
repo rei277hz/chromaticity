@@ -137,11 +137,13 @@ def _read(gl, texture, points):
 
 def compute(gl, frame, shaders, uniforms, points, warmups, samples_per_workload):
     height, width, _ = frame.shape
-    textures = (ct.c_uint * 3)()
+    variants = ("direct", "matrix")
+    textures = (ct.c_uint * 4)()
     gl.glCreateTextures(0x0DE1, len(textures), textures)  # GL_TEXTURE_2D
     for texture in textures:
         gl.glTextureStorage2D(texture, 1, RGBA32F, width, height)
-    xyz, chart, output = textures
+    xyz, direct_chart, matrix_chart, output = textures
+    chart_textures = {"direct": direct_chart, "matrix": matrix_chart}
     gl.glTextureSubImage2D(xyz, 0, 0, 0, width, height, RGBA, FLOAT, frame.ctypes.data)
     _check(gl)
     input_width = width
@@ -166,34 +168,33 @@ def compute(gl, frame, shaders, uniforms, points, warmups, samples_per_workload)
         _check(gl)
         return elapsed
 
-    samples, probes = {}, {}
-    entry_program = None
-    for key, source in shaders.items():
-        print("Compiling and dispatching", key, flush=True)
-        program = _program(gl, source, uniforms if key == "full_grade" else {})
-        if key == "entry":
-            entry_program = program
-        elif key == "exit":
-            if entry_program is None:
-                raise RuntimeError("Exit workload requires the direct entry program")
-            dispatch(entry_program, xyz, chart)
-        src = chart if key == "exit" else xyz
-        samples[key] = []
+    programs = {variant: {} for variant in variants}
+    for variant in variants:
+        for key, source in shaders[variant].items():
+            print("Compiling", variant, key, flush=True)
+            programs[variant][key] = _program(gl, source, uniforms if key == "full_grade" else {})
+        dispatch(programs[variant]["entry"], xyz, chart_textures[variant])
+
+    samples = {key: {variant: [] for variant in variants} for key in shaders["direct"]}
+    probes = {key: {} for key in shaders["direct"]}
+    for key in shaders["direct"]:
+        src = {variant: chart_textures[variant] if key == "exit" else xyz for variant in variants}
         for index in range(warmups + samples_per_workload):
-            elapsed = dispatch(program, src, output)
-            if index >= warmups:
-                samples[key].append(elapsed)
-        if key == "entry":
-            dispatch(program, xyz, chart)
-            probe_source = chart
-        else:
-            dispatch(program, src, output)
-            probe_source = output
-        probes[key] = _read(gl, probe_source, points)
-        if key != "entry":
+            order = variants if index % 2 == 0 else tuple(reversed(variants))
+            for variant in order:
+                elapsed = dispatch(programs[variant][key], src[variant], output)
+                if index >= warmups:
+                    samples[key][variant].append(elapsed)
+        for variant in variants:
+            if key == "entry":
+                probe_source = chart_textures[variant]
+            else:
+                dispatch(programs[variant][key], src[variant], output)
+                probe_source = output
+            probes[key][variant] = _read(gl, probe_source, points)
+
+    for variant in variants:
+        for program in programs[variant].values():
             gl.glDeleteProgram(program)
-        if key == "exit":
-            gl.glDeleteProgram(entry_program)
-            entry_program = None
     gl.glDeleteTextures(len(textures), textures)
     return samples, probes

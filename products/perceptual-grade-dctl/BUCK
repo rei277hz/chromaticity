@@ -48,6 +48,13 @@ generate(
     visibility = ["PUBLIC"],
 )
 
+generate(
+    name = "matrix_dctl",
+    args = GENERATOR_ARGS + ["--matrix-chart-variant"],
+    outputs = DCTL_FILES,
+    tool = ":generator",
+)
+
 python_tool(
     name = "release_archiver",
     main_module = "pg_dctl_tools.release_archive",
@@ -116,6 +123,8 @@ generate(
     args = [
         "--mesa",
         "$(location //third_party:xvfb_software_linux)",
+        "--matrix-source",
+        "$(location :matrix_dctl[en])",
         "--run-id",
         read_root_config("dctl_gpu_benchmark", "run_id", "default"),
     ],

@@ -109,13 +109,15 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def output_gamut_source():
-    """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
+def matrix_literal(matrix):
     def vector(values):
         return "make_float3(" + ", ".join(map(number, values)) + ")"
 
-    def matrix_literal(matrix):
-        return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
+    return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
+
+
+def output_gamut_source():
+    """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
 
     lines = ["typedef struct { ColorMat to_rgb; ColorMat to_xyz; } PGOutputGamut;",
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
@@ -128,6 +130,22 @@ def output_gamut_source():
                       f"        result.to_xyz = {matrix_literal(linear.inverse(to_rgb))};", "    }"))
     lines.extend(("    return result;", "}"))
     return "\n".join(lines) + "\n"
+
+
+def chart_matrix_source():
+    """Bake normalized CAT16 matrices for the fixed D65 chart conversion."""
+    white = linear.xyz(linear.D65)
+    cat = linear.CAT16
+    scales = linear.mv(cat, white)
+    to_cones = tuple(tuple(value / scale for value in row)
+                     for row, scale in zip(cat, scales, strict=True))
+    to_xyz = linear.mm(linear.inverse(cat), tuple(tuple(scales[i] if i == j else 0.
+                                                         for j in range(3))
+                                                  for i in range(3)))
+    return "\n".join((
+        f"__DEVICE__ ColorMat pg_fast_xyz_to_cones() {{ return {matrix_literal(to_cones)}; }}",
+        f"__DEVICE__ ColorMat pg_fast_cones_to_xyz() {{ return {matrix_literal(to_xyz)}; }}",
+    )) + "\n"
 
 
 def entry_point():
@@ -162,23 +180,28 @@ def entry_point():
 """
 
 
-def numerical_source(source_dir, color_source, values):
+def numerical_source(source_dir, color_source, values, *, matrix_chart_variant=False):
     macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in values.items())
     headers = [(source_dir / (name + ".dctlh")).read_text(encoding="utf-8") for name in HEADERS]
+    headers.insert(3, (source_dir / ("chart_matrix.dctlh" if matrix_chart_variant
+                                    else "chart_direct.dctlh")).read_text(encoding="utf-8"))
+    matrix_source = chart_matrix_source() if matrix_chart_variant else ""
     return "\n".join([color_source.read_text(encoding="utf-8"), white_guard_source(),
-                      output_gamut_source(), macros, *headers])
+                      output_gamut_source(), macros, matrix_source, *headers])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("output-dir", "source-dir", "color-source", "metadata"):
         parser.add_argument("--" + arg, type=Path, required=True)
+    parser.add_argument("--matrix-chart-variant", action="store_true")
     args = parser.parse_args()
     version = tomllib.loads(args.metadata.read_text())["version"]
     locales = json.loads((args.source_dir / "cone-locales.json").read_text(encoding="utf-8"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     values = constants()
-    numerical = numerical_source(args.source_dir, args.color_source, values)
+    numerical = numerical_source(args.source_dir, args.color_source, values,
+                                 matrix_chart_variant=args.matrix_chart_variant)
     body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "\n/* PG_NUMERICAL_END */\n" + entry_point()
     for locale, suffix in (("en", ""), ("zh_HANS", "-zh-HANS")):
         header = ui_header(version, controls(locales[locale]))

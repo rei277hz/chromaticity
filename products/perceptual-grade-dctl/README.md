@@ -39,7 +39,9 @@ mode selector. The panel groups global controls first. Internally, the
 order is Linear → Warp Hue and Density → Tone with Color Follows Contrast
 → Black Level → Toning → Saturation → Chroma Compression → Warp Exposure
 → Output. The grade enters the signed modCAM16 chart once and leaves it
-after Warp Exposure.
+after Warp Exposure. The product DCTL uses the original direct CAT16
+calculation, including its near-neutral fallback. The generated normalized
+matrix conversion is retained as a benchmark-only variant.
 
 ### Linear
 
@@ -167,7 +169,7 @@ The DCTL product uses the root [MIT](../../LICENSE-MIT) or
 
 ## Software GPU benchmark
 
-To measure the direct DCTL calculation, build `:gpu_benchmark_report` on
+To measure the DCTL calculation, build `:gpu_benchmark_report` on
 Linux x86-64. It uses the pinned Mesa 25.0.7 llvmpipe renderer through
 surfaceless EGL. No Blender installation or display server is needed.
 
@@ -177,9 +179,11 @@ buck2 build --remote-only //products/perceptual-grade-dctl:gpu_benchmark_report 
 ```
 
 Use a new run ID to request fresh samples instead of a cached report. The
-generated Markdown and JSON reports include separate chart entry and exit
-measurements, a fused round trip, and the complete generated DCTL transform at
-6024 × 4024 with Input Midtones EV at +1 and other controls at their defaults.
+generated Markdown and JSON reports compare the product's direct CAT16
+calculation with the matrix chart variant. They include separate chart entry
+and exit measurements, a fused round trip, and the complete generated DCTL
+transform at 6024 × 4024 with Input Midtones EV at +1 and other controls at
+their defaults.
 The input is a synthetic scene-linear Rec.709 gradient converted to XYZ D65.
 The numerical DCTL body is adapted to GLSL for this run, so the report measures
 its grading work on llvmpipe rather than execution inside Resolve. Representative

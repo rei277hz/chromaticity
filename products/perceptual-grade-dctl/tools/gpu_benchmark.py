@@ -1,4 +1,4 @@
-"""Benchmark the generated direct-calculation A02 DCTL on Mesa llvmpipe."""
+"""Compare the product DCTL with its matrix chart variant on Mesa llvmpipe."""
 import argparse
 import hashlib
 import json
@@ -15,7 +15,7 @@ from tests.support import dctl
 CALCULATION_REVISION = "c65b25be3b131812630728d648acbbaad30d964b"
 SETTINGS = {"ui_input_midtones_ev": 1.0}
 WIDTH, HEIGHT = 6024, 4024
-WARMUPS, SAMPLES = 2, 10
+WARMUPS, SAMPLES = 4, 30
 WORKLOADS = {
     "entry": "pg_enter(pixel.xyz)",
     "exit": "pg_leave(pixel.xyz)",
@@ -102,7 +102,8 @@ def glsl(source):
         "__DEVICE__": "", "__CONSTANT__": "const", "make_float3": "vec3", "float3": "vec3",
         "_fabs": "abs", "_floorf": "floor", "_sqrtf": "sqrt", "_powf": "pow",
         "_exp2f": "exp2", "_fmaf": "fma", "_fminf": "min", "_fmaxf": "max",
-        "_atan2f": "atan", "_sinf": "sin", "_cosf": "cos", "output": "pg_result",
+        "_atan2f": "atan", "_sinf": "sin", "_cosf": "cos",
+        "output": "pg_result",
     }
     code = re.sub(r"\b\w+\b", lambda m: names.get(m[0], m[0]), code)
 
@@ -267,18 +268,20 @@ def accuracy(inputs, probes):
         "full_grade": grade,
     }
     result = {}
-    for workload, values in probes.items():
+    for workload, variants in probes.items():
         target = targets[workload]
-        if not np.isfinite(values).all() or not np.array_equal(values[:, 3], inputs[:, 3]):
-            raise ValueError(f"{workload} produced nonfinite output or changed alpha")
-        error = np.max(abs(values[:, :3] - target), axis=1)
-        ratio = float(np.max(error / reference.tolerance(target)))
-        if not ratio <= 1:
-            raise ValueError(f"{workload} exceeds tolerance by a factor of {ratio}")
-        result[workload] = {
-            "max_abs_error": float(error.max()),
-            "max_tolerance_ratio": ratio,
-        }
+        result[workload] = {}
+        for variant, values in variants.items():
+            if not np.isfinite(values).all() or not np.array_equal(values[:, 3], inputs[:, 3]):
+                raise ValueError(f"{variant} {workload} produced nonfinite output or changed alpha")
+            error = np.max(abs(values[:, :3] - target), axis=1)
+            ratio = float(np.max(error / reference.tolerance(target)))
+            if not ratio <= 1:
+                raise ValueError(f"{variant} {workload} exceeds tolerance by a factor of {ratio}")
+            result[workload][variant] = {
+                "max_abs_error": float(error.max()),
+                "max_tolerance_ratio": ratio,
+            }
     return result
 
 
@@ -298,32 +301,40 @@ def summarize(values):
 def markdown(report):
     env = report["environment"]
     lines = [
-        "# A02 direct-calculation software GPU benchmark", "",
+        "# A02 DCTL chart-variant software GPU benchmark", "",
         f"Run {report['run_id']} on {env['renderer']} with OpenGL {env['opengl']} via surfaceless EGL.",
         f"{env['cpu']}, {env['affinity']} available logical CPUs, LP_NUM_THREADS={env['threads']}.",
-        f"DCTL calculation restored from {CALCULATION_REVISION}.", "",
-        f"{WIDTH} × {HEIGHT} RGBA32F, {WARMUPS} warm-ups and {SAMPLES} timed samples per workload. "
+        f"The product DCTL uses direct chart conversion, restored from {CALCULATION_REVISION}. "
+        "The matrix variant is generated separately for this comparison.", "",
+        f"{WIDTH} × {HEIGHT} RGBA32F, {WARMUPS} warm-ups and {SAMPLES} alternating measurements "
+        "per variant and workload. "
         "Wall time covers compute dispatch through glFinish after binding. Compilation, upload, "
         "readback and validation are excluded.", "",
-        "Exit uses the chart produced by the direct entry calculation. Round trip fuses entry and exit. "
+        "Exit uses each variant's chart produced by entry. Round trip fuses entry and exit. "
         "Full grade adapts the emitted DCTL numerical body to GLSL and runs its transform with "
         "Input Midtones EV +1 and all other controls at reset. Input is a synthetic scene-linear "
         "Rec.709 gradient converted to XYZ D65, not a camera frame.",
         "These OpenGL measurements are specific to llvmpipe. They do not run inside Resolve, "
         "and hardware GPU results may differ.", "",
-        "| Workload | Median ms | Min–max ms | ns/pixel | MP/s |",
-        "|---|---:|---:|---:|---:|",
+        "Negative change means the matrix variant is faster.", "",
+        "| Workload | Direct median ms | Matrix median ms | Paired change | Direct range ms | Matrix range ms |",
+        "|---|---:|---:|---:|---:|---:|",
     ]
     for key, item in report["workloads"].items():
-        lines.append(f"| {key} | {item['median_ms']:.3f} | {item['min_ms']:.3f}–{item['max_ms']:.3f} "
-                     f"| {item['ns_per_pixel']:.3f} | {item['megapixels_per_second']:.2f} |")
-    lines.extend(["", f"Sampled {report['probe_count']} pixels per workload with finite output and exact alpha. "
+        direct, matrix = item["direct"], item["matrix"]
+        lines.append(f"| {key} | {direct['median_ms']:.3f} | {matrix['median_ms']:.3f} "
+                     f"| {item['paired_change_percent']:+.2f}% "
+                     f"| {direct['min_ms']:.3f}–{direct['max_ms']:.3f} "
+                     f"| {matrix['min_ms']:.3f}–{matrix['max_ms']:.3f} |")
+    lines.extend(["", f"Sampled {report['probe_count']} pixels per variant with finite output and exact alpha. "
                   "Entry and full grade use the FP64 A02 references. Exit and round trip use input XYZ. "
                   "Entry errors are in signed chart coordinates.", "",
-                  "| Workload | Max absolute A02 error | Max tolerance ratio |",
-                  "|---|---:|---:|"])
-    for key, item in report["accuracy"].items():
-        lines.append(f"| {key} | {item['max_abs_error']:.6g} | {item['max_tolerance_ratio']:.6g} |")
+                  "| Workload | Direct max error | Direct tolerance ratio | Matrix max error | Matrix tolerance ratio |",
+                  "|---|---:|---:|---:|---:|"])
+    for key, variants in report["accuracy"].items():
+        direct, matrix = variants["direct"], variants["matrix"]
+        lines.append(f"| {key} | {direct['max_abs_error']:.6g} | {direct['max_tolerance_ratio']:.6g} "
+                     f"| {matrix['max_abs_error']:.6g} | {matrix['max_tolerance_ratio']:.6g} |")
     return "\n".join(lines) + "\n"
 
 
@@ -332,8 +343,12 @@ def benchmark(args):
     from tests.support import oracle
     from pg_dctl_tools.gpu_benchmark_runner import context, compute
 
-    source = oracle.source()
-    shaders = {key: shader_source(source, key) for key in WORKLOADS}
+    sources = {
+        "direct": oracle.source(),
+        "matrix": args.matrix_source.read_text(encoding="utf-8"),
+    }
+    shaders = {variant: {key: shader_source(source, key) for key in WORKLOADS}
+               for variant, source in sources.items()}
     uniforms = {
         item["name"]: SETTINGS.get(item["name"], item["default"]) if item["type"] in dctl.FLOAT_TYPES
         else int(item["default"]) for item in oracle.ui()
@@ -350,13 +365,24 @@ def benchmark(args):
     def digest(text):
         return hashlib.sha256(text.encode()).hexdigest()
 
+    workloads = {}
+    for key, variants in samples.items():
+        metrics = {variant: summarize(values) for variant, values in variants.items()}
+        paired_change = [100.0 * (matrix / direct - 1.0)
+                         for direct, matrix in zip(variants["direct"], variants["matrix"], strict=True)]
+        workloads[key] = {
+            **metrics,
+            "paired_change_percent": median(paired_change),
+            "sampled_paired_changes_percent": paired_change,
+        }
     return {
-        "schema": 2,
+        "schema": 4,
         "run_id": args.run_id,
         "environment": environment,
         "calculation_revision": CALCULATION_REVISION,
-        "dctl_sha256": digest(source),
-        "shader_sha256": {k: digest(shader) for k, shader in shaders.items()},
+        "dctl_sha256": {variant: digest(source) for variant, source in sources.items()},
+        "shader_sha256": {variant: {key: digest(shader) for key, shader in by_workload.items()}
+                          for variant, by_workload in shaders.items()},
         "profile": {
             "width": WIDTH, "height": HEIGHT, "format": "RGBA32F", "uniforms": uniforms,
             "warmups": WARMUPS, "samples": SAMPLES,
@@ -364,13 +390,13 @@ def benchmark(args):
         },
         "probe_count": len(points),
         "accuracy": accuracy(inputs, probes),
-        "workloads": {k: summarize(pair) for k, pair in samples.items()},
+        "workloads": workloads,
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("mesa", "output-dir"):
+    for arg in ("mesa", "output-dir", "matrix-source"):
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
@@ -397,7 +423,7 @@ def run():
     import faulthandler
     faulthandler.dump_traceback_later(110, exit=True)
     parser = argparse.ArgumentParser()
-    for arg in ("mesa", "output-dir"):
+    for arg in ("mesa", "output-dir", "matrix-source"):
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
