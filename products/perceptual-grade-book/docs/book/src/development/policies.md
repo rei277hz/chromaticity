@@ -135,9 +135,13 @@ physical slot occupied until the Grade work or Stack helper retires.
 
 If the coordinator itself fails, it keeps the original exception and discards
 undelivered preparations. Later requests and render waits report that cause.
-The main-thread timer waits for publication admission, clears pending
-installations, and delivers the error output once. Active helper work remains
-owned and polled until retirement.
+The scheduler and the legacy timer both use `src/policy/preparation_failure.py`.
+Once the publication gate admits a pass, the host withdraws queued work,
+clears pending installations and installs error output on readable nodes.
+Acknowledgement requires a complete scan and verified fallback groups for
+every reader in the same lifecycle generation. A new unprotected reader
+requires another pass. The failed coordinator stays unavailable for ordinary
+requests. Active helper work remains owned and polled until retirement.
 
 Each physical job records the playback session that requested it, or `None`
 for ordinary requests. The job's preview and final receipts carry the
@@ -323,6 +327,13 @@ The host shows a retained kernel as an updating preview. With no installed
 kernel, pending presentation may use an identity placeholder. A current error
 selects visible magenta output with alpha preserved; render preflight must not
 release a frame with this error or with merely pending/preview output.
+
+The Compositor also waits for the Viewer. Each live scene and node pair
+gets a new generation on publication, reattachment or return from Bake.
+The Viewer policy checks each visible scene against the newest successful
+evaluation's start snapshot. An incomplete scan preserves existing bindings
+and keeps the node marked Updating. A failed request rolls back its own
+changes only, and the retry receives a fresh generation.
 
 ![Node output and installation policy](../assets/illustrations/grade-policy/02-node.svg)
 
@@ -683,11 +694,13 @@ managed Image and closes affected readers with visible failure output.
 
 <a id="grade-policy.resources"></a>
 
-`src/policy/resources.py` contains two related decisions. `may_adopt()` is a
-predicate over owner, node, space, completeness, image validity, and image
-agreement. `features/grade/resources.py`
-uses it at the boundary where a persisted host resource is considered the
-installed resource.
+`src/policy/resources.py` checks ownership, working space, completeness
+and image validity before adopting a resource. All Shader and Compositor
+readers of the same Grade must agree on the two bank identities, selected
+bank and generation. For a direct Grade, `kernel_status()` checks the graph
+signature and both the kernel and active image preparation receipts against
+the same settings snapshot. A validated older graph can supply an updating
+preview during undo. A matching graph with a mismatched bank is rejected.
 
 Local Grade ownership uses the containing datablock and a UUID stored on the
 node. Renaming a node preserves its ownership, and copying a node gives the copy
@@ -818,8 +831,15 @@ final value; observation then authorizes participant completion. Activation
 begins a node gesture unless another active participant already owns it, in which
 case it requests a refresh. An armed gesture that finishes without activating
 refreshes a changed target. Only the final active participant releases a node.
-Native gestures do not authorize a manual undo checkpoint;
-manual undo is allowed only for an adapter-owned changed gesture.
+Manual undo requires a confirmed, changed, adapter-owned gesture. Auto Key
+also requires confirmation and a live target.
+
+Cancellation belongs to the gesture token. A new press cannot confirm a
+cancelled Warp edit while Blender's finish callback is outstanding. The
+adapter retains the original fields through a failed restoration and retries
+on the observer timer. Readback and reader notification must succeed before
+release. A removed owner or a replacement frame ends the obligation without
+writing old values into the new scene state.
 
 ![Gesture participation in the runtime coordinator](../assets/illustrations/grade-policy/07b-gesture-participants.svg)
 
@@ -872,6 +892,13 @@ native jobs from start to matching finish and protect image writes while
 those jobs run. Render preflight admits an exclusive main-thread scope for
 its own render lease when other activity permits it.
 
+Ordinary publication reserves the writer and repeats native inspection
+before entry. A nested graph write also checks for readers, including any
+evaluation that began after the outer writer entered. The publication policy
+defers on unreadable native activity or a change of epoch during inspection.
+Releasing resources after a lifecycle reset requires the same quiescent
+epoch and no pending ticket.
+
 ## Live Grade scopes
 
 <a id="grade-policy.vectorscope"></a>
@@ -881,14 +908,24 @@ histogram, Appearance Distribution and Output chromaticity diagram. The runtime 
 Compositor Image directly when its buffer preserves the evaluated values.
 Native captures use an isolated Compositor tree or Shader AOVs with the active
 viewport projection. Bake and the scopes share a native capture helper and
-submit independent jobs. Each feature keeps its snapshot files until its job
-retires.
+submit independent jobs. The capture ownership policy keeps each snapshot
+until the exact attempt confirms retirement. A thrown poll can report failure
+while the helper still reads the snapshot. The adapter retains the outcome,
+retries failed cancellation, and checks retirement before releasing the files
+or restarting the request.
 
 The scope tracks source identity separately from the analysis requested for
 those pixels. A Linear or Tone edit reuses matching Grade input samples. A
 frame change, viewport change, or upstream edit can require a fresh capture.
 The host scheduler selects eligible plot work by foreground editor and then
 request priority. Repeated edits replace the queued analysis for that editor.
+
+The invalidation policy combines all observations in a dependency update.
+An output-only change can leave input samples intact. A transform can be
+checked against a fresh route signature. Evaluated geometry changes such
+as shape-key edits can change pixel coverage while the base mesh stays
+identical. Those changes and incomplete observations invalidate captured
+pixels. Both Tone plots receive the same invalidation.
 
 After capture, one CPU worker applies the open Grade and node Output to the input
 pixels and re-encodes the resulting working RGB in the appearance chart. For
@@ -923,6 +960,8 @@ Runtime and installed tests check the observations supplied by Blender.
 * `proofs/preparation_proof.py` proves latest-demand replacement and receipt
   correlation. `proofs/host_preparation_proof.py` checks exclusive writer
   admission and retirement. Worker tests cover executor cancellation.
+  `proofs/preparation_failure_proof.py` checks admission, retry and
+  acknowledgement of coordinator failures.
 * `proofs/lifecycle_proof.py` checks generation fencing, complete inventory
   admission and the conditions for reopening after recovery.
 * `proofs/scheduler_proof.py` checks scalar priority comparisons,
@@ -938,6 +977,13 @@ Runtime and installed tests check the observations supplied by Blender.
 * `proofs/node_proof.py` proves current/full/error presentation decisions.
   Runtime checks and host tests must establish kernel structure, image contents,
   and graph ownership.
+* `proofs/resources_proof.py` checks kernel adoption and bank agreement.
+  `proofs/compositor_proof.py` checks binding generations and acknowledgement
+  of visible results. Scene discovery and native pixel checks remain adapter
+  responsibilities.
+* `proofs/publication_proof.py` checks exclusion of readers at writer entry
+  and nested graph writes. `proofs/capture_ownership_proof.py` checks that
+  release requires physical retirement of the current attempt.
 * `proofs/helper_proof.py` proves job and deadline-stage fencing, escalation,
   exit ordering, and cleanup ownership. Transport session/token validation and
   queue ordering remain adapter contracts.
@@ -948,14 +994,17 @@ Runtime and installed tests check the observations supplied by Blender.
   `retain_for_undo` observation cannot authorize removal; native undo pointer
   lifetimes, fake-user persistence, and acyclic restored graphs remain host-test
   premises.
-* `proofs/gesture_proof.py` proves scalar token, phase, participant, and undo
-  decisions. It does not prove the coordinator's collection bookkeeping.
+* `proofs/gesture_proof.py` checks token ownership, cancellation, restoration
+  receipts, participant release, keyframing and undo. The adapter tests cover
+  collection bookkeeping and Blender property readback.
 * `proofs/render_preflight_proof.py` proves scene/time correlation, exact
   publication signatures, and fail-closed mismatches. It does not prove
   Blender's live scene observations or exclusive host-scope premises.
 * `proofs/vectorscope_proof.py` proves scalar
   publication conditions. `proofs/vectorscope_scope_proof.py` proves per-scope freshness and active
-  capture admission. The runtime owns editor-keyed storage, establishes
+  capture admission. `proofs/vectorscope_invalidation_proof.py` checks
+  dependency classification, batch precedence and cache reuse.
+  The runtime owns editor-keyed storage, establishes
   capture identity, and applies publication effects on Blender's main thread.
 * `proofs/bake_proof.py` proves bounded queue capacity, signature admission,
   current-input checks, stale-result discard, cancellation, publication and

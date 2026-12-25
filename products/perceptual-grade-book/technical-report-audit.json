@@ -348,11 +348,13 @@
       "kind": "production",
       "sources": [
         "products/perceptual-grade-blender/src/policy/preparation.py",
+        "products/perceptual-grade-blender/src/policy/preparation_failure.py",
         "products/perceptual-grade-blender/src/policy/host_preparation.py",
         "products/perceptual-grade-blender/src/runtime/preparation.py"
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_preparation.py",
+        "products/perceptual-grade-blender/tests/installed/test_installed_animation.py",
         "products/perceptual-grade-blender/tests/runtime/test_preparation_runtime.py"
       ]
     },
@@ -394,10 +396,12 @@
       "kind": "production",
       "sources": [
         "products/perceptual-grade-blender/src/features/grade/policy/node.py",
+        "products/perceptual-grade-blender/src/features/grade/policy/compositor.py",
         "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_node_readiness.py",
+        "products/perceptual-grade-blender/tests/runtime/test_compositor_receipts.py",
         "products/perceptual-grade-blender/tests/policy/test_policy_node_stack.py"
       ]
     },
@@ -464,6 +468,8 @@
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_resources.py",
+        "products/perceptual-grade-blender/tests/runtime/test_parameter_publication.py",
+        "products/perceptual-grade-blender/tests/installed/test_installed_animation.py",
         "products/perceptual-grade-blender/tests/runtime/test_lifecycle.py",
         "products/perceptual-grade-blender/tests/native/test_fallback_pool.py"
       ]
@@ -489,7 +495,8 @@
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_gesture.py",
-        "products/perceptual-grade-blender/tests/installed/test_gesture_drag_gui.py"
+        "products/perceptual-grade-blender/tests/installed/test_gesture_drag_gui.py",
+        "products/perceptual-grade-blender/tests/installed/test_gesture_undo_gui.py"
       ]
     },
     {
@@ -497,6 +504,7 @@
       "kind": "production",
       "sources": [
         "products/perceptual-grade-blender/src/policy/render_preflight.py",
+        "products/perceptual-grade-blender/src/policy/publication.py",
         "products/perceptual-grade-blender/src/runtime/publication.py",
         "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
@@ -509,10 +517,15 @@
       "anchor": "grade-policy.vectorscope",
       "kind": "production",
       "sources": [
+        "products/perceptual-grade-blender/src/policy/capture_ownership.py",
         "products/perceptual-grade-blender/src/features/vectorscope/runtime.py",
+        "products/perceptual-grade-blender/src/features/vectorscope/policy/invalidation.py",
         "products/perceptual-grade-blender/src/features/vectorscope/policy/scope.py"
       ],
       "evidence": [
+        "products/perceptual-grade-blender/tests/runtime/test_bake_manager.py",
+        "products/perceptual-grade-blender/tests/runtime/test_capture_helper.py",
+        "products/perceptual-grade-blender/tests/installed/test_vectorscope_native.py",
         "products/perceptual-grade-blender/tests/runtime/test_vectorscope.py"
       ]
     }

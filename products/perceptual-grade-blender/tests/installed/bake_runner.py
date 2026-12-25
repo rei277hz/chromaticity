@@ -44,10 +44,8 @@ def wait_ready(node, *, stack=False):
         return (
             state.error is None and nodes.node_policy.output_allowed(state)
             and state.applied_quality == "full"
-            and nodes._kernel_is_current(
-                node.node_tree, node.id_data.bl_idname, state.desired_signature,
-                "full", stack=stack,
-            )
+            and nodes._is_stack_node(node) == stack
+            and nodes._kernel_is_current(node, state)
         )
 
     wait_until(current, "Grade kernel did not become ready")
@@ -911,7 +909,14 @@ try:
             RemovedDependencyUpdate(),
             SimpleNamespace(id=source_image),
         )))
-        scope_invalidate.assert_called_once_with(scene, [unrelated_image, source_image])
+        scope_invalidate.assert_called_once_with(
+            scene, [unrelated_image, source_image], complete=False, geometry_pointers=set(),
+        )
+        scope_invalidate.reset_mock()
+        nodes._depsgraph_update_post(scene, SimpleNamespace(updates=(SimpleNamespace(id=None),)))
+        scope_invalidate.assert_called_once_with(
+            scene, [], complete=False, geometry_pointers=set(),
+        )
     nodes._bake.reconcile((shader,))
     assert_shader_uses_image(shader, source_bake)
     assert nodes._bake.receipt_signature(shader) == source_receipt
@@ -1589,9 +1594,8 @@ with tempfile.TemporaryDirectory(prefix="pg-bake-save-") as directory:
         expected_signature = nodes._stack_signature(nodes._settings_for_node(candidate),
                                                     nodes._working_space())
         assert previous_signature != expected_signature
-        assert not nodes._kernel_is_current(
-            candidate.node_tree, nodes.SHADER_TREE, expected_signature, stack=True,
-        )
+        assert not nodes._stack_kernel_matches(
+            candidate, nodes._kernel_for_node(candidate), expected_signature, "full")
     assert "FINISHED" in bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     assert uv_node.pg_use_bake and nodes._bake.toggle_available(uv_node)
     assert "FINISHED" in bpy.ops.wm.open_mainfile(filepath=blend_path)

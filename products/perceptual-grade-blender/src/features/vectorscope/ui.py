@@ -365,9 +365,11 @@ def _tag_redraw(affected):
                     area.tag_redraw()
 
 
-def invalidate(scene, changed_ids):
+def invalidate(scene, changed_ids, *, complete=True, geometry_pointers=()):
     if _runtime is not None and not _shutting_down:
-        _tag_redraw(_runtime.invalidate(scene, changed_ids))
+        _tag_redraw(_runtime.invalidate(
+            scene, changed_ids, complete=complete, geometry_pointers=geometry_pointers,
+        ))
 
 
 def linear_changed(owner):

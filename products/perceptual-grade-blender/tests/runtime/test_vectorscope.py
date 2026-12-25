@@ -71,6 +71,7 @@ class VectorscopeTests(unittest.TestCase):
         cls.addClassCleanup(sys.path.remove, directory.name)
         scope = package_name + ".features.vectorscope."
         cls.policy = importlib.import_module(scope + "policy.scope")
+        cls.ownership = importlib.import_module(package_name + ".policy.capture_ownership")
         cls.runtime = importlib.import_module(scope + "runtime")
         cls.thread_pool_executor = cls.runtime.ThreadPoolExecutor
         cls.runtime.ThreadPoolExecutor = ImmediateExecutor
@@ -163,6 +164,7 @@ class VectorscopeTests(unittest.TestCase):
             Mock(), lambda: "Linear Rec.709", create_job=Mock(),
             analysis_executor=executor, **options,
         )
+        runtime.create_job.return_value.retired.return_value = True
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"),
                                pg_use_bake=False, mute=False)
         route = {"owner_kind": "compositor", "capture_signature": "frame",
@@ -1242,6 +1244,145 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(runtime.active.ticket, ticket)
         self.assertEqual(runtime.create_job.call_count, 2)
 
+    def test_throwing_cancel_and_retirement_probe_keep_the_lifecycle_turn(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        capture.return_value = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "old"
+        root.mkdir()
+        runtime.snapshot_scope.side_effect = [(root, "old.blend", []), (None, "new.blend", [])]
+        job = runtime.create_job.return_value
+        job.cancel.side_effect = [RuntimeError("cancel failed"), None]
+        job.retired.side_effect = [RuntimeError("probe failed"), False, True]
+        self.observe(runtime, node)
+        scheduler.advance()
+        first = runtime.active
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        retirement = runtime._retirement_task_key()
+        self.assertTrue(scheduler.has(retirement))
+        for _ in range(2):
+            now[0] += .1
+            scheduler.advance()
+            self.assertTrue(scheduler.has(retirement))
+            self.assertIs(runtime.active, first)
+            self.assertTrue(root.is_dir())
+            self.assertTrue(runtime.scheduler.busy)
+            self.assertEqual(runtime.create_job.call_count, 1)
+        self.assertEqual(job.cancel.call_count, 2)
+        job.advance.assert_not_called()
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(scheduler.has(retirement))
+        self.assertFalse(root.exists())
+        self.assertFalse(runtime.scheduler.busy)
+        scheduler.advance()
+        replacement = runtime.active
+        self.assertEqual(replacement.ticket, first.ticket)
+        self.assertIsNot(replacement.owner, first.owner)
+        self.assertIsNone(runtime._retire_paused_capture(first))
+        self.assertIs(runtime.active, replacement)
+        self.assertEqual(job.retired.call_count, 3)
+
+    def test_throwing_advance_holds_snapshot_until_retired_and_fails_once(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        capture.return_value = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "capture"
+        root.mkdir()
+        runtime.snapshot_scope.return_value = (root, "snapshot.blend", [])
+        job = runtime.create_job.return_value
+        job.advance.side_effect = RuntimeError("capture poll failed")
+        job.retired.side_effect = [False, RuntimeError("retirement unknown"), True]
+        self.observe(runtime, node)
+        self.assertTrue(runtime.poll())
+        first = runtime.active
+        for _ in range(2):
+            self.assertTrue(runtime.poll())
+            self.assertIs(runtime.active, first)
+            self.assertTrue(runtime.scheduler.busy)
+            self.assertTrue(root.is_dir())
+            self.assertFalse(runtime.displays)
+        self.assertFalse(runtime.poll())
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIsNone(runtime.active)
+        self.assertFalse(root.exists())
+        self.assertFalse(executor.calls)
+        self.assertEqual(runtime._scope_state(1).failure_error, "capture poll failed")
+        job.advance.assert_called_once_with()
+        job.cancel.assert_called_once_with()
+
+    def test_retirement_registration_failure_leaves_owner_turn_available(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        capture.return_value = None
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        self.observe(runtime, node)
+        scheduler.advance()
+        first = runtime.active
+        scheduler.submit("render", "render", lambda: None)
+        with patch.object(scheduler, "submit", side_effect=RuntimeError("submit failed")):
+            scheduler.advance()
+        first.job.cancel.assert_called_once_with()
+        self.assertFalse(scheduler.has(runtime._retirement_task_key()))
+        self.assertTrue(runtime._task_ready(1))
+        self.assertFalse(runtime._task_ready(2))
+        now[0] += .2
+        scheduler.advance()
+        self.assertIsNone(runtime.active)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(runtime.queued[1][1], first.ticket)
+        first.job.advance.assert_not_called()
+
+    def test_retirement_registration_retried_after_editor_closes(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        capture.return_value = None
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        self.observe(runtime, node)
+        scheduler.advance()
+        first = runtime.active
+        retirement = runtime._retirement_task_key()
+        with patch.object(scheduler, "submit", side_effect=RuntimeError("submit failed")):
+            runtime.release(1)
+            self.assertTrue(runtime.poll())
+        self.assertFalse(runtime.editors)
+        self.assertFalse(scheduler.has(retirement))
+        self.assertEqual(scheduler.resources(runtime._task_key(1)), ("gpu",))
+        first.job.cancel.assert_called_once_with()
+        self.assertTrue(runtime.poll())
+        self.assertTrue(scheduler.has(retirement))
+        scheduler.advance()
+        self.assertIsNone(runtime.active)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertFalse(runtime.queued)
+        first.job.advance.assert_not_called()
+
+    def test_withheld_release_keeps_scope_snapshot_and_blocks_analysis(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        runtime.create_job.return_value.advance.return_value = {"rgba": capture.return_value}
+        capture.return_value = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "capture"
+        root.mkdir()
+        runtime.snapshot_scope.return_value = (root, "snapshot.blend", [])
+        self.observe(runtime, node)
+        self.assertTrue(runtime.poll())
+        first = runtime.active
+        step = self.ownership.step
+
+        def deny_release(state, event):
+            after, effects = step(state, event)
+            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+
+        with patch.object(self.ownership, "step", side_effect=deny_release):
+            self.assertTrue(runtime.poll())
+        self.assertIs(runtime.active, first)
+        self.assertTrue(runtime.scheduler.busy)
+        self.assertTrue(root.is_dir())
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.displays)
+
     def test_playback_release_requires_policy_effect(self):
         scheduler = self.scheduler()
         runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
@@ -1275,6 +1416,7 @@ class VectorscopeTests(unittest.TestCase):
         scheduler = self.scheduler(clock=lambda: now[0])
         pixels = np.full((2, 2, 4), (.2, .4, .3, 1.), dtype=np.float32)
         job = Mock()
+        job.retired.return_value = True
         job.advance.return_value = {"rgba": pixels}
         create_job = Mock(return_value=job)
         runtime = self.make_runtime(
@@ -1668,6 +1810,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.ones((1, 1, 4), dtype=np.float32)
         first.advance.side_effect = [None, {"rgba": pixels}]
         second.advance.return_value = {"rgba": pixels.copy()}
+        first.retired.return_value = second.retired.return_value = True
         backend = Mock()
         backend.create_job.side_effect = [first, second]
         tree = self.changed_id(100, "CompositorNodeTree")
@@ -1757,6 +1900,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_pending_capture_publishes_the_latest_stage(self):
         job = Mock()
+        job.retired.return_value = True
         job.advance.return_value = {"rgba": np.ones((1, 1, 4), dtype=np.float32)}
         backend = Mock()
         backend.create_job.return_value = job
@@ -1943,6 +2087,7 @@ class VectorscopeTests(unittest.TestCase):
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
         job = Mock()
+        job.retired.return_value = True
         job.advance.return_value = {"rgba": pixels}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "capture"
@@ -2269,6 +2414,102 @@ class VectorscopeTests(unittest.TestCase):
                                  False, False, "compositor", True)
         runtime = self.make_watch_runtime(with_layers, (41,))
         self.assertEqual(runtime.invalidate(None, (object_id,)), (1,))
+
+    def test_evaluated_geometry_recaptures_both_tone_plots_even_with_identical_route(self):
+        node = self.changed_id(1, "Grade", id_data=self.changed_id(2, "ShaderNodeTree"),
+                               pg_use_bake=False, mute=False)
+        obj = self.changed_id(3, "Object")
+        mesh = self.changed_id(4, "Mesh")
+        runtime = self.make_runtime(Mock(), lambda: "Linear Rec.709", create_job=Mock())
+
+        def describe(*_args, dependencies, **_options):
+            dependencies.extend((obj, mesh))
+            return {"owner_kind": "material", "capture_signature": "unchanged",
+                    "source_signature": "source"}
+
+        before = np.array([[[.18, .12, .08, 1.]]], dtype=np.float32)
+        after = np.array([[[.03, .08, .91, 1.]]], dtype=np.float32)
+        self.enterContext(patch.object(self.runtime.routes, "describe_vectorscope", describe))
+        self.enterContext(patch.object(runtime, "_mesh_witness", return_value="base mesh"))
+        capture = self.enterContext(patch.object(
+            self.runtime, "capture_loaded_image", side_effect=(before, after),
+        ))
+        tone = self._grade_settings.tone
+        self.observe(runtime, node, tone=tone)
+        runtime.poll()
+        first = self.observe(runtime, node, tone=tone)
+        first_ticket = runtime.demands[1]
+        self.assertEqual((first.status, first.appearance_status), ("current", "current"))
+
+        # Transform-only notifications still recheck the route and can reuse it.
+        self.assertEqual(runtime.invalidate(None, (obj, mesh)), (1,))
+        reused = self.observe(runtime, node, tone=tone)
+        self.assertIs(reused.appearance, first.appearance)
+        self.assertIs(reused.tone_histogram, first.tone_histogram)
+        capture.assert_called_once()
+
+        # An evaluated deformation can leave the underlying mesh unchanged.
+        revision = runtime.revisions[1]
+        self.assertEqual(runtime.invalidate(None, (obj, mesh, obj), geometry_pointers={3}), (1,))
+        self.assertEqual(runtime.revisions[1], revision + 1)
+        self.assertEqual(runtime.revisions[self.runtime._AppearanceKey(1)], revision + 1)
+        stale = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((stale.status, stale.appearance_status), ("updating", "updating"))
+        self.observe(runtime, node, tone=tone)
+        self.assertNotEqual(runtime.demands[1].capture_signature, first_ticket.capture_signature)
+        runtime.poll()
+        refreshed = self.observe(runtime, node, tone=tone)
+        self.assertEqual((refreshed.status, refreshed.appearance_status), ("current", "current"))
+        self.assertEqual(capture.call_count, 2)
+        self.assertIsNot(refreshed.appearance, first.appearance)
+        self.assertIsNot(refreshed.tone_histogram, first.tone_histogram)
+        self.assertFalse(np.array_equal(refreshed.tone_histogram, first.tone_histogram))
+
+    def test_incomplete_updates_fence_cached_and_running_analysis(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe(runtime, node)
+        runtime.poll()
+        first = runtime.demands[1]
+        self.assertEqual(runtime.invalidate(None, (), complete=False), (1,))
+        self.observe(runtime, node)
+        self.assertNotEqual(first.capture_signature, runtime.demands[1].capture_signature)
+        executor.complete()
+        runtime.poll()
+        self.assertEqual(self.observe(runtime, node).status, "updating")
+        runtime.poll()
+        self.assertEqual(capture.call_count, 2)
+        executor.complete()
+        runtime.poll()
+        self.assertEqual(self.observe(runtime, node).status, "current")
+
+        for invalid in (self.changed_id(0, "Image"), SimpleNamespace()):
+            previous = runtime.demands[1]
+            self.assertEqual(runtime.invalidate(None, (invalid,)), (1,))
+            self.assertEqual(self.observe(runtime, node).status, "updating")
+            self.assertNotEqual(previous.capture_signature, runtime.demands[1].capture_signature)
+
+    def test_analysis_reuse_requires_matching_source_and_generation(self):
+        runtime, node, executor, _route, _capture = self.pending_scope()
+        self.observe(runtime, node)
+        runtime.poll()
+        completed = executor.complete()
+        runtime.poll()
+        current = runtime.demands[1]
+        self.assertIs(runtime._cached_input_analysis(current), completed)
+        self.assertIsNone(runtime._cached_input_analysis(replace(current, source_signature="other")))
+        self.assertIsNone(runtime._cached_input_analysis(replace(
+            current, source_generation=current.source_generation + 1,
+        )))
+
+    def test_unreadable_mesh_cannot_be_its_own_witness(self):
+        watch = self.runtime._ScopeWatch(frozenset(), {2: None}, frozenset(), None, None,
+                                         False, False, "compositor", True)
+        runtime = self.make_watch_runtime(watch, (2,))
+        mesh = self.changed_id(2, "Mesh")
+        with patch.object(self.runtime.routes, "vectorscope_mesh_witness", side_effect=ReferenceError):
+            self.assertEqual(runtime.invalidate(None, (mesh,)), (1,))
+            self.assertEqual(runtime.invalidate(None, (mesh,)), (1,))
+        self.assertEqual(runtime.source_epochs[1], 3)
 
     def test_reopened_scope_rejects_prior_receipt_with_equal_signatures(self):
         state = self.policy.initial_state()

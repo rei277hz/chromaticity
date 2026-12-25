@@ -80,6 +80,21 @@ class PublicationGateTests(unittest.TestCase):
         gate.evaluation_started("render", 17)
         self.assertFalse(gate.quiescent_since(epoch))
 
+    def test_reset_receipt_cannot_release_with_a_new_ticket_or_writer(self):
+        gate, _, _ = self.gate()
+        epoch = gate.reset()
+        with gate.commit():
+            self.assertFalse(gate.quiescent_since(epoch))
+            with self.assertRaises(self.module.PublicationDeferred):
+                gate.reset()
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertFalse(gate.quiescent_since(epoch))
+        replacement = gate.reset()
+        self.assertTrue(ticket._finished.is_set())
+        self.assertFalse(gate.quiescent_since(epoch))
+        with patch.object(gate, "_activity_reason", side_effect=AssertionError("unexpected probe")):
+            self.assertTrue(gate.quiescent_since(replacement))
+
     def test_defers_for_jobs_interface_lock_and_modal_bake_readers(self):
         for job in self.module.JOBS:
             with self.subTest(job=job):
@@ -111,6 +126,105 @@ class PublicationGateTests(unittest.TestCase):
         gate.evaluation_finished("render", 17)
         with gate.graph_commit():
             pass
+
+    def test_graph_join_excludes_evaluation_that_outlives_its_callback(self):
+        gate, _, _ = self.gate()
+        with gate.commit():
+            with gate.callback():
+                gate.evaluation_started("compositor", 11)
+            with self.assertRaisesRegex(self.module.PublicationDeferred, "evaluation is active"):
+                with gate.graph_commit():
+                    self.fail("a nested graph publication raced the compositor")
+            self.assertFalse(gate.retirement_allowed())
+            gate.evaluation_finished("compositor", 11)
+            with gate.graph_commit():
+                self.assertTrue(gate.blocked())
+        self.assertFalse(gate.blocked())
+
+    def test_graph_join_rechecks_native_readers_and_incomplete_observations(self):
+        bpy, running, _ = self.host()
+        gate = self.module.PublicationGate(bpy)
+        with gate.commit():
+            running.add("OBJECT_BAKE")
+            with self.assertRaisesRegex(self.module.PublicationDeferred, "OBJECT_BAKE"):
+                with gate.graph_commit():
+                    self.fail("a nested graph publication ignored an image bake")
+            running.clear()
+            for probe in (Mock(return_value=None), Mock(side_effect=ReferenceError("stale RNA"))):
+                with patch.object(bpy.app, "is_job_running", probe):
+                    with self.assertRaisesRegex(self.module.PublicationDeferred, "Could not inspect"):
+                        with gate.graph_commit():
+                            self.fail("a nested publication treated unknown activity as idle")
+                    self.assertFalse(gate.retirement_allowed())
+                    self.assertFalse(gate.quiescent())
+            with gate.graph_commit():
+                self.assertTrue(gate.retirement_allowed())
+
+    def test_transient_callback_invalidates_unlocked_inspection(self):
+        gate, _, _ = self.gate()
+
+        def callback_during_probe(**_kwargs):
+            self.assertFalse(gate._lock.locked())
+            with gate.callback():
+                pass
+
+        with gate.commit():
+            with patch.object(gate, "_activity_reason", side_effect=callback_during_probe):
+                with self.assertRaisesRegex(self.module.PublicationDeferred, "changed"):
+                    with gate.graph_commit():
+                        self.fail("the graph join reused an older inspection")
+                self.assertFalse(gate.retirement_allowed())
+        with patch.object(gate, "_activity_reason", side_effect=callback_during_probe):
+            self.assertTrue(gate.blocked())
+            with self.assertRaisesRegex(self.module.PublicationDeferred, "changed"):
+                gate.reset()
+        self.assertFalse(gate.blocked())
+
+    def test_graph_join_requires_confirmed_writer(self):
+        gate, _, _ = self.gate()
+        inspections = []
+
+        def probe(**_kwargs):
+            inspections.append(gate._committing)
+            if gate._committing:
+                with self.assertRaises(self.module.PublicationDeferred):
+                    with gate.graph_commit():
+                        self.fail("joined an unconfirmed reservation")
+                with gate.callback():
+                    pass
+
+        with patch.object(gate, "_activity_reason", side_effect=probe):
+            with self.assertRaisesRegex(self.module.PublicationDeferred, "changed"):
+                with gate.commit():
+                    self.fail("a stale reservation admitted the writer")
+        self.assertEqual(inspections, [False, True])
+        self.assertFalse(gate.blocked())
+
+    def test_gate_requires_matching_policy_effects(self):
+        gate, _, _ = self.gate()
+        epoch = gate.reset()
+        policy = self.module.publication
+        decide = policy.step
+
+        def withhold(state, event):
+            return decide(state, event)[0], policy.Effects()
+
+        with patch.object(policy, "step", side_effect=withhold):
+            self.assertTrue(gate.blocked())
+            self.assertFalse(gate.quiescent_since(epoch))
+            with self.assertRaises(self.module.PublicationDeferred):
+                with gate.commit():
+                    self.fail("opened a publication without an effect")
+            with self.assertRaises(self.module.PublicationDeferred):
+                gate.reset()
+        self.assertTrue(gate.quiescent_since(epoch))
+        with gate.commit():
+            with patch.object(policy, "step", side_effect=withhold):
+                self.assertFalse(gate.retirement_allowed())
+                with self.assertRaises(self.module.PublicationDeferred):
+                    with gate.graph_commit():
+                        self.fail("joined a publication without an effect")
+        self.assertFalse(gate.blocked())
 
     def test_callback_and_paired_evaluation_fence_image_writes(self):
         gate, _running, _manager = self.gate()
@@ -257,6 +371,30 @@ class PublicationGateTests(unittest.TestCase):
         manager.is_interface_locked = False
         with gate.commit():
             self.assertTrue(gate.retirement_allowed())
+
+    def test_preflight_graph_join_rechecks_native_jobs_and_exact_authority(self):
+        gate, running, _ = self.gate(jobs=("RENDER",), locked=True)
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with gate.render_preflight(ticket):
+            with gate.graph_commit():
+                self.assertTrue(gate.retirement_allowed())
+            running.add("RENDER_PREVIEW")
+            with self.assertRaisesRegex(self.module.PublicationDeferred, "RENDER_PREVIEW"):
+                with gate.graph_commit():
+                    self.fail("preflight exempted a second job")
+            with self.assertRaisesRegex(self.module.PublicationDeferred, "RENDER_PREVIEW"):
+                gate.require_render_preflight(ticket)
+            running.remove("RENDER_PREVIEW")
+            with patch.object(gate, "_activity_reason",
+                              side_effect=lambda **kw: gate.invalidate_render_preflights()):
+                with self.assertRaises(self.module.PublicationDeferred):
+                    with gate.graph_commit():
+                        self.fail("joined after the ticket was invalidated during inspection")
+            self.assertFalse(gate.retirement_allowed())
+        self.assertTrue(ticket.failure_authorized)
+        gate.evaluation_finished("render", 17)
 
     @staticmethod
     def _wait(ticket, results):

@@ -13,6 +13,15 @@ the active work and immediately authorizes the latest successor. A successful
 superseded result can become a pending preview; an obsolete failure does not
 invalidate the newest demand. Absence is `None`, never an empty signature.
 
+If the coordinator itself fails, ordinary preparation stops. Both the scheduler
+and the legacy timer use the same admitted delivery pass. It withdraws queued
+preparation, clears deferred publications and installs error outputs for
+readable owners. Acknowledgement requires a complete inventory and verified
+error groups on every reader in the same lifecycle generation. An unreadable
+owner, failed write or displaced pass leaves work pending. An unprotected
+reader appearing after delivery reopens the obligation. Acknowledgement
+leaves the failed coordinator closed to work.
+
 The host preparation policy owns the physical Stack writer. The runtime
 observes demand across all subscriptions sharing the same request and
 correlates receipts by work identity. A cooperative cancellation can race
@@ -22,9 +31,24 @@ logical request with an error and keeps the slot occupied until a successful
 close or confirmed backend shutdown. Retirement retries leave the scheduler
 free to deliver failures. GPU capture still requires physical retirement.
 
+Bake and Gizmo use the same capture ownership policy for each helper attempt.
+An exception from polling is a logical failure. Only a positive retirement
+observation for the same attempt releases its snapshot or permits a restart.
+The adapter retains the result until then, retries failed cancellation and
+checks retirement again after unreadable observations. Bake can still accept
+a successful result that races with a cooperative pause.
+
 Promoted consistency tasks inherit ordering from the requesting plot. The
 scheduler addresses pause effects to the actual owner. The scope adapter
 reconciles queued work when cached samples are evicted.
+
+Gizmo invalidation combines dependency observations into the strongest
+required action. A route change requests a fresh signature comparison.
+Changed pixels, unverified evaluated geometry and incomplete observations
+invalidate the captured samples. Output-only updates leave input samples
+intact. The Tone histogram and Appearance Distribution receive the same
+invalidation. Reusing an analysis requires matching source, source generation,
+capture and analysis signatures.
 
 Gizmo playback begins and ends once per scene. Each editor can freeze cached
 samples or retain the exact worker producing its input. A compatible earlier
@@ -83,6 +107,14 @@ An invalid wrapper can authorize eviction, never another native deletion. Native
 counts and host identities remain observations rather than a duplicate Python
 ownership ledger.
 
+The resource policy also classifies installed kernels. For a direct Grade,
+the graph and preparation signatures come from one settings snapshot. The
+kernel and its selected image must both carry that preparation signature.
+Shader and Compositor readers for one owner and working space must agree
+on bank identities, selector and generation. A validated older frame may
+remain a preview during recovery. A matching graph with the wrong bank
+cannot use this exception. Only full quality can be current.
+
 Grade conversion authorizes staging, animation migration and source removal
 in order. Before migration and again before removal, the adapter checks the
 authoritative settings, full-quality kernel, Output binding, connections and
@@ -121,6 +153,20 @@ lifecycle-invalidated tickets cannot revoke a replacement render's output.
 The gate delivers each terminal result once. Thread wakeups, native activity
 observations and Blender graph operations are covered by runtime and installed
 tests.
+
+The publication policy reserves an ordinary writer and confirms admission
+after checking native activity again. Nested graph writes repeat reader,
+callback and native job checks. An unreadable job or a callback during the
+inspection defers the write. Only the exact parked render ticket can allow
+its own render lease during preflight. Releasing lifecycle resources after a
+reset requires an unchanged epoch and no outstanding ticket.
+
+Viewer freshness is tracked per scene and live Compositor node. A successful
+evaluation acknowledges only the generations in its start snapshot. Every
+visible scene must match. Incomplete membership or visibility observations
+retain bindings and keep the presentation pending. Reattachment and a retry
+after a failed evaluation request allocate new generations. Rollback is
+conditional on the binding still belonging to the failed transaction.
 
 Parameter publication stages and packs the inactive bank before selecting it.
 A damaged active bank requires a confirmed error output before repair. Delivery
@@ -172,6 +218,12 @@ the current observer only after native installation succeeds. Activity is derive
 from participating gestures; only the final participant releases a node. Native
 gestures never authorize manual undo checkpoints. Reset preserves monotonically
 allocated identities while invalidating previous observers and callbacks.
+
+Cancellation takes precedence over a replacement press and delayed finish.
+An edit keeps its restoration baseline and participation until readback
+confirms restoration, its owner disappears or a frame change supersedes the
+edit. Failed restoration retries from the gesture timer. Only confirmed
+changes to live targets may insert keyframes or request adapter-owned undo.
 
 Collection bookkeeping is trusted runtime code, covered by ordinary tests.
 Gesture proofs check scalar decisions using observations from that code: current

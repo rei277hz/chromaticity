@@ -2,6 +2,7 @@
 
 import addon_utils
 import asyncio
+from contextlib import closing
 import importlib
 import json
 from pathlib import Path
@@ -904,6 +905,108 @@ def assert_recovery_error_output():
                for link in compositor_error.links)
 
 
+def check_coordinator_failure_delivery():
+    pump_frame_reconciliation(scene.as_pointer())
+    assert not nodes._drain_preparations()
+    source = nodes._record_for(shader_node)["source"]
+    key = nodes._consistency_task_key(source)
+    exposure = shader_node.exposure
+    failure = RuntimeError("Injected fatal Grade coordinator failure")
+
+    def pump_until(done):
+        deadline = time.monotonic() + 10
+        while not done() and time.monotonic() < deadline:
+            runtime._scheduler_tick()
+            time.sleep(.01)
+        assert done(), runtime.scheduler.pending()
+
+    # Isolate the permanently failed coordinator from subsequent native renders.
+    with closing(nodes.PreparationRuntime(default_lane="grade")) as coordinator, \
+            patch.object(nodes, "_preparation_runtime", coordinator), \
+            patch.object(coordinator, "request", wraps=coordinator.request) as request:
+        coordinator.register_async_lane("grade", nodes._grade_preparer.prepare, serial=True)
+        nodes._compositor_pre(scene)
+        try:
+            # Keep both an undelivered success and its replacement in flight.
+            shader_node.exposure = exposure + .25
+            pump_until(lambda: (source, "grade") in nodes._grade_resources.pending)
+            shader_node.exposure = exposure + .5
+            assert source in nodes._scheduled_preparations and runtime.scheduler.has(key)
+            kernels = (shader_node.node_tree, compositor_node.node_tree)
+            request.reset_mock()
+            coordinator._fail(failure)
+            for _ in range(3):
+                runtime._scheduler_tick()
+                time.sleep(.01)
+            assert coordinator.pending_failure is failure
+            assert (shader_node.node_tree, compositor_node.node_tree) == kernels, (
+                "Coordinator failure replaced an output during compositor evaluation")
+            assert not any(node.get(nodes._NODE_ERROR) for node in (shader_node, compositor_node))
+        finally:
+            nodes._compositor_post(scene)
+
+        partial = nodes.grade_inventory.Inventory(
+            (shader_node,), (ReferenceError("Injected unreadable compositor tree"),))
+        with patch.object(nodes, "_grade_inventory", return_value=partial):
+            pump_until(lambda: shader_node.get(nodes._NODE_ERROR))
+            assert shader_node.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
+            assert coordinator.pending_failure is failure
+
+        apply_kernel = nodes._apply_output_kernel
+        rejected = []
+
+        def fail_compositor(node, mode):
+            if node == compositor_node and mode == "error":
+                rejected.append(True)
+                if silent:
+                    return
+                raise RuntimeError("Injected fallback installation failure")
+            apply_kernel(node, mode)
+
+        # An apparent install success still needs readback from the live node.
+        for silent in (False, True):
+            rejected.clear()
+            with patch.object(nodes, "_apply_output_kernel", fail_compositor):
+                pump_until(lambda: rejected)
+                assert compositor_node.node_tree == kernels[1]
+                assert coordinator.pending_failure is failure
+
+        inventory = nodes._grade_inventory
+
+        def superseded_inventory():
+            observed = inventory()
+            nodes._lifecycle.reset()
+            return observed
+
+        with patch.object(nodes, "_grade_inventory", side_effect=superseded_inventory) as scan:
+            pump_until(lambda: scan.called)
+            assert coordinator.pending_failure is failure
+
+        pump_until(lambda: coordinator.pending_failure is None)
+        assert coordinator.failure is failure
+        assert_recovery_error_output()
+        assert not nodes._grade_resources.pending
+        shader_node.exposure = exposure
+        for _ in range(3):
+            runtime._scheduler_tick()
+        assert source not in nodes._scheduled_preparations and not runtime.scheduler.has(key)
+        assert_recovery_error_output()
+        assert coordinator.failure is failure and coordinator.pending_failure is None
+
+        # A Grade created after delivery needs its own error output.
+        late = nodes.create_per_node_node(material.node_tree)
+        try:
+            pump_until(lambda: coordinator.pending_failure is None and late.get(nodes._NODE_ERROR))
+            assert late.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
+            request.assert_not_called()
+        finally:
+            material.node_tree.nodes.remove(late)
+
+    assert not nodes._refresh_nodes((shader_node, compositor_node))
+    assert not nodes._drain_preparations()
+    assert all(nodes._node_kernel_current(node) for node in (shader_node, compositor_node))
+
+
 def check_incomplete_inventories():
     original_global = nodes._grade_inventory
     original_scene = nodes._scene_inventory
@@ -1137,6 +1240,35 @@ def check_render_recovery_shared_bank():
         bpy.data.node_groups.remove(grade)
 
 
+def check_mismatched_preparation_receipt():
+    # Keep valid packed pixels, a matching graph signature and mutually
+    # consistent bank receipts. Only the authoritative settings disagree.
+    for node in (shader_node, compositor_node):
+        state = nodes._record_for(node)["state"]
+        assert nodes._kernel_is_current(node, state)
+        kernel = nodes._kernel_for_node(node)
+        active = kernel[nodes.PARAMETER_ACTIVE_BANK]
+        primary = kernel[nodes.PARAMETER_BANK_BINDINGS[active]]
+        other = "0" * 64
+        assert primary[nodes.PARAMETER_SIGNATURE] == state.desired_preparation_signature != other
+        kernel[nodes.PARAMETER_SIGNATURE] = primary[nodes.PARAMETER_SIGNATURE] = other
+        assert nodes._parameter_kernel_valid(kernel)
+        assert not nodes._node_kernel_current(node)
+        signatures = {node.as_pointer(): state.desired_signature}
+        for deep in (False, True):
+            ready, error = nodes._animation_outputs_current((node,), signatures, validate_graph=deep)
+            assert not ready and error
+    defer_undo_reconciliation()
+    pump_lifecycle_recovery()
+    for node in (shader_node, compositor_node):
+        assert nodes._node_kernel_current(node)
+        kernel = nodes._kernel_for_node(node)
+        active = kernel[nodes.PARAMETER_ACTIVE_BANK]
+        primary = kernel[nodes.PARAMETER_BANK_BINDINGS[active]]
+        expected = nodes._settings_signatures_for(node)[1]
+        assert kernel[nodes.PARAMETER_SIGNATURE] == primary[nodes.PARAMETER_SIGNATURE] == expected
+
+
 def check_edits_during_recovery():
     # Exercise actual RNA callbacks while ordinary Grade updates are fenced.
     first = nodes.create_per_node_node(material.node_tree)
@@ -1184,9 +1316,11 @@ def check_edits_during_recovery():
 
 if bpy.app.background:
     check_incomplete_inventories()
+    check_mismatched_preparation_receipt()
     check_edits_during_recovery()
     check_render_recovery_failure()
     check_render_recovery_shared_bank()
+    check_coordinator_failure_delivery()
 
 
 # Key insertion failures must be visible on the affected node, then clear after
@@ -1206,16 +1340,14 @@ try:
     nodes._gesture_keyframe_baselines[gesture_token] = {
         gesture_identity: {"exposure": current_exposure - 1.0},
     }
-    nodes._keyframe_gesture(gesture_token, 2.25)
+    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25)
     assert shader_node.get(nodes._NODE_ANIMATION_ERROR)
 
     nodes._insert_node_keyframes = lambda *_args: None
-    nodes._gesture_keyframe_baselines[gesture_token] = {
-        gesture_identity: {"exposure": current_exposure - 1.0},
-    }
-    nodes._keyframe_gesture(gesture_token, 2.25)
+    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25)
     assert not shader_node.get(nodes._NODE_ANIMATION_ERROR)
 finally:
+    nodes._gesture_keyframe_baselines.pop(gesture_token, None)
     nodes._insert_node_keyframes = original_insert_node_keyframes
 
 saved_time = (scene.frame_current, float(scene.frame_subframe))

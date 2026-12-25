@@ -130,6 +130,49 @@ def finish_allowed(current_token: int, token: Optional[int]) -> bool:
     return token is not None and token == current_token
 
 
+@dataclass(frozen=True)
+class Resolution:
+    cancellation: Optional[str] = None
+    action: Optional[str] = None
+
+
+def resolve(current: int, token: Optional[int],
+            cancellation: Optional[str],
+            kind: Literal["defer_cancel", "finish", "cancel", "discard", "retry", "restored"],
+            verified: bool = False, owner_gone: bool = False, same_frame: bool = True) -> Resolution:
+    """Keep the press and its participants until cancellation has settled."""
+    if not finish_allowed(current, token):
+        return Resolution(cancellation)
+    if cancellation == "restoring":
+        if kind != "restored":
+            return Resolution(cancellation)
+        if verified or owner_gone:
+            return Resolution(action="release")
+        return Resolution("retry")
+    if kind == "discard":
+        # A frame change already replaced the edit. Never restore over it.
+        return Resolution(action="release")
+    if cancellation == "retry":
+        if kind == "retry":
+            if not same_frame:
+                return Resolution(action="release")
+            return Resolution("restoring", "restore")
+        return Resolution(cancellation)
+    if kind == "defer_cancel":
+        return Resolution("deferred")
+    if kind == "cancel" or (kind == "finish" and cancellation == "deferred"):
+        if not same_frame:
+            return Resolution(action="release")
+        return Resolution("restoring", "restore")
+    if kind == "finish":
+        return Resolution(action="confirm")
+    return Resolution(cancellation)
+
+
+def keyframe_allowed(confirmed: bool, live: bool, changed: bool, auto_key: bool) -> bool:
+    return confirmed and live and changed and auto_key
+
+
 def participant_begin(shared: bool) -> Literal["refresh", "node_begin"]:
     return "refresh" if shared else "node_begin"
 
@@ -151,5 +194,6 @@ def participant_finish(phase: str, live: bool, changed: bool, shared: bool) -> O
     return None
 
 
-def manual_undo(owner: Literal["native", "adapter"], changed: bool) -> bool:
-    return owner == "adapter" and changed
+def manual_undo(owner: Literal["native", "adapter"], changed: bool,
+                confirmed: bool = True) -> bool:
+    return owner == "adapter" and changed and confirmed

@@ -12,6 +12,8 @@ from pathlib import Path
 import sys
 import time
 import traceback
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 from bpy.app.handlers import persistent
@@ -337,7 +339,8 @@ def check_truth(pixels, name, device, precision):
 
 
 def finish(error=None):
-    result.update(passed=error is None, error=error, seconds=time.monotonic() - started,
+    result.update(passed=error is None and not result.get("pixel_failures"),
+                  error=error, seconds=time.monotonic() - started,
                   events=len(events), gpu={"backend": gpu.platform.backend_type_get(),
                                            "renderer": gpu.platform.renderer_get()})
     report_path.write_text(json.dumps(result, indent=2))
@@ -418,6 +421,27 @@ def exercise_grade_viewer_adoption():
         nodes._collect_compositor_receipts()
         assert not nodes._compositor_output_pending(grade)
         assert not grade.get(nodes._NODE_PENDING)
+        # A failed scene read or disappearing window used to look like a
+        # complete scan with no visible consumer. Preserve the exact binding.
+        broken_window = SimpleNamespace()
+        partial = SimpleNamespace(data=SimpleNamespace(
+            scenes=bpy.data.scenes, window_managers=[SimpleNamespace(windows=[broken_window])],
+        ))
+        for failure in (patch.object(nodes, "compositor_occurrences", side_effect=ReferenceError),
+                        patch.object(nodes, "bpy", partial)):
+            with failure:
+                nodes._collect_compositor_receipts()
+                assert generation() == second
+                assert nodes._compositor_output_pending(grade)
+                assert grade.get(nodes._NODE_PENDING) == "status.waiting_compositor"
+            nodes._collect_compositor_receipts()
+            assert generation() == second and not grade.get(nodes._NODE_PENDING)
+        with patch.object(nodes, "_bake_wrapper", side_effect=ReferenceError):
+            nodes._collect_compositor_receipts()
+            assert generation() == second
+            assert grade.get(nodes._NODE_PENDING) == "status.waiting_compositor"
+        nodes._collect_compositor_receipts()
+        assert generation() == second and not grade.get(nodes._NODE_PENDING)
         assert grade.node_tree == kernel and kernel[nodes.PARAMETER_GENERATION] == bank_generation
         assert tuple(kernel[key] for key in nodes.PARAMETER_BANK_BINDINGS) == banks
         np.testing.assert_array_equal(viewer.pixels[:], pixels)
@@ -617,7 +641,9 @@ def complete():
         row["normalized_rgb_error"] = error
         if error > limit:
             failures.append((row["config"], row["device"], row["precision"], error))
-    assert not failures, failures
+    # Record numerical failures while still exercising file recovery and
+    # Viewer membership in the second phase.
+    result["pixel_failures"] = failures
     if phase == "exercise":
         result["automatic_updates"] = automatic_updates
         result["saved_settings"] = list(grade_settings())

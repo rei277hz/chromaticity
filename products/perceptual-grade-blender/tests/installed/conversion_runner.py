@@ -45,9 +45,7 @@ def assert_grade_current(node):
     assert state.desired_signature == signature, details
     assert state.applied_signature == signature, details
     assert nodes.node_policy.output_allowed(state), details
-    assert nodes._kernel_is_current(
-        node.node_tree, node.id_data.bl_idname, signature, stack=False,
-    ), details
+    assert nodes._kernel_is_current(node, state), details
 
 
 mesh = bpy.data.meshes.new("Grade conversion test mesh")

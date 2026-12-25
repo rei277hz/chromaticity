@@ -1,7 +1,11 @@
+from typing import Optional
+
 from invariant_spec import machine, contract, ensures, claim, witness, assume, mutation, change
 from src.policy.resources import (
     Adoption,
     may_adopt,
+    Kernel,
+    kernel_status,
     State,
     Event,
     Effects,
@@ -100,8 +104,125 @@ def adoption_requires_all_observations(observation: Adoption) -> None:
         and observation.space_matches
         and observation.complete
         and observation.image_valid
-        and observation.image_agrees
+        and observation.active in (0, 1)
+        and observation.generation >= 0
     )
+
+
+@claim
+def readers_agree_on_pair_selector_and_generation(observation: Adoption) -> None:
+    assert not may_adopt(observation) or (
+        (
+            observation.image_agrees is None
+            and observation.expected_active is None
+            and observation.expected_generation is None
+        )
+        or (
+            observation.image_agrees == True
+            and observation.active == observation.expected_active
+            and observation.generation == observation.expected_generation
+        )
+    )
+
+
+@claim
+def adoption_requires_a_valid_owned_kernel(
+    kernel: Kernel,
+    desired: Optional[str],
+    preparation: Optional[str],
+    previous: Optional[str],
+    restoring: bool,
+) -> None:
+    status = kernel_status(kernel, desired, preparation, previous, restoring)
+    assert status is None or (
+        kernel.owned
+        and kernel.valid
+        and desired is not None
+        and kernel.signature is not None
+        and kernel.quality in ("preview", "full")
+    )
+
+
+@claim
+def rendering_requires_current_full_quality(
+    kernel: Kernel,
+    desired: Optional[str],
+    preparation: Optional[str],
+    previous: Optional[str],
+    restoring: bool,
+) -> None:
+    status = kernel_status(kernel, desired, preparation, previous, restoring)
+    assert status != "current" or (
+        kernel.signature == desired and desired is not None and kernel.quality == "full"
+    )
+
+
+@claim
+def direct_grade_requires_matching_receipts(
+    kernel: Kernel,
+    desired: Optional[str],
+    preparation: Optional[str],
+    previous: Optional[str],
+    restoring: bool,
+) -> None:
+    assume(not kernel.stack)
+    status = kernel_status(kernel, desired, preparation, previous, restoring)
+    assert status is None or (
+        kernel.parameter is not None
+        and kernel.parameter == kernel.active_parameter
+        and kernel.quality == "full"
+    )
+    assert status != "current" or (
+        preparation is not None and preparation == kernel.active_parameter
+    )
+
+
+@claim
+def mismatched_bank_cannot_return_as_preview(
+    kernel: Kernel,
+    desired: str,
+    preparation: Optional[str],
+    previous: Optional[str],
+    restoring: bool,
+) -> None:
+    assume(not kernel.stack)
+    assume(kernel.signature == desired)
+    assume(kernel.parameter != preparation)
+    assert kernel_status(kernel, desired, preparation, previous, restoring) is None
+
+
+@claim
+def older_graph_requires_previous_installation_or_undo(
+    kernel: Kernel,
+    desired: str,
+    preparation: Optional[str],
+    previous: Optional[str],
+    restoring: bool,
+) -> None:
+    assume(kernel.signature != desired)
+    status = kernel_status(kernel, desired, preparation, previous, restoring)
+    assert status is None or (
+        status == "preview" and (kernel.signature == previous or (restoring and not kernel.stack))
+    )
+
+
+@witness
+def first_and_shared_readers_can_adopt() -> None:
+    first = Adoption(True, True, True, True, True, 1, 42)
+    second = Adoption(True, True, True, True, True, 1, 42, True, first.active, first.generation)
+    assert may_adopt(first) and may_adopt(second)
+
+
+@witness
+def matching_bank_can_render() -> None:
+    kernel = Kernel(True, True, False, "graph", "full", "bank", "bank")
+    assert kernel_status(kernel, "graph", "bank") == "current"
+
+
+@witness
+def restored_frame_can_preview() -> None:
+    kernel = Kernel(True, True, False, "old", "full", "bank", "bank")
+    assert kernel_status(kernel, "new", "other", restoring=True) == "preview"
 
 
 @witness
@@ -140,3 +261,39 @@ def removal_skips_cache_eviction() -> None:
 @mutation(eligible, detects=(live_users_prevent_deletion,))
 def removal_ignores_live_users(event: Event) -> None:
     change(event.users == 0, to=True)
+
+
+@mutation(may_adopt, detects=(readers_agree_on_pair_selector_and_generation,))
+def ignore_shared_bank_pair(observation: Adoption) -> None:
+    change(
+        observation.image_agrees
+        and observation.active == observation.expected_active
+        and observation.generation == observation.expected_generation,
+        to=observation.active == observation.expected_active
+        and observation.generation == observation.expected_generation,
+    )
+
+
+@mutation(may_adopt, detects=(readers_agree_on_pair_selector_and_generation,))
+def ignore_shared_selector(observation: Adoption) -> None:
+    change(observation.active == observation.expected_active, to=True)
+
+
+@mutation(may_adopt, detects=(readers_agree_on_pair_selector_and_generation,))
+def ignore_shared_generation(observation: Adoption) -> None:
+    change(observation.generation == observation.expected_generation, to=True)
+
+
+@mutation(kernel_status, detects=(mismatched_bank_cannot_return_as_preview,))
+def trust_internally_consistent_bank(kernel: Kernel, preparation: Optional[str]) -> None:
+    change(kernel.parameter != preparation, to=False)
+
+
+@mutation(kernel_status, detects=(direct_grade_requires_matching_receipts,))
+def ignore_active_image(kernel: Kernel) -> None:
+    change(kernel.parameter != kernel.active_parameter, to=False)
+
+
+@mutation(kernel_status, detects=(rendering_requires_current_full_quality,))
+def render_preview_quality(kernel: Kernel) -> None:
+    change(kernel.quality == "full", to=True)

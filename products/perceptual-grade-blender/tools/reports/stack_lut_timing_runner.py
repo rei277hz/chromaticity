@@ -417,9 +417,7 @@ def main():
     current_sample_index = 0
 
     def is_current(quality, signature):
-        return nodes._kernel_is_current(
-            node.node_tree, tree_id, signature, quality, stack=True
-        )
+        return nodes._stack_kernel_matches(node, nodes._kernel_for_node(node), signature, quality)
 
     def fail(error):
         report["error"] = str(error)

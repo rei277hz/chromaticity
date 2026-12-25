@@ -28,6 +28,9 @@ from src.features.interaction.policy.gesture import (
     deferred_phase,
     observation_allowed,
     finish_allowed,
+    Resolution,
+    resolve,
+    keyframe_allowed,
     participant_begin,
     active_participant,
     armed_participant,
@@ -319,6 +322,84 @@ def adapter_checkpoint_requires_change(changed: bool) -> None:
     assert manual_undo("adapter", changed) == changed
 
 
+@claim
+def cancellation_dominates_replacement_press(token: int) -> None:
+    deferred = resolve(token, token, None, "defer_cancel")
+    assert deferred == Resolution("deferred")
+    assert resolve(token, token, deferred.cancellation, "finish") == Resolution(
+        "restoring", "restore"
+    )
+
+
+@claim
+def stale_cancellation_receipts_are_inert(
+    current: int,
+    token: Optional[int],
+    cancellation: Optional[str],
+    kind: Literal["defer_cancel", "finish", "cancel", "discard", "retry", "restored"],
+    verified: bool,
+    owner_gone: bool,
+    same_frame: bool,
+) -> None:
+    assume(current != token)
+    assert resolve(
+        current, token, cancellation, kind, verified, owner_gone, same_frame
+    ) == Resolution(cancellation)
+
+
+@claim
+def only_verified_restore_or_deleted_owner_releases(
+    token: int, verified: bool, owner_gone: bool
+) -> None:
+    result = resolve(token, token, "restoring", "restored", verified, owner_gone)
+    assert (result == Resolution(action="release")) == (verified or owner_gone)
+    assert (result == Resolution("retry")) == (not verified and not owner_gone)
+
+
+@claim
+def pending_restoration_blocks_late_finish(token: int) -> None:
+    assert resolve(token, token, "restoring", "finish") == Resolution("restoring")
+    assert resolve(token, token, "retry", "finish") == Resolution("retry")
+    assert resolve(token, token, "retry", "restored", True) == Resolution("retry")
+    assert resolve(token, token, "retry", "retry") == Resolution("restoring", "restore")
+
+
+@claim
+def discarded_drag_cannot_restore_over_new_frame(token: int) -> None:
+    assert resolve(token, token, "deferred", "finish", same_frame=False) == Resolution(
+        action="release"
+    )
+    assert resolve(token, token, None, "cancel", same_frame=False) == Resolution(action="release")
+    assert resolve(token, token, None, "discard") == Resolution(action="release")
+    assert resolve(token, token, "retry", "discard") == Resolution(action="release")
+    assert resolve(token, token, "retry", "retry", same_frame=False) == Resolution(action="release")
+
+
+@claim
+def cancelled_edit_never_keys_or_pushes_undo(
+    owner: Literal["native", "adapter"], changed: bool, live: bool, auto_key: bool
+) -> None:
+    assert not keyframe_allowed(False, live, changed, auto_key)
+    assert not manual_undo(owner, changed, False)
+
+
+@claim
+def auto_key_requires_a_changed_live_target(live: bool, changed: bool, auto_key: bool) -> None:
+    assert keyframe_allowed(True, live, changed, auto_key) == (live and changed and auto_key)
+
+
+@witness
+def failed_cancellation_can_recover() -> None:
+    start = resolve(1, 1, None, "cancel")
+    failed = resolve(1, 1, start.cancellation, "restored")
+    retry = resolve(1, 1, failed.cancellation, "retry")
+    done = resolve(1, 1, retry.cancellation, "restored", True)
+    assert start == Resolution("restoring", "restore")
+    assert failed == Resolution("retry")
+    assert retry == start
+    assert done == Resolution(action="release")
+
+
 @witness
 def observer_can_be_installed() -> None:
     requested = step(new(), Event("window_seen"))
@@ -366,8 +447,27 @@ def handoff_switches_current_before_ack(state: State, token: int) -> None:
 def native_finish_pushes_manual_undo(
     owner: Literal["native", "adapter"],
     changed: bool,
+    confirmed: bool,
 ) -> None:
-    change(owner == "adapter" and changed, to=changed)
+    change(owner == "adapter" and changed and confirmed, to=changed and confirmed)
+
+
+@mutation(resolve, detects=(cancellation_dominates_replacement_press,))
+def replacement_ignores_cancel(
+    kind: Literal["defer_cancel", "finish", "cancel", "discard", "retry", "restored"],
+    cancellation: Optional[str],
+) -> None:
+    change(kind == "finish" and cancellation == "deferred", to=False)
+
+
+@mutation(resolve, detects=(only_verified_restore_or_deleted_owner_releases,))
+def accept_unverified_restore(verified: bool, owner_gone: bool) -> None:
+    change(verified or owner_gone, to=True)
+
+
+@mutation(keyframe_allowed, detects=(cancelled_edit_never_keys_or_pushes_undo,))
+def key_cancelled_drag(confirmed: bool, live: bool, changed: bool, auto_key: bool) -> None:
+    change(confirmed and live and changed and auto_key, to=live and changed and auto_key)
 
 
 @mutation(input_allowed, detects=(stale_observer_input_has_no_effect,))

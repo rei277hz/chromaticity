@@ -50,10 +50,9 @@ def settle():
 
 
 def assert_current(node):
-    signature = nodes._settings_signature_for(node)
     assert nodes._node_kernel_current(node)
     assert not node.get(nodes._NODE_ERROR)
-    assert nodes._kernel_is_current(node.node_tree, node.id_data.bl_idname, signature, stack=False)
+    assert nodes._kernel_is_current(node, nodes._record_for(node)["state"])
 
 
 def check_inspection(tree):

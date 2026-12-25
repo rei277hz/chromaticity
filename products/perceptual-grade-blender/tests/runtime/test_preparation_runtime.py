@@ -453,13 +453,41 @@ class PreparationRuntimeTests(unittest.TestCase):
                 operation()
             self.assertIs(raised.exception.__cause__, failure)
 
-        runtime.acknowledge_failure()
+        attempt = runtime.begin_failure_delivery(admitted=True)
+        self.assertTrue(runtime.finish_failure_delivery(
+            attempt, same_generation=True, complete=True, protected=True))
         self.loop_read(runtime, lambda: runtime._fail(ValueError("later error")))
         self.assertIsNone(runtime.pending_failure)
         self.assertFalse(runtime.pending)
         self.assertIs(runtime.failure, failure)
         with self.assertRaises(self.runtime_module.PreparationCoordinatorError):
             runtime.collect()
+
+    def test_failure_delivery_requires_an_exact_complete_protected_pass(self):
+        runtime = self.runtime()
+        self.assertTrue(runtime.admit_preparation())
+        failure = RuntimeError("fatal coordinator failure")
+        runtime._fail(failure)
+        self.assertIsNone(runtime.begin_failure_delivery(admitted=False))
+        for same_generation, complete, protected in (
+                (False, True, True), (True, False, True), (True, True, False)):
+            attempt = runtime.begin_failure_delivery(admitted=True)
+            self.assertIsNotNone(attempt)
+            self.assertIsNone(runtime.begin_failure_delivery(admitted=True))
+            self.assertFalse(runtime.finish_failure_delivery(
+                attempt, same_generation=same_generation, complete=complete, protected=protected))
+            self.assertIs(runtime.pending_failure, failure)
+        previous = runtime.begin_failure_delivery(admitted=True)
+        self.assertFalse(runtime.admit_preparation())
+        current = runtime.begin_failure_delivery(admitted=True)
+        self.assertIsNot(previous, current)
+        for token, expected in ((previous, False), (current, True), (current, False)):
+            self.assertEqual(runtime.finish_failure_delivery(
+                token, same_generation=True, complete=True, protected=True), expected)
+        self.assertFalse(runtime.admit_preparation(protected=True))
+        self.assertIsNone(runtime.pending_failure)
+        self.assertFalse(runtime.admit_preparation())
+        self.assertIs(runtime.pending_failure, failure)
 
     def test_failed_coordinator_keeps_polling_active_host_work_to_retirement(self):
         steps, created = [], []
@@ -510,7 +538,9 @@ class PreparationRuntimeTests(unittest.TestCase):
 
         failure = RuntimeError("coordinator loop failed")
         self.loop_read(runtime, lambda: runtime._fail(failure))
-        runtime.acknowledge_failure()
+        attempt = runtime.begin_failure_delivery(admitted=True)
+        self.assertTrue(runtime.finish_failure_delivery(
+            attempt, same_generation=True, complete=True, protected=True))
         self.assertTrue(runtime.pending)
         self.assertTrue(runtime.pump_main_thread())
         self.assertEqual(job.cancel_calls, 1)

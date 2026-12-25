@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 
@@ -31,6 +31,9 @@ class _Handle:
         self.done = True
 
     def poll(self):
+        return self.done or self.cancelled
+
+    def retired(self):
         return self.done or self.cancelled
 
     def result(self):
@@ -114,6 +117,36 @@ class CaptureHelperTests(unittest.TestCase):
             with self.assertRaises(CancelledError):
                 job.advance()
             self.assertTrue(job.retired())
+
+    def test_retired_handle_does_not_pump_other_jobs_to_check_retirement(self):
+        with patch.object(self.module, "HelperRuntime", _Runtime):
+            backend = self.module.CaptureHelperBackend()
+            job = backend.create_job({"request": 1})
+            self.assertEqual(job.advance()["operation"], "bake")
+            job.handle.poll = Mock(side_effect=RuntimeError("unrelated job"))
+            self.assertTrue(job.retired())
+            job.handle.poll.assert_not_called()
+
+    def test_replacement_during_retirement_inspection_revokes_the_receipt(self):
+        job = Mock()
+        job.advance.return_value = {"request_signature": "unchanged"}
+
+        def current_job(owner):
+            return job if owner is active else None
+
+        def replace_owner():
+            nonlocal active
+            active = self.module.CaptureOwner(current_job)
+            return True
+
+        job.retired.side_effect = replace_owner
+        first = active = self.module.CaptureOwner(current_job)
+        self.assertFalse(first.poll())
+        self.assertIsNot(first, active)
+        self.assertFalse(first.poll(shutdown=True))
+        self.assertFalse(first.pause())
+        job.retired.assert_called_once_with()
+        job.cancel.assert_not_called()
 
     def test_cancelled_scope_job_leaves_bake_on_shared_runtime(self):
         with patch.object(self.module, "HelperRuntime", _Runtime):

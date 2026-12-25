@@ -50,6 +50,7 @@ class BakeController:
         self.timer_router = None
         self.scheduler = None
         self._scheduler_jobs_key = ("bake", "jobs")
+        self._scheduler_retry_key = ("bake", "cancel_retry")
         self._scheduler_reconcile_prefix = ("bake", "consistency")
         self.manager = None
         self.sources = BakeSources()
@@ -70,6 +71,7 @@ class BakeController:
         previous = self.scheduler
         if previous is not None and previous is not scheduler:
             previous.withdraw(self._scheduler_jobs_key)
+            previous.withdraw(self._scheduler_retry_key)
             for pointer in tuple(self.pending_invalidations | self.pending_reconciliations):
                 previous.withdraw(self._reconcile_task_key(pointer))
         self.scheduler = scheduler
@@ -92,6 +94,7 @@ class BakeController:
             self.timer_router.unregister_timer("bake", self.timer_callback)
         if self.scheduler is not None:
             self.scheduler.withdraw(self._scheduler_jobs_key)
+            self.scheduler.withdraw(self._scheduler_retry_key)
             for pointer in tuple(self.pending_invalidations | self.pending_reconciliations):
                 self.scheduler.withdraw(self._reconcile_task_key(pointer))
         self.manager = None
@@ -202,15 +205,32 @@ class BakeController:
         return 0.02 if manager.jobs else None
 
     def _scheduler_pause(self):
-        if self.manager is not None:
-            self.manager.pause()
+        if self.manager is None:
+            return
+        self.manager.pause()
+        owner = self.manager.cancellation_retry()
+        if owner is not None and self.scheduler is not None and self.scheduler.phase != "closed":
+            # A replacement plot can be queued behind this very job on the
+            # shared helper. Its capture turn cannot also drive our retry.
+            self.scheduler.submit(
+                self._scheduler_retry_key, "lifecycle",
+                lambda: self._retry_capture_cancellation(owner), pause_group="capture",
+            )
+
+    def _retry_capture_cancellation(self, owner):
+        manager = self.manager
+        if manager is None or manager.cancellation_retry() is not owner:
+            return None
+        manager.poll(one_phase=True)
+        self._release_request_sources(manager)
+        return 0.02 if manager.cancellation_retry() is owner else None
 
     def _scheduler_jobs_error(self, error):
         manager = self.manager
         entry = None if manager is None else manager.active
         if entry is not None:
             self._report_failure(entry, error)
-            manager.pause()
+            self._scheduler_pause()
 
     def _schedule_reconciliations(self):
         scheduler = self.scheduler

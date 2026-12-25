@@ -2,17 +2,40 @@ import unittest
 from dataclasses import replace
 
 from policy.resources import (
-    Adoption, Effects, Event, State, may_adopt, new_disposal, new_retirement, step,
+    Adoption, Effects, Event, Kernel, State, kernel_status, may_adopt, new_disposal,
+    new_retirement, step,
 )
 
 
 class ResourcePolicyTests(unittest.TestCase):
     def test_adoption_requires_every_native_contract(self):
-        valid = Adoption(True, True, True, True, True, True)
+        valid = Adoption(True, True, True, True, True, 1, 42, True, 1, 42)
         self.assertTrue(may_adopt(valid))
-        for field in valid.__dataclass_fields__:
+        for field in ("owner_matches", "node_matches", "space_matches", "complete",
+                      "image_valid", "image_agrees"):
             with self.subTest(field=field):
                 self.assertFalse(may_adopt(replace(valid, **{field: False})))
+        self.assertFalse(may_adopt(replace(valid, active=0)))
+        self.assertFalse(may_adopt(replace(valid, generation=43)))
+        self.assertFalse(may_adopt(replace(valid, expected_generation=None)))
+        self.assertFalse(may_adopt(replace(valid, image_agrees=None)))
+        self.assertTrue(may_adopt(Adoption(True, True, True, True, True, 0, 0)))
+
+    def test_kernel_receipts_are_bound_to_settings_even_during_undo(self):
+        active = Kernel(True, True, False, "graph", "full", "bank", "bank")
+        self.assertEqual(kernel_status(active, "graph", "bank"), "current")
+        for expected in (None, "other"):
+            self.assertIsNone(kernel_status(active, "graph", expected, "graph", True))
+        self.assertIsNone(kernel_status(replace(active, active_parameter=None), "graph", "bank"))
+        self.assertIsNone(kernel_status(active, "new", "other"))
+        self.assertEqual(kernel_status(active, "new", "other", restoring=True), "preview")
+        self.assertEqual(kernel_status(active, "new", "other", "graph"), "preview")
+
+    def test_stack_preview_never_qualifies_for_rendering(self):
+        stack = Kernel(True, True, True, "stack", "preview")
+        self.assertEqual(kernel_status(stack, "stack", "stack"), "preview")
+        self.assertIsNone(kernel_status(stack, "new", "new", restoring=True))
+        self.assertEqual(kernel_status(replace(stack, quality="full"), "stack", "stack"), "current")
 
     def test_disposal_fences_before_detaching_and_checks_fresh_users(self):
         state = new_disposal()

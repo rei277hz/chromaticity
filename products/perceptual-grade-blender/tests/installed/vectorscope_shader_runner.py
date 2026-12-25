@@ -385,9 +385,9 @@ def scenario():
     scope_update_batches = []
     original_scope_invalidate = scheduler_runtime.invalidate
 
-    def track_scope_invalidate(changed_scene, changed_ids):
+    def track_scope_invalidate(changed_scene, changed_ids, **observations):
         changed_ids = tuple(changed_ids)
-        affected = original_scope_invalidate(changed_scene, changed_ids)
+        affected = original_scope_invalidate(changed_scene, changed_ids, **observations)
         scope_update_batches.append((tuple(
             (type(item).__name__, getattr(item, "name", None), item.as_pointer())
             for item in changed_ids
@@ -1079,6 +1079,45 @@ def scenario():
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures
         report[field + "_derived_update"] = True
+
+    # Changing only a shape-key weight moves evaluated vertices without
+    # changing the base Mesh witness, object transform or input graph.
+    checkpoint("shape key coverage")
+    obj.shape_key_add(name="Basis", from_mix=False)
+    deform = obj.shape_key_add(name="Narrow", from_mix=False)
+    for vertex in deform.data:
+        vertex.co.x *= 0.5
+
+    def coverage():
+        demand = scheduler_runtime.demands[scope_editor_key]
+        current_samples = scheduler_runtime._cached_samples(demand.capture_signature)
+        return 0.0 if current_samples is None else float(current_samples[..., 3].sum())
+
+    original_mass = coverage()
+    assert original_mass > 0.0
+
+    def coverage_refreshed(previous, weight):
+        if not appearance_current() or state().status != "current":
+            return False
+        demand = scheduler_runtime.demands[scope_editor_key]
+        if demand.capture_signature == previous.capture_signature:
+            return False
+        mass = coverage()
+        report["shape_key_coverage"] = [weight, original_mass, mass]
+        # The factory cube occludes part of the plane. Halving its width
+        # reduces the visible area by more than half with this camera.
+        if weight == 1.0:
+            return 0 < mass < original_mass * .75
+        return np.isclose(mass, original_mass, rtol=.05)
+
+    for weight in (1.0, 0.0):
+        previous_ticket = scheduler_runtime.demands[scope_editor_key]
+        deform.value = weight
+        yield from wait_for(
+            lambda: coverage_refreshed(previous_ticket, weight),
+            f"Shape key weight {weight} did not refresh Shader coverage",
+        )
+    report["shape_key_refreshed"] = True
 
 
 sequence = scenario()

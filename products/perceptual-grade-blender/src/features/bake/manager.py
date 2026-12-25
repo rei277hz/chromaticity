@@ -7,6 +7,7 @@ from concurrent.futures import CancelledError
 from contextlib import nullcontext
 import shutil
 
+from ...runtime.capture_helper import CaptureOwner
 from ...runtime.publication import PublicationDeferred
 from .policy import bake as bake_policy
 
@@ -162,17 +163,16 @@ class BakeManager:
             return True
         return False
 
+    def _current_job(self, owner):
+        entry = self.active
+        if entry is not None and entry.get("capture") is owner:
+            return entry["job"]
+        return None
+
     @staticmethod
     def _cancel_job(entry):
-        job = entry.get("job")
-        if job is None:
-            return False
-        try:
-            job.cancel()
-        except Exception as error:
-            entry.setdefault("callback_errors", []).append(error)
-            return False
-        return True
+        owner = entry.get("capture")
+        return owner is not None and owner.pause()
 
     def _remove_files(self, root):
         if root is not None:
@@ -383,6 +383,7 @@ class BakeManager:
             self.active = entry
             try:
                 entry["job"] = self.create_job(entry["inputs"])
+                entry["capture"] = CaptureOwner(self._current_job)
             except Exception as error:
                 self.active = None
                 effects = self._event(entry, bake_policy.Event(
@@ -395,25 +396,30 @@ class BakeManager:
                 else:
                     self._retire(entry)
 
-    def _finish_active(self, entry, result):
+    def _finish_active(self, entry, *, shutdown=False):
+        owner = entry["capture"]
+        if not owner.poll(accept_result=entry["state"].phase == "pausing", shutdown=shutdown):
+            return
         self.active = None
+        del entry["capture"]
+        entry["job"] = None
+        result = owner.result
         if entry["state"].phase == "cancelling":
             effects = self._event(entry, bake_policy.Event("cancelled"))
             if effects.action == "retire":
                 self._retire(entry)
             return
-        if isinstance(result, CancelledError):
+        if result is None or isinstance(result, CancelledError):
             phase = entry["state"].phase
             effects = self._event(entry, bake_policy.Event(
                 "cancelled" if phase in {"pausing", "cancelling"} else "completed",
                 current_signature=self._resolve_signature(entry) if phase == "pausing" else None,
-                error=str(result),
+                error=None if result is None else _error_message(result),
             ))
             if effects.action == "requeue":
                 # The helper has no durable phase artifact for Bake. Retain
                 # the immutable request and restart it after cancellation
                 # physically retires the current helper operation.
-                entry["job"] = None
                 try:
                     (entry["root"] / "bake.exr").unlink(missing_ok=True)
                 except OSError as error:
@@ -427,7 +433,7 @@ class BakeManager:
             signature = self._resolve_signature(entry)
             effects = self._event(entry, bake_policy.Event(
                 "completed",
-                current_signature=signature, successful=False, error=str(result),
+                current_signature=signature, successful=False, error=_error_message(result),
             ))
             if effects.action == "retire":
                 self._failure(entry, result)
@@ -466,6 +472,12 @@ class BakeManager:
         effects = self._event(entry, bake_policy.Event("pause"))
         return self._cancel_job(entry) if effects.action == "cancel" else False
 
+    def cancellation_retry(self):
+        if self.closed or self.active is None:
+            return None
+        owner = self.active.get("capture")
+        return owner if owner is not None and owner.needs_cancel_retry() else None
+
     def poll(self, *, one_phase=False):
         if self.closed:
             return bool(self.jobs)
@@ -479,12 +491,7 @@ class BakeManager:
                 return bool(self.jobs)
             entry = self.active
         if entry is not None:
-            try:
-                result = entry["job"].advance()
-            except Exception as error:
-                result = error
-            if result is not None:
-                self._finish_active(entry, result)
+            self._finish_active(entry)
         if not one_phase and self.publication_queue:
             self._retry_publications()
         return self.active is not None or bool(self.queue) or bool(self.publication_queue)
@@ -505,8 +512,10 @@ class BakeManager:
             raise RuntimeError("Bake shutdown has not started")
         if self.recoveries():
             raise RuntimeError("Bake reader containment is still pending")
-        if self.active is not None and not self.active["job"].retired():
-            raise RuntimeError("Bake capture job has not retired")
+        if self.active is not None:
+            self._finish_active(self.active, shutdown=True)
+            if self.active is not None:
+                raise RuntimeError("Bake capture job has not retired")
         for entry in tuple(self.jobs.values()):
             effects = self._event(entry, bake_policy.Event(
                 "cancelled",
@@ -515,7 +524,6 @@ class BakeManager:
                 self._retire(entry)
         self.queue.clear()
         self.publication_queue.clear()
-        self.active = None
 
 
 __all__ = ("BakeManager",)

@@ -244,6 +244,45 @@ class BankedResourceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "disagree"):
             self.cache.resource(self.node, "linear")
 
+    def test_cold_adoption_requires_equal_generations(self):
+        self.compositor[self.grade.PARAMETER_GENERATION] += 1
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.cache.resource(self.node, "linear")
+        self.assertFalse(self.cache._resources)
+
+    def test_cold_adoption_requires_equal_native_selectors(self):
+        self.cache.bpy.data.node_groups[1] = Tree(
+            "CompositorNodeTree", self.owner, self.banks, active=1,
+            roles=self.parameter_roles, bank_images=self.bank_images,
+        )
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.cache.resource(self.node, "linear")
+
+    def test_warm_adoption_rechecks_selection_and_ownership_without_graph_scan(self):
+        self.cache.resource(self.node, "linear")
+        with patch.object(self.module, "parameter_bank_pair_images",
+                          side_effect=AssertionError("unexpected graph scan")):
+            self.assertTrue(self.cache.accepts_kernel(self.node, self.shader, "linear"))
+            for key, value in (
+                (self.grade.PARAMETER_GENERATION, 5),
+                (self.grade.PARAMETER_ACTIVE_BANK, 1),
+                (self.grade.PARAMETER_BANK_BINDINGS[1], self.alternate),
+                (self.module.OWNER, None),
+                (self.module.OWNER_NODE, "foreign"),
+                ("_perceptual_grade_working_space", "other"),
+                ("_perceptual_grade_complete", False),
+            ):
+                with self.subTest(key=key), patch.dict(self.shader, {key: value}):
+                    self.assertFalse(self.cache.accepts_kernel(self.node, self.shader, "linear"))
+
+    def test_coordinated_generation_drift_cannot_replace_cached_receipt(self):
+        resource = self.cache.resource(self.node, "linear")
+        for tree in (self.shader, self.compositor):
+            tree[self.grade.PARAMETER_GENERATION] = 2
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.cache.resource(self.node, "linear")
+        self.assertEqual(resource.generation, 1)
+
     def test_fixed_bank_identity_and_generation_advance_only_after_selector_receipt(self):
         resource = self.cache.resource(self.node, "linear")
         next_generation = self.cache.next_generation(resource)

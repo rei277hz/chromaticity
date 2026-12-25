@@ -20,9 +20,11 @@ from ...kernel.settings import D65, Settings, OutputSettings
 from ...kernel.output import inspect_output_rgb, output_rgb
 from ...kernel.warp6 import apply_state as apply_warp, expose
 from ...policy.scheduler import admitted as task_admitted
+from ...runtime.capture_helper import CaptureOwner
 from ...runtime.publication import PublicationDeferred
 from . import analysis, appearance_scope, output_scope, routes, tone_scope, warp_scope
 from .capture import capture_loaded_image
+from .policy import invalidation
 from .policy import scope as policy
 from .white_target import WhiteTarget
 
@@ -90,6 +92,7 @@ class _ActiveCapture:
     payload: _Payload
     job: object
     root: object
+    owner: CaptureOwner
 
 
 @dataclass(frozen=True)
@@ -570,10 +573,10 @@ class ScopeRuntime:
             if queued is not None and queued[1].generation == event.ticket_generation:
                 self._start(queued[1])
         if effects.cancel and self.active is not None:
-            ticket, job = self.active.ticket, self.active.job
+            ticket = self.active.ticket
             if ticket.key == key and ticket.generation == self._scope_state(key).active_generation:
                 if self.coordinator is None:
-                    job.cancel()
+                    self.active.owner.pause()
                 else:
                     self._pause_scheduled(key)
         analysis = self.analysis_active
@@ -683,6 +686,10 @@ class ScopeRuntime:
         )
 
     def _capture_needs_gpu(self, key):
+        # Withdrawal removes desired pixels before the helper stops. Preserve
+        # the active plot's reservation until retirement or analysis handoff.
+        if self.active is not None and self.active.ticket.key == key:
+            return True
         analysis_active = self.analysis_active
         if analysis_active is not None and analysis_active.ticket.key == key:
             return False
@@ -706,7 +713,7 @@ class ScopeRuntime:
         return self._advance_scheduled(key)
 
     def _task_ready(self, key):
-        if self._paused_capture is not None:
+        if self._retirement_blocks_plot(key):
             return False
         task_key = self._task_key(key)
         worker = self.active if self.active is not None else self.analysis_active
@@ -748,42 +755,61 @@ class ScopeRuntime:
             )
             if not decision.cancel_capture:
                 return
-            self._paused_capture = active.ticket
-            active.job.cancel()
-            if (decision.register_retirement and not self._shutting_down
-                    and self.coordinator.phase != "closed"):
-                self.coordinator.submit(
-                    self._retirement_task_key(), "lifecycle", self._retire_paused_capture,
-                    pause_group="capture", resources=("gpu",),
-                )
+            if decision.register_retirement:
+                self._paused_capture = active
+            active.owner.pause()
+            self._ensure_retirement()
 
     def _retirement_task_key(self):
         return ("vectorscope_retirement", id(self))
+
+    def _retirement_blocks_plot(self, key):
+        return self._paused_capture is not None and (
+            self._paused_capture.ticket.key != key
+            or self.coordinator.has(self._retirement_task_key())
+        )
+
+    def _ensure_retirement(self):
+        active = self._paused_capture
+        if (active is None or self._shutting_down or self.coordinator.phase == "closed"
+                or self.coordinator.has(self._retirement_task_key())):
+            return
+        try:
+            self.coordinator.submit(
+                self._retirement_task_key(), "lifecycle",
+                lambda: self._retire_paused_capture(active),
+                pause_group="capture", resources=("gpu",),
+            )
+        except Exception:
+            # The UI timer retries registration even after the editor closes.
+            # An existing plot turn can also retire its own worker meanwhile.
+            _LOG.warning("Could not schedule capture retirement", exc_info=True)
 
     def _scheduled_error(self, key, error):
         if key in self.queued:
             self._unavailable(key, error, self._revision(key))
 
-    def _retire_paused_capture(self):
-        if self.active is None:
-            return None
-        ticket, job, root = (
-            self.active.ticket, self.active.job, self.active.root,
-        )
-        if self._paused_capture != ticket:
-            return None
-        if not self._worker_poll_authorized(ticket):
-            return 1 / 60
-        try:
-            if not job.retired():
-                return 1 / 60
-        except Exception as error:
-            self._scheduled_error(ticket.key, error)
-            raise
-        if root is not None:
-            shutil.rmtree(root, ignore_errors=True)
+    def _current_job(self, owner):
+        active = self.active
+        return active.job if active is not None and active.owner is owner else None
+
+    def _poll_capture(self, active, *, shutdown=False):
+        if not active.owner.poll(shutdown=shutdown):
+            return False
         self.active = None
         self._paused_capture = None
+        if active.root is not None:
+            shutil.rmtree(active.root, ignore_errors=True)
+        return True
+
+    def _retire_paused_capture(self, active):
+        if self._paused_capture is not active or self.active is not active:
+            return None
+        ticket = active.ticket
+        if not self._worker_poll_authorized(ticket):
+            return 1 / 60
+        if not self._poll_capture(active):
+            return 1 / 60
         frozen = self.playback_inputs.get(ticket.key)
         self._dispatch_ticket(
             ticket, "deferred", resume=True, playback_active=frozen is not None,
@@ -799,7 +825,10 @@ class ScopeRuntime:
         if active is None and analysis_active is None and queued is None:
             return None
         if self._paused_capture is not None:
-            return 1 / 60
+            if self._retirement_blocks_plot(key):
+                return 1 / 60
+            self._retire_paused_capture(self._paused_capture)
+            return 1 / 60 if self.active is not None or key in self.queued else None
         if analysis_active is not None:
             if analysis_active.ticket.key != key:
                 return 1 / 60
@@ -936,7 +965,7 @@ class ScopeRuntime:
         previous = self.last_captures.get(key)
         worker = self.analysis_active if self.active is None else self.active
         owner = (worker is not None and worker.ticket.key == key
-                 and worker.ticket != self._paused_capture)
+                 and worker is not self._paused_capture)
         samples = None if ticket is None else self._cached_samples(ticket.capture_signature)
         previous_samples = None if previous is None else self._cached_samples(previous[0])
         decision = policy.playback_admission(
@@ -997,8 +1026,9 @@ class ScopeRuntime:
                     self._admit_playback(key, can_offer=True)
                 else:
                     self.last_captures.pop(key, None)
-                    self.source_epochs[key] = next(self.epoch)
-                    self._mark_source_changed(key)
+                    batch, _ = invalidation.step(invalidation.new(), invalidation.Event("playback_end"))
+                    with self._observations:
+                        self._apply_invalidation(key, batch)
                     self._release_playback_demand(key, stopped=True)
             except Exception as error:
                 # A host callback for one editor cannot abandon the scene
@@ -1094,9 +1124,11 @@ class ScopeRuntime:
         if cached is None:
             return None
         receipt, result = cached
-        if (receipt.capture_signature != ticket.capture_signature
-                or receipt.source_generation != ticket.source_generation
-                or receipt.analysis_signature != ticket.analysis_signature):
+        if not invalidation.reusable(
+                receipt.capture_signature == ticket.capture_signature,
+                receipt.source_signature == ticket.source_signature,
+                receipt.source_generation == ticket.source_generation,
+                receipt.analysis_signature == ticket.analysis_signature):
             return None
         return result
 
@@ -1426,11 +1458,11 @@ class ScopeRuntime:
                           "route": payload.route}
                 profile = {} if self.timing is None else {"profile": True}
                 job = self.create_job(inputs, operation="vectorscope_capture", **profile)
-                self.active = _ActiveCapture(ticket, payload, job, root)
-                self._dispatch_ticket(ticket, "started")
-                return
-            rgba = self._validated_samples(rgba)
-            self._begin_analysis(ticket, payload, rgba, "direct")
+                self.active = _ActiveCapture(ticket, payload, job, root,
+                                             CaptureOwner(self._current_job))
+            else:
+                rgba = self._validated_samples(rgba)
+                self._begin_analysis(ticket, payload, rgba, "direct")
         except PublicationDeferred:
             if root is not None:
                 shutil.rmtree(root, ignore_errors=True)
@@ -1438,17 +1470,20 @@ class ScopeRuntime:
         except Exception as error:
             if root is not None:
                 shutil.rmtree(root, ignore_errors=True)
-            self.active = None
             self._dispatch_ticket(
                 ticket, "capture_result", error=str(error),
                 revision=self._revision(ticket.key),
             )
+        else:
+            if rgba is None:
+                self._dispatch_ticket(ticket, "started")
 
     def poll(self):
         """Advance at most one helper response without waiting for its render."""
         if threading.current_thread() is not self._main_thread:
             raise RuntimeError("Vectorscope helper polling must run on Blender's main thread")
         if self.coordinator is not None:
+            self._ensure_retirement()
             worker = self.active if self.active is not None else self.analysis_active
             if worker is not None:
                 self._sync_coordinator(worker.ticket.key)
@@ -1466,16 +1501,19 @@ class ScopeRuntime:
         active = self.active
         if not self._worker_poll_authorized(active.ticket):
             return True
-        ticket, payload, job, root = (
-            active.ticket, active.payload, active.job, active.root,
-        )
+        ticket, payload, job = active.ticket, active.payload, active.job
+        poll_started = self._clock()
+        released = self._poll_capture(active)
+        self._record_timing("helper_poll", poll_started, self._clock(), ticket)
+        if not released:
+            return True
+        worker_result = active.owner.result
         rgba = None
         try:
-            poll_started = self._clock()
-            worker_result = job.advance()
-            self._record_timing("helper_poll", poll_started, self._clock(), ticket)
+            if isinstance(worker_result, Exception):
+                raise worker_result
             if worker_result is None:
-                return True
+                raise CancelledError("Capture was withdrawn")
             scope = self._scope_state(ticket.key)
             if (policy.result_current(scope, ticket.generation)
                     and (self.coordinator is None or scope.capture_signature == ticket.capture_signature)):
@@ -1490,9 +1528,6 @@ class ScopeRuntime:
             failure = str(error)
         else:
             failure = None
-        if root is not None:
-            shutil.rmtree(root, ignore_errors=True)
-        self.active = None
         if failure is None and rgba is not None:
             try:
                 self._begin_analysis(ticket, payload, rgba, "helper")
@@ -1590,8 +1625,8 @@ class ScopeRuntime:
             self._publish_appearance(ticket, result)
         return bool(self.analysis_active is not None or self.queued)
 
-    def invalidate(self, _scene=None, changed_ids=()):
-        """Advance only source revisions whose captured dependencies changed."""
+    def invalidate(self, _scene=None, changed_ids=(), *, complete=True, geometry_pointers=()):
+        """Apply one dependency batch to each observed source and its Tone plots."""
         identifiers = {}
         for value in changed_ids:
             try:
@@ -1599,119 +1634,87 @@ class ScopeRuntime:
                 kind = str(getattr(getattr(value, "bl_rna", None),
                                    "identifier", type(value).__name__))
             except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+                complete = False
                 continue
             if pointer:
                 identifiers[pointer] = (kind, value)
-        if not identifiers:
+            else:
+                complete = False
+        if complete and not identifiers:
             return ()
         affected = []
         with self._observations:
             for key, dependencies in self.dependencies.items():
-                watch = self.watches.get(key)
-                if watch is None:
-                    if dependencies & identifiers.keys():
-                        self.source_epochs[key] = next(self.epoch)
-                        self._mark_source_changed(key)
-                        affected.append(key)
+                matching = dependencies & identifiers.keys()
+                if complete and not matching:
                     continue
-
-                matching = {pointer: identifiers[pointer]
-                            for pointer in dependencies & identifiers.keys()}
-                output_pointers = watch.output_only_pointers
-                matching = {pointer: value for pointer, value in matching.items()
-                            if pointer not in output_pointers}
-                changed = False
-                pixels_changed = False
-                current_meshes = dict(watch.mesh_witnesses)
-                for pointer, (kind, value) in matching.items():
-                    if kind == "Image":
-                        if pointer in watch.images:
-                            changed = True
-                            pixels_changed = True
-                        continue
-                    if kind == "Mesh":
-                        relevant = (watch.owner_kind in {"material", "world"}
-                                    or watch.owner_kind == "compositor"
-                                    and watch.has_render_layers)
-                        if not relevant:
-                            continue
-                        previous = current_meshes.get(pointer)
-                        if pointer not in current_meshes:
-                            changed = True
-                            pixels_changed = True
-                            continue
-                        current = self._mesh_witness(value)
-                        if previous is None or current is None or current != previous:
-                            changed = True
-                            pixels_changed = True
-                            current_meshes[pointer] = current
-                        continue
-                    if kind in {"Curve", "Curves", "PointCloud", "Volume"}:
-                        if (watch.owner_kind in {"material", "world"}
-                                or watch.owner_kind == "compositor"
-                                and watch.has_render_layers):
-                            changed = True
-                            pixels_changed = True
-                        continue
-                    if watch.owner_kind in {"material", "world"}:
-                        if not self._covered_shader_dependency(pointer, watch):
-                            changed = True
-                    elif (watch.owner_kind == "compositor" and watch.has_render_layers
-                          and not (watch.input_graph_covered
-                                   and pointer in watch.input_tree_pointers)):
-                        changed = True
-
-                if changed:
-                    # Recheck semantic dependencies against the next frozen route.
-                    # Pixel payload changes that lack a complete route signature
-                    # also advance the capture epoch immediately.
-                    if pixels_changed:
-                        self.source_epochs[key] = next(self.epoch)
-                    self._mark_source_changed(key)
+                watch = self.watches.get(key)
+                batch = invalidation.new()
+                if not complete or watch is None:
+                    batch, _ = invalidation.step(batch, invalidation.Event("incomplete"))
+                if watch is not None:
+                    meshes = dict(watch.mesh_witnesses)
+                    output_pointers = watch.output_only_pointers
+                    for pointer in matching:
+                        kind, value = identifiers[pointer]
+                        matches = False
+                        if pointer in geometry_pointers or kind in {
+                                "Curve", "Curves", "PointCloud", "Volume"}:
+                            update = "geometry"
+                        elif kind == "Mesh":
+                            update = "mesh"
+                            if pointer in meshes:
+                                witness = self._mesh_witness(value)
+                                matches = witness is not None and meshes[pointer] == witness
+                                meshes[pointer] = witness
+                        elif kind == "Image" or pointer in watch.images:
+                            update = "image"
+                        else:
+                            update = "semantic"
+                        batch, _ = invalidation.step(batch, invalidation.Event(
+                            update, output_only=pointer in output_pointers,
+                            shader=watch.owner_kind in {"material", "world"},
+                            render_layers=watch.has_render_layers, mesh_matches=matches,
+                            input_tree=pointer in watch.input_tree_pointers,
+                            owner=pointer in (watch.owner_pointer, watch.owner_tree_pointer),
+                            coverage_invariant=watch.coverage_invariant,
+                            input_graph_covered=watch.input_graph_covered,
+                        ))
+                    if meshes != watch.mesh_witnesses:
+                        self.watches[key] = replace(watch, mesh_witnesses=meshes)
+                if self._apply_invalidation(key, batch):
                     affected.append(key)
-                if current_meshes != watch.mesh_witnesses:
-                    self.watches[key] = _ScopeWatch(
-                        watch.images, current_meshes, watch.input_tree_pointers,
-                        watch.owner_pointer, watch.owner_tree_pointer,
-                        watch.input_graph_covered, watch.coverage_invariant,
-                        watch.owner_kind,
-                        watch.has_render_layers,
-                        watch.target_grade_pointer,
-                        watch.target_kernel_pointer,
-                        watch.superseded_output_pointers,
-                    )
         return tuple(dict.fromkeys(_editor_key(key) for key in affected))
 
-    def _mark_source_changed(self, key):
-        """Dirty the source receipt and its paired appearance receipt."""
-        self.revisions[key] = self.revisions.get(key, 0) + 1
-        if isinstance(key, _AppearanceKey):
-            return
-        appearance = _AppearanceKey(key)
+    def _apply_invalidation(self, key, batch):
+        """Consume one policy decision under the observation lock."""
         editor = self.editors.get(key)
-        if editor is not None and editor.stage == "TONE":
+        _, effects = invalidation.step(batch, invalidation.Event(
+            "apply", tone=editor is not None and editor.stage == "TONE",
+        ))
+        if effects.invalidate is None:
+            return False
+        if effects.invalidate == "pixels":
+            self.source_epochs[key] = next(self.epoch)
+        self.revisions[key] = self.revisions.get(key, 0) + 1
+        if effects.appearance:
+            appearance = _AppearanceKey(key)
             self.revisions[appearance] = self.revisions.get(appearance, 0) + 1
+        return True
 
     def frame_changed(self, scene_pointer):
         """Invalidate all demands belonging to a scene before frame evaluation."""
         affected = []
         with self._observations:
+            batch, _ = invalidation.step(invalidation.new(), invalidation.Event(
+                "frame", playing=scene_pointer in self.playing_scenes,
+            ))
             for key, editor in self.editors.items():
                 if editor.frame[0] != scene_pointer:
                     continue
-                if scene_pointer not in self.playing_scenes:
-                    self.source_epochs[key] = next(self.epoch)
-                    self._mark_source_changed(key)
+                self._apply_invalidation(key, batch)
                 affected.append(_editor_key(key))
         return tuple(dict.fromkeys(affected))
-
-    @staticmethod
-    def _covered_shader_dependency(pointer, watch):
-        return (watch.coverage_invariant and (
-            pointer in watch.input_tree_pointers
-            or pointer == watch.owner_pointer
-            or pointer == watch.owner_tree_pointer
-        ))
 
     def linear_changed(self, owner):
         return self._affected_editors(owner)
@@ -1729,14 +1732,12 @@ class ScopeRuntime:
             return ()
         with self._observations:
             keys = []
+            batch, _ = invalidation.step(invalidation.new(), invalidation.Event("settings"))
             for key, editor in self.editors.items():
                 if pointer not in editor.binding:
                     continue
-                appearance = _AppearanceKey(key)
-                self.revisions[key] = self.revisions.get(key, 0) + 1
-                if editor.stage == "TONE":
-                    self.revisions[appearance] = self.revisions.get(appearance, 0) + 1
-                keys.append(key)
+                if self._apply_invalidation(key, batch):
+                    keys.append(key)
             return tuple(keys)
 
     def _forget_observation(self, key, *, release_binding=False):
@@ -1805,18 +1806,11 @@ class ScopeRuntime:
     def finish_shutdown(self):
         """Forget borrowed capture state after its owner has retired jobs."""
         if self.active is not None:
-            ticket, job, root = (
-                self.active.ticket, self.active.job, self.active.root,
-            )
-            retired = getattr(job, "retired", None)
-            if not callable(retired) or not retired():
+            active = self.active
+            if not self._poll_capture(active, shutdown=True):
                 raise RuntimeError("Cannot finish scope shutdown before capture retirement")
-            if root is not None:
-                shutil.rmtree(root, ignore_errors=True)
-            self.active = None
-            self._paused_capture = None
             self._dispatch_ticket(
-                ticket, "capture_result",
+                active.ticket, "capture_result",
                 allow_lagging=False,
             )
         self.analysis_executor.shutdown(wait=True, cancel_futures=True)

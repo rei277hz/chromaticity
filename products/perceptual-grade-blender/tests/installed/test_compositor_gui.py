@@ -58,7 +58,9 @@ class CompositorGuiTests(unittest.TestCase):
                     data = json.loads(report.read_text()) if report.exists() else {}
                     details = output[-16000:] + "\n" + json.dumps(data, indent=2)
                     self.assertEqual(process.returncode, 0, details)
-                    self.assertTrue(data.get("passed"), details)
+                    self.assertIsNone(data.get("error"), details)
+                    with self.subTest(phase=phase):
+                        self.assertTrue(data.get("passed"), data.get("pixel_failures") or details)
                     if phase == "exercise":
                         self.assertEqual(len(data["rows"]), 19, details)
                         self.assertEqual(data["saved_schema"], [3, 3, 3], details)

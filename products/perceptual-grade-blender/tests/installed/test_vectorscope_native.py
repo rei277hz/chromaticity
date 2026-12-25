@@ -161,6 +161,7 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("shader_aov_visible"), details)
         self.assertTrue(data.get("linear_edit_refreshed"), details)
         self.assertTrue(data.get("uv_edit_refreshed"), details)
+        self.assertTrue(data.get("shape_key_refreshed"), details)
         self.assertTrue(data.get("right_click_cancelled"), details)
         self.assertTrue(data.get("shared_tone_gizmo"), details)
         self.assertTrue(data.get("appearance_final_tracks_warp"), details)

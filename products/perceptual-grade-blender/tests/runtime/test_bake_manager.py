@@ -45,6 +45,7 @@ class PauseJob(Job):
     def cancel(self):
         super().cancel()
         self.cancelled = True
+        self.finished = True
 
 
 class Backend:
@@ -73,6 +74,8 @@ class BakeManagerTests(unittest.TestCase):
             archive.extractall(package)
         sys.path.insert(0, cls.directory.name)
         cls.module = importlib.import_module("bake_manager_test.features.bake.manager")
+        cls.ownership = importlib.import_module("bake_manager_test.policy.capture_ownership")
+        cls.scheduler = importlib.import_module("bake_manager_test.runtime.scheduler").WorkScheduler
         cls.controller = importlib.import_module("bake_manager_test.features.bake.controller")
         cls.worker = importlib.import_module("bake_manager_test.features.bake.worker")
         cls.capture_host = importlib.import_module("bake_manager_test.runtime.capture_host")
@@ -405,6 +408,132 @@ class BakeManagerTests(unittest.TestCase):
         job = PauseJob(inputs)
         backend.jobs.append(job)
         return job
+
+    def test_cancel_receipt_cannot_restart_or_remove_artifact_before_retirement(self):
+        entry = self.request(self.node(1))
+        self.manager.poll()
+        owner = entry["capture"]
+        job = entry["job"]
+        artifact = entry["root"] / "bake.exr"
+        artifact.write_bytes(b"partial")
+        job.advance = Mock(side_effect=CancelledError("cooperative pause"))
+        self.assertTrue(self.manager.pause())
+        for _ in range(2):
+            self.assertTrue(self.manager.poll(one_phase=True))
+            self.assertIs(self.manager.active, entry)
+            self.assertEqual(entry["state"].phase, "pausing")
+            self.assertTrue(artifact.exists())
+            self.assertEqual(len(self.backend.jobs), 1)
+        job.finished = True
+        self.assertTrue(self.manager.poll(one_phase=True))
+        job.advance.assert_called_once_with()
+        self.assertIsNone(self.manager.active)
+        self.assertFalse(artifact.exists())
+        self.assertTrue(entry["root"].is_dir())
+        self.manager.poll(one_phase=True)
+        self.assertIs(self.manager.active, entry)
+        self.assertIsNot(entry["capture"], owner)
+        self.assertFalse(owner.poll(shutdown=True))
+        self.assertFalse(owner.pause())
+        self.assertEqual(entry["job"].cancel_calls, 0)
+        self.assertFalse(self.complete())
+        self.assertEqual(self.events, ["publish", "activate"])
+
+    def test_failed_advance_and_unreadable_retirement_hold_the_worker_and_snapshot(self):
+        entry = self.request(self.node(1))
+        self.request(self.node(2))
+        self.manager.poll()
+        job = entry["job"]
+        job.advance = Mock(side_effect=RuntimeError("helper polling failed"))
+        job.retired = Mock(side_effect=[RuntimeError("probe failed"), False, True])
+        for _ in range(2):
+            self.assertTrue(self.manager.poll())
+            self.assertTrue(entry["root"].is_dir())
+            self.assertIs(self.manager.active, entry)
+            self.assertEqual(len(self.backend.jobs), 1)
+            self.assertFalse(self.events)
+        self.assertTrue(self.manager.poll())
+        job.advance.assert_called_once_with()
+        self.assertEqual(job.cancel_calls, 1)
+        self.assertEqual(self.events, ["failure"])
+        self.assertFalse(entry["root"].exists())
+        self.assertIsNone(self.manager.active)
+        self.manager.poll()
+        self.assertEqual(len(self.backend.jobs), 2)
+
+    def test_full_bake_racing_pause_waits_for_physical_retirement_to_publish(self):
+        entry = self.request(self.node(1))
+        self.manager.poll()
+        job = entry["job"]
+        job.advance = Mock(return_value=job.result)
+        self.assertTrue(self.manager.pause())
+        self.assertTrue(self.manager.poll())
+        self.assertFalse(self.events)
+        self.assertIs(self.manager.active, entry)
+        self.assertTrue(entry["root"].is_dir())
+        self.assertFalse(self.complete())
+        self.assertEqual(self.events, ["publish", "activate"])
+        self.assertFalse(entry["root"].exists())
+        job.advance.assert_called_once_with()
+
+    def test_withheld_release_cannot_publish_or_unlink_a_finished_bake(self):
+        entry = self.request(self.node(1))
+        self.manager.poll()
+        job = entry["job"]
+        step = self.ownership.step
+
+        def deny_release(state, event):
+            after, effects = step(state, event)
+            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+
+        with patch.object(self.ownership, "step", side_effect=deny_release):
+            self.assertTrue(self.complete())
+        self.assertIs(self.manager.active, entry)
+        self.assertIs(entry["job"], job)
+        self.assertTrue(entry["root"].exists())
+        self.assertFalse(self.events)
+
+    def test_failed_cancellation_is_retried_without_advancing_withdrawn_work(self):
+        entry = self.request(self.node(1))
+        self.manager.poll()
+        job = entry["job"]
+        job.advance = Mock(side_effect=AssertionError("unexpected advance"))
+        job.cancel = Mock(side_effect=[RuntimeError("first cancel failed"), None])
+        self.manager.cancel_all()
+        self.assertTrue(self.manager.poll())
+        self.assertEqual(job.cancel.call_count, 2)
+        self.assertTrue(entry["root"].is_dir())
+        self.assertFalse(self.complete())
+        job.advance.assert_not_called()
+        self.assertFalse(entry["root"].exists())
+        self.assertFalse(self.events)
+
+    def test_preempted_bake_retries_failed_cancel_while_a_plot_waits_on_it(self):
+        entry = self.request(self.node(1))
+        # Submission from on_pause occurs just after the current turn's
+        # selection time. The competing plot acquires the group first.
+        ticks = iter(range(100))
+        scheduler = self.scheduler(clock=lambda: next(ticks) * .00001)
+        controller = self.controller_for(None, None)
+        controller.set_scheduler(scheduler)
+        scheduler.advance()
+        owner = entry["capture"]
+        job = entry["job"]
+        job.cancel = Mock(side_effect=[RuntimeError("cancel failed"), None])
+        job.advance = Mock()
+        plot = Mock(return_value=.1)
+        scheduler.submit("plot", "plot", plot, pause_group="capture")
+        scheduler.advance()
+        self.assertEqual(job.cancel.call_count, 1)
+        plot.assert_called_once_with()
+        scheduler.advance()
+        self.assertEqual(job.cancel.call_count, 2)
+        job.advance.assert_not_called()
+        self.assertIs(self.manager.active, entry)
+        self.assertTrue(entry["root"].exists())
+        plot.assert_called_once_with()
+        self.assertIsNone(controller._retry_capture_cancellation(owner))
+        job.advance.assert_not_called()
 
     def test_grade_change_during_pause_discards_instead_of_resuming(self):
         backend = Backend()

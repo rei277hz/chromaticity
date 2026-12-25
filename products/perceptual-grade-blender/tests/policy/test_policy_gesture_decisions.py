@@ -44,7 +44,7 @@ class GestureDecisionTests(unittest.TestCase):
                 observed=(runtime.Target(10, "after"),)))
             self.assertEqual(effects.actions, (runtime.Action("refresh", node_id=10),))
             self.assertIsNone(effects.undo_window)
-            permission.assert_called_once_with("adapter", True)
+            permission.assert_called_once_with("adapter", True, True)
 
     def test_changed_auto_key_target_authorizes_keyframe_effect(self):
         state, _ = runtime.step(runtime.new(), runtime.Event(
@@ -75,8 +75,14 @@ class GestureDecisionTests(unittest.TestCase):
         state, effects = runtime.step(state, runtime.Event(
             "cancel_color_pair", window_id=1, gesture_token=token,
             observed=(runtime.Target(10, "after"),)))
+        self.assertEqual(effects.actions, (runtime.Action(
+            "restore_color_pair", window_id=1, gesture_token=token),))
+        self.assertTrue(runtime.active_for(state, 10))
+        self.assertIsNone(effects.undo_window)
+        state, effects = runtime.step(state, runtime.Event(
+            "restore_result", window_id=1, gesture_token=token, success=True,
+            observed=(runtime.Target(10, "before"),)))
         self.assertEqual(effects.actions, (
-            runtime.Action("restore_color_pair", gesture_token=token),
             runtime.Action("node_release", node_id=10),
         ))
         self.assertIsNone(effects.undo_window)
@@ -99,6 +105,36 @@ class GestureDecisionTests(unittest.TestCase):
         self.assertIsNone(effects.undo_window)
         self.assertIsNone(runtime.current_gesture(state, 1))
 
+    def test_delayed_native_cancel_cannot_restore_over_another_frame(self):
+        state, _ = runtime.step(runtime.new(), runtime.Event(
+            "press", window_id=1, frame=2., targets=(runtime.Target(10, "original"),)))
+        token = runtime.current_gesture(state, 1)
+        state, _ = runtime.step(state, runtime.Event(
+            "activate", window_id=1, gesture_token=token))
+        state, _ = runtime.step(state, runtime.Event(
+            "finish_requested", window_id=1, gesture_token=token, cancelled=True))
+        self.assertEqual(runtime.cancellation(state, 1), "deferred")
+        for kind in ("finish_observed", "window_gone"):
+            after, effects = runtime.step(state, runtime.Event(
+                kind, window_id=1, gesture_token=token, same_frame=False,
+                observed=(runtime.Target(10, "destination"),)))
+            self.assertEqual(effects, runtime.Effects((runtime.Action("node_release", node_id=10),)))
+            self.assertIsNone(runtime.current_gesture(after, 1))
+
+    def test_retry_on_another_frame_releases_without_writing(self):
+        state, _ = runtime.step(runtime.new(), runtime.Event(
+            "press", window_id=1, undo_owner="adapter", color_pair=True,
+            targets=(runtime.Target(10, "original"),), frame=2.0))
+        token = runtime.current_gesture(state, 1)
+        for kind in ("activate", "cancel_color_pair", "restore_result"):
+            state, _ = runtime.step(state, runtime.Event(kind, window_id=1, gesture_token=token))
+        self.assertEqual(runtime.cancellation(state, 1), "retry")
+        state, effects = runtime.step(state, runtime.Event(
+            "retry_restore", window_id=1, gesture_token=token, same_frame=False,
+            observed=(runtime.Target(10, "destination"),)))
+        self.assertEqual(effects, runtime.Effects((runtime.Action("node_release", node_id=10),)))
+        self.assertIsNone(runtime.current_gesture(state, 1))
+
     def test_cancel_native_warp_restores_only_the_matching_gesture(self):
         state, _ = runtime.step(runtime.new(), runtime.Event(
             "press", window_id=1, undo_owner="native", frame=6.25,
@@ -110,10 +146,15 @@ class GestureDecisionTests(unittest.TestCase):
                               observed=(runtime.Target(10, "after"),))
         self.assertEqual(runtime.step(state, runtime.Event(
             "cancel_native_warp", window_id=1, gesture_token=token + 1)), (state, runtime.Effects()))
-        finished, effects = runtime.step(state, event)
+        restoring, effects = runtime.step(state, event)
+        self.assertEqual(effects.actions, (runtime.Action(
+            "restore_native_warp", window_id=1, gesture_token=token),))
+        self.assertTrue(runtime.active_for(restoring, 10))
+        finished, effects = runtime.step(restoring, runtime.Event(
+            "restore_result", window_id=1, gesture_token=token, success=True,
+            observed=(runtime.Target(10, "after"),)))
         self.assertIsNone(runtime.current_gesture(finished, 1))
         self.assertEqual(effects, runtime.Effects((
-            runtime.Action("restore_native_warp", gesture_token=token),
             runtime.Action("node_release", node_id=10),
         )))
         self.assertEqual(runtime.step(finished, event), (finished, runtime.Effects()))
@@ -137,8 +178,12 @@ class GestureDecisionTests(unittest.TestCase):
             )), (state, runtime.Effects()))
         state, effects = runtime.step(state, runtime.Event(
             "window_gone", window_id=1, observed=(runtime.Target(10, "after"),)))
+        self.assertEqual(effects.actions, (runtime.Action(
+            "restore_color_pair", window_id=1, gesture_token=token),))
+        state, effects = runtime.step(state, runtime.Event(
+            "restore_result", window_id=1, gesture_token=token, owner_gone=True,
+            observed=(runtime.Target(10, "after"),)))
         self.assertEqual(effects.actions, (
-            runtime.Action("restore_color_pair", gesture_token=token),
             runtime.Action("node_release", node_id=10),
         ))
         self.assertIsNone(effects.undo_window)

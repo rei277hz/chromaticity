@@ -13,6 +13,7 @@ from typing import Optional
 
 from ..policy import host_preparation as host_policy
 from ..policy import preparation as preparation_policy
+from ..policy import preparation_failure as failure_policy
 from . import timing_recording
 
 
@@ -146,7 +147,7 @@ class PreparationRuntime:
         self._prepared = {}
         self._tasks = set()
         self._failure = None
-        self._failure_acknowledged = False
+        self._failure_delivery = None
         self._shutdown_task = None
         self._ready = threading.Event()
         self._thread = threading.Thread(
@@ -249,19 +250,42 @@ class PreparationRuntime:
     @property
     def pending_failure(self) -> Optional[BaseException]:
         with self._lock:
-            return None if self._failure_acknowledged else self._failure
+            delivery = self._failure_delivery
+            return self._failure if delivery is not None and delivery.phase != "delivered" else None
 
-    def acknowledge_failure(self):
-        """Finish host delivery after an admitted fail-closed update."""
+    def admit_preparation(self, *, protected=False):
+        """Fence host scheduling and request another pass for an unprotected reader."""
         with self._lock:
-            if self._failure is not None:
-                self._failure_acknowledged = True
+            effects = failure_policy.work(self._failure is not None, protected)
+            if effects.action == "demand":
+                self._failure_delivery, _ = failure_policy.step(
+                    self._failure_delivery, failure_policy.Event("demand"))
+            return effects.action == "prepare"
+
+    def begin_failure_delivery(self, *, admitted):
+        """Return an identity token for this pass without holding the lock over RNA."""
+        with self._lock:
+            if self._failure_delivery is None:
+                return None
+            self._failure_delivery, effects = failure_policy.step(
+                self._failure_delivery, failure_policy.Event("turn", admitted=admitted))
+            return self._failure_delivery if effects.action == "protect" else None
+
+    def finish_failure_delivery(self, attempt, *, same_generation, complete, protected):
+        with self._lock:
+            if self._failure_delivery is None:
+                return False
+            self._failure_delivery, effects = failure_policy.step(
+                self._failure_delivery, failure_policy.Event(
+                    "verified", current=attempt is self._failure_delivery,
+                    same_generation=same_generation, complete=complete, protected=protected))
+            return effects.action == "acknowledge"
 
     @property
     def pending(self):
         with self._lock:
             pending = (bool(self._pending or self._publications)
-                       if self._failure is None else not self._failure_acknowledged)
+                       if self._failure is None else self.pending_failure is not None)
             with self._host_lock:
                 return pending or bool(self._host_queue or self._host_active)
 
@@ -889,6 +913,7 @@ class PreparationRuntime:
             if self._failure is not None:
                 return
             self._failure = error
+            self._failure_delivery = failure_policy.new()
             self._pending.clear()
             self._publications.clear()
             self._prepared.clear()
