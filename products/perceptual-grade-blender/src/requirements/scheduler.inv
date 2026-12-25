@@ -253,10 +253,24 @@
         "render": "WorkPriority('render', 1)",
         "preview": "WorkPriority('consistency', 2, preview_turn=True)",
         "plot": "WorkPriority('plot', 3)",
-        "pause": "preempt_effect(render, preview, False, False)",
-        "block": "preempt_effect(plot, preview, False, False)"
+        "pause": "preempt_effect(render, preview, False, False, 2)",
+        "block": "preempt_effect(plot, preview, False, False, 2)"
       },
       "assert": "owner_action(render, preview) == 'pause' and owner_action(plot, preview) == 'block' and pause.pause_id == 2 and block.pause_id is None"
+    },
+    {
+      "name": "promotion_never_redirects_a_pause_to_the_dependent_plot",
+      "variables": {
+        "plot_order": "int",
+        "owner_id": "int"
+      },
+      "lets": {
+        "render": "WorkPriority('render', 1)",
+        "owner": "WorkPriority('consistency', plot_order, promoted=True)",
+        "render_pause": "preempt_effect(render, owner, False, False, owner_id)",
+        "group_pause": "preempt_effect(owner, owner, True, True, owner_id)"
+      },
+      "assert": "render_pause.pause_id == owner_id and group_pause.pause_id == owner_id"
     },
     {
       "name": "withdraw_and_failure_effects_authorize_cleanup",
@@ -365,6 +379,15 @@
       "replacement": "False",
       "detects": [
         "property.priority_policy_authorizes_only_higher_owner_pause"
+      ]
+    },
+    {
+      "name": "promotion_must_not_redirect_owner_pause",
+      "function": "preempt_effect",
+      "target": "owner_id",
+      "replacement": "owner.order",
+      "detects": [
+        "property.promotion_never_redirects_a_pause_to_the_dependent_plot"
       ]
     },
     {

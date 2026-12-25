@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 import zipfile
 
 
@@ -530,6 +531,142 @@ class PublicationGateTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(results, [None])
         gate.evaluation_finished("render", 17)
+
+    def test_failed_admission_after_entry_never_requeues_a_terminal_worker(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with self.assertRaises(self.module.PublicationDeferred):
+            with gate.render_preflight(ticket, defer=True, deliver_failure=False):
+                raise self.module.PublicationDeferred("after entry")
+        self.assertTrue(gate.render_failure_current(ticket))
+        self.assertFalse(ticket._finished.is_set())
+        self.assertTrue(gate.finish_render_preflight_failure(ticket))
+        self.assertFalse(gate.finish_render_preflight_failure(ticket))
+        self.assertFalse(gate.has_render_preflight)
+
+    def test_error_formatting_and_revocation_run_outside_gate_lock(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+
+        class HostError(RuntimeError):
+            def __str__(self):
+                return "locked" if gate._lock.locked() else "host failure"
+
+        def revoke(owner, failed):
+            self.assertIs(owner, gate)
+            self.assertIs(failed, ticket)
+            self.assertFalse(gate._lock.locked())
+            self.assertFalse(ticket._finished.is_set())
+            raise RuntimeError("revocation failed")
+
+        with self.assertRaises(HostError):
+            with gate.render_preflight(ticket, deliver_failure=False):
+                raise HostError()
+        self.assertEqual(ticket.state.error, "host failure")
+        with self.assertRaisesRegex(RuntimeError, "revocation failed"):
+            gate.reconcile_render_failure(ticket, revoke)
+        self.assertTrue(ticket._finished.is_set())
+        self.assertFalse(gate.has_render_preflight)
+
+    def test_an_overlapping_same_scene_render_can_only_defer_a_waiting_worker(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        gate.evaluation_started("render", 17)
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with self.assertRaises(self.module.PublicationDeferred):
+            with gate.render_preflight(ticket, defer=True):
+                self.fail("overlapping renders shared one preflight")
+        self.assertEqual(ticket.state.phase, "waiting")
+        self.assertFalse(ticket._finished.is_set())
+        gate.evaluation_finished("render", 17, successful=False)
+        self.assertTrue(ticket._finished.is_set())
+        self.assertFalse(gate.render_failure_current(ticket))
+        self.assertFalse(gate.has_render_preflight)
+        self.assertTrue(gate.evaluation_active("render", 17))
+
+    def test_gate_needs_effects_to_claim_publish_revoke_and_signal(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        policy = self.module.render_preflight
+        with patch.object(policy, "ticket_effect", return_value=policy.Effects()):
+            self.assertIsNone(gate.take_render_preflight())
+            self.assertTrue(gate.has_render_preflight)
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with gate.render_preflight(ticket, deliver_failure=False):
+            with patch.object(policy, "ticket_effect", return_value=policy.Effects()):
+                with self.assertRaises(self.module.PublicationDeferred):
+                    self.publish(gate, ticket, 17, 1, float(0.0).hex())
+                self.assertEqual(ticket.state.phase, "waiting")
+        self.assertTrue(gate.render_failure_current(ticket))
+        with patch.object(policy, "ticket_effect", return_value=policy.Effects()):
+            self.assertFalse(gate.render_failure_current(ticket))
+            gate.reconcile_render_failure(ticket, lambda *_: self.fail("unauthorized revocation"))
+            self.assertFalse(gate.finish_render_preflight_failure(ticket))
+            self.assertFalse(ticket._finished.is_set())
+            self.assertTrue(gate.has_render_preflight)
+        self.assertTrue(gate.finish_render_preflight_failure(ticket))
+        self.assertTrue(ticket._finished.is_set())
+
+    def test_cancellation_during_preparation_blocks_writes_to_replacement(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with patch.object(ticket._finished, "set", wraps=ticket._finished.set) as notify:
+            with gate.render_preflight(ticket, defer=True, deliver_failure=False):
+                gate.evaluation_finished("render", 17, successful=False)
+                gate.evaluation_started("render", 17)
+                replacement = gate.request_render_preflight(17, 1, float(0.0).hex())
+                self.assertIsNone(gate.take_render_preflight())
+                self.assertFalse(gate.render_failure_current(ticket))
+                with self.assertRaises(self.module.PublicationDeferred):
+                    with gate.graph_commit():
+                        self.fail("detached preflight authorized a graph write")
+                with self.assertRaises(self.module.PublicationDeferred):
+                    self.publish(gate, ticket, 17, 1, float(0.0).hex())
+            self.assertFalse(gate.finish_render_preflight_failure(ticket))
+            notify.assert_called_once_with()
+        self.assertIs(gate.take_render_preflight(), replacement)
+        with gate.render_preflight(replacement):
+            self.publish(gate, replacement, 17, 1, float(0.0).hex())
+        self.assertFalse(gate.has_render_preflight)
+
+    def test_lifecycle_during_native_inspection_prevents_entry_and_revocation(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+
+        def invalidate(**_kwargs):
+            gate.invalidate_render_preflights()
+
+        with patch.object(gate, "_activity_reason", side_effect=invalidate):
+            with self.assertRaises(self.module.PublicationDeferred):
+                with gate.render_preflight(ticket, defer=True, deliver_failure=False):
+                    self.fail("entered a stale preflight after host inspection")
+        self.assertFalse(gate.render_failure_current(ticket))
+        self.assertTrue(gate.finish_render_preflight_failure(ticket))
+        self.assertFalse(gate.has_render_preflight)
+
+    def test_lifecycle_during_native_inspection_prevents_publication(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with gate.render_preflight(ticket, deliver_failure=False):
+            with patch.object(gate, "_activity_reason",
+                              side_effect=lambda **kw: gate.invalidate_render_preflights()):
+                with self.assertRaises(self.module.PublicationDeferred):
+                    self.publish(gate, ticket, 17, 1, float(0.0).hex())
+            self.assertFalse(gate.retirement_allowed())
+        self.assertFalse(gate.render_failure_current(ticket))
+        self.assertTrue(gate.finish_render_preflight_failure(ticket))
 
     def test_preflight_only_exempts_expected_render_not_compositor_or_failures(self):
         gate, running, manager = self.gate(jobs=("RENDER",), locked=True)

@@ -513,6 +513,8 @@ class ScopeRuntime:
         return effects
 
     def _apply(self, key, effects, event, *, samples=None, trace=None, capture=None):
+        if effects.release_playback:
+            self._release_playback_demand(key)
         if effects.clear:
             self.displays.pop(key, None)
             self._input_analyses.pop(key, None)
@@ -626,7 +628,9 @@ class ScopeRuntime:
             dragging=editor is not None and editor.dragging,
             gpu_required=needs_gpu,
             gpu_reserved="gpu" in self.coordinator.resources(task_key),
-            capture_ready=(ticket is not None and (
+            # Ordinary reconciliation may run inside another scope's sample
+            # eviction. Leave fallible upstream reads to this task's ready check.
+            capture_ready=(playback_capture and ticket is not None and (
                 cached or self.upstream_ready is None
                 or self.upstream_ready(self._plot_grades.get(key, ()))
             )),
@@ -777,7 +781,11 @@ class ScopeRuntime:
             shutil.rmtree(root, ignore_errors=True)
         self.active = None
         self._paused_capture = None
-        self._dispatch_ticket(ticket, "deferred", resume=True)
+        frozen = self.playback_inputs.get(ticket.key)
+        self._dispatch_ticket(
+            ticket, "deferred", resume=True, playback_active=frozen is not None,
+            cache_available=frozen is not None and frozen.samples is not None,
+        )
         return None
 
     def _advance_scheduled(self, key):
@@ -864,8 +872,14 @@ class ScopeRuntime:
         self.samples[signature] = rgba
         self.sample_bytes += rgba.nbytes
         while (len(self.samples) > CACHE_LIMIT or self.sample_bytes > CACHE_BYTES):
-            _key, removed = self.samples.popitem(last=False)
+            evicted, removed = self.samples.popitem(last=False)
             self.sample_bytes -= removed.nbytes
+            # A cached task has neither capture prerequisites nor a GPU
+            # reservation. It cannot reach its advance callback to repair them.
+            if self.coordinator is not None:
+                for key, (_token, ticket) in tuple(self.queued.items()):
+                    if ticket.capture_signature == evicted:
+                        self._sync_coordinator(key)
 
     def _cached_samples(self, signature):
         samples = self.samples.get(signature)
@@ -1347,7 +1361,7 @@ class ScopeRuntime:
             playing = editor is not None and editor.frame[0] in self.playing_scenes
             frozen = self.playback_inputs.get(ticket.key)
             if playing and (frozen is None or ticket.capture_signature != frozen.signature):
-                self._dispatch_ticket(ticket, "deferred")
+                self._dispatch_ticket(ticket, "deferred", playback_active=True)
                 return
             lookup_started = self._clock()
             samples = self._cached_samples(ticket.capture_signature)
@@ -1359,7 +1373,7 @@ class ScopeRuntime:
                 )
                 return
             if playing:
-                self._dispatch_ticket(ticket, "deferred")
+                self._dispatch_ticket(ticket, "deferred", playback_active=True)
                 return
             gate = None if self.gate is None else self.gate()
             with nullcontext() if gate is None else gate.commit():

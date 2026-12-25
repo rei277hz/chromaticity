@@ -1,6 +1,6 @@
 import unittest
 
-from policy.render_preflight import Effects, Event, State, new, step
+from policy.render_preflight import Effects, Event, State, TicketEvent, new, step, ticket_effect
 
 
 class RenderPreflightPolicyTests(unittest.TestCase):
@@ -55,6 +55,36 @@ class RenderPreflightPolicyTests(unittest.TestCase):
         self.assertEqual(step(released, Event(
             "failed", error="late failure",
         )), (released, Effects()))
+
+    def test_admission_and_deferral_are_exclusive(self):
+        def action(kind, **kwargs):
+            return ticket_effect(self.waiting, TicketEvent(kind, "active", 9, 9, **kwargs)).action
+
+        self.assertEqual(action("enter"), "enter")
+        self.assertIsNone(action("enter", blocked=True))
+        self.assertIsNone(action("publish"))
+        self.assertEqual(action("publish", entered=True), "publish")
+        self.assertIsNone(action("publish", entered=True, delivered=True))
+        self.assertIsNone(action("defer"))
+        self.assertEqual(action("defer", worker=True, blocked=True), "requeue")
+        self.assertIsNone(action("defer", worker=True, entered=True))
+        self.assertIsNone(action("defer", worker=True, invalidated=True))
+
+    def test_failure_delivery_orders_live_revocation_and_spares_replacements(self):
+        failed, _ = step(self.waiting, Event("failed", error="kernel failed"))
+
+        def finish(epoch, **kwargs):
+            return ticket_effect(failed, TicketEvent("finish", "active", 9, epoch, **kwargs)).action
+
+        self.assertEqual(finish(9), "revoke")
+        self.assertEqual(finish(9, failure_handled=True), "deliver")
+        self.assertEqual(finish(9, invalidated=True), "deliver")
+        self.assertEqual(finish(10), "deliver")
+        self.assertIsNone(finish(9, delivered=True))
+        self.assertEqual(ticket_effect(failed, TicketEvent("cancel", "active", 9, 9)),
+                         Effects("detach"))
+        self.assertEqual(ticket_effect(failed, TicketEvent("cancel", "active", 9, 10)), Effects())
+        self.assertEqual(ticket_effect(failed, TicketEvent("finish", None, 9, 9)), Effects())
 
 
 if __name__ == "__main__":

@@ -105,7 +105,7 @@ from ...runtime.image_publication import (
     pack_image_for_save, write_metadata,
 )
 from ...runtime.capture_snapshot import freeze_snapshot
-from ...runtime.lifecycle import LifecycleCoordinator
+from ...runtime.lifecycle import Changes, LifecycleCoordinator
 from .publisher import GradePublicationOperations, publish_grade_parameters
 from ..bake import controller as bake_controller, graph as bake_graph, routes as bake_routes
 from ..vectorscope import ui as vectorscope_ui
@@ -148,8 +148,7 @@ _indexed_node_grades = {}
 _indexed_node_entries = {}
 _output_registry_ready = False
 _lifecycle_displaced_kernels = None
-_lifecycle = LifecycleCoordinator()
-_lifecycle_inventory_ready = False
+_startup_inventory_ready = False
 _LIFECYCLE_TASK = ("grade", "recover")
 _STARTUP_TASK = ("grade", "startup")
 _RENDER_TASK = ("grade", "render-preflight")
@@ -187,7 +186,7 @@ _NODE_ERROR_REASON = "_perceptual_grade_kernel_error_reason"
 _NODE_PENDING = "_perceptual_grade_kernel_pending"
 _NODE_ANIMATION_ERROR = "_perceptual_grade_animation_error"
 _CONVERSION_BACKUP = "_perceptual_grade_conversion_backup"
-_render_validated_scenes = set()
+_render_validated_scenes = {}
 _LINEAR_FIELDS = (
     "exposure",
     "source_x",
@@ -1054,14 +1053,13 @@ def _stack_settings_signature(settings, working_space, directions, backend="GPU"
 
 
 def _stack_kernel(tree_type, prepared, signature, quality):
-    built = instantiate_stack(prepared, tree_type, retire=_retire_template_resource)
+    built = instantiate_stack(prepared, tree_type, quality=quality, retire=_retire_template_resource)
     tree = built.tree
     try:
         tree.name = localization.tr("datablock.stack")
         tree[_KERNEL_KIND] = _KERNEL_SCHEMA
         tree["_perceptual_grade_stack_kernel"] = True
         tree[_KERNEL_SIGNATURE] = signature
-        tree[_KERNEL_QUALITY] = quality
         tree["_perceptual_grade_tree_type"] = tree_type
         tree["_perceptual_grade_working_space"] = prepared.space
         tree["_perceptual_grade_lut_signature"] = prepared.cube.signature
@@ -1622,6 +1620,7 @@ def _apply_output_kernel(node, mode):
         current = _kernel_for_node(node)
         if current.get(_ERROR_KERNEL_KIND) == _KERNEL_SCHEMA and validate_fallback_instance(
                 current, mode, vector=node.inputs.get("Vector") is not None):
+            _retain_fallback_kernel(current)
             return
     # A pending live child can be replaced inside a selected bake wrapper.
     # A kernel failure must expose the emergency output even with Use Bake on.
@@ -1746,14 +1745,16 @@ def _apply_output_effect(node, effects, *, retire=True):
         raise ExceptionGroup("Could not apply Grade output policy", failures)
 
 
-def _source_for(node, working_space):
+def _source_key(node, working_space):
     if _is_stack_node(node):
-        key = ("stack-node", node.as_pointer(), working_space)
-        return _preparation_sources.setdefault(key, object())
+        return ("stack-node", node.as_pointer(), working_space)
     grade = node.pg_grade if _is_shared_grade_node(node) else None
     owner = ("grade", grade.as_pointer()) if grade is not None else ("node", node.as_pointer())
-    key = (*owner, working_space)
-    return _preparation_sources.setdefault(key, object())
+    return (*owner, working_space)
+
+
+def _source_for(node, working_space):
+    return _preparation_sources.setdefault(_source_key(node, working_space), object())
 
 
 def _release_source(source):
@@ -1983,6 +1984,9 @@ def _request_node(node, working_space, snapshots=None, *, frame_scene=None, reco
             recording.track_request(node.as_pointer(), source, signature, preparation_signature,
                                     snapshot.linear.source_xy)
     record = _record_for(node, signature, source)
+    if recovery is not None and record["stack"]:
+        record["stack_entries"] = _stack_entry_observations(node)
+        record["stack_backend"] = backend
     if _is_per_node_grade_node(node):
         if frame_scene is not None:
             record["playback_session"] = _playback_sessions.get(frame_scene)
@@ -2000,7 +2004,7 @@ def _request_node(node, working_space, snapshots=None, *, frame_scene=None, reco
         current = _kernel_is_current(
             _kernel_for_node(node), node.id_data.bl_idname, state.applied_signature,
             state.applied_quality or "full", stack=_is_stack_node(node),
-            validate_graph=needs_compositor_adoption,
+            validate_graph=needs_compositor_adoption or recovery is not None,
         )
     if needs_compositor_adoption and current:
         # Loaded/undone graphs can already satisfy demand and skip publication.
@@ -3128,16 +3132,14 @@ def _dispose_node(node):
 
 
 def _invalidate_node_stores():
-    global _lifecycle_displaced_kernels, _lifecycle_inventory_ready
-    _lifecycle_inventory_ready = False
+    global _lifecycle_displaced_kernels, _startup_inventory_ready
+    _startup_inventory_ready = False
     if _lifecycle_displaced_kernels is None:
         _lifecycle_displaced_kernels = {}
     _frame_reconcile_scenes.clear()
     _playback_sessions.clear()
     _render_validated_scenes.clear()
-    _bake.clear()
     if _grade_resources is not None:
-        _grade_resources.gate.invalidate_render_preflights()
         _grade_resources.invalidate()
     sources = tuple(_preparation_sources.values())
     _node_stores.clear()
@@ -3163,7 +3165,7 @@ def _reset_node_stores():
             quiescence_epoch = gate.reset()
             if _shutdown_admission is not None:
                 _shutdown_admission = (gate, quiescence_epoch)
-    failures = _lifecycle.begin((_invalidate_node_stores,))
+    failures = _lifecycle.begin((_bake.clear, _invalidate_node_stores))
     if failures:
         raise ExceptionGroup("Could not reset Grade node stores", failures)
     if _grade_resources is not None:
@@ -4503,20 +4505,20 @@ def _cleanup_conversion_backups():
 
 
 def _startup_reconcile_tick():
-    global _lifecycle_inventory_ready
+    global _startup_inventory_ready
     if PGShaderGrade not in _registered_classes:
         return None
     if _lifecycle.reset_pending:
         return 0.02
     if type(bpy.data).__name__ == "_RestrictData" or not hasattr(bpy.data, "node_groups"):
         return 0.1
-    if not _lifecycle_inventory_ready:
+    if not _startup_inventory_ready:
         with _restore_capture_sources():
             _cleanup_conversion_backups()
             _rebuild_output_registry()
             _ensure_all_kernels()
         if _scheduler is not None:
-            _lifecycle_inventory_ready = True
+            _startup_inventory_ready = True
     if _scheduler is None:
         _bake.reconcile()
     elif _scheduler.has(_STARTUP_TASK):
@@ -4578,8 +4580,6 @@ def _load_post(_filepath):
         _finish_lifecycle_change()
     except Exception as error:
         print("Perceptual Grade load repair failed:", error)
-    finally:
-        _schedule_lifecycle_reconciliation()
 
 
 @persistent
@@ -4592,18 +4592,21 @@ def _begin_lifecycle_change(*, preserve_gizmo=False):
         _end_all_inspections()
     except Exception as error:
         print("Perceptual Grade inspection cleanup failed:", error)
-    if _scheduler is not None:
-        _scheduler.set_phase("changing")
-        _scheduler.withdraw(_STARTUP_TASK)
-        _scheduler.withdraw(_LIFECYCLE_TASK)
-        _scheduler.discard_ordinary()
     failures = _lifecycle.begin((
+        _discard_lifecycle_work, _invalidate_render_preflights,
         _cancel_color_gestures, _clear_gestures, _bake.withdraw_all,
         lambda: vectorscope_ui.reset(preserve_preferences=preserve_gizmo),
-        _invalidate_node_stores,
+        _bake.clear, _invalidate_node_stores,
     ))
     for error in failures:
         print("Perceptual Grade lifecycle cleanup failed:", error)
+
+
+def _discard_lifecycle_work():
+    if _scheduler is not None:
+        _scheduler.withdraw(_STARTUP_TASK)
+        _scheduler.withdraw(_LIFECYCLE_TASK)
+        _scheduler.discard_ordinary()
 
 
 def _invalidate_render_preflights():
@@ -4613,24 +4616,27 @@ def _invalidate_render_preflights():
 
 def _finish_lifecycle_change():
     _lifecycle.finish(_invalidate_render_preflights)
-    if _scheduler is not None:
-        _scheduler.set_phase("recovering")
 
 
 @persistent
 def _undo_redo_post(*_args):
-    try:
-        _finish_lifecycle_change()
-    finally:
-        _schedule_lifecycle_reconciliation()
+    _finish_lifecycle_change()
 
 
-def _schedule_lifecycle_reconciliation():
-    _bake.ensure_timer()
+def _set_lifecycle_phase(phase):
     if _scheduler is not None:
-        _scheduler.submit(_LIFECYCLE_TASK, "lifecycle", _undo_redo_reconcile_tick)
+        _scheduler.set_phase(phase)
+    if phase != "recovering":
+        return
+    if _scheduler is not None:
+        if not _scheduler.has(_LIFECYCLE_TASK):
+            _scheduler.submit(_LIFECYCLE_TASK, "lifecycle", _undo_redo_reconcile_tick)
     elif not _timer_registered(_undo_redo_reconcile_tick):
         _register_host_timer(_undo_redo_reconcile_tick, first_interval=0.0)
+    _bake.ensure_timer()
+
+
+_lifecycle = LifecycleCoordinator(_set_lifecycle_phase)
 
 
 def _release_lifecycle_resources():
@@ -4639,36 +4645,91 @@ def _release_lifecycle_resources():
     _retire_displaced_lifecycle_kernels()
 
 
-def _repair_lifecycle_outputs(recovery):
-    global _lifecycle_inventory_ready
-    with _grade_resources.gate.commit():
-        if not _lifecycle_inventory_ready:
-            with _restore_capture_sources():
-                _cleanup_conversion_backups()
-                _rebuild_output_registry()
-                _ensure_all_kernels(recovery=recovery)
-            _lifecycle_inventory_ready = True
+def _inventory_lifecycle_outputs(recovery):
+    with _restore_capture_sources():
+        _cleanup_conversion_backups()
+        _lifecycle.require(recovery)
+        _rebuild_output_registry()
+        _lifecycle.require(recovery)
+        _ensure_all_kernels(recovery=recovery)
 
+
+def _observe_lifecycle_outputs(recovery, *, verify):
+    """Callbacks are fenced. Read live ownership and demand before trusting receipts."""
+    if not verify:
         if _preparation_runtime.failure is not None:
             raise PreparationCoordinatorError(_preparation_runtime.failure)
         _preparation_runtime.pump_main_thread()
+        _lifecycle.require(recovery)
         _queue_preparation_completions(_preparation_runtime.collect())
-        failures = _publish_pending_preparations(recovery=recovery)
-        if failures:
-            # Retry the failed owners and allow other sources to finish.
-            failed_nodes = {node.as_pointer(): node
-                            for nodes, _error in failures for node in nodes}
-            _refresh_nodes(failed_nodes.values(), recovery=recovery)
-            raise PublicationDeferred("Grade recovery is retrying failed kernels")
-        if _preparation_runtime.pending or _grade_resources.pending:
-            raise PublicationDeferred("Grade recovery is waiting for current kernels")
+        if not _grade_resources.pending and _preparation_runtime.pending:
+            return Changes(), False
+    space = _working_space()
+    nodes = tuple(_all_grade_nodes())
+    signatures = {}
+    changed = []
+    for node in nodes:
+        _lifecycle.require(recovery)
+        pointer = node.as_pointer()
+        signature = _settings_signature_for(node)
+        if signature is None:
+            raise RuntimeError("Could not read Grade settings during recovery")
+        signatures[pointer] = signature
+        record = _node_stores.get(pointer)
+        source = _preparation_sources.get(_source_key(node, space))
+        if (record is None or source is None or record["source"] is not source
+                or record["state"].desired_signature != signature
+                or record["stack"] != _is_stack_node(node)):
+            changed.append(node)
+            continue
+        if record["stack"] and (
+                record["stack_backend"] != node.pg_stack_backend
+                or record["stack_entries"] != _stack_entry_observations(node)
+                or _indexed_node_entries.get(pointer) != tuple(
+                    entry.as_pointer() for entry in node.pg_stack_entries)):
+            changed.append(node)
+            continue
+        if node_policy.output_allowed(record["state"]):
+            if not _output_bound(node):
+                changed.append(node)
+            elif verify and not _kernel_belongs_to_node(node, _kernel_for_node(node)):
+                raise RuntimeError("Grade kernel belongs to a different output owner")
+    removed = tuple(_node_stores.keys() - signatures.keys())
+    changes = Changes(tuple(changed), removed)
+    if changes or not verify:
+        return changes, False
+    if not _output_registry_ready:
+        raise RuntimeError("Grade output ownership could not be reconciled")
+    current, error = _animation_outputs_current(nodes, signatures, validate_graph=True)
+    if error is not None:
+        raise RuntimeError(error)
+    return changes, current
 
-        _bake.reconcile_in_scope(tuple(_all_grade_nodes()), retry_errors=True)
+
+def _refresh_lifecycle_outputs(changes, recovery):
+    global _last_working_space
+    for pointer in changes.removed:
+        _lifecycle.require(recovery)
+        _forget_node_pointer(pointer)
+    _lifecycle.require(recovery)
+    space = _working_space()
+    failures = _refresh_nodes(changes.refresh, space, defer_failure_mutations=True,
+                              recovery=recovery)
+    _lifecycle.require(recovery)
+    if failures:
+        raise ExceptionGroup("Could not refresh Grade outputs", [error for _, error in failures])
+    _last_working_space = space
+
+
+def _publish_lifecycle_outputs(recovery):
+    failures = _publish_pending_preparations(recovery=recovery)
+    _lifecycle.require(recovery)
+    # Retry only failed owners while other sources continue to make progress.
+    failed = {node.as_pointer(): node for nodes, _error in failures for node in nodes}
+    return Changes(tuple(failed.values()))
 
 
 def _fail_lifecycle_outputs(error, recovery):
-    global _lifecycle_inventory_ready
-    _lifecycle_inventory_ready = False
     print("Perceptual Grade lifecycle repair failed:", error)
     failures = _block_nodes(_all_grade_nodes(), error, recovery=recovery)
     if failures:
@@ -4680,11 +4741,18 @@ def _undo_redo_reconcile_tick():
     if PGShaderGrade not in _registered_classes:
         return None
     try:
-        result = _lifecycle.reconcile(
-            _release_lifecycle_resources, _repair_lifecycle_outputs, _fail_lifecycle_outputs)
-        if result is None and _scheduler is not None and not _lifecycle.reset_pending:
-            _scheduler.set_phase("ready")
-        return result
+        return _lifecycle.reconcile(
+            invalidate=_invalidate_render_preflights,
+            release=_release_lifecycle_resources,
+            commit=lambda: _grade_resources.gate.commit(),
+            inventory=_inventory_lifecycle_outputs,
+            observe=_observe_lifecycle_outputs,
+            refresh=_refresh_lifecycle_outputs,
+            publish=_publish_lifecycle_outputs,
+            pending=lambda: bool(_preparation_runtime.pending or _grade_resources.pending),
+            bake=lambda: _bake.reconcile_in_scope(tuple(_all_grade_nodes()), retry_errors=True),
+            fail_closed=_fail_lifecycle_outputs,
+        )
     except Exception as error:
         print("Perceptual Grade lifecycle error output failed:", error)
         return 0.2
@@ -4723,9 +4791,9 @@ def _render_pre(scene):
                         "Exact render preflight could not enter the scheduler")
             if ticket.state.phase == "waiting":
                 _fail_render_preflight(
-                    ticket, RuntimeError("Exact render preflight was not serviced"))
+                    gate, ticket, RuntimeError("Exact render preflight was not serviced"))
         except Exception as error:
-            _fail_render_preflight(ticket, error)
+            _fail_render_preflight(gate, ticket, error)
             print("Perceptual Grade render preflight failed:", error)
     else:
         try:
@@ -4743,34 +4811,33 @@ def _service_render_preflight(*, defer=True, exact=None):
     if _lifecycle.changing and defer:
         return
     ticket = gate.take_render_preflight(exact)
-    if ticket is not None:
-        if ticket.failure_authorized:
-            _fail_render_preflight(
-                ticket, RuntimeError(ticket.state.error or "Render preflight failed"))
-            return
-        try:
+    if ticket is None:
+        return
+    try:
+        if not ticket.failure_authorized:
             with gate.render_preflight(ticket, defer=defer, deliver_failure=False):
-                try:
-                    _prepare_render_frame(gate, ticket)
-                except Exception as error:
-                    ticket.fail(error)
-                    print("Perceptual Grade frame output failed closed:", error)
-                if ticket.failure_authorized:
-                    _revoke_render_output(ticket)
-        except PublicationDeferred as error:
-            if not defer:
-                _fail_render_preflight(ticket, error)
-        except Exception as error:
-            _fail_render_preflight(ticket, error)
-        else:
-            if ticket.failure_authorized:
-                gate.finish_render_preflight_failure(ticket)
+                _prepare_render_frame(gate, ticket)
+    except PublicationDeferred:
+        # The gate either requeued a waiting worker or failed its ticket.
+        pass
+    except Exception as error:
+        print("Perceptual Grade frame output failed:", error)
+    finally:
+        if ticket.failure_authorized:
+            _fail_render_preflight(gate, ticket)
+
+
+def _require_render_preflight(gate, ticket):
+    if (_lifecycle.changing or _grade_resources is None
+            or _grade_resources.gate is not gate):
+        raise PublicationDeferred("Blender is replacing Grade scene data")
+    gate.require_render_preflight(ticket)
 
 
 def _prepare_render_frame(gate, ticket):
-    if _lifecycle.changing:
-        raise PublicationDeferred("Blender is replacing Grade scene data")
+    _require_render_preflight(gate, ticket)
     _end_all_inspections()
+    _require_render_preflight(gate, ticket)
     request = ticket.state
     scene = next((candidate for candidate in bpy.data.scenes
                   if candidate.as_pointer() == request.scene_identity), None)
@@ -4783,15 +4850,20 @@ def _prepare_render_frame(gate, ticket):
     # the previous frame's RNA values. Set the ticket time before reading them.
     with (_restore_capture_sources(update_view_layer=False)
           if _lifecycle.reset_pending else nullcontext()):
+        _require_render_preflight(gate, ticket)
         scene.frame_set(request.frame, subframe=float.fromhex(request.subframe))
-    if ticket.failure_authorized:
-        return
+    _require_render_preflight(gate, ticket)
     nodes, _signatures, signature = _animation_snapshot(scene)
     with _lifecycle.render_recovery(node.as_pointer() for node in nodes) as recovery:
+        _require_render_preflight(gate, ticket)
         _bake.reconcile_in_scope(nodes, scoped=recovery is not None)
+        _require_render_preflight(gate, ticket)
         failures = _refresh_nodes(nodes, defer_failure_mutations=True, recovery=recovery)
+        _require_render_preflight(gate, ticket)
         failures += _drain_preparations_in_scope(
-            nodes, defer_failure_mutations=True, recovery=recovery)
+            nodes, defer_failure_mutations=True, recovery=recovery,
+            check_render=lambda: _require_render_preflight(gate, ticket))
+        _require_render_preflight(gate, ticket)
         if not _lifecycle.admits(recovery):
             raise RuntimeError("Grade lifecycle changed during frame preflight")
         current_nodes, current_signatures, current_signature = _animation_snapshot(scene)
@@ -4805,39 +4877,46 @@ def _prepare_render_frame(gate, ticket):
         ready, error = _animation_outputs_current(
             current_nodes, current_signatures,
             validate_graph=recovery is not None
-            or request.scene_identity not in _render_validated_scenes)
+            or _render_validated_scenes.get(request.scene_identity) != ticket.lease.epoch)
         if not ready:
             raise RuntimeError(error or "Grade output did not become current for this render frame")
+        _require_render_preflight(gate, ticket)
         effects = gate.publish_render_preflight(
             ticket, scene_identity=scene.as_pointer(), frame=scene.frame_current,
             subframe=float(scene.frame_subframe).hex(), signature=signature,
             published_signature=current_signature,
         )
         if effects.action == "release":
-            _render_validated_scenes.add(request.scene_identity)
+            # A replacement can start between publication and this write.
+            _render_validated_scenes[request.scene_identity] = ticket.lease.epoch
 
 
-def _revoke_render_output(ticket):
-    if threading.current_thread() is not threading.main_thread():
-        raise RuntimeError("Render failure reconciliation requires Blender's main thread")
+def _revoke_render_output(gate, ticket):
+    def current():
+        return (not _lifecycle.changing and _grade_resources is not None
+                and _grade_resources.gate is gate and gate.render_failure_current(ticket))
+
+    if not current():
+        return
     scene = next((candidate for candidate in bpy.data.scenes
                   if candidate.as_pointer() == ticket.state.scene_identity), None)
     if scene is not None:
         error = RuntimeError(ticket.state.error or "Render preflight failed")
-        failures = _block_nodes(_scene_grade_nodes(scene, compositor_mode="render"), error,
-                                during_reset=_lifecycle.reset_pending)
-        for _nodes, failure in failures:
-            print("Perceptual Grade could not install render failure output:", failure)
+        for node in _scene_grade_nodes(scene, compositor_mode="render"):
+            if not current():
+                return
+            failures = _block_nodes((node,), error, during_reset=_lifecycle.reset_pending)
+            for _nodes, failure in failures:
+                print("Perceptual Grade could not install render failure output:", failure)
 
 
-def _fail_render_preflight(ticket, error):
-    if ticket.state.phase == "waiting":
-        ticket.fail(error)
-    if ticket.failure_authorized:
-        try:
-            _revoke_render_output(ticket)
-        finally:
-            _grade_resources.gate.finish_render_preflight_failure(ticket)
+def _fail_render_preflight(gate, ticket, error=None):
+    if error is not None:
+        gate.fail_render_preflight(ticket, error)
+    try:
+        gate.reconcile_render_failure(ticket, _revoke_render_output)
+    except Exception as failure:
+        print("Perceptual Grade could not install render failure output:", failure)
 
 
 def _render_preflight_tick():
@@ -4887,7 +4966,7 @@ def collect_viewer_receipts():
 @persistent
 def _render_init(scene, *_args):
     if _grade_resources is not None:
-        _render_validated_scenes.discard(scene.as_pointer())
+        _render_validated_scenes.pop(scene.as_pointer(), None)
         with _grade_resources.gate.callback():
             _grade_resources.gate.evaluation_started("render", scene.as_pointer())
 
@@ -4895,7 +4974,7 @@ def _render_init(scene, *_args):
 @persistent
 def _render_finished(scene, *_args):
     if _grade_resources is not None:
-        _render_validated_scenes.discard(scene.as_pointer())
+        _render_validated_scenes.pop(scene.as_pointer(), None)
         with _grade_resources.gate.callback():
             _grade_resources.gate.evaluation_finished("render", scene.as_pointer())
 
@@ -4903,7 +4982,7 @@ def _render_finished(scene, *_args):
 @persistent
 def _render_cancelled(scene, *_args):
     if _grade_resources is not None:
-        _render_validated_scenes.discard(scene.as_pointer())
+        _render_validated_scenes.pop(scene.as_pointer(), None)
         with _grade_resources.gate.callback():
             _grade_resources.gate.evaluation_finished(
                 "render", scene.as_pointer(), successful=False)
@@ -4963,7 +5042,8 @@ def _drain_preparations(nodes=None):
         return _drain_preparations_in_scope(nodes=nodes)
 
 
-def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False, recovery=None):
+def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False,
+                                 recovery=None, check_render=None):
     if not _lifecycle.admits(recovery):
         raise PublicationDeferred("Grade lifecycle reconciliation is pending")
     if _preparation_runtime is None:
@@ -4983,6 +5063,10 @@ def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False, r
             _start_scheduled_preparation(source)
         _queue_preparation_completions(_preparation_runtime.wait(
             sources, preempt=defer_failure_mutations))
+        # Waiting released the GIL. Preserve the receipts for a successor,
+        # but never mutate its output under the old render's authority.
+        if check_render is not None:
+            check_render()
         failures.extend(_publish_pending_preparations(
             drain=True, sources=sources, recovery=recovery))
     except Exception as error:
@@ -4996,6 +5080,8 @@ def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False, r
             # Blender need not abort a render when a handler raises. Revoke
             # output before returning to the host.
             failures.extend(_block_nodes(failed_nodes, error, recovery=recovery))
+    if check_render is not None:
+        check_render()
     for record in records:
         state = record["state"]
         node = record["node"]

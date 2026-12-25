@@ -12,6 +12,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -718,6 +719,242 @@ class PreparationRuntimeTests(unittest.TestCase):
         self.assertEqual(self.outcomes(latest), ((source, "B", "B", None),))
         self.assertIsNone(latest[0].playback_session)
         self.assertEqual(created, ["A", "B"])
+
+    def test_returning_demand_before_queue_withdrawal_delivery_uses_latest_snapshot(self):
+        created = []
+
+        def create(payload, _progressive):
+            created.append(payload)
+            return PolledJob((("full", payload),))
+
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "old", lane="lut")
+        self.wait_host_work(runtime)
+        with runtime._lock:
+            runtime.request(1, "B", "B", lane="lut")
+            runtime.request(1, "A", "latest", lane="lut")
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "latest", None),))
+        self.assertEqual(created, ["latest"])
+
+    def test_returning_demand_during_cancellation_restarts_only_after_retirement(self):
+        calls = []
+
+        class CancelledRefinement(PolledJob):
+            def cancel(self):
+                calls.append("cancel")
+
+            def close(self):
+                calls.append("close")
+
+        def interrupted():
+            yield "preview", "draft"
+            yield None
+            raise CancelledError("cancelled")
+
+        def create(payload, _progressive):
+            calls.append(payload)
+            if len(calls) == 1:
+                return CancelledRefinement(interrupted())
+            return PolledJob((("full", payload),))
+
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        self.assertEqual(runtime.collect()[0].quality, "preview")
+        runtime.request(1, "B", "B", lane="lut")
+        runtime.pump_main_thread()
+        self.assertEqual(calls, ["A", "cancel"])
+        runtime.request(1, "A", "A", lane="lut")
+        runtime.request(2, "A", "A", lane="lut")
+        runtime.pump_main_thread()
+        self.assertEqual(calls, ["A", "cancel", "close"])
+        self.assertEqual(sorted(self.outcomes(runtime.wait())), [
+            (1, "A", "A", None), (2, "A", "A", None),
+        ])
+        self.assertEqual(calls, ["A", "cancel", "close", "A"])
+
+    def test_completed_result_wins_a_cancellation_race(self):
+        job = PolledJob((None, ("full", "finished")))
+        job.cancel = lambda: None
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, lambda *_: job)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        self.assertTrue(runtime.request_yield(1))
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "finished", None),))
+
+    def test_malformed_preview_retains_blocked_writer_and_rejects_waiters_once(self):
+        created = []
+        retired = threading.Event()
+
+        class LiveWriter:
+            polls = 0
+            closes = 0
+
+            def advance(self):
+                self.polls += 1
+                raise ValueError("malformed preview")
+
+            def close(self):
+                self.closes += 1
+                if not retired.is_set():
+                    raise RuntimeError("writer still active")
+
+        job = LiveWriter()
+
+        def create(value, _progressive):
+            created.append(value)
+            return job if len(created) == 1 else PolledJob((("full", value),))
+
+        runtime = self.runtime(lambda value: value)
+        self.addCleanup(retired.set)
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        self.wait_settled(runtime, 1)
+        self.assertTrue(runtime.lane_busy("lut"))
+        self.assertTrue(runtime.has_orphaned_host_work())
+        self.assertFalse(runtime.poll_yielded_lane("lut"))
+        self.assertEqual(job.closes, 2)
+
+        # A retry cannot keep the scheduler reservation needed for the
+        # failed source to collect and display its error.
+        scheduler = self.scheduler_module.WorkScheduler(clock=lambda: 0.0)
+        receipts = []
+        self.schedule_lut_source(scheduler, runtime, 1, receipts)
+        self.polling_module.observe_orphaned_work(runtime, scheduler)
+        scheduler.advance()
+        self.assertEqual(receipts, [])
+        scheduler.advance()
+        error, = receipts
+        self.assertIsInstance(error.error, ExceptionGroup)
+        self.assertFalse(runtime.poll_yielded_lane("lut"))
+
+        runtime.request(2, "B", "B", lane="lut")
+        runtime.request(3, "async", "async")
+        rescue = threading.Timer(10, retired.set)
+        self.addCleanup(rescue.cancel)
+        rescue.start()
+        rejected, = runtime.wait((2,))
+        rescue.cancel()
+        self.assertFalse(retired.is_set(), "wait blocked behind a failed close")
+        self.assertIsInstance(rejected.error, RuntimeError)
+        self.assertEqual(self.outcomes(runtime.wait((3,))), ((3, "async", "async", None),))
+        self.assertEqual(created, ["A"])
+        self.assertEqual(job.polls, 1)
+        retired.set()
+        self.assertFalse(runtime.poll_orphaned_host_work())
+        self.assertFalse(runtime.pending)
+        self.assertEqual(runtime.collect(), ())
+        runtime.request(1, "A", "A", lane="lut")
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "A", None),))
+        self.assertEqual(created, ["A", "A"])
+
+    def test_shutdown_drops_queue_and_retains_failed_writer_until_backend_retires(self):
+        created = []
+        retired = threading.Event()
+
+        class Backend:
+            def create_job(self, payload, _progressive):
+                created.append(payload)
+                return self
+
+            def advance(self):
+                return "full", "not committed"
+
+            def close(self):
+                if not retired.is_set():
+                    raise RuntimeError("live writer")
+
+        runtime = self.runtime()
+        self.addCleanup(retired.set)
+        runtime.register_polled_lane("lut", Backend())
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.request(2, "B", "B", lane="lut")
+        runtime.pump_main_thread()
+        self.wait_settled(runtime, 1)
+        failed, = runtime.collect((1,))
+        self.assertIsInstance(failed.error, RuntimeError)
+        self.assertIsNone(failed.prepared)
+        self.assertFalse(runtime._prepared)
+        with self.assertRaises(ExceptionGroup):
+            runtime.close()
+        self.assertTrue(runtime.lane_busy("lut"))
+        self.assertEqual(created, ["A"])
+        retired.set()
+        runtime.close()
+        self.assertFalse(runtime.lane_busy("lut"))
+
+    def test_shutdown_fence_prevents_claim_before_async_queue_cleanup(self):
+        runtime = self.runtime()
+        created = []
+
+        def create(value, _progressive):
+            created.append(value)
+            return PolledJob((("full", value),))
+
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        # close() sets the fence before its coordinator coroutine runs.
+        # Force one host pump into that exact window.
+        with runtime._lock:
+            runtime.closed = True
+        self.assertFalse(runtime.pump_main_thread())
+        self.assertEqual(created, [])
+        runtime.close()
+        self.assertFalse(runtime.pending)
+
+    def test_no_host_calls_without_policy_authorization(self):
+        runtime = self.runtime()
+        policy = self.runtime_module.host_policy
+        step = policy.step
+        calls = []
+
+        def create(*_):
+            calls.append("create")
+            return PolledJob((None, ("full", "ready")))
+
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+
+        def deny(state, event):
+            if event.kind == denied:
+                return state, policy.Effects()
+            return step(state, event)
+
+        with patch.object(policy, "step", side_effect=deny):
+            denied = "select"
+            runtime.pump_main_thread()
+            self.assertFalse(calls)
+            denied = "turn"
+            runtime.pump_main_thread()
+            self.assertEqual(calls, ["create"])
+        runtime.pump_main_thread()
+        self.assertIsNotNone(runtime._host_active)
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "ready", None),))
+
+    def test_host_callbacks_cannot_reenter_pumping_or_wait_for_themselves(self):
+        runtime = self.runtime()
+
+        def steps():
+            self.assertFalse(runtime.pump_main_thread())
+            with self.assertRaisesRegex(RuntimeError, "inside a host"):
+                runtime.wait()
+            with self.assertRaisesRegex(RuntimeError, "inside a host"):
+                runtime.close()
+            yield "full", "done"
+
+        self.register_lut_lane(runtime, lambda *_: PolledJob(steps()))
+        runtime.request(1, "A", "A", lane="lut")
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "done", None),))
 
     def test_scheduler_yield_requests_active_source_cancellation_once(self):
         retire = threading.Event()

@@ -16,8 +16,8 @@
     "step": {
       "ensures": [
         "result[0].desired_signature == (event.signature if event.kind == 'request' else state.desired_signature)",
-        "result[0].running_signature == ((event.signature if state.running_signature is None else state.running_signature) if event.kind == 'request' else (state.running_signature if event.kind == 'preparation_preview' or event.signature is None or event.signature != state.running_signature else (state.desired_signature if state.desired_signature != event.signature else None)))",
-        "result[1].prepare_signature == (event.signature if event.kind == 'request' and state.running_signature is None else (state.desired_signature if event.kind == 'preparation_result' and event.signature is not None and event.signature == state.running_signature and state.desired_signature != event.signature else None))",
+        "result[0].running_signature == ((event.signature if state.running_signature is None else state.running_signature) if event.kind == 'request' else (state.running_signature if event.kind == 'preparation_preview' or event.signature is None or event.signature != state.running_signature else (state.desired_signature if event.kind == 'preparation_withdrawn' or state.desired_signature != event.signature else None)))",
+        "result[1].prepare_signature == (event.signature if event.kind == 'request' and state.running_signature is None else (state.desired_signature if (event.kind == 'preparation_withdrawn' or event.kind == 'preparation_result' and state.desired_signature != event.signature) and event.signature is not None and event.signature == state.running_signature else None))",
         "result[1].preview_signature == (event.signature if event.kind == 'preparation_preview' and event.signature is not None and event.signature == state.running_signature and event.error is None else None)",
         "result[1].result_signature == (event.signature if event.kind == 'preparation_result' and event.signature is not None and event.signature == state.running_signature and state.desired_signature is not None and (event.error is None or event.signature == state.desired_signature) else None)",
         "result[1].error == (event.error if result[1].result_signature is not None else None)",
@@ -26,6 +26,19 @@
     }
   },
   "properties": [
+    {
+      "name": "clean_withdrawal_restarts_latest_demand_even_if_equal",
+      "variables": {
+        "state": "State"
+      },
+      "assume": [
+        "state.running_signature is not None"
+      ],
+      "lets": {
+        "out": "step(state, Event('preparation_withdrawn', state.running_signature))"
+      },
+      "assert": "out == (State(state.desired_signature, state.desired_signature), Effects(prepare_signature=state.desired_signature))"
+    },
     {
       "name": "idle_request_starts_preparation",
       "variables": {},
@@ -92,6 +105,17 @@
         "final": "step(started[0], Event('preparation_result', 'b'))"
       },
       "assert": "preview == (started[0], Effects()) and final == (started[0], Effects())"
+    }
+  ],
+  "mutations": [
+    {
+      "name": "withdrawn_request_loses_returning_demand",
+      "function": "step",
+      "target": "event.kind == 'preparation_withdrawn'",
+      "replacement": "False",
+      "detects": [
+        "property.clean_withdrawal_restarts_latest_demand_even_if_equal"
+      ]
     }
   ],
   "witnesses": [

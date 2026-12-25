@@ -228,6 +228,7 @@ class Event:
     revision: int = 0
     allow_lagging: bool = True
     resume: bool = False
+    playback_active: bool = False
 
 
 @dataclass(frozen=True)
@@ -240,6 +241,7 @@ class Effects:
     clear: bool = False
     cancel: bool = False
     evaluate_derived: bool = False
+    release_playback: bool = False
 
 
 @dataclass(frozen=True)
@@ -526,7 +528,11 @@ def step(state: State, event: Event) -> Transition:
     if event.kind == "deferred":
         if event.ticket_generation is None or scope.active_generation != event.ticket_generation:
             return Transition(state, Effects())
-        resume = (event.resume and scope.desired_generation is not None
+        # Playback can finish a capture it already owns, but cannot replace
+        # that capture once it retires without frozen pixels.
+        release = (event.playback_active and not event.cache_available
+                   and scope.desired_generation is not None)
+        resume = (event.resume and not release and scope.desired_generation is not None
                   and scope.queued_generation is None
                   and scope.published_current_generation != scope.desired_generation)
         scope = replace(
@@ -537,7 +543,8 @@ def step(state: State, event: Event) -> Transition:
             queued_generation=scope.desired_generation if resume else scope.queued_generation,
         )
         scheduler = replace(scheduler, busy=False)
-        return Transition(State(scope, scheduler), Effects(enqueue=resume))
+        return Transition(State(scope, scheduler),
+                          Effects(enqueue=resume, release_playback=release))
 
     if event.kind == "capture_result":
         if event.ticket_generation is None or scope.active_generation != event.ticket_generation:

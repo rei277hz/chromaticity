@@ -264,6 +264,21 @@
       "assert": "not without_gpu.ready and with_gpu.ready"
     },
     {
+      "name": "evicted_samples_require_restoring_capture_resources",
+      "variables": {
+        "scope": "ScopeState"
+      },
+      "assume": [
+        "scope.desired_generation is not None",
+        "scope.queued_generation == scope.desired_generation"
+      ],
+      "lets": {
+        "evicted": "scheduler_decision(scope, SchedulerEvent('reconcile', task_present=True, task_configured=False, phase_admitted=True, cached_samples=False, dragging=True, gpu_required=True))",
+        "pinned": "scheduler_decision(scope, SchedulerEvent('reconcile', task_present=True, task_configured=True, phase_admitted=True, cached_samples=True, dragging=True))"
+      },
+      "assert": "evicted.register_task and evicted.prioritize_plot == False and not evicted.withdraw_task and not pinned.register_task and pinned.prioritize_plot == True"
+    },
+    {
       "name": "another_scopes_worker_is_arbitrated_by_the_shared_scheduler",
       "lets": {
         "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
@@ -316,6 +331,24 @@
         "transition": "step(state, Event('deferred', ticket_generation=generation, resume=True))"
       },
       "assert": "not transition.state.scheduler.busy and transition.state.scope.active_generation is None and transition.state.scope.queued_generation == desired and transition.effects.enqueue and not transition.effects.publish"
+    },
+    {
+      "name": "preempted_playback_capture_requires_frozen_pixels",
+      "variables": {
+        "state": "State",
+        "generation": "int"
+      },
+      "assume": [
+        "state.scope.active_generation == generation",
+        "state.scope.desired_generation is not None"
+      ],
+      "lets": {
+        "missing": "step(state, Event('deferred', ticket_generation=generation, resume=True, playback_active=True))",
+        "pinned": "step(state, Event('deferred', ticket_generation=generation, resume=True, playback_active=True, cache_available=True))",
+        "released": "step(missing.state, Event('release'))",
+        "stale": "step(state, Event('deferred', ticket_generation=generation + 1, resume=True, playback_active=True))"
+      },
+      "assert": "missing.effects == Effects(release_playback=True) and not missing.state.scheduler.busy and missing.state.scope.active_generation is None and released.state.scope.desired_generation is None and released.state.scope.queued_generation is None and not pinned.effects.release_playback and stale == Transition(state, Effects())"
     },
     {
       "name": "retired_capture_cannot_resume_released_demand",
@@ -392,6 +425,17 @@
   ],
   "witnesses": [
     {
+      "name": "playback_can_release_a_preempted_capture_without_requeue",
+      "lets": {
+        "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='tone'))",
+        "generation": "requested.state.scope.desired_generation",
+        "active": "step(requested.state, Event('schedule', ticket_generation=generation))",
+        "started": "step(active.state, Event('started', ticket_generation=generation))",
+        "retired": "step(started.state, Event('deferred', ticket_generation=generation, resume=True, playback_active=True))"
+      },
+      "assert": "active.effects.start and started.effects.remove_queue and retired.effects.release_playback and not retired.effects.enqueue and retired.state.scope.queued_generation is None"
+    },
+    {
       "name": "analysis_worker_can_retire",
       "lets": {
         "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='linear'))",
@@ -402,6 +446,24 @@
     }
   ],
   "mutations": [
+    {
+      "name": "eviction_cannot_keep_a_resource_free_task",
+      "function": "scheduler_decision",
+      "target": "not event.task_configured",
+      "replacement": "False",
+      "detects": [
+        "property.evicted_samples_require_restoring_capture_resources"
+      ]
+    },
+    {
+      "name": "preemption_cannot_resume_playback_without_pixels",
+      "function": "step",
+      "target": "not event.cache_available",
+      "replacement": "False",
+      "detects": [
+        "property.preempted_playback_capture_requires_frozen_pixels"
+      ]
+    },
     {
       "name": "unbounded_cached_drag_priority",
       "function": "scheduler_decision",

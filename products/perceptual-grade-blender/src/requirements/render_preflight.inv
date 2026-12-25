@@ -17,6 +17,86 @@
   },
   "properties": [
     {
+      "name": "only_queued_ticket_can_claim_idle_slot",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assert": "ticket_effect(state, event).action != 'claim' or (event.kind == 'claim' and event.position == 'queued' and not event.occupied and not event.delivered)"
+    },
+    {
+      "name": "entry_and_publication_require_exclusive_current_ticket",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "lets": {
+        "action": "ticket_effect(state, event).action"
+      },
+      "assert": "(action != 'enter' and action != 'publish') or (action == event.kind and state.phase == 'waiting' and event.position == 'active' and event.lease_epoch is not None and event.observed_epoch == event.lease_epoch and not event.lease_conflict and not event.delivered and not event.invalidated and not event.blocked and event.entered == (action == 'publish'))"
+    },
+    {
+      "name": "only_waiting_workers_can_retry_before_entry",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assert": "ticket_effect(state, event).action != 'requeue' or (event.kind == 'defer' and event.worker and not event.entered and state.phase == 'waiting' and event.position == 'active' and not event.delivered and not event.invalidated and event.lease_epoch is not None and event.observed_epoch == event.lease_epoch)"
+    },
+    {
+      "name": "cancellation_detaches_exact_lease_only",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assume": [
+        "event.kind == 'cancel'"
+      ],
+      "assert": "(ticket_effect(state, event).action == 'detach') == (not event.delivered and (event.position == 'active' or event.position == 'queued') and event.lease_epoch is not None and event.observed_epoch == event.lease_epoch)"
+    },
+    {
+      "name": "revocation_requires_current_failure_authority",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assert": "ticket_effect(state, event).action != 'revoke' or (event.kind == 'finish' and state.phase == 'failed' and not event.invalidated and not event.delivered and not event.failure_handled and not event.lease_conflict and event.lease_epoch is not None and event.observed_epoch == event.lease_epoch and (event.position == 'active' or (event.position == 'queued' and not event.occupied)))"
+    },
+    {
+      "name": "live_failure_revokes_before_delivery",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assume": [
+        "state.phase == 'failed'",
+        "event.kind == 'finish'",
+        "event.position == 'active'",
+        "not event.delivered and not event.invalidated and not event.lease_conflict",
+        "event.lease_epoch is not None and event.observed_epoch == event.lease_epoch"
+      ],
+      "assert": "ticket_effect(state, event).action == ('deliver' if event.failure_handled else 'revoke')"
+    },
+    {
+      "name": "delivery_requires_owned_terminal_receipt",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assert": "ticket_effect(state, event).action != 'deliver' or (event.kind == 'finish' and state.phase != 'waiting' and not event.delivered and (event.position == 'active' or event.position == 'queued'))"
+    },
+    {
+      "name": "delivered_tickets_are_inert",
+      "variables": {
+        "state": "State",
+        "event": "TicketEvent"
+      },
+      "assume": [
+        "event.delivered"
+      ],
+      "assert": "ticket_effect(state, event) == Effects()"
+    },
+    {
       "name": "release_requires_correlated_exact_publication",
       "variables": {
         "state": "State",
@@ -94,6 +174,26 @@
   ],
   "witnesses": [
     {
+      "name": "current_ticket_can_enter_and_publish",
+      "lets": {
+        "waiting": "new(20, 17, '0x0.0p+0')",
+        "claim": "ticket_effect(waiting, TicketEvent('claim', 'queued', 3, 3))",
+        "entry": "ticket_effect(waiting, TicketEvent('enter', 'active', 3, 3))",
+        "publish": "ticket_effect(waiting, TicketEvent('publish', 'active', 3, 3, entered=True))"
+      },
+      "assert": "claim.action == 'claim' and entry.action == 'enter' and publish.action == 'publish'"
+    },
+    {
+      "name": "failed_ticket_cannot_revoke_replacement",
+      "lets": {
+        "failed": "step(new(20, 17, '0x0.0p+0'), Event('failed'))[0]",
+        "live": "ticket_effect(failed, TicketEvent('finish', 'active', 3, 3))",
+        "replacement": "ticket_effect(failed, TicketEvent('finish', 'active', 3, 4))",
+        "invalidated": "ticket_effect(failed, TicketEvent('finish', 'active', 3, 3, invalidated=True))"
+      },
+      "assert": "live.action == 'revoke' and replacement.action == 'deliver' and invalidated.action == 'deliver'"
+    },
+    {
       "name": "matching_frame_releases_after_exact_publication",
       "variables": {},
       "lets": {
@@ -113,6 +213,43 @@
     }
   ],
   "mutations": [
+    {
+      "name": "accept_replacement_lease",
+      "function": "ticket_effect",
+      "target": "event.observed_epoch == event.lease_epoch",
+      "replacement": "True",
+      "detects": [
+        "property.revocation_requires_current_failure_authority",
+        "property.entry_and_publication_require_exclusive_current_ticket"
+      ]
+    },
+    {
+      "name": "authorize_invalidated_ticket",
+      "function": "ticket_effect",
+      "target": "not event.invalidated",
+      "replacement": "True",
+      "detects": [
+        "property.revocation_requires_current_failure_authority"
+      ]
+    },
+    {
+      "name": "retry_inline_preflight",
+      "function": "ticket_effect",
+      "target": "event.worker",
+      "replacement": "True",
+      "detects": [
+        "property.only_waiting_workers_can_retry_before_entry"
+      ]
+    },
+    {
+      "name": "signal_before_revocation",
+      "function": "ticket_effect",
+      "target": "not event.failure_handled",
+      "replacement": "False",
+      "detects": [
+        "property.live_failure_revokes_before_delivery"
+      ]
+    },
     {
       "name": "release_accepts_unpublished_signature",
       "function": "step",

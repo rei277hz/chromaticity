@@ -626,6 +626,65 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(trace.shape, (self.analysis.SIZE, self.analysis.SIZE, 4))
         runtime.create_job.assert_not_called()
 
+    def test_evicted_queued_plot_recovers_gpu_and_prerequisites_without_observation(self):
+        scheduler = self.scheduler()
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, consistency_keys=lambda _grades: ("stack",),
+        )
+        self.observe_appearance(runtime, node)
+        ticket = runtime.demands[1]
+        runtime._remember_samples(ticket.capture_signature, capture.return_value)
+        self.observe_appearance(runtime, node, dragging=True)
+        task = runtime._task_key(1)
+        self.assertEqual(scheduler.resources(task), ())
+        self.assertEqual(scheduler.prerequisites(task), ())
+        self.assertTrue(scheduler._tasks[task].interactive_plot)
+        scheduler.submit("stack", "consistency", lambda: None)
+        runtime.upstream_ready = Mock(return_value=True)
+        for index in range(self.runtime.CACHE_LIMIT):
+            runtime._remember_samples(str(index), capture.return_value)
+
+        runtime.upstream_ready.assert_not_called()
+        self.assertNotIn(ticket.capture_signature, runtime.samples)
+        self.assertEqual(scheduler.resources(task), ("gpu",))
+        self.assertEqual(scheduler.prerequisites(task), ("stack",))
+        self.assertFalse(scheduler._tasks[task].interactive_plot)
+        scheduler.advance()
+        capture.assert_not_called()
+        scheduler.advance()
+        runtime.upstream_ready.assert_called()
+        capture.assert_called_once()
+        executor.complete()
+        scheduler.wake(task)
+        scheduler.advance()
+        self.assertEqual(runtime._scope_state(1).published_current_generation, ticket.generation)
+        self.assertFalse(scheduler.has_work())
+
+    def test_eviction_respects_policy_denial_and_preserves_playback_pins(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe(runtime, node)
+        ticket = runtime.demands[1]
+        runtime._remember_samples(ticket.capture_signature, capture.return_value)
+        self.observe(runtime, node)
+        task = runtime._task_key(1)
+        with patch.object(self.policy, "scheduler_decision",
+                          return_value=self.policy.SchedulerDecision()) as decision:
+            for index in range(self.runtime.CACHE_LIMIT):
+                runtime._remember_samples(str(index), capture.return_value)
+        decision.assert_called_once()
+        self.assertEqual(scheduler.resources(task), ())
+        self.assertFalse(runtime._task_ready(1))
+        runtime._remember_samples(ticket.capture_signature, capture.return_value)
+        runtime.playback_begin(self.FRAME[0])
+        for index in range(self.runtime.CACHE_LIMIT):
+            runtime._remember_samples(str(index), capture.return_value)
+        self.assertNotIn(ticket.capture_signature, runtime.samples)
+        self.assertEqual(scheduler.resources(task), ())
+        scheduler.advance()
+        self.assertIs(runtime.analysis_active.samples, capture.return_value)
+        capture.assert_not_called()
+
     def test_interactive_cached_tone_edit_prioritizes_its_plot_task(self):
         pixels = np.ones((2, 2, 4), dtype=np.float32)
         scheduler = self.scheduler()
@@ -950,6 +1009,79 @@ class VectorscopeTests(unittest.TestCase):
             self.observe(runtime, node)
             scheduler.advance()
             create_job.assert_called_once()
+
+    def test_preempted_playback_capture_without_pixels_releases_both_tone_demands(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        job = runtime.create_job.return_value
+        job.retired.return_value = True
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIsNone(runtime.playback_inputs[1].samples)
+        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        job.cancel.assert_called_once_with()
+        scheduler.advance()
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        self.assertFalse(runtime.queued)
+        self.assertFalse(scheduler.has_work())
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        runtime.create_job.assert_called_once()
+        self.assertFalse(scheduler.has_work())
+        runtime.playback_end(self.FRAME[0])
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        self.assertEqual(runtime.create_job.call_count, 2)
+
+    def test_preempted_capture_outside_playback_resumes_after_retirement(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.retired.return_value = True
+        self.observe(runtime, node)
+        scheduler.advance()
+        ticket = runtime.active.ticket
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        scheduler.advance()
+        self.assertEqual(runtime.queued[1][1], ticket)
+        scheduler.advance()
+        self.assertEqual(runtime.active.ticket, ticket)
+        self.assertEqual(runtime.create_job.call_count, 2)
+
+    def test_playback_release_requires_policy_effect(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.retired.return_value = True
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        step = self.policy.step
+        denied = []
+
+        def deny_release(state, event):
+            result = step(state, event)
+            if result.effects.release_playback:
+                denied.append(event.kind)
+                return replace(result, effects=replace(result.effects, release_playback=False))
+            return result
+
+        with patch.object(self.policy, "step", side_effect=deny_release):
+            scheduler.advance()
+        self.assertEqual(denied, ["deferred"])
+        self.assertIn(1, runtime.playback_inputs)
+        self.assertIn(1, runtime.demands)
+        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
 
     def test_queued_shader_capture_can_finish_in_playback_and_is_pinned(self):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "ShaderNodeTree"))

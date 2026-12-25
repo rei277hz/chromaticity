@@ -192,6 +192,7 @@ class WorkScheduler:
         return preempt_effect(
             priority, owner_priority, same_group,
             self._group_last.get(task.pause_group) == owner.key,
+            owner_id=owner.serial,
         )
 
     def release_resources(self, key, resources):
@@ -369,7 +370,7 @@ class WorkScheduler:
                  and int(self._clock() * 1_000_000_000) < self._state.preview_deadline_ns)
         )
         if task.kind == "consistency" and plot is not None:
-            return WorkPriority(task.kind, plot.serial, plot.foreground, True,
+            return WorkPriority(task.kind, plot.order, plot.foreground, True,
                                 active_preview)
         foreground = task.editor is not None and task.editor == self._foreground
         return WorkPriority(task.kind, task.serial, foreground,
@@ -643,7 +644,7 @@ class WorkScheduler:
                 self._owner_effect(task, owner, self._priority(task, {}), {})
                 for owner in conflicts
             )
-            if any(effect.pause_id is None for effect in effects):
+            if any(effect.pause_id != owner.serial for owner, effect in zip(conflicts, effects)):
                 return False
             for owner, effect in zip(conflicts, effects):
                 self._apply_effects(effect, task=owner)
@@ -759,6 +760,8 @@ class WorkScheduler:
                 else:
                     effects = Effects()
                 if effects.pause_id is not None:
+                    if effects.pause_id != owner.serial:
+                        return None
                     self._apply_effects(effects, task=owner)
                     paused_owner = True
                     break

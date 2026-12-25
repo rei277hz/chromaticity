@@ -63,3 +63,70 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
     released = State("released", state.scene_identity, state.frame,
                      state.subframe)
     return released, Effects("release")
+
+
+@dataclass(frozen=True)
+class TicketEvent:
+    """Gate observations for exactly one ticket, sampled under the gate lock."""
+
+    kind: Literal[
+        "request", "claim", "enter", "publish", "defer", "fail",
+        "finish", "cancel", "invalidate", "reset",
+    ]
+    position: Optional[str] = None
+    lease_epoch: Optional[int] = None
+    observed_epoch: Optional[int] = None
+    lease_conflict: bool = False
+    occupied: bool = False
+    blocked: bool = False
+    entered: bool = False
+    delivered: bool = False
+    invalidated: bool = False
+    worker: bool = False
+    failure_handled: bool = False
+
+
+def ticket_effect(state: State, event: TicketEvent) -> Effects:
+    """Decide queue and host authority independently of the frame receipt.
+
+    A failed receipt is terminal but can outlive both its lease and the IDs
+    it addressed. Only a live failure can request an output mutation.
+    """
+    if event.delivered:
+        return Effects()
+    if event.kind == "request" and event.position is None and state.phase == "waiting":
+        return Effects("queue" if event.lease_epoch is not None else "reject")
+    active = event.position == "active"
+    queued = event.position == "queued"
+    if not active and not queued:
+        return Effects()
+    if event.kind == "claim" and queued and not event.occupied:
+        return Effects("claim")
+    if event.kind == "invalidate":
+        return Effects("invalidate")
+    matches = event.lease_epoch is not None and event.observed_epoch == event.lease_epoch
+    if event.kind == "reset" or event.kind == "cancel" and matches:
+        return Effects("detach")
+    current = matches and not event.invalidated
+    if event.kind == "finish" and state.phase == "failed":
+        if (current and not event.lease_conflict and (active or not event.occupied)
+                and not event.failure_handled):
+            return Effects("revoke")
+        return Effects("deliver")
+    if event.kind == "finish" and state.phase == "released" and active:
+        return Effects("deliver")
+    if state.phase != "waiting":
+        return Effects()
+    if event.kind == "fail":
+        return Effects("fail")
+    if not active or not current:
+        return Effects()
+    if event.kind == "defer" and event.worker and not event.entered:
+        return Effects("requeue")
+    if event.blocked or event.lease_conflict:
+        return Effects()
+    if event.kind == "enter" and not event.entered:
+        return Effects("enter")
+    if event.kind == "publish" and event.entered:
+        return Effects("publish")
+    return Effects()

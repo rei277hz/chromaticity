@@ -14,7 +14,9 @@ class State:
 
 @dataclass(frozen=True)
 class Event:
-    kind: Literal["request", "preparation_preview", "preparation_result"]
+    kind: Literal[
+        "request", "preparation_preview", "preparation_result", "preparation_withdrawn",
+    ]
     signature: Optional[str] = None
     error: Optional[str] = None
 
@@ -61,6 +63,13 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
 
     if event.signature is None or event.signature != state.running_signature:
         return state, Effects()
+
+    # Demand can return between physical withdrawal and receipt delivery.
+    # No computation failed, so even an equal signature gets its next turn.
+    if event.kind == "preparation_withdrawn":
+        return State(state.desired_signature, state.desired_signature), Effects(
+            prepare_signature=state.desired_signature,
+        )
 
     prepare_signature = (
         state.desired_signature if state.desired_signature != event.signature else None

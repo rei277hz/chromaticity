@@ -104,6 +104,8 @@ class PackageTests(unittest.TestCase):
                 "README.md",
                 "policy/__init__.py",
                 "policy/helper.py",
+                "policy/host_preparation.py",
+                "policy/lifecycle.py",
                 "policy/resources.py",
                 "policy/preparation.py",
                 "policy/render_preflight.py",

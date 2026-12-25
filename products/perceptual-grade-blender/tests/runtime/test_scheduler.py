@@ -633,6 +633,53 @@ class SchedulerTests(unittest.TestCase):
                                        "plot", "background"])
         self.assertFalse(self.scheduler.is_promoted("prerequisite"))
 
+    def test_queued_render_pauses_promoted_owner_instead_of_its_plot(self):
+        self.submit("stack", "consistency", action=lambda: 1.,
+                    resources=("gpu",), pause_group="stack-preparation",
+                    on_pause=lambda: self.events.append("pause stack"))
+        self.submit("plot", "plot", prerequisites=("stack",))
+        self.advance(1)
+        self.submit("render", "render")
+        self.advance_after_one_pause()
+        self.assertEqual(self.events, ["pause stack", "render"])
+        self.assertTrue(self.scheduler.has("plot"))
+
+    def test_two_promoted_prerequisites_pause_the_actual_lane_owner(self):
+        self.submit("stack A", "consistency", action=lambda: 1.,
+                    pause_group="stack-preparation",
+                    on_pause=lambda: self.events.append("pause A"))
+        self.submit("stack B", "consistency", pause_group="stack-preparation")
+        self.submit("plot", "plot", prerequisites=("stack A", "stack B"))
+        self.advance(1)
+        self.advance_after_one_pause()
+        self.assertEqual(self.events, ["pause A", "stack B"])
+        self.assertTrue(self.scheduler.has("stack A"))
+
+    def advance_after_one_pause(self):
+        # One selection may pause the owner and a second must make progress.
+        choose = self.scheduler._choice
+
+        def bounded_choice(*args, **kwargs):
+            self.assertLessEqual(choice.call_count, 2)
+            return choose(*args, **kwargs)
+
+        with patch.object(self.scheduler, "_choice", side_effect=bounded_choice) as choice:
+            self.scheduler.advance()
+
+    def test_misdirected_pause_effect_cannot_dispatch_over_an_owner(self):
+        self.submit("stack", "consistency", action=lambda: 1.,
+                    resources=("gpu",), on_pause=lambda: self.events.append("pause"))
+        self.submit("plot", "plot", prerequisites=("stack",))
+        self.advance(1)
+        self.submit("render", "render")
+        wrong_id = self.scheduler._tasks["plot"].serial
+        with patch.object(scheduler_runtime, "preempt_effect",
+                          return_value=scheduler_policy.Effects(pause_id=wrong_id)):
+            self.advance_after_one_pause()
+            self.assertFalse(self.scheduler.dispatch_render("render"))
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.scheduler._resource_owners["gpu"].key, "stack")
+
     def test_equal_priority_stack_preparations_take_turns(self):
         self.submit("stack A", "consistency", pause_group="stack-preparation",
                     action=lambda: self.events.append("stack A"))

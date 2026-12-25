@@ -8,10 +8,10 @@ from typing import Literal, Optional
 
 @dataclass(frozen=True)
 class WorkPriority:
-    """Stable ordering facts for one admitted task."""
+    """Effective ordering, which may be inherited from a dependent plot."""
 
     kind: str
-    serial: int
+    order: int
     foreground: bool = False
     promoted: bool = False
     preview_turn: bool = False
@@ -48,8 +48,8 @@ def precedes(candidate: WorkPriority, incumbent: WorkPriority) -> bool:
     if candidate.kind == "plot" or candidate.promoted:
         if candidate.foreground != incumbent.foreground:
             return candidate.foreground
-        return candidate.serial > incumbent.serial
-    return candidate.serial < incumbent.serial
+        return candidate.order > incumbent.order
+    return candidate.order < incumbent.order
 
 
 def may_preempt(candidate: WorkPriority, incumbent: WorkPriority) -> bool:
@@ -264,10 +264,10 @@ def _served(state: State, event: Event) -> Transition:
 
 
 def preempt_effect(candidate: WorkPriority, owner: WorkPriority,
-                   same_group: bool, last_owner: bool) -> Effects:
+                   same_group: bool, last_owner: bool, owner_id: int) -> Effects:
     """Return a pause effect only when policy authorizes preemption."""
     return Effects(
-        pause_id=owner.serial
+        pause_id=owner_id
         if owner_action(candidate, owner, same_group, last_owner) == "pause"
         else None,
     )

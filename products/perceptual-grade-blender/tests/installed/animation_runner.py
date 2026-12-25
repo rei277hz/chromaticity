@@ -770,8 +770,106 @@ def check_viewer_failure_during_render_preflight():
         nodes._collect_compositor_receipts = original_collect
 
 
+def check_preflight_cancellation_and_failed_revocation():
+    gate = nodes._grade_resources.gate
+    original_drain = nodes._drain_preparations_in_scope
+    original_revoke = nodes._revoke_render_output
+    original_wait = nodes._preparation_runtime.wait
+    original_publish = nodes._publish_pending_preparations
+    render_time = (scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+    replacements = []
+    revocations = []
+    publications = []
+
+    def replace_render(*args, **kwargs):
+        receipts = original_wait(*args, **kwargs)
+        nodes._render_cancelled(scene)
+        nodes._render_init(scene)
+        replacements.append(gate.request_render_preflight(*render_time))
+        return receipts
+
+    def observe_publication(**kwargs):
+        if kwargs.get("drain"):
+            publications.append(True)
+        return original_publish(**kwargs)
+
+    def fail_preparation(*_args, **_kwargs):
+        raise RuntimeError("injected preparation failure")
+
+    def fail_revocation(_gate, ticket):
+        revocations.append((ticket, ticket._finished.is_set()))
+        raise RuntimeError("injected revocation failure")
+
+    nodes._render_init(scene)
+    try:
+        stale = gate.request_render_preflight(*render_time)
+        nodes._revoke_render_output = fail_revocation
+        nodes._preparation_runtime.wait = replace_render
+        nodes._publish_pending_preparations = observe_publication
+        nodes._service_render_preflight()
+        assert stale.state.phase == "failed" and stale._finished.is_set()
+        assert "cancelled" in stale.state.error
+        successor, = replacements
+        assert not revocations and not publications and not successor._finished.is_set()
+        nodes._preparation_runtime.wait = original_wait
+        nodes._service_render_preflight()
+        assert successor.state.phase == "released" and successor._finished.is_set()
+        assert publications == [True]
+
+        # Revocation errors are reported, but cannot strand the worker.
+        live = gate.request_render_preflight(*render_time)
+        nodes._drain_preparations_in_scope = fail_preparation
+        nodes._service_render_preflight()
+        assert revocations == [(live, False)]
+        assert live.state.phase == "failed" and live._finished.is_set()
+        assert not gate.has_render_preflight
+    finally:
+        nodes._preparation_runtime.wait = original_wait
+        nodes._publish_pending_preparations = original_publish
+        nodes._drain_preparations_in_scope = original_drain
+        nodes._revoke_render_output = original_revoke
+        nodes._render_finished(scene)
+
+
+def check_graph_validation_follows_render_lease():
+    gate = nodes._grade_resources.gate
+    original_publish = gate.publish_render_preflight
+    original_validate = nodes._animation_outputs_current
+    render_time = (scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+    validated = []
+
+    def replace_after_release(*args, **kwargs):
+        effects = original_publish(*args, **kwargs)
+        nodes._render_finished(scene)
+        nodes._render_init(scene)
+        return effects
+
+    def observe_validation(*args, **kwargs):
+        validated.append(kwargs["validate_graph"])
+        return original_validate(*args, **kwargs)
+
+    nodes._render_init(scene)
+    try:
+        gate.publish_render_preflight = replace_after_release
+        initial = gate.request_render_preflight(*render_time)
+        nodes._service_render_preflight()
+        assert initial.state.phase == "released"
+        gate.publish_render_preflight = original_publish
+        nodes._animation_outputs_current = observe_validation
+        replacement = gate.request_render_preflight(*render_time)
+        nodes._service_render_preflight()
+        assert replacement.state.phase == "released"
+        assert validated == [True], validated
+    finally:
+        gate.publish_render_preflight = original_publish
+        nodes._animation_outputs_current = original_validate
+        nodes._render_finished(scene)
+
+
 if bpy.app.background:
     check_viewer_failure_during_render_preflight()
+    check_preflight_cancellation_and_failed_revocation()
+    check_graph_validation_follows_render_lease()
 
 
 def defer_undo_reconciliation():
@@ -958,7 +1056,53 @@ def check_render_recovery_shared_bank():
         bpy.data.node_groups.remove(grade)
 
 
+def check_edits_during_recovery():
+    # Exercise actual RNA callbacks while ordinary Grade updates are fenced.
+    first = nodes.create_per_node_node(material.node_tree)
+    second = None
+    original_publish = nodes._publish_lifecycle_outputs
+    original_bake = nodes._bake.reconcile_in_scope
+    deferred = []
+    checked = []
+
+    def pause_after_inventory(recovery):
+        deferred.append(True)
+        raise nodes.PublicationDeferred("injected recovery pause")
+
+    def edit_after_bake(*args, **kwargs):
+        original_bake(*args, **kwargs)
+        if not checked:
+            checked.append(True)
+            first.limit_to_gamut = not first.limit_to_gamut
+            assert not nodes._output_bound(first)
+
+    try:
+        assert not nodes._drain_preparations()
+        defer_undo_reconciliation()
+        nodes._publish_lifecycle_outputs = pause_after_inventory
+        runtime.scheduler.advance()
+        assert deferred and nodes._lifecycle.reset_pending
+        nodes._publish_lifecycle_outputs = original_publish
+        first.exposure += 0.625
+        second = nodes.create_per_node_node(material.node_tree)
+        second.exposure = -0.75
+        nodes._bake.reconcile_in_scope = edit_after_bake
+        pump_lifecycle_recovery()
+        assert checked and nodes._output_bound(first)
+        for node in (first, second):
+            assert nodes._node_kernel_current(node)
+            assert nodes._node_stores[node.as_pointer()]["state"].applied_signature == (
+                nodes._settings_signature_for(node))
+    finally:
+        nodes._publish_lifecycle_outputs = original_publish
+        nodes._bake.reconcile_in_scope = original_bake
+        if second is not None:
+            material.node_tree.nodes.remove(second)
+        material.node_tree.nodes.remove(first)
+
+
 if bpy.app.background:
+    check_edits_during_recovery()
     check_render_recovery_failure()
     check_render_recovery_shared_bank()
 

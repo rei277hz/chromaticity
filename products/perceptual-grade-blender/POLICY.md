@@ -1,8 +1,9 @@
 # Grade Policies
 
-The product-owned `policy` package owns Grade preparation scheduling, per-node
-output decisions, helper lifecycle, generated-resource retirement, parameter
-bank publication, bake scheduling, and gesture coordination. These host-free
+The Blender product's policies govern Grade and Gizmo scheduling, physical
+worker ownership, lifecycle recovery, render admission, per-node output,
+helper lifetime, generated-resource retirement, parameter bank publication,
+Bake scheduling, and gesture coordination. These host-free
 policies use the Invariant verifier. Packaging requires source-bound evidence
 for every policy module. Proof evidence remains a separate build artifact.
 
@@ -11,6 +12,21 @@ snapshot prepares, each request replaces the newest demand. Completion retires
 the active work and immediately authorizes the latest successor. A successful
 superseded result can become a pending preview; an obsolete failure does not
 invalidate the newest demand. Absence is `None`, never an empty signature.
+
+The host preparation policy owns the physical Stack writer. The runtime
+observes demand across all subscriptions sharing the same request and
+correlates receipts by work identity. A cooperative cancellation can race
+with a successful final result. On confirmed cancellation, a still-demanded
+request can restart once the writer has retired. A failed close settles the
+logical request with an error and keeps the slot occupied until a successful
+close or confirmed backend shutdown. Retirement retries leave the scheduler
+free to deliver failures. GPU capture still requires physical retirement.
+
+Promoted consistency tasks inherit ordering from the requesting plot. The
+scheduler addresses pause effects to the actual owner. The scope adapter
+reconciles queued work when cached samples are evicted. During playback a
+preempted capture with no frozen pixels releases both plot demands until
+playback ends.
 
 Per-node policy stores desired and last-applied kernel signatures, the current
 preparation correlation signature, applied quality, gesture state, and an
@@ -61,16 +77,28 @@ An invalid wrapper can authorize eviction, never another native deletion. Native
 counts and host identities remain observations rather than a duplicate Python
 ownership ledger.
 
-File load, undo, and redo fence ordinary Grade work before Blender replaces
-data. The lifecycle coordinator reopens admission after it releases retained
-resources and reconciles the output registry and node presentation. A
-temporary publication conflict schedules another attempt. An unexpected
-failure authorizes visible error output and leaves recovery pending. A render
-preflight admitted by an active render lease can reconcile its scene and
-frame while the global fence is pending. A render may use banks verified
-against its settings. It reports an error if recovery needs to update banks
-also attached to nodes outside the preflight. The preflight's permission
-expires when it ends or a newer lifecycle begins.
+File load, undo and redo start a new lifecycle generation. The policy fences
+ordinary work before cleanup and rejects receipts from superseded generations.
+After invalidation and quiescent release, recovery inventories the live nodes,
+refreshes changed demand and publishes at most one source per turn. Reopening
+requires settled queues and a fresh check of ownership, authoritative Grade
+settings, full-quality graphs and Output bindings after Bake reconciliation.
+Temporary conflicts retry after 20 ms. Repair failures authorize visible error
+output and retry after 200 ms. Scoped render permits expire on exit or a new
+generation and cannot complete global recovery. A render may use banks already
+verified against its settings. It fails if updating them would affect nodes
+outside its scope.
+
+Render preflight policy correlates a ticket with the exact native render
+lease, scene, frame, subframe and published Grade signature. The adapter
+observes ticket identity, queue membership and native activity under the
+gate's synchronization rules. A waiting worker can defer before admission.
+Inline render callbacks require immediate service of their own ticket. A
+live failure requests visible error output before delivery. Detached or
+lifecycle-invalidated tickets cannot revoke a replacement render's output.
+The gate delivers each terminal result once. Thread wakeups, native activity
+observations and Blender graph operations are covered by runtime and installed
+tests.
 
 Parameter publication stages and packs the inactive bank before selecting it.
 A damaged active bank requires a confirmed error output before repair. Delivery
@@ -132,6 +160,7 @@ Build and test through remote execution:
 buck2 build //products/perceptual-grade-blender:verify_policies --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_verification --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_preparation --remote-only
+buck2 test //products/perceptual-grade-blender/tests:preparation_runtime //products/perceptual-grade-blender/tests:policy_render_preflight //products/perceptual-grade-blender/tests:scheduler //products/perceptual-grade-blender/tests:scheduler_render //products/perceptual-grade-blender/tests:vectorscope --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_node --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_helper //products/perceptual-grade-blender/tests:policy_resources //products/perceptual-grade-blender/tests:policy_bank_publication //products/perceptual-grade-blender/tests:policy_gesture --remote-only
 ```

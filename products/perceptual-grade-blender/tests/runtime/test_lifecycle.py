@@ -1,5 +1,6 @@
 """Exercise lifecycle admission and retries against the installed coordinator."""
 
+from contextlib import nullcontext
 import importlib
 from importlib.resources import files
 from pathlib import Path
@@ -34,7 +35,19 @@ class LifecycleTests(unittest.TestCase):
         cls.lifecycle = importlib.import_module(package.name + ".runtime.lifecycle")
 
     def setUp(self):
-        self.coordinator = self.lifecycle.LifecycleCoordinator()
+        self.phases = []
+        self.coordinator = self.lifecycle.LifecycleCoordinator(self.phases.append)
+
+    def reconcile(self, release, inventory, fail_closed, **operations):
+        callbacks = dict(
+            invalidate=Mock(), commit=nullcontext,
+            observe=Mock(return_value=(self.lifecycle.Changes(), True)),
+            refresh=Mock(), publish=Mock(return_value=self.lifecycle.Changes()),
+            pending=Mock(return_value=False), bake=Mock(),
+        )
+        callbacks.update(operations)
+        return self.coordinator.reconcile(
+            release=release, inventory=inventory, fail_closed=fail_closed, **callbacks)
 
     def replace_host_data(self):
         self.coordinator.begin(())
@@ -50,7 +63,7 @@ class LifecycleTests(unittest.TestCase):
 
         self.assertEqual(coordinator.begin((cleanup,)), ())
         release, repair, fail_closed = Mock(), Mock(), Mock()
-        self.assertEqual(coordinator.reconcile(release, repair, fail_closed), 0.02)
+        self.assertEqual(self.reconcile(release, repair, fail_closed), 0.02)
         release.assert_not_called()
         repair.assert_not_called()
         fail_closed.assert_not_called()
@@ -69,7 +82,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertFalse(coordinator.admits(None))
             self.assertTrue(coordinator.admits(recovery, 41))
 
-        self.assertIsNone(coordinator.reconcile(release, repair_outputs, fail_closed))
+        self.assertIsNone(self.reconcile(release, repair_outputs, fail_closed))
         self.assertFalse(coordinator.reset_pending)
         self.assertTrue(coordinator.admits(None))
         self.assertFalse(coordinator.admits(permit))
@@ -81,7 +94,7 @@ class LifecycleTests(unittest.TestCase):
         release = Mock(side_effect=self.lifecycle.PublicationDeferred("native reader"))
         repair, fail_closed = Mock(), Mock()
 
-        self.assertEqual(coordinator.reconcile(release, repair, fail_closed), 0.02)
+        self.assertEqual(self.reconcile(release, repair, fail_closed), 0.02)
         self.assertTrue(coordinator.reset_pending)
         repair.assert_not_called()
         fail_closed.assert_not_called()
@@ -100,12 +113,12 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(coordinator.admits(recovery))
             observed.append((failure, recovery))
 
-        self.assertEqual(coordinator.reconcile(release, repair, fail_closed), 0.2)
+        self.assertEqual(self.reconcile(release, repair, fail_closed), 0.2)
         self.assertTrue(coordinator.reset_pending)
         (actual, permit), = observed
         self.assertIs(actual, error)
         self.assertFalse(coordinator.admits(permit))
-        self.assertIsNone(coordinator.reconcile(release, repair, fail_closed))
+        self.assertIsNone(self.reconcile(release, repair, fail_closed))
         self.assertFalse(coordinator.reset_pending)
 
     def test_failed_error_output_keeps_the_fence(self):
@@ -116,10 +129,10 @@ class LifecycleTests(unittest.TestCase):
         fail_closed = Mock(side_effect=RuntimeError("error output failed"))
 
         with self.assertRaisesRegex(RuntimeError, "error output failed"):
-            coordinator.reconcile(release, repair, fail_closed)
+            self.reconcile(release, repair, fail_closed)
         self.assertTrue(coordinator.reset_pending)
         self.assertFalse(coordinator.admits(None))
-        self.assertIsNone(coordinator.reconcile(release, Mock(), Mock()))
+        self.assertIsNone(self.reconcile(release, Mock(), Mock()))
 
     def test_render_permit_is_scoped_to_its_nodes_and_expires(self):
         self.replace_host_data()
@@ -131,7 +144,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(coordinator.admits(permit, 42))
             self.assertFalse(coordinator.admits(permit, 43))
             self.assertFalse(coordinator.admits(None, 41))
-            self.assertEqual(coordinator.reconcile(release, repair, fail_closed), 0.02)
+            self.assertEqual(self.reconcile(release, repair, fail_closed), 0.02)
             release.assert_not_called()
             repair.assert_not_called()
             fail_closed.assert_not_called()
@@ -149,10 +162,110 @@ class LifecycleTests(unittest.TestCase):
             self.assertFalse(coordinator.admits(recovery))
 
         release, fail_closed = Mock(), Mock()
-        self.assertEqual(coordinator.reconcile(release, repair_outputs, fail_closed), 0.02)
+        self.assertEqual(self.reconcile(release, repair_outputs, fail_closed), 0.02)
         self.assertTrue(coordinator.reset_pending)
         fail_closed.assert_not_called()
-        self.assertIsNone(coordinator.reconcile(release, Mock(), fail_closed))
+        self.assertIsNone(self.reconcile(release, Mock(), fail_closed))
+
+    def test_reentrant_undo_cannot_authorize_old_render_pointers(self):
+        self.replace_host_data()
+
+        def pointers():
+            yield 41
+            self.replace_host_data()
+            yield 42
+
+        with self.assertRaises(self.lifecycle.PublicationDeferred):
+            with self.coordinator.render_recovery(pointers()):
+                self.fail("A superseded inventory received a new generation's permit")
+        self.assertTrue(self.coordinator.reset_pending)
+
+    def test_new_lifecycle_during_bake_skips_verification_and_reopening(self):
+        self.replace_host_data()
+        failure = Mock()
+        observe = Mock(return_value=(self.lifecycle.Changes(), True))
+        self.assertEqual(self.reconcile(
+            Mock(), Mock(), failure, observe=observe, bake=self.replace_host_data), 0.02)
+        self.assertEqual(observe.call_count, 1)
+        failure.assert_not_called()
+        self.assertNotIn("ready", self.phases)
+        self.assertIsNone(self.reconcile(Mock(), Mock(), failure))
+
+    def test_failed_invalidation_blocks_render_and_retries_from_scheduler(self):
+        coordinator = self.coordinator
+        coordinator.begin(())
+        invalidate = Mock(side_effect=(RuntimeError("busy"), RuntimeError("busy"), None))
+        coordinator.finish(invalidate)
+        self.assertEqual(self.phases, ["changing", "recovering"])
+        release = Mock()
+        self.assertEqual(self.reconcile(release, Mock(), Mock(), invalidate=invalidate), 0.2)
+        self.assertTrue(coordinator.changing)
+        release.assert_not_called()
+        with self.assertRaises(self.lifecycle.PublicationDeferred):
+            with coordinator.render_recovery((1,)):
+                self.fail("Render used IDs before invalidation")
+        self.assertIsNone(self.reconcile(release, Mock(), Mock(), invalidate=invalidate))
+        self.assertEqual(invalidate.call_count, 3)
+        self.assertEqual(self.phases[-1], "ready")
+
+    def test_reentrant_invalidation_does_not_advance_new_scheduler_generation(self):
+        coordinator = self.coordinator
+        coordinator.begin(())
+        coordinator.finish(lambda: coordinator.begin(()))
+        self.assertTrue(coordinator.changing)
+        self.assertEqual(self.phases, ["changing", "changing"])
+        coordinator.finish(Mock())
+        self.assertEqual(self.phases[-1], "recovering")
+
+    def test_inspect_and_verify_refresh_drift_without_reinventoring(self):
+        self.replace_host_data()
+        changes = self.lifecycle.Changes
+        inventory, refresh, bake = Mock(), Mock(), Mock()
+        publish = Mock(return_value=changes())
+        observe = Mock(side_effect=(
+            (changes((1,)), False),
+            (changes(), False), (changes((2,), (1,)), False),
+            (changes(), False), (changes(), True),
+        ))
+        for expected in (0.02, 0.02, None):
+            self.assertEqual(self.reconcile(
+                Mock(), inventory, Mock(), observe=observe, refresh=refresh,
+                publish=publish, bake=bake), expected)
+        self.assertEqual(inventory.call_count, 1)
+        self.assertEqual([call.args[0] for call in refresh.call_args_list],
+                         [changes((1,)), changes((2,), (1,))])
+        self.assertEqual(publish.call_count, 2)
+        self.assertEqual(bake.call_count, 2)
+        self.assertEqual(self.phases, ["changing", "recovering", "ready"])
+
+    def test_empty_queues_do_not_substitute_for_live_verification(self):
+        self.replace_host_data()
+        failure = Mock()
+        observe = Mock(return_value=(self.lifecycle.Changes(), False))
+        self.assertEqual(self.reconcile(Mock(), Mock(), failure, observe=observe), 0.2)
+        self.assertTrue(self.coordinator.reset_pending)
+        self.assertEqual(failure.call_count, 1)
+        self.assertNotIn("ready", self.phases)
+
+    def test_lifecycle_effect_denial_prevents_host_operations(self):
+        self.replace_host_data()
+        policy = self.lifecycle.policy
+        original = policy.step
+        for deny in ("release", "inventory", "publish", "bake"):
+            def suppress(state, event):
+                updated, effects = original(state, event)
+                if effects.action == deny:
+                    return state, policy.Effects(retry_ms=20)
+                return updated, effects
+
+            with self.subTest(effect=deny), patch.object(policy, "step", suppress):
+                release, inventory, bake = Mock(), Mock(), Mock()
+                publish = Mock(return_value=self.lifecycle.Changes())
+                self.assertEqual(self.reconcile(
+                    release, inventory, Mock(), publish=publish, bake=bake), 0.02)
+                {"release": release, "inventory": inventory,
+                 "publish": publish, "bake": bake}[deny].assert_not_called()
+                self.assertTrue(self.coordinator.reset_pending)
 
 
 class _Timers:

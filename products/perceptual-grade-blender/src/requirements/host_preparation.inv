@@ -1,0 +1,312 @@
+{
+  "version": 1,
+  "state": "State",
+  "event": "Event",
+  "initializers": [
+    "new"
+  ],
+  "step": "step",
+  "invariants": {},
+  "contracts": {
+    "new": {
+      "ensures": [
+        "result == State('new')"
+      ]
+    }
+  },
+  "properties": [
+    {
+      "name": "withdraw_only_undemanded_work_without_backend_failure",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "(out[1].complete == 'withdrawn') == (event.admitted and not event.demanded and (state.phase == 'interrupted' and event.kind == 'closed' and event.current or not event.blocked and (state.phase == 'new' and event.kind == 'submit' or state.phase == 'queued' and event.kind == 'reconcile')))"
+    },
+    {
+      "name": "retirement_poll_preserves_failure_delivery",
+      "variables": {
+        "state": "State",
+        "admitted": "bool",
+        "demanded": "bool"
+      },
+      "lets": {
+        "poll": "retirement(state, admitted, demanded)"
+      },
+      "assert": "poll == (Retirement(200, False) if state.phase == 'blocked' else (Retirement(10, True) if state.phase in ('running', 'previewed', 'cancelling') and (not admitted or not demanded) else Retirement()))"
+    },
+    {
+      "name": "yielded_lane_checks_blocked_ownership",
+      "variables": {
+        "state": "State"
+      },
+      "assert": "retiring(state) == (state.phase in ('cancelling', 'blocked'))"
+    },
+    {
+      "name": "claim_requires_selected_live_demand",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "not out[1].claim or (state.phase == 'queued' and event.kind == 'select' and event.selected and event.available and event.admitted and event.demanded and not event.blocked and out[0].phase == 'running')"
+    },
+    {
+      "name": "blocked_writer_rejects_waiters",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "event.blocked",
+        "(state.phase == 'new' and event.kind == 'submit') or (state.phase == 'queued' and event.kind == 'reconcile')"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == (State('retired'), Effects(complete='failure'))"
+    },
+    {
+      "name": "stale_owner_events_are_inert",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase not in ('new', 'queued')",
+        "not event.current"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == (state, Effects())"
+    },
+    {
+      "name": "poll_requires_live_owner",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "not out[1].poll or (event.current and event.kind == 'turn' and state.phase in ('running', 'previewed', 'cancelling'))"
+    },
+    {
+      "name": "preview_requires_progressive_active_writer",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "not out[1].preview or (state.phase == 'running' and event.kind == 'preview' and event.progressive and event.admitted and event.current and out[0].phase == 'previewed')"
+    },
+    {
+      "name": "shared_preview_is_not_cancelled",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == 'previewed'",
+        "event.kind == 'turn' and event.current and event.demanded and event.admitted and not event.preempt"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == (state, Effects(poll=True))"
+    },
+    {
+      "name": "cooperative_cancellation_is_sent_once",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "not out[1].cancel or (state.phase in ('running', 'previewed') and event.current and event.cancellable and out[0].phase == 'cancelling' and not out[1].release)"
+    },
+    {
+      "name": "superseded_preview_retires_before_replacement",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == 'previewed'",
+        "event.kind == 'turn' and event.current and not event.demanded"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == ((State('cancelling'), Effects(cancel=True, poll=True)) if event.cancellable else (State('interrupted'), Effects(close=True)))"
+    },
+    {
+      "name": "release_requires_confirmed_retirement",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "not out[1].release or (event.current and event.kind == 'closed' and state.phase in ('finishing', 'interrupted', 'failing', 'blocked'))"
+    },
+    {
+      "name": "failed_close_retains_ownership",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase in ('finishing', 'interrupted', 'failing')",
+        "event.current and event.kind == 'close_failed'"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == (State('blocked'), Effects(complete='failure'))"
+    },
+    {
+      "name": "blocked_writer_only_retries_retirement",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == 'blocked'"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == ((State('retired'), Effects(release=True)) if event.current and event.kind == 'closed' else (state, Effects(close=event.current and event.kind == 'turn')))"
+    },
+    {
+      "name": "resume_requires_live_demand_and_retirement",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "not out[1].enqueue or ((state.phase == 'new' and event.kind == 'submit' and not event.blocked or state.phase == 'interrupted' and event.current and event.kind == 'closed' and out[1].release) and event.admitted and event.demanded and out[0].phase == 'queued')"
+    },
+    {
+      "name": "only_retired_full_results_can_succeed",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out[1].complete != 'result' or (event.current and event.admitted and event.kind == 'closed' and state.phase == 'finishing' and out[1].release)"
+    },
+    {
+      "name": "full_result_wins_cancellation_race",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == 'cancelling'",
+        "event.current and event.kind == 'full'"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == (State('finishing'), Effects(close=True))"
+    },
+    {
+      "name": "no_reuse_after_retirement",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == 'retired'"
+      ],
+      "lets": {
+        "out": "step(state, event)"
+      },
+      "assert": "out == (state, Effects())"
+    }
+  ],
+  "witnesses": [
+    {
+      "name": "returning_demand_resumes_after_cancellation",
+      "variables": {},
+      "lets": {
+        "submit": "step(new(), Event('submit', admitted=True, demanded=True))",
+        "claim": "step(submit[0], Event('select', admitted=True, demanded=True, available=True, selected=True))",
+        "preview": "step(claim[0], Event('preview', current=True, admitted=True, progressive=True))",
+        "cancel": "step(preview[0], Event('turn', current=True, admitted=True, cancellable=True))",
+        "ack": "step(cancel[0], Event('cancelled', current=True))",
+        "resume": "step(ack[0], Event('closed', current=True, admitted=True, demanded=True))"
+      },
+      "assert": "claim[1].claim and preview[1].preview and cancel[1].cancel and ack[1].close and resume == (State('queued'), Effects(enqueue=True, release=True))"
+    },
+    {
+      "name": "blocked_owner_released_without_second_completion",
+      "variables": {},
+      "lets": {
+        "submit": "step(new(), Event('submit', admitted=True, demanded=True))",
+        "claim": "step(submit[0], Event('select', admitted=True, demanded=True, available=True, selected=True))",
+        "preview": "step(claim[0], Event('preview', current=True, admitted=True, progressive=True))",
+        "cancel": "step(preview[0], Event('turn', current=True, admitted=True, cancellable=True))",
+        "full": "step(cancel[0], Event('full', current=True))",
+        "failed": "step(full[0], Event('close_failed', current=True))",
+        "retry": "step(failed[0], Event('turn', current=True))",
+        "retired": "step(retry[0], Event('closed', current=True))"
+      },
+      "assert": "full[1].close and failed[1].complete == 'failure' and retry[1].close and retired == (State('retired'), Effects(release=True))"
+    }
+  ],
+  "mutations": [
+    {
+      "name": "blocked_owner_starves_failure_delivery",
+      "function": "retirement",
+      "target": "Retirement(200)",
+      "replacement": "Retirement(200, True)",
+      "detects": [
+        "property.retirement_poll_preserves_failure_delivery"
+      ]
+    },
+    {
+      "name": "claim_unselected_work",
+      "function": "_queue",
+      "target": "event.selected",
+      "replacement": "True",
+      "detects": [
+        "property.claim_requires_selected_live_demand"
+      ]
+    },
+    {
+      "name": "release_on_failed_close",
+      "function": "_retirement",
+      "target": "Effects(complete='failure')",
+      "replacement": "Effects(release=True, complete='failure')",
+      "detects": [
+        "property.failed_close_retains_ownership"
+      ]
+    },
+    {
+      "name": "resume_without_demand",
+      "function": "_retirement",
+      "target": "event.demanded",
+      "replacement": "True",
+      "detects": [
+        "property.resume_requires_live_demand_and_retirement"
+      ]
+    }
+  ]
+}
