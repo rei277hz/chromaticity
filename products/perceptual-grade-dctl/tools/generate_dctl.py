@@ -212,6 +212,11 @@ def plot_labels():
         "TICK_12": "1.2", "TICK_14": "1.4", "TICK_16": "1.6",
         "PLUS_A": "+A", "MINUS_A": "-A", "PLUS_B": "+B", "MINUS_B": "-B",
         "ANCHOR": "ANCHOR", "MIDPOINT": "MIDPOINT", "REFERENCE": "REFERENCE",
+        "WARN_HUE": "HUE", "WARN_TONE": "TONE", "CONTROL_WARNING": "TONING",
+        "TANGENT": "TANGENT", "CONTRAST": "CONTRAST", "FOLLOW": "FOLLOW", "LIFT": "LIFT",
+        "RED_EV": "RED EV", "YELLOW_EV": "YELLOW EV", "GREEN_EV": "GREEN EV",
+        "CYAN_EV": "CYAN EV", "BLUE_EV": "BLUE EV", "MAGENTA_EV": "MAGENTA EV",
+        "PROTECTION": "PROTECTION",
     }
     lines, data = [], []
     for key, label in labels.items():

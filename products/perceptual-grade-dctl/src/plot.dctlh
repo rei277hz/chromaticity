@@ -18,6 +18,16 @@ __DEVICE__ float3 pg_plot_ink(float3 bg, float3 fg, float distance, float scale)
     return bg + (fg - bg)*coverage;
 }
 
+__DEVICE__ float pg_plot_segment_distance(float x, float y, float x0, float y0,
+                                          float x1, float y1) {
+    float dx = x1 - x0, dy = y1 - y0;
+    float length2 = dx*dx + dy*dy;
+    if (length2 <= 1e-8f) return _sqrtf((x-x0)*(x-x0) + (y-y0)*(y-y0));
+    float t = _fminf(1.0f, _fmaxf(0.0f, ((x-x0)*dx + (y-y0)*dy) / length2));
+    float ex = x - (x0 + t*dx), ey = y - (y0 + t*dy);
+    return _sqrtf(ex*ex + ey*ey);
+}
+
 __DEVICE__ float3 pg_plot_black(float3 rgb, float dx, float dy, float scale) {
     float3 ivory = make_float3(1.0f, .92f, .77f);
     float dist = _sqrtf(dx*dx + dy*dy);
@@ -40,9 +50,11 @@ __DEVICE__ float pg_plot_curve_distance(float x, float y, float3 sources, PGSett
     return _fabs((y-low)*dx - (x-a)*dy) / _sqrtf(dx*dx + dy*dy);
 }
 
-__DEVICE__ float3 pg_plot_graph(float3 rgb, float x, float y, float scale, PGSettings s) {
+__DEVICE__ float3 pg_plot_graph(float3 rgb, float x, float y, float scale, PGSettings s,
+                                int warning, PGSettings rejected) {
     float units = 300.0f / PG_HIGH_J;
-    float3 sources = pg_tone_sources(s);
+    float3 sources = warning != 0 ? pg_tone_warning_sources(s) : pg_tone_sources(s);
+    int crossed = warning != 0 && rejected.sourceEV.x >= rejected.sourceEV.y + 8.0f;
     float gridStep = 300.0f * 20.0f / PG_HIGH_J;
     float edge = _fmaxf(_fabs(x-150.0f), _fabs(y-150.0f)) - 150.0f;
     if (edge <= 0.0f) {
@@ -61,11 +73,30 @@ __DEVICE__ float3 pg_plot_graph(float3 rgb, float x, float y, float scale, PGSet
         }
     }
     rgb = pg_plot_ink(rgb, make_float3(.18f,.18f,.18f), _fabs(edge)-.5f, scale);
-    rgb = pg_plot_black(rgb, x - 75.0f*s.lift/PG_MAX_BLACK, y - 75.0f, scale);
+    if (warning == 0 || pg_inside(rejected.lift, 0.0f, PG_MAX_BLACK))
+        rgb = pg_plot_black(rgb, x - 75.0f*s.lift/PG_MAX_BLACK, y - 75.0f, scale);
     if (edge <= 0.0f) {
         float radius = _fmaxf(.95f, .85f/scale);
-        float distance = pg_plot_curve_distance(x, 300.0f-y, sources, s, radius + .5f/scale);
-        rgb = pg_plot_ink(rgb, make_float3(.94f,.235f,.012f), distance-radius, scale);
+        if (warning == 0) {
+            float distance = pg_plot_curve_distance(x, 300.0f-y, sources, s, radius + .5f/scale);
+            rgb = pg_plot_ink(rgb, make_float3(.94f,.235f,.012f), distance-radius, scale);
+        } else {
+            float sx[5] = {0.0f, sources.x, sources.y, 100.0f, sources.z};
+            float sy[5] = {0.0f, PG_SHADOW_J, PG_MID_J, 100.0f, PG_HIGH_J};
+            for (int k = 0; k < 4; ++k) {
+                float d = pg_plot_segment_distance(x, 300.0f-y, _fminf(600.0f,sx[k]*units),
+                                                   sy[k]*units,
+                                                   _fminf(600.0f,sx[k+1]*units),
+                                                   sy[k+1]*units);
+                int badSegment = (k == 1 && crossed) ||
+                    !pg_inside(rejected.tangent, -4.0f, 4.0f) ||
+                    (k == 0 && !pg_inside(rejected.contrastShadow, -2.0f, 2.0f)) ||
+                    !pg_inside(rejected.follow, -1.0f, 1.0f);
+                rgb = pg_plot_ink(rgb, badSegment ? make_float3(1.0f,.025f,.12f)
+                                                  : make_float3(.94f,.235f,.012f),
+                                  d-radius, scale);
+            }
+        }
     }
 
     // The fixed white knot is square. A highlight beyond the plot gets an
@@ -77,7 +108,11 @@ __DEVICE__ float3 pg_plot_graph(float3 rgb, float x, float y, float scale, PGSet
         float dy = y - (300.0f - targets[i]*units);
         float dist = i == 2 ? _fmaxf(_fabs(dx), _fabs(dy)) : _sqrtf(dx*dx + dy*dy);
         float3 ink = make_float3(.008f,.008f,.008f);
-        float3 mark = make_float3(.84f,.84f,.84f);
+        int rejectedKnot = warning != 0 &&
+            ((i == 0 && !pg_inside(rejected.sourceEV.x, PG_MIN_SHADOW_EV, PG_MAX_SHADOW_EV)) ||
+             (i == 1 && (!pg_inside(rejected.sourceEV.y, PG_MIN_MID_EV, PG_MAX_MID_EV) || crossed)) ||
+             (i == 3 && !pg_inside(rejected.sourceEV.z, PG_MIN_HIGH_EV, PG_MAX_HIGH_EV)));
+        float3 mark = rejectedKnot ? make_float3(1.0f,.025f,.12f) : make_float3(.84f,.84f,.84f);
         rgb = pg_plot_ink(rgb, ink, dist-4.8f, scale);
         rgb = pg_plot_ink(rgb, mark, _fabs(dist-3.4f)-.75f, scale);
         if (inputs[i] <= PG_HIGH_J)
@@ -92,6 +127,28 @@ __DEVICE__ float3 pg_plot_graph(float3 rgb, float x, float y, float scale, PGSet
                                    .8f,PG_LABEL_WHITE) != 0) rgb = mark;
         if (i == 3 && pg_plot_text(x,y,markerX-35.0f,markerY+13.0f,
                                    .8f,PG_LABEL_HIGHLIGHTS) != 0) rgb = mark;
+    }
+    if (warning != 0) {
+        float3 alert = make_float3(1.0f,.025f,.12f);
+        if (!pg_inside(rejected.tangent, -4.0f, 4.0f) &&
+            pg_plot_text(x,y,30.0f,365.0f,.62f,PG_LABEL_TANGENT) != 0) rgb = alert;
+        if (!pg_inside(rejected.contrastShadow, -2.0f, 2.0f) &&
+            pg_plot_text(x,y,90.0f,365.0f,.62f,PG_LABEL_CONTRAST) != 0) rgb = alert;
+        if (!pg_inside(rejected.follow, -1.0f, 1.0f) &&
+            pg_plot_text(x,y,150.0f,365.0f,.62f,PG_LABEL_FOLLOW) != 0) rgb = alert;
+        if (!pg_inside(rejected.lift, 0.0f, PG_MAX_BLACK) &&
+            pg_plot_text(x,y,210.0f,365.0f,.62f,PG_LABEL_LIFT) != 0) rgb = alert;
+        int invalidToning = 0;
+        for (int i = 0; i < 5; ++i)
+            if (!color_finite3(rejected.tint[i]) || pg_maximum(rejected.tint[i]) > 100.0f)
+                invalidToning = 1;
+        if (invalidToning != 0 && pg_plot_text(x,y,270.0f,365.0f,.62f,PG_LABEL_CONTROL_WARNING) != 0)
+            rgb = alert;
+        if (!pg_inside(rejected.lift, 0.0f, PG_MAX_BLACK)) {
+            float liftX = s.lift < 0.0f ? 0.0f : 300.0f;
+            if (_sqrtf((x-liftX)*(x-liftX)+(y-225.0f)*(y-225.0f)) < 5.0f)
+                rgb = alert;
+        }
     }
     return rgb;
 }
@@ -185,37 +242,33 @@ __DEVICE__ PGPlotFrame pg_plot_frame(int width, int height, int placement, int x
     return frame;
 }
 
-__DEVICE__ float3 pg_tone_plot(float3 graded, PGSettings s, int width, int height, int x, int y) {
+__DEVICE__ float3 pg_tone_plot(float3 graded, PGSettings s, int width, int height, int x, int y,
+                               int warning, PGSettings rejected) {
     if (width <= 0 || height <= 0) return graded;
     PGPlotFrame frame = pg_plot_frame(width, height, s.plotPlacement, x, y);
     if (frame.inside == 0) return graded;
     float px = frame.x, py = frame.y, scale = frame.scale;
     float3 rgb = make_float3(.045f,.045f,.045f);
     if (px >= -12.0f && px <= 306.0f && py >= -6.0f && py <= 306.0f)
-        rgb = pg_plot_graph(rgb, px, py, scale, s);
+        rgb = pg_plot_graph(rgb, px, py, scale, s, warning, rejected);
     rgb = pg_plot_guides(rgb, px, py, scale);
     return color_rgb_xyz(rgb);
-}
-
-__DEVICE__ float pg_plot_segment_distance(float x, float y, float x0, float y0,
-                                          float x1, float y1) {
-    float dx = x1 - x0, dy = y1 - y0;
-    float length2 = dx*dx + dy*dy;
-    if (length2 <= 1e-8f) return _sqrtf((x-x0)*(x-x0) + (y-y0)*(y-y0));
-    float t = _fminf(1.0f, _fmaxf(0.0f, ((x-x0)*dx + (y-y0)*dy) / length2));
-    float ex = x - (x0 + t*dx), ey = y - (y0 + t*dy);
-    return _sqrtf(ex*ex + ey*ey);
 }
 
 __DEVICE__ float pg_plot_warp_radius(float gain) {
     // Match the Blender Warp scope's compressed-saturation projection. The
     // reference point represents 75% of the raw saturation at position 0.9.
     float ratio = .75f * .9f / _sqrtf((1.0f-.9f)*(1.0f+.9f));
+    float magnitude = _fabs(gain);
+    if (magnitude > 1e10f)
+        return (gain < 0.0f ? -150.0f : 150.0f) /
+               _sqrtf(1.0f + 1.0f/(ratio*ratio*magnitude*magnitude));
     float value = ratio * gain;
     return 150.0f * value / _sqrtf(1.0f + value*value);
 }
 
-__DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, PGSettings s, PGWarp wheel) {
+__DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, PGSettings s,
+                                     PGWarp wheel, int warning, PGSettings rejected) {
     float cx = 150.0f, cy = 150.0f;
     float dx = x-cx, dy = y-cy;
     float distance = _sqrtf(dx*dx + dy*dy);
@@ -250,10 +303,13 @@ __DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, 
         PGAnchor a = s.anchors[i], b = s.anchors[next];
         float start = 30.0f + 60.0f*(float)i + a.hue;
         float gap = wheel.gap[i];
-        float split = .5f + .005f*a.midpointHue;
+        float midpointHue = _fminf(1e6f, _fmaxf(-1e6f, a.midpointHue));
+        float split = .5f + .005f*midpointHue;
         float left = 1.0f + .01f*a.density;
         float right = 1.0f + .01f*b.density;
-        float middle = _sqrtf(left*right) * _exp2f(a.midpointDensity);
+        float product = left*right;
+        float middleDensity = _fminf(128.0f, _fmaxf(-126.0f, a.midpointDensity));
+        float middle = (product > 0.0f ? _sqrtf(product) : 1.0f) * _exp2f(middleDensity);
         float middleAngle = (start + gap*split) * .0174532925199433f;
         float startAngle = start * .0174532925199433f;
         float endAngle = (start+gap) * .0174532925199433f;
@@ -267,7 +323,11 @@ __DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, 
         rgb = pg_plot_ink(rgb, muted, spoke-.38f, scale);
         float line0 = pg_plot_segment_distance(x, y, x0, y0, xm, ym);
         float line1 = pg_plot_segment_distance(x, y, xm, ym, x1, y1);
-        rgb = pg_plot_ink(rgb, orange, _fminf(line0,line1)-1.05f, scale);
+        float rawGap = 60.0f + s.anchors[next].hue - a.hue;
+        int badGap = warning != 0 &&
+            (wheel.gap[i] < PG_MIN_HUE_GAP || rawGap < 0.0f || rawGap >= 360.0f);
+        float3 lineColor = badGap ? make_float3(1.0f,.025f,.12f) : orange;
+        rgb = pg_plot_ink(rgb, lineColor, _fminf(line0,line1)-1.05f, scale);
     }
 
     // Marker centers are painted after the web so the handles stay legible.
@@ -276,16 +336,23 @@ __DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, 
         int next = (i+1)%6;
         PGAnchor a = s.anchors[i], b = s.anchors[next];
         float start = 30.0f + 60.0f*(float)i + a.hue;
-        float split = .5f + .005f*a.midpointHue;
+        float midpointHue = _fminf(1e6f, _fmaxf(-1e6f, a.midpointHue));
+        float split = .5f + .005f*midpointHue;
         float left = 1.0f + .01f*a.density;
         float right = 1.0f + .01f*b.density;
-        float middle = _sqrtf(left*right) * _exp2f(a.midpointDensity);
+        float product = left*right;
+        float middleDensity = _fminf(128.0f, _fmaxf(-126.0f, a.midpointDensity));
+        float middle = (product > 0.0f ? _sqrtf(product) : 1.0f) * _exp2f(middleDensity);
         float middleAngle = (start + wheel.gap[i]*split) * .0174532925199433f;
         float xm = cx-pg_plot_warp_radius(middle)*_sinf(middleAngle);
         float ym = cy-pg_plot_warp_radius(middle)*_cosf(middleAngle);
         float midpointDistance = _fabs(x-xm) + _fabs(y-ym);
         rgb = pg_plot_ink(rgb, make_float3(.008f,.008f,.008f), midpointDistance-6.2f, scale);
-        rgb = pg_plot_ink(rgb, orange, _fabs(midpointDistance-4.3f)-.75f, scale);
+        int badMidpoint = warning != 0 &&
+            (!pg_inside(rejected.anchors[i].midpointHue, -90.0f, 90.0f) ||
+             !pg_inside(rejected.anchors[i].midpointDensity, -1.0f, 1.0f));
+        rgb = pg_plot_ink(rgb, badMidpoint ? make_float3(1.0f,.025f,.12f) : orange,
+                          _fabs(midpointDistance-4.3f)-.75f, scale);
     }
     for (int i = 0; i < 6; ++i) {
         float angle = (30.0f + 60.0f*(float)i + s.anchors[i].hue) * .0174532925199433f;
@@ -293,8 +360,28 @@ __DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, 
         float px = cx-pg_plot_warp_radius(gain)*_sinf(angle);
         float py = cy-pg_plot_warp_radius(gain)*_cosf(angle);
         float primaryDistance = _sqrtf((x-px)*(x-px) + (y-py)*(y-py));
+        int previous = (i+5)%6, next = (i+1)%6;
+        float beforeGap = 60.0f + s.anchors[i].hue - s.anchors[previous].hue;
+        float afterGap = 60.0f + s.anchors[next].hue - s.anchors[i].hue;
+        int gapWarning = beforeGap < 0.0f || beforeGap >= 360.0f ||
+                         afterGap < 0.0f || afterGap >= 360.0f ||
+                         wheel.gap[previous] < PG_MIN_HUE_GAP || wheel.gap[i] < PG_MIN_HUE_GAP;
         rgb = pg_plot_ink(rgb, make_float3(.008f,.008f,.008f), primaryDistance-5.0f, scale);
-        rgb = pg_plot_ink(rgb, mark, _fabs(primaryDistance-3.35f)-.8f, scale);
+        int badAnchor = warning != 0 &&
+            (!pg_inside(rejected.anchors[i].hue, -180.0f, 180.0f) ||
+             !pg_inside(rejected.anchors[i].density, -95.0f, 150.0f) || gapWarning);
+        rgb = pg_plot_ink(rgb, badAnchor ? make_float3(1.0f,.025f,.12f) : mark,
+                          _fabs(primaryDistance-3.35f)-.8f, scale);
+        int badExposure = warning != 0 && !pg_inside(rejected.anchors[i].ev, -1.0f, 1.0f);
+        float3 identifier = badExposure ? make_float3(1.0f,.025f,.12f) : muted;
+        int label = i == 0 ? PG_LABEL_RED_EV : (i == 1 ? PG_LABEL_YELLOW_EV :
+                    (i == 2 ? PG_LABEL_GREEN_EV : (i == 3 ? PG_LABEL_CYAN_EV :
+                    (i == 4 ? PG_LABEL_BLUE_EV : PG_LABEL_MAGENTA_EV))));
+        float labelAngle = (30.0f + 60.0f*(float)i + s.anchors[i].hue) * .0174532925199433f;
+        float labelX = cx-pg_plot_warp_radius(gain)*_sinf(labelAngle);
+        float labelY = cy-pg_plot_warp_radius(gain)*_cosf(labelAngle);
+        if (warning != 0 && pg_plot_text(x,y,labelX,labelY-9.0f,.62f,label) != 0)
+            rgb = identifier;
     }
 
     if (pg_plot_text(x,y,150.0f,6.0f,.72f,PG_LABEL_PLUS_A) != 0 ||
@@ -302,17 +389,21 @@ __DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, 
         pg_plot_text(x,y,6.0f,150.0f,.72f,PG_LABEL_PLUS_B) != 0 ||
         pg_plot_text(x,y,294.0f,150.0f,.72f,PG_LABEL_MINUS_B) != 0)
         rgb = muted;
+    if (warning != 0 && !pg_inside(rejected.protection, .05f, 1.0f) &&
+        pg_plot_text(x,y,150.0f,278.0f,.72f,PG_LABEL_PROTECTION) != 0)
+        rgb = make_float3(1.0f,.025f,.12f);
     return rgb;
 }
 
-__DEVICE__ float3 pg_warp_plot(float3 graded, PGSettings s, PGWarp wheel, int width, int height, int x, int y) {
+__DEVICE__ float3 pg_warp_plot(float3 graded, PGSettings s, PGWarp wheel, int width, int height,
+                               int x, int y, int warning, PGSettings rejected) {
     if (width <= 0 || height <= 0) return graded;
     PGPlotFrame frame = pg_plot_frame(width, height, s.plotPlacement, x, y);
     if (frame.inside == 0) return graded;
     float px = frame.x, py = frame.y, scale = frame.scale;
     float3 rgb = make_float3(.045f,.045f,.045f);
     if (px >= -8.0f && px <= 308.0f && py >= -8.0f && py <= 308.0f)
-        rgb = pg_plot_warp_graph(rgb, px, py, scale, s, wheel);
+        rgb = pg_plot_warp_graph(rgb, px, py, scale, s, wheel, warning, rejected);
     if (py < -8.0f && pg_plot_text(px,py,150.0f,-30.0f,1.65f,PG_LABEL_WARP_TITLE) != 0)
         rgb = make_float3(.80f,.80f,.80f);
     if (py > 306.0f) {

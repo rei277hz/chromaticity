@@ -176,7 +176,8 @@ def glsl(source):
     # The DCTL uses integer predicates. GLSL requires booleans in conditions
     # and explicit conversion back to integers for the sector and knot counts.
     flags = ("color_finite3?|pg_inside|pg_invertible|rotate|valid|inverse|upper|steer|"
-             "linearEdit|toning|chartEdit")
+             "linearEdit|toning|chartEdit|crossed|rejectedKnot|badSegment|badGap|badMidpoint|"
+             "badAnchor|badExposure|gapWarning")
     code = re.sub(rf"\bint ({flags})\b", r"bool \1", code)
     code = code.replace("int rotate, changeDensity, expose, valid;",
                         "bool rotate, changeDensity, expose, valid;")

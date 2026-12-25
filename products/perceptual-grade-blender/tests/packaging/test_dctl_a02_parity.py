@@ -59,6 +59,125 @@ class ReleaseDCTLParityTests(unittest.TestCase):
         self.assertEqual(reference["failed_pixels"], 0)
         self.assertLessEqual(reference["maximum_normalized_error"], reference["tolerance"])
 
+    @staticmethod
+    def _warning_sample_points():
+        width, height = 640, 500
+        scale = min(width / 380., height / 410.)
+        # The fixed white-to-highlight segment is away from the warning label.
+        radius_ratio = .75 * .9 / np.sqrt((1. - .9) * (1. + .9))
+        radius = 150. * radius_ratio / np.hypot(1., radius_ratio)
+        red_angle = np.radians(30. + 181.)
+        red_anchor = np.array((150. - radius * np.sin(red_angle),
+                               150. - radius * np.cos(red_angle)))
+        red_ring_sample = red_anchor + np.array((3.35, 0.))
+        yellow_anchor = np.array((150. - radius, 150.))
+        yellow_ring_sample = yellow_anchor + np.array((3.35, 0.))
+        green_angle = np.radians(150.)
+        green_anchor = np.array((150. - radius*np.sin(green_angle),
+                                 150. - radius*np.cos(green_angle)))
+        green_ring_sample = green_anchor + np.array((3.35, 0.))
+        local = np.array(((200., 100.), (30., 30.), (270., 30.), (30., 270.), (270., 270.),
+                          (150., -37.), (30., 150.), (270., 150.), (150., 30.), (150., 270.),
+                          red_ring_sample, yellow_ring_sample, green_ring_sample))
+        x = np.rint(.5 * width + scale * (local[:, 0] - 150.) - .5).astype(int)
+        y = np.rint(.5 * height + scale * (local[:, 1] - 150.) - .5).astype(int)
+        return width, height, x, y
+
+    def _assert_warning_label_visible(self, label, settings, width=640, height=500):
+        glyphs = {
+            "E": "74747", "H": "55755", "I": "72227", "L": "44447", "M": "57555",
+            "N": "57775", "O": "75557", "P": "75744", "R": "75765", "S": "74717",
+            "T": "72222", "U": "55557", "V": "55552",
+        }
+        rows, cols = np.indices((5, 4 * len(label) - 1))
+        bitmap = np.zeros((5, 4 * len(label) - 1), dtype=bool)
+        for column, letter in enumerate(label):
+            for row, encoded in enumerate(glyphs[letter]):
+                bits = f"{int(encoded):03b}"
+                bitmap[row, 4 * column:4 * column + 3] = [bit == "1" for bit in bits]
+        sample_x = width // 2 + 4 * (cols.ravel() - 2 * len(label) + 1)
+        sample_y = height // 2 + 4 * (rows.ravel() - 2)
+        result = oracle.run(np.zeros((len(sample_x), 3)), settings, width=width, height=height,
+                            x=sample_x, y=sample_y).reshape(*bitmap.shape, 3)
+        self.assertTrue(bitmap.any())
+        np.testing.assert_allclose(result[..., 1][bitmap], 1., atol=1.e-6, rtol=0.)
+
+    def test_range_warnings_force_the_matching_full_screen_diagram(self):
+        width, height, x, y = self._warning_sample_points()
+        cases = (
+            ({"ui_warp_radial_hue_offset_red": 181.}, (0, 0), (1, 4), (2, 2), "HUE"),
+            ({"ui_input_shadows_ev": 10.}, (0, 4), (1, 3), (2, 0), "TONE"),
+        )
+        for invalid, *selectors_and_label in cases:
+            selectors, label = selectors_and_label[:-1], selectors_and_label[-1]
+            with self.subTest(invalid=invalid):
+                results = [
+                    oracle.run(np.zeros((len(x), 3)),
+                               invalid | {"ui_plot_mode": mode, "ui_plot_placement": placement},
+                               width=width, height=height, x=x, y=y)
+                    for mode, placement in selectors
+                ]
+                for result in results:
+                    self.assertTrue(np.isfinite(result).all())
+                np.testing.assert_allclose(results[0], results[1], atol=1.e-6, rtol=0.)
+                np.testing.assert_allclose(results[0], results[2], atol=1.e-6, rtol=0.)
+
+                if label == "HUE":
+                    # An invalid red primary's raw position is shown with a
+                    # red warning ring, even though its hue gap is invalid.
+                    mark = results[0][-3]
+                    related = results[0][-2]
+                    unrelated = results[0][-1]
+                    self.assertGreater(mark[0], .35)
+                    self.assertLess(mark[1], .35)
+                    self.assertGreater(mark[2], .1)
+                    self.assertLess(mark[2], .2)
+                    self.assertLess(related[1], .35)
+                    self.assertGreater(unrelated[1], .55)
+                else:
+                    # The Tone Curve's orange identity diagonal is visible in
+                    # the sample, where the Warp web has only a dark backdrop.
+                    self.assertGreater(results[0][0, 0] - results[0][0, 2], .25)
+                self._assert_warning_label_visible(label, invalid)
+
+    def test_nonfinite_range_warning_settings_keep_their_diagram_finite(self):
+        width, height = 640, 500
+        hue_settings = {"ui_warp_radial_hue_offset_red": float("nan")}
+        tone_settings = {"ui_input_shadows_ev": float("inf")}
+        for settings in (hue_settings, tone_settings):
+            with self.subTest(settings=settings):
+                result = oracle.run([[0., 0., 0.]], settings,
+                                    width=width, height=height,
+                                    x=width // 2, y=height // 2)
+                self.assertTrue(np.isfinite(result).all())
+        self._assert_warning_label_visible("HUE", hue_settings)
+        self._assert_warning_label_visible("TONE", tone_settings)
+
+    def test_low_gain_warp_warning_keeps_the_handle_visible(self):
+        width, height = 640, 500
+        scale = min(width / 380., height / 410.)
+        gain = 1. + .01 * -96.
+        ratio = .75 * .9 / np.sqrt((1. - .9) * (1. + .9))
+        radius = 150. * ratio * gain / np.hypot(1., ratio * gain)
+        angle = np.radians(330.)
+        handle = np.array((150. - radius*np.sin(angle), 150. - radius*np.cos(angle)))
+        ring = handle + np.array((3.35, 0.))
+        x = int(np.rint(.5*width + scale*(ring[0]-150.) - .5))
+        y = int(np.rint(.5*height + scale*(ring[1]-150.) - .5))
+        settings = {"ui_warp_radial_density_magenta": -96.}
+        marker = oracle.run([[0., 0., 0.]], settings, width=width, height=height, x=[x], y=[y])[0]
+        self.assertGreater(marker[0], .35)
+        self.assertLess(marker[1], .35)
+        self.assertGreater(marker[2], .1)
+        self.assertLess(marker[2], .2)
+
+        local_x, local_y = np.meshgrid(np.arange(24., 53.), np.arange(-35., -24.))
+        title_x = np.rint(.5*width + scale*(local_x.ravel()-150.) - .5).astype(int)
+        title_y = np.rint(.5*height + scale*(local_y.ravel()-150.) - .5).astype(int)
+        title = oracle.run(np.zeros((len(title_x), 3)), settings, width=width, height=height,
+                           x=title_x, y=title_y)
+        self.assertTrue(np.any(title[:, 1] > .6))
+
     def test_tone_plot_tracks_blender_spline_in_every_placement(self):
         tone = ToneSettings(input_ev=(-1., 1., .5), tone_tangent_stops=1.5, shadow_contrast=.5)
         curve = prepare_tone(tone)

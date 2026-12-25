@@ -165,6 +165,16 @@ upper cap. All-nonpositive RGB maps to black.
 A magenta pattern identifies an invalid grade or an unreachable inverse.
 The center label identifies the controls to check.
 
+An invalid Warp setting opens the full-screen Warp Diagram. An invalid Tone,
+Black Level or Toning setting opens the full-screen Tone Curve. These warning
+pages override Plot and Plot Placement until the settings are valid. Finite
+values use their entered values, with knots beyond the chart shown at its edge
+and crossed Tone source knots left in their entered order. Non-finite values
+use safe positions so the diagram remains visible. A red
+highlight identifies rejected handles or curve segments, and the existing
+magenta frame and center label remain visible. Controls without a plotted
+handle are named in the chart.
+
 | Label | What to check |
 |---|---|
 | HUE | Keep destination hues in order with at least 0.0001° between neighbors. Check Warp ranges. |
