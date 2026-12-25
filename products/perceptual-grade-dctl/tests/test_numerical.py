@@ -72,28 +72,6 @@ class NumericalTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.compare(PIXELS, controls | ref.OUTPUT | ui(mode=mode))
 
-    def test_chart_lookup_boundaries_and_hdr_tail(self):
-        spec = ref.a02_spec
-        low, high = 2.**-14, 4.
-        scale = np.array([.999, 1., 1.001])
-
-        def cone_for_response(response):
-            p = (27.13 * response / (400. - response) if response <= 200.
-                 else 27.13 * (.01 * response - 1.))
-            return p**(50. / 21.) / spec.FL
-
-        boundaries = []
-        for x in (low, high):
-            boundaries.extend((x * scale / spec.FL).tolist())
-            for lightness_input in (x, x**(1. / spec.GAMMA)):
-                response = spec.AW / 3.05 * lightness_input
-                boundaries.extend((cone_for_response(response) * scale).tolist())
-            boundaries.extend((x**(50. / 21.) / spec.FL * scale).tolist())
-        levels = np.r_[1.e-12, .18, 1., 24., 2048., 1.e6, boundaries]
-        pixels = np.r_[0., levels, -levels][:, None] * ref.WHITE
-        graded = self.round_trip(pixels, ui(saturation_stops=.5))
-        np.testing.assert_array_equal(graded[0], np.zeros(3))
-
     def test_open_slider_endpoints_against_a02(self):
         # Exercise each sector on both sides of its midpoint and all five Toning anchors.
         probes = np.vstack([PIXELS, ref.polar(45., 28., np.arange(0., 360., 15.)),
@@ -171,9 +149,8 @@ class NumericalTests(unittest.TestCase):
         colors = ref.polar(40., [0., 8., 24., 40.], 30.)
         shifted = self.round_trip(colors, rotation | ui(warp_exposure_stops_yellow=1.,
                                                          warp_neutral_protection=.2))
-        unshifted = oracle.run(colors, rotation)
-        np.testing.assert_allclose(shifted[0], unshifted[0], rtol=1.e-5)
-        self.assertGreater(np.max(abs(shifted[1:] - unshifted[1:])), .01)
+        np.testing.assert_allclose(shifted[0], colors[0], rtol=1.e-5)
+        self.assertGreater(np.max(abs(shifted[1:] - oracle.run(colors, rotation)[1:])), .01)
 
     def test_black_lift_and_toning_on_both_signs(self):
         m = ref.DESIGN.locations[6]

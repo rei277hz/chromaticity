@@ -1,4 +1,4 @@
-"""Compare the generated A02 DCTL and its pre-lookup chart on Mesa llvmpipe."""
+"""Benchmark the generated direct-calculation A02 DCTL on Mesa llvmpipe."""
 import argparse
 import hashlib
 import json
@@ -10,13 +10,12 @@ import subprocess
 import sys
 import tempfile
 
-from pg_dctl_tools.generate_dctl import chart_source
 from tests.support import dctl
 
-BASELINE_REVISION = "c65b25be3b131812630728d648acbbaad30d964b"
+CALCULATION_REVISION = "c65b25be3b131812630728d648acbbaad30d964b"
 SETTINGS = {"ui_input_midtones_ev": 1.0}
 WIDTH, HEIGHT = 6024, 4024
-WARMUPS, PAIRS = 2, 10
+WARMUPS, SAMPLES = 2, 10
 WORKLOADS = {
     "entry": "pg_enter(pixel.xyz)",
     "exit": "pg_leave(pixel.xyz)",
@@ -93,18 +92,6 @@ def _initializer(source):
                 item = item.replace("make_float3", "vec3")
             statements.append(f"s.{name}[{index}] = {item};")
     return "\n".join(statements)
-
-
-def original_source(current, sources, baseline):
-    """Keep all common code identical and undo just the chart and landmark changes."""
-    replacements = [(chart_source() + "\n", "")]
-    for name in ("chart.dctlh", "tone.dctlh"):
-        replacements.append(((sources / name).read_text(), (baseline / name).read_text()))
-    for fragment, original in replacements:
-        if not fragment or current.count(fragment) != 1:
-            raise ValueError("Expected one copy of each changed fragment in the emitted DCTL")
-        current = current.replace(fragment, original)
-    return current
 
 
 def glsl(source):
@@ -280,84 +267,63 @@ def accuracy(inputs, probes):
         "full_grade": grade,
     }
     result = {}
-    for workload, variants in probes.items():
+    for workload, values in probes.items():
         target = targets[workload]
-        diff = abs(variants["original"][:, :3] - variants["lookup"][:, :3])
-        stats = {"max_abs_difference": float(diff.max()), "mean_abs_difference": float(diff.mean())}
-        for name, values in variants.items():
-            if not np.isfinite(values).all() or not np.array_equal(values[:, 3], inputs[:, 3]):
-                raise ValueError(f"{name} {workload} produced nonfinite output or changed alpha")
-            error = np.max(abs(values[:, :3] - target), axis=1)
-            ratio = float(np.max(error / reference.tolerance(target)))
-            if not ratio <= 1:
-                raise ValueError(f"{name} {workload} exceeds tolerance by a factor of {ratio}")
-            stats[name] = {"max_abs_error": float(error.max()), "max_tolerance_ratio": ratio}
-        result[workload] = stats
+        if not np.isfinite(values).all() or not np.array_equal(values[:, 3], inputs[:, 3]):
+            raise ValueError(f"{workload} produced nonfinite output or changed alpha")
+        error = np.max(abs(values[:, :3] - target), axis=1)
+        ratio = float(np.max(error / reference.tolerance(target)))
+        if not ratio <= 1:
+            raise ValueError(f"{workload} exceeds tolerance by a factor of {ratio}")
+        result[workload] = {
+            "max_abs_error": float(error.max()),
+            "max_tolerance_ratio": ratio,
+        }
     return result
 
 
-def summarize(samples):
-    def metrics(values):
-        ns = median(values)
-        count = WIDTH * HEIGHT
-        return {
-            "wall_ns": values,
-            "median_ms": ns / 1e6,
-            "min_ms": min(values) / 1e6,
-            "max_ms": max(values) / 1e6,
-            "ns_per_pixel": ns / count,
-            "megapixels_per_second": 1000 * count / ns,
-        }
-
-    original, lookup = samples["original"], samples["lookup"]
-    paired = [100 * (b / a - 1) for a, b in zip(original, lookup, strict=True)]
+def summarize(values):
+    ns = median(values)
+    count = WIDTH * HEIGHT
     return {
-        "original": metrics(original),
-        "lookup": metrics(lookup),
-        "change_percent": 100 * (median(lookup) / median(original) - 1),
-        "paired_change_percent": paired,
-        "median_paired_change_percent": median(paired),
+        "wall_ns": values,
+        "median_ms": ns / 1e6,
+        "min_ms": min(values) / 1e6,
+        "max_ms": max(values) / 1e6,
+        "ns_per_pixel": ns / count,
+        "megapixels_per_second": 1000 * count / ns,
     }
 
 
 def markdown(report):
     env = report["environment"]
     lines = [
-        "# A02 software GPU benchmark", "",
+        "# A02 direct-calculation software GPU benchmark", "",
         f"Run {report['run_id']} on {env['renderer']} with OpenGL {env['opengl']} via surfaceless EGL.",
         f"{env['cpu']}, {env['affinity']} available logical CPUs, LP_NUM_THREADS={env['threads']}.",
-        f"Original chart and Tone from {BASELINE_REVISION}. The current version includes "
-        "the power tables and baked CAT16 matrices.", "",
-        f"{WIDTH} × {HEIGHT} RGBA32F, {WARMUPS} warm-ups per variant, {PAIRS} alternating AB/BA pairs. "
+        f"DCTL calculation restored from {CALCULATION_REVISION}.", "",
+        f"{WIDTH} × {HEIGHT} RGBA32F, {WARMUPS} warm-ups and {SAMPLES} timed samples per workload. "
         "Wall time covers compute dispatch through glFinish after binding. Compilation, upload, "
-        "readback and validation are excluded. Positive changes mean slower.", "",
-        "Exit uses the same original entry texture for both variants. Round trip fuses entry and exit. "
+        "readback and validation are excluded.", "",
+        "Exit uses the chart produced by the direct entry calculation. Round trip fuses entry and exit. "
         "Full grade adapts the emitted DCTL numerical body to GLSL and runs its transform with "
         "Input Midtones EV +1 and all other controls at reset. Input is a synthetic scene-linear "
         "Rec.709 gradient converted to XYZ D65, not a camera frame.",
         "These OpenGL measurements are specific to llvmpipe. They do not run inside Resolve, "
         "and hardware GPU results may differ.", "",
-        "| Workload | Original ms | Lookup ms | Median change | Median of paired changes |",
+        "| Workload | Median ms | Min–max ms | ns/pixel | MP/s |",
         "|---|---:|---:|---:|---:|",
     ]
     for key, item in report["workloads"].items():
-        lines.append(f"| {key} | {item['original']['median_ms']:.3f} | {item['lookup']['median_ms']:.3f} "
-                     f"| {item['change_percent']:+.2f}% | {item['median_paired_change_percent']:+.2f}% |")
-    lines.extend(["", "| Workload | Variant | Min–max ms | ns/pixel | MP/s |",
-                  "|---|---|---:|---:|---:|"])
-    for key, item in report["workloads"].items():
-        for name in ("original", "lookup"):
-            m = item[name]
-            lines.append(f"| {key} | {name} | {m['min_ms']:.3f}–{m['max_ms']:.3f} "
-                         f"| {m['ns_per_pixel']:.3f} | {m['megapixels_per_second']:.2f} |")
-    lines.extend(["", f"Sampled {report['probe_count']} pixels per variant with finite output and exact alpha. "
+        lines.append(f"| {key} | {item['median_ms']:.3f} | {item['min_ms']:.3f}–{item['max_ms']:.3f} "
+                     f"| {item['ns_per_pixel']:.3f} | {item['megapixels_per_second']:.2f} |")
+    lines.extend(["", f"Sampled {report['probe_count']} pixels per workload with finite output and exact alpha. "
                   "Entry and full grade use the FP64 A02 references. Exit and round trip use input XYZ. "
                   "Entry errors are in signed chart coordinates.", "",
-                  "| Workload | Max absolute A/B difference | Original max error | Lookup max error |",
-                  "|---|---:|---:|---:|"])
+                  "| Workload | Max absolute A02 error | Max tolerance ratio |",
+                  "|---|---:|---:|"])
     for key, item in report["accuracy"].items():
-        errors = [f"{item[v]['max_abs_error']:.6g}" if v in item else "—" for v in ("original", "lookup")]
-        lines.append(f"| {key} | {item['max_abs_difference']:.6g} | {' | '.join(errors)} |")
+        lines.append(f"| {key} | {item['max_abs_error']:.6g} | {item['max_tolerance_ratio']:.6g} |")
     return "\n".join(lines) + "\n"
 
 
@@ -366,9 +332,8 @@ def benchmark(args):
     from tests.support import oracle
     from pg_dctl_tools.gpu_benchmark_runner import context, compute
 
-    current = oracle.source()
-    sources = {"original": original_source(current, args.sources, args.baseline), "lookup": current}
-    shaders = {key: {v: shader_source(src, key) for v, src in sources.items()} for key in WORKLOADS}
+    source = oracle.source()
+    shaders = {key: shader_source(source, key) for key in WORKLOADS}
     uniforms = {
         item["name"]: SETTINGS.get(item["name"], item["default"]) if item["type"] in dctl.FLOAT_TYPES
         else int(item["default"]) for item in oracle.ui()
@@ -380,21 +345,21 @@ def benchmark(args):
     with context() as (gl, environment):
         frame = pixels()
         inputs = np.array([frame[y, x] for x, y in points])
-        samples, probes = compute(gl, frame, shaders, uniforms, points, WARMUPS, PAIRS)
+        samples, probes = compute(gl, frame, shaders, uniforms, points, WARMUPS, SAMPLES)
     del frame
     def digest(text):
         return hashlib.sha256(text.encode()).hexdigest()
 
     return {
-        "schema": 1,
+        "schema": 2,
         "run_id": args.run_id,
         "environment": environment,
-        "baseline_revision": BASELINE_REVISION,
-        "dctl_sha256": {v: digest(src) for v, src in sources.items()},
-        "shader_sha256": {k: {v: digest(src) for v, src in pair.items()} for k, pair in shaders.items()},
+        "calculation_revision": CALCULATION_REVISION,
+        "dctl_sha256": digest(source),
+        "shader_sha256": {k: digest(shader) for k, shader in shaders.items()},
         "profile": {
             "width": WIDTH, "height": HEIGHT, "format": "RGBA32F", "uniforms": uniforms,
-            "warmups": WARMUPS, "pairs": PAIRS, "order": "AB/BA alternating, original first",
+            "warmups": WARMUPS, "samples": SAMPLES,
             "timing": "perf_counter_ns around glDispatchCompute through glFinish",
         },
         "probe_count": len(points),
@@ -405,7 +370,7 @@ def benchmark(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("sources", "baseline", "mesa", "output-dir"):
+    for arg in ("mesa", "output-dir"):
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
@@ -432,7 +397,7 @@ def run():
     import faulthandler
     faulthandler.dump_traceback_later(110, exit=True)
     parser = argparse.ArgumentParser()
-    for arg in ("sources", "baseline", "mesa", "output-dir"):
+    for arg in ("mesa", "output-dir"):
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()

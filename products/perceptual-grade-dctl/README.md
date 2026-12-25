@@ -39,9 +39,7 @@ mode selector. The panel groups global controls first. Internally, the
 order is Linear → Warp Hue and Density → Tone with Color Follows Contrast
 → Black Level → Toning → Saturation → Chroma Compression → Warp Exposure
 → Output. The grade enters the signed modCAM16 chart once and leaves it
-after Warp Exposure. Both conversions use precomputed CAT16 matrices and
-small power lookup tables. Very small values and extreme HDR use the direct
-power equations.
+after Warp Exposure.
 
 ### Linear
 
@@ -151,7 +149,7 @@ file. Generation and playback require no JAX or private grades. Numerical
 tests and the quality report compare the compiled float32 transform with
 live FP64 JAX evaluations of the fitter’s `A02_1000` on synthetic colors.
 For the FP32 DCTL, the maximum absolute XYZ error per pixel must stay
-within 1% of the largest absolute expected channel, with an absolute
+within 0.1% of the largest absolute expected channel, with an absolute
 floor of 10⁻⁷. The report shows the largest absolute error separately
 from the largest ratio of error to that pixel's limit. A ratio of 100%
 is exactly at the limit.
@@ -169,14 +167,13 @@ The DCTL product uses the root [MIT](../../LICENSE-MIT) or
 
 ## Software GPU benchmark
 
-To compare the original chart conversion with the current lookup-table
-conversion, build `:gpu_benchmark_report` on Linux x86-64. It uses the pinned
-Mesa 25.0.7 llvmpipe renderer through surfaceless EGL. No Blender installation
-or display server is needed.
+To measure the direct DCTL calculation, build `:gpu_benchmark_report` on
+Linux x86-64. It uses the pinned Mesa 25.0.7 llvmpipe renderer through
+surfaceless EGL. No Blender installation or display server is needed.
 
 ```sh
 buck2 build --remote-only //products/perceptual-grade-dctl:gpu_benchmark_report \
-  --show-output -c dctl_gpu_benchmark.run_id=baseline-1
+  --show-output -c dctl_gpu_benchmark.run_id=direct-1
 ```
 
 Use a new run ID to request fresh samples instead of a cached report. The
@@ -185,9 +182,7 @@ measurements, a fused round trip, and the complete generated DCTL transform at
 6024 × 4024 with Input Midtones EV at +1 and other controls at their defaults.
 The input is a synthetic scene-linear Rec.709 gradient converted to XYZ D65.
 The numerical DCTL body is adapted to GLSL for this run, so the report measures
-its grading work on llvmpipe rather than execution inside Resolve. The baseline
-chart and Tone sources are from revision
-`c65b25be3b131812630728d648acbbaad30d964b`. Representative outputs are checked
-against the A02 reference before the build succeeds. llvmpipe uses the
-worker's CPU, so these timings characterize that software renderer and do not
-predict Resolve performance on a hardware GPU.
+its grading work on llvmpipe rather than execution inside Resolve. Representative
+outputs are checked against the A02 reference before the build succeeds.
+llvmpipe uses the worker's CPU, so these timings characterize that software
+renderer and do not predict Resolve performance on a hardware GPU.

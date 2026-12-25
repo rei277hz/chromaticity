@@ -39,7 +39,7 @@ class ReleaseDCTLParityTests(unittest.TestCase):
         report = self.report
         self.assertEqual(report["model"], "A02-1000")
         self.assertGreaterEqual(report["samples"], 2190)
-        self.assertEqual(report["xyz_relative_limit"], .01)
+        self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
         self.assertEqual(set(report["results"]), {
             "open", "inverse", "ap1", "rec2020", "rec709", "open_round_trip", "inverse_round_trip",

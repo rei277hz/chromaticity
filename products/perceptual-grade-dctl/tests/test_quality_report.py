@@ -11,7 +11,7 @@ class QualityReportTest(unittest.TestCase):
         report = json.loads((folder / "report.json").read_text())
         summary = (folder / "summary.md").read_text()
         self.assertEqual(report["model"], "A02-1000")
-        self.assertEqual(report["xyz_relative_limit"], .01)
+        self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
         self.assertTrue(report["passed"])
         self.assertEqual(set(report["results"]), {
@@ -22,7 +22,7 @@ class QualityReportTest(unittest.TestCase):
                 worst = row["worst"]
                 pairs = zip(worst["actual"], worst["expected"], strict=True)
                 error = max(abs(x - y) for x, y in pairs)
-                limit = max(1.e-7, .01 * max(map(abs, worst["expected"])))
+                limit = max(1.e-7, .001 * max(map(abs, worst["expected"])))
                 self.assertAlmostEqual(worst["tolerance"], limit, delta=limit * 2.e-7)
                 self.assertEqual(worst["absolute_error"], error)
                 self.assertGreaterEqual(row["maximum_absolute_error"], error)

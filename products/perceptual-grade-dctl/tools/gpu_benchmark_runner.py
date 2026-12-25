@@ -135,7 +135,7 @@ def _read(gl, texture, points):
     return result
 
 
-def compute(gl, frame, shaders, uniforms, points, warmups, pairs):
+def compute(gl, frame, shaders, uniforms, points, warmups, samples_per_workload):
     height, width, _ = frame.shape
     textures = (ct.c_uint * 3)()
     gl.glCreateTextures(0x0DE1, len(textures), textures)  # GL_TEXTURE_2D
@@ -167,39 +167,33 @@ def compute(gl, frame, shaders, uniforms, points, warmups, pairs):
         return elapsed
 
     samples, probes = {}, {}
-    original_entry_program = None
-    for key, variants in shaders.items():
+    entry_program = None
+    for key, source in shaders.items():
         print("Compiling and dispatching", key, flush=True)
-        programs = {v: _program(gl, source, uniforms if key == "full_grade" else {})
-                    for v, source in variants.items()}
+        program = _program(gl, source, uniforms if key == "full_grade" else {})
         if key == "entry":
-            original_entry_program = programs["original"]
+            entry_program = program
         elif key == "exit":
-            if original_entry_program is None:
-                raise RuntimeError("Exit workload requires the original entry program")
-            # Both exit variants consume this same precomputed original chart.
-            dispatch(original_entry_program, xyz, chart)
+            if entry_program is None:
+                raise RuntimeError("Exit workload requires the direct entry program")
+            dispatch(entry_program, xyz, chart)
         src = chart if key == "exit" else xyz
-        samples[key] = {v: [] for v in variants}
-        for index in range(warmups + pairs):
-            order = ("original", "lookup") if (index - warmups) % 2 == 0 else ("lookup", "original")
-            for variant in order:
-                elapsed = dispatch(programs[variant], src, output)
-                if index >= warmups:
-                    samples[key][variant].append(elapsed)
-        probes[key] = {}
-        for name, program in programs.items():
-            if key == "entry":
-                dispatch(program, xyz, chart)
-                probe_source = chart
-            else:
-                dispatch(program, src, output)
-                probe_source = output
-            probes[key][name] = _read(gl, probe_source, points)
-            if not (key == "entry" and name == "original"):
-                gl.glDeleteProgram(program)
+        samples[key] = []
+        for index in range(warmups + samples_per_workload):
+            elapsed = dispatch(program, src, output)
+            if index >= warmups:
+                samples[key].append(elapsed)
+        if key == "entry":
+            dispatch(program, xyz, chart)
+            probe_source = chart
+        else:
+            dispatch(program, src, output)
+            probe_source = output
+        probes[key] = _read(gl, probe_source, points)
+        if key != "entry":
+            gl.glDeleteProgram(program)
         if key == "exit":
-            gl.glDeleteProgram(original_entry_program)
-            original_entry_program = None
+            gl.glDeleteProgram(entry_program)
+            entry_program = None
     gl.glDeleteTextures(len(textures), textures)
     return samples, probes
