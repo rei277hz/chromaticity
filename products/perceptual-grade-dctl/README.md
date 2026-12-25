@@ -35,7 +35,8 @@ extend beyond it.
 ## Controls
 
 There are 62 floating-point sliders, four numeric Output fields, one mode
-selector, and two plot selectors. The panel groups global controls first.
+selector, and plot and placement selectors. The panel groups global controls
+first.
 Internally, the order is Linear → Warp Hue and Density → Tone with Color
 Follows Contrast → Black Level → Toning → Saturation → Chroma Compression → Warp Exposure
 → Output. The grade enters the signed modCAM16 chart once and leaves it
@@ -43,13 +44,15 @@ after Warp Exposure. The product DCTL uses the original direct CAT16
 calculation, including its near-neutral fallback. The generated normalized
 matrix conversion is retained as a benchmark-only variant.
 
-### Tone Curve plot
+### Plot selector
 
-**Plot** defaults to Off. Choose **Tone Curve** to replace part of the DCTL
-output with an opaque plot. **Plot Placement** defaults to Top Right and also
-offers Top Left, Bottom Left, Bottom Right, and Full Screen. Corner plots use a
-square graph about 30% of the frame width. Full Screen fills the output with a
-larger centered square graph.
+**Plot** defaults to Off. Choose **Tone Curve** or **Warp Diagram** to replace
+part of the DCTL output with an opaque plot. **Plot Placement** defaults to Top
+Right and also offers Top Left, Bottom Left, Bottom Right, and Full Screen.
+Corner plots use a square graph about 30% of the frame width. Full Screen fills
+the output with a larger centered chart.
+
+### Tone Curve
 
 The orange line shows the forward Tone spline before Black Level and Toning
 in every processing mode. The horizontal axis shows input H–K lightness and
@@ -59,6 +62,19 @@ and Highlights. A square marks fixed White. An empty circle at the right edge
 means the input highlight lies beyond the graph. The separate Black Level
 marker moves horizontally as you adjust lift. The bar above the graph marks
 the SDR and HDR ranges.
+
+### Warp Diagram
+
+The circular diagram shows the six Hue and Density anchors and their six
+midpoints. Angle represents the destination hue. Radius represents Density
+on the compressed modCAM16 saturation scale. The +a axis points up and +b
+points left. Gray corner marks and the ring show the fixed reference
+positions. Gray spokes lead to the adjusted anchors. White circles mark the
+anchors and orange diamonds mark the midpoints. Orange segments connect the
+handles. The legend identifies each marker shape.
+The actual hue mapping between knots uses the monotone rational-quadratic
+spline, and density is linear on each side of each midpoint. Warp Exposure
+and Neutral Protection affect exposure separately and do not move the handles.
 
 The chart replaces output pixels. It therefore appears in renders and affects
 downstream nodes while enabled. Set Plot to Off before delivering the graded

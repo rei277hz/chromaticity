@@ -152,32 +152,188 @@ __DEVICE__ float3 pg_plot_guides(float3 rgb, float x, float y, float scale) {
     return rgb;
 }
 
-__DEVICE__ float3 pg_tone_plot(float3 graded, PGSettings s, int width, int height, int x, int y) {
-    if (width <= 0 || height <= 0) return graded;
+typedef struct {
+    float x, y, scale;
+    int inside;
+} PGPlotFrame;
+
+__DEVICE__ PGPlotFrame pg_plot_frame(int width, int height, int placement, int x, int y) {
+    PGPlotFrame frame;
+    frame.x = (float)x + .5f;
+    frame.y = (float)y + .5f;
+    frame.scale = 1.0f;
+    frame.inside = 1;
     float w = (float)width, h = (float)height;
-    float px = (float)x + .5f, py = (float)y + .5f;
-    int placement = s.plotPlacement;
-    float scale;
     if (placement == PG_PLOT_FULL_SCREEN_INDEX) {
-        scale = _fminf(w/380.0f, h/410.0f);
-        px = (px - .5f*w)/scale + 150.0f;
-        py = (py - .5f*h)/scale + 150.0f;
+        frame.scale = _fminf(w/380.0f, h/410.0f);
+        frame.x = (frame.x - .5f*w)/frame.scale + 150.0f;
+        frame.y = (frame.y - .5f*h)/frame.scale + 150.0f;
     } else {
-        scale = _fminf(.30f*w, .52f*h)/300.0f;
+        frame.scale = _fminf(.30f*w, .52f*h)/300.0f;
         float margin = .02f*_fminf(w,h);
         float left = placement == PG_PLOT_TOP_LEFT_INDEX || placement == PG_PLOT_BOTTOM_LEFT_INDEX
-                   ? margin : w - margin - 354.0f*scale;
+                   ? margin : w - margin - 354.0f*frame.scale;
         float top = placement == PG_PLOT_TOP_LEFT_INDEX || placement == PG_PLOT_TOP_RIGHT_INDEX
-                  ? margin : h - margin - 405.0f*scale;
-        px = (px-left)/scale;
-        py = (py-top)/scale;
-        if (px < 0.0f || px >= 354.0f || py < 0.0f || py >= 405.0f) return graded;
-        px -= 39.0f;
-        py -= 52.0f;
+                  ? margin : h - margin - 405.0f*frame.scale;
+        frame.x = (frame.x-left)/frame.scale;
+        frame.y = (frame.y-top)/frame.scale;
+        if (frame.x < 0.0f || frame.x >= 354.0f || frame.y < 0.0f || frame.y >= 405.0f)
+            frame.inside = 0;
+        frame.x -= 39.0f;
+        frame.y -= 52.0f;
     }
+    return frame;
+}
+
+__DEVICE__ float3 pg_tone_plot(float3 graded, PGSettings s, int width, int height, int x, int y) {
+    if (width <= 0 || height <= 0) return graded;
+    PGPlotFrame frame = pg_plot_frame(width, height, s.plotPlacement, x, y);
+    if (frame.inside == 0) return graded;
+    float px = frame.x, py = frame.y, scale = frame.scale;
     float3 rgb = make_float3(.045f,.045f,.045f);
     if (px >= -12.0f && px <= 306.0f && py >= -6.0f && py <= 306.0f)
         rgb = pg_plot_graph(rgb, px, py, scale, s);
     rgb = pg_plot_guides(rgb, px, py, scale);
+    return color_rgb_xyz(rgb);
+}
+
+__DEVICE__ float pg_plot_segment_distance(float x, float y, float x0, float y0,
+                                          float x1, float y1) {
+    float dx = x1 - x0, dy = y1 - y0;
+    float length2 = dx*dx + dy*dy;
+    if (length2 <= 1e-8f) return _sqrtf((x-x0)*(x-x0) + (y-y0)*(y-y0));
+    float t = _fminf(1.0f, _fmaxf(0.0f, ((x-x0)*dx + (y-y0)*dy) / length2));
+    float ex = x - (x0 + t*dx), ey = y - (y0 + t*dy);
+    return _sqrtf(ex*ex + ey*ey);
+}
+
+__DEVICE__ float pg_plot_warp_radius(float gain) {
+    // Match the Blender Warp scope's compressed-saturation projection. The
+    // reference point represents 75% of the raw saturation at position 0.9.
+    float ratio = .75f * .9f / _sqrtf((1.0f-.9f)*(1.0f+.9f));
+    float value = ratio * gain;
+    return 150.0f * value / _sqrtf(1.0f + value*value);
+}
+
+__DEVICE__ float3 pg_plot_warp_graph(float3 rgb, float x, float y, float scale, PGSettings s, PGWarp wheel) {
+    float cx = 150.0f, cy = 150.0f;
+    float dx = x-cx, dy = y-cy;
+    float distance = _sqrtf(dx*dx + dy*dy);
+    float radius = pg_plot_warp_radius(1.0f);
+    float3 muted = make_float3(.32f,.36f,.40f);
+    float3 mark = make_float3(.84f,.84f,.84f);
+    float3 orange = make_float3(.94f,.235f,.012f);
+    if (distance > 157.0f) return rgb;
+    if (distance <= 150.0f) rgb = make_float3(.021f,.021f,.021f);
+    rgb = pg_plot_ink(rgb, make_float3(.17f,.17f,.17f), _fabs(distance-radius)-.55f, scale);
+    rgb = pg_plot_ink(rgb, make_float3(.12f,.12f,.12f), _fabs(distance-150.0f)-.55f, scale);
+
+    float axes = _fminf(_fabs(dx), _fabs(dy));
+    if (distance <= 150.0f)
+        rgb = pg_plot_ink(rgb, make_float3(.095f,.095f,.095f), axes-.48f, scale);
+
+    // Reference squares show the unmodified hue ring. The spokes below follow
+    // the adjusted anchors, as in the Blender scope.
+    for (int i = 0; i < 6; ++i) {
+        float angle = (30.0f + 60.0f*(float)i) * .0174532925199433f;
+        float referenceX = cx - radius*_sinf(angle), referenceY = cy - radius*_cosf(angle);
+        float sx = x-referenceX, sy = y-referenceY;
+        float square = _fmaxf(_fabs(sx), _fabs(sy));
+        float bracket = _fmaxf(_fabs(square-6.0f)-.65f, 3.5f-_fminf(_fabs(sx),_fabs(sy)));
+        rgb = pg_plot_ink(rgb, make_float3(.48f,.50f,.52f), bracket, scale);
+    }
+
+    // Primary and midpoint positions use the same endpoints and gain knots as
+    // pg_warp. Hue is angular and Density is compressed radial saturation.
+    for (int i = 0; i < 6; ++i) {
+        int next = (i+1)%6;
+        PGAnchor a = s.anchors[i], b = s.anchors[next];
+        float start = 30.0f + 60.0f*(float)i + a.hue;
+        float gap = wheel.gap[i];
+        float split = .5f + .005f*a.midpointHue;
+        float left = 1.0f + .01f*a.density;
+        float right = 1.0f + .01f*b.density;
+        float middle = _sqrtf(left*right) * _exp2f(a.midpointDensity);
+        float middleAngle = (start + gap*split) * .0174532925199433f;
+        float startAngle = start * .0174532925199433f;
+        float endAngle = (start+gap) * .0174532925199433f;
+        float r0 = pg_plot_warp_radius(left);
+        float rm = pg_plot_warp_radius(middle);
+        float r1 = pg_plot_warp_radius(right);
+        float x0 = cx-r0*_sinf(startAngle), y0 = cy-r0*_cosf(startAngle);
+        float xm = cx-rm*_sinf(middleAngle), ym = cy-rm*_cosf(middleAngle);
+        float x1 = cx-r1*_sinf(endAngle), y1 = cy-r1*_cosf(endAngle);
+        float spoke = pg_plot_segment_distance(x, y, cx, cy, x0, y0);
+        rgb = pg_plot_ink(rgb, muted, spoke-.38f, scale);
+        float line0 = pg_plot_segment_distance(x, y, x0, y0, xm, ym);
+        float line1 = pg_plot_segment_distance(x, y, xm, ym, x1, y1);
+        rgb = pg_plot_ink(rgb, orange, _fminf(line0,line1)-1.05f, scale);
+    }
+
+    // Marker centers are painted after the web so the handles stay legible.
+    // The midpoint marker is a Manhattan-distance diamond.
+    for (int i = 0; i < 6; ++i) {
+        int next = (i+1)%6;
+        PGAnchor a = s.anchors[i], b = s.anchors[next];
+        float start = 30.0f + 60.0f*(float)i + a.hue;
+        float split = .5f + .005f*a.midpointHue;
+        float left = 1.0f + .01f*a.density;
+        float right = 1.0f + .01f*b.density;
+        float middle = _sqrtf(left*right) * _exp2f(a.midpointDensity);
+        float middleAngle = (start + wheel.gap[i]*split) * .0174532925199433f;
+        float xm = cx-pg_plot_warp_radius(middle)*_sinf(middleAngle);
+        float ym = cy-pg_plot_warp_radius(middle)*_cosf(middleAngle);
+        float midpointDistance = _fabs(x-xm) + _fabs(y-ym);
+        rgb = pg_plot_ink(rgb, make_float3(.008f,.008f,.008f), midpointDistance-6.2f, scale);
+        rgb = pg_plot_ink(rgb, orange, _fabs(midpointDistance-4.3f)-.75f, scale);
+    }
+    for (int i = 0; i < 6; ++i) {
+        float angle = (30.0f + 60.0f*(float)i + s.anchors[i].hue) * .0174532925199433f;
+        float gain = 1.0f + .01f*s.anchors[i].density;
+        float px = cx-pg_plot_warp_radius(gain)*_sinf(angle);
+        float py = cy-pg_plot_warp_radius(gain)*_cosf(angle);
+        float primaryDistance = _sqrtf((x-px)*(x-px) + (y-py)*(y-py));
+        rgb = pg_plot_ink(rgb, make_float3(.008f,.008f,.008f), primaryDistance-5.0f, scale);
+        rgb = pg_plot_ink(rgb, mark, _fabs(primaryDistance-3.35f)-.8f, scale);
+    }
+
+    if (pg_plot_text(x,y,150.0f,6.0f,.72f,PG_LABEL_PLUS_A) != 0 ||
+        pg_plot_text(x,y,150.0f,294.0f,.72f,PG_LABEL_MINUS_A) != 0 ||
+        pg_plot_text(x,y,6.0f,150.0f,.72f,PG_LABEL_PLUS_B) != 0 ||
+        pg_plot_text(x,y,294.0f,150.0f,.72f,PG_LABEL_MINUS_B) != 0)
+        rgb = muted;
+    return rgb;
+}
+
+__DEVICE__ float3 pg_warp_plot(float3 graded, PGSettings s, PGWarp wheel, int width, int height, int x, int y) {
+    if (width <= 0 || height <= 0) return graded;
+    PGPlotFrame frame = pg_plot_frame(width, height, s.plotPlacement, x, y);
+    if (frame.inside == 0) return graded;
+    float px = frame.x, py = frame.y, scale = frame.scale;
+    float3 rgb = make_float3(.045f,.045f,.045f);
+    if (px >= -8.0f && px <= 308.0f && py >= -8.0f && py <= 308.0f)
+        rgb = pg_plot_warp_graph(rgb, px, py, scale, s, wheel);
+    if (py < -8.0f && pg_plot_text(px,py,150.0f,-30.0f,1.65f,PG_LABEL_WARP_TITLE) != 0)
+        rgb = make_float3(.80f,.80f,.80f);
+    if (py > 306.0f) {
+        float3 dark = make_float3(.008f,.008f,.008f);
+        float3 white = make_float3(.84f,.84f,.84f);
+        float3 orange = make_float3(.94f,.235f,.012f);
+        float3 reference = make_float3(.48f,.50f,.52f);
+        float anchorDistance = _sqrtf((px-20.0f)*(px-20.0f) + (py-326.0f)*(py-326.0f));
+        rgb = pg_plot_ink(rgb, dark, anchorDistance-4.8f, scale);
+        rgb = pg_plot_ink(rgb, white, _fabs(anchorDistance-3.35f)-.8f, scale);
+        float midpointDistance = _fabs(px-127.0f) + _fabs(py-326.0f);
+        rgb = pg_plot_ink(rgb, dark, midpointDistance-6.2f, scale);
+        rgb = pg_plot_ink(rgb, orange, _fabs(midpointDistance-4.3f)-.75f, scale);
+        float sx = px-234.0f, sy = py-326.0f;
+        float corner = _fmaxf(_fabs(sx),_fabs(sy));
+        float bracket = _fmaxf(_fabs(corner-5.0f)-.65f, 2.8f-_fminf(_fabs(sx),_fabs(sy)));
+        rgb = pg_plot_ink(rgb, reference, bracket, scale);
+        if (pg_plot_text(px,py,63.0f,326.0f,.88f,PG_LABEL_ANCHOR) != 0 ||
+            pg_plot_text(px,py,170.0f,326.0f,.88f,PG_LABEL_MIDPOINT) != 0 ||
+            pg_plot_text(px,py,279.0f,326.0f,.88f,PG_LABEL_REFERENCE) != 0)
+            rgb = make_float3(.80f,.80f,.80f);
+    }
     return color_rgb_xyz(rgb);
 }

@@ -6,7 +6,8 @@ import unittest
 
 import numpy as np
 
-from color_tools.kernel import ToneSettings, prepare_tone
+from color_tools.kernel import ToningSettings, ToneSettings, Warp6Settings, prepare_tone
+from color_tools.features.vectorscope import warp_geometry
 from tests.support import dctl, oracle
 
 
@@ -100,3 +101,83 @@ class ReleaseDCTLParityTests(unittest.TestCase):
                 self.assertTrue(orange.any(axis=0).all())
                 centers = np.average(y + .5, axis=0, weights=orange)
                 np.testing.assert_allclose(centers, expected, atol=1., rtol=0.)
+
+    @staticmethod
+    def _warp_plot_bounds(width, height, placement):
+        if placement == 4:
+            scale = min(width / 380., height / 410.)
+            return .5 * width - 150. * scale, .5 * height - 150. * scale, scale
+        scale = min(.30 * width, .52 * height) / 300.
+        margin = .02 * min(width, height)
+        left = margin if placement in (0, 2) else width - margin - 354. * scale
+        top = margin if placement in (0, 1) else height - margin - 405. * scale
+        return left + 39. * scale, top + 52. * scale, scale
+
+    def _warp_plot_samples(self, settings, placement, points, offsets):
+        width, height = 1000, 820
+        left, top, scale = self._warp_plot_bounds(width, height, placement)
+        chart = np.asarray(points, dtype=np.float64)[..., None, :] * 150. + 150.
+        chart = chart + np.asarray(offsets, dtype=np.float64)
+        # The editor geometry uses +a upward. DCTL coordinates use +y downward.
+        px = left + scale * chart[..., 0]
+        py = top + scale * (300. - chart[..., 1])
+        # DCTL evaluates at pixel centers, so round after subtracting the half
+        # pixel offset. This also handles fractional placement origins.
+        xs = np.rint(px - .5).astype(int).ravel()
+        ys = np.rint(py - .5).astype(int).ravel()
+        values = oracle.run(np.zeros((len(xs), 3)), settings | {"ui_plot_placement": placement},
+                            width=width, height=height, x=xs, y=ys)
+        return values.reshape(*np.asarray(points).shape[:-1], np.asarray(offsets).shape[0], 3)
+
+    def _assert_warp_handles_match(self, warp, settings):
+        view = warp_geometry.web(warp, ToningSettings())
+        cardinal = np.array(((3.5, 0.), (-3.5, 0.), (0., 3.5), (0., -3.5)))
+        diamond = np.array(((4.3, 0.), (-4.3, 0.), (0., 4.3), (0., -4.3),
+                            (2.15, 2.15), (2.15, -2.15), (-2.15, 2.15), (-2.15, -2.15)))
+        zero = np.zeros((1, 2))
+        offsets = np.concatenate((zero, cardinal, diamond), axis=0)
+        # Each sector contributes the midpoint of its first connecting edge.
+        edge_points = (view.corners + view.midpoints) * .5
+
+        for placement in range(5):
+            with self.subTest(placement=placement):
+                anchor_samples = self._warp_plot_samples(
+                    settings, placement, view.corners, offsets)
+                midpoint_samples = self._warp_plot_samples(
+                    settings, placement, view.midpoints, offsets)
+                # Marker centers are nearly black at the geometry.web handles.
+                np.testing.assert_array_less(anchor_samples[:, 0, 1], .012)
+                np.testing.assert_array_less(midpoint_samples[:, 0, 1], .012)
+                # The four cardinal samples on each anchor's white circular
+                # outline must contain a bright radial sample.
+                self.assertTrue(np.all(anchor_samples[:, 1:5, 1].max(axis=1) > .20))
+                # The eight cardinal/diagonal samples follow each orange
+                # midpoint diamond at Manhattan radius 4.3 plot units.
+                self.assertTrue(np.all(midpoint_samples[:, 5:, 1].max(axis=1) > .10))
+
+                edge_samples = self._warp_plot_samples(
+                    settings, placement, edge_points, np.zeros((1, 2)))
+                # One sample lies midway between each anchor and its sector's
+                # midpoint. A small RGB threshold accommodates pixel-center
+                # quantization while still requiring the orange edge stroke.
+                self.assertTrue(np.all(edge_samples[:, 0, 0] - edge_samples[:, 0, 2] > .12))
+
+    def test_warp_plot_handles_match_blender_geometry(self):
+        self._assert_warp_handles_match(Warp6Settings(), {"ui_plot_mode": 2})
+
+    def test_adjusted_warp_plot_handles_match_blender_geometry(self):
+        warp = Warp6Settings(
+            radial_hue_offset=(20., 0., 0., 0., 0., 0.),
+            radial_density=(40., 0., 0., 0., -50., 0.),
+            midpoint_hue=(0., 0., -60., 0., 0., 0.),
+            midpoint_density=(0., 0., 0., 0., 0., -.7),
+        )
+        settings = {
+            "ui_plot_mode": 2,
+            "ui_warp_radial_hue_offset_red": 20.,
+            "ui_warp_radial_density_red": 40.,
+            "ui_warp_radial_density_blue": -50.,
+            "ui_warp_midpoint_hue_green_cyan": -60.,
+            "ui_warp_midpoint_density_magenta_red": -.7,
+        }
+        self._assert_warp_handles_match(warp, settings)

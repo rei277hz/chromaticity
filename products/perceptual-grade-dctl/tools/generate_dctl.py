@@ -13,7 +13,7 @@ TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,i
                          "float p_R,float p_G,float p_B) {")
 HEADERS = ("common", "linear", "chart", "warp", "tone", "plot", "appearance", "output", "grade")
 MODES = ("PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709")
-PLOT_MODES = ("PG_PLOT_OFF", "PG_PLOT_TONE_CURVE")
+PLOT_MODES = ("PG_PLOT_OFF", "PG_PLOT_TONE_CURVE", "PG_PLOT_WARP_DIAGRAM")
 PLOT_PLACEMENTS = ("PG_PLOT_TOP_LEFT", "PG_PLOT_TOP_RIGHT", "PG_PLOT_BOTTOM_LEFT",
                    "PG_PLOT_BOTTOM_RIGHT", "PG_PLOT_FULL_SCREEN")
 BADGES = ("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")
@@ -190,7 +190,7 @@ def plot_labels():
     """Pack the chart's static text for GPU backends without string support."""
     # Five columns per glyph, with the top pixel in bit zero.
     glyphs = {
-        " ": "0000000000", ".": "0060600000", "-": "0808080808",
+        " ": "0000000000", ".": "0060600000", "+": "08083e0808", "-": "0808080808",
         "0": "3e5149453e", "1": "00427f4000", "2": "4261514946", "3": "2141454b31",
         "4": "1814127f10", "5": "2745454539", "6": "3c4a494930", "7": "0171090503",
         "8": "3649494936", "9": "064949291e",
@@ -203,12 +203,15 @@ def plot_labels():
         "Y": "0304780403", "Z": "6151494543",
     }
     labels = {
-        "TITLE": "TONE CURVE", "INPUT": "INPUT LIGHTNESS", "OUTPUT": "OUTPUT LIGHTNESS",
+        "TITLE": "TONE CURVE", "WARP_TITLE": "WARP DIAGRAM",
+        "INPUT": "INPUT LIGHTNESS", "OUTPUT": "OUTPUT LIGHTNESS",
         "SDR": "SDR", "HDR": "HDR", "ZERO": "0", "ONE": "1", "PEAK": f"{spec.TONE_J[-1]/100:.2f}",
         "CURVE": "SPLINE", "IDENTITY": "IDENTITY", "BLACK": "BLACK LEVEL",
         "SHADOWS": "SHADOWS", "MIDTONES": "MIDTONES", "WHITE": "WHITE", "HIGHLIGHTS": "HIGHLIGHTS",
         "TICK_02": "0.2", "TICK_04": "0.4", "TICK_06": "0.6", "TICK_08": "0.8",
         "TICK_12": "1.2", "TICK_14": "1.4", "TICK_16": "1.6",
+        "PLUS_A": "+A", "MINUS_A": "-A", "PLUS_B": "+B", "MINUS_B": "-B",
+        "ANCHOR": "ANCHOR", "MIDPOINT": "MIDPOINT", "REFERENCE": "REFERENCE",
     }
     lines, data = [], []
     for key, label in labels.items():

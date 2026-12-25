@@ -281,6 +281,28 @@ python_library(
     visibility = ["PUBLIC"],
 )
 
+# Small, host-independent subset used by the release DCTL geometry parity
+# checks.  Keeping the editor geometry here avoids importing Blender runtime
+# modules into the packaging tests.
+python_library(
+    name = "vectorscope_geometry",
+    srcs = {
+        "features/__init__.py": PREFIX + "features/__init__.py",
+        "features/vectorscope/__init__.py": PREFIX + "features/vectorscope/__init__.py",
+        "features/vectorscope/analysis.py": PREFIX + "features/vectorscope/analysis.py",
+        "features/vectorscope/appearance_scope.py": PREFIX + "features/vectorscope/appearance_scope.py",
+        "features/vectorscope/warp_geometry.py": PREFIX + "features/vectorscope/warp_geometry.py",
+        "features/vectorscope/white_target.py": PREFIX + "features/vectorscope/white_target.py",
+    },
+    base_module = "color_tools",
+    visibility = ["PUBLIC"],
+    deps = [
+        ":kernel_preparation",
+        "//libraries/color-core:runtime",
+        "//third_party:numpy",
+    ],
+)
+
 require_proof_files(glob(["proofs/**/*_proof.py"]))
 
 # Existing public aliases for consumers of individual sources.

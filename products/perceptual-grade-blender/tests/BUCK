@@ -825,6 +825,7 @@ python_test(
     },
     deps = [
         "//products/perceptual-grade-blender:kernel_preparation",
+        "//products/perceptual-grade-blender:vectorscope_geometry",
         "//products/perceptual-grade-dctl/tests:support",
         "//third_party:numpy",
     ],

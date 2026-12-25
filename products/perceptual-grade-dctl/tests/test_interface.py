@@ -11,7 +11,7 @@ HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
 OUTPUT = {"output_cyan_threshold": .8, "output_magenta_threshold": .8,
           "output_yellow_threshold": .8, "output_shared_limit": 1.}
 MODES = ["PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709"]
-PLOTS = ["PG_PLOT_OFF", "PG_PLOT_TONE_CURVE"]
+PLOTS = ["PG_PLOT_OFF", "PG_PLOT_TONE_CURVE", "PG_PLOT_WARP_DIAGRAM"]
 PLACEMENTS = ["PG_PLOT_TOP_LEFT", "PG_PLOT_TOP_RIGHT", "PG_PLOT_BOTTOM_LEFT",
               "PG_PLOT_BOTTOM_RIGHT", "PG_PLOT_FULL_SCREEN"]
 
@@ -85,11 +85,11 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(picker["options"], [MODES, choices])
             if locale == "en":
                 self.assertEqual((plot["label"], placement["label"]), ("Plot", "Plot Placement"))
-                plots = ["Off", "Tone Curve"]
+                plots = ["Off", "Tone Curve", "Warp Diagram"]
                 places = ["Top Left", "Top Right", "Bottom Left", "Bottom Right", "Full Screen"]
             else:
                 self.assertEqual((plot["label"], placement["label"]), ("绘图", "图表位置"))
-                plots = ["关闭", "色调曲线"]
+                plots = ["关闭", "色调曲线", "扭曲图"]
                 places = ["左上", "右上", "左下", "右下", "全屏"]
             self.assertEqual(plot["options"], [PLOTS, plots])
             self.assertEqual(placement["options"], [PLACEMENTS, places])
