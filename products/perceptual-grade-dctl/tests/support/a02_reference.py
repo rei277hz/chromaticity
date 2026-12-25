@@ -5,10 +5,11 @@ from color_tools.perceptual_grade_lut_fit import (
     a02_fixtures, a02_reference as ref, a02_spec, ap1_guard, linear,
 )
 from color_tools.perceptual_grade_lut_fit.a02_reference import (
-    CODE, DESIGN, ROUNDTRIP_TOLERANCE, XYZ_ABSOLUTE_FLOOR, XYZ_RELATIVE_LIMIT,
+    CODE, DESIGN, ROUNDTRIP_TOLERANCE, XYZ_ABSOLUTE_FLOOR,
 )
 
 
+XYZ_RELATIVE_LIMIT = .01
 GAMUTS = {2: "ap1", 3: "rec2020", 4: "rec709"}
 WHITE = linear.WHITE_XYZ
 REC709 = linear.REC709_TO_XYZ_D65

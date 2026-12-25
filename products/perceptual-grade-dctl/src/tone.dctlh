@@ -1,7 +1,9 @@
 
 __DEVICE__ float pg_source_j(float ev, float destination, float nits) {
     if (ev == 0.0f) return destination;
-    float r = pg_response((nits / PG_REFERENCE) * _exp2f(ev));
+    // Small landmark errors can change the slope of a narrow Tone interval.
+    float cone = (nits / PG_REFERENCE) * _exp2f(ev);
+    float r = pg_response_magnitude(_powf(PG_FL * cone, .42f));
     return 100.0f * _powf(3.05f * r / PG_AW, PG_GAMMA);
 }
 

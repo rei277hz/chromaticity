@@ -97,6 +97,52 @@ generate(
     ],
 )
 
+source_tree(
+    name = "gpu_baseline",
+    srcs = {
+        "chart.dctlh": "tools/baseline/chart.dctlh",
+        "tone.dctlh": "tools/baseline/tone.dctlh",
+    },
+)
+
+python_tool(
+    name = "gpu_benchmark",
+    main_module = "pg_dctl_tools.gpu_benchmark",
+    srcs = {
+        "pg_dctl_tools/gpu_benchmark.py": "tools/gpu_benchmark.py",
+        "pg_dctl_tools/gpu_benchmark_runner.py": "tools/gpu_benchmark_runner.py",
+    },
+    deps = [
+        ":generator_sources",
+        "//products/perceptual-grade-dctl/tests:a02_reference",
+        "//products/perceptual-grade-dctl/tests:support",
+    ],
+)
+
+generate(
+    name = "gpu_benchmark_report",
+    args = [
+        "--baseline",
+        "$(location :gpu_baseline)",
+        "--sources",
+        "$(location :sources)",
+        "--mesa",
+        "$(location //third_party:xvfb_software_linux)",
+        "--run-id",
+        read_root_config("dctl_gpu_benchmark", "run_id", "default"),
+    ],
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    tool = ":gpu_benchmark",
+    visibility = ["PUBLIC"],
+)
+
 export_file(
     name = "documentation",
     src = "README.md",

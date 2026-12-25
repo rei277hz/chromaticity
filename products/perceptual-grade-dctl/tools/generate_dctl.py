@@ -109,14 +109,15 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def output_gamut_source():
-    """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
+def matrix_literal(matrix):
     def vector(values):
         return "make_float3(" + ", ".join(map(number, values)) + ")"
 
-    def matrix_literal(matrix):
-        return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
+    return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
 
+
+def output_gamut_source():
+    """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
     lines = ["typedef struct { ColorMat to_rgb; ColorMat to_xyz; } PGOutputGamut;",
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
     # The three limited modes follow the two open modes in the picker.
@@ -128,6 +129,44 @@ def output_gamut_source():
                       f"        result.to_xyz = {matrix_literal(linear.inverse(to_rgb))};", "    }"))
     lines.extend(("    return result;", "}"))
     return "\n".join(lines) + "\n"
+
+
+def chart_power_source(name, exponent):
+    """Interpolate the fractional power on fourth-power-spaced knots."""
+    first, last, maximum = 16, 256, 4.
+    # Evaluate the integer power directly and tabulate the smaller remainder.
+    whole = round(exponent)
+    knots = [maximum * (i / last)**4 for i in range(first, last + 1)]
+    values = [number(x**(exponent - whole)) for x in knots]
+    rows = ",\n    ".join(", ".join(values[i:i + 6]) for i in range(0, len(values), 6))
+    table = "PG_POW_" + name.upper()
+    return f"""__CONSTANT__ float {table}[{len(values)}] = {{
+    {rows}
+}};
+__DEVICE__ float pg_pow_{name}(float x) {{
+    if (!(x >= {number(knots[0])} && x <= {number(maximum)}))
+        return x == 0.0f ? 0.0f : _powf(x, {number(exponent)});
+    float t = _sqrtf(_sqrtf(x)) * {number(last / maximum**.25)} - {number(first)};
+    int i = (int)_fminf(t, {number(len(values) - 2)});
+    float a = {table}[i];
+    return {"x * " * whole}_fmaf(t - (float)i, {table}[i + 1] - a, a);
+}}
+"""
+
+
+def chart_source():
+    """Normalize CAT16 to D65 once and bake both directions of the chart."""
+    white = linear.mv(linear.CAT16, linear.xyz(linear.D65))
+    cones = tuple(tuple(x / scale for x in row)
+                  for row, scale in zip(linear.CAT16, white, strict=True))
+    return "\n".join([
+        f"__DEVICE__ ColorMat pg_xyz_to_cones() {{ return {matrix_literal(cones)}; }}",
+        f"__DEVICE__ ColorMat pg_cones_to_xyz() {{ return {matrix_literal(linear.inverse(cones))}; }}",
+        chart_power_source("response", .42),
+        chart_power_source("lightness", spec.GAMMA),
+        chart_power_source("expand", 50. / 21.),
+        chart_power_source("neutral", 1. / spec.GAMMA),
+    ])
 
 
 def entry_point():
@@ -166,7 +205,7 @@ def numerical_source(source_dir, color_source, values):
     macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in values.items())
     headers = [(source_dir / (name + ".dctlh")).read_text(encoding="utf-8") for name in HEADERS]
     return "\n".join([color_source.read_text(encoding="utf-8"), white_guard_source(),
-                      output_gamut_source(), macros, *headers])
+                      output_gamut_source(), macros, chart_source(), *headers])
 
 
 def main():
