@@ -484,7 +484,7 @@ class PublicationGate:
             self._require_render_locked(ticket)
 
     def publish_render_preflight(self, ticket, *, scene_identity, frame, subframe,
-                                 signature, published_signature):
+                                 signature, published_signature, inventory_complete):
         """Resolve the admitted ticket from the main thread's observed frame."""
         if threading.current_thread() is not threading.main_thread():
             raise PublicationDeferred("Render preflight publication requires Blender's main thread")
@@ -499,6 +499,7 @@ class PublicationGate:
             return ticket._resolve(render_preflight.Event(
                 "published", scene_identity=scene_identity, frame=frame, subframe=subframe,
                 signature=signature, published_signature=published_signature,
+                inventory_complete=inventory_complete,
             ))
 
     def fail_render_preflight(self, ticket, error):

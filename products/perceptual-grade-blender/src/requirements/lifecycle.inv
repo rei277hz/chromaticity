@@ -108,7 +108,7 @@
         "state": "State",
         "event": "Event"
       },
-      "assert": "step(state, event)[1].action != 'publish' or (event.generation == state.generation and state.phase == 'repairing' and event.scope == 'global' and event.kind == 'inspected' and not event.drift)"
+      "assert": "step(state, event)[1].action != 'publish' or (event.generation == state.generation and state.phase == 'repairing' and event.scope == 'global' and event.inventory_complete and event.kind == 'inspected' and not event.drift)"
     },
     {
       "name": "bake_requires_settled_publications",
@@ -125,7 +125,8 @@
         "event": "Event"
       },
       "assume": [
-        "state.phase == 'repairing' and event.generation == state.generation and event.scope == 'global' and (event.kind == 'inspected' or event.kind == 'verified') and event.drift"
+        "state.phase == 'repairing' and event.generation == state.generation and event.scope == 'global' and (event.kind == 'inspected' or event.kind == 'verified') and event.drift",
+        "event.inventory_complete"
       ],
       "assert": "step(state, event) == (state, Effects('refresh', retry_ms=20))"
     },
@@ -138,7 +139,7 @@
       "assume": [
         "state.phase != 'ready' and event.kind != 'reset'"
       ],
-      "assert": "(step(state, event)[0].phase != 'ready' and step(state, event)[1].scheduler_phase != 'ready') or (event.generation == state.generation and state.phase == 'repairing' and event.scope == 'global' and event.kind == 'verified' and not event.drift and not event.pending and event.current and step(state, event)[1].scheduler_phase == 'ready')"
+      "assert": "(step(state, event)[0].phase != 'ready' and step(state, event)[1].scheduler_phase != 'ready') or (event.generation == state.generation and state.phase == 'repairing' and event.scope == 'global' and event.inventory_complete and event.kind == 'verified' and not event.drift and not event.pending and event.current and step(state, event)[1].scheduler_phase == 'ready')"
     },
     {
       "name": "failed_repair_requires_error_output",
@@ -158,7 +159,7 @@
       "assume": [
         "state.phase == 'repairing'"
       ],
-      "assert": "step(state, Event('verified', state.generation, 'global')) == (State(state.generation, 'inventory'), Effects('fail_closed', retry_ms=200))"
+      "assert": "step(state, Event('verified', state.generation, 'global', inventory_complete=True)) == (State(state.generation, 'inventory'), Effects('fail_closed', retry_ms=200))"
     },
     {
       "name": "release_and_render_permit_require_validated_generation",
@@ -177,7 +178,27 @@
         "state": "State",
         "event": "Event"
       },
-      "assert": "state.phase == 'repairing' or step(state, event)[0].phase != 'repairing' or (event.generation == state.generation and state.phase == 'inventory' and event.kind == 'inventoried' and event.scope == 'global')"
+      "assert": "state.phase == 'repairing' or step(state, event)[0].phase != 'repairing' or (event.generation == state.generation and state.phase == 'inventory' and event.kind == 'inventoried' and event.scope == 'global' and event.inventory_complete)"
+    },
+    {
+      "name": "inventory_acceptance_requires_complete_current_scan",
+      "variables": {
+        "complete": "bool",
+        "same_generation": "bool"
+      },
+      "assert": "inventory_effect(complete, same_generation) == (Effects('accept_inventory') if complete and same_generation else Effects(retry_ms=20))"
+    },
+    {
+      "name": "incomplete_inventory_cannot_retire_owners_or_reopen",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "recovering(state) and event.scope == 'global' and event.generation == state.generation",
+        "event.kind in ('inventoried', 'inspected', 'verified') and not event.inventory_complete"
+      ],
+      "assert": "step(state, event) == (state, Effects(retry_ms=20))"
     }
   ],
   "witnesses": [
@@ -189,10 +210,10 @@
         "invalidated": "step(invalidating[0], Event('invalidated', 1))",
         "turn": "step(invalidated[0], Event('tick', 1))",
         "released": "step(turn[0], Event('released', 1, 'global'))",
-        "inventoried": "step(released[0], Event('inventoried', 1, 'global'))",
-        "inspected": "step(inventoried[0], Event('inspected', 1, 'global'))",
+        "inventoried": "step(released[0], Event('inventoried', 1, 'global', inventory_complete=True))",
+        "inspected": "step(inventoried[0], Event('inspected', 1, 'global', inventory_complete=True))",
         "published": "step(inspected[0], Event('published', 1, 'global'))",
-        "verified": "step(published[0], Event('verified', 1, 'global', current=True))"
+        "verified": "step(published[0], Event('verified', 1, 'global', current=True, inventory_complete=True))"
       },
       "assert": "invalidating[1].action == 'invalidate' and invalidated[1].scheduler_phase == 'recovering' and turn[1].action == 'release' and released[1].action == 'inventory' and inventoried[1].action == 'inspect' and inspected[1].action == 'publish' and published[1].action == 'bake' and verified == (State(1, 'ready'), Effects(scheduler_phase='ready'))"
     },
@@ -204,10 +225,10 @@
         "invalidated": "step(invalidating[0], Event('invalidated', 1))",
         "turn": "step(invalidated[0], Event('tick', 1))",
         "released": "step(turn[0], Event('released', 1, 'global'))",
-        "inventoried": "step(released[0], Event('inventoried', 1, 'global'))",
+        "inventoried": "step(released[0], Event('inventoried', 1, 'global', inventory_complete=True))",
         "deferred": "step(inventoried[0], Event('deferred', 1, 'global'))",
         "permitted": "step(deferred[0], Event('render', 1))",
-        "scoped": "step(permitted[0], Event('verified', 1, 'render', current=True))"
+        "scoped": "step(permitted[0], Event('verified', 1, 'render', current=True, inventory_complete=True))"
       },
       "assert": "deferred[1].retry_ms == 20 and permitted[1].action == 'permit' and scoped == (State(1, 'repairing'), Effects())"
     },
@@ -220,9 +241,25 @@
         "turn": "step(invalidated[0], Event('tick', 1))",
         "released": "step(turn[0], Event('released', 1, 'global'))",
         "nested": "step(released[0], Event('begin', 1))",
-        "stale": "step(nested[0], Event('inventoried', 1, 'global'))"
+        "stale": "step(nested[0], Event('inventoried', 1, 'global', inventory_complete=True))"
       },
       "assert": "stale == (State(2, 'changing'), Effects())"
+    },
+    {
+      "name": "partial_verification_retries_before_reopening",
+      "lets": {
+        "fenced": "step(new(), Event('begin', 0))",
+        "invalidating": "step(fenced[0], Event('finish', 1))",
+        "invalidated": "step(invalidating[0], Event('invalidated', 1))",
+        "turn": "step(invalidated[0], Event('tick', 1))",
+        "released": "step(turn[0], Event('released', 1, 'global'))",
+        "inventoried": "step(released[0], Event('inventoried', 1, 'global', inventory_complete=True))",
+        "inspected": "step(inventoried[0], Event('inspected', 1, 'global', inventory_complete=True))",
+        "published": "step(inspected[0], Event('published', 1, 'global'))",
+        "partial": "step(published[0], Event('verified', 1, 'global', current=True, drift=True))",
+        "retry": "step(partial[0], Event('verified', 1, 'global', current=True, inventory_complete=True))"
+      },
+      "assert": "partial == (State(1, 'repairing'), Effects(retry_ms=20)) and retry[1].scheduler_phase == 'ready'"
     }
   ],
   "mutations": [
@@ -261,6 +298,24 @@
       "replacement": "recovering(state) and matching_permit",
       "detects": [
         "property.recovery_requires_current_permit_and_scope"
+      ]
+    },
+    {
+      "name": "allow_incomplete_inventory",
+      "function": "step",
+      "target": "not event.inventory_complete",
+      "replacement": "False",
+      "detects": [
+        "property.incomplete_inventory_cannot_retire_owners_or_reopen"
+      ]
+    },
+    {
+      "name": "accept_displaced_inventory",
+      "function": "inventory_effect",
+      "target": "complete and same_generation",
+      "replacement": "complete",
+      "detects": [
+        "property.inventory_acceptance_requires_complete_current_scan"
       ]
     }
   ]

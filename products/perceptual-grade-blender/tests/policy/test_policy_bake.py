@@ -2,7 +2,8 @@ import unittest
 
 from color_tools.features.bake.policy.bake import (
     Effects, Event, State, bake_toggle_available, binding_policy, can_enqueue,
-    new, output_policy, persist_source_invalidation, step,
+    new, output_policy, persist_source_invalidation, publish_image_validity,
+    restored_source_stale, step,
 )
 
 
@@ -29,7 +30,39 @@ class BakePolicyTests(unittest.TestCase):
             "activated", current_signature="a", successful=False,
             error="activation failed"))
         self.assertEqual((state.phase, effects.action, effects.error),
-                         ("terminal", "rollback", "activation failed"))
+                         ("restoring", "rollback", "activation failed"))
+        self.assertEqual(step(state, Event("restored", successful=True)),
+                         (State("terminal"), Effects("retire")))
+
+    def test_partial_containment_is_retried_without_replaying_pixels(self):
+        state, effects = step(State("restoring"), Event("restored"))
+        self.assertEqual((state, effects), (State("containing"), Effects("contain")))
+        for invalid, complete, blocked in ((False, True, True), (True, False, True),
+                                           (True, True, False)):
+            pending, effects = step(state, Event(
+                "contained", image_invalid=invalid, inventory_complete=complete,
+                readers_blocked=blocked))
+            self.assertEqual((pending.phase, effects.action), ("containment_pending", "retry"))
+            for kind in ("close", "publish", "activated", "restored", "invalidate"):
+                self.assertEqual(step(pending, Event(kind)), (pending, Effects()))
+            self.assertEqual(step(pending, Event("reset")),
+                             (State("terminal"), Effects("discard")))
+            self.assertEqual(step(pending, Event("retry_containment")),
+                             (state, Effects("contain")))
+        self.assertEqual(step(state, Event(
+            "contained", image_invalid=True, inventory_complete=True, readers_blocked=True)),
+            (State("terminal"), Effects("retire")))
+
+    def test_schema_publication_requires_pack_and_metadata(self):
+        self.assertFalse(publish_image_validity(False, True))
+        self.assertFalse(publish_image_validity(True, False))
+        self.assertTrue(publish_image_validity(True, True))
+
+    def test_restored_receipt_requires_known_unchanged_inputs(self):
+        self.assertFalse(restored_source_stale(True, False))
+        self.assertTrue(restored_source_stale(True, True))
+        self.assertTrue(restored_source_stale(None, False))
+        self.assertTrue(restored_source_stale(False, False))
 
     def test_start_requires_a_queued_request(self):
         for phase in ("idle", "running", "ready", "terminal"):

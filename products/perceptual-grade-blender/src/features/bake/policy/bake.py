@@ -13,7 +13,8 @@ MAX_ACCEPTED = 8
 class State:
     phase: Literal[
         "idle", "queued", "running", "pausing", "cancelling", "ready",
-        "publishing", "activating", "terminal",
+        "publishing", "activating", "restoring", "containing",
+        "containment_pending", "terminal",
     ]
     signature: Optional[str] = None
 
@@ -23,11 +24,15 @@ class Event:
     kind: Literal[
         "request", "start", "completed", "publish", "published",
         "activated", "invalidate", "pause", "cancelled", "close",
+        "restored", "contained", "retry_containment", "reset",
     ]
     signature: Optional[str] = None
     current_signature: Optional[str] = None
     successful: bool = False
     error: Optional[str] = None
+    image_invalid: bool = False
+    inventory_complete: bool = False
+    readers_blocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,8 +131,7 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
                 error = "Bake publication failed"
             else:
                 error = "Bake inputs changed before publication"
-            terminal = State("terminal")
-            return terminal, Effects("rollback", error)
+            return State("restoring"), Effects("rollback", error)
         activating = State("activating", state.signature)
         return activating, Effects("activate")
 
@@ -138,8 +142,25 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
             terminal = State("terminal")
             return terminal, Effects("retire")
         error = "Bake activation failed" if event.error is None else event.error
-        terminal = State("terminal")
-        return terminal, Effects("rollback", error)
+        return State("restoring"), Effects("rollback", error)
+
+    if event.kind == "restored" and state.phase == "restoring":
+        return ((State("terminal"), Effects("retire")) if event.successful
+                else (State("containing"), Effects("contain")))
+
+    if event.kind == "contained" and state.phase == "containing":
+        if event.image_invalid and event.inventory_complete and event.readers_blocked:
+            return State("terminal"), Effects("retire")
+        return State("containment_pending"), Effects("retry")
+
+    if state.phase == "containment_pending":
+        if event.kind == "retry_containment":
+            return State("containing"), Effects("contain")
+        if event.kind == "reset":
+            # Blender is replacing all IDs. The restored file has its own
+            # inventory and durable image validity markers.
+            return State("terminal"), Effects("discard")
+        return state, Effects()
 
     if event.kind == "invalidate":
         if event.current_signature == state.signature:
@@ -177,6 +198,16 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
         return state, Effects()
 
     return state, Effects()
+
+
+def publish_image_validity(packed_clean: bool, metadata_verified: bool) -> bool:
+    """Publish the durable schema last on both upload and restoration."""
+    return packed_clean and metadata_verified
+
+
+def restored_source_stale(baseline_matches: Optional[bool], pending: bool) -> bool:
+    """An absent baseline cannot certify the restored pixels as fresh."""
+    return pending or baseline_matches is None or not baseline_matches
 
 
 def bake_toggle_available(artifact_valid: bool,

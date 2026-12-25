@@ -9,6 +9,97 @@
   "invariants": {},
   "properties": [
     {
+      "name": "playback_scene_boundaries_are_idempotent",
+      "variables": {
+        "playing": "bool",
+        "closing": "bool"
+      },
+      "assert": "playback_boundary(playing, playing, closing) is None and playback_boundary(False, True, True) is None and playback_boundary(False, True, False) == True and playback_boundary(True, False, closing) == False"
+    },
+    {
+      "name": "playback_failure_withdraws_only_the_failing_editor",
+      "variables": {
+        "scope": "ScopeState",
+        "error": "str",
+        "owner": "int"
+      },
+      "lets": {
+        "failed": "playback_admission(scope, True, owner, 'previous', True, True, error)",
+        "healthy": "step(initial_state(), Event('request', capture_signature='pixels', source_signature='source'))",
+        "cached": "playback_admission(healthy.state.scope, True, None, None, False, False)"
+      },
+      "assert": "failed == PlaybackDecision(release=True, error=error) and cached == PlaybackDecision(pin_signature='pixels')"
+    },
+    {
+      "name": "playback_pins_only_the_matching_active_source",
+      "variables": {
+        "scope": "ScopeState",
+        "owner": "int"
+      },
+      "assume": [
+        "scope.desired_generation is not None",
+        "scope.capture_signature is not None",
+        "scope.failure_error is None"
+      ],
+      "lets": {
+        "result": "playback_admission(scope, False, owner, None, False, False)",
+        "matches": "scope.active_generation == owner and scope.active_capture_signature == scope.capture_signature and scope.source_generation is not None and scope.active_source_generation == scope.source_generation"
+      },
+      "assert": "(result.pin_signature == scope.capture_signature) == matches and result.release == (not matches) and not result.offer_capture"
+    },
+    {
+      "name": "playback_rejects_incompatible_frozen_domains",
+      "variables": {
+        "compatible": "bool"
+      },
+      "lets": {
+        "request": "step(initial_state(), Event('request', capture_signature='current', source_signature='source'))",
+        "choice": "playback_admission(request.state.scope, False, None, 'prior', compatible, False)"
+      },
+      "assert": "(choice.pin_signature == 'prior') == compatible and choice.release and playback_domain(compatible).release == (not compatible)"
+    },
+    {
+      "name": "playback_cannot_capture_outside_the_opening_turn",
+      "variables": {
+        "generation": "int",
+        "cached": "bool",
+        "signature": "str"
+      },
+      "lets": {
+        "request": "step(initial_state(), Event('request', capture_signature='pixels', source_signature='source'))",
+        "ticket": "request.state.scope.desired_generation",
+        "result": "step(request.state, Event('schedule', ticket_generation=ticket, playback_active=True, offered_generation=generation, cache_available=cached, capture_signature=signature))",
+        "allowed": "generation == ticket or (cached and signature == 'pixels')"
+      },
+      "assert": "result.effects.start == allowed and result.state.scheduler.busy == allowed and result.effects.release_playback == (not allowed)"
+    },
+    {
+      "name": "unresolved_playback_failure_releases_the_pin",
+      "variables": {
+        "revision": "int"
+      },
+      "lets": {
+        "request": "step(initial_state(), Event('request', capture_signature='pixels', source_signature='source'))",
+        "ticket": "request.state.scope.desired_generation",
+        "active": "step(request.state, Event('schedule', ticket_generation=ticket, playback_active=True, offered_generation=ticket))",
+        "failed": "step(active.state, Event('capture_result', ticket_generation=ticket, playback_active=True, error='failed', revision=revision))"
+      },
+      "assert": "failed.effects.release_playback and not failed.effects.publish and not failed.state.scheduler.busy and (failed.state.scope.failure_error == 'failed') == (revision == 0)"
+    },
+    {
+      "name": "stopped_capture_cannot_pin_or_publish_after_restart",
+      "lets": {
+        "request": "step(initial_state(), Event('request', capture_signature='pixels', source_signature='source'))",
+        "ticket": "request.state.scope.desired_generation",
+        "active": "step(request.state, Event('schedule', ticket_generation=ticket))",
+        "stopped": "step(active.state, Event('playback_end'))",
+        "restart": "step(stopped.state, Event('request', capture_signature='pixels', source_signature='source'))",
+        "pin": "playback_admission(restart.state.scope, False, ticket, None, False, False)",
+        "late": "step(restart.state, Event('capture_result', ticket_generation=ticket, playback_active=True, success=True))"
+      },
+      "assert": "pin == PlaybackDecision(release=True) and not late.effects.publish and not late.effects.retain_samples and not late.effects.release_playback and late.state.scope.published_current_generation is None"
+    },
+    {
       "name": "frozen_playback_analysis_is_presented_as_updating",
       "variables": {
         "visible": "bool",
@@ -425,6 +516,17 @@
   ],
   "witnesses": [
     {
+      "name": "opening_capture_can_become_a_frozen_input",
+      "lets": {
+        "request": "step(initial_state(), Event('request', capture_signature='pixels', source_signature='source'))",
+        "ticket": "request.state.scope.desired_generation",
+        "opening": "playback_admission(request.state.scope, False, None, None, False, True)",
+        "active": "step(request.state, Event('schedule', ticket_generation=ticket, playback_active=True, offered_generation=ticket))",
+        "pin": "playback_admission(active.state.scope, False, ticket, None, False, False)"
+      },
+      "assert": "opening.offer_capture and active.effects.start and pin.pin_signature == 'pixels' and not pin.offer_capture"
+    },
+    {
       "name": "playback_can_release_a_preempted_capture_without_requeue",
       "lets": {
         "requested": "step(initial_state(), Event('request', capture_signature='frame', source_signature='source', analysis_signature='tone'))",
@@ -446,6 +548,33 @@
     }
   ],
   "mutations": [
+    {
+      "name": "duplicate_playback_boundary_reopens_admission",
+      "function": "playback_boundary",
+      "target": "playing == begin",
+      "replacement": "False",
+      "detects": [
+        "property.playback_scene_boundaries_are_idempotent"
+      ]
+    },
+    {
+      "name": "stale_worker_can_pin_reopened_scope",
+      "function": "_playback_owner",
+      "target": "scope.active_source_generation == scope.source_generation",
+      "replacement": "True",
+      "detects": [
+        "property.stopped_capture_cannot_pin_or_publish_after_restart"
+      ]
+    },
+    {
+      "name": "unrelated_ticket_can_open_playback_capture",
+      "function": "step",
+      "target": "event.offered_generation == event.ticket_generation",
+      "replacement": "True",
+      "detects": [
+        "property.playback_cannot_capture_outside_the_opening_turn"
+      ]
+    },
     {
       "name": "eviction_cannot_keep_a_resource_free_task",
       "function": "scheduler_decision",

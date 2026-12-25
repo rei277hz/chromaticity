@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -484,6 +485,9 @@ def check_playback_publication():
 
     nodes._playback_begin(scene)
     try:
+        session = nodes._playback_sessions[scene.as_pointer()]
+        nodes._playback_begin(scene)
+        assert nodes._playback_sessions[scene.as_pointer()] == session
         scene.frame_set(2, subframe=.375)
         previous, previous_signature = prepared_frame()
         assert previous.playback_session is not None
@@ -900,6 +904,83 @@ def assert_recovery_error_output():
                for link in compositor_error.links)
 
 
+def check_incomplete_inventories():
+    original_global = nodes._grade_inventory
+    original_scene = nodes._scene_inventory
+    old_registry = nodes._output_registry
+    old_entries = dict(old_registry.entries)
+    error = ReferenceError("Injected unreadable Grade tree")
+    nodes._grade_inventory = lambda: nodes.grade_inventory.Inventory((shader_node,), (error,))
+    try:
+        assert nodes._rebuild_output_registry() is None
+        assert nodes._output_registry is old_registry and old_registry.entries == old_entries
+        assert not nodes._startup_grades_current()
+    finally:
+        nodes._grade_inventory = original_global
+    assert nodes._rebuild_output_registry() is not None
+    assert nodes._output_registry is not old_registry
+
+    # A later scan can fail after startup has already seeded its indexes.
+    with patch.object(nodes, "_startup_inventory_ready", True), \
+            patch.object(nodes._scheduler, "has", return_value=True), \
+            patch.object(nodes, "_startup_grades_current", return_value=True), \
+            patch.object(nodes, "_frame_reconcile_scenes", {}), \
+            patch.object(nodes, "_finish_startup_reconciliation") as finish:
+        with patch.object(nodes, "_grade_inventory",
+                          return_value=nodes.grade_inventory.Inventory((), (error,))):
+            assert nodes._startup_reconcile_tick() == 0.02
+        nodes._observe_evaluated_frame(scene)
+        with patch.object(nodes, "_scene_inventory",
+                          return_value=nodes.grade_inventory.Inventory((), (error,))):
+            assert nodes._startup_reconcile_tick() == 0.02
+        assert scene.as_pointer() in nodes._frame_reconcile_scenes
+        finish.assert_not_called()
+
+    def partial(*args, **kwargs):
+        observed = original_scene(*args, **kwargs)
+        if kwargs.get("compositor_mode") != "render":
+            return observed._replace(errors=(error,))
+        calls.append(True)
+        if len(calls) < fail_at:
+            return observed
+        return observed._replace(errors=(error,))
+
+    gate = nodes._grade_resources.gate
+    for fail_at in (1, 2):
+        calls = []
+        nodes._scene_inventory = partial
+        nodes._render_init(scene)
+        try:
+            ticket = gate.request_render_preflight(
+                scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+            nodes._service_render_preflight()
+            assert ticket._finished.is_set() and ticket.state.phase == "failed", ticket.state
+            assert "inventory" in ticket.state.error, ticket.state
+            assert len(calls) == fail_at + 1  # Includes the revocation scan.
+            assert_recovery_error_output()
+        finally:
+            nodes._scene_inventory = original_scene
+            nodes._render_finished(scene)
+        nodes._render_init(scene)
+        try:
+            ticket = gate.request_render_preflight(
+                scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+            nodes._service_render_preflight()
+            assert ticket.state.phase == "released", ticket.state
+        finally:
+            nodes._render_finished(scene)
+
+    nodes._scene_inventory = partial
+    try:
+        nodes._observe_evaluated_frame(scene)
+        nodes._frame_reconcile_tick()
+        assert scene.as_pointer() in nodes._frame_reconcile_scenes
+    finally:
+        nodes._scene_inventory = original_scene
+    nodes._frame_reconcile_tick()
+    assert scene.as_pointer() not in nodes._frame_reconcile_scenes
+
+
 def check_render_recovery_failure():
     gate = nodes._grade_resources.gate
     original_drain = nodes._drain_preparations_in_scope
@@ -1102,6 +1183,7 @@ def check_edits_during_recovery():
 
 
 if bpy.app.background:
+    check_incomplete_inventories()
     check_edits_during_recovery()
     check_render_recovery_failure()
     check_render_recovery_shared_bank()

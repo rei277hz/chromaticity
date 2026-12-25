@@ -318,6 +318,13 @@ export_file(
 invariant_proof(
     name = "proof_bake",
     required_mutations = [
+        "retire_failed_restoration",
+        "ignore_incomplete_reader_inventory",
+        "skip_failed_reader_blocks",
+        "allow_valid_image_after_failed_rollback",
+        "discard_recovery_on_close",
+        "forget_pending_source_edit_on_restoration",
+        "skip_metadata_verification",
         "skip_current_signature_check",
         "select_live_for_valid_bake",
         "allow_invalid_artifact",
@@ -333,6 +340,13 @@ invariant_proof(
         "publication_requires_current_signature",
         "publication_failure_authorizes_rollback",
         "activation_failure_authorizes_rollback",
+        "changed_or_unobserved_inputs_force_rollback",
+        "restoration_requires_explicit_success",
+        "containment_requires_all_readers_and_invalid_image",
+        "recovery_cannot_republish_or_repeat_rollback",
+        "only_lifecycle_reset_discards_pending_containment",
+        "image_validity_requires_verified_metadata_and_clean_pack",
+        "restoration_needs_an_unchanged_source_baseline",
         "input_change_cancels_running_request",
         "input_change_discards_queued_result",
         "pause_requests_cooperative_cancellation",
@@ -348,6 +362,7 @@ invariant_proof(
         "live_failure_overrides_baked_output",
     ],
     required_witnesses = [
+        "failed_restoration_retries_only_containment",
         "request_runs_and_publishes",
         "failed_request_retires_without_publishing",
     ],
@@ -366,6 +381,7 @@ invariant_proof(
         "release_accepts_changed_scene_time",
         "retry_inline_preflight",
         "signal_before_revocation",
+        "release_on_incomplete_inventory",
     ],
     required_properties = [
         "only_queued_ticket_can_claim_idle_slot",
@@ -377,6 +393,7 @@ invariant_proof(
         "delivery_requires_owned_terminal_receipt",
         "delivered_tickets_are_inert",
         "release_requires_correlated_exact_publication",
+        "incomplete_render_inventory_fails_closed",
         "missing_or_changed_scene_time_fails_closed",
         "publication_mismatch_fails_closed",
         "failure_event_fails_closed",
@@ -386,6 +403,7 @@ invariant_proof(
         "current_ticket_can_enter_and_publish",
         "failed_ticket_cannot_revoke_replacement",
         "matching_frame_releases_after_exact_publication",
+        "equal_partial_inventories_cannot_release",
         "previous_frame_observation_fails_closed",
     ],
     requirements = ":render_preflight_requirements",
@@ -620,6 +638,8 @@ invariant_proof(
         "accept_scoped_repair",
         "reopen_with_invalid_output",
         "ignore_permit_scope",
+        "allow_incomplete_inventory",
+        "accept_displaced_inventory",
     ],
     required_properties = [
         "superseded_timer_preserves_new_recovery",
@@ -639,11 +659,14 @@ invariant_proof(
         "invalid_output_fails_closed",
         "release_and_render_permit_require_validated_generation",
         "inventory_progress_requires_matched_completion",
+        "inventory_acceptance_requires_complete_current_scan",
+        "incomplete_inventory_cannot_retire_owners_or_reopen",
     ],
     required_witnesses = [
         "full_recovery_can_reopen",
         "scoped_render_during_deferred_recovery",
         "nested_undo_rejects_previous_inventory",
+        "partial_verification_retries_before_reopening",
     ],
     requirements = PREFIX + "requirements/lifecycle.inv",
     runtime_source = "policy/lifecycle.py",
@@ -766,6 +789,33 @@ invariant_proof(
 )
 
 invariant_proof(
+    name = "proof_conversion",
+    required_mutations = [
+        "missing_kernel_accepted",
+        "unverified_animation_accepted",
+        "unknown_deletion_commits",
+        "incomplete_restoration_discards_backup",
+    ],
+    required_properties = [
+        "migration_and_deletion_require_verified_replacement",
+        "commit_requires_confirmed_deletion",
+        "restore_requires_surviving_source",
+        "failed_operation_with_source_restores",
+        "release_requires_verified_restoration",
+        "uncertainty_preserves_recovery_data",
+        "terminal_and_unmatched_receipts_are_inert",
+    ],
+    required_witnesses = [
+        "deletion_can_commit_after_native_exception",
+        "failed_candidate_can_restore_and_release",
+    ],
+    requirements = "src/features/grade/requirements/conversion.inv",
+    runtime_source = "features/grade/policy/conversion.py",
+    source = PREFIX + "features/grade/policy/conversion.py",
+    visibility = ["PUBLIC"],
+)
+
+invariant_proof(
     name = "proof_vectorscope",
     required_mutations = [
         "unmatched_receipt_is_admitted",
@@ -791,6 +841,9 @@ invariant_proof(
 invariant_proof(
     name = "proof_vectorscope_scope",
     required_mutations = [
+        "duplicate_playback_boundary_reopens_admission",
+        "stale_worker_can_pin_reopened_scope",
+        "unrelated_ticket_can_open_playback_capture",
         "eviction_cannot_keep_a_resource_free_task",
         "preemption_cannot_resume_playback_without_pixels",
         "unbounded_cached_drag_priority",
@@ -801,6 +854,13 @@ invariant_proof(
         "analysis_worker_can_be_preempted",
     ],
     required_properties = [
+        "playback_scene_boundaries_are_idempotent",
+        "playback_failure_withdraws_only_the_failing_editor",
+        "playback_pins_only_the_matching_active_source",
+        "playback_rejects_incompatible_frozen_domains",
+        "playback_cannot_capture_outside_the_opening_turn",
+        "unresolved_playback_failure_releases_the_pin",
+        "stopped_capture_cannot_pin_or_publish_after_restart",
         "frozen_playback_analysis_is_presented_as_updating",
         "stopping_playback_withdraws_demand_and_retains_last_display",
         "derived_request_does_not_enqueue_capture",
@@ -834,6 +894,7 @@ invariant_proof(
         "duplicate_unavailable_does_not_replay_effects",
     ],
     required_witnesses = [
+        "opening_capture_can_become_a_frozen_input",
         "analysis_worker_can_retire",
         "playback_can_release_a_preempted_capture_without_requeue",
     ],
@@ -846,6 +907,7 @@ invariant_proof(
 POLICY_PROOFS = [
     ":proof_bake",
     ":proof_bank_publication",
+    ":proof_conversion",
     ":proof_node",
     ":proof_preparation",
     ":proof_host_preparation",

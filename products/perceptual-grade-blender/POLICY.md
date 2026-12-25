@@ -24,9 +24,15 @@ free to deliver failures. GPU capture still requires physical retirement.
 
 Promoted consistency tasks inherit ordering from the requesting plot. The
 scheduler addresses pause effects to the actual owner. The scope adapter
-reconciles queued work when cached samples are evicted. During playback a
-preempted capture with no frozen pixels releases both plot demands until
-playback ends.
+reconciles queued work when cached samples are evicted.
+
+Gizmo playback begins and ends once per scene. Each editor can freeze cached
+samples or retain the exact worker producing its input. A compatible earlier
+capture can replace a queued frame after the editor releases that demand.
+Without either source, the scheduler can offer one synchronous capture turn
+at playback start, subject to its ordinary readiness checks. Losing the worker
+without usable samples releases both Tone plots. Frozen plots remain marked
+as updating. Stopping playback releases the pin and allows fresh demand.
 
 Per-node policy stores desired and last-applied kernel signatures, the current
 preparation correlation signature, applied quality, gesture state, and an
@@ -77,6 +83,14 @@ An invalid wrapper can authorize eviction, never another native deletion. Native
 counts and host identities remain observations rather than a duplicate Python
 ownership ledger.
 
+Grade conversion authorizes staging, animation migration and source removal
+in order. Before migration and again before removal, the adapter checks the
+authoritative settings, full-quality kernel, Output binding, connections and
+animation targets. Confirmed source removal commits the change even if a
+native callback raised after deleting the node. If the source survives,
+rollback must verify restoration before releasing backups. Uncertain removal
+or failed restoration keeps recovery data and blocks unverified output.
+
 File load, undo and redo start a new lifecycle generation. The policy fences
 ordinary work before cleanup and rejects receipts from superseded generations.
 After invalidation and quiescent release, recovery inventories the live nodes,
@@ -88,6 +102,14 @@ output and retry after 200 ms. Scoped render permits expire on exit or a new
 generation and cannot complete global recovery. A render may use banks already
 verified against its settings. It fails if updating them would affect nodes
 outside its scope.
+
+An empty scan establishes absence only when all owners were readable in the
+same lifecycle generation. Startup replaces the Grade consumer and Stack
+entry indexes together. Partial scans preserve prior ownership, keep frame
+updates queued and prevent lifecycle recovery from reopening. Readable nodes
+can still receive error output. Render admission requires complete scene
+inventories both before and after publication, even when the two signatures
+agree.
 
 Render preflight policy correlates a ticket with the exact native render
 lease, scene, frame, subframe and published Grade signature. The adapter
@@ -123,6 +145,16 @@ until physical cancellation completes. Publication, activation, and rollback
 share one gate admission. Runtime and installed tests cover the host
 transactions and native pixel evaluation. The proof covers the policy's scalar
 authorizations.
+
+Publication and restoration write the Image validity marker only after the
+packed pixels and metadata pass their checks. Rollback restores the previous
+dependency baseline and preserves invalidations received during the attempt.
+A failed transaction can retire after confirmed restoration. If restoration
+fails, retirement requires an invalid Image, a complete reader inventory and
+verified error output for every reader. Incomplete containment keeps the
+request and fences the affected output. Each retry obtains fresh admission
+and repeats only containment. Replacement of Blender IDs discards recovery
+work tied to the old IDs.
 
 Use Bake selects the bound managed Image while it is valid and the live Grade
 has no error. Each node keeps its own input receipt when returning to live
@@ -161,7 +193,7 @@ buck2 build //products/perceptual-grade-blender:verify_policies --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_verification --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_preparation --remote-only
 buck2 test //products/perceptual-grade-blender/tests:preparation_runtime //products/perceptual-grade-blender/tests:policy_render_preflight //products/perceptual-grade-blender/tests:scheduler //products/perceptual-grade-blender/tests:scheduler_render //products/perceptual-grade-blender/tests:vectorscope --remote-only
-buck2 test //products/perceptual-grade-blender/tests:policy_node --remote-only
+buck2 test //products/perceptual-grade-blender/tests:policy_node //products/perceptual-grade-blender/tests:policy_conversion //products/perceptual-grade-blender/tests:policy_bake --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_helper //products/perceptual-grade-blender/tests:policy_resources //products/perceptual-grade-blender/tests:policy_bank_publication //products/perceptual-grade-blender/tests:policy_gesture --remote-only
 ```
 

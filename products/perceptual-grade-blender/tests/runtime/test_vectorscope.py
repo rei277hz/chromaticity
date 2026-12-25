@@ -936,6 +936,192 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual((state.status, state.appearance_status), ("current", "current"))
         self.assertIs(state.appearance, result.appearance)
 
+    def test_playback_readiness_failure_isolated_between_cached_and_queued_editors(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+
+        def ready(grades):
+            if grades == ("broken",):
+                raise RuntimeError("unreadable upstream Grade")
+            return True
+
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, upstream_ready=ready,
+        )
+        scene = self.FRAME[0]
+        appearance = self.runtime._AppearanceKey
+        self.observe_appearance(runtime, node, key=1)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        self.observe_appearance(runtime, node, key=2)
+        runtime._plot_grades[2] = ("broken",)
+        self.observe_appearance(runtime, node, key=3)
+        self.assertEqual(runtime.playback_begin(scene), (1, 2, 3))
+        self.assertIn(scene, runtime.playing_scenes)
+        self.assertEqual(set(runtime.playback_inputs), {1, 3})
+        self.assertEqual(capture.call_count, 2)
+        self.assertNotIn(2, runtime.demands)
+        self.assertNotIn(appearance(2), runtime.demands)
+        failed = runtime.display_state(2, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
+        self.assertEqual(failed.error, "unreadable upstream Grade")
+
+        pinned = runtime.playback_inputs[1]
+        self.assertEqual(runtime.playback_begin(scene), ())
+        self.assertIs(runtime.playback_inputs[1], pinned)
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        self.observe_appearance(runtime, node, key=2)
+        self.observe_appearance(runtime, node, key=4)
+        scheduler.advance()
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual(runtime.playback_end(scene), (1, 2, 3, 4))
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        self.observe_appearance(runtime, node, key=2)
+        ticket = runtime.demands[2]
+        self.assertEqual(runtime.playback_end(scene), ())
+        self.assertIs(runtime.demands[2], ticket)
+        self.assertIn(appearance(2), runtime.demands)
+        now[0] += .1
+        scheduler.advance()
+        self.assertEqual(capture.call_count, 3)
+
+    def test_playback_helper_failure_withdraws_both_tone_demands(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.advance.side_effect = RuntimeError("capture failed")
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIn(1, runtime.playback_inputs)
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
+        self.assertEqual(failed.appearance_error, "capture failed")
+        self.assertFalse(scheduler.has_work())
+
+    def test_playback_helper_failure_after_edit_does_not_orphan_empty_pin(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.advance.side_effect = RuntimeError("outdated failure")
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        runtime.tone_changed(node)
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        display = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((display.status, display.appearance_status), ("updating", "updating"))
+        self.assertIsNone(display.error)
+        self.assertFalse(scheduler.has_work())
+
+    def test_playback_previous_frame_pin_survives_a_turn_before_reobservation(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        previous = runtime.demands[1].capture_signature
+        route["capture_signature"] = "queued frame"
+        self.observe_appearance(runtime, node)
+        self.assertIn(1, runtime.queued)
+        runtime.playback_begin(scene)
+        self.assertFalse(runtime.queued)
+        self.assertFalse(runtime.demands)
+        scheduler.advance()
+        self.assertEqual(runtime.playback_inputs[1].signature, previous)
+        self.observe_appearance(runtime, node)
+        self.assertEqual(runtime.demands[1].capture_signature, previous)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        display = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((display.status, display.appearance_status), ("updating", "updating"))
+        self.assertIsNotNone(display.appearance)
+        self.assertEqual(capture.call_count, 1)
+        route["source_signature"] = "incompatible"
+        self.observe_appearance(runtime, node)
+        self.assertFalse(runtime.demands)
+        self.assertFalse(runtime.playback_inputs)
+
+    def test_playback_dispatch_exception_releases_editor_and_ends_the_offer(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        with patch.object(scheduler, "dispatch_playback_capture",
+                          side_effect=RuntimeError("scheduler rejected admission")):
+            runtime.playback_begin(scene)
+        self.assertIn(scene, runtime.playing_scenes)
+        self.assertIsNone(runtime._playback_offer)
+        self.assertFalse(runtime.demands)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(scheduler.has_work())
+        failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual(failed.appearance_error, "scheduler rejected admission")
+        capture.assert_not_called()
+
+    def test_stopped_analysis_cannot_repin_on_immediate_restart(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(scene)
+        self.assertIn(1, runtime.playback_inputs)
+        self.assertTrue(executor.futures[0].set_running_or_notify_cancel())
+        result = executor.calls[0]()
+        runtime.playback_end(scene)
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(scene)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        executor.futures[0].set_result(result)
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(capture.call_count, 1)
+
+    def test_playback_admission_and_scene_callbacks_require_policy_authority(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        with patch.object(self.policy, "playback_boundary", return_value=None):
+            self.assertEqual(runtime.playback_begin(scene), ())
+        self.assertNotIn(scene, runtime.playing_scenes)
+        with patch.object(self.policy, "playback_admission",
+                          return_value=self.policy.PlaybackDecision()):
+            runtime.playback_begin(scene)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertIn(1, runtime.demands)
+        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        scheduler.advance()
+        capture.assert_not_called()
+        self.assertFalse(runtime.demands)
+        self.assertFalse(scheduler.has_work())
+
     def test_playback_reanalyzes_frozen_pixels_and_recaptures_the_stopped_frame(self):
         pixels = np.array([[[.12, .06, .02, 1.], [.9, .7, .3, 1.]]], dtype=np.float32)
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"))
@@ -2462,9 +2648,10 @@ class VectorscopeTests(unittest.TestCase):
         runtime.payloads[1] = self.runtime._Payload(
             route, settings, 1, final_pixels=True, stage="OUTPUT", affected_only=True,
         )
-        runtime.demands[1] = self.runtime._CaptureTicket(
-            1, 1, "stack-clipped", "source", "analysis", 1, 0,
-        )
+        runtime._dispatch(1, self.policy.Event(
+            "request", capture_signature="stack-clipped", source_signature="source",
+            analysis_signature="analysis",
+        ))
         pixels = np.ones((1, 1, 4), dtype=np.float32)
         runtime._remember_samples("stack-full", pixels)
         runtime.last_captures[1] = (

@@ -22,6 +22,7 @@ class Event:
     drift: bool = False
     pending: bool = False
     current: bool = False
+    inventory_complete: bool = False
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,13 @@ def admits(state: State, ordinary: bool, matching_permit: bool, in_scope: bool) 
     if ordinary:
         return state.phase == "ready"
     return recovering(state) and matching_permit and in_scope
+
+
+def inventory_effect(complete: bool, same_generation: bool) -> Effects:
+    """Only a complete current scan can replace ownership or establish absence."""
+    if complete and same_generation:
+        return Effects("accept_inventory")
+    return Effects(retry_ms=20)
 
 
 def next_delay_ms(state: State, generation: int, retry_ms: Optional[int]) -> Optional[int]:
@@ -82,6 +90,8 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
         return state, Effects(retry_ms=20)
     if event.kind == "failed":
         return State(state.generation, "inventory"), Effects("fail_closed", retry_ms=200)
+    if event.kind in ("inventoried", "inspected", "verified") and not event.inventory_complete:
+        return state, Effects(retry_ms=20)
     if state.phase == "inventory":
         if event.kind == "released":
             return state, Effects("inventory")

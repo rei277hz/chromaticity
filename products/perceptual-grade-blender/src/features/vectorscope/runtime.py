@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import hashlib
 from itertools import count
+import logging
 import shutil
 import threading
 import time
@@ -29,6 +30,7 @@ from .white_target import WhiteTarget
 MAX_CAPTURE_BYTES = 512 * 512 * 4 * 4
 CACHE_LIMIT = 8
 CACHE_BYTES = 64 * 1024 * 1024
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -403,6 +405,7 @@ class ScopeRuntime:
         self._input_analyses = {}
         self.displays = {}
         self.playing_scenes = set()
+        self._playback_offer = None
         self.playback_inputs = {}
         self.last_captures = {}
         self.samples = OrderedDict()
@@ -514,7 +517,7 @@ class ScopeRuntime:
 
     def _apply(self, key, effects, event, *, samples=None, trace=None, capture=None):
         if effects.release_playback:
-            self._release_playback_demand(key)
+            self._release_playback_demand(key, error=self._scope_state(key).failure_error)
         if effects.clear:
             self.displays.pop(key, None)
             self._input_analyses.pop(key, None)
@@ -628,12 +631,6 @@ class ScopeRuntime:
             dragging=editor is not None and editor.dragging,
             gpu_required=needs_gpu,
             gpu_reserved="gpu" in self.coordinator.resources(task_key),
-            # Ordinary reconciliation may run inside another scope's sample
-            # eviction. Leave fallible upstream reads to this task's ready check.
-            capture_ready=(playback_capture and ticket is not None and (
-                cached or self.upstream_ready is None
-                or self.upstream_ready(self._plot_grades.get(key, ()))
-            )),
             worker_generation=worker_generation,
             ticket_generation=None if ticket is None else ticket.generation,
             worker_matches=worker_key == key,
@@ -651,7 +648,13 @@ class ScopeRuntime:
         if decision.set_playback_scope is not None and self.coordinator.has(task_key):
             self.coordinator.mark_playback_scope(task_key, decision.set_playback_scope)
         if decision.dispatch_playback_capture:
-            self.coordinator.dispatch_playback_capture(task_key)
+            # Only this synchronously dispatched ticket may open a capture
+            # after the scene entered playback. The scheduler checks readiness.
+            self._playback_offer = ticket
+            try:
+                self.coordinator.dispatch_playback_capture(task_key)
+            finally:
+                self._playback_offer = None
         return decision
 
     def _submit_scheduler_task(self, key):
@@ -713,7 +716,7 @@ class ScopeRuntime:
         ticket = self.demands.get(key)
         capture_ready = (
             ticket is not None and (
-                not needs_gpu or self.upstream_ready is None
+                worker_matches or not needs_gpu or self.upstream_ready is None
                 or self.upstream_ready(self._plot_grades.get(key, ()))
             )
         )
@@ -809,7 +812,7 @@ class ScopeRuntime:
             return 1 / 60
         if active is None:
             ticket = queued[1]
-            self._dispatch(key, policy.Event("schedule", ticket_generation=ticket.generation))
+            self._schedule_ticket(ticket)
         else:
             if not self._worker_poll_authorized(active.ticket):
                 return 1 / 60
@@ -839,6 +842,10 @@ class ScopeRuntime:
         return queued
 
     def _dispatch_ticket(self, ticket, kind, *, samples=None, trace=None, **values):
+        if kind == "capture_result":
+            frozen = self.playback_inputs.get(ticket.key)
+            values["playback_active"] = frozen is not None
+            values["cache_available"] = frozen is not None and frozen.samples is not None
         return self._dispatch(
             ticket.key,
             policy.Event(kind, ticket_generation=ticket.generation, **values),
@@ -846,6 +853,18 @@ class ScopeRuntime:
             trace=trace,
             capture=ticket,
         )
+
+    def _schedule_ticket(self, ticket):
+        editor = self.editors.get(ticket.key)
+        frozen = self.playback_inputs.get(ticket.key)
+        offer = self._playback_offer
+        return self._dispatch(ticket.key, policy.Event(
+            "schedule", ticket_generation=ticket.generation,
+            playback_active=editor is not None and editor.frame[0] in self.playing_scenes,
+            offered_generation=offer.generation if offer is not None and offer.key == ticket.key else None,
+            capture_signature=None if frozen is None else frozen.signature,
+            cache_available=frozen is not None and frozen.samples is not None,
+        ))
 
     def _schedule_next(self):
         if self.coordinator is not None:
@@ -857,10 +876,7 @@ class ScopeRuntime:
             if queued is None or queued[0] != token:
                 continue
             ticket = queued[1]
-            effects = self._dispatch(
-                key,
-                policy.Event("schedule", ticket_generation=ticket.generation),
-            )
+            effects = self._schedule_ticket(ticket)
             if effects.start:
                 return
 
@@ -909,70 +925,97 @@ class ScopeRuntime:
         except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
             return None
 
-    def playback_begin(self, scene_pointer):
-        if scene_pointer in self.playing_scenes or self._shutting_down:
+    def _admit_playback(self, key, *, can_offer):
+        editor = self.editors.get(key)
+        if editor is None or editor.frame[0] not in self.playing_scenes:
+            return
+        ticket = self.demands.get(key)
+        payload = self.payloads.get(key)
+        domain = (None if payload is None else
+                  _capture_domain(payload.route, payload.space, payload.affected_only))
+        previous = self.last_captures.get(key)
+        worker = self.analysis_active if self.active is None else self.active
+        owner = (worker is not None and worker.ticket.key == key
+                 and worker.ticket != self._paused_capture)
+        samples = None if ticket is None else self._cached_samples(ticket.capture_signature)
+        previous_samples = None if previous is None else self._cached_samples(previous[0])
+        decision = policy.playback_admission(
+            self._scope_state(key),
+            cached=samples is not None,
+            worker_generation=worker.ticket.generation if owner else None,
+            previous_signature=previous[0] if previous_samples is not None else None,
+            domain_matches=previous is not None and previous[1] == domain,
+            can_offer=(can_offer and self.coordinator is not None and worker is None
+                       and threading.current_thread() is self._main_thread),
+        )
+        if decision.offer_capture:
+            self._sync_coordinator(key, playback_capture=True)
+            # The synchronous turn may have produced pixels, started a
+            # helper, failed readiness or left the task queued.
+            return self._admit_playback(key, can_offer=False)
+        if decision.release:
+            self._release_playback_demand(key, error=decision.error)
+        if decision.pin_signature is not None:
+            if decision.pin_signature != ticket.capture_signature:
+                samples = previous_samples
+            elif samples is None and worker is self.analysis_active and owner:
+                samples = worker.samples
+            self.playback_inputs[key] = _PlaybackCapture(decision.pin_signature, domain, samples)
+            self._sync_coordinator(key, playback_active=True)
+
+    def _release_playback_demand(self, key, *, stopped=False, error=None):
+        self.playback_inputs.pop(key, None)
+        event = policy.Event("playback_end" if stopped else "release")
+        appearance = _AppearanceKey(key)
+        try:
+            if error is None:
+                self._dispatch(key, event)
+            else:
+                self._unavailable(key, error)
+        finally:
+            if error is None:
+                self._dispatch(appearance, event)
+            else:
+                self._unavailable(appearance, error)
+        self._sync_coordinator(key, playback_active=False)
+
+    def _playback_boundary(self, scene_pointer, begin):
+        active = policy.playback_boundary(
+            scene_pointer in self.playing_scenes, begin, self._shutting_down,
+        )
+        if active is None:
             return ()
+        if active:
+            self.playing_scenes.add(scene_pointer)
+        else:
+            self.playing_scenes.remove(scene_pointer)
         keys = tuple(key for key, editor in self.editors.items()
                      if editor.frame[0] == scene_pointer)
         for key in keys:
-            ticket = self.demands.get(key)
-            payload = self.payloads.get(key)
-            if ticket is None or payload is None:
-                continue
-            domain = _capture_domain(payload.route, payload.space, payload.affected_only)
-            active = self.active
-            analysis = self.analysis_active
-            signature = ticket.capture_signature
-            samples = self._cached_samples(signature)
-            previous = self.last_captures.get(key)
-            if samples is None and previous is not None and previous[1] == domain:
-                samples = self._cached_samples(previous[0])
-                if samples is not None:
-                    signature = previous[0]
-            if (samples is None and active is None and analysis is None
-                    and key in self.queued and self.coordinator is not None
-                    and threading.current_thread() is self._main_thread):
-                self._sync_coordinator(key, playback_capture=True)
-                samples = self._cached_samples(signature)
-            active = self.active
-            analysis = self.analysis_active
-            has_capture = (active is not None and self._paused_capture is None
-                           and active.ticket.key == key
-                           and active.ticket.capture_signature == ticket.capture_signature)
-            if has_capture:
-                signature = ticket.capture_signature
-                samples = self._cached_samples(signature)
-            if (analysis is not None and analysis.ticket.key == key
-                    and analysis.ticket.capture_signature == ticket.capture_signature):
-                samples = analysis.samples
-                signature = ticket.capture_signature
-            if samples is not None or has_capture:
-                self.playback_inputs[key] = _PlaybackCapture(signature, domain, samples)
-                self._sync_coordinator(key, playback_active=True)
-            elif self._scope_state(key).desired_generation is not None:
-                self._release_playback_demand(key)
-        self.playing_scenes.add(scene_pointer)
+            try:
+                if active:
+                    self._admit_playback(key, can_offer=True)
+                else:
+                    self.last_captures.pop(key, None)
+                    self.source_epochs[key] = next(self.epoch)
+                    self._mark_source_changed(key)
+                    self._release_playback_demand(key, stopped=True)
+            except Exception as error:
+                # A host callback for one editor cannot abandon the scene
+                # transition or leave another editor with an expired pin.
+                decision = policy.playback_admission(self._scope_state(key), error=str(error))
+                if decision.release:
+                    try:
+                        self._release_playback_demand(key, error=decision.error)
+                    except Exception:
+                        _LOG.exception("Could not report Gizmo playback failure")
         return keys
 
-    def _release_playback_demand(self, key, *, stopped=False):
-        self.playback_inputs.pop(key, None)
-        self._sync_coordinator(key, playback_active=False)
-        event = policy.Event("playback_end" if stopped else "release")
-        self._dispatch(key, event)
-        self._dispatch(_AppearanceKey(key), event)
+    def playback_begin(self, scene_pointer):
+        return self._playback_boundary(scene_pointer, True)
 
     def playback_end(self, scene_pointer):
-        if scene_pointer not in self.playing_scenes:
-            return ()
-        self.playing_scenes.remove(scene_pointer)
-        keys = tuple(key for key, editor in self.editors.items()
-                     if editor.frame[0] == scene_pointer)
-        for key in keys:
-            self._release_playback_demand(key, stopped=True)
-            self.last_captures.pop(key, None)
-            self.source_epochs[key] = next(self.epoch)
-            self._mark_source_changed(key)
-        return keys
+        return self._playback_boundary(scene_pointer, False)
 
     def has_editor(self, key):
         """Return whether the host still owns an observed editor binding."""
@@ -1120,7 +1163,8 @@ class ScopeRuntime:
             settings_finished = self._clock()
             space = settings.space
             selection = self._selection(node), self._target(node)
-            if frozen is not None and _capture_domain(route, space, affected_only) != frozen.domain:
+            if frozen is not None and policy.playback_domain(
+                    _capture_domain(route, space, affected_only) == frozen.domain).release:
                 self._release_playback_demand(key)
                 return None
             pointers = frozenset(
@@ -1357,12 +1401,6 @@ class ScopeRuntime:
         payload = self.payloads[ticket.key]
         root = None
         try:
-            editor = self.editors.get(ticket.key)
-            playing = editor is not None and editor.frame[0] in self.playing_scenes
-            frozen = self.playback_inputs.get(ticket.key)
-            if playing and (frozen is None or ticket.capture_signature != frozen.signature):
-                self._dispatch_ticket(ticket, "deferred", playback_active=True)
-                return
             lookup_started = self._clock()
             samples = self._cached_samples(ticket.capture_signature)
             if samples is not None:
@@ -1371,9 +1409,6 @@ class ScopeRuntime:
                     ticket, payload, samples, "cached",
                     lookup_timing=(lookup_started, lookup_finished),
                 )
-                return
-            if playing:
-                self._dispatch_ticket(ticket, "deferred", playback_active=True)
                 return
             gate = None if self.gate is None else self.gate()
             with nullcontext() if gate is None else gate.commit():

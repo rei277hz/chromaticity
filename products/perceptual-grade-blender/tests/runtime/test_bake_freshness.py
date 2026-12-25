@@ -226,6 +226,18 @@ class BakeFreshnessTests(unittest.TestCase):
         self.assertFalse(self.sources.changed("node", (image,)))
         self.assertEqual(restored, ((self.module.source_key(image), 0, True),))
 
+    def test_restore_keeps_prior_dirty_flags_generations_and_reverse_index(self):
+        image, other = Image(1), Image(2)
+        original = self.sources.bind(1, (image,))
+        self.sources.invalidate((image,))
+        image.is_dirty = True
+        self.sources.bind(1, (other,))
+        self.sources.bind_snapshot(1, original)
+        self.assertEqual(self.sources.bindings[1], original)
+        self.assertTrue(self.sources.changed(1, (image,)))
+        self.assertEqual(self.sources.invalidate((other,)), set())
+        self.assertEqual(self.sources.invalidate((image,)), {1})
+
 
 if __name__ == "__main__":
     unittest.main()

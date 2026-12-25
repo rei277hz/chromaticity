@@ -33,6 +33,7 @@ class LifecycleTests(unittest.TestCase):
 
         cls.addClassCleanup(clear_imports)
         cls.lifecycle = importlib.import_module(package.name + ".runtime.lifecycle")
+        cls.inventory = importlib.import_module(package.name + ".features.grade.inventory")
 
     def setUp(self):
         self.phases = []
@@ -81,6 +82,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(coordinator.reset_pending)
             self.assertFalse(coordinator.admits(None))
             self.assertTrue(coordinator.admits(recovery, 41))
+            return True
 
         self.assertIsNone(self.reconcile(release, repair_outputs, fail_closed))
         self.assertFalse(coordinator.reset_pending)
@@ -104,7 +106,7 @@ class LifecycleTests(unittest.TestCase):
         coordinator = self.coordinator
         error = RuntimeError("repair stopped before reconciling outputs")
         release = Mock()
-        repair = Mock(side_effect=(error, None))
+        repair = Mock(side_effect=(error, True))
         observed = []
 
         def fail_closed(failure, recovery):
@@ -132,7 +134,7 @@ class LifecycleTests(unittest.TestCase):
             self.reconcile(release, repair, fail_closed)
         self.assertTrue(coordinator.reset_pending)
         self.assertFalse(coordinator.admits(None))
-        self.assertIsNone(self.reconcile(release, Mock(), Mock()))
+        self.assertIsNone(self.reconcile(release, Mock(return_value=True), Mock()))
 
     def test_render_permit_is_scoped_to_its_nodes_and_expires(self):
         self.replace_host_data()
@@ -165,7 +167,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.reconcile(release, repair_outputs, fail_closed), 0.02)
         self.assertTrue(coordinator.reset_pending)
         fail_closed.assert_not_called()
-        self.assertIsNone(self.reconcile(release, Mock(), fail_closed))
+        self.assertIsNone(self.reconcile(release, Mock(return_value=True), fail_closed))
 
     def test_reentrant_undo_cannot_authorize_old_render_pointers(self):
         self.replace_host_data()
@@ -185,11 +187,11 @@ class LifecycleTests(unittest.TestCase):
         failure = Mock()
         observe = Mock(return_value=(self.lifecycle.Changes(), True))
         self.assertEqual(self.reconcile(
-            Mock(), Mock(), failure, observe=observe, bake=self.replace_host_data), 0.02)
+            Mock(), Mock(return_value=True), failure, observe=observe, bake=self.replace_host_data), 0.02)
         self.assertEqual(observe.call_count, 1)
         failure.assert_not_called()
         self.assertNotIn("ready", self.phases)
-        self.assertIsNone(self.reconcile(Mock(), Mock(), failure))
+        self.assertIsNone(self.reconcile(Mock(), Mock(return_value=True), failure))
 
     def test_failed_invalidation_blocks_render_and_retries_from_scheduler(self):
         coordinator = self.coordinator
@@ -198,13 +200,13 @@ class LifecycleTests(unittest.TestCase):
         coordinator.finish(invalidate)
         self.assertEqual(self.phases, ["changing", "recovering"])
         release = Mock()
-        self.assertEqual(self.reconcile(release, Mock(), Mock(), invalidate=invalidate), 0.2)
+        self.assertEqual(self.reconcile(release, Mock(return_value=True), Mock(), invalidate=invalidate), 0.2)
         self.assertTrue(coordinator.changing)
         release.assert_not_called()
         with self.assertRaises(self.lifecycle.PublicationDeferred):
             with coordinator.render_recovery((1,)):
                 self.fail("Render used IDs before invalidation")
-        self.assertIsNone(self.reconcile(release, Mock(), Mock(), invalidate=invalidate))
+        self.assertIsNone(self.reconcile(release, Mock(return_value=True), Mock(), invalidate=invalidate))
         self.assertEqual(invalidate.call_count, 3)
         self.assertEqual(self.phases[-1], "ready")
 
@@ -220,7 +222,7 @@ class LifecycleTests(unittest.TestCase):
     def test_inspect_and_verify_refresh_drift_without_reinventoring(self):
         self.replace_host_data()
         changes = self.lifecycle.Changes
-        inventory, refresh, bake = Mock(), Mock(), Mock()
+        inventory, refresh, bake = Mock(return_value=True), Mock(), Mock()
         publish = Mock(return_value=changes())
         observe = Mock(side_effect=(
             (changes((1,)), False),
@@ -238,11 +240,92 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(bake.call_count, 2)
         self.assertEqual(self.phases, ["changing", "recovering", "ready"])
 
+    def test_partial_observations_preserve_owners_and_retry(self):
+        self.replace_host_data()
+        inventory = Mock(side_effect=(None, object(), False, True))
+        changes = self.lifecycle.Changes
+        refresh, failure, bake = Mock(), Mock(), Mock()
+        publish = Mock(return_value=changes())
+        observe = Mock(side_effect=(
+            (None, False),
+            (changes(), False), (None, True),
+            (changes(), False), (changes(), True),
+        ))
+        for expected_calls in (0, 0, 0, 0, 1, 2):
+            delay = self.reconcile(
+                Mock(), inventory, failure, observe=observe, refresh=refresh,
+                publish=publish, bake=bake)
+            self.assertEqual(delay, None if expected_calls == 2 else 0.02)
+            self.assertEqual(publish.call_count, expected_calls)
+            self.assertEqual(bake.call_count, expected_calls)
+            self.assertEqual(self.coordinator.reset_pending, expected_calls != 2)
+        refresh.assert_not_called()
+        failure.assert_not_called()
+        self.assertEqual(inventory.call_count, 4)
+
+    def test_empty_and_partial_inventories_are_distinct(self):
+        inventory = self.inventory
+        namespace = types.SimpleNamespace
+        is_output = lambda node: getattr(node, "grade", False)
+        self.assertEqual(inventory.global_inventory(namespace(node_groups=[]), is_output).require(), ())
+        self.assertEqual(inventory.scene_inventory(namespace(), is_output).require(), ())
+
+        class Unreadable:
+            def as_pointer(self):
+                return 3
+
+            @property
+            def nodes(self):
+                raise ReferenceError("Tree being replaced")
+
+        tree = Unreadable()
+        a = namespace(grade=True, as_pointer=lambda: 1)
+        b = namespace(grade=True, as_pointer=lambda: 2, id_data=tree)
+        root = namespace(as_pointer=lambda: 4, nodes=[a, namespace(node_tree=tree)])
+        data = namespace(node_groups=[root, tree])
+        scene = namespace(compositing_node_group=root)
+        for scan in (inventory.global_inventory(data, is_output),
+                     inventory.scene_inventory(scene, is_output),
+                     inventory.scene_inventory(scene, is_output)):
+            self.assertEqual(scan.nodes, (a,))
+            self.assertFalse(scan.complete)
+            with self.assertRaises(self.lifecycle.PublicationDeferred):
+                scan.require()
+        failure = inventory.scene_inventory(scene, is_output, known=(b,))
+        self.assertEqual(failure.nodes, (a, b))
+        self.assertFalse(failure.complete)
+        root.nodes[1].node_tree = types.SimpleNamespace(as_pointer=lambda: 5, nodes=[b])
+        self.assertEqual(inventory.scene_inventory(scene, is_output).require(), (a, b))
+
+    def test_inventory_requires_policy_authorization_even_on_an_empty_scan(self):
+        scan = self.inventory.Inventory((), ())
+        policy = self.lifecycle.policy
+        with self.assertRaises(self.lifecycle.PublicationDeferred):
+            scan.require(same_generation=False)
+        with patch.object(policy, "inventory_effect", return_value=policy.Effects()):
+            with self.assertRaises(self.lifecycle.PublicationDeferred):
+                scan.require()
+
+    def test_invalid_stack_entry_keeps_prior_shared_membership(self):
+        registry = self.inventory.OutputRegistry()
+        first = types.SimpleNamespace(as_pointer=lambda: 1)
+        second = types.SimpleNamespace(as_pointer=lambda: 2)
+        registry.index(first, (10, 10), (20, 21))
+        registry.index(second, (10,), ())
+        with self.assertRaises(ReferenceError):
+            registry.index(first, (30,), (0,))
+        self.assertEqual(registry.consumers[10], {1: first, 2: second})
+        self.assertEqual(registry.entry_owners[21], (1, first))
+        registry.discard(1)
+        self.assertEqual(registry.consumers[10], {2: second})
+        registry.discard(2)
+        self.assertFalse(registry.consumers)
+
     def test_empty_queues_do_not_substitute_for_live_verification(self):
         self.replace_host_data()
         failure = Mock()
         observe = Mock(return_value=(self.lifecycle.Changes(), False))
-        self.assertEqual(self.reconcile(Mock(), Mock(), failure, observe=observe), 0.2)
+        self.assertEqual(self.reconcile(Mock(), Mock(return_value=True), failure, observe=observe), 0.2)
         self.assertTrue(self.coordinator.reset_pending)
         self.assertEqual(failure.call_count, 1)
         self.assertNotIn("ready", self.phases)
@@ -259,7 +342,7 @@ class LifecycleTests(unittest.TestCase):
                 return updated, effects
 
             with self.subTest(effect=deny), patch.object(policy, "step", suppress):
-                release, inventory, bake = Mock(), Mock(), Mock()
+                release, inventory, bake = Mock(), Mock(return_value=True), Mock()
                 publish = Mock(return_value=self.lifecycle.Changes())
                 self.assertEqual(self.reconcile(
                     release, inventory, Mock(), publish=publish, bake=bake), 0.02)

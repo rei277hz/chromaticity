@@ -106,6 +106,13 @@ python_test(
 )
 
 python_test(
+    name = "policy_conversion",
+    srcs = ["policy/test_policy_conversion.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-blender:feature_policy_runtime"],
+)
+
+python_test(
     name = "policy_gesture",
     srcs = [
         "policy/test_policy_gesture.py",

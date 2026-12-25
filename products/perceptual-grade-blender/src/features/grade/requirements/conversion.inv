@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "state": "State",
+  "event": "Event",
+  "initializers": [
+    "new"
+  ],
+  "step": "step",
+  "invariants": {},
+  "contracts": {
+    "new": {
+      "ensures": [
+        "result == State('idle')"
+      ]
+    }
+  },
+  "properties": [
+    {
+      "name": "migration_and_deletion_require_verified_replacement",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "action": "step(state, event)[1].action"
+      },
+      "assert": "action not in ('migrate', 'remove') or (event.kind == state.phase and ((state.phase == 'stage' and action == 'migrate') or (state.phase == 'migrate' and action == 'remove')) and (event.source_present is not None and event.source_present) and not event.failed and event.settings_match and event.kernel_current and event.output_bound and event.connections_match and event.animation_matches)"
+    },
+    {
+      "name": "commit_requires_confirmed_deletion",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assert": "(step(state, event)[1].action == 'commit') == (state.phase == 'remove' and event.kind == 'remove' and (event.source_present is not None and not event.source_present))"
+    },
+    {
+      "name": "restore_requires_surviving_source",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assert": "step(state, event)[1].action != 'restore' or (state.phase in ('stage', 'migrate', 'remove') and event.kind == state.phase and (event.source_present is not None and event.source_present))"
+    },
+    {
+      "name": "failed_operation_with_source_restores",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase in ('stage', 'migrate', 'remove')",
+        "event.kind == state.phase",
+        "(event.source_present is not None and event.source_present)",
+        "event.failed or state.phase == 'remove'"
+      ],
+      "assert": "step(state, event) == (State('restore'), Effects('restore'))"
+    },
+    {
+      "name": "release_requires_verified_restoration",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assert": "(step(state, event)[1].action == 'release') == (state.phase == 'restore' and event.kind == 'restore' and (event.source_present is not None and event.source_present) and not event.failed and event.restored)"
+    },
+    {
+      "name": "uncertainty_preserves_recovery_data",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == event.kind",
+        "event.source_present is None or (state.phase != 'remove' and (event.source_present is not None and not event.source_present)) or (state.phase == 'restore' and (event.failed or not event.restored))"
+      ],
+      "assert": "step(state, event) == (State('terminal'), Effects('block'))"
+    },
+    {
+      "name": "terminal_and_unmatched_receipts_are_inert",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "assume": [
+        "state.phase == 'terminal' or (event.kind != state.phase and not (state.phase == 'idle' and event.kind == 'begin'))"
+      ],
+      "assert": "step(state, event) == (state, Effects())"
+    }
+  ],
+  "witnesses": [
+    {
+      "name": "deletion_can_commit_after_native_exception",
+      "variables": {},
+      "lets": {
+        "start": "step(new(), Event('begin'))",
+        "staged": "step(start[0], Event('stage', True, False, True, True, True, True, True))",
+        "migrated": "step(staged[0], Event('migrate', True, False, True, True, True, True, True))",
+        "removed": "step(migrated[0], Event('remove', False, failed=True))"
+      },
+      "assert": "start[1] == Effects('stage') and staged[1] == Effects('migrate') and migrated[1] == Effects('remove') and removed == (State('terminal'), Effects('commit'))"
+    },
+    {
+      "name": "failed_candidate_can_restore_and_release",
+      "variables": {},
+      "lets": {
+        "start": "step(new(), Event('begin'))",
+        "failed": "step(start[0], Event('stage', True, failed=True))",
+        "restored": "step(failed[0], Event('restore', True, restored=True))"
+      },
+      "assert": "failed[1] == Effects('restore') and restored == (State('terminal'), Effects('release'))"
+    }
+  ],
+  "mutations": [
+    {
+      "name": "missing_kernel_accepted",
+      "function": "step",
+      "target": "not event.kernel_current",
+      "replacement": "False",
+      "detects": [
+        "property.migration_and_deletion_require_verified_replacement"
+      ]
+    },
+    {
+      "name": "unverified_animation_accepted",
+      "function": "step",
+      "target": "not event.animation_matches",
+      "replacement": "False",
+      "detects": [
+        "property.migration_and_deletion_require_verified_replacement"
+      ]
+    },
+    {
+      "name": "unknown_deletion_commits",
+      "function": "step",
+      "target": "(event.source_present is not None and not event.source_present)",
+      "replacement": "event.source_present is None or not event.source_present",
+      "detects": [
+        "property.commit_requires_confirmed_deletion"
+      ]
+    },
+    {
+      "name": "incomplete_restoration_discards_backup",
+      "function": "step",
+      "target": "event.restored and not event.failed",
+      "replacement": "not event.failed",
+      "detects": [
+        "property.release_requires_verified_restoration"
+      ]
+    }
+  ]
+}

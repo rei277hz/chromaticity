@@ -98,9 +98,9 @@ from ...runtime.publication import PublicationDeferred
 from ...runtime.compositor_effects import compositor_occurrences
 from .compositor_receipts import CompositorReceipts
 from ...runtime.resource_lifecycle import run_resource_lifecycle
-from .conversion import NodeAnimationConversion
+from .conversion import NodeAnimationConversion, run_conversion
 from .stack_observations import grade_is_referenced, stack_changed
-from ...runtime.shader_scene import shader_scene_inventory
+from . import inventory as grade_inventory
 from ...runtime.image_publication import (
     pack_image_for_save, write_metadata,
 )
@@ -142,10 +142,7 @@ _scheduler = None
 _reconciling = False
 _last_working_space = None
 _node_stores = {}
-_grade_consumers = {}
-_stack_entry_owners = {}
-_indexed_node_grades = {}
-_indexed_node_entries = {}
+_output_registry = grade_inventory.OutputRegistry()
 _output_registry_ready = False
 _lifecycle_displaced_kernels = None
 _startup_inventory_ready = False
@@ -1616,8 +1613,8 @@ def _replace_node_kernel(node, kernel, *, emergency=False):
 def _apply_output_kernel(node, mode):
     if mode not in {"pending", "error"}:
         return
-    if mode == "error" and _kernel_for_node(node) is not None:
-        current = _kernel_for_node(node)
+    if mode == "error" and node.node_tree is not None and not getattr(node, "pg_use_bake", False):
+        current = node.node_tree
         if current.get(_ERROR_KERNEL_KIND) == _KERNEL_SCHEMA and validate_fallback_instance(
                 current, mode, vector=node.inputs.get("Vector") is not None):
             _retain_fallback_kernel(current)
@@ -2654,7 +2651,7 @@ def _preparation_tick():
         if runtime.failure is None and _grade_resources is not None:
             try:
                 with _grade_resources.gate.commit():
-                    _block_nodes(tuple(_all_grade_nodes()), error)
+                    _block_nodes(_grade_inventory().nodes, error)
             except PublicationDeferred:
                 return 0.02
     failure = runtime.pending_failure
@@ -2662,7 +2659,12 @@ def _preparation_tick():
         try:
             with _grade_resources.gate.commit():
                 _grade_resources.pending.clear()
-                failures = _block_nodes(tuple(_all_grade_nodes()), failure)
+                generation = _lifecycle.generation
+                observed = _grade_inventory()
+                failures = _block_nodes(observed.nodes, failure)
+                # Show the failure immediately on readable outputs. Keep the
+                # failure pending until a complete scan covers every owner.
+                observed.require(same_generation=generation == _lifecycle.generation)
                 runtime.acknowledge_failure()
         except PublicationDeferred:
             return 0.02
@@ -3030,6 +3032,22 @@ def _block_nodes(nodes, error, *, during_reset=False, recovery=None):
     return tuple(failures)
 
 
+def _block_bake_readers(nodes, error):
+    """A skipped dispatch or a live error hidden by a wrapper cannot settle recovery."""
+    failures = list(_block_nodes(nodes, error))
+    for node in nodes:
+        try:
+            kernel = node.node_tree
+            if (getattr(node, "pg_use_bake", False) or not node.get(_NODE_ERROR)
+                    or kernel is None or kernel.get(_ERROR_KERNEL_KIND) != _KERNEL_SCHEMA
+                    or not validate_fallback_instance(
+                        kernel, "error", vector=node.inputs.get("Vector") is not None)):
+                raise RuntimeError("Bake reader did not install the error output")
+        except Exception as failure:
+            failures.append(((node,), failure))
+    return tuple(failures)
+
+
 def _forget_node(node):
     try:
         pointer = node.as_pointer()
@@ -3041,7 +3059,7 @@ def _forget_node(node):
 def _forget_node_pointer(pointer):
     _bake.forget(pointer)
     record = _node_stores.pop(pointer, None)
-    _unindex_output_node(pointer)
+    _output_registry.discard(pointer)
     _forget_compositor_node(pointer)
     if record is not None:
         _release_source(record.get("source"))
@@ -3132,7 +3150,8 @@ def _dispose_node(node):
 
 
 def _invalidate_node_stores():
-    global _lifecycle_displaced_kernels, _startup_inventory_ready
+    global _frame_change_active, _lifecycle_displaced_kernels, _startup_inventory_ready
+    _frame_change_active = False
     _startup_inventory_ready = False
     if _lifecycle_displaced_kernels is None:
         _lifecycle_displaced_kernels = {}
@@ -3213,98 +3232,79 @@ def _consumer_grade_ids(node):
 
 
 def _clear_output_registry():
-    global _output_registry_ready
-    _grade_consumers.clear()
-    _stack_entry_owners.clear()
-    _indexed_node_grades.clear()
-    _indexed_node_entries.clear()
+    global _output_registry, _output_registry_ready
+    _output_registry = grade_inventory.OutputRegistry()
     _output_registry_ready = False
 
 
-def _unindex_output_node(pointer):
-    node_grades = _indexed_node_grades.pop(pointer, ())
-    for grade_pointer in node_grades:
-        consumers = _grade_consumers.get(grade_pointer)
-        if consumers is None:
-            continue
-        consumers.pop(pointer, None)
-        if not consumers:
-            _grade_consumers.pop(grade_pointer, None)
-    for entry_pointer in _indexed_node_entries.pop(pointer, ()):
-        owner = _stack_entry_owners.get(entry_pointer)
-        if owner is not None and owner[0] == pointer:
-            _stack_entry_owners.pop(entry_pointer, None)
+def _index_membership(registry, node):
+    grades = _consumer_grade_ids(node)
+    entries = (tuple(entry.as_pointer() for entry in node.pg_stack_entries)
+               if _is_stack_node(node) else ())
+    registry.index(node, grades, entries)
 
 
 def _index_output_node(node):
-    """Maintain the derived Grade-consumer and stack-entry owner indexes."""
+    """Read the whole membership before replacing the previous one."""
     global _output_registry_ready
     try:
-        if not _is_output_node(node):
-            return True
-        pointer = node.as_pointer()
-        if not pointer:
-            return True
-        _unindex_output_node(pointer)
-        grades = tuple(grade_pointer for grade_pointer in _consumer_grade_ids(node)
-                       if grade_pointer)
-        _indexed_node_grades[pointer] = grades
-        for grade_pointer in grades:
-            _grade_consumers.setdefault(grade_pointer, {})[pointer] = node
-        entries = ()
-        if _is_stack_node(node):
-            entries = tuple(entry.as_pointer() for entry in node.pg_stack_entries
-                            if entry.as_pointer())
-            for entry_pointer in entries:
-                _stack_entry_owners[entry_pointer] = (pointer, node)
-        _indexed_node_entries[pointer] = entries
+        if _is_output_node(node):
+            _index_membership(_output_registry, node)
         return True
-    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
-        # RNA objects can disappear while Blender is editing or undoing a tree.
-        # The next lifecycle reconciliation rebuilds the complete index.
+    except grade_inventory.RNA_ERRORS:
         _output_registry_ready = False
         return False
 
 
 def _rebuild_output_registry():
-    global _output_registry_ready
-    _clear_output_registry()
-    complete = True
-    for node in tuple(_all_grade_nodes()):
-        complete = _index_output_node(node) and complete
-    _output_registry_ready = complete
+    global _output_registry, _output_registry_ready
+    generation = _lifecycle.generation
+    observed = _grade_inventory()
+    candidate = grade_inventory.OutputRegistry()
+    try:
+        for node in observed.require():
+            _index_membership(candidate, node)
+        observed.require(same_generation=generation == _lifecycle.generation)
+    except grade_inventory.RNA_ERRORS:
+        if generation == _lifecycle.generation:
+            _output_registry_ready = False
+        return None
+    _output_registry = candidate
+    _output_registry_ready = True
+    return observed.nodes
 
 
 def _indexed_consumers(grade_pointer):
+    global _output_registry_ready
     if not _output_registry_ready:
         _rebuild_output_registry()
     if not _output_registry_ready:
+        # Offer updates to readable owners without declaring missing ones gone.
         consumers = {}
-        for node in _all_grade_nodes():
+        for node in _grade_inventory().nodes:
             try:
                 if grade_pointer in _consumer_grade_ids(node):
-                    _index_output_node(node)
                     consumers[node.as_pointer()] = node
-            except (AttributeError, ReferenceError, RuntimeError,
-                    TypeError, ValueError):
+            except grade_inventory.RNA_ERRORS:
                 continue
         return tuple(consumers.values())
-    consumers = _grade_consumers.get(grade_pointer, {})
+    consumers = _output_registry.consumers.get(grade_pointer, {})
     live = []
     for pointer, node in tuple(consumers.items()):
         try:
             if node.as_pointer() != pointer or not _is_output_node(node):
-                _unindex_output_node(pointer)
+                _output_registry_ready = False
                 continue
             grades = _consumer_grade_ids(node)
-            if tuple(grades) != _indexed_node_grades.get(pointer, ()):
-                _index_output_node(node)
-                if grade_pointer not in _indexed_node_grades.get(pointer, ()):
+            if grades != _output_registry.grades.get(pointer, ()):
+                if not _index_output_node(node):
                     continue
-            if grade_pointer in _indexed_node_grades.get(pointer, ()):
+                if grade_pointer not in _output_registry.grades.get(pointer, ()):
+                    continue
+            if grade_pointer in _output_registry.grades.get(pointer, ()):
                 live.append(node)
-        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
-            _unindex_output_node(pointer)
+        except grade_inventory.RNA_ERRORS:
+            _output_registry_ready = False
     return tuple(live)
 
 
@@ -3313,7 +3313,7 @@ def _stack_owner(entry):
         pointer = entry.as_pointer()
     except (AttributeError, ReferenceError, RuntimeError):
         return None
-    indexed = _stack_entry_owners.get(pointer)
+    indexed = _output_registry.entry_owners.get(pointer)
     owner = indexed[1] if indexed is not None else None
     if owner is not None:
         try:
@@ -3323,7 +3323,7 @@ def _stack_owner(entry):
                 return owner
         except (AttributeError, ReferenceError, RuntimeError):
             pass
-        _stack_entry_owners.pop(pointer, None)
+
     try:
         tree = getattr(entry, "id_data", None)
         for candidate in tuple(getattr(tree, "nodes", ())):
@@ -3335,8 +3335,9 @@ def _stack_owner(entry):
                 return candidate
     except (AttributeError, ReferenceError, RuntimeError, TypeError):
         pass
-    _rebuild_output_registry()
-    indexed = _stack_entry_owners.get(pointer)
+    if _rebuild_output_registry() is None:
+        return None
+    indexed = _output_registry.entry_owners.get(pointer)
     return indexed[1] if indexed is not None else None
 
 
@@ -4285,37 +4286,16 @@ def _grade_changed(grade):
         print("Perceptual Grade kernel repair failed:", error)
 
 
-def _all_node_trees():
-    if not hasattr(bpy.data, "node_groups"):
-        return
-    seen = set()
-    owners = [bpy.data.node_groups]
-    owners.extend(getattr(bpy.data, name, ()) for name in (
-        "materials", "worlds", "lights", "scenes", "linestyles",
-    ))
-    for collection in owners:
-        for owner in tuple(collection):
-            try:
-                tree = owner if hasattr(owner, "nodes") else getattr(owner, "node_tree", None)
-                if tree is None:
-                    continue
-                pointer = tree.as_pointer()
-            except (AttributeError, ReferenceError, RuntimeError):
-                continue
-            if pointer not in seen:
-                seen.add(pointer)
-                yield tree
+def _grade_inventory():
+    generation = _lifecycle.generation
+    observed = grade_inventory.global_inventory(bpy.data, _is_output_node)
+    if generation != _lifecycle.generation:
+        return grade_inventory.Inventory((), (PublicationDeferred("Grade inventory superseded"),))
+    return observed
 
 
 def _all_grade_nodes():
-    for tree in _all_node_trees():
-        try:
-            nodes = tuple(tree.nodes)
-        except (AttributeError, ReferenceError, RuntimeError):
-            continue
-        for node in nodes:
-            if _is_output_node(node):
-                yield node
+    return _grade_inventory().require()
 
 
 @persistent
@@ -4327,8 +4307,9 @@ def _frame_change_pre(scene, *_args):
 
 def _reconcile_pending_frames_in_scope():
     """Reconcile queued frames while the publication gate is already held."""
+    generation = _lifecycle.generation
     for pointer in tuple(_frame_reconcile_scenes):
-        if _lifecycle.reset_pending or _frame_change_active:
+        if generation != _lifecycle.generation or _lifecycle.reset_pending or _frame_change_active:
             return
         # An observation posted during reconciliation belongs to the next turn.
         scene = _frame_reconcile_scenes.pop(pointer, None)
@@ -4350,20 +4331,25 @@ def _reconcile_pending_frames_in_scope():
                         "grade_refresh", scene_pointer=pointer,
                         frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
                     failures = _refresh_nodes(nodes, frame_scene=pointer)
+                if generation != _lifecycle.generation:
+                    return
                 with timing_recording.measure(
                         "bake_reconciliation", scene_pointer=pointer,
                         frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
                     _bake.reconcile_in_scope(nodes)
             except PublicationDeferred:
-                _frame_reconcile_scenes.setdefault(pointer, scene)
+                if generation == _lifecycle.generation:
+                    _frame_reconcile_scenes.setdefault(pointer, scene)
                 raise
             except Exception as error:
+                if generation != _lifecycle.generation:
+                    return
                 print("Perceptual Grade frame update failed:", error)
                 if nodes is None:
                     _frame_reconcile_scenes.setdefault(pointer, scene)
                     continue
                 failures = _block_nodes(nodes, error)
-                if failures:
+                if failures and generation == _lifecycle.generation:
                     _frame_reconcile_scenes.setdefault(pointer, scene)
             for failed_nodes, error in failures:
                 names = ", ".join(getattr(node, "name", "Grade") for node in failed_nodes)
@@ -4415,6 +4401,8 @@ def _playback_begin(scene, *_args):
     scene = scene or getattr(bpy.context, "scene", None)
     if scene is not None:
         pointer = scene.as_pointer()
+        if pointer in _playback_sessions:
+            return
         _playback_sessions[pointer] = next(_playback_serial)
         vectorscope_ui.playback_begin(pointer)
 
@@ -4442,13 +4430,14 @@ def _frame_reconcile_tick():
     return 0.1
 
 
-def _ensure_all_kernels(working_space=None, *, recovery=None):
+def _ensure_all_kernels(working_space=None, *, recovery=None, nodes=None):
     global _last_working_space
     if not _lifecycle.admits(recovery):
         return ()
     if not hasattr(bpy.data, "node_groups"):
         return ()
-    nodes = tuple(_all_grade_nodes())
+    if nodes is None:
+        nodes = _all_grade_nodes()
     try:
         working_space = working_space or _working_space()
     except Exception as error:
@@ -4512,28 +4501,41 @@ def _startup_reconcile_tick():
         return 0.02
     if type(bpy.data).__name__ == "_RestrictData" or not hasattr(bpy.data, "node_groups"):
         return 0.1
-    if not _startup_inventory_ready:
+    generation = _lifecycle.generation
+    if not _startup_inventory_ready or not _output_registry_ready:
         with _restore_capture_sources():
             _cleanup_conversion_backups()
-            _rebuild_output_registry()
-            _ensure_all_kernels()
+            nodes = _rebuild_output_registry()
+            if nodes is None:
+                return 0.02
+            _ensure_all_kernels(nodes=nodes)
+        if generation != _lifecycle.generation:
+            return None
         if _scheduler is not None:
             _startup_inventory_ready = True
-    if _scheduler is None:
+    try:
+        if _scheduler is not None:
+            if not _scheduler.has(_STARTUP_TASK):
+                return None
+            if _frame_reconcile_scenes and not _frame_change_active:
+                _reconcile_pending_frames()
+            if not _startup_grades_current():
+                _scheduler.submit(
+                    _STARTUP_TASK, "lifecycle", _startup_reconcile_tick,
+                    ready=_startup_reconcile_ready,
+                )
+                return None
         _bake.reconcile()
-    elif _scheduler.has(_STARTUP_TASK):
-        if _frame_reconcile_scenes and not _frame_change_active:
-            _reconcile_pending_frames()
-        if not _startup_grades_current():
-            _scheduler.submit(
-                _STARTUP_TASK, "lifecycle", _startup_reconcile_tick,
-                ready=_startup_reconcile_ready,
-            )
+    except PublicationDeferred:
+        # Frame and Bake reader scans can fail after the initial Grade scan.
+        return 0.02
+    if _scheduler is not None:
+        if generation != _lifecycle.generation:
             return None
-        _bake.reconcile()
-        if _startup_bake_pending():
+        if _startup_bake_pending() or not _startup_grades_current():
             return 0.02
-        _finish_startup_reconciliation()
+        if generation == _lifecycle.generation:
+            _finish_startup_reconciliation()
     return None
 
 
@@ -4552,13 +4554,18 @@ def _startup_bake_pending():
 
 
 def _startup_grades_current():
-    return all(_node_kernel_current(node) for node in _all_grade_nodes())
+    if not _output_registry_ready:
+        return False
+    try:
+        return all(_node_kernel_current(node) for node in _all_grade_nodes())
+    except PublicationDeferred:
+        return False
 
 
 def _startup_reconcile_ready():
     if not _startup_task_ready():
         return False
-    if _startup_grades_current():
+    if _startup_grades_current() or not _output_registry_ready:
         return True
     return (_frame_reconcile_scenes and not _frame_change_active
             and _grade_resources is not None and not _grade_resources.gate.blocked())
@@ -4649,9 +4656,12 @@ def _inventory_lifecycle_outputs(recovery):
     with _restore_capture_sources():
         _cleanup_conversion_backups()
         _lifecycle.require(recovery)
-        _rebuild_output_registry()
+        nodes = _rebuild_output_registry()
         _lifecycle.require(recovery)
-        _ensure_all_kernels(recovery=recovery)
+        if nodes is None:
+            return False
+        _ensure_all_kernels(recovery=recovery, nodes=nodes)
+    return True
 
 
 def _observe_lifecycle_outputs(recovery, *, verify):
@@ -4663,9 +4673,13 @@ def _observe_lifecycle_outputs(recovery, *, verify):
         _lifecycle.require(recovery)
         _queue_preparation_completions(_preparation_runtime.collect())
         if not _grade_resources.pending and _preparation_runtime.pending:
-            return Changes(), False
+            return None, False
     space = _working_space()
-    nodes = tuple(_all_grade_nodes())
+    observed = _grade_inventory()
+    _lifecycle.require(recovery)
+    if not observed.complete:
+        return None, False
+    nodes = observed.nodes
     signatures = {}
     changed = []
     for node in nodes:
@@ -4685,7 +4699,7 @@ def _observe_lifecycle_outputs(recovery, *, verify):
         if record["stack"] and (
                 record["stack_backend"] != node.pg_stack_backend
                 or record["stack_entries"] != _stack_entry_observations(node)
-                or _indexed_node_entries.get(pointer) != tuple(
+                or _output_registry.entries.get(pointer) != tuple(
                     entry.as_pointer() for entry in node.pg_stack_entries)):
             changed.append(node)
             continue
@@ -4731,7 +4745,7 @@ def _publish_lifecycle_outputs(recovery):
 
 def _fail_lifecycle_outputs(error, recovery):
     print("Perceptual Grade lifecycle repair failed:", error)
-    failures = _block_nodes(_all_grade_nodes(), error, recovery=recovery)
+    failures = _block_nodes(_grade_inventory().nodes, error, recovery=recovery)
     if failures:
         raise ExceptionGroup("Could not install Grade recovery error output",
                              [failure for _, failure in failures])
@@ -4817,9 +4831,9 @@ def _service_render_preflight(*, defer=True, exact=None):
         if not ticket.failure_authorized:
             with gate.render_preflight(ticket, defer=defer, deliver_failure=False):
                 _prepare_render_frame(gate, ticket)
-    except PublicationDeferred:
-        # The gate either requeued a waiting worker or failed its ticket.
-        pass
+    except PublicationDeferred as error:
+        if ticket.failure_authorized:
+            print("Perceptual Grade frame output failed:", error)
     except Exception as error:
         print("Perceptual Grade frame output failed:", error)
     finally:
@@ -4853,7 +4867,10 @@ def _prepare_render_frame(gate, ticket):
         _require_render_preflight(gate, ticket)
         scene.frame_set(request.frame, subframe=float.fromhex(request.subframe))
     _require_render_preflight(gate, ticket)
-    nodes, _signatures, signature = _animation_snapshot(scene)
+    initial = _scene_inventory(scene, compositor_mode="render")
+    nodes, _signatures, signature = _animation_snapshot(scene, inventory=initial)
+    _require_render_preflight(gate, ticket)
+    _bake.require_contained(nodes)
     with _lifecycle.render_recovery(node.as_pointer() for node in nodes) as recovery:
         _require_render_preflight(gate, ticket)
         _bake.reconcile_in_scope(nodes, scoped=recovery is not None)
@@ -4866,7 +4883,9 @@ def _prepare_render_frame(gate, ticket):
         _require_render_preflight(gate, ticket)
         if not _lifecycle.admits(recovery):
             raise RuntimeError("Grade lifecycle changed during frame preflight")
-        current_nodes, current_signatures, current_signature = _animation_snapshot(scene)
+        final = _scene_inventory(scene, compositor_mode="render")
+        current_nodes, current_signatures, current_signature = _animation_snapshot(
+            scene, inventory=final)
         if current_signature != signature:
             raise RuntimeError("Evaluated Grade settings changed during frame preflight")
         node_ids = current_signatures.keys()
@@ -4881,10 +4900,12 @@ def _prepare_render_frame(gate, ticket):
         if not ready:
             raise RuntimeError(error or "Grade output did not become current for this render frame")
         _require_render_preflight(gate, ticket)
+        _bake.require_contained(current_nodes)
         effects = gate.publish_render_preflight(
             ticket, scene_identity=scene.as_pointer(), frame=scene.frame_current,
             subframe=float(scene.frame_subframe).hex(), signature=signature,
             published_signature=current_signature,
+            inventory_complete=initial.complete and final.complete,
         )
         if effects.action == "release":
             # A replacement can start between publication and this write.
@@ -4902,7 +4923,12 @@ def _revoke_render_output(gate, ticket):
                   if candidate.as_pointer() == ticket.state.scene_identity), None)
     if scene is not None:
         error = RuntimeError(ticket.state.error or "Render preflight failed")
-        for node in _scene_grade_nodes(scene, compositor_mode="render"):
+        observed = _scene_inventory(
+            scene, compositor_mode="render",
+            known=(record["node"] for record in tuple(_node_stores.values())))
+        if not observed.complete:
+            print("Perceptual Grade could not enumerate all failed render outputs:", error)
+        for node in observed.nodes:
             if not current():
                 return
             failures = _block_nodes((node,), error, during_reset=_lifecycle.reset_pending)
@@ -5020,13 +5046,11 @@ def _compositor_cancel(scene, *_args):
 @persistent
 def _save_pre(_filepath):
     _end_all_inspections()
+    _bake.require_contained()
     # Persist queued source invalidations before Blender serializes the file. This is
     # deliberately metadata-only and includes nodes with Use Bake disabled.
     if _grade_resources is not None:
-        try:
-            _bake.flush_source_invalidations()
-        except PublicationDeferred:
-            pass
+        _bake.flush_source_invalidations()
     # Pixels are derived from authoritative settings. Save committed buffers;
     # file-load reconciliation repairs any saved preview against those settings.
     for image in bpy.data.images:
@@ -5037,7 +5061,7 @@ def _save_pre(_filepath):
 def _drain_preparations(nodes=None):
     """Explicit synchronous bridge for quiescent, main-thread callers."""
     if _grade_resources is None:
-        return ()
+        raise RuntimeError("Grade resources are unavailable")
     with _grade_resources.gate.commit():
         return _drain_preparations_in_scope(nodes=nodes)
 
@@ -5047,14 +5071,24 @@ def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False,
     if not _lifecycle.admits(recovery):
         raise PublicationDeferred("Grade lifecycle reconciliation is pending")
     if _preparation_runtime is None:
-        return ()
+        raise RuntimeError("Grade preparation is unavailable")
     failures = []
-    if recovery is not None and nodes is not None:
-        nodes = tuple(node for node in nodes if _lifecycle.admits(recovery, node.as_pointer()))
-    records = (tuple(_node_stores.values()) if nodes is None else tuple(
-        record for node in nodes
-        if (record := _node_stores.get(node.as_pointer())) is not None
-    ))
+    if nodes is None:
+        records = tuple(_node_stores.values())
+    else:
+        records = []
+        for node in nodes:
+            pointer = node.as_pointer()
+            if not _lifecycle.admits(recovery, pointer):
+                raise PublicationDeferred("Grade is outside the current recovery scope")
+            record = _node_stores.get(pointer)
+            if record is None:
+                error = RuntimeError("Grade has no preparation record")
+                failures.append(((node,), error))
+                if not defer_failure_mutations:
+                    failures.extend(_block_nodes((node,), error, recovery=recovery))
+                continue
+            records.append(record)
     sources = {record["source"] for record in records
                if record.get("source") is not None}
     # The async barrier waits only for preparation, never for Blender mutation.
@@ -5074,9 +5108,8 @@ def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False,
         if _preparation_runtime.failure is not None:
             error = _preparation_runtime.failure
             _ensure_timer()
-        if defer_failure_mutations:
-            failures.append((failed_nodes, error))
-        else:
+        failures.append((failed_nodes, error))
+        if not defer_failure_mutations:
             # Blender need not abort a render when a handler raises. Revoke
             # output before returning to the host.
             failures.extend(_block_nodes(failed_nodes, error, recovery=recovery))
@@ -5085,6 +5118,9 @@ def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False,
     for record in records:
         state = record["state"]
         node = record["node"]
+        if _node_stores.get(node.as_pointer()) is not record:
+            failures.append(((node,), RuntimeError("Grade preparation record was replaced")))
+            continue
         if (not node_policy.output_allowed(state) or not _output_bound(node)
                 or not _kernel_is_current(
                     _kernel_for_node(node), node.id_data.bl_idname, state.desired_signature,
@@ -5092,9 +5128,8 @@ def _drain_preparations_in_scope(nodes=None, *, defer_failure_mutations=False,
                     validate_graph=False)):
             error = RuntimeError(
                 state.error or "Grade did not become current for rendering")
-            if defer_failure_mutations:
-                failures.append(((node,), error))
-            else:
+            failures.append(((node,), error))
+            if not defer_failure_mutations:
                 errors = _dispatch(node, node_policy.Event(
                     "installation_result", state.desired_signature, str(error)),
                     recovery=recovery)
@@ -5165,7 +5200,7 @@ def _depsgraph_update_post(_scene, _depsgraph=None):
         working_space = _working_space()
     except Exception as error:
         _last_working_space = None
-        _block_nodes(tuple(_all_grade_nodes()), error)
+        _block_nodes(_grade_inventory().nodes, error)
         return
     working_space_changed = working_space != _last_working_space
     if working_space_changed and not _reconciling:
@@ -5670,13 +5705,14 @@ _bake = bake_controller.BakeController(
     bpy,
     gate=_grade_publication_gate,
     nodes=_all_grade_nodes,
+    reader_inventory=_grade_inventory,
     prepare_kernels=_prepare_bake_kernels,
     wrapper=_bake_wrapper,
     ensure_wrapper=_ensure_bake_wrapper,
     synchronize_output=_synchronize_bake_output,
     live_error=_bake_live_error,
     fail_output=_fail_bake_output,
-    block_nodes=_block_nodes,
+    block_nodes=_block_bake_readers,
     timer_callback=_bake_tick,
 )
 
@@ -6409,41 +6445,23 @@ class PG_OT_new_stack_grade(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _scene_inventory(scene, *, compositor_mode=None, known=()):
+    generation = _lifecycle.generation
+    observed = grade_inventory.scene_inventory(
+        scene, _is_output_node, compositor_mode=compositor_mode, known=known)
+    if generation != _lifecycle.generation:
+        return grade_inventory.Inventory((), (PublicationDeferred("Grade inventory superseded"),))
+    return observed
+
+
 def _scene_grade_nodes(scene, *, compositor_mode=None):
-    roots = [root for _, root in compositor_occurrences(scene, mode=compositor_mode)]
-    for _kind, owner in shader_scene_inventory(scene).owners:
-        if getattr(owner, "use_nodes", True):
-            roots.append(getattr(owner, "node_tree", None))
-
-    outputs = {}
-    seen = set()
-
-    def visit(tree):
-        if tree is None:
-            return
-        try:
-            pointer = tree.as_pointer()
-            if not pointer or pointer in seen:
-                return
-            seen.add(pointer)
-            tree_nodes = tuple(tree.nodes)
-        except (AttributeError, ReferenceError, RuntimeError):
-            return
-        for node in tree_nodes:
-            if _is_output_node(node):
-                outputs[node.as_pointer()] = node
-                continue
-            child = getattr(node, "node_tree", None)
-            if child is not None:
-                visit(child)
-
-    for tree in roots:
-        visit(tree)
-    return tuple(outputs.values())
+    return _scene_inventory(scene, compositor_mode=compositor_mode).require()
 
 
-def _animation_snapshot(scene):
-    nodes = _scene_grade_nodes(scene, compositor_mode="render")
+def _animation_snapshot(scene, *, inventory=None):
+    if inventory is None:
+        inventory = _scene_inventory(scene, compositor_mode="render")
+    nodes = inventory.require()
     signatures = []
     for node in nodes:
         signature = _settings_signature_for(node)
@@ -6642,6 +6660,36 @@ class PG_PT_output(bpy.types.Panel):
             _draw_output_settings(node, self.layout, context)
 
 
+def _conversion_values(owner):
+    if owner is None:
+        defaults = _LINEAR_DEFAULTS | TONE_DEFAULTS | _GRADE_DEFAULTS
+        return {name: float(np.float32(value)) for name, value in defaults.items()}
+    return {
+        name: getattr(controls, name)
+        for controls, fields in ((_linear_controls(owner), _LINEAR_FIELDS),
+                                 (_tone_controls(owner), _TONE_FIELDS),
+                                 (_grade_controls(owner), _GRADE_FIELDS))
+        for name in fields
+    }
+
+
+def _conversion_connections_match(node, snapshot):
+    actual = _kernel_snapshot(node)
+    # Blender may enumerate ordinary links in a different order. Multi-input
+    # order is significant and is captured separately in the snapshot.
+    def links(graph):
+        def key(socket):
+            return socket if isinstance(socket, str) else socket.as_pointer()
+
+        return {(key(source), key(target), muted)
+                for source, target, muted in graph["links"]}
+
+    return (actual["values"] == snapshot["values"]
+            and len(actual["links"]) == len(snapshot["links"])
+            and links(actual) == links(snapshot)
+            and actual["multi_input_groups"] == snapshot["multi_input_groups"])
+
+
 def convert_grade_node(node, target_kind):
     """Replace a Grade's ownership while retaining its graph and current values."""
     if not _is_grade_node(node) or target_kind not in {"NODE", "DATABLOCK"}:
@@ -6654,13 +6702,8 @@ def convert_grade_node(node, target_kind):
         return node
 
     owner = node.pg_grade if _is_shared_grade_node(node) else node
-    values = (_LINEAR_DEFAULTS | TONE_DEFAULTS | _GRADE_DEFAULTS) if owner is None else {
-        name: getattr(controls, name)
-        for controls, fields in ((_linear_controls(owner), _LINEAR_FIELDS),
-                                 (_tone_controls(owner), _TONE_FIELDS),
-                                 (_grade_controls(owner), _GRADE_FIELDS))
-        for name in fields
-    }
+    values = _conversion_values(owner)
+    output = {field: getattr(node, field) for field in _OUTPUT_FIELDS}
     snapshot = _kernel_snapshot(node)
     conversion_snapshot = snapshot
     if target_kind == "NODE" and _bake_wrapper(node) is not None:
@@ -6703,9 +6746,40 @@ def convert_grade_node(node, target_kind):
     source_pointer = node.as_pointer()
     replacement_temporary_name = None
     source_temporary_name = "_pg_conversion_" + uuid4().hex
-    source_removed = False
-    source_disposal_finalized = False
-    try:
+
+    def verify_replacement(*, migrated):
+        record = _node_stores.get(replacement.as_pointer())
+        kernel = _kernel_for_node(replacement)
+        signature = _settings_signature_for(replacement)
+        destination = replacement.pg_grade if target_kind == "DATABLOCK" else replacement
+        return {
+            "settings_match": (
+                not _lifecycle.reset_pending and tree.is_editable
+                and replacement.name == name and tree.nodes.get(name) == replacement
+                and (target_kind != "DATABLOCK" or destination == grade)
+                and (not _is_shared_grade_node(node) or node.pg_grade == owner)
+                and _conversion_values(owner) == values
+                and _conversion_values(destination) == values
+            ),
+            "kernel_current": (
+                record is not None and record["node"] == replacement
+                and node_policy.output_allowed(record["state"])
+                and record["state"].desired_signature == signature
+                and _kernel_belongs_to_node(replacement, kernel)
+                and _kernel_is_current(kernel, tree.bl_idname, signature, "full",
+                                       stack=False, validate_graph=True)
+            ),
+            "output_bound": (
+                all(getattr(node, field) == value == getattr(replacement, field)
+                    for field, value in output.items())
+                and _output_bound(replacement)
+            ),
+            "connections_match": _conversion_connections_match(replacement, conversion_snapshot),
+            "animation_matches": animation.matches(migrated=migrated),
+        }
+
+    def stage():
+        nonlocal replacement, replacement_temporary_name, grade, animation
         replacement = tree.nodes.new(target_types[tree.bl_idname])
         with _suspend(replacement):
             for field in _OUTPUT_FIELDS:
@@ -6782,53 +6856,13 @@ def convert_grade_node(node, target_kind):
         if failures:
             raise RuntimeError("Could not prepare converted Grade: "
                                + str(failures[-1][1]))
+        return verify_replacement(migrated=False)
+
+    def migrate():
         animation.remove_grade_drivers()
+        return verify_replacement(migrated=True)
 
-        # Native disposal is the final authoritative mutation. Blender can
-        # raise from a free callback after it has already removed the node.
-        try:
-            _remove_conversion_source(tree, node)
-        except Exception as error:
-            source_removed = not _conversion_source_present(tree, source_pointer)
-            if not source_removed:
-                raise
-            print("Perceptual Grade source cleanup failed after conversion:", error)
-            disposal_errors = _finalize_conversion_source(
-                source_pointer, snapshot["kernel"], source_record,
-            )
-            source_disposal_finalized = True
-            for disposal_error in disposal_errors:
-                print("Perceptual Grade source disposal failed after conversion:",
-                      disposal_error)
-        else:
-            source_removed = not _conversion_source_present(tree, source_pointer)
-            if not source_removed:
-                raise RuntimeError("Blender did not remove the converted Grade node")
-
-        for cleanup_error in animation.commit():
-            print("Perceptual Grade conversion cleanup failed:", cleanup_error)
-        return replacement
-    except Exception as error:
-        if source_removed or not _conversion_source_present(tree, source_pointer):
-            # The source is gone, so preserve the completed replacement and
-            # report failure through its normal fail-closed policy path.
-            source_removed = True
-            if not source_disposal_finalized:
-                disposal_errors = _finalize_conversion_source(
-                    source_pointer, snapshot["kernel"], source_record,
-                )
-                source_disposal_finalized = True
-                for disposal_error in disposal_errors:
-                    print("Perceptual Grade source disposal failed after conversion:",
-                          disposal_error)
-            if animation is not None:
-                try:
-                    for cleanup_error in animation.commit():
-                        print("Perceptual Grade conversion cleanup failed:", cleanup_error)
-                except Exception as cleanup_error:
-                    print("Perceptual Grade conversion cleanup failed:", cleanup_error)
-            print("Perceptual Grade conversion committed with cleanup error:", error)
-            return replacement
+    def restore():
         rollback_errors = []
         if replacement is not None and replacement_temporary_name is not None:
             try:
@@ -6844,23 +6878,59 @@ def convert_grade_node(node, target_kind):
                 animation.rollback()
             except Exception as rollback_error:
                 rollback_errors.append(rollback_error)
-        if replacement is not None:
-            try:
-                tree.nodes.remove(replacement)
-            except Exception as rollback_error:
-                rollback_errors.append(rollback_error)
         try:
             _restore_node_connections(node, snapshot)
             tree.nodes.active = active
         except Exception as rollback_error:
             rollback_errors.append(rollback_error)
-            _block_nodes((node,), rollback_error)
+        if rollback_errors:
+            raise ExceptionGroup("Grade conversion rollback failed", rollback_errors)
+        return {"restored": (
+            node.name == name and tree.nodes.get(name) == node and tree.nodes.active == active
+            and _conversion_connections_match(node, snapshot)
+        )}
+
+    def release(_errors):
+        failures = []
+        if replacement is not None:
+            try:
+                tree.nodes.remove(replacement)
+            except Exception as error:
+                failures.append(error)
+        if animation is not None:
+            failures.extend(animation.release_rollback())
         if grade is not None and grade.users == 0:
             bpy.data.node_groups.remove(grade)
-        if rollback_errors:
-            raise ExceptionGroup("Grade conversion rollback failed",
-                                 [error, *rollback_errors]) from error
-        raise
+        return failures
+
+    def commit(errors):
+        failures = []
+        if errors or source_pointer in _node_stores:
+            failures.extend(_finalize_conversion_source(
+                source_pointer, snapshot["kernel"], source_record,
+            ))
+        failures.extend(animation.commit())
+        return failures
+
+    def block(errors):
+        # Keep both owners and all backups available for manual recovery.
+        # The original node wrapper may already have been invalidated.
+        pointers = {source_pointer}
+        if replacement is not None:
+            pointers.add(replacement.as_pointer())
+        survivors = tuple(item for item in tree.nodes if item.as_pointer() in pointers)
+        return tuple(error for _, error in _block_nodes(survivors, errors[-1]))
+
+    run_conversion({
+        "stage": stage,
+        "migrate": migrate,
+        "remove": lambda: _remove_conversion_source(tree, node),
+        "restore": restore,
+        "release": release,
+        "commit": commit,
+        "block": block,
+    }, lambda: _conversion_source_present(tree, source_pointer))
+    return replacement
 
 
 def _rename_conversion_node(node, name):

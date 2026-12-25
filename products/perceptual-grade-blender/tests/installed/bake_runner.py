@@ -661,6 +661,7 @@ assert_bake_controls(shader, image_context)
 previous_image = shader.pg_bake_image
 del previous_image[nodes.bake_controller.BAKE_SOURCE_VERIFICATION]
 previous_receipt = nodes._bake.receipt_signature(shader)
+previous_binding = nodes._bake.sources.bindings[node_key]
 previous_pixels = np.asarray(previous_image.pixels[:], dtype=np.float32).copy()
 previous_contrast = grade_data.pg_settings.saturation_contrast
 original_activate = nodes._bake._activate
@@ -692,6 +693,10 @@ np.testing.assert_array_equal(
 assert nodes._bake.receipt_signature(shader) == previous_receipt
 assert previous_image.get(nodes.bake_controller.BAKE_SOURCE_VERIFICATION) is None
 assert_bake_controls(shader, image_context, legacy=True)
+assert nodes._bake.sources.bindings[node_key] == previous_binding
+assert nodes.invalidate_source(source_image) >= 1
+assert_bake_controls(shader, image_context, "status.bake_stale_source", legacy=True)
+assert_shader_uses_image(shader, previous_image)
 
 scene.render.engine = "BLENDER_WORKBENCH"
 scene.cycles.device = "GPU"
@@ -753,6 +758,25 @@ unverified_selectors = tuple(
 assert unverified_reader.image is None
 assert unverified_selectors and all(float(item.inputs[0].default_value) == 0.0
                                     for item in unverified_selectors)
+
+# An empty dispatch result alone cannot prove that the shader reader stopped
+# sampling the damaged image. Verify the outer group in Blender as well.
+unverified.pg_bake_image = shader.pg_bake_image
+unverified.pg_use_bake = True
+assert_shader_uses_image(unverified, shader.pg_bake_image)
+reader_failure = RuntimeError("Injected Bake reader failure")
+original_dispatch = nodes._dispatch
+with gate.commit():
+    nodes._dispatch = lambda *args, **kwargs: ()
+    try:
+        assert nodes._block_bake_readers((unverified,), reader_failure)
+    finally:
+        nodes._dispatch = original_dispatch
+    assert not nodes._block_bake_readers((unverified,), reader_failure)
+    assert unverified.get(nodes._NODE_ERROR) and not unverified.pg_use_bake
+    assert unverified.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
+    assert unverified.node_tree.use_fake_user
+shader_tree.nodes.remove(unverified)
 
 # Use Bake can be disabled and restored without unbinding the managed Image.
 shader.pg_use_bake = False

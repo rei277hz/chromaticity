@@ -38,6 +38,10 @@ class LifecycleCoordinator:
         return self._state.phase in ("changing", "invalidating")
 
     @property
+    def generation(self):
+        return self._state.generation
+
+    @property
     def reset_pending(self):
         return self._state.phase != "ready"
 
@@ -128,13 +132,14 @@ class LifecycleCoordinator:
             self.require(recovery)
             effects = self._step("released", generation)
             if effects.action == "inventory":
-                inventory(recovery)
+                complete = inventory(recovery)
                 self.require(recovery)
-                effects = self._step("inventoried", generation)
+                effects = self._step("inventoried", generation, inventory_complete=complete is True)
             if effects.action == "inspect":
                 changes, _ = observe(recovery, verify=False)
                 self.require(recovery)
-                effects = self._step("inspected", generation, drift=bool(changes))
+                effects = self._step("inspected", generation, drift=bool(changes),
+                                     inventory_complete=changes is not None)
             if effects.action == "publish":
                 changes = publish(recovery)
                 self.require(recovery)
@@ -145,13 +150,15 @@ class LifecycleCoordinator:
                 self.require(recovery)
                 changes, current = observe(recovery, verify=True)
                 self.require(recovery)
-                if changes:
-                    effects = self._step("verified", generation, drift=True)
+                if changes or changes is None:
+                    effects = self._step("verified", generation, drift=bool(changes),
+                                         inventory_complete=changes is not None)
             if effects.action == "refresh":
                 refresh(changes, recovery)
         self.require(recovery)
         if effects.action == "bake":
-            return self._step("verified", generation, current=current, pending=pending())
+            return self._step("verified", generation, current=current, pending=pending(),
+                              inventory_complete=changes is not None)
         return effects
 
     def reconcile(self, *, invalidate, release, commit, inventory, observe, refresh,

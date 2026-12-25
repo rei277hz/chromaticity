@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 
@@ -53,7 +53,7 @@ class PublicationGateTests(unittest.TestCase):
         effects = gate.publish_render_preflight(
             ticket, scene_identity=scene_identity, frame=frame,
             subframe=subframe, signature=signature,
-            published_signature=signature,
+            published_signature=signature, inventory_complete=True,
         )
         self.assertEqual(effects.action, "release")
 
@@ -426,6 +426,24 @@ class PublicationGateTests(unittest.TestCase):
         self.assertFalse(gate.has_render_preflight)
         gate.evaluation_finished("render", 17)
 
+    def test_incomplete_inventory_needs_revocation_before_delivery(self):
+        gate, _, _ = self.gate(jobs=("RENDER",))
+        gate.evaluation_started("render", 17)
+        ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertIs(gate.take_render_preflight(), ticket)
+        with gate.render_preflight(ticket, deliver_failure=False):
+            effects = gate.publish_render_preflight(
+                ticket, scene_identity=17, frame=1, subframe=float(0.0).hex(),
+                signature="partial", published_signature="partial", inventory_complete=False,
+            )
+            self.assertEqual(effects.action, "fail")
+        self.assertFalse(ticket._finished.is_set())
+        revoke = Mock()
+        gate.reconcile_render_failure(ticket, revoke)
+        revoke.assert_called_once_with(gate, ticket)
+        self.assertTrue(ticket._finished.is_set())
+        gate.evaluation_finished("render", 17)
+
     def test_observed_subframe_change_fails_before_delivery(self):
         gate, _running, _manager = self.gate(jobs=("RENDER",))
         gate.evaluation_started("render", 17)
@@ -434,7 +452,7 @@ class PublicationGateTests(unittest.TestCase):
         with gate.render_preflight(ticket, deliver_failure=False):
             effects = gate.publish_render_preflight(
                 ticket, scene_identity=17, frame=1, subframe=float(0.5).hex(),
-                signature="grade-frame", published_signature="grade-frame",
+                signature="grade-frame", published_signature="grade-frame", inventory_complete=True,
             )
             self.assertEqual(effects.action, "fail")
 

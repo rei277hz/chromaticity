@@ -11,6 +11,14 @@ from ...runtime.publication import PublicationDeferred
 from .policy import bake as bake_policy
 
 
+def _error_message(error):
+    # RNA exceptions can format a removed Blender object on demand.
+    try:
+        return str(error)
+    except Exception:
+        return type(error).__name__
+
+
 class BakeManager:
     """Own accepted requests until their helper work and callbacks retire.
 
@@ -21,7 +29,9 @@ class BakeManager:
     its own rollback snapshot, but must leave Use Bake disabled. Activation is
     a separate ``activate_callback(entry, result)`` authorized only by the
     policy's ``activate`` effect. A rollback callback receives
-    ``(entry, result, error)``; a failure callback receives ``(entry, error)``.
+    ``(entry, result, error)`` and acknowledges restoration with True. Otherwise
+    ``contain_callback(entry, error)`` must report image invalidation, complete
+    inventory and successful reader blocking. Only containment may be retried.
     ``publication_context()`` optionally supplies a host admission scope for
     publication, activation and rollback. A deferred scope preserves the ready
     result until a later poll; callbacks must not enter a second admission.
@@ -57,12 +67,20 @@ class BakeManager:
             entry.setdefault("callback_errors", []).append(callback_error)
 
     @staticmethod
-    def _resolve_signature(entry):
+    def _observe_signature(entry):
         try:
             value = entry["current_signature"](entry["node"], entry["route"])
-        except (ReferenceError, RuntimeError, TypeError, ValueError, AttributeError):
-            return None
-        return value if isinstance(value, str) and value else None
+            return (value if isinstance(value, str) and value else None), None
+        except Exception as error:
+            return None, error
+
+    @staticmethod
+    def _resolve_signature(entry):
+        return BakeManager._observe_signature(entry)[0]
+
+    def recoveries(self):
+        return tuple(entry for entry in self.jobs.values()
+                     if entry["state"].phase in {"restoring", "containing", "containment_pending"})
 
     def _event(self, entry, event):
         entry["state"], effects = bake_policy.step(entry["state"], event)
@@ -72,7 +90,7 @@ class BakeManager:
                 activate_callback=None, rollback_callback=None,
                 failure_callback=None, publication_context=None,
                 prepare_kernels=None, defer_snapshot=False,
-                upstream_grades=()):
+                upstream_grades=(), contain_callback=None):
         if self.closed:
             raise RuntimeError("Bake manager is closed")
         if not callable(publish_callback) or not callable(current_signature):
@@ -94,6 +112,7 @@ class BakeManager:
             "inputs": None, "root": None, "publish_callback": publish_callback,
             "activate_callback": activate_callback, "rollback_callback": rollback_callback,
             "failure_callback": failure_callback, "current_signature": current_signature,
+            "contain_callback": contain_callback,
             "publication_context": publication_context, "prepare_kernels": prepare_kernels,
             "upstream_grades": tuple(upstream_grades),
             "prepared": not defer_snapshot, "state": bake_policy.new(),
@@ -188,9 +207,13 @@ class BakeManager:
         except PublicationDeferred as error:
             if entry["state"].phase == "ready":
                 return True
-            self._failure(entry, error)
+            self._notify_failure(entry, error)
         except Exception as error:
-            self._failure(entry, error)
+            if entry["state"].phase == "ready":
+                self._failure(entry, error)
+            else:
+                # An exception after mutation cannot authorize retirement.
+                self._notify_failure(entry, error)
         return False
 
     def _publish_admitted(self, entry, result):
@@ -210,11 +233,12 @@ class BakeManager:
                 raise RuntimeError("Bake image publication did not commit")
         except Exception as error:
             publication_error = error
+        signature, observation_error = self._observe_signature(entry)
+        publication_error = publication_error or observation_error
         effects = self._event(entry, bake_policy.Event(
-            "published",
-            current_signature=self._resolve_signature(entry),
+            "published", current_signature=signature,
             successful=publication_error is None,
-            error=None if publication_error is None else str(publication_error),
+            error=None if publication_error is None else _error_message(publication_error),
         ))
         if effects.action == "activate":
             try:
@@ -223,30 +247,67 @@ class BakeManager:
                     raise RuntimeError("Bake activation did not commit")
             except Exception as error:
                 publication_error = error
+            signature, observation_error = self._observe_signature(entry)
+            publication_error = publication_error or observation_error
             effects = self._event(entry, bake_policy.Event(
-                "activated",
-                current_signature=self._resolve_signature(entry),
+                "activated", current_signature=signature,
                 successful=publication_error is None,
-                error=None if publication_error is None else str(publication_error),
+                error=None if publication_error is None else _error_message(publication_error),
             ))
         if effects.action == "rollback":
             error = publication_error or RuntimeError(
                 effects.error or "Bake inputs changed during publication")
-            error = self._rollback(entry, result, error)
-            self._notify_failure(entry, error)
-        elif effects.action != "retire":
-            self._notify_failure(entry, RuntimeError("Bake publication did not settle"))
-        self._retire(entry)
+            self._rollback(entry, result, error)
+        elif effects.action == "retire":
+            self._retire(entry)
 
     def _rollback(self, entry, result, error):
         callback = entry.get("rollback_callback")
-        if callback is None:
-            return error
         try:
-            callback(entry, result, error)
+            restored = callback is not None and callback(entry, result, error) is True
         except Exception as rollback_error:
-            error = ExceptionGroup("Bake rollback failed", [error, rollback_error])
-        return error
+            error = RuntimeError(
+                f"{_error_message(error)}. Restoration failed: {_error_message(rollback_error)}")
+            restored = False
+        effects = self._event(entry, bake_policy.Event("restored", successful=restored))
+        if effects.action == "retire":
+            self._failure(entry, error)
+        elif effects.action == "contain":
+            # Later edits make replaying these pixels unsafe.
+            entry.pop("bake_snapshot", None)
+            entry["recovery_error"] = "Bake image recovery required: " + _error_message(error)
+            self._notify_failure(entry, RuntimeError(entry["recovery_error"]))
+            self._contain(entry)
+
+    def _contain(self, entry):
+        try:
+            invalid, complete, blocked = entry["contain_callback"](
+                entry, RuntimeError(entry["recovery_error"]))
+        except Exception:
+            invalid = complete = blocked = False
+        effects = self._event(entry, bake_policy.Event(
+            "contained", image_invalid=invalid is True,
+            inventory_complete=complete is True, readers_blocked=blocked is True,
+        ))
+        if effects.action == "retire":
+            self._retire(entry)
+        elif effects.action == "retry":
+            self.publication_queue.append(entry)
+
+    def _retry_containment(self, entry):
+        factory = entry.get("publication_context")
+        try:
+            with nullcontext() if factory is None else factory():
+                effects = self._event(entry, bake_policy.Event("retry_containment"))
+                if effects.action == "contain":
+                    self._contain(entry)
+        except Exception:
+            # Host admission failed. Do not inspect the obsolete request, its
+            # source node or its signature to decide whether recovery is due.
+            if entry["state"].phase == "containment_pending":
+                self.publication_queue.append(entry)
+            else:
+                raise
 
     def _retry_publications(self, *, one=False):
         count = min(1, len(self.publication_queue)) if one else len(self.publication_queue)
@@ -254,12 +315,19 @@ class BakeManager:
             entry = self.publication_queue.popleft()
             if self.jobs.get(entry["node_key"]) is not entry:
                 continue
-            if self._publish(entry, entry["result"]):
+            if entry["state"].phase == "containment_pending":
+                self._retry_containment(entry)
+            elif self._publish(entry, entry["result"]):
                 self.publication_queue.append(entry)
 
     def cancel_all(self):
         """Withdraw all accepted work while retaining active helper ownership."""
         self._withdraw_all("invalidate")
+
+    def reset_recoveries(self):
+        """Detach containment retries only when Blender replaces the ID set."""
+        for entry in self.recoveries():
+            self._withdraw(entry, "reset")
 
     def _withdraw_all(self, event_kind):
         for entry in tuple(self.jobs.values()):
@@ -426,11 +494,17 @@ class BakeManager:
         if not self.closed:
             self.closed = True
             self._withdraw_all("close")
+        # The application retries this shutdown phase before scheduler teardown.
+        self._retry_publications()
+        if self.recoveries():
+            raise RuntimeError("Bake reader containment is still pending")
 
     def finish_shutdown(self):
         """Release the remaining snapshot after the capture helper has retired."""
         if not self.closed:
             raise RuntimeError("Bake shutdown has not started")
+        if self.recoveries():
+            raise RuntimeError("Bake reader containment is still pending")
         if self.active is not None and not self.active["job"].retired():
             raise RuntimeError("Bake capture job has not retired")
         for entry in tuple(self.jobs.values()):

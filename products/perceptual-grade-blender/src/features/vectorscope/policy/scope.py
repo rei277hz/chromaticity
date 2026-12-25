@@ -89,6 +89,57 @@ class State:
     scheduler: SchedulerState
 
 
+def playback_boundary(playing: bool, begin: bool, shutting_down: bool) -> Optional[bool]:
+    """Change the scene once, independently of individual editor admission."""
+    if playing == begin or begin and shutting_down:
+        return None
+    return begin
+
+
+@dataclass(frozen=True)
+class PlaybackDecision:
+    offer_capture: bool = False
+    pin_signature: Optional[str] = None
+    release: bool = False
+    error: Optional[str] = None
+
+
+def _playback_owner(scope: ScopeState, worker_generation: Optional[int]) -> bool:
+    return (
+        worker_generation is not None and worker_generation == scope.active_generation
+        and scope.desired_generation is not None and scope.source_generation is not None
+        and scope.active_source_generation == scope.source_generation
+        and scope.capture_signature is not None
+        and scope.active_capture_signature == scope.capture_signature
+    )
+
+
+def playback_admission(scope: ScopeState, cached: bool = False,
+                       worker_generation: Optional[int] = None,
+                       previous_signature: Optional[str] = None,
+                       domain_matches: bool = False, can_offer: bool = False,
+                       error: Optional[str] = None) -> PlaybackDecision:
+    """Select frozen pixels or the exact helper still producing them."""
+    failure = error if error is not None else scope.failure_error
+    if failure is not None:
+        return PlaybackDecision(release=True, error=failure)
+    if scope.desired_generation is None or scope.capture_signature is None:
+        return PlaybackDecision(release=True)
+    if cached or _playback_owner(scope, worker_generation):
+        return PlaybackDecision(pin_signature=scope.capture_signature)
+    if previous_signature is not None and domain_matches:
+        # A queued request for the newer frame must not run against this pin
+        # before the first observation of the frozen input.
+        return PlaybackDecision(release=True, pin_signature=previous_signature)
+    if can_offer and scope.queued_generation == scope.desired_generation and not scope.waiting:
+        return PlaybackDecision(offer_capture=True)
+    return PlaybackDecision(release=True)
+
+
+def playback_domain(domain_matches: bool) -> PlaybackDecision:
+    return PlaybackDecision(release=not domain_matches)
+
+
 @dataclass(frozen=True)
 class SchedulerEvent:
     kind: Literal[
@@ -202,7 +253,8 @@ def scheduler_decision(scope: ScopeState, event: SchedulerEvent) -> SchedulerDec
             and scope.queued_generation == scope.desired_generation
             and not scope.waiting
             and event.worker_generation is None
-            and event.gpu_required and event.gpu_reserved and event.capture_ready
+            # An offer still goes through the scheduler's fallible ready check.
+            and event.gpu_required and event.gpu_reserved
         )
         return SchedulerDecision(dispatch_playback_capture=queued)
     raise ValueError("Unknown Vectorscope scheduler event")
@@ -229,6 +281,7 @@ class Event:
     allow_lagging: bool = True
     resume: bool = False
     playback_active: bool = False
+    offered_generation: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -508,6 +561,12 @@ def step(state: State, event: Event) -> Transition:
                 and event.ticket_generation != scope.queued_generation
             )
             return Transition(state, Effects(remove_queue=remove_queue))
+        if event.playback_active:
+            opening = event.offered_generation == event.ticket_generation
+            frozen = (event.cache_available and event.capture_signature is not None
+                      and event.capture_signature == scope.capture_signature)
+            if not opening and not frozen:
+                return Transition(state, Effects(release_playback=True))
         scope = replace(
             scope,
             active_generation=event.ticket_generation,
@@ -596,6 +655,13 @@ def step(state: State, event: Event) -> Transition:
             and event.analysis_signature != scope.analysis_signature
         )
         queued_generation = None if remove_queue else scope.queued_generation
+        retain_samples = resume or (event.success and same_source)
+        # A failed helper cannot be replaced during playback. Revoke an
+        # empty pin even when a newer revision suppresses its error.
+        release_playback = (
+            event.playback_active and _playback_owner(scope, event.ticket_generation)
+            and not (event.cache_available or retain_samples)
+        )
         scope = replace(
             scope,
             active_generation=None,
@@ -615,7 +681,8 @@ def step(state: State, event: Event) -> Transition:
                 remove_queue=remove_queue,
                 enqueue=resume,
                 publish=decision.publish,
-                retain_samples=resume or (event.success and same_source),
+                retain_samples=retain_samples,
+                release_playback=release_playback,
             ),
         )
 

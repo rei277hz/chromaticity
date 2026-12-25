@@ -795,6 +795,56 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
         )
         assert_readers(tree, original_target_path, node.exposure)
 
+        # A successful error presentation has no dispatch failures. Neither it
+        # nor a lost record is positive evidence of a current replacement.
+        for failure in ("fallback", "missing_record"):
+            def empty_drain(candidates):
+                candidate, = candidates
+                assert not drain(candidates)
+                if failure == "fallback":
+                    assert not nodes._block_nodes(candidates, RuntimeError("injected fallback"))
+                    assert candidate.get(nodes._NODE_ERROR)
+                else:
+                    nodes._forget_node_pointer(candidate.as_pointer())
+                return ()
+
+            nodes._drain_preparations = empty_drain
+            try:
+                try:
+                    nodes.convert_grade_node(node, "DATABLOCK")
+                except Exception as error:
+                    assert "kernel_current" in _exception_text(error), error
+                else:
+                    raise AssertionError(f"Grade conversion accepted {failure}")
+            finally:
+                nodes._drain_preparations = drain
+            _assert_original_animation(
+                nodes, tree, node, original, values, links, action, slot, driver_state,
+            )
+            assert_readers(tree, original_target_path, node.exposure)
+
+        migrate = animation_type.remove_grade_drivers
+
+        def invalidate_output(animation):
+            migrate(animation)
+            name = nodes.OUTPUT_INPUTS["limit_to_gamut"]
+            animation.replacement.inputs[name].hide = False
+
+        animation_type.remove_grade_drivers = invalidate_output
+        try:
+            try:
+                nodes.convert_grade_node(node, "DATABLOCK")
+            except RuntimeError as error:
+                assert "output_bound" in str(error), error
+            else:
+                raise AssertionError("Conversion deleted the source after Output drift")
+        finally:
+            animation_type.remove_grade_drivers = migrate
+        _assert_original_animation(
+            nodes, tree, node, original, values, links, action, slot, driver_state,
+        )
+        assert_readers(tree, original_target_path, node.exposure)
+
         remove_source = nodes._remove_conversion_source
 
         def fail_before_source_removal(owner_tree, source_node):
@@ -901,9 +951,105 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
                 tree.nodes.remove(candidate)
 
 
+def _incomplete_conversion(nodes, *, unknown_removal):
+    """Preserve recoverable owners and backup curves when restoration is unsafe."""
+    module = importlib.import_module(nodes.NodeAnimationConversion.__module__)
+    tree = bpy.data.node_groups.new("Grade conversion recovery", nodes.SHADER_TREE)
+    source = nodes.create_per_node_node(tree)
+    source.driver_add("exposure").driver.expression = "frame * 0.1"
+    source.driver_add("cr_balance").driver.expression = "frame * 0.2"
+    names = {source.path_from_id("exposure"), source.path_from_id("cr_balance")}
+    remove = nodes._remove_conversion_source
+    present = nodes._conversion_source_present
+    restore_driver = module._restore_conversion_driver
+    attempted = False
+
+    def refuse_removal(_tree, _source):
+        nonlocal attempted
+        attempted = True
+        raise RuntimeError("injected source removal failure")
+
+    def observe(owner_tree, pointer):
+        if attempted and unknown_removal:
+            raise RuntimeError("injected source observation failure")
+        return present(owner_tree, pointer)
+
+    def fail_restoration(destination, backup):
+        if backup.data_path.endswith(".exposure"):
+            raise RuntimeError("injected source driver recovery failure")
+        restore_driver(destination, backup)
+
+    nodes._remove_conversion_source = refuse_removal
+    nodes._conversion_source_present = observe
+    module._restore_conversion_driver = fail_restoration
+    try:
+        try:
+            nodes.convert_grade_node(source, "DATABLOCK")
+        except Exception as error:
+            details = _exception_text(error)
+            assert "injected source removal failure" in details, details
+            expected = ("injected source observation failure" if unknown_removal
+                        else "injected source driver recovery failure")
+            assert expected in details, details
+        else:
+            raise AssertionError("Incomplete conversion reported success")
+    finally:
+        nodes._remove_conversion_source = remove
+        nodes._conversion_source_present = present
+        module._restore_conversion_driver = restore_driver
+    assert attempted and len(tree.nodes) == 2
+    replacement, = (item for item in tree.nodes if item != source)
+    grade = replacement.pg_grade
+    assert grade is not None
+    assert all(item.get(nodes._NODE_ERROR) for item in tree.nodes)
+    nodes._cleanup_conversion_backups()
+    backup, = (group for group in bpy.data.node_groups if group.get(module._BACKUP_TAG))
+    assert backup.use_fake_user and not backup.get(module._BACKUP_SAFE_TAG)
+    assert {curve.data_path for curve in backup.animation_data.drivers} == names
+    for item in tuple(tree.nodes):
+        tree.nodes.remove(item)
+    bpy.data.node_groups.remove(tree)
+    bpy.data.node_groups.remove(grade)
+    bpy.data.node_groups.remove(backup)
+
+
+def _withheld_conversion_effect(nodes):
+    module = importlib.import_module(nodes.NodeAnimationConversion.__module__)
+    step = module.policy.step
+    calls = []
+
+    def withhold(state, event):
+        next_state, effect = step(state, event)
+        if effect.action == "remove":
+            return next_state, module.policy.Effects()
+        return next_state, effect
+
+    def perform(action):
+        calls.append(action)
+        return dict(settings_match=True, kernel_current=True, output_bound=True,
+                    connections_match=True, animation_matches=True)
+
+    module.policy.step = withhold
+    try:
+        try:
+            module.run_conversion(
+                {action: lambda action=action: perform(action)
+                 for action in ("stage", "migrate", "remove")},
+                lambda: True,
+            )
+        except RuntimeError as error:
+            assert "authorized no operation" in str(error), error
+        else:
+            raise AssertionError("Conversion continued without deletion authority")
+    finally:
+        module.policy.step = step
+    assert calls == ["stage", "migrate"], calls
+
+
 def run(nodes, assert_grade_current):
     _multi_input_snapshot(nodes)
     _backup_cleanup(nodes)
+    _withheld_conversion_effect(nodes)
     scene = bpy.context.scene
     old_frame, old_subframe = scene.frame_current, scene.frame_subframe
     old_compositor = scene.compositing_node_group
@@ -920,6 +1066,8 @@ def run(nodes, assert_grade_current):
             _animated_snapshot(nodes, tree, assert_grade_current)
             _retired_receipt(nodes, tree, assert_grade_current)
         _transaction_failure_cases(nodes, material, assert_grade_current)
+        _incomplete_conversion(nodes, unknown_removal=False)
+        _incomplete_conversion(nodes, unknown_removal=True)
     finally:
         obj.active_material = old_material
         scene.compositing_node_group = old_compositor

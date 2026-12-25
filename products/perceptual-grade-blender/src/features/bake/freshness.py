@@ -87,7 +87,10 @@ class BakeSources:
         return tuple(sorted(facts.values()))
 
     def bind(self, node_key, dependencies):
-        snapshot = self.snapshot(dependencies)
+        return self.bind_snapshot(node_key, self.snapshot(dependencies))
+
+    def bind_snapshot(self, node_key, snapshot):
+        """Restore a binding without sampling newer generations or dirty flags."""
         # Do not retire/recreate shared generations while replacing a binding.
         previous = self.bindings.get(node_key, ())
         self.bindings[node_key] = snapshot

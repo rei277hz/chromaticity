@@ -67,7 +67,7 @@
       "lets": {
         "transition": "step(State('publishing', 'a'), Event('published', current_signature='a', successful=False, error='upload failed'))"
       },
-      "assert": "transition[0].phase == 'terminal' and transition[1].action == 'rollback' and transition[1].error == 'upload failed'"
+      "assert": "transition[0].phase == 'restoring' and transition[1].action == 'rollback' and transition[1].error == 'upload failed'"
     },
     {
       "name": "activation_failure_authorizes_rollback",
@@ -75,7 +75,77 @@
       "lets": {
         "transition": "step(State('activating', 'a'), Event('activated', current_signature='a', successful=False, error='activation failed'))"
       },
-      "assert": "transition[0].phase == 'terminal' and transition[1].action == 'rollback' and transition[1].error == 'activation failed'"
+      "assert": "transition[0].phase == 'restoring' and transition[1].action == 'rollback' and transition[1].error == 'activation failed'"
+    },
+    {
+      "name": "changed_or_unobserved_inputs_force_rollback",
+      "variables": {
+        "signature": "Optional[str]"
+      },
+      "lets": {
+        "published": "step(State('publishing', 'a'), Event('published', current_signature=signature, successful=True))",
+        "activated": "step(State('activating', 'a'), Event('activated', current_signature=signature, successful=True))"
+      },
+      "assert": "signature == 'a' or (published[0] == State('restoring') and published[1].action == 'rollback' and activated[0] == State('restoring') and activated[1].action == 'rollback')"
+    },
+    {
+      "name": "restoration_requires_explicit_success",
+      "variables": {
+        "success": "bool"
+      },
+      "lets": {
+        "result": "step(State('restoring'), Event('restored', successful=success))"
+      },
+      "assert": "result == ((State('terminal'), Effects('retire')) if success else (State('containing'), Effects('contain')))"
+    },
+    {
+      "name": "containment_requires_all_readers_and_invalid_image",
+      "variables": {
+        "invalid": "bool",
+        "complete": "bool",
+        "blocked": "bool"
+      },
+      "lets": {
+        "result": "step(State('containing'), Event('contained', image_invalid=invalid, inventory_complete=complete, readers_blocked=blocked))"
+      },
+      "assert": "result == ((State('terminal'), Effects('retire')) if invalid and complete and blocked else (State('containment_pending'), Effects('retry')))"
+    },
+    {
+      "name": "recovery_cannot_republish_or_repeat_rollback",
+      "variables": {
+        "state": "State",
+        "event": "Event"
+      },
+      "lets": {
+        "result": "step(state, event)"
+      },
+      "assert": "state.phase not in ('restoring', 'containing', 'containment_pending') or (result[1].action in (None, 'retire', 'contain', 'retry', 'discard') and (result[1].action != 'discard' or event.kind == 'reset') and (result[1].action != 'retire' or (state.phase == 'restoring' and event.kind == 'restored' and event.successful) or (state.phase == 'containing' and event.kind == 'contained' and event.image_invalid and event.inventory_complete and event.readers_blocked)))"
+    },
+    {
+      "name": "only_lifecycle_reset_discards_pending_containment",
+      "variables": {
+        "event": "Event"
+      },
+      "lets": {
+        "result": "step(State('containment_pending'), event)"
+      },
+      "assert": "result == ((State('terminal'), Effects('discard')) if event.kind == 'reset' else ((State('containing'), Effects('contain')) if event.kind == 'retry_containment' else (State('containment_pending'), Effects())))"
+    },
+    {
+      "name": "image_validity_requires_verified_metadata_and_clean_pack",
+      "variables": {
+        "packed": "bool",
+        "verified": "bool"
+      },
+      "assert": "publish_image_validity(packed, verified) == (packed and verified)"
+    },
+    {
+      "name": "restoration_needs_an_unchanged_source_baseline",
+      "variables": {
+        "matches": "Optional[bool]",
+        "pending": "bool"
+      },
+      "assert": "restored_source_stale(matches, pending) == (pending or matches is None or not matches)"
     },
     {
       "name": "input_change_cancels_running_request",
@@ -197,6 +267,17 @@
   ],
   "witnesses": [
     {
+      "name": "failed_restoration_retries_only_containment",
+      "lets": {
+        "failed": "step(State('activating', 'a'), Event('activated', successful=False))",
+        "restore": "step(failed[0], Event('restored', successful=False))",
+        "incomplete": "step(restore[0], Event('contained', image_invalid=True, readers_blocked=True))",
+        "retry": "step(incomplete[0], Event('retry_containment'))",
+        "done": "step(retry[0], Event('contained', image_invalid=True, inventory_complete=True, readers_blocked=True))"
+      },
+      "assert": "failed[1].action == 'rollback' and restore[1].action == 'contain' and incomplete[1].action == 'retry' and retry[1].action == 'contain' and done == (State('terminal'), Effects('retire'))"
+    },
+    {
       "name": "request_runs_and_publishes",
       "variables": {},
       "lets": {
@@ -219,6 +300,69 @@
     }
   ],
   "mutations": [
+    {
+      "name": "retire_failed_restoration",
+      "function": "step",
+      "target": "(State('terminal'), Effects('retire')) if event.successful else (State('containing'), Effects('contain'))",
+      "replacement": "(State('terminal'), Effects('retire'))",
+      "detects": [
+        "property.restoration_requires_explicit_success"
+      ]
+    },
+    {
+      "name": "ignore_incomplete_reader_inventory",
+      "function": "step",
+      "target": "event.image_invalid and event.inventory_complete and event.readers_blocked",
+      "replacement": "event.image_invalid and event.readers_blocked",
+      "detects": [
+        "property.containment_requires_all_readers_and_invalid_image"
+      ]
+    },
+    {
+      "name": "skip_failed_reader_blocks",
+      "function": "step",
+      "target": "event.image_invalid and event.inventory_complete and event.readers_blocked",
+      "replacement": "event.image_invalid and event.inventory_complete",
+      "detects": [
+        "property.containment_requires_all_readers_and_invalid_image"
+      ]
+    },
+    {
+      "name": "allow_valid_image_after_failed_rollback",
+      "function": "step",
+      "target": "event.image_invalid and event.inventory_complete and event.readers_blocked",
+      "replacement": "event.inventory_complete and event.readers_blocked",
+      "detects": [
+        "property.containment_requires_all_readers_and_invalid_image"
+      ]
+    },
+    {
+      "name": "discard_recovery_on_close",
+      "function": "step",
+      "target": "event.kind == \"reset\"",
+      "replacement": "event.kind in (\"reset\", \"close\")",
+      "detects": [
+        "property.only_lifecycle_reset_discards_pending_containment"
+      ]
+    },
+    {
+      "name": "forget_pending_source_edit_on_restoration",
+      "function": "restored_source_stale",
+      "target": "pending or baseline_matches is None or not baseline_matches",
+      "replacement": "baseline_matches is None or not baseline_matches",
+      "detects": [
+        "property.restoration_needs_an_unchanged_source_baseline"
+      ]
+    },
+    {
+      "name": "skip_metadata_verification",
+      "function": "publish_image_validity",
+      "target": "packed_clean and metadata_verified",
+      "replacement": "packed_clean",
+      "detects": [
+        "property.image_validity_requires_verified_metadata_and_clean_pack"
+      ]
+    },
     {
       "name": "skip_current_signature_check",
       "function": "_current",

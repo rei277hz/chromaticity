@@ -14,26 +14,35 @@ class RenderPreflightPolicyTests(unittest.TestCase):
         state, effects = step(self.waiting, Event(
             "published", scene_identity=self.scene_identity,
             frame=self.frame, subframe=self.subframe,
-            signature="grade-17", published_signature="grade-17",
+            signature="grade-17", published_signature="grade-17", inventory_complete=True,
         ))
         self.assertEqual(state, State(
             "released", self.scene_identity, self.frame, self.subframe,
         ))
         self.assertEqual(effects, Effects("release"))
 
+    def test_matching_partial_inventories_are_insufficient(self):
+        state, effects = step(self.waiting, Event(
+            "published", self.scene_identity, self.frame, self.subframe,
+            signature="partial", published_signature="partial",
+        ))
+        self.assertEqual(state.phase, "failed")
+        self.assertEqual(effects.action, "fail")
+        self.assertIn("inventory", effects.error)
+
     def test_observed_scene_frame_or_subframe_mismatch_fails_closed(self):
         for event in (
             Event("published", signature="grade-17",
-                  published_signature="grade-17"),
+                  published_signature="grade-17", inventory_complete=True),
             Event("published", scene_identity=21, frame=self.frame,
                   subframe=self.subframe, signature="grade-17",
-                  published_signature="grade-17"),
+                  published_signature="grade-17", inventory_complete=True),
             Event("published", scene_identity=self.scene_identity,
                   frame=18, subframe=self.subframe, signature="grade-18",
-                  published_signature="grade-18"),
+                  published_signature="grade-18", inventory_complete=True),
             Event("published", scene_identity=self.scene_identity,
                   frame=self.frame, subframe="0x1.0p-1",
-                  signature="grade-17", published_signature="grade-17"),
+                  signature="grade-17", published_signature="grade-17", inventory_complete=True),
         ):
             state, effects = step(self.waiting, event)
             self.assertEqual(state.phase, "failed")
@@ -43,7 +52,7 @@ class RenderPreflightPolicyTests(unittest.TestCase):
         for event in (
             Event("published", scene_identity=self.scene_identity,
                   frame=self.frame, subframe=self.subframe,
-                  signature="grade-17", published_signature="old-grade"),
+                  signature="grade-17", published_signature="old-grade", inventory_complete=True),
             Event("failed", error="publish failed"),
         ):
             state, effects = step(self.waiting, event)

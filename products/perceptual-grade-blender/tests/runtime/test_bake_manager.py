@@ -10,7 +10,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 import numpy as np
@@ -73,6 +73,7 @@ class BakeManagerTests(unittest.TestCase):
             archive.extractall(package)
         sys.path.insert(0, cls.directory.name)
         cls.module = importlib.import_module("bake_manager_test.features.bake.manager")
+        cls.controller = importlib.import_module("bake_manager_test.features.bake.controller")
         cls.worker = importlib.import_module("bake_manager_test.features.bake.worker")
         cls.capture_host = importlib.import_module("bake_manager_test.runtime.capture_host")
         cls.capture_snapshot = importlib.import_module("bake_manager_test.runtime.capture_snapshot")
@@ -134,11 +135,15 @@ class BakeManagerTests(unittest.TestCase):
                  "scene": "Scene", "domain": "IMAGE"}
         publish = callbacks.pop("publish_callback", lambda *_args: self.events.append("publish"))
         callbacks.setdefault("activate_callback", lambda *_args: self.events.append("activate"))
-        callbacks.setdefault("rollback_callback", lambda *_args: self.events.append("rollback"))
+        callbacks.setdefault("rollback_callback", self.rollback)
         callbacks.setdefault("failure_callback", lambda *_args: self.events.append("failure"))
         callbacks.setdefault("publication_context", self.admission)
         self.manager.request(node, route, publish, self.current, **callbacks)
         return self.manager.jobs[node.as_pointer()]
+
+    def rollback(self, *_args):
+        self.events.append("rollback")
+        return True
 
     def complete(self, job=None, result=None):
         job = self.backend.jobs[-1] if job is None else job
@@ -571,6 +576,7 @@ class BakeManagerTests(unittest.TestCase):
         def rollback(*_args):
             self.assertTrue(self.admitted)
             self.events.append("rollback")
+            return True
 
         self.request(self.node(1), publish_callback=publish,
                      activate_callback=activate, rollback_callback=rollback)
@@ -589,6 +595,7 @@ class BakeManagerTests(unittest.TestCase):
         def rollback(*_args):
             self.assertTrue(self.admitted)
             self.events.append("rollback")
+            return True
 
         self.request(self.node(1), publish_callback=publish, rollback_callback=rollback)
         self.manager.poll()
@@ -604,6 +611,270 @@ class BakeManagerTests(unittest.TestCase):
         self.manager.poll()
         self.complete()
         self.assertEqual(self.events, ["publish", "activate", "rollback", "failure"])
+
+    def test_unexpected_signature_exceptions_do_not_strand_or_skip_rollback(self):
+        for index, phase in enumerate(("queued", "publishing", "activating"), 1):
+            with self.subTest(phase=phase):
+                self.events.clear()
+                entry = self.request(self.node(index))
+
+                def observe(*args):
+                    if entry["state"].phase == phase:
+                        raise KeyError("missing route")
+                    return self.current(*args)
+
+                entry["current_signature"] = observe
+                self.manager.poll()
+                if phase != "queued":
+                    self.complete()
+                    self.assertEqual(self.events[-2:], ["rollback", "failure"])
+                    self.assertEqual("activate" in self.events, phase == "activating")
+                else:
+                    self.assertFalse(self.events)
+                self.assertFalse(entry["root"].exists())
+                self.assertFalse(self.manager.jobs)
+
+    def fail_restore(self, contain):
+        def rollback(*_args):
+            self.events.append("rollback")
+            raise RuntimeError("restore failed")
+
+        entry = self.request(self.node(1), activate_callback=lambda *_args: False,
+                             rollback_callback=rollback, contain_callback=contain)
+        entry["bake_snapshot"] = object()
+        self.manager.poll()
+        self.complete()
+        self.assertNotIn("bake_snapshot", entry)
+        self.assertEqual(entry["state"].phase, "containment_pending")
+        return entry
+
+    def test_containment_retry_uses_fresh_admission_and_never_replays_pixels(self):
+        receipts = iter(((False, True, True), (True, True, False),
+                         (True, False, True), (True, True, True)))
+
+        def contain(*_args):
+            self.assertTrue(self.admitted)
+            self.events.append("contain")
+            return next(receipts)
+
+        entry = self.fail_restore(contain)
+        self.assertFalse(self.manager.withdraw(1))
+        self.assertTrue(entry["root"].exists())
+        entry["current_signature"] = lambda *_args: self.events.append("obsolete")
+        self.busy = True
+        self.assertTrue(self.manager.poll(one_phase=True))
+        self.busy = False
+        self.assertTrue(self.manager.poll(one_phase=True))
+        self.assertTrue(self.manager.poll(one_phase=True))
+        self.assertFalse(self.manager.poll(one_phase=True))
+        self.assertEqual(self.admission_attempts, 5)
+        self.assertEqual(self.events, ["publish", "rollback", "failure"] + ["contain"] * 4)
+        self.assertFalse(entry["root"].exists())
+
+    def test_reset_drops_only_obsolete_containment_without_reading_old_ids(self):
+        entry = self.fail_restore(lambda *_args: (False, False, False))
+        entry["node"] = object()
+        self.manager.cancel_all()
+        self.assertEqual(self.manager.recoveries(), (entry,))
+        self.manager.reset_recoveries()
+        self.assertFalse(self.manager.poll())
+        self.assertFalse(self.manager.jobs)
+        self.assertFalse(entry["root"].exists())
+
+    def test_shutdown_waits_for_containment_before_closing_scheduler(self):
+        receipts = iter(((True, True, False), (True, True, True)))
+        entry = self.fail_restore(lambda *_args: next(receipts))
+        self.busy = True
+        with self.assertRaisesRegex(RuntimeError, "containment"):
+            self.manager.begin_shutdown()
+        with self.assertRaisesRegex(RuntimeError, "containment"):
+            self.manager.finish_shutdown()
+        self.assertTrue(entry["root"].exists())
+        self.busy = False
+        self.manager.begin_shutdown()
+        self.manager.finish_shutdown()
+        self.assertFalse(self.manager.jobs)
+        self.assertFalse(entry["root"].exists())
+
+    def test_withheld_containment_effect_cannot_block_or_retire(self):
+        policy = self.module.bake_policy
+        step = policy.step
+
+        def suppress(state, event):
+            state, effects = step(state, event)
+            return state, policy.Effects() if effects.action == "contain" else effects
+
+        entry = self.request(self.node(1), activate_callback=lambda *_args: False,
+                             rollback_callback=lambda *_args: False,
+                             contain_callback=lambda *_args: self.events.append("contain"))
+        self.manager.poll()
+        with patch.object(policy, "step", side_effect=suppress):
+            self.complete()
+        self.assertEqual(self.events, ["publish"])
+        self.assertEqual(self.manager.recoveries(), (entry,))
+        self.assertTrue(entry["root"].exists())
+
+    def controller_for(self, inventory, block):
+        controller = self.controller.BakeController(
+            None, gate=None, nodes=None, prepare_kernels=None, wrapper=lambda _node: None,
+            ensure_wrapper=None, synchronize_output=None, live_error=None,
+            fail_output=None, block_nodes=block, timer_callback=None,
+            reader_inventory=inventory,
+        )
+        controller.manager = self.manager
+        return controller
+
+    def test_missing_reader_requires_a_complete_inventory(self):
+        controller = self.controller_for(None, None)
+        controller.pending_invalidations.add(1)
+        controller.pending_reconciliations.add(1)
+        controller.nodes = Mock(side_effect=(self.controller.PublicationDeferred("partial"), ()))
+        self.assertEqual(controller._scheduler_reconcile_advance(1), 0.02)
+        self.assertIn(1, controller.pending_invalidations)
+        self.assertIn(1, controller.pending_reconciliations)
+        self.assertIsNone(controller._scheduler_reconcile_advance(1))
+        self.assertNotIn(1, controller.pending_invalidations)
+        self.assertNotIn(1, controller.pending_reconciliations)
+
+    def test_partial_inventory_and_schema_failure_still_block_all_known_readers(self):
+        image = {self.controller.BAKE_IMAGE_SCHEMA: self.controller.BAKE_SCHEMA}
+        first, second, third = (self.node(key) for key in range(1, 4))
+        for reader in (first, second, third):
+            reader.bl_idname = "PGShaderGrade"
+            reader.pg_bake_image = image
+        entry = {"node": first, "bake_image": image,
+                 "bake_reader_snapshots": ((first, True, None), (third, True, None))}
+
+        def block(nodes, _error):
+            pointer = nodes[0].as_pointer()
+            self.events.append(pointer)
+            if pointer == 2:
+                raise RuntimeError("block raised")
+            return (RuntimeError("block failed"),) if pointer == 1 else ()
+
+        controller = self.controller_for(lambda: ((second,), (RuntimeError("unreadable"),)), block)
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            controller._require_readers(image, first)
+        with patch.object(self.controller, "write_metadata", side_effect=RuntimeError("read only")):
+            result = controller._contain(entry, RuntimeError("rollback"))
+        self.assertEqual(result, (False, False, False))
+        self.assertEqual(self.events, [2, 1, 3])
+        self.events.clear()
+        controller.reader_inventory = lambda: ((first, second, third), ())
+        result = controller._contain(entry, RuntimeError("rollback"))
+        self.assertEqual(result, (True, True, False))
+        self.assertEqual(self.events, [1, 2, 3])
+
+    def test_pending_recovery_prevents_publication_selection_and_preflight(self):
+        controller = self.controller_for(None, None)
+        entry = self.fail_restore(lambda *_args: (False, True, True))
+        node = entry["node"]
+        node.bl_idname = "PGShaderGrade"
+        node.pg_bake_image = entry["bake_image"] = object()
+        with patch.object(self.controller.bake_graph, "image_valid", return_value=True):
+            self.assertFalse(controller.image_valid(node))
+            self.assertFalse(controller.image_poll(node, node.pg_bake_image))
+            with self.assertRaisesRegex(RuntimeError, "recovery"):
+                controller.request(node, None)
+            with self.assertRaisesRegex(RuntimeError, "recovery"):
+                controller.require_contained()
+            with self.assertRaisesRegex(RuntimeError, "recovery"):
+                controller.require_contained((node,))
+            other = SimpleNamespace(bl_idname="PGShaderGrade", pg_bake_image=object())
+            controller.require_contained((other,))
+            native = SimpleNamespace(image=node.pg_bake_image, get=lambda _name: True)
+            controller.wrapper = lambda _node: SimpleNamespace(nodes=(native,))
+            with self.assertRaisesRegex(RuntimeError, "recovery"):
+                controller.require_contained((other,))
+            controller.clear()
+            controller.require_contained()
+            self.assertTrue(controller.image_valid(node))
+
+    def test_metadata_must_be_verified_before_schema_is_restored(self):
+        class Image(dict):
+            packed_file = object()
+            is_dirty = False
+
+            def update(self):
+                pass
+
+        controller = self.controller_for(None, None)
+        image = Image()
+        schema = self.controller.BAKE_IMAGE_SCHEMA
+        entries = ((image, schema, self.controller.BAKE_SCHEMA), (image, "width", 2))
+        with patch.object(self.controller, "write_metadata", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "verification"):
+                controller._publish_metadata(image, entries)
+        self.assertNotIn(schema, image)
+        image.is_dirty = True
+        with self.assertRaisesRegex(RuntimeError, "verification"):
+            controller._publish_metadata(image, entries)
+        self.assertNotIn(schema, image)
+        image.is_dirty = False
+        with patch.object(self.module.bake_policy, "publish_image_validity", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "verification"):
+                controller._publish_metadata(image, entries)
+        self.assertNotIn(schema, image)
+        controller._publish_metadata(image, entries)
+        self.assertIn(schema, image)
+        controller._invalidate_image(image)
+        self.assertNotIn(schema, image)
+
+    def test_failed_first_bake_revokes_new_image_before_detaching_even_if_shared(self):
+        class Image(dict):
+            users = 1
+
+        schema = self.controller.BAKE_IMAGE_SCHEMA
+        image = Image({schema: self.controller.BAKE_SCHEMA})
+        node, other = self.node(1), self.node(2)
+        for reader in node, other:
+            reader.bl_idname = "PGShaderGrade"
+            reader.pg_bake_image = image
+        controller = self.controller_for(lambda: ((node, other), ()), None)
+        entry = {"bake_created_image": True, "bake_image": image,
+                 "node": node, "node_key": 1, "bake_receipt_snapshot": ()}
+
+        def detach(reader, _value):
+            self.assertNotIn(schema, image)
+            reader.pg_bake_image = None
+
+        with patch.object(controller, "_set_image", side_effect=detach), \
+                patch.object(controller, "set_mode"), patch.object(controller, "_restore_tracking"), \
+                self.assertRaisesRegex(RuntimeError, "release all readers"):
+            controller._rollback(entry, None, RuntimeError("failed"))
+        self.assertIsNone(node.pg_bake_image)
+        self.assertIs(other.pg_bake_image, image)
+        self.assertNotIn(schema, image)
+
+    def test_restore_tracking_retains_pending_invalidation_or_warns_without_baseline(self):
+        controller = self.controller_for(None, None)
+        node = {}
+        controller.write_receipt(node, "old")
+        original = SimpleNamespace(session_uid=52)
+        previous = controller.sources.bind(1, (original,))
+        controller.sources.bind(1, ())
+        entry = {"node": node, "node_key": 1, "bake_binding": previous,
+                 "bake_pending_invalidation": True}
+        controller._restore_tracking(entry)
+        self.assertIn(1, controller.pending_invalidations)
+        receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertTrue(receipt.source_invalidated)
+        self.assertEqual(controller.sources.bindings[1], previous)
+        controller.write_receipt(node, "old")
+        entry["bake_pending_invalidation"] = False
+        controller.pending_invalidations.clear()
+        controller._restore_tracking(entry)
+        receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertFalse(receipt.source_invalidated)
+        self.assertEqual(controller.sources.invalidate((original,)), {1})
+        controller._restore_tracking(entry)
+        receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertTrue(receipt.source_invalidated)
+        controller.write_receipt(node, "old")
+        entry["bake_binding"] = None
+        controller._restore_tracking(entry)
+        receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertTrue(receipt.source_invalidated)
 
     def test_cancel_all_discards_ready_and_queued_and_waits_for_active_retirement(self):
         ready = self.request(self.node(1))

@@ -24,6 +24,7 @@ class Event:
     signature: Optional[str] = None
     published_signature: Optional[str] = None
     error: Optional[str] = None
+    inventory_complete: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,10 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
         return failed, Effects("fail", error)
     if event.kind != "published":
         return state, Effects()
+    if not event.inventory_complete:
+        error = "Incomplete Grade inventory during render preflight"
+        return (State("failed", state.scene_identity, state.frame, state.subframe, error),
+                Effects("fail", error))
     if (event.scene_identity != state.scene_identity
             or event.frame != state.frame or event.subframe != state.subframe):
         error = "Render preflight observation changed"
