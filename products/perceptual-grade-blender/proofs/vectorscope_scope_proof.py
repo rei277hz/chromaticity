@@ -1,10 +1,19 @@
-from invariant_spec import machine, claim, witness, assume, mutation, change
+from typing import Optional
+
+from invariant_spec import machine, invariant, claim, witness, assume, mutation, change
 from src.features.vectorscope.policy.scope import (
     ScopeState,
     State,
     playback_boundary,
     PlaybackDecision,
-    _playback_owner,
+    _capture_owner,
+    CaptureObservation,
+    acquire,
+    handoff,
+    accept_pixels,
+    appearance_generation,
+    drag_binding,
+    drag_action,
     playback_admission,
     playback_domain,
     SchedulerEvent,
@@ -22,6 +31,170 @@ from src.features.vectorscope.policy.scope import (
 
 
 machine(State, Event, step, initializers=(initial_state,))
+
+
+@invariant
+def active_capture_holds_its_turn(state: State) -> bool:
+    return (
+        (
+            state.scope.queued_generation is None
+            or state.scope.queued_generation <= state.scope.generation
+        )
+        and (
+            state.scope.desired_generation is None
+            or state.scope.desired_generation <= state.scope.generation
+        )
+        and (
+            state.scope.active_generation is None
+            or state.scheduler.busy
+            and state.scope.active_generation <= state.scope.generation
+        )
+    )
+
+
+@claim
+def live_acquisition_requires_unchanged_inputs(
+    scope: ScopeState,
+    generation: int,
+    epoch: int,
+    observed: CaptureObservation,
+) -> None:
+    assert acquire(scope, generation, epoch, observed) == (
+        scope.active_generation == generation
+        and scope.desired_generation is not None
+        and scope.source_generation is not None
+        and scope.active_source_generation == scope.source_generation
+        and scope.capture_signature == observed.signature
+        and scope.active_capture_signature == observed.signature
+        and observed.epoch == epoch
+        and observed.same_inputs
+        and observed.upstream_ready
+    )
+
+
+@claim
+def handoff_requires_both_receipts(
+    before: CaptureObservation, after: CaptureObservation, epoch: int
+) -> None:
+    queued = step(
+        initial_state(), Event("request", capture_signature="image", source_signature="input")
+    )
+    scheduled = step(queued.state, Event("schedule", ticket_generation=1))
+    expected = CaptureObservation("image", epoch, True, True)
+    assert scheduled.effects.start
+    assert handoff(scheduled.state.scope, 1, epoch, before, after) == (
+        before == expected and after == expected
+    )
+
+
+@claim
+def withdrawn_acquisition_cannot_feed_reopened_scope(epoch: int) -> None:
+    same = Event("request", capture_signature="image", source_signature="input")
+    queued = step(initial_state(), same)
+    active = step(queued.state, Event("schedule", ticket_generation=1))
+    read = CaptureObservation("image", epoch, True, True)
+    released = step(active.state, Event("release"))
+    reopened = step(released.state, same)
+    retired = step(reopened.state, Event("deferred", ticket_generation=1, resume=True))
+    retry = step(retired.state, Event("schedule", ticket_generation=2))
+    assert acquire(active.state.scope, 1, epoch, read)
+    assert not handoff(reopened.state.scope, 1, epoch, read, read)
+    assert not accept_pixels(reopened.state.scope, 1, epoch, epoch, "image", True)
+    assert retry.effects.start and acquire(retry.state.scope, 2, epoch, read)
+    assert not handoff(retry.state.scope, 1, epoch, read, read)
+
+
+@claim
+def publication_requires_live_epoch_or_matching_pin(
+    epoch: int,
+    live: Optional[int],
+    pin: Optional[str],
+    lagging: bool,
+) -> None:
+    queued = step(
+        initial_state(), Event("request", capture_signature="image", source_signature="input")
+    )
+    active = step(queued.state, Event("schedule", ticket_generation=1))
+    assert accept_pixels(active.state.scope, 1, epoch, live, pin, lagging) == (
+        pin == "image" or pin is None and epoch == live
+    )
+
+
+@claim
+def release_during_helper_start_cancels_late_job() -> None:
+    queued = step(
+        initial_state(), Event("request", capture_signature="image", source_signature="input")
+    )
+    active = step(queued.state, Event("schedule", ticket_generation=1))
+    released = step(active.state, Event("release"))
+    started = step(released.state, Event("started", ticket_generation=1))
+    assert started.effects.cancel and started.state.scheduler.busy
+    assert not started.effects.publish and not started.effects.retain_samples
+
+
+@claim
+def tone_plots_share_only_matching_analysis_generations(
+    generation: int, capture: str, source: str, epoch: int, analysis: str
+) -> None:
+    first = step(
+        initial_state(),
+        Event(
+            "request",
+            capture_signature="image",
+            source_signature="source",
+            analysis_signature="first",
+        ),
+    )
+    latest = step(
+        first.state,
+        Event(
+            "request",
+            capture_signature="image",
+            source_signature="source",
+            analysis_signature="latest",
+        ),
+    )
+    result = appearance_generation(latest.state.scope, generation, capture, source, epoch, analysis)
+    valid = generation <= 2 and capture == "image" and source == "source" and epoch == 1
+    assert result == ((2 if analysis == "latest" else generation) if valid else None)
+
+
+@claim
+def displaced_drag_cannot_end_its_replacement(token: Optional[int]) -> None:
+    assert drag_action("release", False, token) is None
+    assert drag_action("edit", False, token, True, True) is None
+    assert drag_action("cancel", False, token) is None
+    assert drag_action("began", False, token) == ("retire" if token is not None else None)
+
+
+@claim
+def drag_activation_requires_a_changed_value_and_original_baseline(
+    changed: bool, original: bool, token: int
+) -> None:
+    assert drag_action("edit", True, None, changed, original) == (
+        ("begin" if original else "cancel") if changed else None
+    )
+    assert drag_action("began", True, None) == "cancel"
+    assert drag_action("began", True, token) == "edit"
+    assert drag_action("release", True, token) == "confirm"
+    assert drag_action("release", True, None) == "button"
+
+
+@claim
+def drag_requires_its_original_binding(
+    target: bool,
+    stage: bool,
+    frame: bool,
+    white: bool,
+    space: Optional[str],
+    enabled: bool,
+) -> None:
+    assert drag_binding(target, stage, frame, white, None, None, False) == (
+        target and stage and frame and white
+    )
+    assert drag_binding(target, stage, frame, True, "space", space, enabled) == (
+        target and stage and frame and space == "space" and enabled
+    )
 
 
 @claim
@@ -950,6 +1123,19 @@ def duplicate_unavailable_does_not_replay_effects(
 
 
 @witness
+def admitted_pixels_can_reach_analysis() -> None:
+    queued = step(
+        initial_state(), Event("request", capture_signature="image", source_signature="input")
+    )
+    active = step(queued.state, Event("schedule", ticket_generation=1))
+    read = CaptureObservation("image", 3, True, True)
+    helper = step(active.state, Event("started", ticket_generation=1))
+    assert handoff(active.state.scope, 1, 3, read, read)
+    assert helper.effects.remove_queue
+    assert accept_pixels(helper.state.scope, 1, 3, 3, None, False)
+
+
+@witness
 def opening_capture_can_become_a_frozen_input() -> None:
     request = step(
         initial_state(), Event("request", capture_signature="pixels", source_signature="source")
@@ -1025,12 +1211,44 @@ def analysis_worker_can_retire() -> None:
     assert decision.poll_worker
 
 
+@mutation(acquire, detects=(live_acquisition_requires_unchanged_inputs,))
+def ignore_replaced_capture_ids(observed: CaptureObservation) -> None:
+    change(observed.same_inputs, to=True)
+
+
+@mutation(acquire, detects=(live_acquisition_requires_unchanged_inputs,))
+def read_unverified_upstream(observed: CaptureObservation) -> None:
+    change(observed.upstream_ready, to=True)
+
+
+@mutation(handoff, detects=(handoff_requires_both_receipts,))
+def skip_post_read_check(
+    scope: ScopeState, generation: int, epoch: int, after: CaptureObservation
+) -> None:
+    change(acquire(scope, generation, epoch, after), to=True)
+
+
+@mutation(accept_pixels, detects=(publication_requires_live_epoch_or_matching_pin,))
+def analyze_invalidated_pixels(epoch: int, live_epoch: Optional[int]) -> None:
+    change(epoch == live_epoch, to=True)
+
+
 @mutation(playback_boundary, detects=(playback_scene_boundaries_are_idempotent,))
 def duplicate_playback_boundary_reopens_admission(playing: bool, begin: bool) -> None:
     change(playing == begin, to=False)
 
 
-@mutation(_playback_owner, detects=(stopped_capture_cannot_pin_or_publish_after_restart,))
+@mutation(drag_action, detects=(displaced_drag_cannot_end_its_replacement,))
+def release_new_drag_from_old_callback(owner: bool) -> None:
+    change(not owner, to=False)
+
+
+@mutation(appearance_generation, detects=(tone_plots_share_only_matching_analysis_generations,))
+def coalesce_unrelated_appearance(scope: ScopeState, analysis: str) -> None:
+    change(scope.analysis_signature == analysis, to=True)
+
+
+@mutation(_capture_owner, detects=(stopped_capture_cannot_pin_or_publish_after_restart,))
 def stale_worker_can_pin_reopened_scope(scope: ScopeState) -> None:
     change(scope.active_source_generation == scope.source_generation, to=True)
 

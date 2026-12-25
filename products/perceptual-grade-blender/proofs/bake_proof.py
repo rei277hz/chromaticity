@@ -9,6 +9,13 @@ from src.features.bake.policy.bake import (
     binding_policy,
     new,
     can_enqueue,
+    next_turn,
+    can_overtake,
+    reader_owned,
+    restoration_allowed,
+    reader_verified,
+    containment_verified,
+    reader_retry,
     _current,
     step,
     publish_image_validity,
@@ -51,15 +58,225 @@ def queue_is_bounded_and_serial_per_node(count: int, busy: bool) -> None:
 
 
 @claim
-def start_requires_queued_phase(state: State, event: Event) -> None:
+def start_requires_current_snapshot(state: State, event: Event) -> None:
     transition = step(state, event)
-    assert transition[1].action != "start" or (state.phase == "queued" and event.kind == "start")
+    assert transition[1].action != "start" or (
+        state.phase == "frozen"
+        and event.kind == "advance"
+        and state.signature is not None
+        and state.signature == event.current_signature
+    )
+
+
+@invariant
+def snapshot_ownership_requires_request(state: State) -> bool:
+    return (
+        state.phase
+        not in (
+            "queued",
+            "checking",
+            "freezing",
+            "frozen",
+            "running",
+            "pausing",
+            "cancelling",
+            "ready",
+        )
+        or state.signature is not None
+    )
+
+
+@claim
+def freeze_requires_current_kernels(state: State, event: Event) -> None:
+    after, effects = step(state, event)
+    assert effects.action != "freeze" or (
+        state.phase == "checking"
+        and event.kind == "freeze"
+        and event.kernels_verified
+        and state.signature is not None
+        and state.signature == event.current_signature
+        and after.phase == "freezing"
+    )
+    assert effects.action != "retain" or (
+        state.phase == "freezing"
+        and event.kind == "frozen"
+        and event.kernels_verified
+        and state.signature is not None
+        and state.signature == event.current_signature
+        and after.phase == "frozen"
+    )
+
+
+@claim
+def only_verified_freeze_or_retired_pause_can_own_snapshot(state: State, event: Event) -> None:
+    after, effects = step(state, event)
+    assert (
+        after.phase != "frozen"
+        or state.phase == "frozen"
+        or (
+            state.signature is not None
+            and state.signature == event.current_signature
+            and (
+                (
+                    state.phase == "freezing"
+                    and event.kind == "frozen"
+                    and event.kernels_verified
+                    and effects.action == "retain"
+                )
+                or (
+                    state.phase == "pausing"
+                    and event.kind == "cancelled"
+                    and effects.action == "requeue"
+                )
+            )
+        )
+    )
+
+
+@claim
+def preparation_cannot_authorize_obsolete_capture(
+    before: Optional[str],
+    after: Optional[str],
+    ready: bool,
+    verified: bool,
+) -> None:
+    checking = step(State("queued", "a"), Event("prepared", current_signature="a", successful=True))
+    freezing = step(checking[0], Event("freeze", current_signature=before, kernels_verified=ready))
+    frozen = step(freezing[0], Event("frozen", current_signature=after, kernels_verified=verified))
+    dispatch = step(frozen[0], Event("advance", current_signature="a"))
+    assert (dispatch[1].action == "start") == (
+        ready and verified and before == "a" and after == "a"
+    )
+
+
+@claim
+def withdrawal_during_freeze_cannot_dispatch(receipt: Event) -> None:
+    withdrawn = step(State("freezing", "a"), Event("invalidate"))
+    result = step(withdrawn[0], receipt)
+    assert withdrawn == (State("terminal"), Effects("discard"))
+    assert result == (State("terminal"), Effects())
+
+
+@claim
+def withdrawal_during_publication_forces_rollback() -> None:
+    publishing = step(State("publishing", "a"), Event("invalidate"))
+    activating = step(State("activating", "a"), Event("close"))
+    published = step(publishing[0], Event("published", current_signature="a", successful=True))
+    activated = step(activating[0], Event("activated", current_signature="a", successful=True))
+    assert published[1].action == "rollback" and activated[1].action == "rollback"
+
+
+@claim
+def cancellation_during_submission_reaches_the_new_handle() -> None:
+    cancelled = step(State("running", "a"), Event("invalidate"))
+    paused = step(State("running", "a"), Event("pause"))
+    submitted = step(cancelled[0], Event("submitted"))
+    held = step(paused[0], Event("submitted"))
+    assert submitted == (State("cancelling", "a"), Effects("cancel"))
+    assert held == (State("pausing", "a"), Effects("cancel"))
+
+
+@claim
+def snapshot_receipts_preserve_accepted_signature(signature: str) -> None:
+    freeze = step(
+        State("checking", signature),
+        Event("freeze", current_signature=signature, kernels_verified=True),
+    )
+    receipt = step(
+        freeze[0],
+        Event("frozen", current_signature=signature, kernels_verified=True),
+    )
+    dispatch = step(receipt[0], Event("advance", current_signature=signature))
+    assert receipt[0] == State("frozen", signature)
+    assert dispatch == (State("running", signature), Effects("start"))
+
+
+@claim
+def only_verified_completion_schedules_publication(signature: Optional[str], success: bool) -> None:
+    after, effects = step(
+        State("running", "a"),
+        Event("completed", current_signature=signature, successful=success),
+    )
+    assert (effects.action == "queue_publication") == (signature == "a" and success)
+    assert (after.phase == "ready") == (signature == "a" and success)
+
+
+@claim
+def reader_retry_retains_only_current_work(
+    current: bool,
+    requeued: bool,
+    delivered: bool,
+) -> None:
+    assert reader_retry(current, requeued, delivered) == (current and (requeued or not delivered))
+
+
+@claim
+def lifecycle_displaces_native_transactions(state: State) -> None:
+    after, effects = step(state, Event("reset"))
+    assert (effects.action == "discard") == (
+        state.phase
+        in ("publishing", "activating", "restoring", "containing", "containment_pending")
+    )
+    assert effects.action != "discard" or after.phase == "terminal"
+    assert state.phase not in ("running", "pausing", "cancelling") or after == state
+
+
+@claim
+def persistent_recovery_shares_service(last_publication: bool) -> None:
+    first = next_turn(True, True, last_publication)
+    second = next_turn(True, True, first == "publish")
+    assert (first == "publish" and second == "work") or (first == "work" and second == "publish")
+
+
+@claim
+def only_independent_requests_may_overtake(
+    known: bool,
+    same_destination: bool,
+    reads_previous: bool,
+    previous_reads: bool,
+) -> None:
+    allowed = can_overtake(known, same_destination, reads_previous, previous_reads)
+    assert allowed == (known and not same_destination and not reads_previous and not previous_reads)
+
+
+@claim
+def reader_write_requires_ownership(generation: bool, bound: bool, operation: bool) -> None:
+    assert reader_owned(generation, bound, operation) == (generation and bound and operation)
+
+
+@claim
+def rollback_requires_unchanged_inventory(
+    generation: bool,
+    operation: bool,
+    complete: bool,
+    readers: bool,
+) -> None:
+    allowed = restoration_allowed(generation, operation, complete, readers)
+    assert allowed == (generation and operation and complete and readers)
+
+
+@claim
+def reader_restoration_requires_readback(receipt: bool, selection: bool, binding: bool) -> None:
+    assert reader_verified(receipt, selection, binding) == (receipt and selection and binding)
+
+
+@claim
+def containment_requires_fresh_readback(
+    blocked: bool,
+    same_generation: bool,
+    verified: bool,
+) -> None:
+    settled = containment_verified(blocked, same_generation, verified)
+    assert settled == (blocked and same_generation and verified)
 
 
 @claim
 def completion_requires_current_signature() -> None:
     queued = step(new(), Event("request", "a"))
-    running = step(queued[0], Event("start"))
+    checking = step(queued[0], Event("prepared", current_signature="a", successful=True))
+    freezing = step(checking[0], Event("freeze", current_signature="a", kernels_verified=True))
+    frozen = step(freezing[0], Event("frozen", current_signature="a", kernels_verified=True))
+    running = step(frozen[0], Event("advance", current_signature="a"))
     stale = step(running[0], Event("completed", current_signature="b", successful=True))
     assert stale[0].phase == "terminal" and stale[1].action == "discard"
 
@@ -248,7 +465,7 @@ def resume_requires_current_retired_request(current: Optional[str]) -> None:
     paused = State("pausing", "a")
     resume = step(paused, Event("cancelled", current_signature=current))
     assert resume == (
-        (State("queued", "a"), Effects("requeue"))
+        (State("frozen", "a"), Effects("requeue"))
         if current == "a"
         else (State("terminal"), Effects("discard"))
     )
@@ -355,7 +572,10 @@ def failed_restoration_retries_only_containment() -> None:
 @witness
 def request_runs_and_publishes() -> None:
     queued = step(new(), Event("request", "a"))
-    running = step(queued[0], Event("start"))
+    checking = step(queued[0], Event("prepared", current_signature="a", successful=True))
+    freezing = step(checking[0], Event("freeze", current_signature="a", kernels_verified=True))
+    frozen = step(freezing[0], Event("frozen", current_signature="a", kernels_verified=True))
+    running = step(frozen[0], Event("advance", current_signature="a"))
     ready = step(running[0], Event("completed", current_signature="a", successful=True))
     publishing = step(ready[0], Event("publish", current_signature="a"))
     activating = step(publishing[0], Event("published", current_signature="a", successful=True))
@@ -467,7 +687,7 @@ def skip_metadata_verification(packed_clean: bool, metadata_verified: bool) -> N
     ),
 )
 def skip_current_signature_check(state: State, event: Event) -> None:
-    change(event.current_signature == state.signature, to=True)
+    change(state.signature is not None and event.current_signature == state.signature, to=True)
 
 
 @mutation(output_policy, detects=(valid_artifact_remains_baked,))
@@ -493,3 +713,75 @@ def drop_source_tracking_requirement(has_receipt: bool, source_changed: bool) ->
 @mutation(bake_toggle_available, detects=(toggle_requires_valid_artifact_and_live_kernel,))
 def allow_invalid_toggle(artifact_valid: bool, live_error: Optional[str]) -> None:
     change(live_error is None and artifact_valid, to=True)
+
+
+@witness
+def changed_kernel_restarts_preparation() -> None:
+    queued = step(State("checking", "a"), Event("freeze", current_signature="a"))
+    retry = step(queued[0], Event("advance", current_signature="a"))
+    assert queued[1].action == "requeue" and retry[1].action == "prepare"
+
+
+@mutation(
+    step, detects=(freeze_requires_current_kernels, preparation_cannot_authorize_obsolete_capture)
+)
+def trust_earlier_preparation(event: Event) -> None:
+    change(not event.kernels_verified, to=False)
+
+
+@mutation(step, detects=(start_requires_current_snapshot,))
+def dispatch_before_freeze() -> None:
+    change(Effects("inspect"), to=Effects("start"))
+
+
+@mutation(step, detects=(cancellation_during_submission_reaches_the_new_handle,))
+def lose_cancellation_during_submission(event: Event) -> None:
+    change(event.kind == "submitted", to=False)
+
+
+@mutation(next_turn, detects=(persistent_recovery_shares_service,))
+def retry_publication_forever(served_publication: bool) -> None:
+    change(not served_publication, to=True)
+
+
+@mutation(reader_retry, detects=(reader_retry_retains_only_current_work,))
+def forget_nested_reader_edits(requeued: bool, delivered: bool) -> None:
+    change(requeued or not delivered, to=not delivered)
+
+
+@mutation(can_overtake, detects=(only_independent_requests_may_overtake,))
+def skip_destination_overlap(same_destination: bool) -> None:
+    change(not same_destination, to=True)
+
+
+@mutation(reader_owned, detects=(reader_write_requires_ownership,))
+def touch_rebound_reader(
+    same_generation: bool, expected_binding: bool, same_operation: bool
+) -> None:
+    change(
+        same_generation and expected_binding and same_operation,
+        to=same_generation and same_operation,
+    )
+
+
+@mutation(restoration_allowed, detects=(rollback_requires_unchanged_inventory,))
+def restore_over_changed_readers(
+    same_generation: bool,
+    same_operation: bool,
+    complete: bool,
+    same_readers: bool,
+) -> None:
+    change(
+        same_generation and same_operation and complete and same_readers,
+        to=same_generation and same_operation and complete,
+    )
+
+
+@mutation(reader_verified, detects=(reader_restoration_requires_readback,))
+def skip_reader_receipt(receipt: bool, selection: bool, binding: bool) -> None:
+    change(receipt and selection and binding, to=selection and binding)
+
+
+@mutation(containment_verified, detects=(containment_requires_fresh_readback,))
+def rely_on_initial_reader_scan(blocked: bool, same_generation: bool, verified: bool) -> None:
+    change(blocked and same_generation and verified, to=blocked and same_generation)

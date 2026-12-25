@@ -684,8 +684,15 @@ python_test(
 
 python_test(
     name = "policy_coverage",
-    srcs = ["packaging/test_policy_coverage.py"],
+    srcs = [
+        "packaging/test_policy_boundaries.py",
+        "packaging/test_policy_coverage.py",
+    ],
     base_module = "tests.perceptual_grade_blender",
+    resources = {
+        "boundary_sources": "//products/perceptual-grade-blender:book_reference_sources",
+        "boundary_tests": ":technical_report_audit_tests",
+    },
     deps = ["//products/perceptual-grade-blender:packager_sources"],
 )
 
@@ -816,7 +823,11 @@ python_test(
         "dctl": "//products/perceptual-grade-dctl:dctl",
         "precision.json": "//products/perceptual-grade-dctl:quality_report[json]",
     },
-    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+    deps = [
+        "//products/perceptual-grade-blender:kernel_preparation",
+        "//products/perceptual-grade-dctl/tests:support",
+        "//third_party:numpy",
+    ],
 )
 
 python_test(

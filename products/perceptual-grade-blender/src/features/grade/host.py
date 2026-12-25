@@ -84,12 +84,18 @@ from ...kernel.grade_ui import (
 )
 from ...kernel.settings import APPEARANCE_LIMITS, OUTPUT_LIMITS
 from .policy import compositor as compositor_policy
+from .policy import delivery as delivery_policy
+from .policy import reconciliation as reconciliation_policy
+from .delivery import publish as publish_reader
 from .policy import node as node_policy
 from ...policy import resources as resource_policy
 from ...policy import lifecycle as lifecycle_policy
 from ..interaction import runtime as gesture_policy
+from ..interaction.policy import gesture as gesture_decisions
 from ...runtime import timing_recording
-from ...runtime.preparation import PreparationCoordinatorError, PreparationRuntime
+from ...runtime.preparation import PreparationCoordinatorError, PreparationRuntime, receipt_slot
+from ...policy import preparation as preparation_policy
+from ...policy import compositor_probe as probe_policy
 from .preparation import GradePreparer
 from . import preparation_polling
 from .resources import (
@@ -157,6 +163,10 @@ _INSPECTION_TASK = ("grade", "inspection")
 _PREPARATION_FAILURE_TASK = ("grade", "preparation-failure")
 _FALLBACK_TASK = ("grade", "fallback")
 _deferred_fallbacks = {}
+_deferred_outputs = {}
+_OUTPUT_TASK = ("grade", "output")
+_READER_TASK = ("grade", "readers")
+_reader_demand = reconciliation_policy.new()
 _preparation_runtime = None
 _grade_preparer = None
 _grade_resources = None
@@ -169,6 +179,8 @@ _gesture_node_serial = count(1)
 _gesture_nodes = {}
 _gesture_invocations = {}
 _gesture_keyframe_baselines = {}
+_gesture_frame_epochs = {}
+_before_evaluation_scene = None
 _color_gestures = {}
 _sidebar_warp_gestures = {}
 _compositor_receipts = CompositorReceipts()
@@ -274,72 +286,49 @@ def _bake_wrapper(node):
     return tree if tree is not None and tree.get(bake_graph.WRAPPER) else None
 
 
-def _compositor_probe_wrapper_lease_valid(node, wrapper):
-    try:
-        lease = _compositor_probe_wrapper_leases.get(node.as_pointer())
-        if (lease is None or wrapper is None
-                or wrapper.as_pointer() != lease["wrapper_pointer"]
-                or node.node_tree.as_pointer() != lease["wrapper_pointer"]):
-            return False
-        selector = bake_graph.marked(wrapper, bake_graph.SELECTOR)
-        if selector is None or selector.as_pointer() != lease["selector_pointer"]:
-            return False
-        node_pointers = tuple(sorted(item.as_pointer() for item in wrapper.nodes))
-        if node_pointers != lease["node_pointers"]:
-            return False
-        links = frozenset((link.from_socket.as_pointer(), link.to_socket.as_pointer())
-                          for link in wrapper.links if link.is_valid and not link.is_muted)
-        return links == lease["links_without_isolated_input"]
-    except (AttributeError, ReferenceError, RuntimeError):
-        return False
+def _probe_topology(wrapper):
+    return (
+        wrapper.as_pointer(),
+        tuple(sorted(item.as_pointer() for item in wrapper.nodes)),
+        frozenset((link.from_socket.as_pointer(), link.to_socket.as_pointer())
+                  for link in wrapper.links if link.is_valid and not link.is_muted),
+    )
 
 
-def _acquire_compositor_probe_wrapper_lease(node, wrapper, input_name):
+@dataclass(frozen=True)
+class _ProbeLease:
+    topology: tuple
+    image: int
+    baked: bool
+
+
+def _acquire_compositor_probe_wrapper_lease(node, wrapper):
     if (wrapper is None or node.node_tree != wrapper
-            or wrapper.bl_idname != COMPOSITOR_TREE
-            or not bake_graph.structure_valid(wrapper)):
+            or wrapper.bl_idname != COMPOSITOR_TREE or node.pg_bake_image is None):
         raise RuntimeError("Cannot lease an invalid compositor bake wrapper")
-    selector = bake_graph.marked(wrapper, bake_graph.SELECTOR)
-    source = bake_graph.marked(wrapper, bake_graph.LIVE if input_name == "Off"
-                               else bake_graph.READER)
-    output_name = "Color" if input_name == "Off" else "Image"
-    source_socket = source.outputs.get(output_name)
-    target_socket = selector.inputs.get(input_name)
-    incoming = tuple(link for link in wrapper.links if link.to_socket == target_socket)
-    if (source_socket is None or target_socket is None or len(incoming) > 1
-            or incoming and incoming[0].from_socket != source_socket):
-        raise RuntimeError("Cannot lease an unexpected compositor wrapper input")
-    node_pointer = node.as_pointer()
-    wrapper_pointer = wrapper.as_pointer()
-    lease = {
-        "wrapper_pointer": wrapper_pointer,
-        "selector_pointer": selector.as_pointer(),
-        "node_pointers": tuple(sorted(item.as_pointer() for item in wrapper.nodes)),
-        "links_without_isolated_input": frozenset(
-            (link.from_socket.as_pointer(), link.to_socket.as_pointer())
-            for link in wrapper.links
-            if link.is_valid and not link.is_muted and link.to_socket != target_socket
-        ),
-    }
-    if node_pointer in _compositor_probe_wrapper_leases:
+    image, color, alpha = bake_graph.selection(node)
+    baked = _showing_bake(node)
+    if not node_policy.branch_verified(baked, image, color, alpha, False):
+        raise RuntimeError("Cannot lease an unverified compositor selection")
+    pointer = node.as_pointer()
+    if pointer in _compositor_probe_wrapper_leases:
         raise RuntimeError("Compositor bake wrapper is already leased by a probe")
-    _compositor_probe_wrapper_leases[node_pointer] = lease
-    return node_pointer, wrapper_pointer
+    lease = _ProbeLease(_probe_topology(wrapper), node.pg_bake_image.as_pointer(), baked)
+    _compositor_probe_wrapper_leases[pointer] = lease
+    return pointer, lease
 
 
 def _release_compositor_probe_wrapper_lease(token):
     if token is None:
         return
-    node_pointer, wrapper_pointer = token
-    lease = _compositor_probe_wrapper_leases.get(node_pointer)
-    if lease is not None and lease["wrapper_pointer"] == wrapper_pointer:
-        _compositor_probe_wrapper_leases.pop(node_pointer, None)
+    pointer, lease = token
+    if _compositor_probe_wrapper_leases.get(pointer) is lease:
+        _compositor_probe_wrapper_leases.pop(pointer)
 
 
 def _ensure_bake_wrapper(node):
     wrapper = _bake_wrapper(node)
-    if (wrapper is not None and (bake_graph.structure_valid(wrapper)
-                                 or _compositor_probe_wrapper_lease_valid(node, wrapper))):
+    if wrapper is not None and bake_graph.structure_valid(wrapper):
         return wrapper
     kernel = _live_kernel(node)
     if kernel is None:
@@ -391,6 +380,17 @@ def _effective_output_bound(node, *, require_normal=False):
 
 def _select_bake_branch(node, *, use_bake):
     """Apply and verify both the selector values and the native connections."""
+    lease = _compositor_probe_wrapper_leases.get(node.as_pointer())
+    same = verified = False
+    if lease is not None:
+        wrapper = _bake_wrapper(node)
+        same = (wrapper is not None and _probe_topology(wrapper) == lease.topology
+                and node.pg_bake_image is not None and node.pg_bake_image.as_pointer() == lease.image)
+        image, color, alpha = bake_graph.selection(node)
+        verified = node_policy.branch_verified(use_bake, image, color, alpha, False)
+    if probe_policy.reconcile_branch(
+            same, verified, use_bake, None if lease is None else lease.baked) is None:
+        return False
     changed = bake_graph.synchronize(node, use_bake=use_bake)
     image, color, alpha = bake_graph.selection(node)
     if not node_policy.branch_verified(
@@ -488,18 +488,24 @@ def _prepare_bake_kernels(node, upstream_grades):
     if failures:
         raise RuntimeError("Bake Grade preparation failed: "
                            + "; ".join(str(error) for _nodes, error in failures))
-    for candidate in candidates:
-        record = _node_stores.get(candidate.as_pointer())
-        if record is None:
-            raise RuntimeError("Bake source Grade has no preparation record")
-        state = record["state"]
-        if (state.error is not None or state.applied_quality != "full"
-                or state.applied_signature != state.desired_signature
-                or not _output_bound(candidate)
-                or not _effective_output_bound(candidate, require_normal=True)
-                or not _kernel_is_current(candidate, state)):
-            raise RuntimeError("Bake source Grade kernel is not current")
+    if not _verify_bake_kernels(node, upstream_grades):
+        raise RuntimeError("Bake source Grade kernel is not current")
     return True
+
+
+def _verify_bake_kernels(node, upstream_grades):
+    """Inspect the actual scene at freeze time, including every private binding."""
+    if _lifecycle.changing or _lifecycle.reset_pending or _frame_change_active:
+        return False
+    candidates = {item.as_pointer(): item for item in (node, *upstream_grades)}
+    signatures = {key: _settings_signature_for(item) for key, item in candidates.items()}
+    if any(signature is None for signature in signatures.values()):
+        raise RuntimeError("Could not read evaluated Bake settings")
+    current, error = _animation_outputs_current(candidates.values(), signatures)
+    if error is not None:
+        raise RuntimeError(error)
+    return current
+
 
 def _draw_bake_controls(node, context, layout):
     if not (_is_shared_grade_node(node) or _is_stack_node(node)):
@@ -680,7 +686,12 @@ def _warp_authoring_transform(field, anchor):
         projected = project_warp(origin.warp, active_field=field, active_index=anchor,
                                  requested=value)
         writes = origin.writes(projected)
-        _write_properties(settings, tuple(item for item in writes if item[0] != name))
+        compensation = tuple(item for item in writes if item[0] != name)
+        previous = ({field: getattr(settings, field) for field, _ in compensation}
+                    if _gesture_keyframe_baselines else {})
+        if _write_properties(settings, compensation) and previous:
+            _record_authorship(settings, tuple(field for field, prior in previous.items()
+                                                if getattr(settings, field) != prior))
         active = dict(writes)[name]
         return 0. if active is None else active
 
@@ -779,13 +790,56 @@ def _animated_values_for_node(node):
                               *_ANIMATABLE_GRADE_FIELDS))
 
 
-def _insert_node_keyframes(node, fields, frame):
+def _animation_binding(node):
+    tree = node.id_data
+    data = tree.animation_data
+    if data is None:
+        return tree, None, None
+    return tree, data.action, data.action_slot
+
+
+def _keyframe_curves(binding, path):
+    _, action, slot = binding
+    if action is None or slot is None:
+        return ()
+    return tuple(curve for layer in action.layers for strip in layer.strips
+                 if (channels := strip.channelbag(slot)) is not None
+                 for curve in channels.fcurves if curve.data_path == path)
+
+
+def _insert_node_keyframes(node, edits, frame, binding):
+    """Insert a recorded value without moving the scene or overwriting evaluated RNA."""
     failures = []
-    for data_path in fields:
+    for field, value in edits:
         try:
-            inserted = node.keyframe_insert(data_path=data_path, frame=frame)
-            if not inserted:
-                failures.append(RuntimeError("Blender rejected a Per-Node Grade keyframe"))
+            current = _animation_binding(node)
+            path = node.path_from_id(field)
+            curves = _keyframe_curves(current, path)
+            animation = node.id_data.animation_data
+            action = gesture_decisions.insert_channel(
+                binding == current, float(getattr(node, field)) == value, len(curves),
+                locked=any(curve.lock for curve in curves),
+                driven=animation is not None and any(driver.data_path == path for driver in animation.drivers),
+                has_nla=animation is not None and bool(animation.nla_tracks),
+                tweaking=animation is not None and animation.use_tweak_mode,
+            )
+            if action == "native":
+                if not node.keyframe_insert(data_path=field, frame=frame):
+                    raise RuntimeError("Blender rejected a Per-Node Grade keyframe")
+            elif action == "recorded":
+                curve, = curves
+                curve.keyframe_points.insert(frame, value)
+                curve.update()
+            else:
+                raise RuntimeError("Cannot identify the original Grade animation channel")
+            after = _animation_binding(node)
+            if binding[1] is None:
+                binding = after  # The first native insertion can create the Action and slot.
+            channels = _keyframe_curves(after, path)
+            if (after != binding or len(channels) != 1
+                    or not any(point.co.x == float(np.float32(frame)) and point.co.y == value
+                               for point in channels[0].keyframe_points)):
+                raise RuntimeError("Grade keyframe readback failed")
         except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
             failures.append(error)
     if failures:
@@ -1436,21 +1490,29 @@ def _record_compositor_bindings(records):
 
 
 def _publish_compositor_binding(record):
-    with _grade_resources.gate.graph_commit():
-        previous = _record_compositor_bindings((record,))
-        if not previous:
-            return
-        try:
-            _refresh_compositor_presentation(record)
-            _tag_compositor_outputs((record,))
-        except Exception as error:
-            _compositor_receipts.restore(previous)
+    """Adopt a verified existing live reader without rewriting its graph."""
+    owner = _ReaderDecision.capture(record)
+    node = record["node"]
+    kernel = _kernel_for_node(node)
+
+    def verify():
+        return (kernel is not None and _kernel_for_node(node) == kernel
+                and kernel.get(_KERNEL_SIGNATURE) == owner.state.applied_signature
+                and kernel.get(_KERNEL_QUALITY) == owner.state.applied_quality
+                and not _showing_bake(node))
+
+    try:
+        outcome = _deliver_reader(record, owner.current, None, verify)
+    except Exception as error:
+        if owner.current():
             failures = _fail_installation((record,), None, error)
             if failures:
                 raise ExceptionGroup(
                     "Could not deliver compositor output", [error, *failures],
                 ) from error
-            raise
+        raise
+    if outcome == "retry":
+        raise PublicationDeferred("Compositor reader adoption is busy")
 
 
 def _restore_compositor_bindings(previous):
@@ -1553,6 +1615,8 @@ def _collect_compositor_receipts():
 
 
 def _apply_output_presentation(node, mode, error, *, waiting=None):
+    if mode == "current" and node.as_pointer() in _deferred_outputs:
+        mode = "preview"
     using_bake = _showing_bake(node)
     awaiting_compositor = (mode == "current" and not using_bake
                            and (_compositor_output_pending(node) if waiting is None else waiting))
@@ -1795,13 +1859,7 @@ def _output_bound(node):
         return False
 
 
-def _apply_output_binding(node, effects):
-    if effects.dispose or effects.output_mode is None:
-        return
-    # Pending/error groups never consume Output. Hide their interface even
-    # when bad inputs on a previous kernel caused the failure.
-    live = effects.output_mode in {"current", "preview"}
-    changed = False
+def _write_output_sockets(node, live):
     for field, name in OUTPUT_INPUTS.items():
         socket = node.inputs.get(name)
         if socket is None or socket.is_linked:
@@ -1812,14 +1870,66 @@ def _apply_output_binding(node, effects):
             socket.hide = True
         if live and socket.default_value != float(getattr(node, field)):
             socket.default_value = float(getattr(node, field))
-            changed = True
-    if live and not _output_bound(node):
-        raise RuntimeError("Could not synchronize Grade Output")
-    if changed and node.id_data.bl_idname == COMPOSITOR_TREE:
-        record = _node_stores.get(node.as_pointer())
-        if record is not None:
-            _record_compositor_bindings((record,))
-            _tag_compositor_outputs((record,))
+
+
+def _deliver_reader(record, owned, write, verify, *, changed=True):
+    compositor = record is not None and record["node"].id_data.bl_idname == COMPOSITOR_TREE
+
+    def notify():
+        if compositor:
+            _refresh_compositor_presentation(record)
+            if owned():
+                _tag_compositor_outputs((record,))
+
+    return publish_reader(
+        _grade_resources.gate, owned=owned, write=write, verify=verify,
+        bind=lambda: _record_compositor_bindings((record,)) if compositor else None,
+        notify=notify, restore=_restore_compositor_bindings, changed=changed,
+    )
+
+
+def _apply_output_binding(node, effects):
+    if effects.dispose or effects.output_mode is None:
+        return
+    pointer = node.as_pointer()
+    if effects.output_mode not in ("current", "preview"):
+        # The fallback writer already holds the graph gate.
+        _deferred_outputs.pop(pointer, None)
+        _write_output_sockets(node, False)
+        return
+    record = _node_stores.get(pointer)
+    if record is None:
+        return
+    state = record["state"]
+    generation = _lifecycle.generation
+
+    def owned():
+        return (_lifecycle.generation == generation and _node_stores.get(pointer) is record
+                and record["state"] is state)
+
+    outcome = _deliver_reader(record, owned, lambda: _write_output_sockets(node, True),
+                              lambda: _output_bound(node), changed=not _output_bound(node))
+    if outcome == "retry":
+        # Keep only the owner. The next attempt samples the latest RNA and policy.
+        _deferred_outputs[pointer] = record
+        _ensure_timer()
+    elif owned():
+        _deferred_outputs.pop(pointer, None)
+
+
+def _advance_outputs():
+    if _lifecycle.reset_pending:
+        return None
+    for pointer, record in tuple(_deferred_outputs.items()):
+        if _deferred_outputs.get(pointer) is not record:
+            continue
+        if _node_stores.get(pointer) is not record:
+            _deferred_outputs.pop(pointer)
+            continue
+        failures = _dispatch(record["node"], node_policy.Event("presentation"))
+        if failures:
+            print("Perceptual Grade Output delivery failed:", failures[-1])
+    return 0.02 if _deferred_outputs else None
 
 
 def _apply_inspection_effect(node, effects):
@@ -1840,39 +1950,35 @@ def _apply_inspection_effect(node, effects):
         return
     if socket.is_linked:
         raise RuntimeError("The private Grade inspection input cannot be linked")
-    if _observed_inspection(node) == enabled and (
-            _bake_wrapper(node) is None or _effective_output_bound(node)):
-        return
-    try:
-        # Request and copy callbacks also replay this effect outside publication.
-        with _grade_resources.gate.graph_commit():
-            if record is not _node_stores.get(pointer):
-                return
-            if not socket.hide:
-                socket.hide = True
-            changed = socket.default_value != float(enabled)
-            if changed:
-                socket.default_value = float(enabled)
-            if _observed_inspection(node) != enabled:
-                raise RuntimeError("Grade inspection input rejected the requested value")
-            if _bake_wrapper(node) is not None:
-                changed |= _select_bake_branch(node, use_bake=_showing_bake(node))
-    except PublicationDeferred:
-        if _lifecycle.reset_pending:
-            return
+    generation = _lifecycle.generation
+    state = record["state"] if record is not None else None
+
+    def owned():
+        return (generation == _lifecycle.generation and record is _node_stores.get(pointer)
+                and (record is None or record["state"] is state))
+
+    def verify():
+        return _observed_inspection(node) == enabled and (
+            _bake_wrapper(node) is None or _effective_output_bound(node))
+
+    def write():
+        if not socket.hide:
+            socket.hide = True
+        if socket.default_value != float(enabled):
+            socket.default_value = float(enabled)
+        if _bake_wrapper(node) is not None:
+            _select_bake_branch(node, use_bake=_showing_bake(node))
+
+    live = state is not None and state.applied_signature is not None
+    outcome = _deliver_reader(record if live else None, owned, write, verify, changed=not verify())
+    if outcome == "retry" and not _lifecycle.reset_pending:
         if record is None:
             record = _record_for(node)
         if record is _node_stores.get(pointer):
             record.setdefault("inspection_request", record.get("inspection_editor"))
             _schedule_inspections()
-        return
-    if changed:
-        # The selector changes this reader's trace before the next scope poll.
+    elif outcome == "commit":
         vectorscope_ui.appearance_changed(node)
-    if (changed and record is not None and record["state"].applied_signature is not None
-            and node.id_data.bl_idname == COMPOSITOR_TREE):
-        _record_compositor_bindings((record,))
-        _tag_compositor_outputs((record,))
 
 
 def _reconcile_inspection(node, *, copied=False):
@@ -1880,7 +1986,8 @@ def _reconcile_inspection(node, *, copied=False):
     state = node_policy.new() if record is None else record["state"]
     _, effects = node_policy.step(
         state, node_policy.Event("inspection", affected_only=state.affected_only))
-    _apply_output_binding(node, effects)
+    if not copied:
+        _apply_output_binding(node, effects)
     _apply_inspection_effect(node, effects)
 
 
@@ -1956,6 +2063,8 @@ def _advance_fallbacks():
 
 
 def _apply_output_in_scope(node, effects, *, retire):
+    record = _node_stores.get(node.as_pointer()) if retire else None
+    owner = _ReaderDecision.capture(record) if record is not None else None
     failures = []
     previous = getattr(node, "node_tree", None)
     previous_live = bake_graph.live_tree(previous)
@@ -1965,10 +2074,14 @@ def _apply_output_in_scope(node, effects, *, retire):
         (_apply_inspection_effect, (node, effects)),
         (_apply_output_presentation, (node, effects.output_mode, effects.error)),
     ):
+        if owner is not None and not owner.current():
+            break
         try:
             operation(*args)
         except Exception as failure:
             failures.append(failure)
+    if owner is not None and not owner.live():
+        return
     current = getattr(node, "node_tree", None)
     if retire and previous != current:
         failures.extend(_retire_kernels((previous,)))
@@ -2062,14 +2175,37 @@ def _ensure_timer():
     if _scheduler is not None:
         return
     if (_preparation_runtime is not None
-            and (_deferred_fallbacks or _preparation_runtime.pending
+            and (_deferred_fallbacks or _deferred_outputs or _reader_demand.phase == "pending"
+                 or _preparation_runtime.pending
                  or (_grade_resources is not None and _grade_resources.pending))
             and not _timer_registered(_preparation_tick)):
         _register_host_timer(_preparation_tick, first_interval=0.0)
 
 
 # pg-book: technical-report/en#grade-policy.node-output
-def _consume_effects(node, effects, preparation=None, record=None, defer_build=False,
+@dataclass(frozen=True)
+class _ReaderDecision:
+    """Capture identities before crossing a reentrant Blender boundary."""
+
+    pointer: int
+    record: dict
+    state: node_policy.State
+    generation: int
+
+    @staticmethod
+    def capture(record):
+        return _ReaderDecision(record["node"].as_pointer(), record, record["state"],
+                               _lifecycle.generation)
+
+    def live(self):
+        return (self.generation == _lifecycle.generation
+                and _node_stores.get(self.pointer) is self.record)
+
+    def current(self):
+        return self.live() and self.record["state"] is self.state
+
+
+def _consume_effects(node, effects, preparation, record, defer_build=False,
                      *, recovery=None):
     if effects.dispose:
         failures = []
@@ -2080,12 +2216,15 @@ def _consume_effects(node, effects, preparation=None, record=None, defer_build=F
             except Exception as error:
                 failures.append(error)
         return tuple(failures)
+    owner = _ReaderDecision.capture(record)
     failures = []
     try:
         _apply_output_effect(node, effects)
     except Exception as error:
+        if not owner.current():
+            return ()
         failures.append(error)
-        if effects.error is None and record is not None:
+        if effects.error is None:
             if not _lifecycle.admits(
                     recovery, node.as_pointer() if recovery is not None else None):
                 return tuple(failures)
@@ -2098,12 +2237,15 @@ def _consume_effects(node, effects, preparation=None, record=None, defer_build=F
                 failures.append(fallback_error)
             return tuple(failures)
 
-    pointer = node.as_pointer() if recovery is not None else None
+    if not owner.current():
+        return ()
+    pointer = owner.pointer if recovery is not None else None
     if effects.rebuild:
         if not _lifecycle.admits(recovery, pointer):
             return tuple(failures)
         _bake.invalidate(node)
-        failures.extend(error for _, error in _refresh_nodes((node,), recovery=recovery))
+        if owner.current():
+            failures.extend(error for _, error in _refresh_nodes((node,), recovery=recovery))
 
     if effects.prepare_signature is not None:
         if not _lifecycle.admits(recovery, pointer):
@@ -2123,7 +2265,7 @@ def _consume_effects(node, effects, preparation=None, record=None, defer_build=F
             else:
                 _scheduled_preparations.pop(source, None)
                 _submit_preparation(source, request)
-            if _grade_resources is not None:
+            if _grade_resources is not None and owner.current():
                 key = (source, lane)
                 queued = _grade_resources.pending.get(key)
                 if queued is not None and queued.error is not None:
@@ -2135,6 +2277,8 @@ def _consume_effects(node, effects, preparation=None, record=None, defer_build=F
             _ensure_timer()
             failures.append(error)
         except Exception as error:
+            if not owner.current():
+                return tuple(failures)
             failures.extend(_dispatch(node, node_policy.Event(
                 "preparation_result", error=str(error),
                 preparation_signature=effects.prepare_signature), recovery=recovery))
@@ -2144,7 +2288,7 @@ def _consume_effects(node, effects, preparation=None, record=None, defer_build=F
         if not _lifecycle.admits(recovery, pointer):
             return tuple(failures)
         failures.extend(_fail_installation(
-            (record or _record_for(node),), effects.build_signature,
+            (record,), effects.build_signature,
             RuntimeError("Prepared Grade data is unavailable"), recovery=recovery))
     return tuple(failures)
 
@@ -2245,12 +2389,15 @@ def _request_node(node, working_space, snapshots=None, *, frame_scene=None, reco
                      validate_graph=needs_compositor_adoption or recovery is not None,
                  ) is not None)
     if needs_compositor_adoption and valid:
+        owner = _ReaderDecision.capture(record)
         # Loaded/undone graphs can already satisfy demand and skip publication.
         try:
             _publish_compositor_binding(record)
         except PublicationDeferred:
             # The compositor membership tick retries the unbound output.
             pass
+        if not owner.current():
+            return ()
     if not valid:
         failures.extend(_dispatch(node, node_policy.Event(
             "installation_result", None, "Installed Grade kernel is missing or stale"),
@@ -2319,17 +2466,32 @@ def _stack_backend_for_source(source):
 
 def _handle_preparation_result(source, preparation_signature, prepared, error,
                                quality="full", lane="grade", admitted=False,
-                               playback_session=None, *, recovery=None):
+                               playback_session=None, *, recovery=None, recipients=None, publication=None):
     global _reconciling
     transitions = []
-    for record in _publication_records(source, lane):
-        if not _lifecycle.admits(recovery, record["node"].as_pointer()):
-            continue
+    if recipients is None:
+        recipients = tuple(_ReaderDecision.capture(r) for r in _publication_records(source, lane))
+
+    def authorized(owner, failed):
+        record = owner.record
         state = record["state"]
+        action = preparation_policy.recipient(
+            owner.live() and record.get("source") is source
+            and (publication is None or _grade_resources.pending.get((source, lane)) is publication)
+            and _lifecycle.admits(recovery, owner.pointer),
+            state is owner.state, preparation_signature == state.desired_preparation_signature,
+            state.gesture_active or _playback_preview(record, playback_session), failed)
+        if action == "retry":
+            raise PublicationDeferred("Reader changed during Grade delivery")
+        return action == "apply"
+
+    for owner in recipients:
+        record = owner.record
+        if not authorized(owner, error is not None):
+            continue
+        state = owner.state
         current = preparation_signature == state.desired_preparation_signature
         playback_preview = _playback_preview(record, playback_session)
-        if not current and (error is not None or not (state.gesture_active or playback_preview)):
-            continue
         signature = None
         failure = error
         if failure is None:
@@ -2346,7 +2508,7 @@ def _handle_preparation_result(source, preparation_signature, prepared, error,
         )
         transition = node_policy.step(state, event)
         if failure is not None or transition[1].build_signature is not None:
-            transitions.append((record, event, transition, failure))
+            transitions.append((owner, event, transition, failure))
 
     # A deferred bank build must leave both the receipt and node state intact.
     if lane == "grade" and any(effects.build_signature is not None
@@ -2359,10 +2521,11 @@ def _handle_preparation_result(source, preparation_signature, prepared, error,
     previous_reconciling = _reconciling
     _reconciling = True
     try:
-        for record, event, transition, failure in transitions:
+        for owner, event, transition, failure in transitions:
+            if not authorized(owner, failure is not None):
+                continue
+            record = owner.record
             node = record["node"]
-            if not _lifecycle.admits(recovery, node.as_pointer()):
-                raise PublicationDeferred("Grade publication recovery was superseded")
             if failure is not None:
                 failures.append(((node,), failure))
             if failure is None and transition[0] is record["state"]:
@@ -2376,12 +2539,16 @@ def _handle_preparation_result(source, preparation_signature, prepared, error,
                 build_quality = effects.build_quality
                 authorized_builds.setdefault(
                     (effects.build_signature, build_quality), []
-                ).append(record)
+                ).append(owner)
         grade_records = []
-        for (signature, build_quality), records in authorized_builds.items():
+        for (signature, build_quality), owners in authorized_builds.items():
+            records = [owner.record for owner in owners if authorized(owner, False)]
+            if not records:
+                continue
             if records[0]["stack"]:
                 failures.extend(_build_and_install(
-                    signature, tuple(records), prepared, build_quality, recovery=recovery
+                    signature, tuple(records), prepared, build_quality, recovery=recovery,
+                    playback_session=playback_session,
                 ))
             else:
                 grade_records.extend(records)
@@ -2665,14 +2832,71 @@ def _remove_parameter_image(image):
     bpy.data.images.remove(image, do_unlink=False)
 
 
+def _install_stack_reader(record, kernel, signature, quality, recovery, before, generation,
+                          playback_session):
+    node = record["node"]
+    pointer = node.as_pointer()
+    kind = "recovery_result" if before.error is not None else "installation_result"
+    event = node_policy.Event(kind, signature, quality=quality,
+                              playback_preview=_playback_preview(record, playback_session))
+    transition = node_policy.step(before, event)
+    expected = before
+    previous = None
+
+    def owned():
+        return (_lifecycle.generation == generation and _lifecycle.admits(recovery, pointer)
+                and _node_stores.get(pointer) is record and record["state"] is expected)
+
+    proposed = transition[0]
+    if not delivery_policy.stack_install(
+            owned(), _settings_signature_for(node), before.desired_signature,
+            signature, proposed.applied_signature, quality, proposed.applied_quality,
+            proposed.error is not None):
+        if owned():
+            _reader_event("invalidate")
+        return ()
+
+    def install():
+        nonlocal previous, expected
+        previous = _replace_node_kernel(node, kernel)
+        if not owned():
+            return
+        expected = transition[0]
+        _, errors = _dispatch_transition(node, record, event, transition=transition, recovery=recovery)
+        if errors:
+            raise ExceptionGroup("Stack delivery failed", list(errors))
+
+    def verify():
+        return (expected.applied_signature == signature and expected.applied_quality == quality
+                and expected.error is None and expected.desired_signature == _settings_signature_for(node)
+                and _kernel_for_node(node) == kernel and _output_bound(node)
+                and _effective_output_bound(node)
+                and _stack_kernel_matches(node, kernel, signature, quality))
+
+    try:
+        outcome = _deliver_reader(record, owned, install, verify)
+    except Exception as error:
+        failures = _publication_failure((record,), error, recovery=recovery) if owned() else ()
+        if previous is not None and previous != kernel and _error_output_installed(node):
+            _retire_kernels((previous,))
+        return failures
+    if outcome == "retry":
+        raise PublicationDeferred("Stack reader is busy")
+    if outcome == "commit" and previous is not None and previous != kernel:
+        _retire_kernels((previous,))
+    return ()
+
+
 def _build_and_install(signature, authorized_records, prepared, quality="full",
-                       *, recovery=None):
+                       *, recovery=None, playback_session=None):
     global _reconciling
     users = tuple(record for record in authorized_records
                   if _node_stores.get(record["node"].as_pointer()) is record
                   and _lifecycle.admits(recovery, record["node"].as_pointer()))
     if not users:
         return ()
+    generation = _lifecycle.generation
+    attempts = tuple((record, record["state"]) for record in users)
     tree_type = users[0]["node"].id_data.bl_idname
     kernel = next((_kernel_for_node(record["node"]) for record in tuple(_node_stores.values())
                    if record["stack"] and _stack_kernel_matches(
@@ -2686,40 +2910,15 @@ def _build_and_install(signature, authorized_records, prepared, quality="full",
                 kernel = _stack_kernel(tree_type, prepared, signature, quality)
                 built_kernel = True
             except Exception as error:
-                return _publication_failure(users, error, recovery=recovery)
+                live = tuple(record for record, state in attempts
+                             if generation == _lifecycle.generation and record["state"] is state
+                             and _node_stores.get(record["node"].as_pointer()) is record)
+                return _publication_failure(live, error, recovery=recovery) if live else ()
         failures = []
-        compositor_records = []
-        compositor_before = {}
-        for record in users:
-            node = record["node"]
-            if not _lifecycle.admits(recovery, node.as_pointer()):
-                raise PublicationDeferred("Grade installation recovery was superseded")
-            previous_bindings = {}
-            try:
-                previous = _replace_node_kernel(node, kernel)
-                previous_bindings = _record_compositor_bindings((record,))
-            except Exception as error:
-                failures.extend(_publication_failure((record,), error, recovery=recovery))
-                continue
-            if previous != kernel:
-                _retire_kernels((previous,))
-            event_kind = ("recovery_result" if record["state"].error is not None
-                          else "installation_result")
-            delivery_failures = _dispatch(node, node_policy.Event(
-                event_kind, signature, quality=quality), recovery=recovery)
-            failures.extend(((node,), error) for error in delivery_failures)
-            if previous_bindings:
-                if delivery_failures:
-                    _compositor_receipts.restore(previous_bindings)
-                elif not _showing_bake(node):
-                    compositor_records.append(record)
-                    compositor_before.update(previous_bindings)
-        if compositor_records:
-            try:
-                _tag_compositor_outputs(compositor_records)
-            except Exception as error:
-                _compositor_receipts.restore(compositor_before)
-                failures.extend(_publication_failure(compositor_records, error, recovery=recovery))
+        for record, state in attempts:
+            if record["state"] is state and generation == _lifecycle.generation:
+                failures.extend(_install_stack_reader(
+                    record, kernel, signature, quality, recovery, state, generation, playback_session))
         return tuple(failures)
     finally:
         if built_kernel:
@@ -2743,7 +2942,10 @@ def _queue_preparation_completions(completions):
     if _grade_resources is not None:
         recording = timing_recording.active()
         for publication in completions:
-            _grade_resources.pending[(publication.source, publication.lane)] = publication
+            key = (publication.source, publication.lane)
+            if receipt_slot(_grade_resources.pending.get(key), publication) is None:
+                continue
+            _grade_resources.pending[key] = publication
             if recording is not None and recording.matches_source(publication.source):
                 recording.emit("grade_receipt", preparation_signature=publication.signature,
                                quality=publication.quality, success=publication.error is None)
@@ -2770,13 +2972,13 @@ def _publish_pending_preparations(*, drain=False, sources=None, recovery=None):
         publication = pending.get(key)
         if publication is None:
             continue
-        terminal_error = None
+        owners = tuple(_ReaderDecision.capture(record) for record in _publication_records(*key))
         try:
             failures.extend(_handle_preparation_result(
                 publication.source, publication.signature, publication.prepared,
                 publication.error, publication.quality, publication.lane,
                 True, None if drain else publication.playback_session,
-                recovery=recovery,
+                recovery=recovery, recipients=owners, publication=publication,
             ))
         except PublicationDeferred as error:
             recording = timing_recording.active()
@@ -2788,13 +2990,21 @@ def _publish_pending_preparations(*, drain=False, sources=None, recovery=None):
             deferred = error
             continue
         except Exception as error:
-            terminal_error = error
+            # Failure is another delivery. Recheck the mailbox and the reader
+            # immediately before every write, including after a nested callback.
+            for owner in owners:
+                action = preparation_policy.recipient(
+                    pending.get(key) is publication and owner.live()
+                    and _lifecycle.admits(recovery, owner.pointer),
+                    owner.current(), publication.signature == owner.record["state"].desired_preparation_signature,
+                    False, True)
+                if action == "retry":
+                    raise PublicationDeferred("Reader changed during failure delivery") from error
+                if action == "apply":
+                    failures.extend(_publication_failure((owner.record,), error, recovery=recovery))
         # Processing can withdraw or replace this source.
         if pending.get(key) is publication:
             del pending[key]
-        if terminal_error is not None:
-            failures.extend(_publication_failure(
-                _publication_records(*key), terminal_error, recovery=recovery))
         if not drain:
             return tuple(failures)
     if deferred is not None:
@@ -2814,12 +3024,11 @@ def _handle_preparation_completions(completions, sources=None, *, recovery=None)
             entered_publication_scope = True
             # A frame may have advanced under a compositor lease. Observe its
             # evaluated settings before judging an earlier completed kernel.
-            if _frame_change_active:
-                return ()
-            if _frame_reconcile_scenes:
+            if not _frame_change_active and _frame_reconcile_scenes:
                 _reconcile_pending_frames_in_scope()
-                if _frame_reconcile_scenes:
-                    return ()
+            if not preparation_policy.publication_allowed(
+                    _frame_change_active, bool(_frame_reconcile_scenes)):
+                return ()
             return _publish_pending_preparations(sources=sources, recovery=recovery)
     except PublicationDeferred as error:
         recording = timing_recording.active()
@@ -2914,11 +3123,16 @@ def _preparation_tick():
         delay = _deliver_preparation_failure(runtime)
         if delay is not None:
             return delay
+    if _reader_demand.phase == "pending":
+        _advance_reader_reconciliation()
+    if _deferred_outputs:
+        _advance_outputs()
     if _deferred_fallbacks:
         delay = _advance_fallbacks()
         if delay is not None:
             return delay
-    pending = runtime.pending or bool(_grade_resources and _grade_resources.pending)
+    pending = (_reader_demand.phase == "pending" or _deferred_outputs or runtime.pending
+               or bool(_grade_resources and _grade_resources.pending))
     if not pending:
         return None
     if _grade_resources is not None and _grade_resources.gate.blocked():
@@ -2985,17 +3199,21 @@ def _advance_preparation(source, lane):
     failures = _handle_preparation_completions(completions, (source,))
     if failures:
         raise failures[-1][1]
-    if lane == "grade" and not _frame_reconcile_scenes and not _frame_change_active:
-        # Keep the replaceable successor on the host until the previous job's
-        # receipt has settled. The coordinator never queues an older successor.
-        if (source in _scheduled_preparations and not runtime.pending_for(source)
-                and key not in _grade_resources.pending):
-            if all(_node_kernel_current(record["node"]) for record in records):
-                _scheduled_preparations.pop(source, None)
-            elif (had_receipt and _scheduled_preparations[source][4] is not None
-                  and _scheduler.yield_preview_to_waiting_task()):
+    if lane == "grade" and source in _scheduled_preparations:
+        request = _scheduled_preparations[source]
+        current = all(_node_kernel_current(item["node"]) for item in _publication_records(source, lane))
+        action = preparation_policy.successor(
+            _scheduled_preparations.get(source) is request,
+            runtime.pending_for(source), key in _grade_resources.pending,
+            _frame_change_active or bool(_frame_reconcile_scenes),
+            current, runtime.lane_busy(lane), _scheduler.playback_analysis_active)
+        if action == "withdraw" and _scheduled_preparations.get(source) is request:
+            _scheduled_preparations.pop(source)
+        elif action == "start":
+            if (had_receipt and request[4] is not None
+                    and _scheduler.yield_preview_to_waiting_task()):
                 return 0.01
-            elif not _scheduler.playback_analysis_active and not runtime.lane_busy(lane):
+            if _scheduled_preparations.get(source) is request:
                 _start_scheduled_preparation(source)
     if (source in _scheduled_preparations or runtime.pending_for(source)
             or key in _grade_resources.pending):
@@ -3252,8 +3470,16 @@ def _refresh_nodes(nodes, working_space=None, *, defer_failure_mutations=False,
         return _block_nodes(nodes, error, recovery=recovery)
     failures = []
     snapshots = {}
-    for node in nodes:
+    generation = _lifecycle.generation
+    # Readers share a settings snapshot only until a nested edit changes one
+    # of the remaining readers. Reobserve before scheduling that reader.
+    initial = tuple(_node_stores.get(node.as_pointer(), {}).get("state") for node in nodes)
+    for node, expected in zip(nodes, initial):
+        if generation != _lifecycle.generation:
+            break
         try:
+            if _node_stores.get(node.as_pointer(), {}).get("state") is not expected:
+                snapshots.clear()
             errors = _request_node(node, working_space, snapshots,
                                    frame_scene=frame_scene, recovery=recovery)
             failures.extend(((node,), error) for error in errors)
@@ -3319,6 +3545,7 @@ def _forget_node(node):
 
 def _forget_node_pointer(pointer):
     _deferred_fallbacks.pop(pointer, None)
+    _deferred_outputs.pop(pointer, None)
     _bake.forget(pointer)
     record = _node_stores.pop(pointer, None)
     _output_registry.discard(pointer)
@@ -3419,6 +3646,8 @@ def _invalidate_node_stores():
         _lifecycle_displaced_kernels = {}
     _frame_reconcile_scenes.clear()
     _deferred_fallbacks.clear()
+    _deferred_outputs.clear()
+    _reader_event("reset")
     _playback_sessions.clear()
     if _grade_resources is not None:
         _grade_resources.invalidate()
@@ -3493,6 +3722,74 @@ def _consumer_grade_ids(node):
     return ()
 
 
+def _reader_event(kind, **observations):
+    global _reader_demand
+    _reader_demand, effect = reconciliation_policy.step(
+        _reader_demand, reconciliation_policy.Event(kind, **observations))
+    if effect.action == "schedule":
+        _ensure_timer()
+    return effect.action
+
+
+def _reader_delivered(node):
+    pointer = node.as_pointer()
+    record = _node_stores.get(pointer)
+    if record is None:
+        return False
+    state = record["state"]
+    indexed = _output_registry.grades.get(pointer) == _consumer_grade_ids(node)
+    if _is_stack_node(node):
+        indexed = (indexed and record["stack_entries"] == _stack_entry_observations(node)
+                   and _output_registry.entries.get(pointer) == tuple(
+                       entry.as_pointer() for entry in node.pg_stack_entries))
+    return reconciliation_policy.observed(
+        _settings_signature_for(node), state.desired_signature, indexed,
+        _gesture_is_armed(pointer), state.error is not None,
+        state.error is not None and _error_output_installed(node))
+
+
+def _advance_reader_reconciliation():
+    """One complete ownership scan discharges all missed shared edits at once."""
+    if _reader_demand.phase != "pending" or _lifecycle.reset_pending:
+        return None
+    if _frame_change_active:
+        return 0.02
+    generation = _lifecycle.generation
+    revision = _reader_demand.revision
+    nodes = _rebuild_output_registry()
+    action = _reader_event("inventory", revision=revision, complete=nodes is not None,
+                           same_generation=generation == _lifecycle.generation)
+    if action == "refresh":
+        delivered = complete = False
+        try:
+            for node in nodes:
+                if revision != _reader_demand.revision:
+                    break
+                try:
+                    if _gesture_is_armed(node.as_pointer()) or _reader_delivered(node):
+                        continue
+                    if _is_stack_node(node):
+                        _dispatch_stack_replacement(node)
+                    if not _reader_delivered(node):
+                        _bake.invalidate(node)
+                        _refresh_nodes((node,))
+                except grade_inventory.RNA_ERRORS:
+                    # A transiently unreadable reader cannot block independent
+                    # readers. The final readback still requires every owner.
+                    continue
+            observed = _grade_inventory()
+            complete = (observed.complete and _output_registry_ready
+                        and {node.as_pointer() for node in observed.nodes}
+                        == {node.as_pointer() for node in nodes})
+            delivered = complete and all(_reader_delivered(node) for node in observed.nodes)
+        except grade_inventory.RNA_ERRORS:
+            pass
+        finally:
+            _reader_event("refreshed", revision=revision, complete=complete,
+                          delivered=delivered, same_generation=generation == _lifecycle.generation)
+    return 0.02 if _reader_demand.phase == "pending" else None
+
+
 def _clear_output_registry():
     global _output_registry, _output_registry_ready
     _output_registry = grade_inventory.OutputRegistry()
@@ -3515,6 +3812,7 @@ def _index_output_node(node):
         return True
     except grade_inventory.RNA_ERRORS:
         _output_registry_ready = False
+        _reader_event("invalidate")
         return False
 
 
@@ -3604,9 +3902,16 @@ def _stack_owner(entry):
 
 
 def _stack_changed(entry, _context):
+    if _lifecycle.reset_pending:
+        return
     node = _stack_owner(entry)
+    if node is None or _reader_demand.phase == "applying":
+        _reader_event("invalidate")
     if node is not None:
-        _refresh_stack_policy(node)
+        try:
+            _refresh_stack_policy(node)
+        except grade_inventory.RNA_ERRORS:
+            _reader_event("invalidate")
 
 
 def _output_changed(node, _context):
@@ -3744,31 +4049,88 @@ def _gesture_observations(window_key):
     return tuple(observed)
 
 
-def _capture_gesture_keyframe_baseline(targets, fields=None):
+@dataclass(frozen=True)
+class _AutoKeyBaseline:
+    values: dict[str, float]
+    frame: tuple[object, int, float, int]
+    binding: tuple[object, object | None, object | None]
+
+
+def _capture_gesture_keyframe_baseline(targets, scene, fields=None):
     values = {}
     for target in targets:
         node = _gesture_node(target.node_id)
         if node is None or not _is_per_node_grade_node(node):
             continue
-        values[target.node_id] = (dict(_animated_values_for_node(node)) if fields is None
-                                  else {name: float(getattr(node, name)) for name in fields})
+        baseline = (dict(_animated_values_for_node(node)) if fields is None
+                    else {name: float(getattr(node, name)) for name in fields})
+        values[target.node_id] = _AutoKeyBaseline(baseline, _gesture_frame(scene), _animation_binding(node))
     return values
 
 
-def _keyframe_gesture(token, identity, frame):
-    fields = _gesture_keyframe_baselines.get(token, {}).get(identity)
-    node = _gesture_node(identity)
-    if fields is None or frame is None or node is None or not _is_per_node_grade_node(node):
+def _record_authorship(node, fields, *, token=None):
+    """Supply actual changed fields, including compensation written under RNA suspension."""
+    if not fields or not _gesture_keyframe_baselines or node.as_pointer() in _syncing:
         return
+    identity = _gesture_identity_for_pointer(node.as_pointer())
+    if identity is None:
+        return
+    window = bpy.context.window
+    window_id = window.as_pointer() if window is not None else None
+    candidates = []
+    for gesture in _gesture_state.gestures:
+        baseline = _gesture_keyframe_baselines.get(gesture.token, {}).get(identity)
+        if baseline is None:
+            continue
+        if gesture_decisions.author_candidate(
+                gesture.token, token, gesture.color_pair, gesture.undo_owner, gesture.window_id == window_id):
+            candidates.append((gesture, baseline))
+    for gesture, baseline in candidates:
+        edits = []
+        for field in fields:
+            if field in baseline.values:
+                value = float(getattr(node, field))
+                edits.append((field, None if value == baseline.values[field] else value))
+        if edits:
+            _dispatch_gesture(gesture_policy.Event(
+                "authored", window_id=gesture.window_id, gesture_token=gesture.token,
+                node_id=identity, edits=tuple(edits), evaluating=_frame_change_active,
+                same_frame=_matches_press_frame(baseline.frame), ambiguous=len(candidates) != 1,
+            ))
+
+
+def _authoring_callback(field, update):
+    def observe(settings, context):
+        update(settings, context)
+        _record_authorship(settings, (field,))
+    return observe
+
+
+def _keyframe_gesture(token, identity, frame, edits):
+    baseline = _gesture_keyframe_baselines.get(token, {}).get(identity)
+    node = _gesture_node(identity)
+    if node is None or not _is_per_node_grade_node(node):
+        return
+    failure = None
     try:
-        changed = [field for field, before in fields.items()
-                   if float(getattr(node, field)) != before]
-        _insert_node_keyframes(node, changed, frame)
-        if _NODE_ANIMATION_ERROR in node:
-            del node[_NODE_ANIMATION_ERROR]
+        if baseline is None or frame is None:
+            raise RuntimeError("Cannot establish Grade edit ownership")
+        _insert_node_keyframes(node, edits, frame, baseline.binding)
     except Exception as error:
+        failure = error
+    current = _gesture_node(identity)
+    action = gesture_decisions.keyframe_result(
+        current is not None and current == node, failure is not None,
+        current is not None and _NODE_ANIMATION_ERROR in current)
+    _apply_keyframe_status(action, current, failure)
+
+
+def _apply_keyframe_status(action, node, error):
+    if action == "report_keyframe_error":
         node[_NODE_ANIMATION_ERROR] = True
         print("Perceptual Grade Auto Key failed:", error)
+    elif action == "clear_keyframe_error":
+        del node[_NODE_ANIMATION_ERROR]
 
 
 def _gesture_target_at(window, x, y):
@@ -3841,16 +4203,30 @@ def _gesture_signature_for(node):
 
 
 def _gesture_frame(scene):
-    return None if scene is None else (scene, scene.frame_current, scene.frame_subframe)
+    if scene is None:
+        return None
+    epoch = _gesture_frame_epochs.setdefault(scene.as_pointer(), 0)
+    return scene, scene.frame_current, scene.frame_subframe, epoch
 
 
-def _same_gesture_frame(token):
+def _matches_press_frame(frame, *, allow_before_evaluation=False):
+    if frame is None:
+        return True
+    try:
+        scene, position, subframe, epoch = frame
+        current = _gesture_frame_epochs.get(scene.as_pointer())
+        return current is not None and gesture_decisions.frame_matches(
+            epoch, current, (scene.frame_current, scene.frame_subframe) == (position, subframe),
+            allow_before_evaluation and _before_evaluation_scene == scene,
+        )
+    except (AttributeError, ReferenceError, RuntimeError):
+        return False
+
+
+def _same_gesture_frame(token, *, allow_before_evaluation=False):
     gesture = _color_gestures.get(token) or _sidebar_warp_gestures.get(token)
     frame = None if gesture is None else gesture.frame
-    try:
-        return frame is None or _gesture_frame(frame[0]) == frame
-    except ReferenceError:
-        return False
+    return _matches_press_frame(frame, allow_before_evaluation=allow_before_evaluation)
 
 
 def _settle_gesture_cancellation(window_key):
@@ -3903,7 +4279,7 @@ def _press_gesture(window_key, node, position, scene, *, observer=None, fields=N
     if token is None or token == previous:
         return None
     if frame is not None:
-        _gesture_keyframe_baselines[token] = _capture_gesture_keyframe_baseline(targets, fields)
+        _gesture_keyframe_baselines[token] = _capture_gesture_keyframe_baseline(targets, scene, fields)
     if observer is not None:
         owner, settings = _grade_settings_for_node(node)
         if owner is not None and settings is not None:
@@ -3948,7 +4324,7 @@ class _ColorGesture:
     entry_identity: str | int | None
     baseline: tuple[tuple[str, float | None], ...]
     active_fields: tuple[str, ...]
-    frame: tuple[object, int, float] | None
+    frame: tuple[object, int, float, int] | None
     warp_origin: _WarpOrigin | None = None
 
     @property
@@ -3969,7 +4345,7 @@ class _SidebarWarpGesture:
     owner: object
     entry_identity: str | int | None
     origin: _WarpOrigin
-    frame: tuple[object, int, float] | None
+    frame: tuple[object, int, float, int] | None
     field: str | None = None
 
 
@@ -4078,6 +4454,7 @@ def _cancel_color_gesture(window_key, token, restore=True):
         event = "cancel_color_pair" if restore else "discard_color_pair"
         _dispatch_gesture(gesture_policy.Event(
             event, window_id=window_key, gesture_token=token,
+            same_frame=_same_gesture_frame(token, allow_before_evaluation=True),
             observed=_gesture_observations(window_key),
         ))
 
@@ -4113,7 +4490,7 @@ def _color_gesture_is_current(window_key, token, node):
     if (gesture is None or _gesture_token(window_key) != token
             or gesture_policy.cancellation(_gesture_state, window_key) is not None):
         return False
-    if _color_gesture_matches(gesture, node):
+    if _color_gesture_matches(gesture, node) and _same_gesture_frame(token):
         return True
     _cancel_color_gesture(window_key, token)
     return False
@@ -4228,6 +4605,7 @@ def _write_color_gesture(gesture, values, *, token=None, warp_point=None,
         _color_gestures[token] = replace(gesture, warp_origin=_WarpOrigin.capture(settings))
     if not written:
         return
+    _record_authorship(settings, tuple(name for name, _ in writes), token=token)
     recording = timing_recording.active()
     if (recording is not None
             and tuple(name for name, _value in gesture.baseline) == ("source_x", "source_y")):
@@ -4293,6 +4671,56 @@ def _handoff_gesture_router(window_key, router_token, gesture_token):
         gesture_token=gesture_token,
     ))
     return None
+
+
+def _deferred_gesture_tick():
+    """Drain one snapshot of deferred effects. Reentrant work runs next turn."""
+    if _lifecycle.reset_pending or PG_OT_gesture_router not in _registered_classes:
+        return None
+    pending = gesture_policy.pending_callbacks(_gesture_state)
+    if pending:
+        _service_gesture_callbacks(pending, *_gesture_windows())
+    return .01 if gesture_policy.pending_callbacks(_gesture_state) else None
+
+
+def _gesture_windows():
+    live = set()
+    try:
+        for manager in tuple(bpy.data.window_managers):
+            for window in tuple(manager.windows):
+                pointer = window.as_pointer()
+                if not pointer:
+                    return live, False
+                live.add(pointer)
+    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+        return live, False
+    return live, True
+
+
+def _service_gesture_callbacks(pending, live, complete):
+    for action in pending:
+        try:
+            event = gesture_decisions.window_event(
+                action.gesture_token, _gesture_token(action.window_id),
+                action.window_id in live, complete)
+            if event is None:
+                continue
+            if event == "window_gone":
+                _gesture_window_gone(action.window_id)
+            elif action.kind == "schedule_finish":
+                _observe_gesture_finish(action.window_id, action.gesture_token)
+            else:
+                _handoff_gesture_router(action.window_id, action.token, action.gesture_token)
+        except Exception as error:
+            print("Perceptual Grade deferred gesture observation failed:", error)
+
+
+def _gesture_window_gone(window_key):
+    _dispatch_gesture(gesture_policy.Event(
+        "window_gone", window_id=window_key,
+        same_frame=_same_gesture_frame(_gesture_token(window_key)),
+        observed=_gesture_observations(window_key),
+    ))
 
 
 def _gesture_window(window_key):
@@ -4394,14 +4822,12 @@ def _consume_gesture_effects(effects):
         flush_refresh()
         if action.kind == "invoke_observer":
             _invoke_gesture_observer(action)
-        elif action.kind == "schedule_handoff":
-            _register_host_timer(partial(
-                _handoff_gesture_router, action.window_id, action.token,
-                action.gesture_token), first_interval=0.0)
-        elif action.kind == "schedule_finish":
-            _register_host_timer(partial(
-                _observe_gesture_finish, action.window_id, action.gesture_token),
-                first_interval=0.0)
+        elif action.kind in ("schedule_handoff", "schedule_finish"):
+            try:
+                _register_host_timer(_deferred_gesture_tick, first_interval=0.0)
+            except Exception as error:
+                # Work remains owned by the gesture. The persistent router services it too.
+                print("Perceptual Grade gesture timer unavailable, using router:", error)
         elif action.kind == "node_release":
             node = _gesture_node(action.node_id)
             if node is not None:
@@ -4409,7 +4835,11 @@ def _consume_gesture_effects(effects):
                 if failures:
                     print("Perceptual Grade gesture transition failed:", failures[-1])
         elif action.kind == "keyframe":
-            _keyframe_gesture(action.gesture_token, action.node_id, action.frame)
+            _keyframe_gesture(action.gesture_token, action.node_id, action.frame, action.authored)
+        elif action.kind == "report_keyframe_error":
+            node = _gesture_node(action.node_id)
+            if node is not None:
+                _apply_keyframe_status(action.kind, node, "Ambiguous Grade edit ownership")
         elif action.kind == "forget_node":
             _gesture_nodes.pop(action.node_id, None)
         elif action.kind == "clear_registry":
@@ -4450,6 +4880,8 @@ def _dispatch_gesture(event):
                     _gesture_keyframe_baselines.pop(gesture.token, None)
                     _color_gestures.pop(gesture.token, None)
                     _sidebar_warp_gestures.pop(gesture.token, None)
+        if not _gesture_state.gestures:
+            _gesture_frame_epochs.clear()
 
 
 class PG_OT_gesture_router(bpy.types.Operator):
@@ -4538,30 +4970,26 @@ def _gesture_router_tick():
         # Keep the timer alive until lifecycle recovery has fenced the old
         # node identities; only then install observers for the current file.
         return 0.1
-    try:
-        managers = tuple(bpy.data.window_managers)
-    except (AttributeError, ReferenceError, RuntimeError):
-        managers = (bpy.context.window_manager,)
-    live_windows = set()
-    for manager in managers:
-        for window in tuple(getattr(manager, "windows", ())):
-            key = window.as_pointer()
-            live_windows.add(key)
-            try:
+    before = _gesture_state
+    pending = gesture_policy.pending_callbacks(before)
+    live, complete = _gesture_windows()
+    known = {observer.window_id for observer in before.observers}
+    known.update(gesture.window_id for gesture in before.gestures)
+    for key in known | live:
+        token = gesture_policy.current_gesture(before, key)
+        event = gesture_decisions.window_event(token, _gesture_token(key), key in live, complete)
+        if event is None:
+            continue
+        try:
+            if event == "window_seen":
                 _dispatch_gesture(gesture_policy.Event("window_seen", window_id=key))
-            except (AttributeError, ReferenceError, RuntimeError):
-                continue
-    for gesture in _gesture_state.gestures:
-        if gesture.cancellation in ("deferred", "retry"):
-            _settle_gesture_cancellation(gesture.window_id)
-    known = {observer.window_id for observer in _gesture_state.observers}
-    known.update(gesture.window_id for gesture in _gesture_state.gestures)
-    for window_key in known - live_windows:
-        _dispatch_gesture(gesture_policy.Event(
-            "window_gone", window_id=window_key,
-            same_frame=_same_gesture_frame(_gesture_token(window_key)),
-            observed=_gesture_observations(window_key),
-        ))
+            else:
+                _gesture_window_gone(key)
+            if (token == _gesture_token(key) and gesture_policy.cancellation(before, key) == "retry"):
+                _settle_gesture_cancellation(key)
+        except Exception as error:
+            print("Perceptual Grade gesture observer failed:", error)
+    _service_gesture_callbacks(pending, live, complete)
     return 0.5
 
 
@@ -4600,7 +5028,13 @@ def _stack_active_entry(node):
 def _grade_changed(grade):
     if _frame_change_active or _lifecycle.reset_pending:
         return
-    grade_pointer = grade.as_pointer()
+    if _reader_demand.phase == "applying":
+        _reader_event("invalidate")
+    try:
+        grade_pointer = grade.as_pointer()
+    except grade_inventory.RNA_ERRORS:
+        _reader_event("invalidate")
+        return
     users = []
     stacks = []
     failures = []
@@ -4609,28 +5043,37 @@ def _grade_changed(grade):
             if _is_shared_grade_node(node) and node.pg_grade == grade:
                 users.append(node)
             elif _is_stack_node(node):
-                record = _record_for(node)
-                referenced = grade_is_referenced(
-                    record["stack_entries"], grade_pointer,
-                )
-                stacks.append((node, referenced))
-        except (AttributeError, ReferenceError, RuntimeError):
-            continue
+                entries = _stack_entry_observations(node)
+                stacks.append((node, grade_is_referenced(entries, grade_pointer)))
+        except grade_inventory.RNA_ERRORS:
+            _reader_event("invalidate")
+    if not _output_registry_ready:
+        _reader_event("invalidate")
     refresh = []
     for node in users:
-        _bake.invalidate(node)
-        armed = _gesture_is_armed(node.as_pointer())
-        if not armed:
-            refresh.append(node)
-    failures.extend(_refresh_nodes(refresh))
+        try:
+            _bake.invalidate(node)
+            if not _gesture_is_armed(node.as_pointer()):
+                refresh.append(node)
+        except grade_inventory.RNA_ERRORS as error:
+            failures.append(((node,), error))
+    try:
+        failures.extend(_refresh_nodes(refresh))
+    except grade_inventory.RNA_ERRORS as error:
+        failures.append((tuple(refresh), error))
     for node, referenced in stacks:
-        failures.extend(
-            (node, error) for error in _dispatch(
-                node, node_policy.Event(
-                    "grade_changed", grade_referenced=referenced,
-                ),
+        try:
+            failures.extend(
+                ((node,), error) for error in _dispatch(
+                    node, node_policy.Event(
+                        "grade_changed", grade_referenced=referenced,
+                    ),
+                )
             )
-        )
+        except grade_inventory.RNA_ERRORS as error:
+            failures.append(((node,), error))
+    if failures:
+        _reader_event("invalidate")
     for failed_nodes, error in failures:
         print("Perceptual Grade kernel repair failed:", error)
 
@@ -4649,13 +5092,22 @@ def _all_grade_nodes():
 
 @persistent
 def _frame_change_pre(scene, *_args):
-    global _frame_change_active
+    global _frame_change_active, _before_evaluation_scene
     _frame_change_active = True
-    vectorscope_ui.frame_change_pre(scene)
+    previous, _before_evaluation_scene = _before_evaluation_scene, scene
+    try:
+        # Restore active drags before evaluation, even if Blender already moved the frame.
+        vectorscope_ui.frame_change_pre(scene)
+    finally:
+        _before_evaluation_scene = previous
+        pointer = scene.as_pointer()
+        if pointer in _gesture_frame_epochs:
+            _gesture_frame_epochs[pointer] += 1
 
 
 def _reconcile_pending_frames_in_scope():
-    """Reconcile queued frames while the publication gate is already held."""
+    """Visit every scene once. Shared publication waits for a complete pass."""
+    deferred = None
     generation = _lifecycle.generation
     for pointer in tuple(_frame_reconcile_scenes):
         if generation != _lifecycle.generation or _lifecycle.reset_pending or _frame_change_active:
@@ -4686,10 +5138,11 @@ def _reconcile_pending_frames_in_scope():
                         "bake_reconciliation", scene_pointer=pointer,
                         frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
                     _bake.reconcile_in_scope(nodes)
-            except PublicationDeferred:
+            except PublicationDeferred as error:
                 if generation == _lifecycle.generation:
                     _frame_reconcile_scenes.setdefault(pointer, scene)
-                raise
+                deferred = error
+                continue
             except Exception as error:
                 if generation != _lifecycle.generation:
                     return
@@ -4703,6 +5156,8 @@ def _reconcile_pending_frames_in_scope():
             for failed_nodes, error in failures:
                 names = ", ".join(getattr(node, "name", "Grade") for node in failed_nodes)
                 print(f"Perceptual Grade frame update failed for {names}: {error}")
+    if deferred is not None:
+        raise deferred
 
 
 def _reconcile_pending_frames():
@@ -4963,6 +5418,7 @@ def _discard_lifecycle_work():
         _scheduler.withdraw(_STARTUP_TASK)
         _scheduler.withdraw(_LIFECYCLE_TASK)
         _scheduler.withdraw(_FALLBACK_TASK)
+        _scheduler.withdraw(_OUTPUT_TASK)
         _scheduler.discard_ordinary()
 
 
@@ -5351,13 +5807,12 @@ def _advance_frame_reconciliation():
 def observe_scheduled_work():
     # A render worker can post a ticket while the host is between scheduler
     # turns. Only the host thread mutates the scheduler or Blender data.
-    preparation_polling.observe_orphaned_work(
-        _preparation_runtime, _scheduler,
-    )
     if _grade_resources is None:
         return
     if _grade_resources.gate.has_render_preflight and not _scheduler.has(_RENDER_TASK):
         _scheduler.submit(_RENDER_TASK, "render", _advance_render_preflight)
+    if _deferred_outputs and not _lifecycle.reset_pending and not _scheduler.has(_OUTPUT_TASK):
+        _scheduler.submit(_OUTPUT_TASK, "lifecycle", _advance_outputs)
     if _deferred_fallbacks and not _lifecycle.reset_pending and not _scheduler.has(_FALLBACK_TASK):
         _scheduler.submit(_FALLBACK_TASK, "lifecycle", _advance_fallbacks)
     runtime = _preparation_runtime
@@ -5365,8 +5820,11 @@ def observe_scheduled_work():
             and not _lifecycle.reset_pending and not _scheduler.has(_PREPARATION_FAILURE_TASK)):
         _scheduler.submit(_PREPARATION_FAILURE_TASK, "lifecycle",
                           partial(_deliver_preparation_failure, runtime))
+    preparation_polling.observe_orphaned_work(_preparation_runtime, _scheduler)
     if _scheduler.phase != "ready":
         return
+    if _reader_demand.phase == "pending" and not _scheduler.has(_READER_TASK):
+        _scheduler.submit(_READER_TASK, "frame", _advance_reader_reconciliation)
     if _frame_reconcile_scenes and not _scheduler.has(_FRAME_TASK):
         _scheduler.submit(_FRAME_TASK, "frame", _advance_frame_reconciliation)
 
@@ -5773,8 +6231,10 @@ def _output_node_from_context(context):
 
 
 def _float_setting(message_id, default, minimum, maximum, precision, update,
-                   *, animatable, description_id=None, **kwargs):
+                   *, animatable, description_id=None, channel=None, **kwargs):
     options = {"ANIMATABLE"} if animatable else set()
+    if animatable:
+        update = _authoring_callback(channel or message_id.removeprefix("property."), update)
     return FloatProperty(
         name=localization.native(message_id),
         translation_context=localization.CONTEXT,
@@ -5856,13 +6316,15 @@ def _grade_setting_properties(*, animatable):
             name = f"toning_{axis}_{tone}"
             fields[name] = _float_setting(
                 "property.toning_" + axis, 0.0, -100.0, 100.0, 1,
-                _grade_settings_changed, animatable=animatable, step=10,
+                _grade_settings_changed, animatable=animatable, step=10, channel=name,
             )
     for field, (minimum, maximum) in FIELD_RANGES.items():
         for anchor in range(6):
             name = f"warp_{field}_{anchor}"
             callbacks = ({"update": _grade_settings_changed} if field == "exposure_stops"
                          else _warp_authoring_transform(field, anchor))
+            if animatable:
+                callbacks["update"] = _authoring_callback(name, callbacks["update"])
             options = {"ANIMATABLE"} if animatable else set()
             fields[name] = FloatProperty(
                 name=localization.native("property.warp_" + field),
@@ -6101,6 +6563,10 @@ _bake = bake_controller.BakeController(
     nodes=_all_grade_nodes,
     reader_inventory=_grade_inventory,
     prepare_kernels=_prepare_bake_kernels,
+    verify_kernels=_verify_bake_kernels,
+    verify_blocked=_error_output_installed,
+    verify_reader=_effective_output_bound,
+    lifecycle_generation=lambda: _lifecycle.generation,
     wrapper=_bake_wrapper,
     ensure_wrapper=_ensure_bake_wrapper,
     synchronize_output=_synchronize_bake_output,
@@ -6878,14 +7344,18 @@ def _animation_outputs_current(nodes, signatures, *, validate_graph=True, requir
         state = record["state"]
         if state.error is not None:
             return False, state.error
-        if (signature is None or state.desired_signature != signature
-                or state.applied_signature != signature
-                or state.applied_quality != "full"
-                or not node_policy.output_allowed(state)):
+        if not node_policy.output_allowed(state):
             return False, None
-        if not _effective_output_bound(node, require_normal=require_normal):
+        status = delivery_policy.reader_status(
+            signature, state.desired_signature, state.applied_signature, state.applied_quality,
+            _effective_output_bound(node, require_normal=require_normal), _output_bound(node),
+            _kernel_is_current(node, state, validate_graph=validate_graph),
+        )
+        if status == "pending":
+            return False, None
+        if status == "branch_error":
             return False, "Effective Grade output does not match the selected branch"
-        if not _output_bound(node) or not _kernel_is_current(node, state, validate_graph=validate_graph):
+        if status == "kernel_error":
             return False, "Installed Grade kernel does not match the evaluated frame"
     return True, None
 
@@ -7460,6 +7930,10 @@ def register(callbacks, *, scheduler=None):
     _register()
 
 
+def bake_controller_handle():
+    return _bake
+
+
 def register_bake(create_job):
     snapshot = partial(freeze_snapshot, bpy)
     _bake.start(freeze_snapshot=snapshot, create_job=create_job)
@@ -7594,58 +8068,55 @@ def _register():
         PG_PT_appearance,
         PG_PT_output,
     )
-    try:
-        localization.register()
-        if _grade_resources is None:
-            _grade_resources = GradeResources(bpy)
-        elif _preparation_runtime is None and not retrying_preparation_runtime:
-            # Recover lifecycle caches if registration had failed after their
-            # coordinator was already released.
-            _reset_node_stores()
-        if _grade_preparer is None:
-            _grade_preparer = GradePreparer(workers=3)
-        if _preparation_runtime is None:
-            _preparation_runtime = PreparationRuntime(default_lane="grade")
-            _preparation_runtime.register_async_lane(
-                "grade", _grade_preparer.prepare, serial=True,
-            )
-            _preparation_runtime.register_polled_lane(
-                "lut", StackHelperBackend(), progressive=True
-            )
-        for cls in classes:
-            if cls not in _registered_classes:
-                if not cls.is_registered:
-                    bpy.utils.register_class(cls)
-                _registered_classes.append(cls)
-
-        menus = tuple((menu_type, draw_add_menu) for menu_type in MENU_TYPES) + (
-            (bpy.types.NODE_MT_context_menu, draw_context_menu),
+    localization.register()
+    if _grade_resources is None:
+        _grade_resources = GradeResources(bpy)
+    elif _preparation_runtime is None and not retrying_preparation_runtime:
+        # Recover lifecycle caches if registration had failed after their
+        # coordinator was already released.
+        _reset_node_stores()
+    if _grade_preparer is None:
+        _grade_preparer = GradePreparer(workers=3)
+    if _preparation_runtime is None:
+        _preparation_runtime = PreparationRuntime(default_lane="grade")
+        _preparation_runtime.register_async_lane(
+            "grade", _grade_preparer.prepare, serial=True,
         )
-        for menu_type, callback in menus:
-            record = (menu_type, callback)
-            if record not in _registered_menus:
-                if callback not in getattr(menu_type.draw, "_draw_funcs", ()):
-                    menu_type.append(callback)
-                _registered_menus.append(record)
-        _register_handlers()
-        if _scheduler is not None and initial_registration:
-            _scheduler.set_phase("starting")
-            _scheduler.submit(
-                _STARTUP_TASK, "lifecycle", _startup_reconcile_tick,
-                ready=_startup_task_ready,
-            )
-        elif _scheduler is None and not _timer_registered(_startup_reconcile_tick):
-            _register_host_timer(_startup_reconcile_tick, first_interval=0.1)
-        _ensure_gesture_router_timer()
-        if _scheduler is None and not _timer_registered(_render_preflight_tick):
-            _register_host_timer(_render_preflight_tick, first_interval=0.02,
-                                 persistent=True)
-        if _scheduler is None and not _timer_registered(_frame_reconcile_tick):
-            _register_host_timer(_frame_reconcile_tick, first_interval=0.1,
-                                 persistent=True)
-        _shutdown_admission = None
-    except Exception as registration_error:
-        raise
+        _preparation_runtime.register_polled_lane(
+            "lut", StackHelperBackend(), progressive=True
+        )
+    for cls in classes:
+        if cls not in _registered_classes:
+            if not cls.is_registered:
+                bpy.utils.register_class(cls)
+            _registered_classes.append(cls)
+
+    menus = tuple((menu_type, draw_add_menu) for menu_type in MENU_TYPES) + (
+        (bpy.types.NODE_MT_context_menu, draw_context_menu),
+    )
+    for menu_type, callback in menus:
+        record = (menu_type, callback)
+        if record not in _registered_menus:
+            if callback not in getattr(menu_type.draw, "_draw_funcs", ()):
+                menu_type.append(callback)
+            _registered_menus.append(record)
+    _register_handlers()
+    if _scheduler is not None and initial_registration:
+        _scheduler.set_phase("starting")
+        _scheduler.submit(
+            _STARTUP_TASK, "lifecycle", _startup_reconcile_tick,
+            ready=_startup_task_ready,
+        )
+    elif _scheduler is None and not _timer_registered(_startup_reconcile_tick):
+        _register_host_timer(_startup_reconcile_tick, first_interval=0.1)
+    _ensure_gesture_router_timer()
+    if _scheduler is None and not _timer_registered(_render_preflight_tick):
+        _register_host_timer(_render_preflight_tick, first_interval=0.02,
+                             persistent=True)
+    if _scheduler is None and not _timer_registered(_frame_reconcile_tick):
+        _register_host_timer(_frame_reconcile_tick, first_interval=0.1,
+                             persistent=True)
+    _shutdown_admission = None
 
 
 def unregister():
@@ -7667,6 +8138,10 @@ def unregister():
         errors.append(exc)
     try:
         _unregister_timer(_gesture_router_tick)
+    except Exception as exc:
+        errors.append(exc)
+    try:
+        _unregister_timer(_deferred_gesture_tick)
     except Exception as exc:
         errors.append(exc)
     try:
@@ -7695,7 +8170,8 @@ def unregister():
             _grade_preparer.close()
         except Exception as exc:
             errors.append(exc)
-        _grade_preparer = None
+        else:
+            _grade_preparer = None
     try:
         _reset_node_stores()
     except Exception as exc:

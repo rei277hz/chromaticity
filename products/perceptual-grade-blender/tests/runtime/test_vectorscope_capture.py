@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -76,6 +77,20 @@ class VectorscopeCaptureTests(unittest.TestCase):
         self.assertEqual(reduced.shape, (1, 2, 4))
         np.testing.assert_array_equal(reduced[..., :3], pixels)
         np.testing.assert_array_equal(reduced[..., 3], 1)
+
+    def test_direct_lookup_rejects_a_different_live_image(self):
+        host = SimpleNamespace(data=SimpleNamespace(scenes=()))
+        image = SimpleNamespace(session_uid=99, has_data=True, size=(1, 1))
+        route = {"owner_kind": "compositor"}
+        with (patch.dict(sys.modules, bpy=host),
+              patch.object(self.capture, "route_datablock", return_value=object()),
+              patch.object(self.capture, "_raw_compositor_image", return_value=image),
+              patch.object(self.capture, "_read_buffer") as read):
+            with self.assertRaises(self.capture.PublicationDeferred):
+                self.capture.capture_loaded_image(route, input_identities={("SimpleNamespace", 98)})
+            read.assert_not_called()
+            self.capture.capture_loaded_image(route, input_identities={("SimpleNamespace", 99)})
+            read.assert_called_once_with(image)
 
     def test_shader_scope_unweights_signed_coordinates_by_coverage(self):
         rgba = np.array([[[6.0, -3.0, 0.5, 1.0], [0.0, 0.0, 0.0, 1.0]]],

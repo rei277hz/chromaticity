@@ -36,6 +36,9 @@ class BakeManager:
     ``publication_context()`` optionally supplies a host admission scope for
     publication, activation and rollback. A deferred scope preserves the ready
     result until a later poll; callbacks must not enter a second admission.
+    Snapshot acquisition uses the same gate. Synchronous requests already own
+    admission. The scheduled path acquires it when serving the checking phase.
+    Both paths call snapshot_observation on each side of the native freeze.
     """
 
     def __init__(self, *, freeze_snapshot, create_job):
@@ -46,6 +49,7 @@ class BakeManager:
         self.active = None
         self.jobs = {}
         self.closed = False
+        self._served_publication = False
 
     @staticmethod
     def _node_key(node):
@@ -87,15 +91,18 @@ class BakeManager:
         entry["state"], effects = bake_policy.step(entry["state"], event)
         return effects
 
-    def request(self, node, route, publish_callback, current_signature,
+    def request(self, node, route, publish_callback, current_signature, *,
+                snapshot_observation, destination_key=None,
                 activate_callback=None, rollback_callback=None,
                 failure_callback=None, publication_context=None,
                 prepare_kernels=None, defer_snapshot=False,
-                upstream_grades=(), contain_callback=None):
+                contain_callback=None):
         if self.closed:
             raise RuntimeError("Bake manager is closed")
-        if not callable(publish_callback) or not callable(current_signature):
-            raise TypeError("Bake publication and current-signature callbacks are required")
+        if not all(map(callable, (publish_callback, current_signature, snapshot_observation))):
+            raise TypeError("Bake publication, signature and snapshot observations are required")
+        if defer_snapshot and not callable(prepare_kernels):
+            raise TypeError("Deferred Bake requires a Grade preparation callback")
         if publication_context is not None and not callable(publication_context):
             raise TypeError("Bake publication context must be a context-manager factory")
         node_key = self._node_key(node)
@@ -105,8 +112,6 @@ class BakeManager:
         signature = route.get("request_signature")
         if not isinstance(signature, str) or not signature:
             raise ValueError("Bake request requires a nonempty signature")
-        if current_signature(node, route) != signature:
-            raise RuntimeError("Bake inputs changed before the request was accepted")
 
         entry = {
             "node": node, "node_key": node_key, "route": route,
@@ -115,30 +120,63 @@ class BakeManager:
             "failure_callback": failure_callback, "current_signature": current_signature,
             "contain_callback": contain_callback,
             "publication_context": publication_context, "prepare_kernels": prepare_kernels,
-            "upstream_grades": tuple(upstream_grades),
-            "prepared": not defer_snapshot, "state": bake_policy.new(),
+            "snapshot_observation": snapshot_observation, "destination_key": destination_key,
+            "state": bake_policy.new(),
         }
+        # Reserve the identity before calling any reentrant native operation.
+        effects = self._event(entry, bake_policy.Event("request", signature))
+        if effects.action != "enqueue":
+            raise RuntimeError("Bake policy rejected the request")
+        self.jobs[node_key] = entry
         try:
-            effects = self._event(entry, bake_policy.Event("request", signature))
-            if effects.action != "enqueue":
-                raise RuntimeError("Bake policy rejected the request")
+            if (current_signature(node, route) != signature
+                    or self.jobs.get(node_key) is not entry):
+                raise RuntimeError("Bake inputs changed before the request was accepted")
             if not defer_snapshot:
-                self._freeze(entry)
+                self._event(entry, bake_policy.Event(
+                    "prepared", current_signature=signature, successful=True,
+                ))
+                if self._freeze(entry).action != "retain":
+                    raise RuntimeError("Bake inputs or kernels changed while freezing the snapshot")
         except BaseException:
-            self._remove_files(entry["root"])
+            if self.jobs.get(node_key) is entry:
+                if entry["state"].phase == "terminal":
+                    self._retire(entry)
+                else:
+                    self._withdraw(entry, "close")
             raise
         self.queue.append(entry)
-        self.jobs[node_key] = entry
         return entry
 
+    def _observe_snapshot(self, entry, kind):
+        if self.jobs.get(entry["node_key"]) is not entry:
+            return bake_policy.Effects()
+        signature, verified = entry["snapshot_observation"](entry["node"], entry["route"])
+        return self._event(entry, bake_policy.Event(
+            kind, current_signature=signature, kernels_verified=verified is True,
+        ))
+
     def _freeze(self, entry):
+        effects = self._observe_snapshot(entry, "freeze")
+        if effects.action != "freeze":
+            return effects
         root, snapshot, images = self.freeze_snapshot(entry["route"])
-        entry["root"] = root
-        entry["inputs"] = {
-            "snapshot_path": str(snapshot),
-            "artifact_dir": str(root), "images": images,
-            "route": entry["route"],
-        }
+        try:
+            effects = self._observe_snapshot(entry, "frozen")
+            if effects.action == "retain":
+                entry["inputs"] = {
+                    "snapshot_path": str(snapshot),
+                    "artifact_dir": str(root), "images": images,
+                    "route": entry["route"],
+                }
+                entry["root"] = root
+                root = None
+            return effects
+        finally:
+            # The request does not own an artifact until the post-freeze
+            # observation accepts it. A nested withdrawal can already have
+            # retired the entry (and installed a replacement for its key).
+            self._remove_files(root)
 
     def invalidate(self, node, signature):
         """Withdraw stale demand; active helper ownership lasts until terminal."""
@@ -205,11 +243,13 @@ class BakeManager:
             with scope:
                 self._publish_admitted(entry, result)
         except PublicationDeferred as error:
-            if entry["state"].phase == "ready":
+            if self._event(entry, bake_policy.Event("deferred")).action == "queue_publication":
                 return True
             self._notify_failure(entry, error)
         except Exception as error:
-            if entry["state"].phase == "ready":
+            effects = self._event(entry, bake_policy.Event(
+                "phase_failed", error=_error_message(error)))
+            if effects.action == "retire":
                 self._failure(entry, error)
             else:
                 # An exception after mutation cannot authorize retirement.
@@ -312,6 +352,8 @@ class BakeManager:
     def _retry_publications(self, *, one=False):
         count = min(1, len(self.publication_queue)) if one else len(self.publication_queue)
         for _ in range(count):
+            if not self.publication_queue:
+                return
             entry = self.publication_queue.popleft()
             if self.jobs.get(entry["node_key"]) is not entry:
                 continue
@@ -325,60 +367,81 @@ class BakeManager:
         self._withdraw_all("invalidate")
 
     def reset_recoveries(self):
-        """Detach containment retries only when Blender replaces the ID set."""
-        for entry in self.recoveries():
+        """Detach obsolete graph transactions when Blender replaces the ID set."""
+        for entry in tuple(self.jobs.values()):
             self._withdraw(entry, "reset")
 
     def _withdraw_all(self, event_kind):
         for entry in tuple(self.jobs.values()):
             self._withdraw(entry, event_kind)
 
-    def _start_next(self, *, one_phase=False):
-        while self.active is None and self.queue and not self.closed:
-            entry = self.queue.popleft()
-            signature = self._resolve_signature(entry)
-            if (signature != entry["route"]["request_signature"]
-                    and self._withdraw(entry, "invalidate", signature)):
-                continue
-            if entry["inputs"] is None:
-                if not entry["prepared"]:
-                    try:
-                        prepare = entry["prepare_kernels"]
-                        if prepare is not None:
-                            ready = prepare(entry["node"], entry["upstream_grades"])
-                            if ready is False:
-                                self.queue.appendleft(entry)
-                                return
-                    except PublicationDeferred:
-                        self.queue.appendleft(entry)
-                        return
-                    except Exception as error:
-                        self._failure(entry, error)
-                        continue
-                    entry["prepared"] = True
-                    self.queue.appendleft(entry)
+    def _eligible(self, entry):
+        # Job iteration retains acceptance order even when the work queue
+        # rotates. Never let a later writer bypass a conflicting request.
+        destination = entry["destination_key"]
+        inputs = entry["route"].get("source_revisions")
+        for previous in self.jobs.values():
+            if previous is entry:
+                return True
+            other = previous["destination_key"]
+            sources = previous["route"].get("source_revisions")
+            if not bake_policy.can_overtake(
+                    inputs is not None and sources is not None,
+                    destination is not None and destination == other,
+                    any(source == other for source, _, _ in inputs or ()),
+                    any(source == destination for source, _, _ in sources or ())):
+                return False
+        return False
+
+    def _snapshot_turn(self, entry, action):
+        try:
+            if action == "prepare":
+                ready = entry["prepare_kernels"](entry["node"], entry["route"])
+                if self.jobs.get(entry["node_key"]) is not entry:
                     return
-                try:
-                    factory = entry["publication_context"]
-                    with nullcontext() if factory is None else factory():
-                        if self._resolve_signature(entry) != entry["route"]["request_signature"]:
-                            self._withdraw(entry, "invalidate")
-                            continue
-                        self._freeze(entry)
-                except PublicationDeferred:
-                    self.queue.appendleft(entry)
-                    return
-                except Exception as error:
-                    self._failure(entry, error)
-                    continue
-                if one_phase:
-                    self.queue.appendleft(entry)
-                    return
+                effects = self._event(entry, bake_policy.Event(
+                    "prepared", current_signature=self._resolve_signature(entry),
+                    successful=ready is True,
+                ))
+            else:
+                factory = entry["publication_context"]
+                with nullcontext() if factory is None else factory():
+                    effects = self._freeze(entry)
+        except PublicationDeferred:
+            effects = self._event(entry, bake_policy.Event("deferred"))
+        except Exception as error:
             effects = self._event(entry, bake_policy.Event(
-                "start",
+                "phase_failed", error=_error_message(error),
             ))
-            if effects.action != "start":
+        if self.jobs.get(entry["node_key"]) is not entry:
+            return
+        if effects.action in ("requeue", "retain"):
+            self.queue.append(entry)
+        elif effects.action == "discard":
+            self._retire(entry)
+        elif effects.action == "retire":
+            self._failure(entry, RuntimeError(effects.error or "Bake snapshot failed"))
+
+    def _start_next(self):
+        for _ in range(len(self.queue)):
+            if self.active is not None or not self.queue or self.closed:
+                return
+            entry = self.queue.popleft()
+            if self.jobs.get(entry["node_key"]) is not entry:
+                continue
+            if not self._eligible(entry):
+                self.queue.append(entry)
+                continue
+            effects = self._event(entry, bake_policy.Event(
+                "advance", current_signature=self._resolve_signature(entry),
+            ))
+            if effects.action == "discard":
                 self._retire(entry)
+                continue
+            if effects.action in ("prepare", "inspect"):
+                self._snapshot_turn(entry, effects.action)
+                return
+            if effects.action != "start":
                 continue
             self.active = entry
             try:
@@ -387,14 +450,16 @@ class BakeManager:
             except Exception as error:
                 self.active = None
                 effects = self._event(entry, bake_policy.Event(
-                    "completed",
-                    current_signature=entry["route"]["request_signature"], successful=False,
-                    error=str(error),
+                    "completed", successful=False, error=_error_message(error),
                 ))
                 if effects.action == "retire":
                     self._failure(entry, error)
-                else:
+                elif effects.action == "discard":
                     self._retire(entry)
+            else:
+                if self._event(entry, bake_policy.Event("submitted")).action == "cancel":
+                    self._cancel_job(entry)
+            return
 
     def _finish_active(self, entry, *, shutdown=False):
         owner = entry["capture"]
@@ -423,9 +488,12 @@ class BakeManager:
                 try:
                     (entry["root"] / "bake.exr").unlink(missing_ok=True)
                 except OSError as error:
-                    self._failure(entry, error)
+                    effects = self._event(entry, bake_policy.Event(
+                        "phase_failed", error=_error_message(error)))
+                    if effects.action == "retire":
+                        self._failure(entry, error)
                     return
-                self.queue.appendleft(entry)
+                self.queue.append(entry)
             elif effects.action in {"retire", "discard"}:
                 self._retire(entry)
             return
@@ -437,7 +505,7 @@ class BakeManager:
             ))
             if effects.action == "retire":
                 self._failure(entry, result)
-            else:
+            elif effects.action == "discard":
                 self._retire(entry)
             return
 
@@ -455,14 +523,12 @@ class BakeManager:
         if effects.action == "discard":
             self._retire(entry)
             return
-        if entry["state"].phase == "ready":
+        if effects.action == "queue_publication":
             entry["result"] = result
             self.publication_queue.append(entry)
             return
         if effects.action == "retire":
             self._failure(entry, RuntimeError(effects.error or "Bake helper failed"))
-            return
-        self._retire(entry)
 
     def pause(self):
         """Cooperatively withdraw the active helper operation for plot work."""
@@ -478,23 +544,33 @@ class BakeManager:
         owner = self.active.get("capture")
         return owner if owner is not None and owner.needs_cancel_retry() else None
 
+    def retry_cancellation(self, owner):
+        # This task runs even while another feature owns the capture lane.
+        # Its admission never permits servicing a publication or a successor.
+        if owner is not None and self.cancellation_retry() is owner:
+            self._finish_active(self.active)
+
     def poll(self, *, one_phase=False):
         if self.closed:
             return bool(self.jobs)
-        entry = self.active
-        if entry is None:
-            if one_phase and self.publication_queue:
+        if one_phase:
+            turn = bake_policy.next_turn(
+                self.active is not None or bool(self.queue),
+                bool(self.publication_queue), self._served_publication,
+            )
+            self._served_publication = turn == "publish"
+            if turn == "publish":
                 self._retry_publications(one=True)
                 return bool(self.jobs)
-            self._start_next(one_phase=one_phase)
+        if self.active is None:
+            self._start_next()
             if one_phase:
                 return bool(self.jobs)
-            entry = self.active
-        if entry is not None:
-            self._finish_active(entry)
+        if self.active is not None:
+            self._finish_active(self.active)
         if not one_phase and self.publication_queue:
             self._retry_publications()
-        return self.active is not None or bool(self.queue) or bool(self.publication_queue)
+        return bool(self.jobs)
 
     def begin_shutdown(self):
         """Stop accepting requests and withdraw work before the helper closes."""

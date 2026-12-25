@@ -1,15 +1,20 @@
 """Blender registration and editor lifetime for the Gizmo."""
 
+from contextlib import contextmanager
+from functools import partial
+import logging
 import threading
 
 import bpy
 
 from ... import localization
+from ...runtime.publication import PublicationDeferred
 from . import display, editor
 from .interaction import GestureCallbacks, Interaction
 
 
 _INTERVAL = 1 / 60
+_LOG = logging.getLogger(__name__)
 _editors = {}
 _last_view = {}
 _runtime = None
@@ -167,6 +172,23 @@ def display_state(context):
     return _readout(key, node, context.scene)
 
 
+@contextmanager
+def _capture_context(key, window, area, region):
+    """Resolve the editor again when the scheduler actually acquires pixels."""
+    if key not in _editors or _shutting_down or area.type != "NODE_EDITOR":
+        raise PublicationDeferred("Gizmo editor is no longer active")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        context = bpy.context
+        node = editor.selected(context.space_data)
+        if node is None:
+            raise PublicationDeferred("Gizmo selection changed before capture")
+        affected_only = (_editors[key].stage == "OUTPUT"
+                         and bool(_interaction.callbacks.output_settings(node)[2]))
+        view = (_viewport_descriptor(window, context)
+                if node.id_data.bl_idname == "ShaderNodeTree" else None)
+        yield context, node, view, affected_only
+
+
 def _observe(key, window, area, region, node):
     with bpy.context.temp_override(window=window, area=area, region=region):
         context = bpy.context
@@ -178,6 +200,7 @@ def _observe(key, window, area, region, node):
             affected_only=output is not None and bool(output[2]),
             viewport_for=(lambda: _viewport_descriptor(window, context)
                           if node.id_data.bl_idname == "ShaderNodeTree" else None),
+            capture_context=partial(_capture_context, key, window, area, region),
         )
         _interaction.reconcile(key, window, node)
 
@@ -200,6 +223,16 @@ def _display_changed(before, after):
 def _tick():
     if _runtime is None or _shutting_down:
         return None
+    try:
+        return _refresh_editors()
+    except Exception:
+        # Blender drops a timer that raises. Keep the next observation and
+        # helper retirement turn available after a transient host failure.
+        _LOG.exception("Gizmo editor observation failed")
+        return _INTERVAL
+
+
+def _refresh_editors():
     _tag_redraw(())
     observed = []
     manager = bpy.context.window_manager
@@ -212,26 +245,30 @@ def _tick():
             and editor.key(*foreground) in _editors):
         _runtime.focus(editor.key(*foreground))
     for key, preferences in tuple(_editors.items()):
-        area_context = areas.get(key)
-        if area_context is None:
-            _close(key)
-            continue
-        window, area = area_context
-        region = next(iter(editor.view_regions(area)), None)
-        node = editor.selected(area.spaces.active)
-        if node is not None and region is not None and editor.layout(area, region, preferences):
-            if preferences.stage == "OUTPUT":
-                identity = editor.inspection_identity(node)
-                if (preferences.inspection_binding is not None
-                        and preferences.inspection_binding != identity):
-                    _interaction.callbacks.end_inspection(key)
-                preferences.inspection_binding = identity
-            previous = _readout(key, node, window.scene)
-            _observe(key, window, area, region, node)
-            observed.append((key, window, area, node, previous))
-        elif _runtime.has_editor(key) or preferences.inspection_binding is not None:
-            _release(key)
-            area.tag_redraw()
+        try:
+            area_context = areas.get(key)
+            if area_context is None:
+                _close(key)
+                continue
+            window, area = area_context
+            region = next(iter(editor.view_regions(area)), None)
+            node = editor.selected(area.spaces.active)
+            if node is not None and region is not None and editor.layout(area, region, preferences):
+                if preferences.stage == "OUTPUT":
+                    identity = editor.inspection_identity(node)
+                    if (preferences.inspection_binding is not None
+                            and preferences.inspection_binding != identity):
+                        _interaction.callbacks.end_inspection(key)
+                    preferences.inspection_binding = identity
+                previous = _readout(key, node, window.scene)
+                _observe(key, window, area, region, node)
+                observed.append((key, window, area, node, previous))
+            elif _runtime.has_editor(key) or preferences.inspection_binding is not None:
+                _release(key)
+                area.tag_redraw()
+        except Exception as error:
+            _runtime.observation_failed(key, error)
+            _LOG.warning("Could not observe Gizmo editor %s", key, exc_info=True)
     live_windows = {window.as_pointer() for window in windows}
     for key in _last_view.keys() - live_windows:
         del _last_view[key]
@@ -441,9 +478,10 @@ def register(create_runtime, *, begin, edit, finish, cancel,
 
 def begin_shutdown():
     global _shutting_down
-    if not _shutting_down:
-        _shutting_down = True
-        _clear_ui()
+    _shutting_down = True
+    # The application can retry after a partial editor or worker withdrawal.
+    # Closing admission alone is not a cleanup receipt.
+    _clear_ui()
     if _runtime is not None:
         _runtime.begin_shutdown()
 

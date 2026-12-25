@@ -7,14 +7,45 @@ Bake scheduling, and gesture coordination. These host-free
 policies use the Invariant verifier. Packaging requires source-bound evidence
 for every policy module. Proof evidence remains a separate build artifact.
 
+Follow a decision across every event, scheduled turn and receipt. The same
+production policy owns all steps needed to enforce a shared property, even
+when different callbacks supply the events. A scheduler turn only grants the
+opportunity to make progress. When a native observation must remain true
+through a write, perform both inside one admission and verify the receipt
+before releasing it. Across a yield, retain the outstanding obligation and
+its identity, then recheck the facts needed by the next operation.
+
+Application policy orders feature registration, partial startup rollback and
+shutdown. Retiring the shared capture helper precedes final feature release.
+A failed shutdown step remains owned until retry. A failed work observation
+fences ordinary scheduling while critical work remains eligible. The
+Compositor timing probe follows a separate policy through link configuration,
+playback, evaluation draining and restoration. Frame reconciliation preserves
+the probe's connected or isolated inputs only while the leased wrapper,
+image, links and selected mode still match. An actual Bake or inspection
+change takes precedence. A failed restoration retains
+the obligation to recover the original links, mode and scene state. Confirmed
+replacement of the native owner permits the probe to discard its obsolete
+references. A failed timer removal can retry without replaying graph edits.
+
 Preparation stores only optional desired and running signatures. While one
 snapshot prepares, each request replaces the newest demand. Completion retires
 the active work and immediately authorizes the latest successor. A successful
-superseded result can become a pending preview; an obsolete failure does not
-invalidate the newest demand. Absence is `None`, never an empty signature.
+superseded result can become a pending preview. An obsolete failure leaves
+the newest demand intact. Absence is `None`, never an empty signature.
 Serial workers check demand again when they reach the front of the queue.
 Withdrawal retires that attempt. If the same signature is requested again
 before its receipt arrives, the coordinator starts it again.
+
+The coordinator and host use the same policy to stage receipts. Once a
+full result is waiting, a later preview for that input cannot replace it.
+Collection rejects removed readers and previews on non-progressive lanes.
+The scheduler waits for outstanding publication and frame reconciliation
+before starting a successor. If the reader is already current, the policy
+withdraws redundant demand. Each recipient is checked again after an earlier
+reader's native callbacks. A changed state may require a fresh decision.
+A replaced receipt, a lost owner or an obsolete failure cannot override the
+current reader, even when a newer receipt has the same signature.
 
 If the coordinator itself fails, ordinary preparation stops. Both the scheduler
 and the legacy timer use the same admitted delivery pass. It withdraws queued
@@ -45,6 +76,12 @@ Promoted consistency tasks inherit ordering from the requesting plot. The
 scheduler addresses pause effects to the actual owner. The scope adapter
 reconciles queued work when cached samples are evicted.
 
+The plot capture policy checks the active request, live route, source
+identities, capture epoch and upstream readiness on both sides of a direct
+Image read or helper snapshot. Only a matching handoff can supply samples.
+Cached slider updates and authorized playback pins retain their own reuse
+conditions.
+
 Gizmo invalidation combines dependency observations into the strongest
 required action. A route change requests a fresh signature comparison.
 Changed pixels, unverified evaluated geometry and incomplete observations
@@ -72,12 +109,21 @@ reconciliation, whether an async receipt may authorize a kernel build, and
 derives current, preview, pending, or error presentation. Blender translates
 host and runtime receipts into policy events and applies only effects the
 reducer returns. A last-good kernel remains visible as an updating preview until
-replacement;
-when none exists, pending policy allows an identity placeholder. Only an exact
+replacement. When none exists, pending policy allows an identity placeholder. Only an exact
 full-quality current installation is ready for rendering. A current failure
 selects magenta output until a new request. Reducer effects alone authorize
 preparation, reconciliation, result delivery, graph installation, and
 presentation.
+
+Live Output writes, inspection, Stack installation and Compositor adoption
+share a delivery policy. The current owner must have graph admission to change
+a binding. Adoption checks an existing graph without rewriting it. Native
+readback precedes delivery, and a second check follows notification. Only a
+verified delivery commits. Superseded work cannot restore over a successor.
+The reconciliation policy coalesces incomplete Grade or Stack reader scans.
+An intervening edit supersedes the scan revision even during refresh.
+Completion requires all readers to have accepted current demand or verified
+error protection within the same lifecycle generation.
 
 Inspection temporarily selects the live branch without changing Use Bake.
 The host rechecks the current reader under the graph writer before changing
@@ -99,8 +145,10 @@ publishes its result and enters `ready` with the work slot idle. Ordinary work
 is submitted afterward. Physical process exit settles job outcomes before
 fallible cleanup, so cleanup failure cannot hide the worker
 error. An incompletely cleaned helper remains owned until an explicit close
-retry succeeds. Queue ordering, payload transfer, and joins retain their existing
-adapter contracts and are not certified by this process-lifecycle proof.
+retry succeeds. Selection keeps the first queued candidate other than the
+finishing owner. Dispatch rechecks the active identity, queued status and
+helper phase. Queue enumeration, payload transfer and joins remain adapter
+contracts.
 Protocol version 2 and the session field are shared by the host and worker.
 Every frame carries the helper owner's session UUID; the initial worker hello
 also carries the protocol version and a random token checked by the host. Work
@@ -201,6 +249,12 @@ request signature remains in policy state, while later policy events are scoped
 to that request by the manager. The execution runtime correlates receipts by
 session and job ID. The manager validates the result signature before reporting
 completion. Each request writes `bake.exr` in a unique artifact directory.
+Preparing the kernels schedules an inspection. Under the publication gate
+the manager rechecks the route, input identities and effective full-quality
+output before freezing the scene. It repeats the checks after freezing and
+compares demand again before helper dispatch. Only verified snapshots can
+survive a cooperative pause. Recovery and ordinary work take alternating
+turns. A later request can pass a blocked one only with confirmed independence.
 Publication and activation recheck the current source signature and freshness
 observations, including dependency generations. Incomplete update batches
 invalidate all tracked sources. A new ID behind an unchanged route also
@@ -215,6 +269,10 @@ authorizations.
 Publication and restoration write the Image validity marker only after the
 packed pixels and metadata pass their checks. Rollback restores the previous
 dependency baseline and preserves invalidations received during the attempt.
+It requires the same operation, generation and complete reader set. The
+adapter verifies metadata and selections after writing. Failed restoration
+withdraws permission to replay the snapshot. Containment rechecks the
+invalid schema and reader inventory before retirement.
 A failed transaction can retire after confirmed restoration. If restoration
 fails, retirement requires an invalid Image, a complete reader inventory and
 verified error output for every reader. Incomplete containment keeps the
@@ -239,11 +297,27 @@ from participating gestures; only the final participant releases a node. Native
 gestures never authorize manual undo checkpoints. Reset preserves monotonically
 allocated identities while invalidating previous observers and callbacks.
 
+Each press owns at most one deferred handoff or finish. A stable timer
+services a snapshot of pending observations. Registration failure leaves
+the same work available to the persistent window observer. Finish displaces
+handoff, and stale callbacks cannot complete a new gesture. Only a complete
+window inventory can authorize cancellation for a vanished window.
+
 Cancellation takes precedence over a replacement press and delayed finish.
 An edit keeps its restoration baseline and participation until readback
 confirms restoration, its owner disappears or a frame change supersedes the
 edit. Failed restoration retries from the gesture timer. Only confirmed
 changes to live targets may insert keyframes or request adapter-owned undo.
+
+Auto Key captures authored fields and their actual values, including Warp
+compensation. The press records its frame, arming state and animation binding.
+Evaluation cannot replace an authored value or add unrelated channels.
+A confirmed edit may finish on a later frame using its original value and
+frame. If live RNA has changed, direct insertion requires one unambiguous,
+editable F-Curve on the same bound Action and slot. Uncertain insertion
+reports an animation error on the node. The adapter verifies keys by reading
+back the frame and value. Gizmo cancellation may restore the original fields
+before evaluation, but loses that permission once the frame epoch advances.
 
 Collection bookkeeping is trusted runtime code, covered by ordinary tests.
 Gesture proofs check scalar decisions using observations from that code: current

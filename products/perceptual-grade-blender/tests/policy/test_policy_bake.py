@@ -11,11 +11,19 @@ class BakePolicyTests(unittest.TestCase):
     def test_request_start_publish_activate(self):
         state, effects = step(new(), Event("request", "a"))
         self.assertEqual((state.phase, effects.action), ("queued", "enqueue"))
-        state, effects = step(state, Event("start"))
+        state, effects = step(state, Event("advance", current_signature="a"))
+        self.assertEqual((state.phase, effects.action), ("queued", "prepare"))
+        state, effects = step(state, Event("prepared", current_signature="a", successful=True))
+        self.assertEqual((state.phase, effects.action), ("checking", "requeue"))
+        state, effects = step(state, Event("freeze", current_signature="a", kernels_verified=True))
+        self.assertEqual((state.phase, effects.action), ("freezing", "freeze"))
+        state, effects = step(state, Event("frozen", current_signature="a", kernels_verified=True))
+        self.assertEqual((state.phase, effects.action), ("frozen", "retain"))
+        state, effects = step(state, Event("advance", current_signature="a"))
         self.assertEqual((state.phase, effects.action), ("running", "start"))
         state, effects = step(state, Event(
             "completed", current_signature="a", successful=True))
-        self.assertEqual((state.phase, effects.action), ("ready", None))
+        self.assertEqual((state.phase, effects.action), ("ready", "queue_publication"))
         state, effects = step(state, Event("publish", current_signature="a"))
         self.assertEqual((state.phase, effects.action), ("publishing", "publish"))
         state, effects = step(state, Event(
@@ -64,10 +72,14 @@ class BakePolicyTests(unittest.TestCase):
         self.assertTrue(restored_source_stale(None, False))
         self.assertTrue(restored_source_stale(False, False))
 
-    def test_start_requires_a_queued_request(self):
+    def test_start_requires_a_current_frozen_request(self):
         for phase in ("idle", "running", "ready", "terminal"):
             state = State(phase, None if phase in ("idle", "terminal") else "a")
-            self.assertEqual(step(state, Event("start")), (state, Effects()))
+            self.assertEqual(step(state, Event("advance", current_signature="a")), (state, Effects()))
+        self.assertEqual(step(State("queued", "a"), Event("advance", current_signature="a")),
+                         (State("queued", "a"), Effects("prepare")))
+        self.assertEqual(step(State("frozen", "a"), Event("advance", current_signature="b")),
+                         (State("terminal"), Effects("discard")))
 
     def test_edit_cancels_running_request(self):
         state = State("running", "a")

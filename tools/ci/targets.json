@@ -57,7 +57,14 @@
     "//products/perceptual-grade-blender/tests:gesture_undo_gui",
     "//products/perceptual-grade-blender/tests:image_save_gui",
     "//products/perceptual-grade-blender/tests:gesture_drag_gui",
-    "//products/perceptual-grade-blender/tests:stack_helper"
+    "//products/perceptual-grade-blender/tests:stack_helper",
+    "//products/perceptual-grade-blender/tests:policy_conversion",
+    "//products/perceptual-grade-blender/tests:host_callbacks",
+    "//products/perceptual-grade-blender/tests:bake_manager_runtime",
+    "//products/perceptual-grade-blender/tests:bake_freshness",
+    "//products/perceptual-grade-blender/tests:keyframe_gui",
+    "//products/perceptual-grade-blender/tests:gesture_reload_gui",
+    "//products/perceptual-grade-blender/tests:timing_recording_gui"
   ],
   "test_purposes": {
     "//products/perceptual-grade-blender/tests:policy_preparation": "Checks preparation scheduling and replacement of outdated requests.",
@@ -92,7 +99,7 @@
     "//products/perceptual-grade-blender/tests:grade_render_preflight": "Checks that pending Grades are reconciled before Blender evaluates a render.",
     "//products/perceptual-grade-blender/tests:hdr_metrics": "Checks HDR comparison metrics, display transforms, and reported worst-case samples.",
     "//products/perceptual-grade-blender/tests:architecture": "Checks component dependencies and verifies portable preparation can run without Blender.",
-    "//products/perceptual-grade-blender/tests:policy_coverage": "Checks that proof evidence covers every shipped policy module.",
+    "//products/perceptual-grade-blender/tests:policy_coverage": "Checks shipped proof evidence and reviewed task, callback and graph mutation boundaries.",
     "//products/perceptual-grade-blender/tests:package": "Checks extension contents, proof coverage and runtime imports. Requires fewer nodes, scalar operations and weighted CPU and GPU operations per pixel for both Grade graphs.",
     "//products/perceptual-grade-blender/tests:technical_report_audit": "Checks technical report chapters and links to implementation and test evidence.",
     "//products/perceptual-grade-blender/tests:handbook_audit": "Checks published handbook formats, source references, and browser rendering fixtures.",
@@ -112,6 +119,13 @@
     "//products/perceptual-grade-blender/tests:gesture_drag_gui": "Checks that Blender mouse events publish drag previews and finish gestures.",
     "//products/perceptual-grade-blender/tests:stack_helper": "Checks that first-time Grade Stack preparation uses the real GPU helper.",
     "//products/perceptual-grade-blender/tests:warp6": "Checks ordered hue anchors, midpoint controls, H–K brightness preservation, final-hue exposure and signed HDR round trips.",
-    "//products/perceptual-grade-blender/tests:warp_rna": "Checks independent midpoint edits, local hue clamping, Tone source ranges and rejection of invalid animated Warp settings in Blender."
+    "//products/perceptual-grade-blender/tests:warp_rna": "Checks independent midpoint edits, local hue clamping, Tone source ranges and rejection of invalid animated Warp settings in Blender.",
+    "//products/perceptual-grade-blender/tests:policy_conversion": "Checks verified conversion, migration and restoration permissions.",
+    "//products/perceptual-grade-blender/tests:host_callbacks": "Checks per-owner callback and timer registration, release and retry.",
+    "//products/perceptual-grade-blender/tests:bake_manager_runtime": "Checks snapshot admission, helper retirement, queue progress and rollback.",
+    "//products/perceptual-grade-blender/tests:bake_freshness": "Checks source revisions and dependency observations for Bake.",
+    "//products/perceptual-grade-blender/tests:keyframe_gui": "Checks native gestures and Auto Key provenance.",
+    "//products/perceptual-grade-blender/tests:gesture_reload_gui": "Checks gesture callback recovery across file replacement.",
+    "//products/perceptual-grade-blender/tests:timing_recording_gui": "Checks live compositor probe setup, playback, cancellation and restoration."
   }
 }

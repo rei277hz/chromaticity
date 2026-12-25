@@ -317,6 +317,33 @@ def exercise_cancellation():
         assert nodes._gesture_token(window_key) == replacement
         nodes._end_gesture(window_key, replacement)
         assert not nodes._record_for(edited)["state"].gesture_active
+        # No per-press timer closures remain in the application router.
+        timer = nodes._deferred_gesture_tick
+        count = len(runtime.callbacks._timers)
+        for _ in range(32):
+            token = nodes._press_gesture(window_key, edited, (0, 0), bpy.context.scene,
+                                         observer=observer)
+            nodes._dispatch_gesture(nodes.gesture_policy.Event(
+                "finish_requested", window_id=window_key, token=observer, gesture_token=token,
+            ))
+            assert timer() is None
+            assert nodes._gesture_token(window_key) is None
+        assert len(runtime.callbacks._timers) == count
+        # A failed timer registration cannot strand a finishing gesture.
+        nodes._unregister_timer(timer)
+        with patch.object(nodes, "_register_host_timer", side_effect=RuntimeError("busy")):
+            token = nodes._press_gesture(window_key, edited, (0, 0), bpy.context.scene,
+                                         observer=observer)
+            nodes._dispatch_gesture(nodes.gesture_policy.Event(
+                "finish_requested", window_id=window_key, token=observer, gesture_token=token,
+            ))
+            assert nodes._gesture_token(window_key) == token
+        with patch.object(nodes, "_gesture_windows", return_value=(set(), False)):
+            nodes._gesture_router_tick()
+            assert nodes._gesture_token(window_key) == token
+            assert nodes._gesture_observer_token(window_key) == observer
+        nodes._gesture_router_tick()
+        assert nodes._gesture_token(window_key) is None
         assert tree.animation_data is None or tree.animation_data.action is None
         assert push_results == [True] * 6
     finally:

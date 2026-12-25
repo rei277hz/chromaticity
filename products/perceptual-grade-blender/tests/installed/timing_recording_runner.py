@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 import runpy
 import sys
+from time import monotonic
 import traceback
+from unittest.mock import patch
 
 import addon_utils
 import bpy
@@ -14,10 +16,34 @@ import bpy
 repository, fixture_path, image, output = sys.argv[sys.argv.index("--") + 1:]
 output = Path(output)
 fixture = runpy.run_path(fixture_path)
-wait = fixture["_wait"]
 window_region = fixture["_window_region"]
 native_event = fixture["_native_event"]
 space = fixture["SPACE"]
+
+
+def wait(condition, description, **timeouts):
+    started = monotonic()
+    next_update = started
+    for interval in fixture["_wait"](condition, description, **timeouts):
+        now = monotonic()
+        if now >= next_update:
+            progress = {"waiting_for": description, "elapsed_s": round(now - started, 1)}
+            host = sys.modules.get("bl_ext.pg_timing_recording.perceptual_grade.host.timing_recording")
+            controller = getattr(host, "_probe_controller", None)
+            if controller is not None:
+                recording = controller.recording
+                progress.update(
+                    state=vars(controller.state), effects=controller._effects,
+                    playing=controller._is_playing(), frame=bpy.context.scene.frame_current,
+                    pending=recording.pending_compositor_evaluations(),
+                    gate=host._grade._grade_resources.gate.reason(),
+                    last_error=next((event for event in reversed(recording._events)
+                                     if event["stage"] == "probe_error"
+                                     or event.get("errors")), None),
+                )
+            (output / "progress.json").write_text(json.dumps(progress, indent=2), encoding="utf8")
+            next_update = now + 1
+        yield interval
 
 
 def areas():
@@ -202,9 +228,32 @@ def compositor_playback(nodes, extension_name, window, editor, image_path, outpu
                                 link.to_node.name, link.to_socket.name)
                                for link in grade_node.node_tree.links)),
     }
+    observed_playback = set()
+
+    def probe_complete():
+        controller = timing_host._probe_controller
+        if controller is not None and controller.state.status == "running":
+            # Frame reconciliation also writes the Bake selector. Check the
+            # native graph during measurement, after the setup snapshot.
+            if controller.state.frames_seen > 5:
+                phase = controller.current_phase
+                selector = nodes.bake_graph.marked(grade_node.node_tree, nodes.bake_graph.SELECTOR)
+                assert bool(selector.inputs["Switch"].default_value) == phase["use_bake"]
+                for label, branch in (("Off", "live"), ("On", "baked")):
+                    connected = bool(selector.inputs[label].is_linked)
+                    assert connected == (branch != phase["disconnect_branch"]), (phase, label)
+                observed_playback.add(controller.state.phase_index)
+        return nodes.timing_recording.active() is None and can_save()
+
     assert operator("start_compositor_probe") == {"FINISHED"}
-    yield from wait(lambda: nodes.timing_recording.active() is None and can_save(),
-                    "the compositor branch probe", timeout=180.)
+    yield from wait(probe_complete, "the compositor branch probe", timeout=180.)
+    report = timing_host._pending
+    assert report["stop_reason"] == "probe_complete", (
+        report["stop_reason"],
+        [event for event in report["events"] if event["stage"] == "probe_error"],
+    )
+    assert observed_playback == set(range(12)), observed_playback
+    assert not nodes._compositor_probe_wrapper_leases
     probe_report = output / "compositor-probe.json"
     assert operator("save_timing_recording", filepath=str(probe_report)) == {"FINISHED"}
     assert scene.frame_current == original_probe_state["frame"][0]
@@ -220,11 +269,28 @@ def compositor_playback(nodes, extension_name, window, editor, image_path, outpu
     yield from wait(lambda: timing_host._probe_controller is not None
                     and timing_host._probe_controller.state.status == "running",
                     "the canceled branch probe to begin playback", timeout=20.)
-    assert operator("cancel_compositor_probe") == {"FINISHED"}
-    yield from wait(lambda: nodes.timing_recording.active() is None and can_save(),
-                    "the canceled compositor branch probe")
+    controller = timing_host._probe_controller
+    unregister = timing_host._callbacks.unregister_timer
+    attempts = []
+
+    def interrupt_once(owner, callback):
+        if callback is controller.timer:
+            attempts.append(controller.state.status)
+            if len(attempts) == 1:
+                raise RuntimeError("injected probe timer removal failure")
+        return unregister(owner, callback)
+
+    with patch.object(timing_host._callbacks, "unregister_timer", interrupt_once):
+        assert operator("cancel_compositor_probe") == {"FINISHED"}
+        yield from wait(lambda: nodes.timing_recording.active() is None and can_save(),
+                        "the canceled compositor branch probe")
+    assert attempts == ["complete", "complete"], attempts
+    assert not timing_host._callbacks.timer_registered(controller.timer)
     canceled_probe_report = output / "compositor-probe-canceled.json"
     assert operator("save_timing_recording", filepath=str(canceled_probe_report)) == {"FINISHED"}
+    canceled_events = json.loads(canceled_probe_report.read_text(encoding="utf8"))["events"]
+    assert sum(event["stage"] == "probe_restoration" for event in canceled_events) == 1
+    assert sum(event["stage"] == "compositor_probe_finished" for event in canceled_events) == 1
     assert scene.frame_current == original_probe_state["frame"][0]
     assert abs(scene.frame_subframe - original_probe_state["frame"][1]) < 1e-6
     assert (scene.frame_start, scene.frame_end, scene.use_preview_range,
@@ -257,6 +323,8 @@ def run(status):
     window.workspace = workspace
     yield from wait(lambda: window.workspace == workspace, "the Shading workspace")
     window, viewport, editor = areas()
+    yield from wait(lambda: not nodes._grade_resources.gate.blocked(),
+                    "shader compilation before building the fixture", timeout=60.)
     grade, _height = fixture["_make_fixture"](window, viewport, editor, nodes, image, size=(320, 180))
     yield from wait(lambda: nodes._node_kernel_current(grade), "the initial Grade publication")
 
@@ -289,6 +357,27 @@ def run(status):
                and event.get("forced_cleanup") for event in load_probe["events"])
 
     yield from wait(lambda: not nodes._lifecycle.reset_pending, "Grade recovery after file load")
+    # An evaluation still pending in load_pre cannot finish on the old file.
+    # A successful load must retire the old owner without touching the new one.
+    assert operator("start_compositor_probe") == {"FINISHED"}
+    controller = timing_host._probe_controller
+    yield from wait(lambda: controller.state.status == "running",
+                    "the displacement probe to begin playback", timeout=20.)
+    assert controller.wrapper_lease is not None
+    with patch.object(controller.recording, "pending_compositor_evaluations", return_value=1):
+        assert bpy.ops.wm.open_mainfile(filepath=blend, load_ui=True) == {"FINISHED"}
+    yield from wait(can_save, "the previous file's blocked branch probe to be discarded")
+    assert controller.state.status == "displaced" and controller.finished
+    assert controller.wrapper_lease is None and not nodes._compositor_probe_wrapper_leases
+    assert not timing_host._callbacks.timer_registered(controller.timer)
+    assert timing_host._probe_controller is None
+    assert operator("save_timing_recording", filepath=str(output / "displaced.json")) == {"FINISHED"}
+    displaced = json.loads((output / "displaced.json").read_text(encoding="utf8"))
+    assert displaced["stop_reason"] == "file_load"
+    assert any(event["stage"] == "compositor_probe_finished" and event["owner_displaced"]
+               for event in displaced["events"])
+    assert not any(event["stage"] == "probe_restoration" for event in displaced["events"])
+    yield from wait(lambda: not nodes._lifecycle.reset_pending, "Grade recovery after displacement")
     assert operator("start_compositor_probe") == {"FINISHED"}
     yield from wait(lambda: timing_host._probe_controller is not None
                     and timing_host._probe_controller.state.status == "running",

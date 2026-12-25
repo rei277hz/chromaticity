@@ -27,10 +27,19 @@ from src.features.interaction.policy.gesture import (
     crossed_threshold,
     deferred_phase,
     observation_allowed,
+    pending_callback,
+    window_event,
+    consume_handoff,
+    frame_matches,
+    author_candidate,
+    author_channels,
+    insert_channel,
     finish_allowed,
     Resolution,
     resolve,
     keyframe_allowed,
+    keyframe_effect,
+    keyframe_result,
     participant_begin,
     active_participant,
     armed_participant,
@@ -279,6 +288,127 @@ def finish_observation_is_deferred_once(token: int) -> None:
 
 
 @claim
+def missing_window_requires_a_complete_current_observation(
+    captured: Optional[int], current: Optional[int], visible: bool, complete: bool
+) -> None:
+    event = window_event(captured, current, visible, complete)
+    assert (event == "window_gone") == (current == captured and not visible and complete)
+    assert (event == "window_seen") == (current == captured and visible)
+
+
+@claim
+def handoff_requires_current_queued_observer(
+    current: int,
+    captured: Optional[int],
+    queued: Optional[int],
+    observer: Optional[int],
+    phase: str,
+    cancellation: Optional[str],
+) -> None:
+    assume(queued is None or queued != observer or current != captured)
+    assert not consume_handoff(current, captured, phase, cancellation, queued, observer)
+
+
+@claim
+def deferred_finish_supersedes_handoff(token: int, observer: int) -> None:
+    phase = deferred_phase(token, token, "active")
+    assert phase is not None
+    assert pending_callback(phase, None, observer) == "finish"
+    assert pending_callback("finishing_armed", "deferred", observer) == "finish"
+    assert not consume_handoff(token, token, "finishing_active", None, observer, observer)
+    assert pending_callback("finishing_active", "restoring", observer) is None
+    assert pending_callback("finishing_active", "retry", observer) is None
+
+
+@claim
+def displaced_color_edit_cannot_key_or_restore(
+    token: int, epoch: int, current: int, same_position: bool
+) -> None:
+    assume(epoch != current)
+    same = frame_matches(epoch, current, same_position, False)
+    finish = resolve(token, token, None, "finish", same_frame=same, color_pair=True)
+    cancel = resolve(token, token, None, "cancel", same_frame=same, color_pair=True)
+    retry = resolve(token, token, "retry", "retry", same_frame=same, color_pair=True)
+    assert finish == Resolution(action="release")
+    assert cancel == finish and retry == finish
+    assert not keyframe_allowed(finish.action == "confirm", True, True, True)
+
+
+@claim
+def authoring_requires_window_or_explicit_gizmo_token(current: int, token: int) -> None:
+    assert not author_candidate(current, None, False, "native", False)
+    assert not author_candidate(current, None, True, "adapter", True)
+    assert author_candidate(current, token, True, "adapter", False) == (current == token)
+
+
+@claim
+def only_current_author_can_capture_values(
+    current: int,
+    token: Optional[int],
+    armed: bool,
+    cancellation: Optional[str],
+    same_frame: bool,
+    evaluating: bool,
+    ambiguous: bool,
+) -> None:
+    capture = author_channels(
+        current, token, armed, cancellation, same_frame, evaluating, ambiguous
+    )
+    assert (capture == "record") == (
+        current == token
+        and armed
+        and cancellation is None
+        and same_frame
+        and not evaluating
+        and not ambiguous
+    )
+
+
+@claim
+def ambiguous_author_cannot_insert_keys(
+    token: int, confirmed: bool, live: bool, changed: bool
+) -> None:
+    capture = author_channels(token, token, True, None, True, False, True)
+    effect = keyframe_effect(confirmed, live, True, changed, capture == "reject")
+    assert effect != "keyframe"
+    assert (effect == "report_keyframe_error") == (confirmed and live)
+
+
+@claim
+def keyframe_error_requires_an_owned_outcome(failed: bool, visible: bool) -> None:
+    assert keyframe_result(False, failed, visible) is None
+    assert keyframe_result(True, True, visible) == "report_keyframe_error"
+    assert keyframe_result(True, False, True) == "clear_keyframe_error"
+
+
+@claim
+def evaluated_values_cannot_replace_authored_keys(
+    binding: bool,
+    matches: bool,
+    count: int,
+    locked: bool,
+    driven: bool,
+    has_nla: bool,
+    tweaking: bool,
+) -> None:
+    action = insert_channel(binding, matches, count, locked, driven, has_nla, tweaking)
+    assert action != "native" or (binding and matches and count in (0, 1))
+    assert action != "recorded" or (binding and not matches and count == 1)
+    assert action != "recorded" or not (locked or driven or has_nla or tweaking)
+
+
+@witness
+def press_frame_keys_survive_evaluation() -> None:
+    capture = author_channels(1, 1, True, None, True, False, False)
+    evaluated = author_channels(1, 1, True, None, False, True, False)
+    finish = resolve(1, 1, None, "finish", same_frame=False)
+    assert capture == "record" and evaluated is None
+    assert keyframe_allowed(finish.action == "confirm", True, capture == "record", True)
+    assert insert_channel(True, False, 1) == "recorded"
+    assert frame_matches(1, 1, False, True)
+
+
+@claim
 def shared_participation_blocks_release(changed: bool, phase: str) -> None:
     assume(phase in ("active", "finishing_active"))
     assert (
@@ -473,3 +603,33 @@ def key_cancelled_drag(confirmed: bool, live: bool, changed: bool, auto_key: boo
 @mutation(input_allowed, detects=(stale_observer_input_has_no_effect,))
 def stale_observer_is_admitted(current_token: Optional[int], token: Optional[int]) -> None:
     change(token is None or token == current_token, to=True)
+
+
+@mutation(consume_handoff, detects=(handoff_requires_current_queued_observer,))
+def consume_unrelated_observer(queued: Optional[int], observer: Optional[int]) -> None:
+    change(queued == observer, to=True)
+
+
+@mutation(author_channels, detects=(only_current_author_can_capture_values,))
+def key_frame_evaluation(evaluating: bool) -> None:
+    change(evaluating, to=False)
+
+
+@mutation(insert_channel, detects=(evaluated_values_cannot_replace_authored_keys,))
+def key_destination_value(live_value_matches: bool) -> None:
+    change(live_value_matches, to=True)
+
+
+@mutation(frame_matches, detects=(displaced_color_edit_cannot_key_or_restore,))
+def ignore_frame_epoch(epoch: int, current_epoch: int) -> None:
+    change(epoch == current_epoch, to=True)
+
+
+@mutation(keyframe_effect, detects=(ambiguous_author_cannot_insert_keys,))
+def accept_ambiguous_authorship() -> None:
+    change("report_keyframe_error", to="keyframe")
+
+
+@mutation(window_event, detects=(missing_window_requires_a_complete_current_observation,))
+def ignore_partial_window_scan(complete: bool) -> None:
+    change(complete, to=True)

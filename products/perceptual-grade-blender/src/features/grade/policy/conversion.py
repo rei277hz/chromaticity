@@ -1,5 +1,7 @@
 """Authorize Grade ownership changes and the release of recovery data."""
 
+# pg-book: technical-report/en#grade-policy.conversion
+
 from dataclasses import dataclass
 from typing import Literal, Optional
 

@@ -121,6 +121,9 @@ class BakeManagerTests(unittest.TestCase):
     def current(self, node, _route):
         return self.signatures.get(node.as_pointer())
 
+    def observe_snapshot(self, node, route):
+        return self.current(node, route), True
+
     @contextmanager
     def admission(self):
         self.admission_attempts += 1
@@ -135,12 +138,13 @@ class BakeManagerTests(unittest.TestCase):
 
     def request(self, node, **callbacks):
         route = {"request_signature": self.current(node, None),
-                 "scene": "Scene", "domain": "IMAGE"}
+                 "scene": "Scene", "domain": "IMAGE", "source_revisions": ()}
         publish = callbacks.pop("publish_callback", lambda *_args: self.events.append("publish"))
         callbacks.setdefault("activate_callback", lambda *_args: self.events.append("activate"))
         callbacks.setdefault("rollback_callback", self.rollback)
         callbacks.setdefault("failure_callback", lambda *_args: self.events.append("failure"))
         callbacks.setdefault("publication_context", self.admission)
+        callbacks.setdefault("snapshot_observation", self.observe_snapshot)
         self.manager.request(node, route, publish, self.current, **callbacks)
         return self.manager.jobs[node.as_pointer()]
 
@@ -346,23 +350,22 @@ class BakeManagerTests(unittest.TestCase):
         ready = False
         checks = []
 
-        def prepare(_node, upstream):
-            checks.append(tuple(upstream))
+        def prepare(_node, route):
+            checks.append(route["request_signature"])
             return ready
 
         entry = self.manager.request(
             node,
             {"request_signature": "source-1"},
             lambda *_args: self.events.append("publish"),
-            self.current,
+            self.current, snapshot_observation=self.observe_snapshot,
             prepare_kernels=prepare,
             defer_snapshot=True,
-            upstream_grades=("grade",),
         )
         self.assertIsNone(entry["root"])
         self.assertTrue(self.manager.poll(one_phase=True))
         self.assertIsNone(entry["root"])
-        self.assertEqual(checks, [("grade",)])
+        self.assertEqual(checks, ["source-1"])
 
         ready = True
         self.manager.poll(one_phase=True)
@@ -373,6 +376,82 @@ class BakeManagerTests(unittest.TestCase):
         self.manager.poll(one_phase=True)
         self.assertEqual(len(self.backend.jobs), 1)
         self.assertIs(self.manager.active, entry)
+
+    def test_preparation_is_not_a_snapshot_receipt(self):
+        node = self.node(1)
+        checks = iter([False, True, False, True, True])
+
+        def verify(owner, route):
+            self.assertTrue(self.admitted)
+            return self.current(owner, route), next(checks)
+
+        entry = self.request(node, defer_snapshot=True, prepare_kernels=lambda *_: True,
+                             snapshot_observation=verify)
+        for expected_snapshots in (0, 1):
+            self.manager.poll(one_phase=True)
+            self.assertEqual(entry["state"].phase, "checking")
+            self.manager.poll(one_phase=True)
+            self.assertEqual(entry["state"].phase, "queued")
+            self.assertEqual(self.snapshot_serial, expected_snapshots)
+            self.assertIsNone(entry["inputs"])
+            self.assertFalse(tuple(Path(self.snapshots.name).iterdir()))
+            self.assertFalse(self.backend.jobs)
+        self.manager.poll(one_phase=True)
+        self.manager.poll(one_phase=True)
+        self.assertEqual(entry["state"].phase, "frozen")
+        self.assertEqual(self.snapshot_serial, 2)
+        self.signatures[1] = "changed"
+        self.assertFalse(self.manager.poll(one_phase=True))
+        self.assertFalse(entry["root"].exists())
+        self.assertFalse(self.backend.jobs)
+
+    def test_superseded_freeze_cannot_take_ownership_of_replacement(self):
+        node = self.node(1)
+        old = self.request(node, defer_snapshot=True, prepare_kernels=lambda *_: True)
+        self.manager.poll(one_phase=True)
+        original = self.manager.freeze_snapshot
+
+        def replace(route):
+            artifact = original(route)
+            self.manager.withdraw(1)
+            self.request(node, defer_snapshot=True, prepare_kernels=lambda *_: True)
+            return artifact
+
+        with patch.object(self.manager, "freeze_snapshot", side_effect=replace):
+            self.assertTrue(self.manager.poll(one_phase=True))
+        current = self.manager.jobs[1]
+        self.assertIsNot(old, current)
+        self.assertIsNone(old["inputs"])
+        self.assertFalse(tuple(Path(self.snapshots.name).iterdir()))
+        self.assertEqual(tuple(self.manager.queue), (current,))
+        self.assertFalse(self.backend.jobs)
+
+    def test_unready_request_preserves_image_order_and_allows_independent_work(self):
+        first = self.request(self.node(1), defer_snapshot=True, destination_key="shared",
+                             prepare_kernels=lambda *_: False)
+        conflicting = self.request(self.node(2), destination_key="shared")
+        independent = self.request(self.node(3), destination_key="other")
+        self.manager.poll(one_phase=True)
+        self.manager.poll(one_phase=True)
+        self.assertIs(self.manager.active, independent)
+        self.assertEqual(tuple(self.manager.queue), (first, conflicting))
+        self.assertTrue(self.complete())
+        self.manager.withdraw(1)
+        self.manager.poll(one_phase=True)
+        self.assertIs(self.manager.active, conflicting)
+
+    def test_recovery_does_not_monopolize_scheduler_turns(self):
+        first = self.fail_restore(lambda *_: (False, False, False))
+        other = self.request(self.node(2))
+        self.manager.poll(one_phase=True)
+        self.manager.poll(one_phase=True)
+        self.assertIs(self.manager.active, other)
+        self.assertEqual(self.manager.recoveries(), (first,))
+        other["job"].finished = True
+        for _ in range(6):
+            self.manager.poll(one_phase=True)
+        self.assertNotIn(2, self.manager.jobs)
+        self.assertEqual(self.manager.recoveries(), (first,))
 
     def test_plot_preemption_restarts_only_after_helper_retires(self):
         backend = Backend()
@@ -386,7 +465,7 @@ class BakeManagerTests(unittest.TestCase):
             node,
             {"request_signature": "source-1"},
             lambda *_args: self.events.append("publish"),
-            self.current,
+            self.current, snapshot_observation=self.observe_snapshot,
         )
         manager.poll()
         original_root = entry["root"]
@@ -395,7 +474,7 @@ class BakeManagerTests(unittest.TestCase):
         self.assertEqual(entry["state"].phase, "pausing")
         self.assertTrue(manager.poll(one_phase=True))
         self.assertIsNone(manager.active)
-        self.assertEqual(entry["state"].phase, "queued")
+        self.assertEqual(entry["state"].phase, "frozen")
         self.assertTrue(original_root.is_dir())
         self.assertFalse((original_root / "bake.exr").exists())
 
@@ -508,6 +587,36 @@ class BakeManagerTests(unittest.TestCase):
         self.assertFalse(entry["root"].exists())
         self.assertFalse(self.events)
 
+    def test_withdrawal_during_submission_cancels_and_holds_returned_handle(self):
+        entry = self.request(self.node(1))
+
+        def submit(inputs):
+            self.manager.withdraw(1)
+            return self.backend.create_job(inputs)
+
+        self.manager.create_job = submit
+        self.assertTrue(self.manager.poll(one_phase=True))
+        self.assertEqual(entry["job"].cancel_calls, 1)
+        self.assertEqual(entry["state"].phase, "cancelling")
+        self.assertTrue(entry["root"].is_dir())
+        self.assertFalse(self.complete())
+        self.assertFalse(entry["root"].exists())
+
+    def test_cancel_retry_cannot_service_an_unrelated_publication(self):
+        recovery = self.fail_restore(lambda *_: (False, False, False))
+        active = self.request(self.node(2))
+        self.manager.poll()
+        active["job"].cancel = Mock(side_effect=[RuntimeError("cancel failed"), None])
+        self.manager.pause()
+        owner = self.manager.cancellation_retry()
+        self.assertIs(owner, active["capture"])
+        with patch.object(self.manager, "_retry_publications") as publish:
+            self.manager.retry_cancellation(owner)
+            publish.assert_not_called()
+        self.assertIsNone(self.manager.cancellation_retry())
+        self.assertEqual(active["job"].cancel.call_count, 2)
+        self.assertEqual(tuple(self.manager.publication_queue), (recovery,))
+
     def test_preempted_bake_retries_failed_cancel_while_a_plot_waits_on_it(self):
         entry = self.request(self.node(1))
         # Submission from on_pause occurs just after the current turn's
@@ -547,7 +656,7 @@ class BakeManagerTests(unittest.TestCase):
             node,
             {"request_signature": "source-1"},
             lambda *_args: self.events.append("publish"),
-            self.current,
+            self.current, snapshot_observation=self.observe_snapshot,
         )
         manager.poll()
         manager.pause()
@@ -731,6 +840,19 @@ class BakeManagerTests(unittest.TestCase):
         self.complete()
         self.assertEqual(self.events, ["publish", "rollback", "failure"])
 
+    def test_nested_withdrawal_cannot_be_undone_by_an_equal_signature(self):
+        node = self.node(1)
+
+        def activate(entry, _result):
+            self.manager.withdraw(entry["node_key"])
+            self.events.append("withdrawn")
+
+        self.request(node, activate_callback=activate)
+        self.manager.poll()
+        self.complete()
+        self.assertFalse(self.manager.jobs)
+        self.assertEqual(self.events, ["publish", "withdrawn", "rollback", "failure"])
+
     def test_signature_change_during_activation_rolls_back(self):
         def activate(*_args):
             self.signatures[1] = "changed"
@@ -742,7 +864,7 @@ class BakeManagerTests(unittest.TestCase):
         self.assertEqual(self.events, ["publish", "activate", "rollback", "failure"])
 
     def test_unexpected_signature_exceptions_do_not_strand_or_skip_rollback(self):
-        for index, phase in enumerate(("queued", "publishing", "activating"), 1):
+        for index, phase in enumerate(("frozen", "publishing", "activating"), 1):
             with self.subTest(phase=phase):
                 self.events.clear()
                 entry = self.request(self.node(index))
@@ -754,7 +876,7 @@ class BakeManagerTests(unittest.TestCase):
 
                 entry["current_signature"] = observe
                 self.manager.poll()
-                if phase != "queued":
+                if phase != "frozen":
                     self.complete()
                     self.assertEqual(self.events[-2:], ["rollback", "failure"])
                     self.assertEqual("activate" in self.events, phase == "activating")
@@ -810,6 +932,19 @@ class BakeManagerTests(unittest.TestCase):
         self.assertFalse(self.manager.jobs)
         self.assertFalse(entry["root"].exists())
 
+    def test_reset_during_native_recovery_fences_delayed_receipt(self):
+        def contain(*_args):
+            self.manager.reset_recoveries()
+            return False, False, False
+
+        entry = self.request(self.node(1), activate_callback=lambda *_: False,
+                             rollback_callback=lambda *_: False, contain_callback=contain)
+        self.manager.poll()
+        self.assertFalse(self.complete())
+        self.assertEqual(entry["state"].phase, "terminal")
+        self.assertFalse(self.manager.publication_queue)
+        self.assertFalse(entry["root"].exists())
+
     def test_shutdown_waits_for_containment_before_closing_scheduler(self):
         receipts = iter(((True, True, False), (True, True, True)))
         entry = self.fail_restore(lambda *_args: next(receipts))
@@ -848,7 +983,8 @@ class BakeManagerTests(unittest.TestCase):
             None, gate=None, nodes=None, prepare_kernels=None, wrapper=lambda _node: None,
             ensure_wrapper=None, synchronize_output=None, live_error=None,
             fail_output=None, block_nodes=block, timer_callback=None,
-            reader_inventory=inventory,
+            reader_inventory=inventory, verify_reader=lambda _node: True,
+            verify_blocked=lambda _node: True,
         )
         controller.manager = self.manager
         return controller
@@ -863,6 +999,22 @@ class BakeManagerTests(unittest.TestCase):
         self.assertIn(1, controller.pending_reconciliations)
         self.assertIsNone(controller._scheduler_reconcile_advance(1))
         self.assertNotIn(1, controller.pending_invalidations)
+        self.assertNotIn(1, controller.pending_reconciliations)
+
+    def test_reentrant_reader_edit_survives_older_reconciliation(self):
+        controller = self.controller_for(None, None)
+        reader = self.node(1)
+        reader.bl_idname = "PGShaderGrade"
+        reader.pg_use_bake = False
+        reader.get = lambda _key: None
+        controller.nodes = lambda: (reader,)
+        controller.gate = lambda: SimpleNamespace(graph_commit=self.admission)
+        controller.pending_reconciliations.add(1)
+        controller.synchronize_output = lambda *_args, **_kwargs: controller.pending_reconciliations.add(1)
+        self.assertEqual(controller._scheduler_reconcile_advance(1), 0.02)
+        self.assertIn(1, controller.pending_reconciliations)
+        controller.synchronize_output = Mock()
+        self.assertIsNone(controller._scheduler_reconcile_advance(1))
         self.assertNotIn(1, controller.pending_reconciliations)
 
     def receipt_reader(self):
@@ -887,7 +1039,7 @@ class BakeManagerTests(unittest.TestCase):
                  "receipt_signature": "route"}
         image = SimpleNamespace(session_uid=23)
 
-        def observe(_reader, _context, *, dependencies, call_site):
+        def observe(_reader, _context, *, dependencies, call_site, upstream_grades=None):
             dependencies.append(image)
             return {"route": route}
 
@@ -903,6 +1055,27 @@ class BakeManagerTests(unittest.TestCase):
             controller.sources.forget(request)
             image.session_uid -= 1
             self.assertIsNone(controller.current_signature(reader, route))
+
+    def test_snapshot_inspects_current_upstream_grades_each_time(self):
+        controller, reader = self.receipt_reader()
+        request = ("request", 1)
+        baseline = controller.sources.bind_snapshot(request, controller.sources.bindings[1])
+        route = {"source_revisions": baseline, "request_signature": "same"}
+        first, second = object(), object()
+        live = iter((first, second))
+
+        def observe(_reader, _context, *, dependencies, call_site, upstream_grades):
+            dependencies.append(SimpleNamespace(session_uid=23))
+            upstream_grades.append(next(live))
+            return {"route": route}
+
+        controller.prepare_kernels = Mock(return_value=True)
+        controller.verify_kernels = Mock(return_value=False)
+        with patch.object(self.controller.bake_routes, "observe", side_effect=observe):
+            self.assertEqual(controller._observe_snapshot(reader, route, prepare=True), ("same", True))
+            self.assertEqual(controller._observe_snapshot(reader, route), ("same", False))
+        controller.prepare_kernels.assert_called_once_with(reader, [first])
+        controller.verify_kernels.assert_called_once_with(reader, [second])
 
     def test_unverified_source_marker_remains_pending_until_retry(self):
         controller, reader = self.receipt_reader()
@@ -927,6 +1100,7 @@ class BakeManagerTests(unittest.TestCase):
             reader.bl_idname = "PGShaderGrade"
             reader.pg_bake_image = image
         entry = {"node": first, "bake_image": image,
+                 "bake_generation": 0, "bake_operations": (None,),
                  "bake_reader_snapshots": ((first, True, None), (third, True, None))}
 
         def block(nodes, _error):
@@ -948,6 +1122,73 @@ class BakeManagerTests(unittest.TestCase):
         result = controller._contain(entry, RuntimeError("rollback"))
         self.assertEqual(result, (True, True, False))
         self.assertEqual(self.events, [1, 2, 3])
+
+    def test_containment_rechecks_readers_schema_and_generation_after_native_writes(self):
+        schema = self.controller.BAKE_IMAGE_SCHEMA
+        image = {schema: self.controller.BAKE_SCHEMA}
+        first, newly_bound = self.node(1), self.node(2)
+        for reader in first, newly_bound:
+            reader.bl_idname = "PGShaderGrade"
+            reader.pg_bake_image = image
+        entry = {"node": first, "bake_image": image,
+                 "bake_generation": 0, "bake_operations": (None,)}
+        readers = [first]
+        protected = set()
+
+        def block(nodes, _error):
+            protected.add(nodes[0].as_pointer())
+            if len(readers) == 1:
+                readers.append(newly_bound)
+                image[schema] = self.controller.BAKE_SCHEMA
+            return ()
+
+        controller = self.controller_for(lambda: (tuple(readers), ()), block)
+        controller.verify_blocked = lambda reader: reader.as_pointer() in protected
+        self.assertEqual(controller._contain(entry, RuntimeError()), (False, True, False))
+        self.assertEqual(controller._contain(entry, RuntimeError()), (True, True, True))
+        controller.lifecycle_generation = lambda: 1
+        image[schema] = self.controller.BAKE_SCHEMA
+        self.assertEqual(controller._contain(entry, RuntimeError()), (False, False, False))
+        self.assertIn(schema, image)
+
+    def test_rollback_refuses_rebound_readers_and_operation_replacement(self):
+        image = {self.controller.BAKE_OPERATION: "current"}
+        node, reader = self.node(1), self.node(2)
+        for owner in node, reader:
+            owner.bl_idname = "PGShaderGrade"
+            owner.pg_bake_image = image
+        controller = self.controller_for(lambda: ((node, reader), ()), None)
+        entry = {"node": node, "node_key": 1, "bake_image": image,
+                 "bake_generation": 0, "bake_operations": ("current",),
+                 "bake_created_image": False,
+                 "bake_reader_snapshots": ((node, True, None), (reader, True, None))}
+        reader.pg_bake_image = object()
+        with patch.object(controller, "set_mode") as set_mode:
+            with self.assertRaisesRegex(RuntimeError, "inventory changed"):
+                controller._rollback(entry, None, RuntimeError())
+            set_mode.assert_not_called()
+        reader.pg_bake_image = image
+        image[self.controller.BAKE_OPERATION] = "superseding"
+        with self.assertRaisesRegex(RuntimeError, "superseded"):
+            controller._rollback(entry, None, RuntimeError())
+
+    def test_rollback_checks_metadata_and_final_reader_output(self):
+        controller, reader = self.receipt_reader()
+        image = object()
+        reader.pg_bake_image = image
+        reader.pg_use_bake = True
+        entry = {"bake_image": image}
+        with patch.object(self.controller, "write_metadata", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "restored Bake metadata"):
+                controller._write_verified(((reader, self.controller.BAKE_CONTEXT, "expected"),))
+        with patch.object(controller, "_require_original_readers", return_value=(reader,)), \
+                patch.object(controller, "_require_owner"):
+            receipt = reader.get(self.controller.BAKE_NODE_SIGNATURE)
+            for selected, observed, verified in ((False, receipt, True), (True, None, True),
+                                                  (True, receipt, False)):
+                controller.verify_reader = lambda _node: verified
+                with self.assertRaisesRegex(RuntimeError, "reader receipt or output"):
+                    controller._verify_readers(entry, {1: (selected, observed)})
 
     def test_pending_recovery_prevents_publication_selection_and_preflight(self):
         controller = self.controller_for(None, None)
@@ -1016,6 +1257,7 @@ class BakeManagerTests(unittest.TestCase):
             reader.pg_bake_image = image
         controller = self.controller_for(lambda: ((node, other), ()), None)
         entry = {"bake_created_image": True, "bake_image": image,
+                 "bake_generation": 0, "bake_operations": (None,),
                  "node": node, "node_key": 1, "bake_receipt_snapshot": ()}
 
         def detach(reader, _value):

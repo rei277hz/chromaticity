@@ -98,6 +98,7 @@ class _ActiveCapture:
 @dataclass(frozen=True)
 class _ActiveAnalysis:
     ticket: _CaptureTicket
+    source_epoch: int
     samples: np.ndarray
     future: object
     source: str
@@ -319,6 +320,7 @@ class _Editor:
     frame: tuple
     stage: str
     dragging: bool = False
+    capture_context: object = None
 
 
 @dataclass(frozen=True)
@@ -1053,13 +1055,17 @@ class ScopeRuntime:
             return key in self.editors
 
     def observe_editor(self, key, context, node, viewport=None, *, frame, stage,
-                       dragging, viewport_for=None, affected_only=False):
+                       dragging, viewport_for=None, affected_only=False, capture_context=None):
         """Reconcile one editor's input and appearance demands on the host timer."""
         if self._shutting_down or (self.coordinator is not None
                                   and not task_admitted("plot", self.coordinator.phase)):
             return None
         key = self._key(key)
-        editor = _Editor(self._target(node), frame, stage, bool(dragging))
+        if capture_context is None:
+            def capture_context():
+                live_view = viewport if viewport_for is None else viewport_for()
+                return nullcontext((context, node, live_view, affected_only))
+        editor = _Editor(self._target(node), frame, stage, bool(dragging), capture_context)
         with self._observations:
             previous = self.editors.get(key)
         if previous is not None and (previous.binding != editor.binding
@@ -1133,29 +1139,24 @@ class ScopeRuntime:
 
     def _publish_appearance(self, input_ticket, analysis_result):
         editor = input_ticket.key
-        current = self.demands.get(editor)
         key = _AppearanceKey(editor)
         appearance_ticket = self.demands.get(key)
-        if (analysis_result.appearance is None or current is None
-                or current.capture_signature != input_ticket.capture_signature
-                or current.source_signature != input_ticket.source_signature
-                or current.source_generation != input_ticket.source_generation
-                or current.generation < input_ticket.generation
-                or appearance_ticket is None
-                or appearance_ticket.capture_signature != input_ticket.capture_signature
-                or appearance_ticket.source_generation != input_ticket.source_generation):
+        if analysis_result.appearance is None or appearance_ticket is None:
             return
-        # A revision can advance while an identical analysis is running.
-        # Use the same generation the input publication satisfied.
-        if current.analysis_signature == input_ticket.analysis_signature:
-            input_ticket = current
+        generation = policy.appearance_generation(
+            self._scope_state(editor), input_ticket.generation, input_ticket.capture_signature,
+            input_ticket.source_signature, input_ticket.source_generation,
+            input_ticket.analysis_signature,
+        )
+        if generation is None:
+            return
         self._dispatch(key, policy.Event(
             "derived_result", ticket_generation=appearance_ticket.generation,
-            capture_signature=appearance_ticket.capture_signature,
-            source_signature=appearance_ticket.source_signature,
+            capture_signature=input_ticket.capture_signature,
+            source_signature=input_ticket.capture_signature,
             analysis_signature=input_ticket.analysis_signature,
             source_generation=input_ticket.source_generation,
-            analysis_generation=input_ticket.generation,
+            analysis_generation=generation,
             revision=appearance_ticket.revision, success=True,
         ), trace=analysis_result.appearance)
 
@@ -1212,6 +1213,10 @@ class ScopeRuntime:
                 self.source_epochs[key] = next(self.epoch)
             return self.source_epochs[key], replace_inputs
 
+    def _capture_signature(self, route, selection, epoch, affected_only):
+        return self._digest((route["capture_signature"], route["source_signature"],
+                             selection, epoch, bool(affected_only) if route.get("stack") else False))
+
     def _observe(self, key, context, node, viewport, affected_only):
         if threading.current_thread() is not self._main_thread:
             raise RuntimeError("Vectorscope observation must run on Blender's main thread")
@@ -1258,10 +1263,8 @@ class ScopeRuntime:
                 if playing:
                     return None
             source_signature = self._digest((selection, route["source_signature"]))
-            capture_identity = (route["capture_signature"], selection, epoch,
-                                bool(affected_only) if route.get("stack") else False)
             capture_signature = (frozen.signature if frozen is not None
-                                 else self._digest(capture_identity))
+                                 else self._capture_signature(route, selection, epoch, affected_only))
             final_pixels = bool(getattr(node, "mute", False) or route.get("capture_output"))
             stage = self.editors[key].stage
             analysis_signature = self._analysis_signature(
@@ -1435,6 +1438,51 @@ class ScopeRuntime:
             now = self._clock()
             self._record_timing("draw", now, now, ticket)
 
+    def _capture_observation(self, ticket, payload):
+        """Observe the native occurrence without rewriting the queued input baseline."""
+        editor = self.editors.get(ticket.key)
+        if editor is None:
+            raise PublicationDeferred("Gizmo binding was withdrawn")
+        dependencies = []
+        upstream = []
+        with editor.capture_context() as (context, node, viewport, affected_only):
+            selection = self._selection(node), self._target(node)
+            # Another editor can inspect this same baked reader. Resolve the
+            # native branch now, then compare it with the request's route.
+            socket = getattr(node, "inputs", {}).get("Affected Only")
+            if socket is not None:
+                affected_only = socket.default_value == 1.
+            route = routes.describe_vectorscope(
+                node, context, viewport, inspect_output=affected_only,
+                dependencies=dependencies, upstream_grades=upstream, watch={},
+            )
+            identities = frozenset(routes.identity(item) for item in dependencies)
+            signature = self._capture_signature(route, selection, payload.source_epoch, affected_only)
+            ready = self.upstream_ready is None or self.upstream_ready(tuple(upstream))
+        with self._observations:
+            watch = self.watches.get(ticket.key)
+            epoch = self.source_epochs.get(ticket.key)
+        observed = policy.CaptureObservation(
+            signature, epoch, watch is not None and watch.input_identities == identities, ready,
+        )
+        return observed, route, identities
+
+    def _admit_read(self, ticket, payload):
+        observed, route, identities = self._capture_observation(ticket, payload)
+        if not policy.acquire(self._scope_state(ticket.key), ticket.generation,
+                              payload.source_epoch, observed):
+            raise PublicationDeferred("Gizmo source changed before acquisition")
+        return observed, route, identities
+
+    def _accept_pixels(self, ticket, epoch):
+        with self._observations:
+            live_epoch = self.source_epochs.get(ticket.key)
+        frozen = self.playback_inputs.get(ticket.key)
+        return policy.accept_pixels(
+            self._scope_state(ticket.key), ticket.generation, epoch, live_epoch,
+            None if frozen is None else frozen.signature, self.coordinator is None,
+        )
+
     def _start(self, ticket):
         payload = self.payloads[ticket.key]
         root = None
@@ -1442,6 +1490,8 @@ class ScopeRuntime:
             lookup_started = self._clock()
             samples = self._cached_samples(ticket.capture_signature)
             if samples is not None:
+                if not self._accept_pixels(ticket, payload.source_epoch):
+                    raise PublicationDeferred("Gizmo samples have been invalidated")
                 lookup_finished = self._clock()
                 self._begin_analysis(
                     ticket, payload, samples, "cached",
@@ -1450,18 +1500,27 @@ class ScopeRuntime:
                 return
             gate = None if self.gate is None else self.gate()
             with nullcontext() if gate is None else gate.commit():
+                before, route, identities = self._admit_read(ticket, payload)
                 direct_started = self._clock()
-                rgba = capture_loaded_image(payload.route)
+                rgba = capture_loaded_image(route, input_identities=identities)
                 direct_finished = self._clock()
                 if rgba is None:
+                    # Resolving an unloaded Image can reenter Blender. Capture
+                    # the snapshot only after a fresh observation in that case.
+                    if route["owner_kind"] == "compositor":
+                        before, route, _ = self._admit_read(ticket, payload)
                     snapshot_started = self._clock()
-                    root, snapshot, images = self.snapshot_scope(payload.route)
+                    root, snapshot, images = self.snapshot_scope(route)
                     snapshot_finished = self._clock()
-            self._record_timing("direct_readback", direct_started, direct_finished, ticket)
+                after, _, _ = self._capture_observation(ticket, payload)
+                if not policy.handoff(self._scope_state(ticket.key), ticket.generation,
+                                      payload.source_epoch, before, after):
+                    raise PublicationDeferred("Gizmo source changed during acquisition")
+            if not self._accept_pixels(ticket, payload.source_epoch):
+                raise PublicationDeferred("Gizmo capture was superseded")
             if rgba is None:
-                self._record_timing("snapshot", snapshot_started, snapshot_finished, ticket)
                 inputs = {"snapshot_path": str(snapshot), "images": images,
-                          "route": payload.route}
+                          "route": route}
                 profile = {} if self.timing is None else {"profile": True}
                 job = self.create_job(inputs, operation="vectorscope_capture", **profile)
                 self.active = _ActiveCapture(ticket, payload, job, root,
@@ -1472,7 +1531,7 @@ class ScopeRuntime:
         except PublicationDeferred:
             if root is not None:
                 shutil.rmtree(root, ignore_errors=True)
-            self._dispatch_ticket(ticket, "deferred")
+            self._dispatch_ticket(ticket, "deferred", resume=True)
         except Exception as error:
             if root is not None:
                 shutil.rmtree(root, ignore_errors=True)
@@ -1483,6 +1542,8 @@ class ScopeRuntime:
         else:
             if rgba is None:
                 self._dispatch_ticket(ticket, "started")
+                self._record_timing("snapshot", snapshot_started, snapshot_finished, ticket)
+            self._record_timing("direct_readback", direct_started, direct_finished, ticket)
 
     def poll(self):
         """Advance at most one helper response without waiting for its render."""
@@ -1513,6 +1574,9 @@ class ScopeRuntime:
         self._record_timing("helper_poll", poll_started, self._clock(), ticket)
         if not released:
             return True
+        if not self._accept_pixels(ticket, payload.source_epoch):
+            self._dispatch_ticket(ticket, "deferred", resume=True)
+            return bool(self.queue)
         worker_result = active.owner.result
         rgba = None
         try:
@@ -1520,10 +1584,7 @@ class ScopeRuntime:
                 raise worker_result
             if worker_result is None:
                 raise CancelledError("Capture was withdrawn")
-            scope = self._scope_state(ticket.key)
-            if (policy.result_current(scope, ticket.generation)
-                    and (self.coordinator is None or scope.capture_signature == ticket.capture_signature)):
-                rgba = self._validated_samples(worker_result["rgba"])
+            rgba = self._validated_samples(worker_result["rgba"])
             if rgba is not None and self.timing is not None and job.timings:
                 metadata = {"helper_reused": job.helper_reused,
                             "capture_width": rgba.shape[1], "capture_height": rgba.shape[0]}
@@ -1535,6 +1596,9 @@ class ScopeRuntime:
         else:
             failure = None
         if failure is None and rgba is not None:
+            if not self._accept_pixels(ticket, payload.source_epoch):
+                self._dispatch_ticket(ticket, "deferred", resume=True)
+                return bool(self.queue)
             try:
                 self._begin_analysis(ticket, payload, rgba, "helper")
             except Exception as error:
@@ -1566,7 +1630,7 @@ class ScopeRuntime:
             payload.evaluate, samples, cache, identity, cancel_event,
         )
         self.analysis_active = _ActiveAnalysis(
-            ticket, samples, future, source, cancel_event, lookup_timing,
+            ticket, payload.source_epoch, samples, future, source, cancel_event, lookup_timing,
         )
         if self.coordinator is not None:
             task_key = self._task_key(ticket.key)
@@ -1606,11 +1670,7 @@ class ScopeRuntime:
                 self._record_timing(stage, started, finished, ticket,
                                     {"capture_width": active.samples.shape[1],
                                      "capture_height": active.samples.shape[0]})
-            scope = self._scope_state(ticket.key)
-            current = (policy.result_current(scope, ticket.generation)
-                       and (self.coordinator is None
-                            or scope.capture_signature == ticket.capture_signature))
-            result = analyzed.value if current else None
+            result = analyzed.value
             failure = None
         except CancelledError:
             result = None
@@ -1619,6 +1679,9 @@ class ScopeRuntime:
             result = None
             failure = str(error)
 
+        if not self._accept_pixels(ticket, active.source_epoch):
+            self._dispatch_ticket(ticket, "deferred", resume=True)
+            return bool(self.queued)
         effects = self._dispatch_ticket(
             ticket, "capture_result", success=result is not None,
             error=failure, revision=self._revision(ticket.key),
@@ -1770,6 +1833,12 @@ class ScopeRuntime:
         self._dispatch(key, policy.Event("unavailable", error=str(error),
                                          revision=current_revision))
 
+    def observation_failed(self, key, error):
+        """Withdraw just the unreadable binding while keeping its editor open for retry."""
+        key = self._key(key)
+        if self.has_editor(key):
+            self._release_playback_demand(key, error=str(error))
+
     def release(self, node_editor_key):
         key = self._key(node_editor_key)
         self.release_appearance(key)
@@ -1804,8 +1873,6 @@ class ScopeRuntime:
 
     def begin_shutdown(self):
         """Withdraw all demand before the borrowed job owner is stopped."""
-        if self._shutting_down:
-            return
         self._shutting_down = True
         self.reset()
 
@@ -1820,7 +1887,10 @@ class ScopeRuntime:
                 allow_lagging=False,
             )
         self.analysis_executor.shutdown(wait=True, cancel_futures=True)
-        self.analysis_active = None
+        if self.analysis_active is not None:
+            ticket = self.analysis_active.ticket
+            self.analysis_active = None
+            self._dispatch_ticket(ticket, "deferred")
         self.analysis_caches.clear()
         self.scope_states.clear()
         self.payloads.clear()

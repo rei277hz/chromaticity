@@ -1,5 +1,17 @@
 from invariant_spec import machine, contract, ensures, claim, witness, assume, mutation, change
-from src.policy.preparation import State, Event, Effects, new, serial_admission, step
+from src.policy.preparation import (
+    State,
+    Event,
+    Effects,
+    new,
+    serial_admission,
+    step,
+    stage_receipt,
+    collect_slot,
+    successor,
+    publication_allowed,
+    recipient,
+)
 
 
 machine(State, Event, step, initializers=(new,))
@@ -198,3 +210,77 @@ def withdrawn_request_loses_returning_demand(event: Event) -> None:
 @mutation(serial_admission, detects=(serial_worker_only_starts_for_live_demand,))
 def run_undemanded_work(demanded: bool) -> None:
     change(demanded, to=True)
+
+
+@claim
+def full_result_survives_preview_in_both_queues(progressive: bool) -> None:
+    first = stage_receipt(False, False, False, False)
+    coordinator = stage_receipt(True, first == "success", True, False)
+    selected = collect_slot(True, False, coordinator is not None, progressive)
+    host = stage_receipt(True, selected == "success", True, False)
+    assert coordinator is None and selected == "success" and host is None
+
+
+@claim
+def failure_outranks_every_preview(progressive: bool, preview: bool) -> None:
+    slot = stage_receipt(True, True, preview, True)
+    assert slot == "error"
+    assert collect_slot(True, slot == "error", preview, progressive) == "error"
+
+
+@claim
+def detached_or_withdrawn_preview_never_publishes(progressive: bool, failed: bool) -> None:
+    assert collect_slot(False, failed, True, progressive) is None
+    assert collect_slot(True, False, True, False) is None
+
+
+@claim
+def successor_waits_for_frame_and_receipt(
+    scheduled: bool,
+    running: bool,
+    pending: bool,
+    frame: bool,
+    current: bool,
+    busy: bool,
+    analysis: bool,
+) -> None:
+    action = successor(scheduled, running, pending, frame, current, busy, analysis)
+    assert (action == "start") == (
+        scheduled and not (running or pending or frame or current or busy or analysis)
+    )
+    assert (action == "withdraw") == (scheduled and current and not (running or pending or frame))
+
+
+@claim
+def unobserved_frame_fences_publication(changing: bool, queued: bool) -> None:
+    assert publication_allowed(changing, queued) == (not changing and not queued)
+
+
+@mutation(stage_receipt, detects=(full_result_survives_preview_in_both_queues,))
+def downgrade_pending_result(same_input: bool, full: bool, preview: bool) -> None:
+    change(same_input and full and preview, to=False)
+
+
+@mutation(successor, detects=(successor_waits_for_frame_and_receipt,))
+def overtake_queued_publication(
+    scheduled: bool, running: bool, awaiting_publication: bool, frame_pending: bool
+) -> None:
+    change(
+        not scheduled or running or awaiting_publication or frame_pending,
+        to=not scheduled or running or frame_pending,
+    )
+
+
+@claim
+def only_the_live_recipient_can_apply(
+    live: bool, same: bool, current: bool, preview: bool, failed: bool
+) -> None:
+    action = recipient(live, same, current, preview, failed)
+    assert (action == "apply") == (live and same and (current or (preview and not failed)))
+    assert (action == "retry") == (live and not same and (current or (preview and not failed)))
+    assert not (failed and not current) or action is None
+
+
+@mutation(recipient, detects=(only_the_live_recipient_can_apply,))
+def overwrite_reentrant_edit(same_state: bool) -> None:
+    change(not same_state, to=False)

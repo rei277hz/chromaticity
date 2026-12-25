@@ -42,6 +42,7 @@ class PreparationRuntimeTests(unittest.TestCase):
         cls.scheduler_module = importlib.import_module("grade_runtime_test.runtime.scheduler")
         cls.timing_module = importlib.import_module("grade_runtime_test.runtime.timing_recording")
         cls.probe_module = importlib.import_module("grade_runtime_test.runtime.compositor_probe")
+        cls.probe = importlib.import_module("grade_runtime_test.policy.compositor_probe")
         cls.polling_module = importlib.import_module(
             "grade_runtime_test.features.grade.preparation_polling"
         )
@@ -208,27 +209,32 @@ class PreparationRuntimeTests(unittest.TestCase):
             "live_isolated", "baked_connected", "baked_isolated", "live_connected",
         ])
 
-        step = self.probe_module.step
-        state = step(self.probe_module.ProbeState(),
-                     self.probe_module.ProbeEvent("start")).state
-        state = step(state, self.probe_module.ProbeEvent("configured")).state
+        self.assertEqual(len(phases), self.probe.PHASE_COUNT)
+        step, event = self.probe.step, self.probe.Event
+        state = self.probe.new()
+        for name in ("start", "links", "selected", "connected", "configured"):
+            state, _ = step(state, event(name))
         self.assertEqual(state.frames_seen, 1)
-        state = step(state, self.probe_module.ProbeEvent("playback_started")).state
+        state, _ = step(state, event("playback_started"))
         self.assertEqual(state.frames_seen, 1)
         for _ in range(self.probe_module.FRAMES_PER_PHASE - 1):
-            transition = step(state, self.probe_module.ProbeEvent("frame"))
-            state = transition.state
+            state, effect = step(state, event("frame"))
+        self.assertEqual(effect.action, "stop_playback")
         self.assertEqual(state.status, "stopping")
-        state = step(state, self.probe_module.ProbeEvent("playback_stopped")).state
-        waiting = step(state, self.probe_module.ProbeEvent("drain", pending_evaluations=1))
-        self.assertEqual(waiting.state.status, "draining")
-        advanced = step(waiting.state, self.probe_module.ProbeEvent("drain"))
-        self.assertEqual(advanced.state.status, "configuring")
-        self.assertEqual(advanced.state.phase_index, 1)
-
-        canceled = step(state, self.probe_module.ProbeEvent("cancel", reason="user"))
-        self.assertEqual(canceled.state.status, "draining")
-        self.assertEqual(canceled.state.reason, "user")
+        state, _ = step(state, event("playback_stopped"))
+        waiting, _ = step(state, event("drain", pending_evaluations=1))
+        self.assertEqual(waiting.status, "draining")
+        advanced, _ = step(waiting, event("drain"))
+        self.assertEqual(advanced.status, "configuring")
+        self.assertEqual(advanced.phase_index, 1)
+        cancelled, _ = step(state, event("cancel", reason="user"))
+        self.assertEqual(cancelled.status, "draining")
+        self.assertEqual(cancelled.reason, "user")
+        restoring, _ = step(cancelled, event("drain"))
+        retry, effect = step(restoring, event("restore_failed"))
+        self.assertEqual((retry.status, effect.action), ("restoring", "restore"))
+        self.assertIsNone(step(retry, event("connected"))[1].action)
+        self.assertEqual(step(retry, event("restored"))[1].action, "finalize")
 
     def register_lut_lane(self, runtime, create_job):
         owner = SimpleNamespace(create_job=create_job, close=lambda: None)

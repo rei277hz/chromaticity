@@ -17,6 +17,7 @@ from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES, Warp6Settings
 from ...runtime import timing_recording
 from . import distribution_geometry, editor, geometry, output_geometry, tone_geometry, warp_geometry
 from .geometry import HANDLE_AXES, tone_peak_j
+from .policy import scope as policy
 from .white_drag import WhiteDrag
 
 if TYPE_CHECKING:
@@ -75,6 +76,7 @@ class _Drag:
     rect: tuple
     origin: tuple
     scale: float
+    stage: str
     fields: tuple[str, ...] = ()
     values: tuple[float, ...] = ()
     white: _WhiteControl | None = None
@@ -263,10 +265,12 @@ class Interaction:
         if area is not None:
             area.tag_redraw()
 
-    def _cancel_drag(self, window_key, *, before_frame_change=False):
-        drag = self.drags.pop(window_key, None)
-        if drag is None:
+    def _cancel_drag(self, window_key, *, expected=None, before_frame_change=False):
+        drag = self.drags.get(window_key)
+        if drag is None or policy.drag_action(
+                "cancel", expected is None or expected is drag, drag.token) != "cancel":
             return
+        del self.drags[window_key]
         recording = _white_recording(drag)
         if recording is not None:
             recording.emit("white_drag_cancel", gesture_token=drag.token)
@@ -296,16 +300,22 @@ class Interaction:
         self.callbacks.cancel(window_key, drag.token, restore)
 
     def _drag_is_current(self, drag, window, node):
-        if (node is None or editor.binding(node) != drag.binding
-                or editor.frame_key(window.scene) != drag.frame):
-            return False
-        if drag.output_space is not None:
+        same_target = node is not None and editor.binding(node) == drag.binding
+        preferences = self.editors.get(drag.key)
+        same_stage = preferences is not None and preferences.stage == drag.stage
+        same_frame = editor.frame_key(window.scene) == drag.frame
+        space = None
+        limit_enabled = False
+        white_current = drag.white is None
+        if same_target and drag.output_space is not None:
             space, settings, _ = self.callbacks.output_settings(node)
-            return (space == drag.output_space and settings.limit_to_gamut
-                    and self.editors[drag.key].stage == "OUTPUT")
-        return drag.white is None or self.runtime.white_drag_current(
-            drag.white.receipt, node, frame=drag.frame, stage=self.editors[drag.key].stage,
-        )
+            limit_enabled = settings.limit_to_gamut
+        if same_target and same_stage and same_frame and drag.white is not None:
+            white_current = self.runtime.white_drag_current(
+                drag.white.receipt, node, frame=drag.frame, stage=drag.stage,
+            )
+        return policy.drag_binding(same_target, same_stage, same_frame, white_current,
+                                   drag.output_space, space, limit_enabled)
 
     def frame_change_pre(self, scene_pointer):
         """Cancel same-scene drags before animation evaluates the destination frame."""
@@ -313,7 +323,7 @@ class Interaction:
             return
         for window_key, drag in tuple(self.drags.items()):
             if drag.frame[0] == scene_pointer:
-                self._cancel_drag(window_key, before_frame_change=True)
+                self._cancel_drag(window_key, expected=drag, before_frame_change=True)
 
     def _control_values(self, mode, node, fields):
         if mode in OUTPUT_LIMITS:
@@ -470,6 +480,7 @@ class Interaction:
                 self.editors[key].warp_family = mode.removeprefix("warp_")
             chart_origin = self._chart_origin(node, mode, index)
         return _Drag(key, editor.binding(node), frame, mode, rect, origin, box["scale"],
+                     self.editors[key].stage,
                      fields, values, white, chart_origin=chart_origin,
                      output_space=output_space, limit_ray=limit_ray,
                      warp_origin=self.callbacks.warp_origin(node) if self._warp_shape(mode, fields) else None,
@@ -612,19 +623,30 @@ class Interaction:
                 (mode == "warp_field" and not fields[0].startswith("warp_exposure")))
 
     def _edit_drag(self, drag, node, values, *, handle_point=False, rebase=False):
+        window_key = drag.key[0]
+        changed = False
+        unchanged = False
         if drag.token is None:
             start = tuple(drag.chart_origin) if handle_point else drag.values
-            if values == start:
-                return True
-            if drag.warp_origin is not None:
-                unchanged = self.callbacks.warp_origin(node) == drag.warp_origin
-            else:
-                unchanged = self._control_values(drag.mode, node, drag.fields) == drag.values
-            if unchanged:
-                drag.token = self.callbacks.begin(drag.key[0], node, drag.fields)
-            if drag.token is None:
-                self._cancel_drag(drag.key[0])
-                return False
+            changed = values != start
+            if changed:
+                if drag.warp_origin is not None:
+                    unchanged = self.callbacks.warp_origin(node) == drag.warp_origin
+                else:
+                    unchanged = self._control_values(drag.mode, node, drag.fields) == drag.values
+        action = policy.drag_action("edit", self.drags.get(window_key) is drag,
+                                    drag.token, changed, unchanged)
+        if action == "begin":
+            drag.token = self.callbacks.begin(window_key, node, drag.fields)
+            action = policy.drag_action("began", self.drags.get(window_key) is drag, drag.token)
+        if action == "retire":
+            self.callbacks.cancel(window_key, drag.token, True)
+            return False
+        if action == "cancel":
+            self._cancel_drag(window_key, expected=drag)
+            return False
+        if action != "edit":
+            return self.drags.get(window_key) is drag
         options = {}
         if handle_point:
             options = {"warp_point": values}
@@ -632,9 +654,9 @@ class Interaction:
         elif rebase:
             options = {"rebase": True}
         if not self.callbacks.edit(drag.key[0], drag.token, node, values, **options):
-            self._cancel_drag(drag.key[0])
+            self._cancel_drag(window_key, expected=drag)
             return False
-        return True
+        return self.drags.get(window_key) is drag
 
     def _reset_drag(self, drag, node, mouse):
         if drag.mode == "header":
@@ -710,7 +732,7 @@ class Interaction:
                 self.observe(drag.key, window, area, region, node)
             if (self.drags.get(window_key) is not drag
                     or not self._drag_is_current(drag, window, node)):
-                self._cancel_drag(window_key)
+                self._cancel_drag(window_key, expected=drag)
                 return True
             if resetting:
                 self._reset_drag(drag, node, mouse)
@@ -743,13 +765,17 @@ class Interaction:
                                     handle_point=drag.mode in {"warp_radial", "warp_midpoint"})
                     if drag.output_space is not None or "curve" in box:
                         area.tag_redraw()
-            if releasing and self.drags.pop(window_key, None) is drag:
+            if releasing:
+                action = policy.drag_action("release", self.drags.get(window_key) is drag, drag.token)
+                if action is None:
+                    return True
+                del self.drags[window_key]
                 recording = _white_recording(drag)
                 if recording is not None:
                     recording.emit("white_drag_release", gesture_token=drag.token, pointer=mouse)
-                if drag.token is not None:
+                if action == "confirm":
                     self.callbacks.finish(window_key, drag.token, node)
-                else:
+                elif action == "button":
                     self._release_button(drag, area, region, mouse, node)
                 self._hover_plot(window, mouse)
         return True

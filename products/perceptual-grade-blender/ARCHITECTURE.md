@@ -25,7 +25,7 @@ feature that owns the behavior. The removed `src/nodes.py` facade must not be
 reintroduced as a second public entry point.
 
 `application.py` creates one `HostCallbackRouter` and passes it into Grade
-registration. Grade, Bake, and Vectorscope use that router for their Blender
+registration. Grade, Bake, Vectorscope and timing recording use it for Blender
 handler and timer registrations. Handler registrations carry an owner key, so
 one feature can release its callbacks without removing another feature's
 registrations. Failed removals remain owned and can be retried during teardown.
@@ -49,6 +49,40 @@ contains reusable graph traversal and fingerprint primitives. Callers provide
 feature-specific eligibility checks explicitly, so a shared observation does
 not acquire one feature's policy by implication. Grade owns the final
 appearance endpoint contract consumed by Vectorscope capture.
+
+## Reviewing work that spans callbacks
+
+Start with an externally visible operation and trace back to the request that
+authorizes it. Then follow that request forward through scheduling, native
+calls, errors, cancellation and teardown. Include both sides of a callback
+that can reenter Blender. A scheduler selection permits an attempt. The owner
+of the operation decides whether the attempt may still change the result.
+
+| Operation | Facts checked together | Where to look |
+|---|---|---|
+| Deliver a prepared Grade | Source, recipient, lifecycle, signature, eligible preview and pending receipt | `policy/preparation.py`, `features/grade/host.py` |
+| Restore a missed shared edit | Complete ownership scan, edit revision and a fresh scan after delivery | `features/grade/policy/reconciliation.py` |
+| Publish Output, inspection or a Stack | Current owner, admission, native readback and compositor notification | `features/grade/policy/delivery.py`, `features/grade/delivery.py` |
+| Start a Bake or plot capture | Upstream state before and after snapshot, request identity and physical worker ownership | `features/bake/policy/bake.py`, `features/vectorscope/policy/scope.py`, `policy/capture_ownership.py` |
+| Finish an edit | Drag identity, original frame and authored values, release or cancellation | `features/interaction/policy/gesture.py` |
+| Restore a probe or stop the add-on | Outstanding work, owner identity and successful release of native resources | `policy/compositor_probe.py`, `policy/application.py` |
+
+Keep a joint decision in one production policy. For synchronous writes, hold
+one admission through verification. Across turns, feed the outcome back into
+the same owner and recheck demand before the next effect. A host operation can
+fail after changing Blender, so exercise failures after a write as well as
+failures before it. Revisit adjacent callers after each change, especially
+those that bypass the ordinary scheduler during startup, rendering or undo.
+
+The CI target `tests:policy_coverage` compares the shipped source against the
+[reviewed boundaries](tests/packaging/test_policy_boundaries.py). It checks
+scheduler and timer callbacks, selected worker operations and live graph
+writes against a proof claim and a test file. New or retired sites require
+review. This syntax check detects changes to the listed operations. It cannot
+prove dynamic call paths, completeness of Blender observations or the accuracy
+of a native readback. The proofs cover policy transitions over those facts.
+Adapter tests inject reentrant edits and failures, and installed tests exercise
+Blender itself.
 
 ## Change Path
 

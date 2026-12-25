@@ -19,6 +19,8 @@ from src.policy.helper import (
     close_problem,
     _shutdown,
     _cancelled,
+    successor,
+    dispatch_allowed,
     step,
 )
 
@@ -371,3 +373,43 @@ def cleanup_before_physical_exit() -> None:
         Effects(deadline_stage="stopping", send_shutdown=True),
         to=Effects(deadline_stage="stopping", cleanup=True),
     )
+
+
+@claim
+def queue_selection_skips_finishing_and_retired_jobs(
+    active: int, candidate: int, earlier: Optional[int], queued: bool
+) -> None:
+    selected = successor(active, earlier, candidate, queued)
+    assert selected == (
+        candidate if earlier is None and queued and candidate != active else earlier
+    )
+
+
+@claim
+def completion_hands_off_only_to_selected_job(active: int, next_job: int, later: int) -> None:
+    assume(active != next_job)
+    first = successor(active, None, active, True)
+    selected = successor(active, first, next_job, True)
+    retained = successor(active, selected, later, True)
+    state = State("ready", None, active, None)
+    after, action = step(state, Event("result", active, next_id=retained))
+    assert action.publish_id == active and action.dispatch_id == next_job
+    assert dispatch_allowed(after, next_job, True)
+    assert not dispatch_allowed(after, active, True)
+
+
+@claim
+def delayed_dispatch_requires_current_waiter(state: State, job: int, queued: bool) -> None:
+    assert dispatch_allowed(state, job, queued) == (
+        state.active_id == job and queued and state.phase in ("probing", "ready")
+    )
+
+
+@mutation(successor, detects=(queue_selection_skips_finishing_and_retired_jobs,))
+def requeue_finishing_owner(active: Optional[int], candidate: int) -> None:
+    change(candidate == active, to=False)
+
+
+@mutation(dispatch_allowed, detects=(delayed_dispatch_requires_current_waiter,))
+def send_superseded_job(state: State, identity: int) -> None:
+    change(state.active_id == identity, to=True)

@@ -135,8 +135,9 @@ def audit_report(manifest, docs, roots):
         covered.update(sources)
 
     shipped = {PRODUCT + "/" + path.relative_to(product_root).as_posix()
-               for path in (product_root / "src/policy").rglob("*.py")
-               if path.name != "__init__.py"}
+               for path in (product_root / "src").rglob("*.py")
+               if "policy" in path.relative_to(product_root / "src").parts
+               and path.name != "__init__.py"}
     if not shipped:
         raise ValueError("Report audit needs a nonempty shipped policy source tree")
     if missing := shipped - covered:

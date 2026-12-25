@@ -209,6 +209,18 @@ pair_curves = tuple(item for item in strip.channelbag(animation_data.action_slot
                     if item.data_path in pair_paths)
 assert tuple(item.data_path for item in pair_curves) == pair_paths[:1]
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
+# A direct adapter drag can survive a full frame round trip. Cancellation
+# must leave the newly evaluated controls alone even at the same frame number.
+gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
+assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.25, .5))
+scene.frame_set(9)
+scene.frame_set(keyframe_frame)
+shader_node.toning_a_0 = .625
+nodes._cancel_color_gesture(window_key, gesture_token)
+assert shader_node.toning_a_0 == .625
+assert nodes._gesture_token(window_key) is None
+shader_node.toning_a_0 = .75
+shader_node.property_unset("toning_b_0")
 gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
 assert gesture_token is not None
 assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.25, 0.5))
@@ -360,6 +372,27 @@ def action_curve(owner, data_path):
     strip = animation_data.action.layers[0].strips[0]
     return next(item for item in strip.channelbag(animation_data.action_slot).fcurves
                 if item.data_path == data_path)
+
+
+# Evaluating the destination changes both channels. Only the authored exposure
+# value belongs to the original frame, even when Blender overwrites it first.
+scene.frame_set(2, subframe=.25)
+scene.tool_settings.use_keyframe_insert_auto = True
+gesture_token = nodes._begin_gesture(window_key, shader_node)
+shader_node.exposure = 3.5
+scene.frame_set(3)
+assert shader_node.exposure == 2.0 and shader_node.input_shadows_ev == 1.0
+nodes._end_gesture(window_key, gesture_token)
+scene.tool_settings.use_keyframe_insert_auto = old_auto_key
+assert not shader_node.get(nodes._NODE_ANIMATION_ERROR)
+assert shader_node.exposure == 2.0
+exposure_curve = action_curve(material.node_tree, exposure_path)
+inserted = next(key for key in exposure_curve.keyframe_points if key.co.x == 2.25)
+assert inserted.co.y == 3.5
+for path in (tone_path, warp_path, protection_path):
+    assert all(key.co.x != 2.25 for key in action_curve(material.node_tree, path).keyframe_points)
+exposure_curve.keyframe_points.remove(inserted)
+exposure_curve.update()
 
 
 for curve in (action_curve(material.node_tree, exposure_path),
@@ -1426,14 +1459,13 @@ def fail_keyframe_insertion(*_args):
 
 try:
     nodes._insert_node_keyframes = fail_keyframe_insertion
-    nodes._gesture_keyframe_baselines[gesture_token] = {
-        gesture_identity: {"exposure": current_exposure - 1.0},
-    }
-    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25)
+    nodes._gesture_keyframe_baselines[gesture_token] = nodes._capture_gesture_keyframe_baseline(
+        (nodes.gesture_policy.Target(gesture_identity, None),), scene, ("exposure",))
+    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25, (("exposure", current_exposure),))
     assert shader_node.get(nodes._NODE_ANIMATION_ERROR)
 
     nodes._insert_node_keyframes = lambda *_args: None
-    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25)
+    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25, (("exposure", current_exposure),))
     assert not shader_node.get(nodes._NODE_ANIMATION_ERROR)
 finally:
     nodes._gesture_keyframe_baselines.pop(gesture_token, None)

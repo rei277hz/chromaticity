@@ -22,6 +22,17 @@ class SchedulerTests(unittest.TestCase):
         for _ in range(turns):
             self.scheduler.advance()
 
+    def test_observation_failure_only_dispatches_critical_work(self):
+        self.scheduler.set_phase("ready")
+        self.submit("plot", "plot")
+        self.submit("render", "render")
+        self.scheduler.advance(observation_failed=True)
+        self.assertEqual(self.events, ["render"])
+        self.scheduler.advance(observation_failed=True)
+        self.assertEqual(self.events, ["render"])
+        self.scheduler.advance()
+        self.assertEqual(self.events, ["render", "plot"])
+
     def deny_selection(self):
         original_step = scheduler_runtime.step
 

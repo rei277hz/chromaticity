@@ -434,6 +434,46 @@ class AddonShutdownTests(unittest.TestCase):
         module.ui = scope
         return runtime, module
 
+    def test_startup_failure_owns_bake_before_registration_returns(self):
+        events = []
+        scope = types.SimpleNamespace(begin_shutdown=Mock(), finish_shutdown=Mock(), unregister=Mock())
+        runtime, module = self.make_runtime(events, scope)
+        bake = runtime.bake
+        runtime.bake = None
+        runtime.grade.registration_cleanup_needed = lambda: False
+        runtime.grade.bake_controller_handle = lambda: bake
+        runtime.grade.register_bake = Mock(side_effect=RuntimeError("partially registered"))
+        runtime.capture_helper.create_job = Mock()
+        apply = runtime._apply
+
+        def start(action):
+            if action != "grade":
+                apply(action)
+
+        with patch.dict(sys.modules, {self.vectorscope_module_name: module}), \
+                patch.object(runtime, "_apply", side_effect=start):
+            with self.assertRaisesRegex(RuntimeError, "partially registered"):
+                runtime.register()
+        self.assertEqual(events, [
+            "grade.close_admission", "bake.begin_shutdown", "capture.close",
+            "bake.finish_shutdown", "bake.stop_timer", "grade.unregister",
+        ])
+        self.assertIsNone(runtime.grade)
+        runtime._shutdown_retry()
+        self.assertEqual(events.count("capture.close"), 1)
+
+    def test_failed_observation_does_not_starve_render_or_viewer_receipts(self):
+        events = []
+        runtime, _ = self.make_runtime(events, None)
+        runtime.scheduler.set_phase("ready")
+        runtime.scheduler.submit("render", "render", lambda: events.append("render"))
+        runtime.grade.observe_scheduled_work = Mock(side_effect=RuntimeError("unreadable"))
+        runtime.grade.collect_viewer_receipts = lambda: events.append("viewer")
+        runtime._scheduler_tick()
+        self.assertEqual(events, ["render", "viewer"])
+        runtime.grade.collect_viewer_receipts = Mock(side_effect=RuntimeError("disposed"))
+        self.assertGreater(runtime._scheduler_tick(), 0)
+
     def test_cleanup_failure_retries_all_feature_teardown(self):
         events = []
         scope = types.SimpleNamespace(

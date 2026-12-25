@@ -51,13 +51,93 @@ class GestureDecisionTests(unittest.TestCase):
             "press", window_id=1, undo_owner="native",
             frame=6.25, targets=(runtime.Target(10, "before"),)))
         token = runtime.current_gesture(state, 1)
+        state, _ = runtime.step(state, runtime.Event(
+            "authored", window_id=1, gesture_token=token, node_id=10,
+            edits=(("exposure", 0.5),)))
         _state, effects = runtime.step(state, runtime.Event(
             "finish", window_id=1, gesture_token=token,
             observed=(runtime.Target(10, "after"),)))
         self.assertEqual(effects.actions, (
-            runtime.Action("keyframe", gesture_token=token, node_id=10, frame=6.25),
+            runtime.Action("keyframe", gesture_token=token, node_id=10, frame=6.25,
+                           authored=(("exposure", 0.5),)),
             runtime.Action("refresh", node_id=10),
         ))
+
+    def test_auto_key_uses_author_receipts_across_evaluation(self):
+        target = runtime.Target(10, "before")
+        state, _ = runtime.step(runtime.new(), runtime.Event(
+            "press", window_id=1, frame=6.25, targets=(target,)))
+        token = runtime.current_gesture(state, 1)
+
+        def edit(channels, **kwargs):
+            return runtime.step(state, runtime.Event(
+                "authored", window_id=1, gesture_token=kwargs.pop("token", token),
+                node_id=10, edits=channels, **kwargs))[0]
+
+        def finish(observed):
+            _, effects = runtime.step(state, runtime.Event(
+                "finish", window_id=1, gesture_token=token,
+                observed=(observed,), same_frame=False))
+            return [action.authored for action in effects.actions if action.kind == "keyframe"]
+
+        self.assertEqual(finish(runtime.Target(10, "evaluated")), [])
+        state = edit((("exposure", .5), ("cr_spread", 5.0)))
+        state = edit((("exposure", 1.5), ("cr_spread", None)))
+        for kwargs in (dict(evaluating=True), dict(same_frame=False), dict(token=token - 1)):
+            state = edit((("exposure", 4.0), ("yb_spread", 1.0)), **kwargs)
+        self.assertEqual(finish(target), [(("exposure", 1.5),)])
+        state = edit((("exposure", None),))
+        self.assertEqual(finish(runtime.Target(10, "evaluated")), [])
+        state = edit((("exposure", 2.0),), ambiguous=True)
+        state = edit((("exposure", 3.0),))
+        self.assertEqual(finish(target), [])
+        _, effects = runtime.step(state, runtime.Event(
+            "finish", window_id=1, gesture_token=token, observed=(target,)))
+        self.assertEqual(effects.actions, (runtime.Action("report_keyframe_error", node_id=10),))
+
+    def test_pending_callbacks_are_owned_by_gesture_until_consumed(self):
+        state, _ = runtime.step(runtime.new(), runtime.Event("window_seen", window_id=1))
+        observer = runtime.pending_observer(state, 1)
+        state, _ = runtime.step(state, runtime.Event(
+            "observer_install_result", window_id=1, token=observer, success=True))
+        press = runtime.Event("press", window_id=1, token=observer,
+                              targets=(runtime.Target(10, "before"),))
+        for _ in range(100):
+            state, effects = runtime.step(state, press)
+            self.assertEqual(len(runtime.pending_callbacks(state)), 1)
+            self.assertEqual(runtime.pending_callbacks(state), effects.actions)
+        token = runtime.current_gesture(state, 1)
+        stale = runtime.Event("handoff_due", window_id=1, token=observer, gesture_token=token - 1)
+        self.assertEqual(runtime.step(state, stale), (state, runtime.Effects()))
+        due = runtime.Event("handoff_due", window_id=1, token=observer, gesture_token=token)
+        consumed, effects = runtime.step(state, due)
+        self.assertEqual([a.kind for a in effects.actions], ["invoke_observer"])
+        self.assertEqual(runtime.pending_callbacks(consumed), ())
+        self.assertEqual(runtime.step(consumed, due), (consumed, runtime.Effects()))
+        state, effects = runtime.step(state, runtime.Event(
+            "finish_requested", window_id=1, token=observer, gesture_token=token))
+        self.assertEqual(runtime.pending_callbacks(state), effects.actions)
+        self.assertEqual(runtime.step(state, due), (state, runtime.Effects()))
+        state, _ = runtime.step(state, runtime.Event(
+            "finish_observed", window_id=1, gesture_token=token))
+        self.assertEqual(runtime.pending_callbacks(state), ())
+
+    def test_displaced_color_cancellation_and_finish_never_restore_or_key(self):
+        state, _ = runtime.step(runtime.new(), runtime.Event(
+            "press", window_id=1, undo_owner="adapter", frame=2., color_pair=True,
+            targets=(runtime.Target(10, "original"),)))
+        token = runtime.current_gesture(state, 1)
+        state, _ = runtime.step(state, runtime.Event(
+            "activate", window_id=1, gesture_token=token))
+        state, _ = runtime.step(state, runtime.Event(
+            "authored", window_id=1, gesture_token=token, node_id=10,
+            edits=(("exposure", 0.5),)))
+        for kind in ("cancel_color_pair", "finish"):
+            after, effects = runtime.step(state, runtime.Event(
+                kind, window_id=1, gesture_token=token, same_frame=False,
+                observed=(runtime.Target(10, "evaluated"),)))
+            self.assertIsNone(runtime.current_gesture(after, 1))
+            self.assertEqual(effects, runtime.Effects((runtime.Action("node_release", node_id=10),)))
 
     def test_cancel_restores_pair_and_releases_without_keyframe_or_undo(self):
         state, _ = runtime.step(runtime.new(), runtime.Event(

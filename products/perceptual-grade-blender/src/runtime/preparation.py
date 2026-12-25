@@ -51,6 +51,14 @@ class Publication:
     playback_session: Optional[int] = None
 
 
+def receipt_slot(previous, publication):
+    return preparation_policy.stage_receipt(
+        previous is not None and previous.signature == publication.signature
+        and previous.lane == publication.lane,
+        previous is not None and previous.quality == "full" and previous.error is None,
+        publication.quality == "preview", publication.error is not None)
+
+
 @dataclass(frozen=True)
 class _WorkResult:
     """Correlate a receipt with the request that supplied its prepared value."""
@@ -600,7 +608,8 @@ class PreparationRuntime:
     def _publish_locked(self, source, publication):
         """Coalesce effect-authorized receipts within one subscription lifetime."""
         slots = self._publications.setdefault(source, {})
-        if publication.error is not None:
+        slot = receipt_slot(slots.get("success"), publication)
+        if slot == "error":
             if self.on_event is not None:
                 previous = slots.get("error")
                 self._observe(
@@ -613,9 +622,7 @@ class PreparationRuntime:
             slots["error"] = publication
             return
         previous = slots.get("success")
-        if (previous is not None and previous.signature == publication.signature
-                and previous.lane == publication.lane and previous.quality == "full"
-                and publication.quality == "preview"):
+        if slot is None:
             if self.on_event is not None:
                 self._observe(
                     "preparation_publication_skipped", source_id=id(source.key),
@@ -957,19 +964,21 @@ class PreparationRuntime:
             )
             for source in sources_to_collect:
                 slots = self._publications.pop(source)
-                if self._sources.get(source.key) is not source:
-                    continue
-                # A current failure revokes output directly, without installing
-                # the successful result that preceded it in the same host turn.
-                publication = slots.get("error") or slots.get("success")
-                if (publication is not None and publication.quality == "preview"
-                        and (source.latest is None or not source.latest.progressive)):
+                success = slots.get("success")
+                live = self._sources.get(source.key) is source
+                slot = preparation_policy.collect_slot(
+                    live, "error" in slots,
+                    success is not None and success.quality == "preview",
+                    source.latest is not None and source.latest.progressive)
+                publication = slots.get(slot)
+                if slot is None and success is not None:
+                    publication = success
                     if self.on_event is not None:
                         self._observe(
                             "preparation_collection_skipped", source_id=id(source.key),
                             subscription_id=id(source), signature=publication.signature,
                             lane=publication.lane, quality=publication.quality,
-                            reason="preview_no_longer_requested",
+                            reason="preview_no_longer_requested" if live else "detached",
                         )
                     continue
                 if publication is not None:

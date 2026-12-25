@@ -6,6 +6,7 @@ import threading
 import time
 from typing import Optional
 
+from ..policy.application import service
 from ..policy.scheduler import (
     Event, Effects, State, WorkPriority, admitted, is_task_kind, new, preempt_effect, precedes,
     prefer_group_turn, retry_delay_ms, step,
@@ -481,8 +482,10 @@ class WorkScheduler:
         return kind == "fallback"
 
     def _choice(self, now, *, boundary=False, mode="ordinary",
-                playback_capture_id=None, render_id=None):
-        tasks = tuple(task for task in self._tasks.values() if admitted(task.kind, self.phase))
+                playback_capture_id=None, render_id=None, observation_failed=False):
+        tasks = tuple(task for task in self._tasks.values()
+                      if admitted(task.kind, self.phase) and service(
+                          self.phase, observation_failed, task.kind in _CORRECTNESS_KINDS))
         promoted = self._plot_prerequisites(tasks)
         runnable = tuple(task for task in tasks
                          if (not boundary or task.kind in _CORRECTNESS_KINDS
@@ -660,14 +663,14 @@ class WorkScheduler:
         finally:
             self._running = None
 
-    def advance(self):
+    def advance(self, *, observation_failed=False):
         """Run one bounded task phase and return the next timer interval."""
         if self._running is not None or self._selecting:
             return _IDLE_INTERVAL
         now = self._clock()
         self._selecting = True
         try:
-            task = self._select_after_preemption(now)
+            task = self._select_after_preemption(now, observation_failed=observation_failed)
         finally:
             self._selecting = False
         if task is None:
@@ -740,9 +743,10 @@ class WorkScheduler:
             if task.key != frame_key or self.has(frame_key):
                 return
 
-    def _select_after_preemption(self, now, *, boundary=False):
+    def _select_after_preemption(self, now, *, boundary=False, observation_failed=False):
         while True:
-            task, priority, promoted = self._choice(now, boundary=boundary)
+            task, priority, promoted = self._choice(
+                now, boundary=boundary, observation_failed=observation_failed)
             if task is None:
                 return None
             owners = (

@@ -382,9 +382,13 @@
       "anchor": "grade-policy.scheduler",
       "kind": "production",
       "sources": [
+        "products/perceptual-grade-blender/src/policy/application.py",
+        "products/perceptual-grade-blender/src/policy/compositor_probe.py",
         "products/perceptual-grade-blender/src/policy/scheduler.py"
       ],
       "evidence": [
+        "products/perceptual-grade-blender/tests/runtime/test_lifecycle.py",
+        "products/perceptual-grade-blender/tests/installed/test_timing_recording_gui.py",
         "products/perceptual-grade-blender/tests/runtime/test_scheduler.py",
         "products/perceptual-grade-blender/tests/runtime/test_scheduler_render.py",
         "products/perceptual-grade-blender/tests/runtime/test_preparation_runtime.py",
@@ -396,13 +400,27 @@
       "kind": "production",
       "sources": [
         "products/perceptual-grade-blender/src/features/grade/policy/node.py",
+        "products/perceptual-grade-blender/src/features/grade/policy/delivery.py",
+        "products/perceptual-grade-blender/src/features/grade/policy/reconciliation.py",
         "products/perceptual-grade-blender/src/features/grade/policy/compositor.py",
         "products/perceptual-grade-blender/src/features/grade/host.py"
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_node_readiness.py",
+        "products/perceptual-grade-blender/tests/installed/test_installed_animation.py",
         "products/perceptual-grade-blender/tests/runtime/test_compositor_receipts.py",
         "products/perceptual-grade-blender/tests/policy/test_policy_node_stack.py"
+      ]
+    },
+    {
+      "anchor": "grade-policy.conversion",
+      "kind": "production",
+      "sources": [
+        "products/perceptual-grade-blender/src/features/grade/policy/conversion.py"
+      ],
+      "evidence": [
+        "products/perceptual-grade-blender/tests/policy/test_policy_conversion.py",
+        "products/perceptual-grade-blender/tests/installed/test_conversion_installed.py"
       ]
     },
     {
@@ -495,6 +513,10 @@
       ],
       "evidence": [
         "products/perceptual-grade-blender/tests/policy/test_policy_gesture.py",
+        "products/perceptual-grade-blender/tests/policy/test_policy_gesture_decisions.py",
+        "products/perceptual-grade-blender/tests/installed/test_installed_animation.py",
+        "products/perceptual-grade-blender/tests/installed/test_keyframe_gui.py",
+        "products/perceptual-grade-blender/tests/installed/test_gesture_reload_gui.py",
         "products/perceptual-grade-blender/tests/installed/test_gesture_drag_gui.py",
         "products/perceptual-grade-blender/tests/installed/test_gesture_undo_gui.py"
       ]

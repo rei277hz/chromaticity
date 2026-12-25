@@ -136,6 +136,13 @@ When a serial worker reaches a withdrawn request, it reports withdrawal.
 If demand changes from A to B and back to A before that receipt arrives,
 the coordinator starts A again after the old attempt retires.
 
+The coordinator and host use the same replacement rule for staged receipts.
+A late preview cannot overwrite a full result waiting for the same input.
+Collection excludes removed readers and suppresses previews where only a
+full result is allowed. Starting the next scheduled request waits for the
+prior receipt and for frame reconciliation. A current reader can withdraw
+redundant work. Frame evaluation also fences publication itself.
+
 If the coordinator itself fails, it keeps the original exception and discards
 undelivered preparations. Later requests and render waits report that cause.
 The scheduler and the legacy timer both use `src/policy/preparation_failure.py`.
@@ -212,6 +219,20 @@ visible and retry with bounded backoff. Saving never serializes executor
 queues. Load recovery discards plot demand and reconstructs consistency from
 authoritative settings, receipts, and Bake provenance before accepting new
 plots.
+
+The application lifecycle uses `src/policy/application.py` to order partial
+registration, rollback, shutdown, and timer retry. Grade observers, critical
+render admission, scheduler dispatch, and receipt collection are separately
+serviced so one observer failure cannot suppress unrelated authorized work.
+`src/policy/compositor_probe.py` owns the timing probe's configuration,
+playback, evaluation draining, restoration, and wrapper lease release. The
+Blender adapter reports each native receipt to that same policy. During
+measurement, frame reconciliation preserves the connected or isolated
+inputs only while the leased topology, image and selected branch match.
+A failed restoration remains pending. A confirmed file replacement lets
+the probe discard obsolete native references. Neither policy proves native
+API behavior or scheduler fairness. Runtime and installed tests check those
+boundaries.
 
 The scalar policy proof is paired with scheduler selection, coalescing,
 startup and recovery admission, synchronous render dispatch, and source-scoped
@@ -336,6 +357,20 @@ publication gate checks for native readers. A blocked replacement is retried
 while its node record and demand still match. A later edit or lifecycle
 change prevents the old effect from overwriting newer output.
 
+Live Output changes and Stack installation share a synchronous reader
+transaction in `src/features/grade/policy/delivery.py`. The adapter checks the
+reader's ownership and graph admission before writing. It reads back the
+binding before notifying consumers and checks it again after delivery.
+An old request cannot roll back a newer owner's settings. Failed delivery
+requires rollback and visible error output while the request still owns the
+reader.
+
+Shared Grade and Stack edits use the indexed consumers for ordinary updates.
+If the index or a reader is unavailable, `reconciliation.py` retains a
+revision for the pending scan. All readers must have accepted current demand
+or verified error protection before that revision can settle. A newer edit
+invalidates the earlier scan, including when the edit arrives during refresh.
+
 The Compositor also waits for the Viewer. Each live scene and node pair
 gets a new generation on publication, reattachment or return from Bake.
 The Viewer policy checks each visible scene against the newest successful
@@ -363,6 +398,19 @@ continues to own presentation. This is a possible organizational reduction,
 not evidence of redundant stored state. Keep reconciliation behind an effect
 consumer, including on these state-preserving transitions.
 
+### Changing Grade ownership
+
+<a id="grade-policy.conversion"></a>
+
+Converting between shared and Per-Node Grades changes which object owns
+settings and animation. The conversion policy checks the staged settings,
+kernel, Output, connections and animation before migration and again before
+source removal. Once removal has been authorized, confirmed source absence
+commits the replacement even if its native deletion callback raised.
+If the source survives, restoration must be verified before backup release.
+Uncertain removal or failed restoration blocks the affected output and
+preserves recovery data.
+
 ## Helper process lifecycle
 
 <a id="grade-policy.helper"></a>
@@ -385,6 +433,11 @@ remains occupied. A final result or cancellation retires that slot and can
 dispatch the next queued job. A cancel request keeps the slot occupied until a
 matching final receipt or physical exit. Timeout events carry the deadline
 stage and have an effect only when that stage matches the current phase.
+
+The adapter enumerates queued jobs in order. The policy keeps the first live
+candidate other than the finishing owner. Before sending a command, dispatch
+checks that the job is still queued, owns the slot and belongs to the probing
+or ready phase.
 
 ![Helper process lifecycle](../assets/illustrations/grade-policy/03-helper.svg)
 
@@ -491,18 +544,28 @@ source observations, and output selection. It retries deferred selector
 changes under the graph gate, including changes on nodes without a receipt.
 
 `src/features/bake/policy/bake.py` stores the request phase and optional request signature.
-The signature is present from acceptance through the active request and absent
-in `idle` and `terminal`. Terminal effects carry errors for the manager to
+The signature correlates the accepted request until retirement or withdrawal.
+Restoration and containment retain the transaction's recovery data independently
+of that signature. Terminal effects carry errors for the manager to
 report. A successful request follows
-`idle -> queued -> running -> ready -> publishing -> activating -> terminal`.
+`idle -> queued -> checking -> freezing -> frozen -> running -> ready -> publishing -> activating -> terminal`.
 `cancelling` is entered when a running helper must be withdrawn. A request is
 accepted only with a non-empty signature, a free queue slot, and no other
 request for that node. `can_enqueue()` is a stateless predicate over queue
 capacity and per-node ownership. Queued, running, and deferred-publication
-requests together are bounded at eight. The manager snapshots the route and
-scene at click time, then dispatches requests through one serialized helper
-lane. Each request has a unique artifact directory and uses the fixed filename
-`bake.exr` within it.
+requests together are bounded at eight. At click time the manager accepts
+the route and source revision. Preparation requests consistency, and a later
+turn verifies the live graph under admission immediately before freezing the
+scene. That verification checks full-quality kernels, the actual output
+selectors, ordinary output outside inspection, and the current input sources.
+The adapter checks the observations again after freezing. Only a matching
+snapshot can reach `frozen`, and the helper starts after a final signature check.
+Cooperative pause retains an eligible frozen snapshot until the old helper
+retires. Each request has a unique artifact directory containing `bake.exr`.
+
+The manager alternates regular work and publication or recovery when both
+need service. A later request can pass a blocked one only when their
+destinations and inputs are known to be independent.
 
 The manager associates later policy events with their accepted request. Node
 deletion withdraws the accepted request by its saved identity, so retirement
@@ -544,7 +607,7 @@ input receipt.
 
 ![Bake request workflow](../assets/illustrations/grade-policy/09-bake-sequence.svg)
 
-<p class="figure-caption">The helper writes bake.exr in the request's private artifact directory. A changed graph/settings digest or dependency generation before publication discards the artifact. The gate commits a managed float Image, activates the requesting node, and synchronizes shared readers. A publication or activation error restores the ImageSnapshot. Load and undo restore the selection and receipt and rebaseline transient source generations.</p>
+<p class="figure-caption">The helper writes bake.exr in the request's private artifact directory. A changed graph/settings digest or dependency generation before publication discards the artifact. The gate commits a managed float Image, activates the requesting node, and synchronizes shared readers. A publication or activation error triggers restoration or containment. Load and undo restore the selection and receipt and rebaseline transient source generations.</p>
 
 ### Route selection and source constraints
 
@@ -590,10 +653,9 @@ receipt codec. Blender evaluates mesh attributes, vertex weights, and custom
 normals from the saved mesh. Their values are not scanned for a digest.
 Observing these facts reads no source Image pixels or
 packed/external Image bytes. Source and bake payloads are never hashed; small
-graph/settings and metadata digests are allowed. At request acceptance, each
-unique source Image is copied once into
-the click-time snapshot so the helper evaluates a stable request; the `.blend`,
-`.npy`, and `.exr` payloads are not hashed.
+graph/settings and metadata digests are allowed. During the admitted freeze,
+the adapter copies each unique source Image once so the helper evaluates a
+stable snapshot. The `.blend`, `.npy`, and `.exr` payloads are not hashed.
 
 The helper returns the request signature with its pixels. For an output that
 uses the scene canvas, this signature includes the expected pixel dimensions
@@ -702,6 +764,11 @@ packing, metadata, activation, or signature admission restores that snapshot
 and synchronizes all readers. A successful rollback returns the initiating node
 to live output with a visible bake error. Failed restoration invalidates the
 managed Image and closes affected readers with visible failure output.
+Rollback requires the same lifecycle generation, operation and complete set
+of readers. Metadata and selection readback must agree before restoration
+can succeed. After a failed restoration the manager retries containment
+without replaying old pixels. Each attempt checks the invalid schema and
+confirms protection through a fresh reader inventory.
 
 ## Resource adoption and retirement
 
@@ -854,6 +921,23 @@ on the observer timer. Readback and reader notification must succeed before
 release. A removed owner or a replacement frame ends the obligation without
 writing old values into the new scene state.
 
+Deferred handoff and finish observations are obligations retained by the
+gesture record. A single stable timer services them, and the persistent window
+observer remains a recovery path if timer installation fails. A matching
+observer token must consume a handoff. Repeated callback registration does not
+grow the host timer registry. If the window list is unreadable, the observer
+retains missing windows until a complete scan can confirm their removal.
+
+Auto Key stores field-level authored receipts from the active gesture, along
+with its press frame and animation binding. It excludes frame-evaluation and
+sync writes. If the playhead moved after a confirmed authored edit, the
+recorded value is inserted into the original bound channel only when that
+channel is uniquely identifiable and safe to edit. Ambiguous ownership reports
+the existing visible animation error. The pre-evaluation callback may restore
+an active Gizmo edit while the original values are still live. Once a new
+frame evaluates, even returning to the same frame number cannot authorize a
+delayed cancellation to restore the original fields.
+
 ![Gesture participation in the runtime coordinator](../assets/illustrations/grade-policy/07b-gesture-participants.svg)
 
 <p class="figure-caption">The policy checks scalar token and phase facts. The runtime remains responsible for collection order, lookup, target filtering, and native event delivery.</p>
@@ -943,6 +1027,13 @@ frame change, viewport change, or upstream edit can require a fresh capture.
 The host scheduler selects eligible plot work by foreground editor and then
 request priority. Repeated edits replace the queued analysis for that editor.
 
+The capture ticket reserves a turn. Both direct Image reads and helper
+snapshots check the current route signature, source identities, capture
+epoch and upstream readiness during acquisition and again at handoff.
+If an Image link changes from A to B before the read and returns to A
+before the next scheduler turn, B's pixels cannot enter A's cache.
+Intentional playback pins still permit reuse of previously captured data.
+
 The invalidation policy combines all observations in a dependency update.
 An output-only change can leave input samples intact. A transform can be
 checked against a fresh route signature. Evaluated geometry changes such
@@ -989,6 +1080,9 @@ Runtime and installed tests check the observations supplied by Blender.
   acknowledgement of coordinator failures.
 * `proofs/lifecycle_proof.py` checks generation fencing, complete inventory
   admission and the conditions for reopening after recovery.
+* `proofs/application_proof.py` checks ordered shutdown and retry after
+  partial startup or failed retirement. `proofs/compositor_probe_proof.py`
+  checks playback, draining and restoration before probe completion.
 * `proofs/scheduler_proof.py` checks scalar priority comparisons,
   preemption, lifecycle admission, and bounded retry delays. Runtime tests
   exercise selection among queued tasks, resource ownership, and completion
@@ -1002,6 +1096,10 @@ Runtime and installed tests check the observations supplied by Blender.
 * `proofs/node_proof.py` proves current/full/error presentation decisions.
   Runtime checks and host tests must establish kernel structure, image contents,
   and graph ownership.
+* `proofs/delivery_proof.py` checks reader admission, notification and commit.
+  `proofs/reconciliation_proof.py` protects intervening edits from an earlier
+  inventory pass. `proofs/conversion_proof.py` checks conversion, recovery
+  and release of backups.
 * `proofs/resources_proof.py` checks kernel adoption and bank agreement.
   `proofs/compositor_proof.py` checks binding generations and acknowledgement
   of visible results. Scene discovery and native pixel checks remain adapter
@@ -1009,9 +1107,10 @@ Runtime and installed tests check the observations supplied by Blender.
 * `proofs/publication_proof.py` checks exclusion of readers at writer entry
   and nested graph writes. `proofs/capture_ownership_proof.py` checks that
   release requires physical retirement of the current attempt.
-* `proofs/helper_proof.py` proves job and deadline-stage fencing, escalation,
-  exit ordering, and cleanup ownership. Transport session/token validation and
-  queue ordering remain adapter contracts.
+* `proofs/helper_proof.py` proves job and deadline-stage fencing, successor
+  selection, dispatch, escalation, exit ordering and cleanup ownership.
+  Transport session and token validation and queue enumeration remain adapter
+  contracts.
 * The bank and resource requirements prove fail-closed sequencing and
   eligibility predicates, including the bank's per-phase closure retry bound
   and save-packing decision. Their consumers perform native operations and
@@ -1019,9 +1118,10 @@ Runtime and installed tests check the observations supplied by Blender.
   `retain_for_undo` observation cannot authorize removal; native undo pointer
   lifetimes, fake-user persistence, and acyclic restored graphs remain host-test
   premises.
-* `proofs/gesture_proof.py` checks token ownership, cancellation, restoration
-  receipts, participant release, keyframing and undo. The adapter tests cover
-  collection bookkeeping and Blender property readback.
+* `proofs/gesture_proof.py` checks token ownership, deferred handoff,
+  cancellation, restoration, participant release, keyframing and undo.
+  Native tests check field provenance across frame evaluation, F-Curve
+  readback and recovery from timer registration failure.
 * `proofs/render_preflight_proof.py` proves scene/time correlation, exact
   publication signatures, and fail-closed mismatches. It does not prove
   Blender's live scene observations or exclusive host-scope premises.

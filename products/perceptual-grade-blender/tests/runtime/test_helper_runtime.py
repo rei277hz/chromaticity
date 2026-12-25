@@ -155,6 +155,39 @@ class HelperRuntimeTests(unittest.TestCase):
         finally:
             runtime.close()
 
+    def test_completion_dispatches_first_live_successor_exactly_once(self):
+        process = FakeProcess()
+        runtime, probe = self.runtime(process)
+        self.addCleanup(runtime.close)
+        channel = FakeChannel(process)
+        runtime._channel = channel
+
+        def complete(handle, result):
+            value, files = runtime.payloads.encode(result, prefix="reply")
+            runtime._message({"session": runtime.session, "kind": "complete",
+                              "job": handle._job.identity, "value": value, "files": files})
+
+        runtime._message({"kind": "hello", "protocol": self.transport.PROTOCOL,
+                          "session": runtime.session, "token": runtime.token})
+        complete(probe, {"conformance": True, "backend": "GPU"})
+        active = runtime.submit("stack_lut", {})
+        cancelled = runtime.submit("stack_lut", {})
+        successor = runtime.submit("stack_lut", {})
+        last = runtime.submit("stack_lut", {})
+        self.assertTrue(runtime.cancel(cancelled))
+        complete(active, {"first": True})
+        self.assertTrue(active.done())
+        self.assertEqual(runtime.state.active_id, successor._job.identity)
+        # Replay a completion and delayed dispatches after ownership has changed.
+        complete(active, {})
+        runtime._dispatch(cancelled._job.identity)
+        runtime._dispatch(successor._job.identity)
+        runtime._dispatch(last._job.identity)
+        complete(successor, {})
+        self.assertEqual(runtime.state.active_id, last._job.identity)
+        self.assertEqual([msg["job"] for msg in channel.messages if msg["kind"] == "run"],
+                         [job._job.identity for job in (probe, active, successor, last)])
+
     def test_handshake_requires_current_protocol_and_token(self):
         process = FakeProcess()
         runtime, _probe = self.runtime(process)

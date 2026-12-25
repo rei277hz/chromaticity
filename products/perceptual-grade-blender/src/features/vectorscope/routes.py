@@ -218,7 +218,12 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
                     view_layer=str(layer.name), engine=str(scene.render.engine),
                     width=width, height=height)
 
+    sampled_grades = {}
+
     def inspection_for(reader):
+        # A baked reader still needs a verified Image and native selectors,
+        # even though the walker stops at its baked pixels.
+        sampled_grades.setdefault(identity(reader), reader)
         # A different editor can be inspecting an upstream Grade. The capture
         # samples the live native output even when Use Bake remains selected.
         if same(reader, node):
@@ -247,6 +252,7 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
         walker.input(color, parents)
         if not compositor:
             walker.input(node.inputs["Alpha"], parents)
+    walker.add_dependency(scene)
     walker.add_dependency(node.id_data)
     tree_pointer = getattr(node.id_data, "as_pointer", None)
     if tree_pointer is not None:
@@ -262,7 +268,6 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
         owner_tree = getattr(owner, "node_tree", None)
         walker.add_dependency(owner)
         walker.add_dependency(owner_tree)
-        walker.add_dependency(scene)
         inventory = shader_scene_inventory(scene, view_layers=(layer,))
         visible_names = view.get("visible_objects")
         visible_names = None if visible_names is None else set(visible_names)
@@ -325,7 +330,7 @@ def describe_vectorscope(node, context=None, viewport=None, *, dependencies=None
                 dependencies.append(item)
     if upstream_grades is not None:
         existing = {identity(item) for item in upstream_grades}
-        upstream_grades.extend(grade for key, grade in walker.upstream_grades.items()
+        upstream_grades.extend(grade for key, grade in sampled_grades.items()
                                if key not in existing)
     input_graph_covered = bool(
         input_graph and input_graph[0][0] == "input"

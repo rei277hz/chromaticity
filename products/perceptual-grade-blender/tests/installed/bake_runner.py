@@ -59,12 +59,11 @@ def wait_bake(node):
     except TimeoutError as error:
         request = manager.jobs[key]
         raise RuntimeError((
-            node.name, request["state"], request["prepared"],
+            node.name, request["state"],
             request["inputs"] is not None,
             manager.active is request, runtime.scheduler.phase,
             runtime.scheduler.pending(),
-            [(candidate.name, nodes._node_kernel_current(candidate))
-             for candidate in (node, *request["upstream_grades"])],
+            nodes._node_kernel_current(node),
         )) from error
 
 
@@ -498,11 +497,33 @@ def check_bake_upstream_grade_identity(scene, directory):
         nodes._bake.request(target, context)
         request = manager.jobs[key]
         wait_until(
-            lambda: request["prepared"] or key not in manager.jobs,
+            lambda: request["inputs"] is not None or key not in manager.jobs,
             "Bake did not validate the upstream Grade",
         )
-        assert request["prepared"], target.get(nodes.bake_controller.BAKE_ERROR)
+        assert request["inputs"] is not None, target.get(nodes.bake_controller.BAKE_ERROR)
         assert target.get(nodes.bake_controller.BAKE_ERROR) is None
+        nodes._bake.cancel(target)
+
+    # A different turn can change the native inspection socket without
+    # changing the route or authored settings. Never serialize that branch.
+    nodes._bake.request(target, context)
+    request = manager.jobs[key]
+    wait_until(lambda: request["state"].phase == "checking" or key not in manager.jobs,
+               "Bake did not request final snapshot admission")
+    assert key in manager.jobs
+    inspection = upstream.inputs["Affected Only"]
+    assert inspection.default_value == 0.
+    try:
+        inspection.default_value = 1.
+        assert not nodes._effective_output_bound(upstream, require_normal=True)
+        with patch.object(manager, "freeze_snapshot") as freeze:
+            manager.poll(one_phase=True)
+            freeze.assert_not_called()
+        assert request["inputs"] is None
+        assert target.pg_bake_image is None
+        assert key not in manager.jobs or request["state"].phase == "queued"
+    finally:
+        inspection.default_value = 0.
         nodes._bake.cancel(target)
 
 

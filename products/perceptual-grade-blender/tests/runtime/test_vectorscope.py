@@ -1,6 +1,7 @@
 """Verify the vectorscope's installed analysis and receipt decisions."""
 
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 import importlib
 from importlib.resources import files
@@ -746,6 +747,39 @@ class VectorscopeTests(unittest.TestCase):
         runtime.frame_changed(self.FRAME[0])
         self.assertFalse(current())
         self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+
+    def test_reentrant_begin_and_edit_cannot_cancel_the_next_drag(self):
+        with patch.dict(sys.modules, bpy=SimpleNamespace()):
+            module = importlib.import_module(self.runtime.__package__ + ".interaction")
+            callbacks = Mock()
+            router = module.Interaction(None, callbacks, {}, None, None, None)
+            router._control_values = Mock(return_value=(0.,))
+            key = (1, 2)
+            node = object()
+            drag = module._Drag(key, (1, None), self.FRAME, "exposure", (), (), 1.,
+                                "LINEAR", ("exposure",), (0.,))
+            replacement = replace(drag, token=22)
+            router.drags[1] = drag
+
+            def reopen(*_args):
+                router.drags[1] = replacement
+                return 11
+
+            callbacks.begin.side_effect = reopen
+            self.assertFalse(router._edit_drag(drag, node, (1.,)))
+            callbacks.cancel.assert_called_once_with(1, 11, True)
+            callbacks.edit.assert_not_called()
+            self.assertIs(router.drags[1], replacement)
+
+            def displace(*_args):
+                router.drags[1] = replacement
+                return False
+
+            callbacks.edit.side_effect = displace
+            router.drags[1] = drag
+            self.assertFalse(router._edit_drag(drag, node, (2.,)))
+            callbacks.cancel.assert_called_once()
+            self.assertIs(router.drags[1], replacement)
 
     def test_tab_switch_never_exposes_another_plot_as_linear_rgba(self):
         runtime, node, executor, _route, capture = self.pending_scope()
@@ -2049,6 +2083,21 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(self.input_result(self.observe(runtime, node)),
                              (None, "updating", None))
 
+    def test_shutdown_retries_failed_withdrawal_and_retires_analysis_turn(self):
+        runtime, node, executor, _route, _capture = self.pending_scope()
+        self.observe(runtime, node)
+        runtime.poll()
+        self.assertTrue(runtime.scheduler.busy)
+        with patch.object(runtime, "reset", side_effect=RuntimeError("withdrawal")):
+            with self.assertRaisesRegex(RuntimeError, "withdrawal"):
+                runtime.begin_shutdown()
+        runtime.begin_shutdown()
+        self.assertFalse(runtime.demands)
+        self.assertTrue(executor.futures[0].cancelled())
+        runtime.finish_shutdown()
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIsNone(runtime.analysis_active)
+
     def test_shutdown_preserves_snapshot_until_capture_retires(self):
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
@@ -2449,6 +2498,214 @@ class VectorscopeTests(unittest.TestCase):
         self.observe(runtime, node, tone=tone)
         runtime.poll()
         self.assertEqual(capture.call_count, 3)
+
+    def test_queued_capture_cannot_read_rewired_pixels_as_the_original_source(self):
+        scheduler = self.scheduler()
+        runtime, node, executor, route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_appearance(runtime, node)
+        ticket = runtime.demands[1]
+        route["capture_signature"] = "rewired"
+        scheduler.advance()
+        capture.assert_not_called()
+        runtime.snapshot_scope.assert_not_called()
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(runtime.queued[1][1], ticket)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(executor.calls)
+        # The route can revert before the next editor observation.
+        route["capture_signature"] = "frame"
+        scheduler.wake(runtime._task_key(1))
+        scheduler.advance()
+        capture.assert_called_once()
+        executor.complete()
+        scheduler.wake(runtime._task_key(1))
+        scheduler.advance()
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+
+    def test_replaced_id_after_scheduling_blocks_same_signature_readback(self):
+        runtime, node, executor, route, capture = self.pending_scope()
+        image = self.changed_id(43, "Image", session_uid=100)
+
+        def describe(*_args, dependencies, **_options):
+            dependencies.append(image)
+            return route
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        self.observe(runtime, node)
+        before = runtime.demands[1]
+        image.session_uid += 1
+        runtime.poll()
+        capture.assert_not_called()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.samples)
+        self.observe(runtime, node)
+        self.assertNotEqual(runtime.demands[1].capture_signature, before.capture_signature)
+        runtime.poll()
+        capture.assert_called_once()
+        self.assertIn(("SimpleNamespace", 101), capture.call_args.kwargs["input_identities"])
+
+    def test_another_editors_inspection_blocks_baked_snapshot(self):
+        runtime, node, _executor, route, capture = self.pending_scope()
+        node.pg_use_bake = True
+        selector = SimpleNamespace(default_value=0.)
+        node.inputs = {"Affected Only": selector}
+
+        def describe(*_args, inspect_output, **_options):
+            return dict(route, capture_signature="inspection" if inspect_output else "baked",
+                        capture_output=not inspect_output)
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        self.observe_appearance(runtime, node)
+        selector.default_value = 1.
+        runtime.poll()
+        capture.assert_not_called()
+        runtime.snapshot_scope.assert_not_called()
+        self.assertIn(1, runtime.queued)
+        selector.default_value = 0.
+        runtime.poll()
+        capture.assert_called_once()
+
+    def test_direct_read_rechecks_the_route_and_epoch_before_analysis(self):
+        runtime, node, executor, route, capture = self.pending_scope()
+        self.observe(runtime, node)
+
+        def rewire(*_args, **_options):
+            route["source_signature"] = "rewired"
+            return capture.return_value
+
+        capture.side_effect = rewire
+        runtime.poll()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime.scheduler.busy)
+        route["source_signature"] = "source"
+
+        def update(*_args, **_options):
+            runtime.invalidate(complete=False)
+            return capture.return_value
+
+        capture.side_effect = update
+        runtime.poll()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime.scheduler.busy)
+        capture.side_effect = None
+        self.observe(runtime, node)
+        runtime.poll()
+        self.assertEqual(len(executor.calls), 1)
+
+    def test_helper_snapshot_discards_withdrawn_artifact_and_preserves_successor(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        capture.return_value = None
+        self.observe(runtime, node)
+        original = runtime.demands[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "withdrawn"
+
+            def freeze(_route):
+                root.mkdir()
+                runtime.release(1)
+                self.observe(runtime, node)
+                return root, root / "scene.blend", []
+
+            runtime.snapshot_scope.side_effect = freeze
+            runtime.poll()
+            self.assertFalse(root.exists())
+            runtime.create_job.assert_not_called()
+            self.assertFalse(executor.calls)
+            self.assertFalse(runtime.scheduler.busy)
+            successor = runtime.demands[1]
+            self.assertGreater(successor.generation, original.generation)
+            self.assertEqual(runtime.queued[1][1], successor)
+
+    def test_release_during_create_cancels_and_keeps_snapshot_until_retirement(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        capture.return_value = None
+        self.observe(runtime, node)
+        job = Mock()
+        job.retired.return_value = False
+
+        def create(*_args, **_options):
+            runtime.release(1)
+            return job
+
+        runtime.create_job.side_effect = create
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "retiring"
+            root.mkdir()
+            runtime.snapshot_scope.return_value = (root, root / "scene.blend", [])
+            self.assertTrue(runtime.poll())
+            job.cancel.assert_called_once_with()
+            self.assertTrue(runtime.poll())
+            self.assertTrue(root.exists())
+            job.retired.return_value = True
+            self.assertFalse(runtime.poll())
+            self.assertFalse(root.exists())
+            self.assertFalse(executor.calls)
+            self.assertFalse(runtime.scheduler.busy)
+
+    def test_capture_and_handoff_each_require_policy_authorization(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe(runtime, node)
+        with patch.object(self.policy, "acquire", return_value=False):
+            runtime.poll()
+        capture.assert_not_called()
+        with patch.object(self.policy, "handoff", return_value=False):
+            runtime.poll()
+        capture.assert_called_once()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIn(1, runtime.queued)
+
+    def test_ready_before_gate_does_not_authorize_a_stale_upstream_kernel(self):
+        scheduler = self.scheduler()
+        ready = Mock(return_value=True)
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, upstream_ready=ready,
+        )
+        @contextmanager
+        def admission():
+            ready.return_value = False
+            yield
+
+        gate = Mock()
+        gate.commit.side_effect = admission
+        runtime.gate = lambda: gate
+        self.observe(runtime, node)
+        scheduler.advance()
+        gate.commit.assert_called_once()
+        capture.assert_not_called()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIn(1, runtime.queued)
+
+    def test_editor_observation_failure_isolates_both_tone_plots(self):
+        runtime, node, _executor, _route, _capture = self.pending_scope()
+        self.observe_appearance(runtime, node, key=1)
+        self.observe_appearance(runtime, node, key=2)
+        runtime.observation_failed(1, ReferenceError("unreadable editor"))
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("error", "error"))
+        self.assertIn(2, runtime.queued)
+        self.assertNotIn(1, runtime.queued)
+        self.observe_appearance(runtime, node, key=1)
+        self.assertEqual(tuple(runtime.queued), (2, 1))
+
+    def test_unobserved_pixel_invalidation_blocks_publication_and_cache(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe_appearance(runtime, node)
+        runtime.poll()
+        executor.complete()
+        runtime.invalidate(complete=False)
+        runtime.poll()
+        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.scheduler.busy)
+        self.observe_appearance(runtime, node)
+        runtime.poll()
+        self.assertEqual(capture.call_count, 2)
 
     def test_mesh_witness_compares_only_on_geometry_updates_and_advances_baseline(self):
         pointer = 37

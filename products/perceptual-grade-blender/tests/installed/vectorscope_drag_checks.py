@@ -140,13 +140,14 @@ class ScopePointer:
                 )
             return result
 
-        def trace_cancel_drag(interaction, window_key, *, before_frame_change=False):
+        def trace_cancel_drag(interaction, window_key, *, expected=None, before_frame_change=False):
             if self.window is not None and window_key == self.window.as_pointer():
                 drag = interaction.drags.get(window_key)
-                if drag is not None:
+                if drag is not None and (expected is None or expected is drag):
                     self._record("cancel_drag", control=drag.mode, token=drag.token,
                                  before_frame_change=before_frame_change)
-            return cancel_drag(interaction, window_key, before_frame_change=before_frame_change)
+            return cancel_drag(interaction, window_key, expected=expected,
+                               before_frame_change=before_frame_change)
 
         interaction_cls._press_plot = trace_press_plot
         interaction_cls._cancel_drag = trace_cancel_drag

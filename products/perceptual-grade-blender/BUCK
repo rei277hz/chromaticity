@@ -228,6 +228,7 @@ python_library(
     name = "scheduler_runtime",
     srcs = {
         "policy/__init__.py": POLICY_PREFIX + "__init__.py",
+        "policy/application.py": POLICY_PREFIX + "application.py",
         "policy/scheduler.py": POLICY_PREFIX + "scheduler.py",
         "runtime/__init__.py": RUNTIME_PREFIX + "__init__.py",
         "runtime/scheduler.py": RUNTIME_PREFIX + "scheduler.py",

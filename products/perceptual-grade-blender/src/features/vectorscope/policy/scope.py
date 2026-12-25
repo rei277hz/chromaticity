@@ -104,7 +104,7 @@ class PlaybackDecision:
     error: Optional[str] = None
 
 
-def _playback_owner(scope: ScopeState, worker_generation: Optional[int]) -> bool:
+def _capture_owner(scope: ScopeState, worker_generation: Optional[int]) -> bool:
     return (
         worker_generation is not None and worker_generation == scope.active_generation
         and scope.desired_generation is not None and scope.source_generation is not None
@@ -125,7 +125,7 @@ def playback_admission(scope: ScopeState, cached: bool = False,
         return PlaybackDecision(release=True, error=failure)
     if scope.desired_generation is None or scope.capture_signature is None:
         return PlaybackDecision(release=True)
-    if cached or _playback_owner(scope, worker_generation):
+    if cached or _capture_owner(scope, worker_generation):
         return PlaybackDecision(pin_signature=scope.capture_signature)
     if previous_signature is not None and domain_matches:
         # A queued request for the newer frame must not run against this pin
@@ -138,6 +138,86 @@ def playback_admission(scope: ScopeState, cached: bool = False,
 
 def playback_domain(domain_matches: bool) -> PlaybackDecision:
     return PlaybackDecision(release=not domain_matches)
+
+
+@dataclass(frozen=True)
+class CaptureObservation:
+    """Fresh observations from the actual acquisition, inside the writer."""
+
+    signature: str
+    epoch: Optional[int]
+    same_inputs: bool
+    upstream_ready: bool
+
+
+def acquire(scope: ScopeState, generation: int, epoch: int,
+            observed: CaptureObservation) -> bool:
+    """A queued ticket reserves a turn. Only the matching live source may be read."""
+    return (
+        _capture_owner(scope, generation)
+        and scope.active_capture_signature == observed.signature
+        and observed.epoch == epoch
+        and observed.same_inputs
+        and observed.upstream_ready
+    )
+
+
+def handoff(scope: ScopeState, generation: int, epoch: int,
+            before: CaptureObservation, after: CaptureObservation) -> bool:
+    """Both the read and its receipt must belong to the same current source."""
+    return acquire(scope, generation, epoch, before) and acquire(scope, generation, epoch, after)
+
+
+def accept_pixels(scope: ScopeState, generation: int, epoch: int, live_epoch: Optional[int],
+                  pinned: Optional[str], allow_lagging: bool) -> bool:
+    """An immutable playback pin survives frame changes, never a reopened binding."""
+    if not result_current(scope, generation):
+        return False
+    if pinned is not None:
+        return _capture_owner(scope, generation) and pinned == scope.active_capture_signature
+    return epoch == live_epoch and (
+        allow_lagging or scope.active_capture_signature == scope.capture_signature
+    )
+
+
+def appearance_generation(scope: ScopeState, generation: int, capture: str, source: str,
+                          source_generation: int, analysis: str) -> Optional[int]:
+    """Correlate the two Tone plots, including coalesced edits of identical settings."""
+    if (scope.desired_generation is None or scope.desired_generation < generation
+            or scope.capture_signature != capture or scope.source_signature != source
+            or scope.source_generation != source_generation):
+        return None
+    if scope.analysis_signature == analysis:
+        return scope.desired_generation
+    return generation
+
+
+def drag_binding(same_target: bool, same_stage: bool, same_frame: bool,
+                 white_current: bool, output_space: Optional[str],
+                 current_space: Optional[str], limit_enabled: bool) -> bool:
+    """A drag cannot continue on a different binding or a disabled Output control."""
+    if not (same_target and same_stage and same_frame and white_current):
+        return False
+    return output_space is None or (current_space == output_space and limit_enabled)
+
+
+def drag_action(kind: Literal["edit", "began", "release", "cancel"], owner: bool,
+                token: Optional[int], changed: bool = False,
+                original: bool = False) -> Optional[str]:
+    """Reentrant callbacks can displace the press before its token arrives."""
+    if not owner:
+        return "retire" if kind == "began" and token is not None else None
+    if kind == "cancel":
+        return "cancel"
+    if kind == "release":
+        return "button" if token is None else "confirm"
+    if token is not None:
+        return "edit"
+    if kind == "began":
+        return "cancel"
+    if not changed:
+        return None
+    return "begin" if original else "cancel"
 
 
 @dataclass(frozen=True)
@@ -582,7 +662,12 @@ def step(state: State, event: Event) -> Transition:
         remove_queue = scope.queued_generation == event.ticket_generation
         if remove_queue:
             scope = replace(scope, queued_generation=None)
-        return Transition(State(scope, scheduler), Effects(remove_queue=remove_queue))
+        # The host can release the editor inside helper creation. At that
+        # point no job existed for the original cancellation effect to reach.
+        return Transition(State(scope, scheduler), Effects(
+            remove_queue=remove_queue,
+            cancel=not _capture_owner(scope, event.ticket_generation),
+        ))
 
     if event.kind == "deferred":
         if event.ticket_generation is None or scope.active_generation != event.ticket_generation:
@@ -659,7 +744,7 @@ def step(state: State, event: Event) -> Transition:
         # A failed helper cannot be replaced during playback. Revoke an
         # empty pin even when a newer revision suppresses its error.
         release_playback = (
-            event.playback_active and _playback_owner(scope, event.ticket_generation)
+            event.playback_active and _capture_owner(scope, event.ticket_generation)
             and not (event.cache_available or retain_samples)
         )
         scope = replace(

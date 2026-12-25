@@ -3,6 +3,7 @@
 import importlib
 from importlib.resources import files
 from pathlib import Path
+from contextlib import contextmanager, nullcontext
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ class GradeTransactionTests(unittest.TestCase):
         cls.resources = importlib.import_module("grade_transaction_test.runtime.resource_lifecycle")
         cls.publication = importlib.import_module("grade_transaction_test.runtime.image_publication")
         cls.cache = importlib.import_module("grade_transaction_test.features.grade.resources")
+        cls.delivery = importlib.import_module("grade_transaction_test.features.grade.delivery")
 
     @classmethod
     def tearDownClass(cls):
@@ -40,6 +42,85 @@ class GradeTransactionTests(unittest.TestCase):
             if name == "grade_transaction_test" or name.startswith("grade_transaction_test."):
                 del sys.modules[name]
         cls.directory.cleanup()
+
+    def test_reader_transaction_rechecks_after_notification(self):
+        for fault in ("busy", "write", "readback", "notify", "replaced", "rebound", None):
+            with self.subTest(fault=fault):
+                events = []
+
+                @contextmanager
+                def admission():
+                    if fault == "busy":
+                        raise self.delivery.PublicationDeferred("busy")
+                    events.append("enter")
+                    yield
+                    events.append("exit")
+
+                def call(name):
+                    events.append(name)
+                    if fault == name:
+                        raise RuntimeError(name)
+                    return name
+
+                def run():
+                    return self.delivery.publish(
+                        SimpleNamespace(graph_commit=admission),
+                        owned=lambda: not (fault == "replaced" and "notify" in events),
+                        write=lambda: call("write"),
+                        verify=lambda: fault != "readback" and not (
+                            fault == "rebound" and "notify" in events),
+                        bind=lambda: call("bind"), notify=lambda: call("notify"),
+                        restore=lambda rollback: events.append("restore " + rollback))
+
+                if fault in ("write", "readback", "notify", "rebound"):
+                    with self.assertRaises(RuntimeError):
+                        run()
+                    if fault in ("notify", "rebound"):
+                        self.assertEqual(events[-1], "restore bind")
+                    else:
+                        self.assertNotIn("bind", events)
+                elif fault == "busy":
+                    self.assertEqual(run(), "retry")
+                    self.assertFalse(events)
+                else:
+                    self.assertEqual(run(), None if fault == "replaced" else "commit")
+                    self.assertEqual(events, ["enter", "write", "bind", "notify", "exit"])
+
+    def test_adoption_verifies_existing_reader_on_both_sides_of_notification(self):
+        for fault in ("before", "after", "displaced", "no_viewer", None):
+            with self.subTest(fault=fault):
+                events = []
+
+                def verify():
+                    events.append("check")
+                    return fault != ("after" if "notify" in events else "before")
+
+                def bind():
+                    events.append("bind")
+                    return {} if fault == "no_viewer" else {"viewer": 1}
+
+                def run():
+                    return self.delivery.publish(
+                        SimpleNamespace(graph_commit=nullcontext),
+                        owned=lambda: fault != "displaced" or "bind" not in events,
+                        write=None, verify=verify, bind=bind,
+                        notify=lambda: events.append("notify"),
+                        restore=lambda previous: events.append(previous))
+
+                if fault in ("before", "after"):
+                    with self.assertRaises(RuntimeError):
+                        run()
+                    if fault == "before":
+                        self.assertEqual(events, ["check"])
+                    else:
+                        self.assertEqual(events, ["check", "bind", "notify", "check", {"viewer": 1}])
+                elif fault == "displaced":
+                    self.assertIsNone(run())
+                    self.assertEqual(events, ["check", "bind"])
+                else:
+                    self.assertEqual(run(), "commit")
+                    self.assertEqual(events.count("check"), 2)
+                    self.assertEqual("notify" in events, fault != "no_viewer")
 
     def retirement(self, *, failure=None, fresh_users=0, invalid=False, disposal=False,
                    retain_for_undo=False):
