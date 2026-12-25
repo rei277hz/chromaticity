@@ -28,6 +28,36 @@ class AppearanceScope:
     peak_j: float
 
 
+@dataclass(frozen=True, eq=False)
+class AppearanceFeatures:
+    """Shared finite appearance samples for Tone histogram and distribution."""
+    shape: tuple[int, int]
+    ja: np.ndarray
+    a: np.ndarray
+    b: np.ndarray
+    alpha: np.ndarray
+    chroma: np.ndarray
+    lightness: np.ndarray
+
+
+def features(rgba):
+    """Compute common finite, alpha-positive appearance features once."""
+    pixels = np.asarray(rgba, dtype=np.float64)
+    if pixels.ndim != 3 or pixels.shape[-1] != 4 or min(pixels.shape[:2]) < 1:
+        raise ValueError("Appearance scope input must be a nonempty RGBA image")
+    finite = np.isfinite(pixels).all(axis=-1) & (pixels[..., 3] > 0.)
+    samples = pixels[finite]
+    ja, a, b, alpha = samples.T
+    with np.errstate(over="ignore", invalid="ignore"):
+        chroma = np.hypot(a, b)
+        lightness = signed_hk(ja, chroma)
+    valid = np.isfinite(lightness)
+    return AppearanceFeatures(
+        pixels.shape[:2], ja[valid], a[valid], b[valid], alpha[valid],
+        chroma[valid], lightness[valid],
+    )
+
+
 def _smooth_positive(value):
     return .5 * (value + np.hypot(value, _KNEE_SOFTNESS))
 
@@ -116,21 +146,17 @@ def _trace(mass, hue_vector):
     return rgba
 
 
-def analyze(rgba, peak_j):
+def analyze(rgba, peak_j, *, shared=None):
     """Plot final (J_A, a, b, alpha) samples using the selected peak range."""
-    pixels = np.asarray(rgba, dtype=np.float64)
-    if pixels.ndim != 3 or pixels.shape[-1] != 4 or min(pixels.shape[:2]) < 1:
-        raise ValueError("Appearance scope input must be a nonempty RGBA image")
-    finite = np.isfinite(pixels).all(axis=-1) & (pixels[..., 3] > 0.)
-    ja, a, b, alpha = pixels[finite].T
-    with np.errstate(over="ignore", invalid="ignore"):
-        chroma = np.hypot(a, b)
-        lightness = signed_hk(ja, chroma)
-    valid = np.isfinite(lightness)
+    shared = features(rgba) if shared is None else shared
+    if not isinstance(shared, AppearanceFeatures):
+        raise TypeError("Appearance features must be a shared AppearanceFeatures value")
+    ja, a, b, alpha = shared.ja, shared.a, shared.b, shared.alpha
+    chroma, lightness = shared.chroma, shared.lightness
     weights = np.minimum(alpha, 1.)
     maximum = lightness_max(peak_j)
     # Captures store the neutral endpoint at float32 precision.
-    visible = valid & (lightness <= max(maximum, float(np.float32(maximum))))
+    visible = lightness <= max(maximum, float(np.float32(maximum)))
     ja, a, b, chroma, lightness, weights = (
         channel[visible] for channel in (ja, a, b, chroma, lightness, weights))
     saturation = np.where(chroma > 0., np.inf, 0.)

@@ -50,6 +50,20 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(self.events, ["latest", "background"])
 
+    def test_interactive_cached_plot_gets_the_next_ordinary_turn(self):
+        self.submit("grade preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("preview") or .01)
+        self.advance(1)
+        self.submit("scope", "plot", action=lambda: self.events.append("plot") or .01)
+
+        self.assertTrue(self.scheduler.prioritize_plot("scope"))
+        self.advance(1)
+        self.now = 0.02
+        self.advance(1)
+
+        self.assertEqual(self.events, ["preview", "plot", "plot"])
+        self.assertFalse(self.scheduler._plot_turn_due)
+
     def test_replacement_updates_reserved_resources(self):
         self.submit("stack", "consistency", resources=("gpu",))
         self.assertEqual(self.scheduler.resources("stack"), ("gpu",))

@@ -37,6 +37,7 @@ class _Task:
     playback_capture: bool = False
     playback_scope: bool = False
     playback_scope_active: object = None
+    interactive_plot: bool = False
     attempts: int = 0
     retry_at: Optional[float] = None
     promotion_satisfied: object = None
@@ -160,6 +161,16 @@ class WorkScheduler:
             now = self._clock()
             task.due = now if task.retry_at is None else max(now, task.retry_at)
             self._wake()
+
+    def prioritize_plot(self, key):
+        """Prioritize a cached interactive plot until its current work finishes."""
+        task = self._tasks.get(key)
+        if task is None or task.kind != "plot":
+            return False
+        task.interactive_plot = True
+        self._plot_turn_due = True
+        self._wake()
+        return True
 
     def _wake(self):
         if self._on_wake is not None:
@@ -418,6 +429,13 @@ class WorkScheduler:
                 return plot, priority, promoted
             if not any(task.kind == "plot" for task in tasks):
                 self._plot_turn_due = False
+
+        interactive_plot, priority = self._best_task(
+            (task for task in runnable
+             if task.kind == "plot" and task.interactive_plot), promoted,
+        )
+        if interactive_plot is not None and not boundary:
+            return interactive_plot, priority, promoted
 
         resume = self._tasks.get(self._preview_resume_key)
         if resume is not None and resume in runnable:

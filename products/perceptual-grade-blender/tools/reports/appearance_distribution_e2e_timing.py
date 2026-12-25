@@ -109,6 +109,10 @@ def run(args):
              "samples": item["samples"]}
             for item in reports
         ],
+        "continuous_drag": {
+            item["scenario"]["name"]: item.get("continuous_drag")
+            for item in reports
+        },
     }
     write_report(output, report)
     print(f"Wrote {output / 'report.json'} and {output / 'report.md'}")

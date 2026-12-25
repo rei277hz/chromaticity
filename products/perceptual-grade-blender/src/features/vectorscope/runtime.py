@@ -14,7 +14,7 @@ import time
 
 import numpy as np
 
-from ...kernel.prepare import prepare
+from ...kernel.prepare import _compression, _saturate, prepare, prepare_update
 from ...kernel.settings import D65, Settings, OutputSettings
 from ...kernel.output import inspect_output_rgb, output_rgb
 from ...policy.scheduler import admitted as task_admitted
@@ -23,6 +23,7 @@ from . import analysis, appearance_scope, output_scope, routes, tone_scope, warp
 from .capture import capture_loaded_image
 from .policy import scope as policy
 from .white_target import WhiteTarget
+from ...kernel.warp6 import apply_state as apply_warp, expose
 
 
 MAX_CAPTURE_BYTES = 512 * 512 * 4 * 4
@@ -32,9 +33,9 @@ CACHE_BYTES = 64 * 1024 * 1024
 
 @dataclass(frozen=True)
 class _InputAnalysis:
-    vectorscope: np.ndarray
-    tone_histogram: np.ndarray
-    appearance: appearance_scope.AppearanceScope
+    vectorscope: np.ndarray | None
+    tone_histogram: np.ndarray | None
+    appearance: appearance_scope.AppearanceScope | None
     white_target: WhiteTarget | None = None
     warp: tuple[np.ndarray, ...] | None = None
     output: output_scope.OutputScope | None = None
@@ -58,6 +59,7 @@ class _Payload:
     include_output: bool = False
     affected_only: bool = False
     output_settings: OutputSettings = OutputSettings()
+    stage: str = "ALL"
 
     @property
     def space(self):
@@ -66,12 +68,14 @@ class _Payload:
     def analyze(self, rgba):
         return self.evaluate(rgba).value
 
-    def evaluate(self, rgba):
+    def evaluate(self, rgba, cache=None, source_identity=None, cancel_event=None):
         return _analyze_pixels(self.settings, rgba, final_pixels=self.final_pixels,
                                include_warp=self.include_warp,
                                include_output=self.include_output,
                                affected_only=self.affected_only, output_settings=self.output_settings,
-                               muted=bool(self.route.get("muted")))
+                               muted=bool(self.route.get("muted")), stage=self.stage,
+                               cache=cache, source_identity=source_identity,
+                               cancel_event=cancel_event)
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,7 @@ class _ActiveAnalysis:
     samples: np.ndarray
     future: object
     source: str
+    cancel_event: object
     lookup_timing: tuple | None = None
 
 
@@ -111,6 +116,47 @@ class _PlaybackCapture:
     samples: np.ndarray | None
 
 
+class _AnalysisCache:
+    """Bounded immutable CPU intermediates for one editor's latest sources."""
+
+    def __init__(self, byte_limit=48 * 1024 * 1024):
+        self.byte_limit = byte_limit
+        self.arrays = OrderedDict()
+        self.bytes = 0
+        self.prepared = None
+        self.source_identity = None
+
+    def use_source(self, identity):
+        if self.source_identity != identity:
+            self.clear()
+            self.source_identity = identity
+
+    def get(self, key):
+        value = self.arrays.get(key)
+        if value is not None:
+            self.arrays.move_to_end(key)
+        return value
+
+    def put(self, key, value):
+        value = np.asarray(value)
+        if value.nbytes > self.byte_limit:
+            return value
+        value.setflags(write=False)
+        previous = self.arrays.pop(key, None)
+        if previous is not None:
+            self.bytes -= previous.nbytes
+        self.arrays[key] = value
+        self.bytes += value.nbytes
+        while self.bytes > self.byte_limit:
+            _old_key, removed = self.arrays.popitem(last=False)
+            self.bytes -= removed.nbytes
+        return value
+
+    def clear(self):
+        self.arrays.clear()
+        self.bytes = 0
+
+
 def _capture_domain(route, space, affected_only=False):
     view = route.get("view", {})
     return (route.get("source_signature"), route.get("scene_key"), route.get("object_key"),
@@ -118,62 +164,152 @@ def _capture_domain(route, space, affected_only=False):
             bool(affected_only) if route.get("stack") else False)
 
 
+def _check_cancelled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError()
+
+
+def _prepared_grade_rgb(settings, pixels, cache=None, source_identity=None, grade=None,
+                        cancel_event=None):
+    """Evaluate canonical Grade stages while reusing exact unchanged prefixes."""
+    if grade is None:
+        grade = (prepare_update(settings, cache.prepared)
+                 if cache is not None and cache.prepared is not None
+                 else prepare(settings))
+    if cache is not None and cache.prepared is None:
+        cache.prepared = grade
+    if cache is None or source_identity is None or grade.identity_grade:
+        return grade.forward_rgb(pixels), grade
+
+    linear_key = ("linear", source_identity, settings.space, settings.linear)
+    encoded = cache.get(linear_key)
+    if encoded is None:
+        _check_cancelled(cancel_event)
+        encoded = cache.put(linear_key, grade._encode(pixels[..., :3]))
+
+    warp_key = ("warp", linear_key, settings.warp)
+    warped = cache.get(warp_key)
+    if warped is None:
+        _check_cancelled(cancel_event)
+        warped = cache.put(warp_key, apply_warp(encoded, grade.warp))
+
+    appearance_key = ("pre_appearance", warp_key, settings.tone, settings.toning)
+    pre_appearance = cache.get(appearance_key)
+    if pre_appearance is None:
+        _check_cancelled(cancel_event)
+        pre_appearance = grade.tone.apply(warped)
+        pre_appearance = grade._black(pre_appearance)
+        pre_appearance = grade._toning(pre_appearance)
+        pre_appearance = cache.put(appearance_key, pre_appearance)
+
+    output_key = ("open_rgb", appearance_key, settings.appearance)
+    final_rgb = cache.get(output_key)
+    if final_rgb is None:
+        _check_cancelled(cancel_event)
+        chart = _saturate(pre_appearance, grade.appearance, False)
+        chart = _compression(chart, grade.appearance)
+        chart = expose(chart, grade.warp)
+        rgb = grade._decode(chart)
+        final_rgb = cache.put(
+            output_key, np.concatenate((rgb, pixels[..., 3:]), axis=-1),
+        )
+    return final_rgb, grade
+
+
 def _analyze_pixels(settings, rgba, *, final_pixels=False, include_warp=False,
-                    include_output=False, affected_only=False, muted=False, output_settings=OutputSettings()):
-    """Apply the complete prepared Grade before deriving scope plots."""
+                    include_output=False, affected_only=False, muted=False,
+                    output_settings=OutputSettings(), stage="ALL", cache=None,
+                    source_identity=None, cancel_event=None):
+    """Apply the prepared Grade and derive only the requested plot stage."""
+    _check_cancelled(cancel_event)
+    if stage not in {"ALL", "LINEAR", "TONE", "WARP", "OUTPUT"}:
+        raise ValueError("Unknown vectorscope analysis stage")
+    want_linear = stage in {"ALL", "LINEAR"}
+    want_tone = stage in {"ALL", "TONE"}
+    want_warp = include_warp or stage == "WARP" or stage == "ALL"
+    want_output = include_output or stage == "OUTPUT" or stage == "ALL"
+    want_appearance = want_tone or want_warp
     started = time.perf_counter_ns()
-    grade = prepare(settings)
+    grade = (prepare_update(settings, cache.prepared)
+             if cache is not None and cache.prepared is not None else prepare(settings))
+    if cache is not None:
+        cache.prepared = grade
     prepared_finished = time.perf_counter_ns()
     # Nonfinite and fully transparent observations contribute no density.
-    pixels = np.asarray(rgba, dtype=np.float64)
-    visible = np.isfinite(pixels).all(axis=-1) & (pixels[..., 3] > 0.)
-    pixels = np.where(visible[..., None], pixels, 0.)
+    normalized_key = None if source_identity is None else ("pixels", source_identity)
+    pixels = None if cache is None or normalized_key is None else cache.get(normalized_key)
+    if pixels is None:
+        pixels = np.asarray(rgba, dtype=np.float64)
+        visible = np.isfinite(pixels).all(axis=-1) & (pixels[..., 3] > 0.)
+        pixels = np.where(visible[..., None], pixels, 0.)
+        if cache is not None and normalized_key is not None:
+            pixels = cache.put(normalized_key, pixels)
+    visible = pixels[..., 3] > 0.
+    _check_cancelled(cancel_event)
     affected = None
     if final_pixels:
         # A Stack capture already carries its own inspection selector.
         # Unaffected black pixels have undefined xy and drop out naturally.
         final_rgb = pixels
-        final_appearance = grade.appearance_from_rgb(pixels)
+        final_appearance = grade.appearance_from_rgb(pixels) if want_appearance else None
         if affected_only and muted:
             affected = np.zeros(visible.shape, dtype=bool)
     elif include_output and affected_only:
-        opened, limited, affected = inspect_output_rgb(grade.forward_rgb(pixels), output_settings)
-        final_rgb = limited if output_settings.limit_to_gamut else opened
-        final_appearance = grade.appearance_from_rgb(final_rgb)
-    else:
-        final_rgb = output_rgb(grade.forward_rgb(pixels), output_settings)
-        final_appearance = grade.appearance_from_rgb(final_rgb)
-    transform_finished = time.perf_counter_ns()
-    if final_pixels:
-        trace = analysis.analyze(final_rgb, np.eye(3), settings.space)
-        white_target = None
-    else:
-        trace, white_target = analysis.analyze_with_white_target(
-            final_rgb, np.eye(3), settings.space, sources=pixels,
+        opened, limited, affected = inspect_output_rgb(
+            _prepared_grade_rgb(settings, pixels, cache, source_identity, grade,
+                                cancel_event)[0], output_settings,
         )
-    vectorscope_finished = time.perf_counter_ns()
-    histogram = tone_scope.histogram(final_appearance, settings.tone)
-    histogram_finished = time.perf_counter_ns()
-    distribution = appearance_scope.analyze(
-        final_appearance, tone_scope.peak_j(settings.tone),
-    )
-    distribution_finished = time.perf_counter_ns()
-    timings = [
-        ("grade_prepare", started, prepared_finished),
-        ("grade_transform", prepared_finished, transform_finished),
-        ("result_vectorscope", transform_finished, vectorscope_finished),
-        ("tone_histogram", vectorscope_finished, histogram_finished),
-        ("appearance_distribution", histogram_finished, distribution_finished),
-    ]
+        final_rgb = limited if output_settings.limit_to_gamut else opened
+        final_appearance = grade.appearance_from_rgb(final_rgb) if want_appearance else None
+    else:
+        final_rgb = output_rgb(
+            _prepared_grade_rgb(settings, pixels, cache, source_identity, grade,
+                                cancel_event)[0], output_settings,
+        )
+        final_appearance = grade.appearance_from_rgb(final_rgb) if want_appearance else None
+    transform_finished = time.perf_counter_ns()
+    trace = None
+    white_target = None
+    histogram = None
+    distribution = None
+    timings = [("grade_prepare", started, prepared_finished),
+               ("grade_transform", prepared_finished, transform_finished)]
+    if want_linear:
+        _check_cancelled(cancel_event)
+        if final_pixels:
+            trace = analysis.analyze(final_rgb, np.eye(3), settings.space)
+        else:
+            trace, white_target = analysis.analyze_with_white_target(
+                final_rgb, np.eye(3), settings.space, sources=pixels,
+            )
+        vectorscope_finished = time.perf_counter_ns()
+        timings.append(("result_vectorscope", transform_finished, vectorscope_finished))
+    if want_tone:
+        _check_cancelled(cancel_event)
+        shared_features = appearance_scope.features(final_appearance)
+        histogram = tone_scope.histogram(
+            final_appearance, settings.tone, shared=shared_features,
+        )
+        histogram_finished = time.perf_counter_ns()
+        timings.append(("tone_histogram",
+                        transform_finished if not want_linear else vectorscope_finished,
+                        histogram_finished))
+        distribution = appearance_scope.analyze(
+            final_appearance, tone_scope.peak_j(settings.tone), shared=shared_features,
+        )
+        distribution_finished = time.perf_counter_ns()
+        timings.append(("appearance_distribution", histogram_finished, distribution_finished))
     warp = None
-    finished = distribution_finished
-    if include_warp:
+    finished = time.perf_counter_ns()
+    if want_warp:
+        _check_cancelled(cancel_event)
         warp = warp_scope.analyze(final_rgb[..., :3], final_appearance,
                                   settings.space)
         finished = time.perf_counter_ns()
-        timings.append(("warp_density", distribution_finished, finished))
+        timings.append(("warp_density", transform_finished, finished))
     output = None
-    if include_output:
+    if want_output:
+        _check_cancelled(cancel_event)
         output = output_scope.analyze(final_rgb, settings.space, affected)
         output_finished = time.perf_counter_ns()
         timings.append(("output_chromaticity", finished, output_finished))
@@ -199,6 +335,7 @@ class _Editor:
     binding: tuple
     frame: tuple
     stage: str
+    dragging: bool = False
 
 
 @dataclass(frozen=True)
@@ -286,12 +423,18 @@ class ScopeRuntime:
         self.queue_tokens = count(1)
         self.payloads = {}
         self._input_analyses = {}
+        # Keep the capture identity alongside each complete input analysis.
+        # The analysis signature includes the capture in normal operation, but
+        # the explicit receipt prevents a cache hit after a source generation
+        # has changed.
+        self._input_analysis_receipts = {}
         self.displays = {}
         self.playing_scenes = set()
         self.playback_inputs = {}
         self.last_captures = {}
         self.samples = OrderedDict()
         self.sample_bytes = 0
+        self.analysis_caches = {}
         self.active = None
         self.analysis_active = None
         self.analysis_executor = (ThreadPoolExecutor(
@@ -399,6 +542,7 @@ class ScopeRuntime:
         if effects.clear:
             self.displays.pop(key, None)
             self._input_analyses.pop(key, None)
+            self._input_analysis_receipts.pop(key, None)
         if effects.remove_queue:
             self._remove_queued(key, event.ticket_generation,
                                  keep_task=event.kind == "started")
@@ -423,10 +567,22 @@ class ScopeRuntime:
         if effects.publish:
             started = self._clock()
             if isinstance(trace, _InputAnalysis):
-                self._input_analyses[key] = (capture.analysis_signature, trace)
-                trace = trace.vectorscope
+                receipt = capture or self.demands.get(key)
+                if receipt is None:
+                    raise RuntimeError("Input analysis publication has no capture receipt")
+                self._input_analyses[key] = (receipt.analysis_signature, trace)
+                self._input_analysis_receipts[key] = (
+                    receipt.capture_signature,
+                    receipt.source_generation,
+                    receipt.analysis_signature,
+                )
+                trace = (trace.vectorscope if trace.vectorscope is not None
+                         else trace.tone_histogram if trace.tone_histogram is not None
+                         else trace.warp[-1] if trace.warp is not None
+                         else trace.output.rgba if trace.output is not None else None)
             else:
                 self._input_analyses.pop(key, None)
+                self._input_analysis_receipts.pop(key, None)
             self.displays[key] = trace
             if started is not None:
                 demand = capture or self.demands.get(key)
@@ -451,6 +607,7 @@ class ScopeRuntime:
                     self._pause_scheduled(key)
         if (effects.cancel and self.analysis_active is not None
                 and self.analysis_active.ticket.key == key):
+            self.analysis_active.cancel_event.set()
             self.analysis_active.future.cancel()
 
     def _enqueue(self, ticket, *, keep_priority=False):
@@ -465,6 +622,11 @@ class ScopeRuntime:
         if self.coordinator is None:
             return
         task_key = self._task_key(ticket.key)
+        editor = self.editors.get(ticket.key)
+        prioritize = (
+            editor is not None and editor.dragging
+            and self._cached_samples(ticket.capture_signature) is not None
+        )
         same_cached_source = (
             previous_ticket is not None
             and previous_ticket.capture_signature == ticket.capture_signature
@@ -473,8 +635,10 @@ class ScopeRuntime:
         )
         if same_cached_source or (keep_priority and self.coordinator.has(task_key)):
             self.coordinator.wake(task_key)
-            return
-        self._register_task(ticket.key)
+        else:
+            self._register_task(ticket.key)
+        if prioritize:
+            self.coordinator.prioritize_plot(task_key)
 
     @staticmethod
     def _task_key(key):
@@ -783,7 +947,7 @@ class ScopeRuntime:
                                   and not task_admitted("plot", self.coordinator.phase)):
             return None
         key = self._key(key)
-        editor = _Editor(self._target(node), frame, stage)
+        editor = _Editor(self._target(node), frame, stage, bool(dragging))
         with self._observations:
             previous = self.editors.get(key)
         if previous is not None and (previous.binding != editor.binding
@@ -865,6 +1029,20 @@ class ScopeRuntime:
             ready=True, revision=revision,
         ))
 
+    def _cached_input_analysis(self, key, ticket):
+        """Return a complete input result only for its exact source receipt."""
+        cached = self._input_analyses.get(key)
+        receipt = self._input_analysis_receipts.get(key)
+        if (cached is None or receipt is None
+                or cached[0] != ticket.analysis_signature
+                or receipt != (
+                    ticket.capture_signature,
+                    ticket.source_generation,
+                    ticket.analysis_signature,
+                )):
+            return None
+        return cached[1]
+
     def _publish_appearance(self, input_ticket, analysis_result):
         editor = input_ticket.key
         current = self.demands.get(editor)
@@ -891,6 +1069,13 @@ class ScopeRuntime:
     def _analyze_payload(self, payload, rgba):
         analyzed = payload.evaluate(rgba)
         return analyzed.value, analyzed.timings
+
+    def _evaluate_cached(self, ticket, payload, samples, cancel_event=None):
+        cache = self.analysis_caches.setdefault(ticket.key, _AnalysisCache())
+        source_identity = (ticket.capture_signature, ticket.source_generation,
+                           payload.source_epoch)
+        cache.use_source(source_identity)
+        return payload.evaluate(samples, cache, source_identity, cancel_event)
 
     def _appearance_inputs(self, editor, node):
         payload = self.payloads.get(editor)
@@ -1002,12 +1187,13 @@ class ScopeRuntime:
             capture_signature = (frozen.signature if frozen is not None
                                  else self._digest(capture_identity))
             final_pixels = bool(getattr(node, "mute", False) or route.get("capture_output"))
-            include_warp = self.editors[key].stage == "WARP"
-            include_output = self.editors[key].stage == "OUTPUT"
+            stage = self.editors[key].stage
+            include_warp = stage == "WARP"
+            include_output = stage == "OUTPUT"
             output_settings = self.output_settings(node)
             analysis_signature = self._analysis_signature(
                 capture_signature, settings, final_pixels, include_warp,
-                include_output, affected_only, output_settings,
+                include_output, affected_only, output_settings, stage=stage,
             )
             route_finished = self._clock()
             previous = self.demands.get(key)
@@ -1022,7 +1208,7 @@ class ScopeRuntime:
             if changed:
                 capture_started = self._clock()
                 payload = _Payload(route, settings, epoch, final_pixels, include_warp,
-                                   include_output, affected_only, output_settings)
+                                   include_output, affected_only, output_settings, stage)
                 capture_finished = self._clock()
                 lookup_finished = self._clock()
                 timings = ()
@@ -1036,12 +1222,19 @@ class ScopeRuntime:
                 self._plot_grades[key] = grades
                 if self.consistency_keys is not None:
                     self._plot_prerequisites[key] = tuple(self.consistency_keys(grades))
+                cached_analysis = None
+                if (previous is not None
+                        and previous.capture_signature == capture_signature
+                        and previous.source_signature == source_signature
+                        and previous.analysis_signature == analysis_signature):
+                    cached_analysis = self._cached_input_analysis(key, previous)
                 self._dispatch(key, policy.Event(
                     "request", capture_signature=capture_signature,
                     source_signature=source_signature, analysis_signature=analysis_signature,
+                    cache_available=cached_analysis is not None,
                     ready=ready, revision=revision,
-                ), timings=timings)
-                if self.coordinator is None and samples is not None:
+                ), trace=cached_analysis, timings=timings)
+                if self.coordinator is None and samples is not None and cached_analysis is None:
                     self._schedule_next()
             elif ready == self._scope_state(key).waiting:
                 self._dispatch(key, policy.Event(
@@ -1055,9 +1248,9 @@ class ScopeRuntime:
 
     def _analysis_signature(self, capture_signature, settings, final_pixels=False,
                             include_warp=False, include_output=False, affected_only=False,
-                            output_settings=OutputSettings()):
+                            output_settings=OutputSettings(), *, stage="ALL"):
         return self._digest((capture_signature, settings, final_pixels, include_warp,
-                             include_output, affected_only, output_settings))
+                             include_output, affected_only, output_settings, stage))
 
     def _white_drag_receipt(self, key, node, frame):
         demand = self.demands.get(key)
@@ -1122,12 +1315,20 @@ class ScopeRuntime:
         epoch_matches = not isinstance(payload, _Payload) or payload.source_epoch == source_epoch
         tone = stage == "TONE"
         cached_analysis = self._input_analyses.get(key)
+        stage_result = False
+        if cached_analysis is not None:
+            value = cached_analysis[1]
+            stage_result = (
+                stage == "TONE" and value.tone_histogram is not None
+                or stage == "WARP" and value.warp is not None
+                or stage == "OUTPUT" and value.output is not None
+            )
         readout = policy.project(
             self._scope_state(key), self._scope_state(appearance),
             editor is not None and editor.binding == self._target(node)
             and editor.stage == stage and editor.frame[0] == frame[0],
             editor is not None and frame == editor.frame and space_matches and epoch_matches,
-            tone, plot is not None,
+            tone, plot is not None or stage_result,
             revision, appearance_revision,
         )
         if frame[0] in self.playing_scenes:
@@ -1294,9 +1495,12 @@ class ScopeRuntime:
         if self.analysis_active is not None:
             raise RuntimeError("Vectorscope analysis worker already has active demand")
         samples.setflags(write=False)
-        future = self.analysis_executor.submit(payload.evaluate, samples)
+        cancel_event = threading.Event()
+        future = self.analysis_executor.submit(
+            self._evaluate_cached, ticket, payload, samples, cancel_event,
+        )
         self.analysis_active = _ActiveAnalysis(
-            ticket, samples, future, source, lookup_timing,
+            ticket, samples, future, source, cancel_event, lookup_timing,
         )
         if self.coordinator is not None:
             self.coordinator.release_resources(
@@ -1513,6 +1717,8 @@ class ScopeRuntime:
         self.playback_inputs.pop(key, None)
         self.last_captures.pop(key, None)
         self.payloads.pop(key, None)
+        if not isinstance(key, _AppearanceKey):
+            self.analysis_caches.pop(key, None)
         self._plot_prerequisites.pop(key, None)
         self._plot_grades.pop(key, None)
         with self._observations:
@@ -1554,6 +1760,7 @@ class ScopeRuntime:
                     and self.analysis_active.ticket.key == key):
                 self._withdraw_task(key)
         self.payloads.clear()
+        self.analysis_caches.clear()
         self._plot_prerequisites.clear()
         self._plot_grades.clear()
         self.samples.clear()
@@ -1594,6 +1801,7 @@ class ScopeRuntime:
             )
         self.analysis_executor.shutdown(wait=True, cancel_futures=True)
         self.analysis_active = None
+        self.analysis_caches.clear()
         self.scope_states.clear()
         self.payloads.clear()
         self.displays.clear()

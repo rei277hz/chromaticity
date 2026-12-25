@@ -16,6 +16,7 @@ import numpy as np
 CONFIG = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="utf8"))
 REPORT_PATH = Path(CONFIG["report"])
 _ACTIVE = None
+_DRAG = None
 _FINISHED = False
 _SAMPLES = []
 _SOURCE_CAPTURE = {"jobs": [], "runtime_timings": []}
@@ -212,6 +213,7 @@ def _begin_edit(node, runtime, appearance_key, editor_key, input_midtones_ev, me
         "input_midtones_ev": input_midtones_ev,
         "editor_key": editor_key,
         "edit_started_ns": time.perf_counter_ns(),
+        "analysis_request_ns": None,
         "old_scope": old_scope,
         "appearance_scope": None,
         "appearance_publish_ns": None,
@@ -237,7 +239,10 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
     original_dispatch = runtime._dispatch
     original_draw_trace = display._draw_trace
     original_timing = runtime.timing
+    original_dragging = ui._interaction.dragging
     runtime.timing = _timing_record
+    # Property edits stand in for slider movement during this workload.
+    ui._interaction.dragging = lambda _key: True
 
     def tracked_start(ticket):
         if ticket.key == editor_key and "task_started_ns" not in _SOURCE_CAPTURE:
@@ -254,6 +259,13 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
                 _ACTIVE["input_capture_tasks"].append(started)
             elif ticket.key == appearance_key:
                 _ACTIVE["appearance_capture_tasks"].append(started)
+        if _DRAG is not None and ticket.key == editor_key:
+            _DRAG["input_capture_tasks"].append({
+                "started_ns": time.perf_counter_ns(),
+                "cached_samples_available": (
+                    runtime._cached_samples(ticket.capture_signature) is not None
+                ),
+            })
         return original_start(ticket)
 
     def tracked_create_job(inputs, **kwargs):
@@ -277,9 +289,19 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
                 _ACTIVE["appearance_capture_jobs"].append(job)
             elif job["scope_capture"] == "input":
                 _ACTIVE["source_capture_jobs"].append(job)
+        if (_DRAG is not None
+                and route.get("scope_capture", "input") == "input"):
+            _DRAG["source_capture_jobs"].append({
+                "started_ns": time.perf_counter_ns(),
+                "capture_signature": route.get("capture_signature"),
+                "scope_capture": route.get("scope_capture", "input"),
+            })
         return original_create_job(inputs, **kwargs)
 
     def tracked_dispatch(key, event, **kwargs):
+        if (_ACTIVE is not None and key == editor_key and event.kind == "request"
+                and _ACTIVE["analysis_request_ns"] is None):
+            _ACTIVE["analysis_request_ns"] = time.perf_counter_ns()
         effects = original_dispatch(key, event, **kwargs)
         if (key == editor_key and effects.publish and event.kind == "capture_result"
                 and policy.status(runtime._scope_state(editor_key),
@@ -287,22 +309,32 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
                 and "current_publish_ns" not in _SOURCE_CAPTURE):
             _SOURCE_CAPTURE["current_publish_ns"] = time.perf_counter_ns()
         active = _ACTIVE
-        if active is None or key != appearance_key:
+        drag = _DRAG
+        if key != appearance_key:
             return effects
         scope_state = runtime._scope_state(appearance_key)
-        if (effects.publish
+        if (active is not None and effects.publish
                 and policy.status(scope_state, runtime._revision(appearance_key), True).status
                 == "current"):
             candidate = runtime.displays.get(appearance_key)
             if candidate is not None:
                 active["appearance_scope"] = candidate
                 active["appearance_publish_ns"] = time.perf_counter_ns()
+        if drag is not None and key == appearance_key and effects.publish:
+            if policy.status(scope_state, runtime._revision(appearance_key), True).status == "current":
+                candidate = runtime.displays.get(appearance_key)
+                if candidate is not None:
+                    drag["publication_serial"] += 1
+                    drag["published"].append(
+                        (time.perf_counter_ns(), drag["publication_serial"], candidate)
+                    )
         return effects
 
     def tracked_draw_trace(rect, data, key, **kwargs):
         result = original_draw_trace(rect, data, key, **kwargs)
         active = _ACTIVE
-        if active is None or key != (editor_key, "appearance"):
+        drag = _DRAG
+        if (active is None and drag is None) or key != (editor_key, "appearance"):
             return result
         with bpy.context.temp_override(window=window, area=node_area, region=node_region):
             visible = ui.display_state(bpy.context)
@@ -310,10 +342,22 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
             return result
         expected_scope = visible.appearance
         expected_data = appearance_scope.rescale(expected_scope, expected_scope.peak_j).rgba
-        if (data is expected_data and visible.appearance_status == "current"
+        if (active is not None and data is expected_data
+                and visible.appearance_status == "current"
                 and expected_scope is active["appearance_scope"]
                 and active["appearance_draw_ns"] is None):
             active["appearance_draw_ns"] = time.perf_counter_ns()
+        if (drag is not None and data is expected_data
+                and visible.appearance_status == "current"):
+            publication = next(
+                (serial for _when, serial, scope in reversed(drag["published"])
+                 if scope is expected_scope),
+                None,
+            )
+            if publication is not None and publication not in drag["drawn_ids"]:
+                now = time.perf_counter_ns()
+                drag["drawn_ids"].add(publication)
+                drag["draws"].append((now, publication))
         return result
 
     runtime.create_job = tracked_create_job
@@ -326,6 +370,7 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
         (runtime, "_dispatch", original_dispatch),
         (runtime, "timing", original_timing),
         (display, "_draw_trace", original_draw_trace),
+        (ui._interaction, "dragging", original_dragging),
     )
 
 
@@ -373,6 +418,9 @@ def _finish_active():
     ]
     source_jobs_after_edit = [job for job in active["source_capture_jobs"]
                               if job["started_ns"] >= edit_started]
+    input_task_starts = [task["started_ns"] for task in source_tasks_after_edit]
+    analysis_started = min(input_task_starts) if input_task_starts else None
+    request_started = active["analysis_request_ns"]
     _SAMPLES.append({
         "input_midtones_ev": active["input_midtones_ev"],
         "cached_input_analysis_tasks_after_edit": len(
@@ -384,6 +432,17 @@ def _finish_active():
         "source_capture_jobs_after_edit": len(source_jobs_after_edit),
         "edit_to_appearance_publish_seconds": (appearance_publish - edit_started) / 1e9,
         "edit_to_appearance_draw_seconds": (appearance_draw - edit_started) / 1e9,
+        "edit_to_analysis_request_seconds": (
+            None if request_started is None else max(0., request_started - edit_started) / 1e9
+        ),
+        "analysis_request_to_task_start_seconds": (
+            None if request_started is None or analysis_started is None
+            else max(0., analysis_started - request_started) / 1e9
+        ),
+        "task_start_to_appearance_publish_seconds": (
+            None if analysis_started is None
+            else max(0., appearance_publish - analysis_started) / 1e9
+        ),
         "runtime_timings": active["runtime_timings"],
         "capture_jobs": [{
             "capture_signature": job["capture_signature"],
@@ -392,6 +451,77 @@ def _finish_active():
         } for job in active["capture_jobs"]],
     })
     _ACTIVE = None
+
+
+def _begin_continuous_drag(grade, runtime, appearance_key, nodes):
+    global _DRAG
+    values = _midtone_values(nodes, grade, 48)
+    _DRAG = {
+        "editor_key": appearance_key.editor,
+        "values": values,
+        "index": 0,
+        "next_edit_at": time.monotonic(),
+        "accepted": [],
+        "published": [],
+        "draws": [],
+        "publication_serial": 0,
+        "drawn_ids": set(),
+        "input_capture_tasks": [],
+        "source_capture_jobs": [],
+    }
+
+
+def _finish_continuous_drag(runtime, appearance_key):
+    global _DRAG
+    drag = _DRAG
+    accepted = drag["accepted"]
+    draws = drag["draws"]
+    if len(accepted) != len(drag["values"]):
+        raise RuntimeError("Continuous drag did not submit every requested Grade value")
+    current_scope = runtime.displays.get(appearance_key)
+    final_publication = next(
+        (serial for _when, serial, scope in reversed(drag["published"])
+         if scope is current_scope),
+        None,
+    )
+    if not draws or draws[-1][1] != final_publication:
+        raise RuntimeError("Continuous drag did not draw its final current Appearance Distribution")
+    if drag["source_capture_jobs"] or any(
+            not task["cached_samples_available"] for task in drag["input_capture_tasks"]):
+        raise RuntimeError("Continuous Grade drag recaptured unchanged input pixels")
+    gaps = [(right[0] - left[0]) / 1e9 for left, right in zip(draws, draws[1:])]
+    identities = {serial for _when, serial, _scope in drag["published"]}
+    identities.add(draws[-1][1])
+    total_samples = 0
+    ticket = runtime.demands.get(drag.get("editor_key"))
+    if ticket is not None:
+        samples = runtime._cached_samples(ticket.capture_signature)
+        if samples is not None:
+            total_samples = samples.shape[0] * samples.shape[1]
+    _REPORT["continuous_drag"] = {
+        "control": "Input Midtones EV",
+        "requested_edits": len(accepted),
+        "current_publication_generations": len(identities),
+        "current_draw_generations": len({identity for _when, identity in draws}),
+        "superseded_edit_count": max(0, len(accepted) - len(identities)),
+        "captured_samples_per_generation": total_samples,
+        "first_current_draw_seconds": (
+            None if not draws else max(0., draws[0][0] - accepted[0]) / 1e9
+        ),
+        "last_edit_to_current_draw_seconds": max(0., draws[-1][0] - accepted[-1]) / 1e9,
+        "inter_draw_gap_seconds": {
+            "count": len(gaps),
+            "p50": None if not gaps else sorted(gaps)[len(gaps) // 2],
+            "maximum": max(gaps, default=0.),
+        },
+        "input_capture_task_count": len(drag["input_capture_tasks"]),
+        "input_capture_tasks_without_cached_samples": sum(
+            not task["cached_samples_available"]
+            for task in drag["input_capture_tasks"]
+        ),
+        "source_capture_job_count": len(drag["source_capture_jobs"]),
+    }
+    _DRAG = None
 
 
 def _midtone_values(nodes, node, count):
@@ -524,6 +654,37 @@ def main():
             if visible is not None and visible.appearance_status in {"error", "unavailable"}:
                 raise RuntimeError("Appearance Distribution failed: " +
                                    str(visible.appearance_error))
+            if _DRAG is not None:
+                drag = _DRAG
+                if (drag["index"] < len(drag["values"])
+                        and time.monotonic() >= drag["next_edit_at"]):
+                    value = drag["values"][drag["index"]]
+                    drag["accepted"].append(time.perf_counter_ns())
+                    grade.pg_grade.pg_tone.input_midtones_ev = value
+                    if grade.pg_grade.pg_tone.input_midtones_ev != value:
+                        raise RuntimeError("Continuous drag value was clamped")
+                    drag["index"] += 1
+                    drag["next_edit_at"] = time.monotonic() + .02
+                if drag["index"] == len(drag["values"]):
+                    current_scope = None if visible is None else visible.appearance
+                    current_publication = next(
+                        (serial for _when, serial, scope in reversed(drag["published"])
+                         if scope is current_scope),
+                        None,
+                    )
+                    final_value = drag["values"][-1]
+                    if (visible is not None and visible.appearance_status == "current"
+                            and grade.pg_grade.pg_tone.input_midtones_ev == final_value
+                            and current_publication in drag["drawn_ids"]):
+                        _finish_continuous_drag(runtime, context["appearance_key"])
+                        _REPORT["samples"] = _SAMPLES
+                        _REPORT["source_capture"] = _source_capture_report()
+                        _REPORT["completed"] = True
+                        _restore_instrumentation(context["instrumentation"])
+                        _write_report()
+                        return None
+                node_area.tag_redraw()
+                return .01
             diagram_ready = (
                 visible is not None
                 and visible.appearance_status == "current"
@@ -542,12 +703,8 @@ def main():
                 _finish_active()
                 _ITERATION += 1
                 if _ITERATION >= len(_MIDTONE_VALUES):
-                    _REPORT["samples"] = _SAMPLES
-                    _REPORT["source_capture"] = _source_capture_report()
-                    _REPORT["completed"] = True
-                    _restore_instrumentation(context["instrumentation"])
-                    _write_report()
-                    return None
+                    _begin_continuous_drag(grade, runtime, context["appearance_key"], nodes)
+                    return .01
 
             input_midtones_ev = _MIDTONE_VALUES[_ITERATION]
             measured = _ITERATION >= CONFIG["warmup"]

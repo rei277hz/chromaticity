@@ -99,6 +99,19 @@ class AppearanceDistributionE2ETimingReportTests(unittest.TestCase):
             "gpu": {"backend": "OPENGL", "renderer": "llvmpipe"},
             "profile": {"warmup_runs": 2, "measured_runs": 1},
             "scenarios": scenarios(),
+            "continuous_drag": {
+                "grade_only": {
+                    "requested_edits": 48,
+                    "current_publication_generations": 2,
+                    "current_draw_generations": 2,
+                    "superseded_edit_count": 46,
+                    "captured_samples_per_generation": 80000,
+                    "first_current_draw_seconds": 0.2,
+                    "last_edit_to_current_draw_seconds": 0.1,
+                    "inter_draw_gap_seconds": {"maximum": 0.04},
+                    "source_capture_job_count": 0,
+                },
+            },
         }
         with tempfile.TemporaryDirectory() as directory:
             write_report(directory, report)
@@ -111,6 +124,8 @@ class AppearanceDistributionE2ETimingReportTests(unittest.TestCase):
         self.assertIn("Grade transform of cached source pixels", markdown)
         self.assertIn("must not start an appearance capture", markdown)
         self.assertIn("task to current input publication", markdown)
+        self.assertIn("## Continuous full-sample Tone drag", markdown)
+        self.assertIn("| grade_only | 48 | 2 | 2 | 46 | 80000 |", markdown)
 
     def test_profile_rejects_empty_iterations_warmup_or_timeout(self):
         validate_profile(10, 2, 600.)

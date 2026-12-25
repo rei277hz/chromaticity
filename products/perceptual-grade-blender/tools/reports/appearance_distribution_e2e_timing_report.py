@@ -8,18 +8,24 @@ import json
 MEASUREMENTS = (
     "edit_to_appearance_publish_seconds",
     "edit_to_appearance_draw_seconds",
+    "edit_to_analysis_request_seconds",
+    "analysis_request_to_task_start_seconds",
+    "task_start_to_appearance_publish_seconds",
 )
 
 BREAKDOWN_STAGES = (
+    "route_signature",
+    "grade_prepare",
     "grade_transform",
     "tone_histogram",
     "appearance_distribution",
+    "cached_density",
     "snapshot",
     "helper_probe_wait",
     "capture_setup",
     "capture_render",
     "capture_readback",
-    "result_density",
+    "result_vectorscope",
     "publish",
 )
 
@@ -104,6 +110,10 @@ def validate_scenarios(scenarios, expected_samples):
                 raise ValueError("Grade edits must not launch source capture workers")
             for measurement in MEASUREMENTS:
                 value = sample.get(measurement)
+                if value is None and measurement in {
+                        "analysis_request_to_task_start_seconds",
+                        "task_start_to_appearance_publish_seconds"}:
+                    continue
                 if (not isinstance(value, (int, float)) or not isfinite(value)
                         or value < 0.):
                     raise ValueError(f"Sample is missing a valid {measurement}")
@@ -125,12 +135,13 @@ def write_report(output_dir, report):
         "",
         "Each sample starts immediately before a Midtones EV value change and ends at "
         "the first completed draw of the current derived Appearance Distribution "
-        "trace for that value. It includes task scheduling, the Grade transform "
+        "trace for that value. Synthetic property edits mark the Gizmo as actively "
+        "dragging. It includes task scheduling, the Grade transform "
         "of cached source pixels, both plot analyses, publication, and diagram "
         "drawing. Grade edits must "
         "reuse the input scope capture and must not start an appearance capture. "
         "The runner changes the "
-        "Midtones EV RNA property used by the Shading control, without simulating mouse "
+        "Midtones EV RNA property used by the Shading control without simulating mouse "
         "delivery. Its Linux display fixture uses Mesa llvmpipe.",
         "",
         f"Blender `{report.get('blender', 'unknown')}`; GPU backend "
@@ -181,6 +192,33 @@ def write_report(output_dir, report):
                 f"{1000 * value['p50_seconds']:.3f} | "
                 f"{1000 * value['p95_seconds']:.3f} | "
                 f"{1000 * value['maximum_seconds']:.3f} |"
+            )
+    drag_scenarios = report.get("continuous_drag")
+    if isinstance(drag_scenarios, dict):
+        lines.extend((
+            "",
+            "## Continuous full-sample Tone drag",
+            "",
+            "The runner submits a stream of Midtones EV values against the same full captured pixel set. "
+            "It records exact current publications and completed appearance draws, including the final value.",
+            "",
+            "| Scenario | Edits | Current publications | Draws | Superseded edits | Samples | First draw (ms) | Last edit to draw (ms) | Maximum draw gap (ms) | Recaptures |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ))
+        for scenario, drag in drag_scenarios.items():
+            if not isinstance(drag, dict):
+                continue
+            gap = drag.get("inter_draw_gap_seconds", {})
+            lines.append(
+                f"| {scenario} | {drag.get('requested_edits', 0)} | "
+                f"{drag.get('current_publication_generations', 0)} | "
+                f"{drag.get('current_draw_generations', 0)} | "
+                f"{drag.get('superseded_edit_count', 0)} | "
+                f"{drag.get('captured_samples_per_generation', 0)} | "
+                f"{1000 * (drag.get('first_current_draw_seconds') or 0.):.3f} | "
+                f"{1000 * drag.get('last_edit_to_current_draw_seconds', 0.):.3f} | "
+                f"{1000 * gap.get('maximum', 0.):.3f} | "
+                f"{drag.get('source_capture_job_count', 0) + drag.get('input_capture_tasks_without_cached_samples', 0)} |"
             )
     lines.extend((
         "",
