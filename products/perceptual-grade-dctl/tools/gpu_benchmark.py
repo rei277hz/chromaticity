@@ -185,7 +185,7 @@ def glsl(source):
     code = re.sub(r"(wheel\.\w+|toning) ([|&])= ([^;]+);", r"\1 = \1 \2\2 (\3);", code)
     code = code.replace("PGCompression result = {q, 1}", "PGCompression result = {q, true}")
     code = re.sub(r"\b(error|stripe) (?=\?|\|\|)", r"(\1 != 0) ", code)
-    code = re.sub(r"(pg_(?:warp_fraction|warp|tone|toning|saturation|black|compress)\([^;\n]+?), ([01])\)",
+    code = re.sub(r"(pg_(?:warp_fraction|warp|tone_curve|tone|toning|saturation|black|compress)\([^;\n]+?), ([01])\)",
                   lambda m: m[1] + (", true)" if m[2] == "1" else ", false)"), code)
     code = code.replace("int wrap = (d >= 360.0f) - (d < 0.0f);",
                         "int wrap = (d >= 360.0f ? 1 : 0) - (d < 0.0f ? 1 : 0);")

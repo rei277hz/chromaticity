@@ -11,6 +11,9 @@ HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
 OUTPUT = {"output_cyan_threshold": .8, "output_magenta_threshold": .8,
           "output_yellow_threshold": .8, "output_shared_limit": 1.}
 MODES = ["PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709"]
+PLOTS = ["PG_PLOT_OFF", "PG_PLOT_TONE_CURVE"]
+PLACEMENTS = ["PG_PLOT_TOP_LEFT", "PG_PLOT_TOP_RIGHT", "PG_PLOT_BOTTOM_LEFT",
+              "PG_PLOT_BOTTOM_RIGHT", "PG_PLOT_FULL_SCREEN"]
 
 
 def sliders():
@@ -65,21 +68,32 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(entry(source).count("pg_grade("), 1)
             self.assertIn("return make_float3(output.x, output.y, output.z);", entry(source))
 
-    def test_open_sliders_and_output_value_boxes(self):
+    def test_selectors_sliders_and_output_value_boxes(self):
         expected = dict(sliders())
         self.assertEqual(len(expected), 62)
-        names = ["ui_" + name for name in ("mode", *expected, *OUTPUT)]
+        names = ["ui_" + name for name in ("mode", "plot_mode", "plot_placement", *expected, *OUTPUT)]
         for locale in LOCALES:
             source = oracle.source(locale)
             rows = controls(source)
             self.assertEqual([c["name"] for c in rows], names)
             self.assertEqual(re.findall(r"\bui_\w+", entry(source)), names)
-            picker = rows[0]
-            self.assertEqual((picker["type"], picker["default"]), ("DCTLUI_COMBO_BOX", 0))
+            picker, plot, placement = rows[:3]
+            for selector, default in ((picker, 0), (plot, 0), (placement, 1)):
+                self.assertEqual((selector["type"], selector["default"]), ("DCTLUI_COMBO_BOX", default))
             choices = (["Open Forward", "Open Inverse", "Forward ACEScg AP1", "Forward Rec.2020", "Forward Rec.709"]
                        if locale == "en" else ["开放正向", "开放逆向", "正向 ACEScg AP1", "正向 Rec.2020", "正向 Rec.709"])
             self.assertEqual(picker["options"], [MODES, choices])
-            for control, (name, limits) in zip(rows[1:-4], expected.items(), strict=True):
+            if locale == "en":
+                self.assertEqual((plot["label"], placement["label"]), ("Plot", "Plot Placement"))
+                plots = ["Off", "Tone Curve"]
+                places = ["Top Left", "Top Right", "Bottom Left", "Bottom Right", "Full Screen"]
+            else:
+                self.assertEqual((plot["label"], placement["label"]), ("绘图", "图表位置"))
+                plots = ["关闭", "色调曲线"]
+                places = ["左上", "右上", "左下", "右下", "全屏"]
+            self.assertEqual(plot["options"], [PLOTS, plots])
+            self.assertEqual(placement["options"], [PLACEMENTS, places])
+            for control, (name, limits) in zip(rows[3:-4], expected.items(), strict=True):
                 with self.subTest(locale=locale, control=name):
                     self.assertEqual(control["type"], "DCTLUI_SLIDER_FLOAT")
                     for field, value in zip(("default", "min", "max", "step"), limits, strict=True):

@@ -1,0 +1,183 @@
+// Local coordinates use a 300-unit square, origin at the top left.
+// Glyphs have five columns packed across two words, with one column of spacing.
+__DEVICE__ int pg_plot_text(float x, float y, float cx, float cy, float size, int label) {
+    float dy = (y - cy) / size + 3.5f;
+    if (dy < 0.0f || dy >= 7.0f) return 0;
+    int count = pg_plot_font[label];
+    float dx = (x - cx) / size + .5f * (float)(6*count - 1);
+    if (dx < 0.0f || dx >= (float)(6*count - 1)) return 0;
+    int col = (int)dx % 6;
+    if (col == 5) return 0;
+    int word = pg_plot_font[label + 1 + 2*((int)dx / 6) + col / 3];
+    return (word >> (8*(col % 3) + (int)dy)) & 1;
+}
+
+// Signed distance in plot units, with a one-pixel antialiasing transition.
+__DEVICE__ float3 pg_plot_ink(float3 bg, float3 fg, float distance, float scale) {
+    float coverage = _fmaxf(0.0f, _fminf(1.0f, .5f - distance*scale));
+    return bg + (fg - bg)*coverage;
+}
+
+__DEVICE__ float3 pg_plot_black(float3 rgb, float dx, float dy, float scale) {
+    float3 ivory = make_float3(1.0f, .92f, .77f);
+    float dist = _sqrtf(dx*dx + dy*dy);
+    rgb = pg_plot_ink(rgb, ivory, dist - 4.3f, scale);
+    rgb = pg_plot_ink(rgb, make_float3(.004f, .004f, .004f), dist - 3.0f, scale);
+    float arrow = _fmaxf(6.0f - _fabs(dx), _fabs(dx) + 1.4f*_fabs(dy) - 10.0f);
+    return pg_plot_ink(rgb, ivory, arrow, scale);
+}
+
+// Measure against the segment spanning this pixel and the stroke radius.
+// This keeps even nearly vertical stretches connected. At zero the spline
+// passes through the origin and its log slope need not be evaluated.
+__DEVICE__ float pg_plot_curve_distance(float x, float y, float3 sources, PGSettings s, float radius) {
+    float a = _fmaxf(0.0f, x - radius);
+    float b = _fminf(300.0f, x + radius);
+    float units = 300.0f / PG_HIGH_J;
+    float low = a > 0.0f ? pg_tone_curve(a / units, sources, s, 0).y * units : 0.0f;
+    float high = pg_tone_curve(b / units, sources, s, 0).y * units;
+    float dx = b - a, dy = high - low;
+    return _fabs((y-low)*dx - (x-a)*dy) / _sqrtf(dx*dx + dy*dy);
+}
+
+__DEVICE__ float3 pg_plot_graph(float3 rgb, float x, float y, float scale, PGSettings s) {
+    float units = 300.0f / PG_HIGH_J;
+    float3 sources = pg_tone_sources(s);
+    float gridStep = 300.0f * 20.0f / PG_HIGH_J;
+    float edge = _fmaxf(_fabs(x-150.0f), _fabs(y-150.0f)) - 150.0f;
+    if (edge <= 0.0f) {
+        rgb = make_float3(.021f,.021f,.021f);
+        float ix = _fabs(x - gridStep*_floorf(x/gridStep+.5f));
+        float outputAxis = 300.0f - y;
+        float iy = _fabs(outputAxis - gridStep*_floorf(outputAxis/gridStep+.5f));
+        float grid = _fminf(ix,iy);
+        rgb = pg_plot_ink(rgb, make_float3(.075f,.075f,.075f), grid-.40f, scale);
+        float white = 100.0f * units;
+        float reference = _fminf(_fabs(x-white), _fabs(outputAxis-white));
+        rgb = pg_plot_ink(rgb, make_float3(.12f,.12f,.12f), reference-.55f, scale);
+        if ((int)_floorf((x+300.0f-y)*.06f) % 2 == 0) {
+            float diagonal = _fabs(x+y-300.0f)*.70710678f;
+            rgb = pg_plot_ink(rgb, make_float3(.34f,.34f,.34f), diagonal-.55f, scale);
+        }
+    }
+    rgb = pg_plot_ink(rgb, make_float3(.18f,.18f,.18f), _fabs(edge)-.5f, scale);
+    rgb = pg_plot_black(rgb, x - 75.0f*s.lift/PG_MAX_BLACK, y - 75.0f, scale);
+    if (edge <= 0.0f) {
+        float radius = _fmaxf(.95f, .85f/scale);
+        float distance = pg_plot_curve_distance(x, 300.0f-y, sources, s, radius + .5f/scale);
+        rgb = pg_plot_ink(rgb, make_float3(.94f,.235f,.012f), distance-radius, scale);
+    }
+
+    // The fixed white knot is square. A highlight beyond the plot gets an
+    // empty ring at the right edge, without changing the actual spline.
+    float inputs[4] = {sources.x, sources.y, 100.0f, sources.z};
+    float targets[4] = {PG_SHADOW_J, PG_MID_J, 100.0f, PG_HIGH_J};
+    for (int i = 0; i < 4; ++i) {
+        float dx = x - _fminf(inputs[i], PG_HIGH_J)*units;
+        float dy = y - (300.0f - targets[i]*units);
+        float dist = i == 2 ? _fmaxf(_fabs(dx), _fabs(dy)) : _sqrtf(dx*dx + dy*dy);
+        float3 ink = make_float3(.008f,.008f,.008f);
+        float3 mark = make_float3(.84f,.84f,.84f);
+        rgb = pg_plot_ink(rgb, ink, dist-4.8f, scale);
+        rgb = pg_plot_ink(rgb, mark, _fabs(dist-3.4f)-.75f, scale);
+        if (inputs[i] <= PG_HIGH_J)
+            rgb = pg_plot_ink(rgb, mark, _sqrtf(dx*dx+dy*dy)-1.3f, scale);
+        float markerX = _fminf(inputs[i],PG_HIGH_J)*units;
+        float markerY = 300.0f-targets[i]*units;
+        if (i == 0 && pg_plot_text(x,y,_fmaxf(25.0f,markerX+24.0f),markerY-12.0f,
+                                   .8f,PG_LABEL_SHADOWS) != 0) rgb = mark;
+        if (i == 1 && pg_plot_text(x,y,_fmaxf(22.0f,markerX),markerY-13.0f,
+                                   .8f,PG_LABEL_MIDTONES) != 0) rgb = mark;
+        if (i == 2 && pg_plot_text(x,y,markerX-31.0f,markerY+12.0f,
+                                   .8f,PG_LABEL_WHITE) != 0) rgb = mark;
+        if (i == 3 && pg_plot_text(x,y,markerX-35.0f,markerY+13.0f,
+                                   .8f,PG_LABEL_HIGHLIGHTS) != 0) rgb = mark;
+    }
+    return rgb;
+}
+
+__DEVICE__ int pg_plot_tick_label(int tick) {
+    if (tick == 1) return PG_LABEL_TICK_02;
+    if (tick == 2) return PG_LABEL_TICK_04;
+    if (tick == 3) return PG_LABEL_TICK_06;
+    if (tick == 4) return PG_LABEL_TICK_08;
+    if (tick == 6) return PG_LABEL_TICK_12;
+    if (tick == 7) return PG_LABEL_TICK_14;
+    return PG_LABEL_TICK_16;
+}
+
+__DEVICE__ float3 pg_plot_guides(float3 rgb, float x, float y, float scale) {
+    float white = 30000.0f/PG_HIGH_J;
+    float gridStep = 300.0f * 20.0f / PG_HIGH_J;
+    float3 text = make_float3(.80f,.80f,.80f);
+    float3 muted = make_float3(.53f,.53f,.53f);
+    float3 blue = make_float3(.32f,.53f,.75f);
+    if (y < -6.0f) {
+        if (pg_plot_text(x,y,150.0f,-37.0f,1.65f,PG_LABEL_TITLE) != 0) return text;
+        if (pg_plot_text(x,y,.5f*white,-18.0f,1.0f,PG_LABEL_SDR) != 0) return muted;
+        if (pg_plot_text(x,y,.5f*(white+300.0f),-18.0f,1.0f,PG_LABEL_HDR) != 0) return blue;
+        if (x >= 0.0f && x <= 300.0f && _fabs(y+9.0f) < 1.5f)
+            return x < white ? muted : blue;
+    } else if (y > 306.0f) {
+        if (pg_plot_text(x,y,0.0f,311.0f,1.0f,PG_LABEL_ZERO) != 0 ||
+            pg_plot_text(x,y,291.0f,311.0f,1.0f,PG_LABEL_PEAK) != 0) return muted;
+        if (pg_plot_text(x,y,white,311.0f,1.0f,PG_LABEL_ONE) != 0) return muted;
+        for (int tick = 1; tick <= 8; ++tick) {
+            if (tick == 5) continue;
+            float center = gridStep * (float)tick;
+            if (pg_plot_text(x,y,center,311.0f,.82f,pg_plot_tick_label(tick)) != 0)
+                return muted;
+        }
+        if (pg_plot_text(x,y,150.0f,322.0f,1.1f,PG_LABEL_INPUT) != 0) return text;
+        if (pg_plot_text(x,y,45.0f,340.0f,1.0f,PG_LABEL_CURVE) != 0 ||
+            pg_plot_text(x,y,148.0f,340.0f,1.0f,PG_LABEL_IDENTITY) != 0 ||
+            pg_plot_text(x,y,258.0f,340.0f,1.0f,PG_LABEL_BLACK) != 0) return text;
+        if (x >= 0.0f && x < 20.0f && _fabs(y-340.0f) < 1.0f)
+            return make_float3(.94f,.235f,.012f);
+        if (x >= 97.0f && x < 117.0f && _fabs(y-340.0f) < .7f && (int)(x-97.0f) % 8 < 5)
+            return muted;
+        return pg_plot_black(rgb, x-208.0f, y-340.0f, scale);
+    } else if (x < -5.0f) {
+        if (pg_plot_text(x,y,-10.0f,300.0f,1.0f,PG_LABEL_ZERO) != 0 ||
+            pg_plot_text(x,y,-10.0f,300.0f-white,1.0f,PG_LABEL_ONE) != 0 ||
+            pg_plot_text(x,y,-19.0f,0.0f,1.0f,PG_LABEL_PEAK) != 0) return muted;
+        for (int tick = 1; tick <= 8; ++tick) {
+            if (tick == 5) continue;
+            float center = 300.0f - gridStep * (float)tick;
+            if (pg_plot_text(x,y,-14.0f,center,.82f,pg_plot_tick_label(tick)) != 0)
+                return muted;
+        }
+        if (pg_plot_text(-y,x,-150.0f,-30.0f,1.1f,PG_LABEL_OUTPUT) != 0) return text;
+    }
+    return rgb;
+}
+
+__DEVICE__ float3 pg_tone_plot(float3 graded, PGSettings s, int width, int height, int x, int y) {
+    if (width <= 0 || height <= 0) return graded;
+    float w = (float)width, h = (float)height;
+    float px = (float)x + .5f, py = (float)y + .5f;
+    int placement = s.plotPlacement;
+    float scale;
+    if (placement == PG_PLOT_FULL_SCREEN_INDEX) {
+        scale = _fminf(w/380.0f, h/410.0f);
+        px = (px - .5f*w)/scale + 150.0f;
+        py = (py - .5f*h)/scale + 150.0f;
+    } else {
+        scale = _fminf(.30f*w, .52f*h)/300.0f;
+        float margin = .02f*_fminf(w,h);
+        float left = placement == PG_PLOT_TOP_LEFT_INDEX || placement == PG_PLOT_BOTTOM_LEFT_INDEX
+                   ? margin : w - margin - 354.0f*scale;
+        float top = placement == PG_PLOT_TOP_LEFT_INDEX || placement == PG_PLOT_TOP_RIGHT_INDEX
+                  ? margin : h - margin - 405.0f*scale;
+        px = (px-left)/scale;
+        py = (py-top)/scale;
+        if (px < 0.0f || px >= 354.0f || py < 0.0f || py >= 405.0f) return graded;
+        px -= 39.0f;
+        py -= 52.0f;
+    }
+    float3 rgb = make_float3(.045f,.045f,.045f);
+    if (px >= -12.0f && px <= 306.0f && py >= -6.0f && py <= 306.0f)
+        rgb = pg_plot_graph(rgb, px, py, scale, s);
+    rgb = pg_plot_guides(rgb, px, py, scale);
+    return color_rgb_xyz(rgb);
+}

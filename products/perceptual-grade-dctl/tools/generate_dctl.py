@@ -11,8 +11,11 @@ from color_tools.perceptual_grade_lut_fit import a02_linear, a02_spec as spec
 # Resolve expects the complete entry-point declaration on one physical line.
 TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,"
                          "float p_R,float p_G,float p_B) {")
-HEADERS = ("common", "linear", "chart", "warp", "tone", "appearance", "output", "grade")
+HEADERS = ("common", "linear", "chart", "warp", "tone", "plot", "appearance", "output", "grade")
 MODES = ("PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709")
+PLOT_MODES = ("PG_PLOT_OFF", "PG_PLOT_TONE_CURVE")
+PLOT_PLACEMENTS = ("PG_PLOT_TOP_LEFT", "PG_PLOT_TOP_RIGHT", "PG_PLOT_BOTTOM_LEFT",
+                   "PG_PLOT_BOTTOM_RIGHT", "PG_PLOT_FULL_SCREEN")
 BADGES = ("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")
 TONE_KEYS = {"shadows": "SHADOW", "midtones": "MID", "highlights": "HIGH"}
 
@@ -38,8 +41,11 @@ def constants():
 
 def controls(messages):
     """Resolve owns the presentation. Physical values come from the evaluator."""
-    choices = ", ".join(messages[key] for key in MODES)
-    yield "mode", "DCTLUI_COMBO_BOX", f"0, {{{', '.join(MODES)}}}, {{{choices}}}", *messages["mode"]
+    for name, options, default in (("mode", MODES, 0), ("plot_mode", PLOT_MODES, 0),
+                                   ("plot_placement", PLOT_PLACEMENTS, 1)):
+        labels = ", ".join(messages[key] for key in options)
+        args = f"{default}, {{{', '.join(options)}}}, {{{labels}}}"
+        yield name, "DCTLUI_COMBO_BOX", args, *messages[name]
     text = dict(messages)
     for level, nits in zip(spec.TONING_NAMES, spec.TONING_NITS, strict=True):
         for axis in "ab":
@@ -157,7 +163,7 @@ def entry_point():
         for i in range(len(spec.HUES)))
     return f"""{TRANSFORM_DECLARATION}
     PGSettings s = {{
-        ui_mode,
+        ui_mode, ui_plot_mode, ui_plot_placement,
         ui_exposure, ui_source_x, ui_source_y,
         ui_cr_balance, ui_yb_balance, ui_cr_spread, ui_yb_spread, ui_cr_heading, ui_yb_heading,
         make_float3(ui_input_shadows_ev, ui_input_midtones_ev, ui_input_highlights_ev),
@@ -180,14 +186,54 @@ def entry_point():
 """
 
 
+def plot_labels():
+    """Pack the chart's static text for GPU backends without string support."""
+    # Five columns per glyph, with the top pixel in bit zero.
+    glyphs = {
+        " ": "0000000000", ".": "0060600000", "-": "0808080808",
+        "0": "3e5149453e", "1": "00427f4000", "2": "4261514946", "3": "2141454b31",
+        "4": "1814127f10", "5": "2745454539", "6": "3c4a494930", "7": "0171090503",
+        "8": "3649494936", "9": "064949291e",
+        "A": "7e1111117e", "B": "7f49494936", "C": "3e41414122", "D": "7f4141221c",
+        "E": "7f49494941", "F": "7f09090901", "G": "3e4141493a", "H": "7f0808087f",
+        "I": "00417f4100", "J": "2040413f01", "K": "7f08142241", "L": "7f40404040",
+        "M": "7f020c027f", "N": "7f0408107f", "O": "3e4141413e", "P": "7f09090906",
+        "Q": "3e4151215e", "R": "7f09192946", "S": "4649494931", "T": "01017f0101",
+        "U": "3f4040403f", "V": "1f2040201f", "W": "7f2018207f", "X": "6314081463",
+        "Y": "0304780403", "Z": "6151494543",
+    }
+    labels = {
+        "TITLE": "TONE CURVE", "INPUT": "INPUT LIGHTNESS", "OUTPUT": "OUTPUT LIGHTNESS",
+        "SDR": "SDR", "HDR": "HDR", "ZERO": "0", "ONE": "1", "PEAK": f"{spec.TONE_J[-1]/100:.2f}",
+        "CURVE": "SPLINE", "IDENTITY": "IDENTITY", "BLACK": "BLACK LEVEL",
+        "SHADOWS": "SHADOWS", "MIDTONES": "MIDTONES", "WHITE": "WHITE", "HIGHLIGHTS": "HIGHLIGHTS",
+        "TICK_02": "0.2", "TICK_04": "0.4", "TICK_06": "0.6", "TICK_08": "0.8",
+        "TICK_12": "1.2", "TICK_14": "1.4", "TICK_16": "1.6",
+    }
+    lines, data = [], []
+    for key, label in labels.items():
+        lines.append(f"#define PG_LABEL_{key} {len(data)}")
+        data.append(len(label))
+        for char in label:
+            columns = bytes.fromhex(glyphs[char])
+            data.extend((int.from_bytes(columns[:3], "little"), int.from_bytes(columns[3:], "little")))
+    lines.append(f"__CONSTANT__ int pg_plot_font[{len(data)}] = {{")
+    rows = ["    " + ", ".join(map(str, data[start:start+12])) for start in range(0, len(data), 12)]
+    lines.extend((",\n".join(rows), "};"))
+    return "\n".join(lines)
+
+
 def numerical_source(source_dir, color_source, values, *, matrix_chart_variant=False):
     macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in values.items())
+    # Resolve owns the combo enum names. Use distinct integer indices in the standalone helpers.
+    for options in (PLOT_MODES, PLOT_PLACEMENTS):
+        macros += "".join(f"#define {key}_INDEX {i}\n" for i, key in enumerate(options))
     headers = [(source_dir / (name + ".dctlh")).read_text(encoding="utf-8") for name in HEADERS]
     headers.insert(3, (source_dir / ("chart_matrix.dctlh" if matrix_chart_variant
                                     else "chart_direct.dctlh")).read_text(encoding="utf-8"))
     matrix_source = chart_matrix_source() if matrix_chart_variant else ""
     return "\n".join([color_source.read_text(encoding="utf-8"), white_guard_source(),
-                      output_gamut_source(), macros, matrix_source, *headers])
+                      output_gamut_source(), macros, plot_labels(), matrix_source, *headers])
 
 
 def main():

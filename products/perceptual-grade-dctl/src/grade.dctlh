@@ -1,6 +1,8 @@
 
 __DEVICE__ int pg_error(PGSettings s, PGWarp wheel) {
     if (s.mode < 0 || s.mode > 4 ||
+        s.plotMode < PG_PLOT_OFF_INDEX || s.plotMode > PG_PLOT_TONE_CURVE_INDEX ||
+        s.plotPlacement < PG_PLOT_TOP_LEFT_INDEX || s.plotPlacement > PG_PLOT_FULL_SCREEN_INDEX ||
         !pg_inside(s.exposure, -6.0f, 6.0f) ||
         !pg_inside(s.sourceX, 0.0f, .9f) || !pg_inside(s.sourceY, 0.0f, .9f) ||
         !pg_inside(s.redBalance, -2.0f, 2.0f) || !pg_inside(s.blueBalance, -2.0f, 2.0f) ||
@@ -82,5 +84,8 @@ __DEVICE__ float3 pg_grade(float3 xyz, PGSettings s, int width, int height, int 
     if (linearEdit && inverse) xyz = color_mv(color_inv(matrix), xyz) * _exp2f(-s.exposure);
     if (s.mode >= 2) xyz = pg_output(xyz, s);
     if (!color_finite3(xyz)) return pg_diagnostic(PG_ERROR, width, height, x, y);
+    // Composite last so the chart never hides an unreachable inverse or numeric failure.
+    if (s.plotMode == PG_PLOT_TONE_CURVE_INDEX)
+        return pg_tone_plot(xyz, s, width, height, x, y);
     return xyz;
 }

@@ -6,7 +6,7 @@ typedef struct {
 } PGAnchor;
 
 typedef struct {
-    int mode;
+    int mode, plotMode, plotPlacement;
     float exposure, sourceX, sourceY;
     float redBalance, blueBalance, redSpread, blueSpread, redHeading, blueHeading;
     float3 sourceEV;

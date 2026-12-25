@@ -34,14 +34,35 @@ extend beyond it.
 
 ## Controls
 
-There are 62 floating-point sliders, four numeric Output fields and one
-mode selector. The panel groups global controls first. Internally, the
-order is Linear → Warp Hue and Density → Tone with Color Follows Contrast
-→ Black Level → Toning → Saturation → Chroma Compression → Warp Exposure
+There are 62 floating-point sliders, four numeric Output fields, one mode
+selector, and two plot selectors. The panel groups global controls first.
+Internally, the order is Linear → Warp Hue and Density → Tone with Color
+Follows Contrast → Black Level → Toning → Saturation → Chroma Compression → Warp Exposure
 → Output. The grade enters the signed modCAM16 chart once and leaves it
 after Warp Exposure. The product DCTL uses the original direct CAT16
 calculation, including its near-neutral fallback. The generated normalized
 matrix conversion is retained as a benchmark-only variant.
+
+### Tone Curve plot
+
+**Plot** defaults to Off. Choose **Tone Curve** to replace part of the DCTL
+output with an opaque plot. **Plot Placement** defaults to Top Right and also
+offers Top Left, Bottom Left, Bottom Right, and Full Screen. Corner plots use a
+square graph about 30% of the frame width. Full Screen fills the output with a
+larger centered square graph.
+
+The orange line shows the forward Tone spline before Black Level and Toning
+in every processing mode. The horizontal axis shows input H–K lightness and
+the vertical axis shows output, both normalized to reference white (1.0).
+The dashed diagonal marks an unchanged value. Circles mark Shadows, Midtones
+and Highlights. A square marks fixed White. An empty circle at the right edge
+means the input highlight lies beyond the graph. The separate Black Level
+marker moves horizontally as you adjust lift. The bar above the graph marks
+the SDR and HDR ranges.
+
+The chart replaces output pixels. It therefore appears in renders and affects
+downstream nodes while enabled. Set Plot to Off before delivering the graded
+image. Chart text is English in both interface editions.
 
 ### Linear
 

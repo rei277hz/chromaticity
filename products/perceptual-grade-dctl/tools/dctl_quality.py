@@ -40,7 +40,7 @@ def metrics(actual, expected, inputs, comparison):
 
 def run(output, size):
     pixels = samples(size)
-    grade = reference.mixed()
+    grade = reference.mixed() | reference.ui(plot_mode=0, plot_placement=1)
     settings = {"open": grade, "inverse": grade | reference.ui(mode=1)}
     for mode, gamut in reference.GAMUTS.items():
         settings[gamut] = grade | reference.OUTPUT | reference.ui(mode=mode)

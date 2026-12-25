@@ -44,6 +44,8 @@ class NumericalTests(unittest.TestCase):
         native = ref.slider_values(ref.DESIGN.reset)
         declared = {item["name"]: item["default"] for item in oracle.ui()}
         self.assertEqual(declared.pop("ui_mode"), 0)
+        self.assertEqual(declared.pop("ui_plot_mode"), 0)
+        self.assertEqual(declared.pop("ui_plot_placement"), 1)
         self.assertEqual(native.keys(), declared.keys())
         for key in native:
             with self.subTest(control=key):
@@ -62,6 +64,122 @@ class NumericalTests(unittest.TestCase):
             for extra in ({}, ref.OUTPUT, ui(output_shared_limit=np.inf, output_cyan_threshold=-1.)):
                 result = oracle.run(pixels, ui(mode=direction) | extra)
                 np.testing.assert_array_equal(result.view("u4"), pixels.view("u4"))
+
+    def test_plot_off_is_bit_exact_at_every_placement(self):
+        pixels = np.vstack([PIXELS, [[0., -0., 0.], [-2048., 3., 128.],
+                                    [1.e-25, -1.e-25, 1.e12]]]).astype("f4")
+        for mode in range(5):
+            expected = oracle.run(pixels, ui(mode=mode, plot_mode=0))
+            for placement in range(5):
+                with self.subTest(mode=mode, placement=placement):
+                    actual = oracle.run(pixels, ui(mode=mode, plot_mode=0,
+                                                   plot_placement=placement))
+                    np.testing.assert_array_equal(actual.view("u4"), expected.view("u4"))
+
+    def test_tone_plot_is_opaque_localized_and_independent_of_input(self):
+        # At each corner, the first panel pixel is outside the graph and lies on
+        # the opaque card. Its color must not depend on the image or mode.
+        for width, height in ((640, 500), (160, 480)):
+            margin = .02 * min(width, height)
+            side = min(.30 * width, .52 * height)
+            panel_width, panel_height = 1.18 * side, 1.35 * side
+            points = []
+            for placement in range(4):
+                left = margin if placement in (0, 2) else width - margin - panel_width
+                top = margin if placement in (0, 1) else height - margin - panel_height
+                points.append((int(left + 1), int(top + 1)))
+            for placement, (x, y) in enumerate(points):
+                with self.subTest(width=width, height=height, placement=placement):
+                    first = oracle.run([[.1, .2, .3], [4., -.5, 9.]],
+                                       ui(mode=0, plot_mode=1, plot_placement=placement),
+                                       width=width, height=height, x=x, y=y)
+                    second = oracle.run([[-.9, 3., .04], [0., 0., 0.]],
+                                        ui(mode=4, plot_mode=1, plot_placement=placement),
+                                        width=width, height=height, x=x, y=y)
+                    expected = ref.REC709 @ np.array([.045, .045, .045])
+                    np.testing.assert_allclose(first, np.tile(expected, (2, 1)), rtol=0., atol=5.e-7)
+                    np.testing.assert_array_equal(first.view("u4"), second.view("u4"))
+                    outside = oracle.run(PIXELS, ui(plot_mode=1, plot_placement=placement),
+                                         width=width, height=height, x=width // 2, y=height // 2)
+                    np.testing.assert_array_equal(outside.view("u4"), PIXELS.view("u4"))
+
+    def test_full_screen_plot_covers_output_and_ignores_grade_mode(self):
+        width, height = 640, 500
+        pixels = np.array([[.1, .2, .3], [-.9, 3., .04], [0., 0., 0.]])
+        xs, ys = [0, width // 2, width - 1], [0, height // 2, height - 1]
+        baseline = oracle.run(pixels, ui(mode=0, plot_mode=1, plot_placement=4),
+                              width=width, height=height, x=xs, y=ys)
+        for mode in (1, 2, 3, 4):
+            with self.subTest(mode=mode):
+                actual = oracle.run(pixels, ui(mode=mode, plot_mode=1, plot_placement=4),
+                                    width=width, height=height, x=xs, y=ys)
+                np.testing.assert_array_equal(actual.view("u4"), baseline.view("u4"))
+
+    def test_full_screen_plot_grid_and_vertical_tick_labels_align(self):
+        width, height = 640, 500
+        scale = min(width / 380., height / 410.)
+        grid_step = 300. * 20. / ref.a02_spec.TONE_J[-1]
+
+        def pixel_at(graph_x, graph_y):
+            x = int(np.rint(.5 * width - .5 + scale * (graph_x - 150.)))
+            y = int(np.rint(.5 * height - .5 + scale * (graph_y - 150.)))
+            return x, y
+
+        points = [
+            pixel_at(grid_step, 150.),
+            pixel_at(grid_step + 3., 150.),
+            pixel_at(150., 300. - grid_step),
+            pixel_at(150., 300. - grid_step - 3.),
+        ]
+        xs, ys = zip(*points, strict=True)
+        pixels = np.zeros((len(points), 3), dtype=np.float32)
+        settings = ui(plot_mode=1, plot_placement=4)
+        actual = oracle.run(pixels, settings, width=width, height=height, x=xs, y=ys)
+        vertical, vertical_clear, horizontal, horizontal_clear = actual
+        np.testing.assert_array_less(vertical_clear, vertical)
+        np.testing.assert_array_less(horizontal_clear, horizontal)
+
+        center = 300. - 8. * grid_step
+        local_x = np.arange(-21., -7., .7)
+        local_y = center + np.arange(-4., 4., .7)
+        label_x, label_y = np.meshgrid(local_x, local_y)
+        xs = np.rint(.5 * width - .5 + scale * (label_x.ravel() - 150.)).astype(int)
+        ys = np.rint(.5 * height - .5 + scale * (label_y.ravel() - 150.)).astype(int)
+        samples = np.zeros((len(xs), 3), dtype=np.float32)
+        rendered = oracle.run(samples, settings, width=width, height=height, x=xs, y=ys)
+        self.assertTrue(np.any(rendered[:, 1] > .2))
+
+    def test_forward_tone_plot_is_mode_independent_and_responds_to_tone(self):
+        width, height = 640, 500
+        side = 300. * min(width / 380., height / 410.)
+        left, top = .5 * (width - side), .5 * (height - side)
+        # Dense chart samples include the curve body, whose location moves when
+        # a source anchor changes while its output destination remains fixed.
+        grid = np.linspace(.05, .95, 51)
+        xx, yy = np.meshgrid(left + grid * side, top + grid * side)
+        x = np.rint(xx.ravel()).astype(int)
+        y = np.rint(yy.ravel()).astype(int)
+        pixels = np.zeros((len(x), 3), dtype=np.float32)
+        base_settings = ui(plot_mode=1, plot_placement=4)
+        baseline = oracle.run(pixels, base_settings, width=width, height=height, x=x, y=y)
+        for mode in (1, 2, 3, 4):
+            with self.subTest(mode=mode):
+                actual = oracle.run(pixels, base_settings | ui(mode=mode),
+                                    width=width, height=height, x=x, y=y)
+                np.testing.assert_array_equal(actual.view("u4"), baseline.view("u4"))
+        changed = oracle.run(pixels, base_settings | ui(input_midtones_ev=1.),
+                             width=width, height=height, x=x, y=y)
+        self.assertGreater(np.count_nonzero(np.any(changed != baseline, axis=1)), 0)
+
+    def test_plot_diagnostics_take_precedence_and_invalid_selectors_fail(self):
+        # The chart cannot mask a diagnostic, and invalid selector values use
+        # the standard DCTL error treatment.
+        settings = ui(plot_mode=1, plot_placement=4, mode=-1)
+        self.assert_diagnostic(settings)
+        for edit in (ui(plot_mode=-1), ui(plot_mode=2),
+                     ui(plot_placement=-1), ui(plot_placement=5)):
+            with self.subTest(edit=edit):
+                self.assert_diagnostic(ui(plot_mode=1, plot_placement=4) | edit)
 
     def test_all_controls_and_both_directions(self):
         controls = ref.mixed()
