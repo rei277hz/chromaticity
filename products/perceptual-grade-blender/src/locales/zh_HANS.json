@@ -187,7 +187,7 @@
   "property.shadow_contrast": "阴影对比度",
   "tooltip.shadow_contrast": "以档为单位调整阴影锚点的影调曲线斜率。+1 使斜率翻倍。",
   "property.color_follows_contrast": "色彩跟随对比度",
-  "tooltip.color_follows_contrast": "以档为单位控制饱和度随局部影调对比度变化的幅度。正值使对比度上升处的色彩更浓、下降处的色彩更淡。",
+  "tooltip.color_follows_contrast": "以档为单位控制饱和度随局部影调对比度变化的幅度。正值使对比度上升处的色彩更浓、下降处的色彩更淡。在色貌分布图中，左右拖动中间曲线的高亮部分即可调整。",
   "property.merged_black_level": "黑电平",
   "tooltip.merged_black_level": "以 J_A 为单位抬升黑位。效果在 50.75 尼特的中间调锚点处消退至零。",
   "property.saturation_stops": "饱和度",

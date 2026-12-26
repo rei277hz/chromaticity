@@ -327,6 +327,14 @@ class PreparedTone:
     def inverse(self, h):
         return self._curve(h, True)[0]
 
+    @staticmethod
+    def _follow_amount(response):
+        return (response**2-1.)/(response**2+1.)
+
+    def follow_amount(self, output_h):
+        """Signed saturation stops per stop of Follow at Tone output brightness."""
+        return self._follow_amount(self._curve(output_h, True)[2])
+
     def apply(self, points, *, inverse=False):
         if not self.active:
             return points
@@ -335,7 +343,7 @@ class PreparedTone:
         moved = points if inverse else ray(points, y)
         if follow:
             moved = moved.copy()
-            amount = (response**2-1.)/(response**2+1.)
+            amount = self._follow_amount(response)
             moved[..., 1:] *= np.exp2((-follow if inverse else follow)*amount)[..., None]
             moved = ray(moved, y)
         return ray(moved, x) if inverse else moved

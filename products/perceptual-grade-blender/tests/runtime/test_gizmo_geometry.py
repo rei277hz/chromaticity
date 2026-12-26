@@ -381,40 +381,23 @@ class GizmoGeometryTests(unittest.TestCase):
             bx, _ = g.black_point(rect, lifted.merged_black_level)
             self.assertEqual(g.control_at(box, lifted, 1, (bx, y + .2 * side)), "shadow_contrast")
 
-    def test_follow_tab_stays_outside_appearance_and_tracks_vertical_drag(self):
-        g = self.tone_geometry
+    def test_no_follow_control_in_the_gap_between_plots(self):
         for box in self.tone_boxes():
-            rect, scale = box["appearance"], box["scale"]
-            x, y, width, height = rect
-            edge = x + width
-            middle = g.follow_point(box, 0.)
-            self.assertAlmostEqual(middle[1], y + height / 2)
-            self.assertLess(edge + 18 * scale, box["curve"][0] - 15 * scale)
-            for value in (-1., -.5, 0., .5, 1.):
-                tone = self.settings.ToneSettings(color_follows_contrast=value)
-                hit = partial(g.control_at, box, tone, 1)
-                fx, fy = g.follow_point(box, value)
-                self.assertEqual(fx, edge + 7 * scale)
-                self.assertAlmostEqual(fy, middle[1] + value * (height / 2 - 9 * scale))
-                for dx in (0, 7, 14, 18):
-                    for dy in (-11, 0, 11):
-                        self.assertEqual(hit((edge + dx * scale, fy + dy * scale)), "color_follows_contrast")
-                self.assertIsNone(hit((edge - .1 * scale, fy)))
-                self.assertIsNone(hit((edge + 19 * scale, fy)))
-                self.assertIsNone(hit((fx, fy + 12 * scale)))
-                self.assertIsNone(hit((fx, fy - 12 * scale)))
-                dy = fy - middle[1]
-                self.assertAlmostEqual(g.drag_value("color_follows_contrast", 0., 0., dy, rect, scale), value)
+            x, y, width, height = box["appearance"]
+            point = (x + width + 7 * box["scale"], y + height / 2)
+            self.assertIsNone(self.tone_geometry.control_at(box, self.settings.ToneSettings(), 1, point))
+            self.assertIsNone(self.distribution_geometry.control_at(
+                box["appearance"], self.settings.AppearanceSettings(), point, box["scale"]))
 
     def test_tone_drags_use_only_the_control_axis_and_clamp_at_limits(self):
         g = self.tone_geometry
         for box in self.tone_boxes():
-            rect, scale = box["curve"], box["scale"]
+            rect = box["curve"]
             for mode in g.FIELDS:
                 low, high = (self.geometry.EXPOSURE_RANGE if mode == "exposure"
                              else self.settings.TONE_LIMITS[mode])
                 start = (low + high) * .5
-                drag = partial(g.drag_value, mode, start, rect=rect, scale=scale)
+                drag = partial(g.drag_value, mode, start, rect=rect)
                 dx, dy = (0., rect[3]) if mode in g.VERTICAL else (rect[2], 0.)
                 self.assertEqual(drag(dy, dx), start)
                 self.assertGreater(drag(dx / 10, dy / 10), start)
@@ -422,14 +405,121 @@ class GizmoGeometryTests(unittest.TestCase):
                 self.assertEqual(drag(dx, dy), high)
                 self.assertEqual(drag(-dx, -dy), low)
             maximum = self.settings.TONE_LIMITS["merged_black_level"][1]
-            self.assertAlmostEqual(g.drag_value("merged_black_level", 0., .125 * rect[2], 0.,
-                                                rect, scale), maximum / 2.)
+            self.assertAlmostEqual(g.drag_value("merged_black_level", 0., .125 * rect[2], 0., rect),
+                                   maximum / 2.)
 
     def distribution_plots(self):
         for scale in (1., 1.5, 2.):
             for width, height in ((304, 256), (1200, 900)):
                 box = self.geometry.layout("TONE", width * scale, height * scale, scale)
                 yield box["appearance"], scale
+
+    def test_follow_contours_match_tone_and_saturation_at_every_knot(self):
+        g = self.distribution_geometry
+        rect = (15., 30., 360., 210.)
+        x, y, width, height = rect
+        levels = np.array((.25, .5, .75))
+        raw = self.settings.SATURATION_AXIS_SCALE * levels / np.sqrt(1. - levels**2)
+        rays = np.column_stack((np.ones(3), raw, np.zeros(3)))
+        for follow in (-1., 0., .7, 1.):
+            tone = self.settings.ToneSettings(input_ev=(-2., 1., .5), shadow_contrast=1.,
+                                              color_follows_contrast=follow)
+            appearance = self.settings.AppearanceSettings(saturation_contrast=1.75, saturation_stops=.4)
+            grade = self.kernel.prepare(self.kernel.Settings(tone=tone, appearance=appearance))
+            curves = g.follow_contours(rect, tone, appearance)
+            self.assertIs(curves, g.follow_contours(rect, tone, appearance))
+            self.assertFalse(curves.flags.writeable)
+            self.assertTrue(np.all(np.diff(curves[..., 1], axis=1) > 0.))
+            self.assertTrue(np.all(np.diff(curves[..., 0], axis=0) > 0.))
+            self.assertAlmostEqual(curves[0, 0, 1], y)
+            self.assertAlmostEqual(curves[0, -1, 1], y + height)
+            for source, target in zip(grade.tone.source[1:], grade.tone.target[1:], strict=True):
+                samples = self.kernel.warp6.ray(rays, source * 100.)
+                moved = grade.forward_chart(samples)
+                xy = self.appearance_scope.saturation_coordinates(moved[:, 0], moved[:, 1:])
+                expected_x = x + width * np.linalg.norm(xy, axis=1)
+                expected_y = y + height * self.appearance_scope.lightness_position(
+                    target * 100., self.geometry.tone_peak_j(tone))
+                index = np.argmin(abs(curves[1, :, 1] - expected_y))
+                np.testing.assert_allclose(curves[:, index, 1], expected_y, atol=1.e-10)
+                np.testing.assert_allclose(curves[:, index, 0], expected_x, atol=1.e-10)
+            compressed = replace(appearance, saturation_knee=.1, sqrt_chroma_compression_strength=2.,
+                                 compression_slope=.5)
+            lifted = replace(tone, merged_black_level=10.)
+            np.testing.assert_array_equal(g.follow_contours(rect, lifted, compressed), curves)
+
+    def test_follow_responsive_segments_and_press_relative_drag(self):
+        g = self.distribution_geometry
+        tone = self.settings.ToneSettings(input_ev=(-2., 1., .5), shadow_contrast=1.)
+        for scale in (1., 2.):
+            rect = (15., 30., 480. * scale, 240. * scale)
+            for contrast, stops in ((1., 0.), (2., .45), (3., -1.)):
+                appearance = self.settings.AppearanceSettings(saturation_contrast=contrast,
+                                                              saturation_stops=stops)
+                center = g.follow_contours(rect, tone, appearance)[1]
+                low, high = (g.follow_contours(rect, replace(tone, color_follows_contrast=v), appearance)[1]
+                             for v in (-1., 1.))
+                span = high[:, 0] - low[:, 0]
+                mask = g.follow_responsive(rect, tone, appearance, scale)
+                self.assertFalse(mask.flags.writeable)
+                self.assertEqual(mask.shape, (len(center) - 1,))
+                self.assertTrue(np.all(np.abs(span[:-1][mask]) >= 12. * scale))
+                self.assertTrue(np.all(np.abs(span[1:][mask]) >= 12. * scale))
+                hit = partial(g.follow_hit, rect, tone, appearance, scale=scale)
+                self.assertIsNone(hit(center[0] - (0., 1.)))
+                self.assertIsNone(hit((center[-1, 0], rect[1] + rect[3])))
+                for sign in (-1., 1.):
+                    index = np.argmax(sign * span[:-1] * mask)
+                    self.assertGreater(sign * span[index], 0.)
+                    px, py = center[index]
+                    self.assertIsNone(hit((px + 4.1 * scale, py)))
+                    sample = hit((px + 3.9 * scale, py))
+                    self.assertIsNotNone(sample)
+                    np.testing.assert_allclose(g.follow_point(rect, sample, 0.), (px, py))
+                    for start in (.35, 0.):
+                        drag = partial(g.drag_follow, sample, start, rect=rect)
+                        self.assertEqual(drag(0.), start)
+                        self.assertEqual(drag(sign * rect[2]), 1.)
+                        self.assertEqual(drag(-sign * rect[2]), -1.)
+                        sx, sy = g.follow_point(rect, sample, start)
+                        for value in (-1., -.25, 0., .5, 1.):
+                            moved = replace(tone, color_follows_contrast=value)
+                            tx, ty = g.follow_contours(rect, moved, appearance)[1, index]
+                            self.assertAlmostEqual(ty, sy)
+                            self.assertAlmostEqual(drag(tx - sx), value)
+
+    def test_follow_grip_tracks_steep_segments_in_wide_plots(self):
+        g = self.distribution_geometry
+        rect = (15., 30., 1024., 82.)
+        for ev, tangent, shadow in (((7.85, -.149, -2.29), 4., 2.), ((-4.3, -8.9, 3.3), -4., -2.),
+                                    ((-4., 1.99, -2.29), 4., 2.)):
+            for follow in (-1., 1.):
+                tone = self.settings.ToneSettings(input_ev=ev, tone_tangent_stops=tangent,
+                                                  shadow_contrast=shadow, color_follows_contrast=follow)
+                appearance = self.settings.AppearanceSettings(saturation_contrast=4., saturation_stops=.25)
+                center = g.follow_contours(rect, tone, appearance)[1]
+                active = g.follow_responsive(rect, tone, appearance, 1.)
+                steep = active & (np.abs(np.diff(center[:, 0])) > 1.)
+                errors = []
+                for midpoint in (center[:-1][steep] + center[1:][steep]) * .5:
+                    sample = g.follow_hit(rect, tone, appearance, midpoint, 1.)
+                    errors.append(math.dist(g.follow_point(rect, sample, follow), midpoint))
+                with self.subTest(ev=ev, follow=follow):
+                    self.assertTrue(errors)
+                    self.assertLess(max(errors), .25)
+
+    def test_flat_and_insensitive_follow_contours_leave_regions_available(self):
+        g = self.distribution_geometry
+        for rect, scale in self.distribution_plots():
+            for ev in (0., 1.e-6):
+                tone = self.settings.ToneSettings(input_ev=(ev, 0., 0.), color_follows_contrast=1.)
+                appearance = self.settings.AppearanceSettings(saturation_stops=-.5)
+                curves = g.follow_contours(rect, tone, appearance)
+                if ev == 0.:
+                    for curve, mark in zip(curves, g.contrast_samples(rect, appearance), strict=True):
+                        np.testing.assert_allclose(curve[:, 0], mark[0])
+                self.assertFalse(g.follow_responsive(rect, tone, appearance, scale).any())
+                self.assertIsNone(g.follow_hit(rect, tone, appearance, curves[1, len(curves[1]) // 2], scale))
 
     def test_distribution_regions_follow_the_knee_and_the_mapped_pivot(self):
         g = self.distribution_geometry
@@ -581,8 +671,9 @@ class GizmoGeometryTests(unittest.TestCase):
         display = self.display
         settings = self.kernel.Settings()
         box = self.geometry.layout("TONE", 1200, 900)
-        with (patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(), _text=Mock(),
-                             _contrast_caps=Mock(), _follow_tab=Mock(), _black_disc=Mock(),
+        with (patch.dict(sys.modules, gpu=Mock()),
+              patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(), _text=Mock(),
+                             _contrast_caps=Mock(), _draw_follow_contours=Mock(), _black_disc=Mock(),
                              _draw_tone_legend=Mock(), _warp_slider=Mock(), _exposure_slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
             g = self.distribution_geometry
@@ -600,10 +691,10 @@ class GizmoGeometryTests(unittest.TestCase):
                     display._fill.assert_any_call(g.region(box["appearance"], settings.appearance, mode),
                                                   display._PALETTE["plot_highlight"])
                 caps = g.contrast_handles(box["appearance"], settings.appearance, 1.)
-                follow = self.tone_geometry.follow_point(box, 0.)
+                display._draw_follow_contours.assert_called_with(
+                    box["appearance"], 1., settings.tone, settings.appearance, mode == "color_follows_contrast", None)
                 black = self.tone_geometry.black_point(box["curve"], 0.)
                 for icon, point, active in ((display._contrast_caps, caps, mode in g.CONTRAST_HANDLES),
-                                            (display._follow_tab, follow, mode == "color_follows_contrast"),
                                             (display._black_disc, black, mode == "merged_black_level")):
                     icon.assert_called_with(point, display._PALETTE["orange" if active else "ivory"], 1.)
             display._draw_tone_legend.assert_not_called()
@@ -616,7 +707,7 @@ class GizmoGeometryTests(unittest.TestCase):
         display = self.display
         blf = Mock()
         with (patch.dict(sys.modules, blf=blf),
-              patch.multiple(display, _contrast_caps=Mock(), _follow_tab=Mock(), _black_disc=Mock(), _text=Mock())):
+              patch.multiple(display, _contrast_caps=Mock(), _follow_icon=Mock(), _black_disc=Mock(), _text=Mock())):
             for box in self.tone_boxes():
                 scale = box["scale"]
                 x, y, width, height = box["tone_readout"]
@@ -635,7 +726,7 @@ class GizmoGeometryTests(unittest.TestCase):
                             tr("property.merged_black_level"),
                         ])
                         centers = (display._contrast_caps.call_args.args[0][1],
-                                   display._follow_tab.call_args.args[0], display._black_disc.call_args.args[0])
+                                   display._follow_icon.call_args.args[0], display._black_disc.call_args.args[0])
                         last = x
                         for (cx, cy), (_, tx, ty, size, _, w) in zip(centers, labels, strict=True):
                             self.assertLess(last, cx)

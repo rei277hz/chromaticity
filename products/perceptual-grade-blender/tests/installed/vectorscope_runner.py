@@ -167,9 +167,9 @@ draw_tone = vectorscope_ui.display._draw_tone
 
 
 def track_tone_draw(box, state, key, linear, tone, appearance, selected, active_control,
-                    tone_pointer=None):
+                    tone_pointer=None, follow_sample=None):
     draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
-              tone_pointer=tone_pointer)
+              tone_pointer=tone_pointer, follow_sample=follow_sample)
     if state is not None and state.status == "current" and state.tone_histogram is not None:
         report["tone_gizmo_drawn"] = True
 
@@ -499,15 +499,6 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         color = display._PALETTE["orange" if highlighted else "ivory"][:3]
         return np.max(np.abs(patch - color), axis=-1) < .1
 
-    # The tab sits outside the plot and has a dark chevron in each half.
-    ax, ay, aw, ah = box["appearance"]
-    x, y = map(round, geometry.follow_point(box, tone.color_follows_contrast))
-    assert x == round(ax + aw + 7)
-    tab = rgb[y - 7:y + 7, x - 5:x + 5]
-    for half in np.split(tab, 2):
-        assert colored(half, active == "color_follows_contrast").sum() > 30
-        assert half[..., 0].min() < .4
-
     # Black Level has a dark center, a bright rim and two separate arrows.
     x, y = map(round, geometry.black_point(box["curve"], tone.merged_black_level))
     assert rgb[y - 3:y + 3, x - 3:x + 3].max() < .2
@@ -516,6 +507,7 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         assert colored(patch, active == "merged_black_level").any(), (active, dx, dy)
 
     # Both cap faces and the span stay visible when only one end is active.
+    _, ay, _, ah = box["appearance"]
     controls = display.distribution_geometry
     points = controls.contrast_handles(box["appearance"], appearance, box["scale"])
     if appearance.saturation_contrast == 1.:
@@ -535,6 +527,60 @@ def check_tone_handles(rgb, box, tone, appearance, active):
             assert rgb[y - 2:y + 2, x - 1:x + 1].max() > .3, (active, x)
 
 
+def follow_row(rect, tone, lightness):
+    return round(rect[1] + rect[3] * appearance_scope.lightness_position(lightness, tone_scope.peak_j(tone)))
+
+
+def check_follow_pixels(surface, framebuffer, key, box, settings):
+    """Verify that both bends and the two hover-only contours reach the framebuffer."""
+    display = vectorscope_ui.display
+    geometry = display.distribution_geometry
+    rect = box["appearance"]
+    tone = replace(settings.tone, input_ev=(0., 1.5, 2.), color_follows_contrast=.75)
+    appearance = replace(settings.appearance, saturation_stops=.25, saturation_knee=.95)
+    curves = geometry.follow_contours(rect, tone, appearance)
+    marks = geometry.contrast_samples(rect, appearance)
+    pivot = marks[1][0]
+    middle = follow_row(rect, tone, 75.)
+    center = curves[1]
+    point = np.interp(middle, center[:, 1], center[:, 0]), middle
+    hover = geometry.follow_hit(rect, tone, appearance, point, box["scale"])
+    assert hover is not None
+
+    def render(active, sample):
+        framebuffer.clear(color=(0., 0., 0., 1.))
+        display.draw(surface, box, None, key, "TONE", settings.linear, tone, appearance, 1, active,
+                     follow_sample=sample)
+        pixels = framebuffer.read_color(0, 0, surface.width, surface.height, 4, 0, "FLOAT")
+        return np.asarray(pixels).reshape(surface.height, surface.width, 4)[..., :3].copy()
+
+    idle = render(None, None)
+    active = render("color_follows_contrast", hover)
+    # At this bend the three zero positions sit clear of all the moving lines.
+    for mark, _ in marks:
+        x = round(mark)
+        patch = (active - idle)[middle - 12:middle + 12, x - 2:x + 2]
+        lit = patch.max(axis=(1, 2)) > .05
+        assert lit.any() and not lit.all(), ("Expected a dashed zero guide", x, lit)
+        assert patch.max() < .5, ("Zero guide should remain translucent", x, patch.max())
+    for dx in (-7, 7):
+        x = round(point[0]) + dx
+        grip = active[middle - 2:middle + 2, x - 2:x + 2]
+        assert (grip[..., 0] - grip[..., 2]).max() > .4, ("Missing drag indicator", dx)
+    for y, sign in ((middle, 1), (follow_row(rect, tone, 145.), -1)):
+        for i, curve in enumerate(curves):
+            x = round(np.interp(y, curve[:, 1], curve[:, 0]))
+            before = idle[y - 3:y + 3, x - 3:x + 3]
+            after = active[y - 3:y + 3, x - 3:x + 3]
+            if i == 1:
+                assert sign * (x - pivot) > 5, (x, y, pivot)
+                assert before.max() > .3, ("Missing idle contour", x, y)
+                assert (after[..., 0] - after[..., 2]).max() > .4, ("Missing active contour", x, y)
+            else:
+                assert (after - before).max() > .05, ("Missing side contour", i, x, y)
+    report["follow_contour_pixels"] = True
+
+
 def check_tone_pixels():
     """Check the idle key, active readouts, and handles even at high saturation."""
     import blf
@@ -544,6 +590,8 @@ def check_tone_pixels():
     for width, height in ((604, 412), (304, 256)):
         box = vectorscope_ui.editor.geometry.layout("TONE", width, height)
         with offscreen_plot(width, height) as (surface, framebuffer, key):
+            if width == 604:
+                check_follow_pixels(surface, framebuffer, key, box, settings)
             for active, tone, appearance in (
                     (None, settings.tone, settings.appearance),
                     ("contrast_left", settings.tone, settings.appearance),
@@ -551,7 +599,8 @@ def check_tone_pixels():
                     ("contrast_left", settings.tone, replace(settings.appearance, saturation_stops=2.,
                                                               saturation_contrast=.1)),
                     ("compression", settings.tone, replace(settings.appearance, compression_slope=.5)),
-                    ("color_follows_contrast", replace(settings.tone, color_follows_contrast=.5), settings.appearance),
+                    ("color_follows_contrast", replace(settings.tone, input_ev=(0., 1.5, 2.),
+                                                        color_follows_contrast=.5), settings.appearance),
                     ("merged_black_level", replace(settings.tone, merged_black_level=12.), settings.appearance)):
                 framebuffer.clear(color=(0., 0., 0., 1.))
                 display.draw(surface, box, None, key, "TONE", settings.linear, tone, appearance, 1, active)
@@ -906,7 +955,7 @@ def exercise_gizmo_controls():
     adjusted = yield from pointer.drag_control("curve", grade, (-20, 0), cancel=True)
     assert adjusted.tone.input_nits[2] < baseline.tone.input_nits[2]
     assert adjusted.tone.input_nits[:2] == baseline.tone.input_nits[:2]
-    for field in ("tone_tangent_stops", "shadow_contrast", "color_follows_contrast", "merged_black_level"):
+    for field in ("tone_tangent_stops", "shadow_contrast", "merged_black_level"):
         assert field not in box
         horizontal = field == "merged_black_level"
         start = yield from pointer.hover_tone_control(field, grade, "SCROLL_X" if horizontal else "SCROLL_Y")
@@ -914,7 +963,7 @@ def exercise_gizmo_controls():
         adjusted = yield from pointer.drag_control(field, grade, delta, cancel=True, start=start)
         value = getattr(adjusted.tone, field)
         assert value > getattr(baseline.tone, field)
-        if field in {"color_follows_contrast", "merged_black_level"}:
+        if horizontal:
             moved = pointer.tone_point(box, field, adjusted)
             travel = [round(v + d) - round(v) for v, d in zip(start, delta)]
             np.testing.assert_allclose(np.subtract(moved, start), travel, atol=1e-4)
@@ -924,6 +973,7 @@ def exercise_gizmo_controls():
     yield from exercise_tangent_reset()
     yield from exercise_saturation_knee()
     yield from exercise_distribution_controls()
+    yield from exercise_follow_contour()
     grade.input_highlights_ev = 1.
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
@@ -1131,7 +1181,7 @@ def exercise_saturation_marks():
         point = x + fraction * width, y + height / 2
         yield from pointer.move_to(point)
         settings = pointer.settings(grade)
-        active = vectorscope_ui._interaction.active_tone_control(key, box, settings.tone, settings.appearance)
+        active, _ = vectorscope_ui._interaction.active_tone_feedback(key, box, settings.tone, settings.appearance)
         assert active == mode, (knee, fraction, active)
         yield from pointer.press_at(point, mode or "body", grade)
         pointer.event_at("LEFTMOUSE", "RELEASE", point)
@@ -1219,8 +1269,8 @@ def exercise_distribution_controls():
     start = x + .375 * width, y + height * .5
     yield from pointer.move_to(start)
     key = vectorscope_ui.editor.key(window, area)
-    assert vectorscope_ui._interaction.active_tone_control(
-        key, box, before.tone, before.appearance) == "compression"
+    assert vectorscope_ui._interaction.active_tone_feedback(
+        key, box, before.tone, before.appearance) == ("compression", None)
     yield from pointer.press_at(start, "compression", grade)
     end = start[0] - 12, start[1] + 12
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
@@ -1241,6 +1291,69 @@ def exercise_distribution_controls():
     grade.compression_slope = original.appearance.compression_slope
     grade.saturation_knee = original.appearance.saturation_knee
     report["appearance_distribution_reset_and_cancel"] = True
+
+
+def exercise_follow_contour():
+    """Pull the same contour right where positive Follow has opposite effects."""
+    interaction = vectorscope_ui._interaction
+    key = vectorscope_ui.editor.key(window, area)
+    box = pointer.box()
+    rect, scale = box["appearance"], box["scale"]
+    original = pointer.settings(grade)
+    center = rect[0] + .5 * rect[2]
+    middle = follow_row(rect, original.tone, 75.)
+    start = round(center + 2 * scale), middle
+
+    # A flat tone response leaves the ordinary region gesture available.
+    grade.saturation_knee = .25
+    yield from pointer.press_at(start, "compression", grade)
+    pointer.event_at("LEFTMOUSE", "RELEASE", start)
+    grade.input_midtones_ev = 1.5
+    grade.input_highlights_ev = 2.
+    grade.saturation_knee = .5
+    yield from pointer.press_at(start, "saturation_knee", grade)
+    pointer.event_at("LEFTMOUSE", "RELEASE", start)
+    grade.saturation_knee = .35
+    before = pointer.settings(grade)
+    field = "color_follows_contrast"
+    for fraction, region in ((.25, "saturation_stops"), (.75, "compression")):
+        point = rect[0] + fraction * rect[2], middle
+        yield from pointer.press_at(point, region, grade)
+        pointer.event_at("LEFTMOUSE", "RELEASE", point)
+    dx = round(8 * scale)
+    high = follow_row(rect, before.tone, 145.)
+    for y, other_y, sign in ((middle, high, 1), (high, middle, -1)):
+        start = round(center + 2 * scale), y
+        yield from pointer.move_to(start)
+        active, sample = interaction.active_tone_feedback(key, box, before.tone, before.appearance)
+        assert active == field and sample is not None, (active, sample)
+        assert interaction.hover_cursors[key[0]][1] == "SCROLL_X"
+        yield from pointer.press_at(start, field, grade)
+        # Crossing the other bend must neither start a gesture nor switch its direction.
+        pointer.event_at("MOUSEMOVE", "NOTHING", (start[0], other_y))
+        assert nodes._gesture_token(key[0]) is None and pointer.settings(grade) == before
+        end = start[0] + dx, other_y
+        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        moved = pointer.settings(grade)
+        value = moved.tone.color_follows_contrast
+        assert 0. < sign * value < 1., (start, end, value)
+        assert moved == replace(before, tone=replace(before.tone, color_follows_contrast=value))
+        assert interaction.active_tone_feedback(key, box, moved.tone, moved.appearance) == (field, sample)
+        controls = vectorscope_ui.display.distribution_geometry
+        curve = controls.follow_contours(rect, moved.tone, moved.appearance)[1]
+        assert abs(np.interp(y, curve[:, 1], curve[:, 0]) - center - dx) < .5
+        pointer.reset_drag_at(end)
+        assert pointer.settings(grade) == before
+        pointer.event_at("MOUSEMOVE", "NOTHING", start)
+        assert sign * grade.color_follows_contrast < 0.
+        pointer.event_at("ESC", "PRESS", start)
+        pointer.event_at("ESC", "RELEASE", start)
+        pointer.event_at("LEFTMOUSE", "RELEASE", start)
+        assert pointer.settings(grade) == before
+    grade.input_midtones_ev, grade.input_highlights_ev = original.tone.input_ev[1:]
+    grade.saturation_knee = original.appearance.saturation_knee
+    assert pointer.settings(grade) == original
+    report["follow_contour_drag_reset_cancel"] = True
 
 
 def exercise_drags():
@@ -1373,15 +1486,20 @@ def exercise_drags():
             ("shadow_contrast", (0, 12), ("shadow_contrast",)),
             ("tone_tangent_stops", (0, 12), ("tone_tangent_stops",)),
             ("merged_black_level", (12, 0), ("merged_black_level",)),
-            ("color_follows_contrast", (0, 12), ("color_follows_contrast",))):
+            ("color_follows_contrast", (12, 0), ("color_follows_contrast",))):
         tone_node = restored_tree.nodes[NODE_NAME]
+        start = None
+        if control == "color_follows_contrast":
+            tone_node.input_midtones_ev = 1.5
+            rect = pointer.box()["appearance"]
+            start = rect[0] + rect[2] * .5, follow_row(rect, pointer.settings(tone_node).tone, 75.)
         before = pointer.settings(tone_node)
         previous = {field: getattr(tone_node, field) for field in fields}
         press_frame = window.scene.frame_current + window.scene.frame_subframe
         assert window.scene.tool_settings.use_keyframe_insert_auto
         with bpy.context.temp_override(window=window, area=area, region=region):
             assert bpy.ops.ed.undo_push(message=f"Before {control} Auto Key") == {"FINISHED"}
-        yield from pointer.drag_control(control, tone_node, delta)
+        yield from pointer.drag_control(control, tone_node, delta, start=start)
         changes = {field: getattr(tone_node, field) for field in fields}
         assert all(changes[field] != previous[field] for field in fields)
         assert keyframes(restored_tree) == {
@@ -1393,6 +1511,8 @@ def exercise_drags():
         assert pointer.settings(restored_tree.nodes[NODE_NAME]) == before
         assert not keyframes(restored_tree), "Undo left Tone Auto Key data behind"
         assert vectorscope_ui._editors[gizmo_key].stage == "TONE"
+        if control == "color_follows_contrast":
+            restored_tree.nodes[NODE_NAME].input_midtones_ev = baseline.tone.input_ev[1]
         case = fields[0] if len(fields) == 1 else "compression_pair"
         report[case + "_autokey_undo"] = True
 

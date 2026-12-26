@@ -187,7 +187,7 @@
   "property.shadow_contrast": "Shadow Contrast",
   "tooltip.shadow_contrast": "Adjust the tone slope at the Shadows anchor in stops. +1 doubles the slope.",
   "property.color_follows_contrast": "Color Follows Contrast",
-  "tooltip.color_follows_contrast": "Set how strongly saturation follows local tone contrast, in stops. Positive values boost color where contrast rises and reduce it where contrast falls.",
+  "tooltip.color_follows_contrast": "Set how strongly saturation follows local tone contrast, in stops. Positive values boost color where contrast rises and reduce it where contrast falls. In Appearance Distribution, drag a bright section of the center contour sideways.",
   "property.merged_black_level": "Black Level",
   "tooltip.merged_black_level": "Raise black in J_A units. The effect fades out at the 50.75-nit midtone anchor.",
   "property.saturation_stops": "Saturation",

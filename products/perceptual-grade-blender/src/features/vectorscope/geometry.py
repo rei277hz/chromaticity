@@ -226,9 +226,9 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
                                   py + 28 * scale, button_width, 22 * scale),
         })
     else:
-        # Leave space between plots for Follow and the curve's y-axis labels.
+        # Keep the outer Saturation Contrast cap clear of the curve's y-axis labels.
         appearance_x = inner_x + 26 * scale
-        gap = 46 * scale
+        gap = 34 * scale
         inner_right = inner_x + inner_width
         curve_right = inner_right - 6 * scale
         plot_width = curve_right - appearance_x - gap

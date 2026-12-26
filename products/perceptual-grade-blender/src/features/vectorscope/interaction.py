@@ -30,7 +30,7 @@ _POINTER_MOVES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
 _TABS = ("linear_tab", "warp_tab", "tone_tab", "output_tab")
 _OUTPUT_BUTTONS = ("limit_to_gamut", "affected_only")
 _BUTTONS = {"close", *_TABS, *_OUTPUT_BUTTONS}
-_TONE_CONTROLS = {"curve", *tone_geometry.FIELDS, *distribution_geometry.FIELDS}
+_TONE_CONTROLS = {"curve", "color_follows_contrast", *tone_geometry.FIELDS, *distribution_geometry.FIELDS}
 _WARP_FAMILIES = {
     "radial": ("warp_radial_density", "warp_radial_hue_offset"),
     "midpoint": ("warp_midpoint_density", "warp_midpoint_hue"),
@@ -65,6 +65,7 @@ class _WhiteControl:
 class _ControlHit:
     mode: str
     fields: tuple[str, ...] = ()
+    follow_sample: distribution_geometry.FollowSample | None = None
 
 
 @dataclass
@@ -88,15 +89,20 @@ class _Drag:
     warp_origin: object | None = None
     output_space: str | None = None
     limit_ray: str | None = None
+    follow_sample: distribution_geometry.FollowSample | None = None
 
 
 def _tone_hit(box, tone, appearance, selected, point):
-    # Follow touches the right border, leaving the whole plot interior
-    # available for compression even when the knee is at its upper limit.
     field = tone_geometry.control_at(box, tone, selected, point)
     if field is not None:
         return _ControlHit("curve" if field in TONE_LEVEL_FIELDS else field, (field,))
-    mode = distribution_geometry.control_at(box["appearance"], appearance, point, box["scale"])
+    rect, scale = box["appearance"], box["scale"]
+    mode = distribution_geometry.control_at(rect, appearance, point, scale)
+    # Only background regions and the gap can yield to the center contour.
+    if mode in (None, "saturation_stops", "compression"):
+        sample = distribution_geometry.follow_hit(rect, tone, appearance, point, scale)
+        if sample is not None:
+            return _ControlHit("color_follows_contrast", ("color_follows_contrast",), sample)
     if mode is not None:
         return _ControlHit(mode, distribution_geometry.FIELDS[mode])
     return None
@@ -170,18 +176,20 @@ class Interaction:
             pass
         return None
 
-    def active_tone_control(self, key, box, tone, appearance):
+    def active_tone_feedback(self, key, box, tone, appearance):
+        """Use the pressed contour sample throughout a drag, even across other controls."""
         control = self.drags.get(key[0])
         if control is None:
             point = self.hover_point(key)
             if point is None:
-                return None
+                return None, None
             control = _tone_hit(box, tone, appearance, self.editors[key].tone_anchor, point)
         elif control.key != key:
-            return None
+            return None, None
         if control is None or control.mode not in _TONE_CONTROLS:
-            return None
-        return control.fields[0] if control.mode == "curve" else control.mode
+            return None, None
+        mode = control.fields[0] if control.mode == "curve" else control.mode
+        return mode, control.follow_sample
 
     def active_output_control(self, key, box, space, settings):
         if not settings.limit_to_gamut:
@@ -482,6 +490,7 @@ class Interaction:
         return _Drag(key, editor.binding(node), frame, mode, rect, origin, box["scale"],
                      self.editors[key].stage,
                      fields, values, white, chart_origin=chart_origin,
+                     follow_sample=hit.follow_sample,
                      output_space=output_space, limit_ray=limit_ray,
                      warp_origin=self.callbacks.warp_origin(node) if self._warp_shape(mode, fields) else None,
                      panel_position=self.editors[key].position if mode == "header" or resizing else None,
@@ -601,6 +610,8 @@ class Interaction:
             response = AW * (level / 100.) ** (1. / GAMMA) / 3.05
             nits = REFERENCE / FL * (27.13 * response / (400. - response)) ** (1. / .42)
             return (math.log2(nits / dest),)
+        if drag.follow_sample is not None:
+            return (distribution_geometry.drag_follow(drag.follow_sample, drag.values[0], dx, drag.rect),)
         if drag.mode in distribution_geometry.FIELDS:
             stops = (self.callbacks.appearance_settings(node).saturation_stops
                      if drag.mode in distribution_geometry.CONTRAST_HANDLES else 0.)
@@ -615,7 +626,7 @@ class Interaction:
             sign = geometry.BALANCE_SIGNS[drag.mode.removeprefix("balance_")]
             value = drag.values[0] + sign * dy / drag.rect[3] * (high - low)
             return (min(high, max(low, value)),)
-        return (tone_geometry.drag_value(drag.mode, drag.values[0], dx, dy, drag.rect, drag.scale),)
+        return (tone_geometry.drag_value(drag.mode, drag.values[0], dx, dy, drag.rect),)
 
     @staticmethod
     def _warp_shape(mode, fields):

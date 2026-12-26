@@ -1,4 +1,4 @@
-"""Shared screen geometry for the Tone spline, Black Level and Follow."""
+"""Shared screen geometry for the Tone spline and Black Level."""
 
 from functools import lru_cache
 import math
@@ -10,9 +10,8 @@ from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from . import geometry
 
 
-VERTICAL = frozenset(("tone_tangent_stops", "shadow_contrast", "color_follows_contrast"))
+VERTICAL = frozenset(("tone_tangent_stops", "shadow_contrast"))
 FIELDS = VERTICAL | {"merged_black_level", "exposure"}
-_FOLLOW_PADDING = 9.
 _BLACK_TRAVEL = .25
 
 
@@ -20,17 +19,6 @@ def black_point(rect, value):
     x, y, width, height = rect
     fraction = value / LIMITS["merged_black_level"][1]
     return x + width * _BLACK_TRAVEL * fraction, y + .75 * height
-
-
-def follow_point(box, value):
-    """Center the tab against the outside of Appearance Distribution."""
-    x, y, width, height = box["appearance"]
-    scale = box["scale"]
-    padding = _FOLLOW_PADDING * scale
-    low, high = LIMITS["color_follows_contrast"]
-    fraction = (value - low) / (high - low)
-    center = y + padding + fraction * (height - 2 * padding)
-    return x + width + 7 * scale, center
 
 
 @lru_cache(maxsize=8)
@@ -65,12 +53,6 @@ def nearest_segment(curves, point, *, tangent_only=False):
 
 def control_at(box, tone, selected, point):
     scale = box["scale"]
-    appearance = box["appearance"]
-    edge = appearance[0] + appearance[2]
-    if edge <= point[0] <= edge + 18 * scale:
-        _, center = follow_point(box, tone.color_follows_contrast)
-        if center - 11 * scale <= point[1] <= center + 11 * scale:
-            return "color_follows_contrast"
     rect = box["curve"]
     x, y, width, height = rect
     # At zero lift the left arrow extends beyond the curve's usual hit padding.
@@ -99,15 +81,15 @@ def control_at(box, tone, selected, point):
     return "exposure" if geometry.contains(rect, point) else None
 
 
-def drag_value(mode, value, dx, dy, rect, scale):
+def drag_value(mode, value, dx, dy, rect):
     """Map press-relative travel through the same ranges as the visible handles."""
     low, high = LIMITS[mode]
     if mode == "merged_black_level":
         fraction = dx / (rect[2] * _BLACK_TRAVEL)
-    elif mode == "color_follows_contrast":
-        fraction = dy / (rect[3] - 2 * _FOLLOW_PADDING * scale)
     elif mode in VERTICAL:
         fraction = dy / rect[3]
-    else:
+    elif mode == "exposure":
         fraction = dx / rect[2]
+    else:
+        raise ValueError("Unknown Tone Curve control")
     return min(high, max(low, value + fraction * (high - low)))

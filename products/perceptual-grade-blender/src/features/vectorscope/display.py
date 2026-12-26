@@ -142,7 +142,13 @@ def _lines(points, color, width=1., *, cache=None):
     shader.uniform_float("color", color)
     batch = _BATCHES.get(cache) if cache is not None else None
     if batch is None:
-        batch = batch_for_shader(shader, "LINES", {"pos": [(*point, 0.) for point in points]})
+        if isinstance(points, np.ndarray):
+            # Keep sampled curves in packed arrays all the way to the GPU.
+            positions = np.zeros((len(points), 3), dtype=np.float32)
+            positions[:, :2] = points
+        else:
+            positions = [(*point, 0.) for point in points]
+        batch = batch_for_shader(shader, "LINES", {"pos": positions})
         if cache is not None:
             _remember_batch(cache, batch)
     batch.draw(shader)
@@ -281,15 +287,26 @@ def _contrast_caps(points, color, scale):
         _fill_polygon(((x, y - r), (x + r, y), (x, y + r), (x - r, y)), _PALETTE[tint])
 
 
-def _follow_tab(center, color, scale):
-    _handle_face(center, 14, 18, color, scale)
+def _follow_icon(center, color, scale):
+    """A miniature bent contour in the Tone legend."""
     x, y = center
-    chevrons = []
-    for dy in (-scale, scale):
-        tip = x, y + 5 * dy
-        chevrons.extend(((x - 3.5 * scale, y + 1.75 * dy), tip,
-                         tip, (x + 3.5 * scale, y + 1.75 * dy)))
-    _lines(chevrons, _PALETTE["ink"], 1.8 * scale)
+    points = [(x + dx * scale, y + dy * scale) for dx, dy in
+              ((0, -5), (-3, -4), (-3, -2), (3, 2), (3, 4), (0, 5))]
+    _lines([p for pair in zip(points, points[1:]) for p in pair], color, 1.6 * scale)
+
+
+def _follow_grip(rect, point, scale):
+    """Bracket the held lightness on the center contour with outward chevrons."""
+    x, y = point
+    left, bottom, width, height = rect
+    arms = []
+    for dx in (-scale, scale):
+        tip = x + 8 * dx, y
+        if left <= tip[0] <= left + width:
+            arms.extend(((x + 5 * dx, max(bottom, y - 3 * scale)), tip,
+                         tip, (x + 5 * dx, min(bottom + height, y + 3 * scale))))
+    _lines(arms, _PALETTE["ink"], 3.5 * scale)
+    _lines(arms, _PALETTE["orange"], 2 * scale)
 
 
 def _black_disc(center, color, scale):
@@ -391,8 +408,45 @@ def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_con
           8 * scale, _PALETTE["muted"], width, align=.5)
 
 
-def _draw_appearance(box, state, key, peak_j, appearance_settings, active_control):
+def _draw_follow_contours(rect, scale, tone, appearance, active, sample):
+    curves = distribution_geometry.follow_contours(rect, tone, appearance)
+    center = curves[1]
+    segments = np.stack((center[:-1], center[1:]), axis=1)
+    key = (rect, tone, appearance)
+    ivory = _PALETTE["ivory"][:3]
+    if active:
+        # Align the zero-Follow references with the samples underneath the offset caps.
+        marks = distribution_geometry.contrast_samples(rect, appearance)
+        _, bottom, _, height = rect
+        count = max(1, round(height / (8 * scale)))
+        dashes = ((x, bottom + height * i / (2 * count))
+                  for x, _ in marks for i in range(2 * count))
+        _lines(dashes, (*ivory, .40), scale, cache=("follow zero", rect, marks, count))
+        sides = curves[::2]
+        strokes = np.stack((sides[:, :-1], sides[:, 1:]), axis=2)
+        _lines(strokes.reshape(-1, 2), (*ivory, .62), 1.2 * scale, cache=("follow sides", key))
+
+    stroke = segments.reshape(-1, 2)
+    _lines(stroke, (*_PALETTE["ink"][:3], .52), (4 if active else 3) * scale,
+           cache=("follow center", key))
+    if active:
+        _lines(stroke, _PALETTE["orange"], 2 * scale, cache=("follow center", key))
+        if sample is not None:
+            point = distribution_geometry.follow_point(rect, sample, tone.color_follows_contrast)
+            _follow_grip(rect, point, scale)
+    else:
+        _lines(stroke, (*ivory, .45), scale, cache=("follow center", key))
+        responsive = distribution_geometry.follow_responsive(rect, tone, appearance, scale)
+        if responsive.any():
+            _lines(segments[responsive].reshape(-1, 2), (*ivory, .9), 1.5 * scale,
+                   cache=("follow responsive", key, scale))
+
+
+def _draw_appearance(box, state, key, tone, appearance_settings, active_control, follow_sample):
+    import gpu
+
     rect, scale = box["appearance"], box["scale"]
+    peak_j = _tone_peak_j(tone)
     x, y, width, height = rect
     top, right = y + height, x + width
     left = box["rect"][0] + 12 * scale
@@ -428,6 +482,14 @@ def _draw_appearance(box, state, key, peak_j, appearance_settings, active_contro
         distribution = appearance_scope.rescale(distribution, peak_j)
         _draw_trace(rect, distribution.rgba, (key, "appearance"), additive=False)
 
+    # Drawing text can disable blending. Restore it for the faint guides.
+    blend = gpu.state.blend_get()
+    try:
+        gpu.state.blend_set("ALPHA")
+        _draw_follow_contours(rect, scale, tone, appearance_settings,
+                              active_control == "color_follows_contrast", follow_sample)
+    finally:
+        gpu.state.blend_set(blend)
     _lines(((x, y), (x, top), (x, y), (right, y), (x, top), (right, top),
             (right, top), (right, y)), _PALETTE["outline"], scale,
            cache=("appearance outline", rect))
@@ -496,7 +558,7 @@ def _tone_readout(mode, linear, tone, appearance):
         return f"{tr('property.exposure')}  {linear.exposure:+.2f} EV"
     if mode == "merged_black_level":
         return f"{tr('property.merged_black_level')}  {tone.merged_black_level:.3f} Jₐ"
-    if mode in tone_geometry.VERTICAL:
+    if mode in tone_geometry.VERTICAL or mode == "color_follows_contrast":
         prefix = "property." if mode == "color_follows_contrast" else "gizmo."
         return tr("gizmo.stops", name=tr(prefix + mode), value=f"{getattr(tone, mode):+.3f}")
     return None
@@ -531,18 +593,17 @@ def _draw_tone_legend(rect, scale):
     tint = _PALETTE["ivory"]
     span = 8 * scale
     _contrast_caps(((pivot[0] - span, cy), pivot, (pivot[0] + span, cy)), tint, .6 * scale)
-    _follow_tab(follow, tint, .6 * scale)
+    _follow_icon(follow, tint, scale)
     _black_disc(black, tint, .6 * scale)
 
 
-def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control, tone_pointer=None):
+def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
+               tone_pointer=None, follow_sample=None):
     scale = box["scale"]
     model = _tone_model(tone)
     peak_j = _tone_peak_j(tone)
     histogram = None if state is None else state.tone_histogram
-    _draw_appearance(box, state, key, peak_j, appearance, active_control)
-    _follow_tab(tone_geometry.follow_point(box, tone.color_follows_contrast),
-                _PALETTE["orange" if active_control == "color_follows_contrast" else "ivory"], scale)
+    _draw_appearance(box, state, key, tone, appearance, active_control, follow_sample)
     _draw_tone_curve(box["curve"], model, histogram, selected, scale, peak_j,
                      active_control, tone_pointer)
     tx, ty, tw, _ = box["curve_title"]
@@ -808,7 +869,7 @@ def _draw_status(box, state):
 
 def draw(region, box, state, key, stage, linear, tone, appearance, selected, active_control,
          warp=None, toning=None, warp_tone=5, warp_anchor=None, warp_family="radial",
-         output=None, output_only=False, tone_pointer=None):
+         output=None, output_only=False, tone_pointer=None, follow_sample=None):
     """Draw only the supplied view, with GPU state restored on exit."""
     import gpu
     from mathutils import Matrix
@@ -834,7 +895,7 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
                 _draw_output(box, state, key, output, active_control)
             else:
                 _draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
-                           tone_pointer)
+                           tone_pointer, follow_sample)
             _draw_status(box, state)
     finally:
         gpu.state.blend_set(blend)
@@ -854,6 +915,7 @@ def reset():
     _BATCHES.clear()
     _tone_model.cache_clear()
     tone_geometry.segments.cache_clear()
+    distribution_geometry.clear_follow_cache()
     appearance_scope.rescale.cache_clear()
 
 

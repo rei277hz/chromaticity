@@ -26,8 +26,8 @@ of 1,000 nits. Higher source values keep their EV offset and appear at the
 right edge. The SDR/HDR bars split at input lightness 1. The histogram
 shows alpha-weighted lightness from the final Grade result.
 
-The legend below the plots identifies three ivory handles. Drag the
-handles directly on the diagrams. Hovering over a handle turns it orange.
+The legend below the plots identifies the ivory controls. Drag them
+directly on the diagrams. Hovering over a control turns it orange.
 Hovering over any control replaces the legend with its name and value.
 The control you grab stays active throughout the drag. Use the sidebar
 for numeric entry.
@@ -38,7 +38,7 @@ for numeric entry.
 | Curve between Shadows and Midtones | Drag up to increase **Shadow Slope** (Shadow Contrast in the sidebar) or down to decrease it. |
 | Other curve segments | Drag up to increase **Tangent** or down to decrease it. Tangent has no effect where adjoining slopes are equal. |
 | Black disc between two arrows three quarters up the Tone Curve | Drag right to raise **Black Level** or left to lower it. The disc travels from the left edge to a quarter of the way across the plot. |
-| Tab with up and down arrows on the right edge of Appearance Distribution | Drag up to increase **Color Follows Contrast** or down to decrease it. The center position is zero. |
+| Bright sections of the center contour in Appearance Distribution | Drag sideways to adjust **Color Follows Contrast**. Pull right for more saturation at the grabbed lightness or left for less. |
 
 The circles and fixed White square take precedence over the spline, and
 the spline takes precedence over the Black Level disc. The orange curve
@@ -204,8 +204,31 @@ The handles sit slightly outside the two sample positions so you can
 still grab each one when the samples are close. The diamond moves only
 with Saturation and serves as a reference.
 
-Hovering over a region brightens its background. The cyan knee guide
-and its circle take priority inside the plot.
+The ivory contour shows how **Color Follows Contrast** moves the center
+sample at different lightness levels. Hover over a bright section to turn
+the contour orange and reveal two fainter contours for the outer samples.
+Dashed vertical lines mark the three positions at zero Follow. All three
+references move with the markers above the plot.
+
+Drag the center contour horizontally. The arrows stay at the lightness you
+grabbed. A positive Follow value moves colors right where the Tone Curve
+increases local contrast and left where it reduces contrast. A negative
+value reverses those directions. Pulling right can therefore increase or
+decrease the value shown below the plot.
+
+The contours use Tone output lightness and include Saturation Contrast
+and Saturation. The measured trace also includes Black Level, Toning,
+Chroma Compression, Warp Exposure and any gamut limiting. These can move
+the trace away from the guides.
+
+Dim sections leave the background controls available when the full Follow
+range moves the line by less than 12 logical pixels. With the default
+Tone Curve the whole contour is dim. Move a Tone anchor or change Shadow
+Slope to vary local contrast. You can always set Follow in the sidebar.
+
+The cyan knee guide and its circle take priority over the center contour.
+Only the center contour accepts drags. Hovering over a background region
+brightens it.
 
 - **Saturation** is active left of both the knee and the diamond.
   Drag right to increase it or left to decrease it. The Linear spreads
@@ -215,8 +238,8 @@ and its circle take priority inside the plot.
   Strength or right to reduce it. Drag up to lower Compression Density and
   brighten compressed colors, or down to raise density and darken them.
   A diagonal drag changes both values in one undo step. **R** resets both.
-- When the knee lies right of the diamond, the space between them is
-  inactive. At a knee of zero the whole plot belongs to Compression.
+- When the knee lies right of the diamond, the background between them is
+  inactive. At a knee of zero the entire background adjusts Compression.
 
 Opacity shows alpha-weighted density. Each bin's tint follows its weighted
 circular mean hue, with tint strength set by how closely its hues agree.

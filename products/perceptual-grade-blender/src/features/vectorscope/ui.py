@@ -316,15 +316,17 @@ def _draw():
     toning = callbacks.toning_settings(node) if not output_only and preferences.stage == "WARP" else None
     output = callbacks.output_settings(node) if preferences.stage == "OUTPUT" else None
     active_control = None
+    follow_sample = None
     if output is not None:
         active_control = _interaction.active_output_control(key, box, output[0], output[1])
     elif appearance is not None:
-        active_control = _interaction.active_tone_control(key, box, tone, appearance)
+        active_control, follow_sample = _interaction.active_tone_feedback(key, box, tone, appearance)
     display.draw(region, box, state, key, preferences.stage, linear, tone, appearance,
                  preferences.tone_anchor, active_control, warp, toning,
                  preferences.warp_tone, preferences.warp_anchor,
                  preferences.warp_family, output=output, output_only=output_only,
-                 tone_pointer=_interaction.hover_point(key) if appearance is not None else None)
+                 tone_pointer=_interaction.hover_point(key) if appearance is not None else None,
+                 follow_sample=follow_sample)
     if (_runtime.timing is not None and state is not None
             and state.status == "current" and state.rgba is not None):
         _runtime.record_draw(key, state.rgba)

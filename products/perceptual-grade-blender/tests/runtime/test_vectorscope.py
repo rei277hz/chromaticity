@@ -148,8 +148,11 @@ class VectorscopeTests(unittest.TestCase):
             self.tone_scope.histogram(appearance, tone),
             self.tone_scope.histogram(appearance, tone, shared=shared),
         )
-        expected = self.appearance_scope.analyze(appearance, 1.)
-        actual = self.appearance_scope.analyze(appearance, 1., shared=shared)
+        peak = self.tone_scope.peak_j(tone)
+        expected = self.appearance_scope.analyze(appearance, peak)
+        actual = self.appearance_scope.analyze(appearance, peak, shared=shared)
+        self.assertTrue(np.isfinite(actual.rgba).all())
+        self.assertGreater(actual.rgba[..., 3].max(), 0.)
         np.testing.assert_array_equal(actual.rgba, expected.rgba)
 
     def make_runtime(self, snapshot_scope, working_space, **options):

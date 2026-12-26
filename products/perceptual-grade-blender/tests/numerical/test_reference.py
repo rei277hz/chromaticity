@@ -31,6 +31,25 @@ class ReferenceTests(unittest.TestCase):
             np.testing.assert_array_equal(np.sign(moved[:, 0]), np.sign(q[:, 0]))
             np.testing.assert_allclose(curve.apply(moved, inverse=True), q, atol=1.e-10)
 
+    def test_follow_amount_matches_saturation_change_at_output_brightness(self):
+        samples = np.linspace(0., 300., 513)
+        neutral = prepare_tone(ToneSettings(tone_tangent_stops=4., color_follows_contrast=1.))
+        np.testing.assert_array_equal(neutral.follow_amount(samples), 0.)
+        for follow in (-1., 0., .6, 1.):
+            curve = prepare_tone(ToneSettings(input_ev=(-2., 1., .5), shadow_contrast=1.,
+                                              color_follows_contrast=follow))
+            amount = curve.follow_amount(samples)
+            self.assertEqual(amount[0], 0.)
+            self.assertLess(amount.min(), 0.)
+            self.assertGreater(amount.max(), 0.)
+            self.assertLess(np.abs(amount).max(), 1.)
+            j = samples[1:]
+            points = np.column_stack((j, .3*j, -.4*j))
+            moved = curve.apply(points)
+            actual = np.hypot(moved[:, 1], moved[:, 2]) / moved[:, 0]
+            expected = .5 * np.exp2(follow * curve.follow_amount(brightness(moved)))
+            np.testing.assert_allclose(actual, expected, rtol=1.e-11)
+
     def test_black_tangency_and_analytic_inverse(self):
         x = np.linspace(-100., 100., 20001)
         for lift in (0., .5, 10., a02_spec.MAX_BLACK):

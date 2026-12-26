@@ -260,8 +260,6 @@ class ScopePointer:
             return x + .2 * width, y + .8 * height
         if control == "merged_black_level":
             return curve.black_point(rect, tone.merged_black_level)
-        if control == "color_follows_contrast":
-            return curve.follow_point(box, tone.color_follows_contrast)
         if control in {"tone_tangent_stops", "shadow_contrast"}:
             model = geometry.tone_model(tone)
             segment = 1 if control == "shadow_contrast" else 2
@@ -289,7 +287,7 @@ class ScopePointer:
         )
         key = self.ui.editor.key(self.window, self.area)
         box = self.box()
-        active = self.ui._interaction.active_tone_control(
+        active, _ = self.ui._interaction.active_tone_feedback(
             key, box, self.settings(node).tone, self.settings(node).appearance,
         )
         assert active == control, (control, active)

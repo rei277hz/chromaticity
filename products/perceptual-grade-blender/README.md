@@ -95,8 +95,11 @@ In the [Tone Gizmo](docs/GIZMO_DESIGN.md), drag the square plot's background
 horizontally for Exposure. Drag the curve up to increase Tangent or down
 to decrease it. Between Shadows and Midtones the same gesture adjusts
 Shadow Slope. Drag the black disc to the right to raise Black Level.
-Drag the tab with up and down arrows on the right edge of Appearance
-Distribution to adjust Color Follows Contrast.
+Drag a bright section of the ivory center contour in Appearance Distribution
+sideways to adjust **Color Follows Contrast**. Pull right to add saturation
+at that lightness. Other parts of the contour can move left. The default
+Tone Curve leaves contrast unchanged, so the guide starts dim. Move a Tone
+anchor or adjust Shadow Slope to see where Follow can act.
 
 ### Toning and Appearance
 
