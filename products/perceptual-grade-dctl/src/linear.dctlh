@@ -3,6 +3,19 @@ __DEVICE__ float3 pg_d65_white() {
     return color_xyz(.3127f, .3290f, 1.0f);
 }
 
+__DEVICE__ int pg_linear_valid(PGSettings s) {
+    return pg_inside(s.exposure, -6.0f, 6.0f) &&
+           pg_inside(s.sourceX, 0.0f, .9f) && pg_inside(s.sourceY, 0.0f, .9f) &&
+           pg_inside(s.redBalance, -2.0f, 2.0f) && pg_inside(s.blueBalance, -2.0f, 2.0f) &&
+           pg_inside(s.redSpread, -100.0f, 150.0f) && pg_inside(s.blueSpread, -100.0f, 150.0f) &&
+           pg_inside(s.redHeading, -180.0f, 180.0f) && pg_inside(s.blueHeading, -180.0f, 180.0f);
+}
+
+__DEVICE__ int pg_axes_edited(PGSettings s) {
+    return s.redHeading != 0.0f || s.redSpread != 0.0f || s.redBalance != 0.0f ||
+           s.blueHeading != 0.0f || s.blueSpread != 0.0f || s.blueBalance != 0.0f;
+}
+
 __DEVICE__ float3 pg_target(float3 reference, float3 whiteXY,
                             float heading, float spread, float balance) {
     float3 offset = reference - whiteXY;
@@ -21,8 +34,7 @@ __DEVICE__ ColorMat pg_linear_matrix(PGSettings s) {
         float3 xy = pg_safe_source_xy(s.sourceX, s.sourceY);
         m = color_adaptation(color_xyz(xy.x, xy.y, 1.0f), white);
     }
-    if (s.redHeading != 0.0f || s.redSpread != 0.0f || s.redBalance != 0.0f ||
-        s.blueHeading != 0.0f || s.blueSpread != 0.0f || s.blueBalance != 0.0f) {
+    if (pg_axes_edited(s)) {
         float3 whiteXY = make_float3(.3127f, .329f, 0.0f);
         float3 redXY = whiteXY + (make_float3(.640f, .330f, 0.0f) - whiteXY) * .30f;
         float3 blueXY = whiteXY + (make_float3(.150f, .060f, 0.0f) - whiteXY) * .30f;

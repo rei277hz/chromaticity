@@ -1,5 +1,4 @@
 """Exercise the installed float32 transform against the live A02 fit model."""
-from itertools import product
 import unittest
 
 import numpy as np
@@ -35,18 +34,29 @@ class NumericalTests(unittest.TestCase):
         return forward
 
     def assert_diagnostic(self, settings, pixels=PIXELS[:2]):
-        # Two stripes away from the lettering at the centre of the frame.
-        for x, level in ((0, .06), (60, 1.)):
-            expected = ref.REC709 @ [level, 0., level]
-            np.testing.assert_allclose(oracle.run(pixels, settings, x=x),
-                                       np.tile(expected, (len(pixels), 1)), rtol=1.e-6)
+        # Exercise every rejected input at all four corners and the centre.
+        positions = [(0, 0), (1919, 0), (960, 540), (0, 1079), (1919, 1079)]
+        x, y = np.repeat(positions, len(pixels), axis=0).T
+        result = oracle.run(np.tile(pixels, (len(positions), 1)), settings, x=x, y=y)
+        expected = ref.REC709 @ [1., 0., 1.]
+        np.testing.assert_allclose(result, np.broadcast_to(expected, result.shape), rtol=1.e-6)
+        np.testing.assert_array_equal(result, np.broadcast_to(result[0], result.shape))
+
+    def test_grade_is_independent_of_frame_size_and_pixel_position(self):
+        for mode in range(5):
+            with self.subTest(mode=mode):
+                settings = ref.mixed() | ref.OUTPUT | ui(mode=mode)
+                expected = oracle.run(PIXELS, settings, width=1, height=1, x=0, y=0)
+                for width, height in ((640, 500), (3840, 2160)):
+                    x = np.resize([0, width // 2, width - 1], len(PIXELS))
+                    y = np.resize([0, height // 2, height - 1], len(PIXELS))
+                    actual = oracle.run(PIXELS, settings, width=width, height=height, x=x, y=y)
+                    np.testing.assert_array_equal(actual.view("u4"), expected.view("u4"))
 
     def test_physical_mapping_and_defaults(self):
         native = ref.slider_values(ref.DESIGN.reset)
         declared = {item["name"]: item["default"] for item in oracle.ui()}
         self.assertEqual(declared.pop("ui_mode"), 0)
-        self.assertEqual(declared.pop("ui_plot_mode"), 0)
-        self.assertEqual(declared.pop("ui_plot_placement"), 1)
         self.assertEqual(native.keys(), declared.keys())
         for key in native:
             with self.subTest(control=key):
@@ -65,140 +75,6 @@ class NumericalTests(unittest.TestCase):
             for extra in ({}, ref.OUTPUT, ui(output_shared_limit=np.inf, output_cyan_threshold=-1.)):
                 result = oracle.run(pixels, ui(mode=direction) | extra)
                 np.testing.assert_array_equal(result.view("u4"), pixels.view("u4"))
-
-    def test_plot_off_is_bit_exact_at_every_placement(self):
-        pixels = np.vstack([PIXELS, [[0., -0., 0.], [-2048., 3., 128.],
-                                    [1.e-25, -1.e-25, 1.e12]]]).astype("f4")
-        for mode in range(5):
-            expected = oracle.run(pixels, ui(mode=mode, plot_mode=0))
-            for placement in range(5):
-                with self.subTest(mode=mode, placement=placement):
-                    actual = oracle.run(pixels, ui(mode=mode, plot_mode=0,
-                                                   plot_placement=placement))
-                    np.testing.assert_array_equal(actual.view("u4"), expected.view("u4"))
-
-    def test_corner_plots_are_opaque_localized_and_independent_of_input(self):
-        grade = ui(exposure=.5, warp_radial_density_red=40.)
-        graded = oracle.run(PIXELS, grade)
-        # At each corner, the first panel pixel is outside the graph and lies on
-        # the opaque card. Its color must not depend on the image or mode.
-        for width, height in ((640, 500), (160, 480)):
-            margin = .02 * min(width, height)
-            side = min(.30 * width, .52 * height)
-            panel_width, panel_height = 1.18 * side, 1.35 * side
-            for plot, placement in product((1, 2), range(4)):
-                left = margin if placement in (0, 2) else width - margin - panel_width
-                top = margin if placement in (0, 1) else height - margin - panel_height
-                x, y = int(left + 1), int(top + 1)
-                settings = ui(plot_mode=plot, plot_placement=placement)
-                with self.subTest(width=width, height=height, plot=plot, placement=placement):
-                    first = oracle.run([[.1, .2, .3], [4., -.5, 9.]], settings,
-                                       width=width, height=height, x=x, y=y)
-                    second = oracle.run([[-.9, 3., .04], [0., 0., 0.]], settings | ui(mode=4),
-                                        width=width, height=height, x=x, y=y)
-                    expected = ref.REC709 @ np.array([.045, .045, .045])
-                    np.testing.assert_allclose(first, np.tile(expected, (2, 1)), rtol=0., atol=5.e-7)
-                    np.testing.assert_array_equal(first.view("u4"), second.view("u4"))
-                    outside = oracle.run(PIXELS, settings | grade,
-                                         width=width, height=height, x=width // 2, y=height // 2)
-                    np.testing.assert_array_equal(outside.view("u4"), graded.view("u4"))
-
-    def test_full_screen_plot_covers_output_and_ignores_grade_mode(self):
-        width, height = 640, 500
-        pixels = np.array([[.1, .2, .3], [-.9, 3., .04], [0., 0., 0.]])
-        xs, ys = [0, width // 2, width - 1], [0, height // 2, height - 1]
-        for plot in (1, 2):
-            settings = ui(plot_mode=plot, plot_placement=4)
-            baseline = oracle.run(pixels, settings, width=width, height=height, x=xs, y=ys)
-            for mode in (1, 2, 3, 4):
-                with self.subTest(plot=plot, mode=mode):
-                    actual = oracle.run(pixels + 1., settings | ui(mode=mode),
-                                        width=width, height=height, x=xs, y=ys)
-                    np.testing.assert_array_equal(actual.view("u4"), baseline.view("u4"))
-
-    def test_full_screen_plot_grid_and_vertical_tick_labels_align(self):
-        width, height = 640, 500
-        scale = min(width / 380., height / 410.)
-        grid_step = 300. * 20. / ref.a02_spec.TONE_J[-1]
-
-        def pixel_at(graph_x, graph_y):
-            x = int(np.rint(.5 * width - .5 + scale * (graph_x - 150.)))
-            y = int(np.rint(.5 * height - .5 + scale * (graph_y - 150.)))
-            return x, y
-
-        points = [
-            pixel_at(grid_step, 150.),
-            pixel_at(grid_step + 3., 150.),
-            pixel_at(150., 300. - grid_step),
-            pixel_at(150., 300. - grid_step - 3.),
-        ]
-        xs, ys = zip(*points, strict=True)
-        pixels = np.zeros((len(points), 3), dtype=np.float32)
-        settings = ui(plot_mode=1, plot_placement=4)
-        actual = oracle.run(pixels, settings, width=width, height=height, x=xs, y=ys)
-        vertical, vertical_clear, horizontal, horizontal_clear = actual
-        np.testing.assert_array_less(vertical_clear, vertical)
-        np.testing.assert_array_less(horizontal_clear, horizontal)
-
-        center = 300. - 8. * grid_step
-        local_x = np.arange(-21., -7., .7)
-        local_y = center + np.arange(-4., 4., .7)
-        label_x, label_y = np.meshgrid(local_x, local_y)
-        xs = np.rint(.5 * width - .5 + scale * (label_x.ravel() - 150.)).astype(int)
-        ys = np.rint(.5 * height - .5 + scale * (label_y.ravel() - 150.)).astype(int)
-        samples = np.zeros((len(xs), 3), dtype=np.float32)
-        rendered = oracle.run(samples, settings, width=width, height=height, x=xs, y=ys)
-        self.assertTrue(np.any(rendered[:, 1] > .2))
-
-    def test_plots_show_forward_geometry_in_every_mode(self):
-        width, height = 640, 500
-        side = 300. * min(width / 380., height / 410.)
-        left, top = .5 * (width - side), .5 * (height - side)
-        # Sample across the whole graph so moving individual handles changes the result.
-        grid = np.linspace(.05, .95, 51)
-        xx, yy = np.meshgrid(left + grid * side, top + grid * side)
-        x = np.rint(xx.ravel()).astype(int)
-        y = np.rint(yy.ravel()).astype(int)
-        pixels = np.zeros((len(x), 3), dtype=np.float32)
-
-        def render(settings):
-            return oracle.run(pixels, settings, width=width, height=height, x=x, y=y)
-
-        for plot, edits in (
-            (1, ui(input_midtones_ev=1.)),
-            (2, ui(warp_radial_hue_offset_red=20., warp_radial_density_blue=-50.,
-                   warp_midpoint_hue_green_cyan=-60., warp_midpoint_density_magenta_red=-.7)),
-        ):
-            settings = ui(plot_mode=plot, plot_placement=4)
-            baseline = render(settings)
-            for key, value in edits.items():
-                with self.subTest(plot=plot, control=key):
-                    self.assertTrue(np.any(render(settings | {key: value}) != baseline))
-
-            adjusted = render(settings | edits)
-            for mode in (1, 2, 3, 4):
-                with self.subTest(plot=plot, mode=mode):
-                    actual = render(settings | edits | ui(mode=mode))
-                    np.testing.assert_array_equal(actual.view("u4"), adjusted.view("u4"))
-            if plot == 2:
-                unrelated = ui(warp_exposure_stops_red=1., warp_neutral_protection=.8,
-                               toning_midtones_a=4., input_midtones_ev=1.)
-                actual = render(settings | edits | unrelated)
-                np.testing.assert_array_equal(actual.view("u4"), adjusted.view("u4"))
-
-    def test_plot_diagnostics_take_precedence_and_invalid_selectors_fail(self):
-        # The chart cannot mask a diagnostic, and invalid selector values use
-        # the standard DCTL error treatment.
-        for plot in (1, 2):
-            settings = ui(plot_mode=plot, plot_placement=4)
-            self.assert_diagnostic(settings | ui(mode=-1))
-            self.assert_diagnostic(settings | ui(warp_radial_hue_offset_red=60.))
-            self.assert_diagnostic(settings | ui(mode=1, cr_spread=-100.))
-            self.assert_diagnostic(settings, [[np.nan, .5, .6]])
-        for edit in (ui(plot_mode=-1), ui(plot_mode=3),
-                     ui(plot_placement=-1), ui(plot_placement=5)):
-            with self.subTest(edit=edit):
-                self.assert_diagnostic(ui(plot_mode=1, plot_placement=4) | edit)
 
     def test_all_controls_and_both_directions(self):
         controls = ref.mixed()
@@ -357,29 +233,3 @@ class NumericalTests(unittest.TestCase):
         for mode in (-1, 5):
             self.assert_diagnostic(ui(mode=mode))
         self.assert_diagnostic({}, [[np.nan, .5, .6], [.2, np.inf, 1.], [-np.inf, 0., 0.]])
-
-    def test_diagnostic_labels(self):
-        # Read the rendered center of the frame, including the space between glyphs.
-        glyphs = {
-            "E": "74747", "H": "55755", "I": "72227", "L": "44447", "M": "57555",
-            "N": "57775", "O": "75557", "P": "75744", "R": "75765", "S": "74717",
-            "T": "72222", "U": "55557", "V": "55552",
-        }
-        for label, edit in (
-            ("HUE", ui(warp_radial_hue_offset_red=60.)),
-            ("HUE", ui(warp_radial_hue_offset_red=60., plot_mode=2, plot_placement=4)),
-            ("TONE", ui(input_shadows_ev=4., input_midtones_ev=-4.)),
-            ("SLOPE", ui(saturation_knee=.95, compression_slope=1.)),
-            ("LIMIT", ui(mode=2, output_shared_limit=.9)),
-            ("INVERSE", ui(mode=1, cr_spread=-100.)),
-            ("ERROR", ui(mode=-1)),
-        ):
-            with self.subTest(label=label):
-                rows, cols = np.indices((5, 4 * len(label) - 1))
-                xyz = oracle.run(np.zeros((rows.size, 3)), edit, width=640, height=500,
-                                 x=320 + 4 * (cols.ravel() - 2 * len(label) + 1),
-                                 y=250 + 4 * (rows.ravel() - 2))
-                expected = ["0".join(f"{int(glyphs[c][r]):03b}" for c in label) for r in range(5)]
-                np.testing.assert_allclose(xyz[:, 1].reshape(rows.shape),
-                                           np.array([list(line) for line in expected], dtype=float),
-                                           atol=1.e-6)

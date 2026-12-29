@@ -5,20 +5,6 @@ typedef struct {
     float hue, density, ev, midpointHue, midpointDensity;
 } PGAnchor;
 
-typedef struct {
-    int mode, plotMode, plotPlacement;
-    float exposure, sourceX, sourceY;
-    float redBalance, blueBalance, redSpread, blueSpread, redHeading, blueHeading;
-    float3 sourceEV;
-    float tangent, contrastShadow, follow, lift;
-    float3 tint[5];
-    float contrastSat, saturationEV, strength, knee, slope;
-    PGAnchor anchors[6];
-    float protection;
-    float3 thresholds;
-    float limit;
-} PGSettings;
-
 __DEVICE__ int pg_inside(float x, float low, float high) {
     return x >= low && x <= high;
 }
@@ -57,42 +43,6 @@ __DEVICE__ float pg_inverse_rational(float y, float d, float l, float r) {
     return (root - b) / (root - b + 2.0f*d*v);
 }
 
-#define PG_ERROR 1
-#define PG_HUE 2
-#define PG_TONE 3
-#define PG_SLOPE 4
-#define PG_LIMIT 5
-#define PG_INVERSE 6
-
-// Each octal digit is one row of a 3 x 5 glyph.
-__DEVICE__ int pg_letter(int tag, int i) {
-    if (tag == PG_HUE) return i == 0 ? 055755 : (i == 1 ? 055557 : 074747);
-    if (tag == PG_TONE) return i == 0 ? 072222 : (i == 1 ? 075557 : (i == 2 ? 057775 : 074747));
-    if (tag == PG_SLOPE)
-        return i == 0 ? 074717 : (i == 1 ? 044447 : (i == 2 ? 075557 : (i == 3 ? 075744 : 074747)));
-    if (tag == PG_LIMIT)
-        return i == 0 ? 044447 : (i == 2 ? 057555 : (i == 4 ? 072222 : 072227));
-    if (tag == PG_INVERSE)
-        return i == 0 ? 072227 : (i == 1 ? 057775 : (i == 2 ? 055552 :
-               (i == 4 ? 075765 : (i == 5 ? 074717 : 074747))));
-    return i == 0 ? 074747 : (i == 3 ? 075557 : 075765);
-}
-
-__DEVICE__ float3 pg_diagnostic(int tag, int width, int height, int x, int y) {
-    float zoom = _fmaxf(1.0f, (float)height / 500.0f);
-    int stripe = ((int)_floorf((float)(x + y) / (24.0f * zoom))) % 2;
-    float m = stripe ? 1.0f : 0.06f;
-    float3 rgb = make_float3(m, 0.0f, m);
-    int length = tag == PG_HUE ? 3 : (tag == PG_TONE ? 4 : (tag == PG_INVERSE ? 7 : 5));
-    float dx = ((float)x - 0.5f*(float)width) / (4.0f * zoom);
-    float dy = ((float)y - 0.5f*(float)height) / (4.0f * zoom);
-    if (_fabs(dx) < 2.0f*(float)length + 2.0f && _fabs(dy) < 4.5f) {
-        int row = (int)_floorf(dy + 2.5f);
-        int column = (int)_floorf(dx + 2.0f*(float)length - 0.5f);
-        int ink = 0;
-        if (row >= 0 && row < 5 && column >= 0 && column < 4*length && column % 4 < 3)
-            ink = (pg_letter(tag, column / 4) >> (14 - 3*row - column % 4)) & 1;
-        rgb = make_float3((float)ink, (float)ink, (float)ink);
-    }
-    return color_rgb_xyz(rgb);
+__DEVICE__ float3 pg_error_color() {
+    return color_rgb_xyz(make_float3(1.0f, 0.0f, 1.0f));
 }

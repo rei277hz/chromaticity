@@ -34,7 +34,7 @@ OUTPUT = ui(**a02_fixtures.OUTPUT)
 def _controls(settings):
     result = {}
     for key, value in settings.items():
-        if key in ("ui_mode", "ui_plot_mode", "ui_plot_placement"):
+        if key == "ui_mode":
             continue
         name = key.removeprefix("ui_")
         value = float(np.float32(value))

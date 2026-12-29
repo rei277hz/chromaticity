@@ -1,0 +1,26 @@
+{
+  "en": {
+    "compression_model": ["Compression Model", "Select a forward gamut in Mode to use Output. Original, Power, Pivot and Tail match at Shape zero. Full Strength and Bypass override Strength without changing the sliders."],
+    "PG_B16_ORIGINAL": "B16 Original",
+    "PG_POWER": "Power",
+    "PG_PIVOT_SHAPE": "Pivot",
+    "PG_TAIL": "Tail",
+    "PG_FULL_STRENGTH": "Full Strength",
+    "PG_BYPASS": "Bypass",
+    "compression_strength": ["Compression Strength", "Zero bypasses compression. One applies the full curve. Intermediate values can leave colors outside the selected gamut. Clip Negative works independently."],
+    "compression_knee": ["Compression Knee", "Start compression at this fraction of the selected gamut boundary. Higher values protect more colors."],
+    "compression_shape": ["Compression Shape", "Raise Shape to keep more chroma above the knee in Power, more inside the gamut and less outside in Pivot, or more outside only in Tail. Other models ignore Shape."]
+  },
+  "zh_HANS": {
+    "compression_model": ["压缩模型", "在模式中选择带输出色域的正向模式。形状为零时，原始、幂次、枢轴和尾部四条曲线相同。全强度和旁路可临时覆盖强度，无需更改滑块。"],
+    "PG_B16_ORIGINAL": "B16 原始",
+    "PG_POWER": "幂次",
+    "PG_PIVOT_SHAPE": "枢轴",
+    "PG_TAIL": "尾部",
+    "PG_FULL_STRENGTH": "全强度",
+    "PG_BYPASS": "旁路",
+    "compression_strength": ["压缩强度", "设为 0 时不压缩，设为 1 时应用完整曲线。中间值允许部分颜色超出所选色域。裁切负值可独立启用。"],
+    "compression_knee": ["压缩膝点", "彩度达到所选色域边界的这一比例时开始压缩。值越高，保留原样的颜色越多。"],
+    "compression_shape": ["压缩形状", "增大幂次可在膝点以上保留更多彩度。增大枢轴可在色域内保留更多彩度，在色域外保留更少彩度。增大尾部仅在色域外保留更多彩度。其余模型忽略此设置。"]
+  }
+}

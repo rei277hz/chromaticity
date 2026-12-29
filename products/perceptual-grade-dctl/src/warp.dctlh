@@ -13,13 +13,13 @@ __DEVICE__ PGWarp pg_wheel(PGSettings s) {
     wheel.rotate = 0;
     wheel.changeDensity = 0;
     wheel.expose = 0;
-    wheel.valid = pg_inside(s.protection, .05f, 1.0f);
+    wheel.valid = pg_inside(s.protection, PG_MIN_PROTECTION, PG_MAX_PROTECTION);
     int wraps = 0;
     for (int i = 0; i < 6; ++i) {
         PGAnchor a = s.anchors[i];
         wheel.valid &= pg_inside(a.hue, -180.0f, 180.0f) && pg_inside(a.midpointHue, -90.0f, 90.0f)
                     && pg_inside(a.density, -95.0f, 150.0f) && pg_inside(a.midpointDensity, -1.0f, 1.0f)
-                    && pg_inside(a.ev, -1.0f, 1.0f);
+                    && pg_inside(a.ev, -PG_WARP_EV, PG_WARP_EV);
         wheel.rotate |= a.hue != 0.0f || a.midpointHue != 0.0f;
         wheel.changeDensity |= a.density != 0.0f || a.midpointDensity != 0.0f;
         wheel.expose |= a.ev != 0.0f;

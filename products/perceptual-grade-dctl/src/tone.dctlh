@@ -16,21 +16,6 @@ __DEVICE__ float3 pg_tone_sources(PGSettings s) {
     return make_float3(a, _fmaxf(b, a + .1f), c);
 }
 
-__DEVICE__ float pg_tone_warning_source(float ev, float destination, float nits) {
-    // Keep all ordinary and out-of-range values on the physical mapping. Once
-    // the source is beyond representable scene-lightness, continue off-plot
-    // instead of letting exp2 overflow and erase the warning marker.
-    if (ev > 50.0f) return PG_HIGH_J + (ev - 50.0f);
-    if (ev < -100.0f) return 0.0f;
-    return pg_source_j(ev, destination, nits);
-}
-
-__DEVICE__ float3 pg_tone_warning_sources(PGSettings s) {
-    return make_float3(pg_tone_warning_source(s.sourceEV.x, PG_SHADOW_J, PG_SHADOW_NITS),
-                       pg_tone_warning_source(s.sourceEV.y, PG_MID_J, PG_MID_NITS),
-                       pg_tone_warning_source(s.sourceEV.z, PG_HIGH_J, PG_HIGH_NITS));
-}
-
 // Return the input H-K magnitude, output magnitude and local log slope.
 // A shared derivative at each interior knot makes Follow continuous.
 __DEVICE__ float3 pg_tone_curve(float h, float3 sources, PGSettings s, int inverse) {

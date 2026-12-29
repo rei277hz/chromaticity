@@ -1,0 +1,11 @@
+typedef struct {
+    float strength, knee, shape;
+    int valid;
+} PGShoulder;
+
+__DEVICE__ PGShoulder pg_shoulder(float strength, float knee, float shape) {
+    PGShoulder result = {strength, knee, shape, 0};
+    result.valid = pg_inside(strength, 0.0f, 1.0f) &&
+        pg_inside(knee, 0.0f, PG_MAX_COMPRESSION_KNEE) && pg_inside(shape, -1.0f, 1.0f);
+    return result;
+}

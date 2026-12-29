@@ -1,0 +1,9 @@
+__DEVICE__ float3 pg_output_clip(float3 xyz, PGSettings s) {
+    if (!s.clipNegative) return xyz;
+    PGOutputGamut gamut = pg_output_gamut(s.mode-2);
+    float3 rgb = color_mv(gamut.to_rgb, xyz);
+    if (!color_finite3(rgb)) return rgb;
+    if (rgb.x >= 0.0f && rgb.y >= 0.0f && rgb.z >= 0.0f) return xyz;
+    return color_mv(gamut.to_xyz, make_float3(_fmaxf(rgb.x, 0.0f), _fmaxf(rgb.y, 0.0f),
+                                             _fmaxf(rgb.z, 0.0f)));
+}

@@ -8,7 +8,9 @@ or open its [Gizmo](docs/GIZMO_DESIGN.md). The supported scene working spaces
 are Linear Rec.709, Linear Rec.2020 and ACEScg.
 
 The [A02_1000 reference](../../libraries/perceptual-grade-lut-fit/src/a02_reference.py)
-in LUT-fit defines the transform shared with the [Resolve DCTL](../perceptual-grade-dctl/README.md).
+in LUT-fit defines Blender's transform and the archived A02 DCTL. The
+[current Resolve DCTL](../perceptual-grade-dctl/README.md) uses the T17
+open Grade with B22 Original gamut compression.
 Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/a02_spec.py)
 in the extension. Blender evaluates the Grade with native Shader and Compositor
 nodes. The extension needs no fitter, training images or private LUTs at runtime.
@@ -653,7 +655,7 @@ For a policy change, follow the [Grade proof workflow](POLICY.md#working-on-a-gr
 to check one claim and review any changes to the required proof inventory.
 Build the ZIP and run the full policy and A02_1000 proof checks from the
 repository root. The tests below cover packaging, installed behavior,
-numerical agreement with LUT-fit and the DCTL parity report.
+numerical agreement with LUT-fit and the archived A02 DCTL parity report.
 
 ```sh
 buck2 build --remote-only --show-output '//products/perceptual-grade-blender:extension[zip]' \

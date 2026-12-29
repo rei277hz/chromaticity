@@ -1,0 +1,29 @@
+__DEVICE__ PGShoulder pg_shoulder(int enabled, int model, float knee, float edge, float shape, int path) {
+    PGShoulder result = {0.0f, knee, 1.0f-knee, .5f, 0.0f, 0.0f, path, 0};
+    if ((enabled != 0 && enabled != 1) || model < 0 || model > 3 ||
+        !pg_inside(knee, 0.0f, PG_MAX_COMPRESSION_KNEE) || !pg_inside(edge, .125f, .99f) ||
+        !pg_inside(shape, -1.0f, 1.0f) || (path != 0 && path != 1))
+        return result;
+    result.valid = 1;
+    if (!enabled) return result;
+    result.strength = 1.0f;
+    if (model == 1 && (knee != .65f || edge != .25f)) {
+        // B sets the edge first. Interpolate the remaining headroom H,
+        // then vary protection over every span that permits H = span*(1-r).
+        float headroom = edge <= .25f
+            ? .2625f + (.25f-edge)*4.9f
+            : 1.e-7f + (.99f-edge)*((.2625f-1.e-7f)/.74f);
+        float low = _fmaxf(.00001f, headroom/.875f);
+        float high = _fminf(1.0f, headroom/.01f);
+        float weight = knee <= .65f
+            ? 1.0f - (13.0f/14.0f)*(knee/.65f)
+            : (PG_MAX_COMPRESSION_KNEE-knee)/((PG_MAX_COMPRESSION_KNEE-.65f)*14.0f);
+        result.span = low + (high-low)*weight;
+        edge = 1.0f - headroom/result.span;
+    }
+    result.knee = 1.0f-result.span;
+    result.power = -.6931471805599453f/_logf(edge);
+    if (model == 2) result.pivot = shape;
+    if (model == 3) result.tail = shape;
+    return result;
+}

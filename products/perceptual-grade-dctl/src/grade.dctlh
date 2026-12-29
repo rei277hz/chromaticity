@@ -1,15 +1,6 @@
 
-__DEVICE__ int pg_error(PGSettings s, PGWarp wheel) {
-    if (s.mode < 0 || s.mode > 4 ||
-        s.plotMode < PG_PLOT_OFF_INDEX || s.plotMode > PG_PLOT_WARP_DIAGRAM_INDEX ||
-        s.plotPlacement < PG_PLOT_TOP_LEFT_INDEX || s.plotPlacement > PG_PLOT_FULL_SCREEN_INDEX ||
-        !pg_inside(s.exposure, -6.0f, 6.0f) ||
-        !pg_inside(s.sourceX, 0.0f, .9f) || !pg_inside(s.sourceY, 0.0f, .9f) ||
-        !pg_inside(s.redBalance, -2.0f, 2.0f) || !pg_inside(s.blueBalance, -2.0f, 2.0f) ||
-        !pg_inside(s.redSpread, -100.0f, 150.0f) || !pg_inside(s.blueSpread, -100.0f, 150.0f) ||
-        !pg_inside(s.redHeading, -180.0f, 180.0f) || !pg_inside(s.blueHeading, -180.0f, 180.0f))
-        return PG_ERROR;
-    if (!wheel.valid) return PG_HUE;
+__DEVICE__ int pg_settings_valid(PGSettings s) {
+    if (s.mode < 0 || s.mode > 4 || !pg_linear_valid(s)) return 0;
     // The two low destinations are eight stops apart. Keep the spline's
     // internal minimum spacing for distinct, very close input levels.
     if (!pg_inside(s.sourceEV.x, PG_MIN_SHADOW_EV, PG_MAX_SHADOW_EV) ||
@@ -18,117 +9,28 @@ __DEVICE__ int pg_error(PGSettings s, PGWarp wheel) {
         s.sourceEV.x >= s.sourceEV.y + 8.0f ||
         !pg_inside(s.tangent, -4.0f, 4.0f) || !pg_inside(s.contrastShadow, -2.0f, 2.0f) ||
         !pg_inside(s.follow, -1.0f, 1.0f) || !pg_inside(s.lift, 0.0f, PG_MAX_BLACK))
-        return PG_TONE;
+        return 0;
     for (int i = 0; i < 5; ++i)
-        if (!color_finite3(s.tint[i]) || pg_maximum(s.tint[i]) > 100.0f) return PG_TONE;
+        if (!color_finite3(s.tint[i]) || pg_maximum(s.tint[i]) > 100.0f) return 0;
     if (!pg_inside(s.contrastSat, .1f, 4.0f) || !pg_inside(s.saturationEV, -2.0f, 2.0f))
-        return PG_ERROR;
+        return 0;
     if (!pg_inside(s.strength, 0.0f, PG_MAX_STRENGTH) || !pg_inside(s.knee, 0.0f, .95f) ||
         !pg_inside(s.slope, -1.0f, 1.0f) || _fabs(s.slope)*pg_decode_saturation(s.knee) > PG_MAX_SLOPE_KNEE)
-        return PG_SLOPE;
+        return 0;
     if (s.mode >= 2 && (!pg_inside(s.thresholds.x, 0.0f, 1.0f) ||
                         !pg_inside(s.thresholds.y, 0.0f, 1.0f) ||
                         !pg_inside(s.thresholds.z, 0.0f, 1.0f) || !pg_inside(s.limit, 1.0f, 2.0f)))
-        return PG_LIMIT;
-    return 0;
+        return 0;
+    return 1;
 }
 
-__DEVICE__ float pg_warning_value(float value, float fallback) {
-    return color_finite(value) ? value : fallback;
-}
-
-__DEVICE__ PGSettings pg_warning_settings(PGSettings s, int error) {
-    PGSettings plot = s;
-    if (error == PG_HUE) {
-        plot.protection = pg_warning_value(plot.protection, .25f);
-        for (int i = 0; i < 6; ++i) {
-            plot.anchors[i].hue = pg_warning_value(plot.anchors[i].hue, 0.0f);
-            plot.anchors[i].density = pg_warning_value(plot.anchors[i].density, 0.0f);
-            plot.anchors[i].ev = pg_warning_value(plot.anchors[i].ev, 0.0f);
-            plot.anchors[i].midpointHue = pg_warning_value(plot.anchors[i].midpointHue, 0.0f);
-            plot.anchors[i].midpointDensity = pg_warning_value(plot.anchors[i].midpointDensity, 0.0f);
-            // Hue is periodic, so wrapping retains the plotted position while
-            // keeping out-of-range finite values safe for the wheel geometry.
-            plot.anchors[i].hue = pg_wrap(plot.anchors[i].hue);
-        }
-    } else {
-        plot.sourceEV.x = pg_warning_value(plot.sourceEV.x, 0.0f);
-        plot.sourceEV.y = pg_warning_value(plot.sourceEV.y, 0.0f);
-        plot.sourceEV.z = pg_warning_value(plot.sourceEV.z, 0.0f);
-        plot.tangent = pg_warning_value(plot.tangent, 0.0f);
-        plot.contrastShadow = pg_warning_value(plot.contrastShadow, 0.0f);
-        plot.follow = pg_warning_value(plot.follow, 0.0f);
-        plot.lift = pg_warning_value(plot.lift, 0.0f);
-    }
-    plot.plotPlacement = PG_PLOT_FULL_SCREEN_INDEX;
-    return plot;
-}
-
-__DEVICE__ float3 pg_warning_compose(float3 diagram, float3 diagnostic,
-                                     int error, int moveLabel,
-                                     int width, int height, int x, int y) {
-    float zoom = _fmaxf(1.0f, (float)height / 500.0f);
-    float dx = ((float)x - .5f*(float)width) / (4.0f*zoom);
-    float dy = ((float)y - .5f*(float)height) / (4.0f*zoom);
-    float border = _fminf(12.0f, .025f*(float)_fminf((float)width, (float)height));
-    int length = error == PG_HUE ? 3 : 4;
-    if (moveLabel == 0 && _fabs(dx) < 2.0f*(float)length+2.0f && _fabs(dy) < 4.5f)
-        return diagnostic;
-    if ((float)x < border || (float)x >= (float)width-border ||
-        (float)y < border || (float)y >= (float)height-border) {
-        int stripe = ((int)_floorf((float)(x+y)/(24.0f*zoom))) % 2;
-        float value = stripe ? 1.0f : .06f;
-        return color_rgb_xyz(make_float3(value, 0.0f, value));
-    }
-    return diagram;
-}
-
-__DEVICE__ float3 pg_warning_page(int error, PGSettings settings,
-                                  int width, int height, int x, int y) {
-    if (width <= 0 || height <= 0) return pg_diagnostic(error, width, height, x, y);
-    PGSettings plot = pg_warning_settings(settings, error);
-    float3 warning = pg_diagnostic(error, width, height, x, y);
-    int moveLabel = 0;
-    if (error == PG_HUE) {
-        float chartScale = _fminf((float)width/380.0f, (float)height/410.0f);
-        float diagnosticZoom = _fmaxf(1.0f, (float)height/500.0f);
-        float halfWidth = 4.0f*diagnosticZoom*8.0f;
-        float halfHeight = 4.0f*diagnosticZoom*4.5f;
-        for (int i = 0; i < 6; ++i) {
-            float angle = pg_wrap(30.0f+60.0f*(float)i+plot.anchors[i].hue)*.0174532925199433f;
-            float radius = pg_plot_warp_radius(1.0f+.01f*plot.anchors[i].density);
-            float dx = radius*_sinf(angle)*chartScale;
-            float dy = radius*_cosf(angle)*chartScale;
-            if (_fabs(dx) < halfWidth && _fabs(dy) < halfHeight) moveLabel = 1;
-        }
-    }
-    float3 diagram = error == PG_HUE
-        ? pg_warp_plot(warning, plot, pg_wheel(plot), width, height, x, y, 1, settings)
-        : pg_tone_plot(warning, plot, width, height, x, y, 1, settings);
-    diagram = pg_warning_compose(diagram, warning, error, moveLabel, width, height, x, y);
-    if (moveLabel != 0) {
-        PGPlotFrame frame = pg_plot_frame(width, height, PG_PLOT_FULL_SCREEN_INDEX, x, y);
-        float3 rgb = color_xyz_rgb(diagram);
-        int label = error == PG_HUE ? PG_LABEL_WARN_HUE : PG_LABEL_WARN_TONE;
-        if (pg_plot_text(frame.x,frame.y,38.0f,-30.0f,1.2f,label) != 0)
-            rgb = make_float3(.95f,.84f,.72f);
-        diagram = color_rgb_xyz(rgb);
-    }
-    return diagram;
-}
-
-__DEVICE__ float3 pg_grade(float3 xyz, PGSettings s, int width, int height, int x, int y) {
+__DEVICE__ float3 pg_grade(float3 xyz, PGSettings s) {
     PGWarp wheel = pg_wheel(s);
-    int error = pg_error(s, wheel);
-    if (error == PG_HUE || error == PG_TONE)
-        return pg_warning_page(error, s, width, height, x, y);
-    if (error || !color_finite3(xyz))
-        return pg_diagnostic(error ? error : PG_ERROR, width, height, x, y);
+    if (!wheel.valid || pg_settings_valid(s) == 0 || !color_finite3(xyz))
+        return pg_error_color();
 
     int inverse = s.mode == 1;
-    int linearEdit = s.exposure != 0.0f || s.sourceX != .3127f || s.sourceY != .329f ||
-        s.redBalance != 0.0f || s.blueBalance != 0.0f || s.redSpread != 0.0f || s.blueSpread != 0.0f ||
-        s.redHeading != 0.0f || s.blueHeading != 0.0f;
+    int linearEdit = s.exposure != 0.0f || s.sourceX != .3127f || s.sourceY != .329f || pg_axes_edited(s);
     int toning = 0;
     for (int i = 0; i < 5; ++i) toning |= pg_maximum(s.tint[i]) > 0.0f;
     int chartEdit = wheel.rotate || wheel.changeDensity || wheel.expose || toning ||
@@ -137,22 +39,22 @@ __DEVICE__ float3 pg_grade(float3 xyz, PGSettings s, int width, int height, int 
 
     ColorMat matrix = pg_linear_matrix(s);
     if (inverse && !pg_invertible(matrix, s))
-        return pg_diagnostic(PG_INVERSE, width, height, x, y);
+        return pg_error_color();
     if (linearEdit && !inverse) xyz = color_mv(matrix, xyz) * _exp2f(s.exposure);
 
     if (chartEdit) {
         float3 q = pg_enter(xyz);
-        if (!color_finite3(q)) return pg_diagnostic(PG_ERROR, width, height, x, y);
+        if (!color_finite3(q)) return pg_error_color();
         float knee = pg_decode_saturation(s.knee);
         if (inverse) {
             if (wheel.expose) q = pg_expose(q, s);
             PGCompression expanded = pg_compress(q, s, knee, 1);
-            if (!expanded.valid) return pg_diagnostic(PG_INVERSE, width, height, x, y);
+            if (!expanded.valid) return pg_error_color();
             q = pg_saturation(expanded.point, s, 1);
             if (toning) q = pg_toning(q, s, 1);
             q.x = pg_black(q.x, s.lift, 1);
             q = pg_tone(q, s, 1);
-            if (!color_finite3(q)) return pg_diagnostic(PG_INVERSE, width, height, x, y);
+            if (!color_finite3(q)) return pg_error_color();
             q = pg_warp(q, s, wheel, 1);
         } else {
             q = pg_warp(q, s, wheel, 0);
@@ -162,18 +64,12 @@ __DEVICE__ float3 pg_grade(float3 xyz, PGSettings s, int width, int height, int 
             q = pg_saturation(q, s, 0);
             PGCompression compressed = pg_compress(q, s, knee, 0);
             if (!compressed.valid || !color_finite3(compressed.point))
-                return pg_diagnostic(PG_ERROR, width, height, x, y);
+                return pg_error_color();
             q = wheel.expose ? pg_expose(compressed.point, s) : compressed.point;
         }
         xyz = pg_leave(q);
     }
     if (linearEdit && inverse) xyz = color_mv(color_inv(matrix), xyz) * _exp2f(-s.exposure);
     if (s.mode >= 2) xyz = pg_output(xyz, s);
-    if (!color_finite3(xyz)) return pg_diagnostic(PG_ERROR, width, height, x, y);
-    // Composite last so the chart never hides an unreachable inverse or numeric failure.
-    if (s.plotMode == PG_PLOT_TONE_CURVE_INDEX)
-        return pg_tone_plot(xyz, s, width, height, x, y, 0, s);
-    if (s.plotMode == PG_PLOT_WARP_DIAGRAM_INDEX)
-        return pg_warp_plot(xyz, s, wheel, width, height, x, y, 0, s);
-    return xyz;
+    return color_finite3(xyz) ? xyz : pg_error_color();
 }

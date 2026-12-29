@@ -1,0 +1,13 @@
+    if (height <= 0.0f) return 0.0f;
+    float response = (PG_AW/3.05f)*_powf(.01f*height, 1.0f/PG_GAMMA);
+    float u = response/(response+200.0f), offset = _fabs(u-.5f);
+    float y;
+    if (u < .25f) y = 16.0f*_sqrtf(u);
+    else if (u < .5f)
+        y = 16.0f-_fminf(64.0f*offset, _fminf(2.0f+32.0f*offset, 4.0f+16.0f*offset));
+    else
+        y = 16.0f+_fminf(96.0f*offset, _fminf(4.0f+32.0f*offset, 8.0f+16.0f*offset));
+    // The interpolated slope is (J_A/H)*response/C. Recover the radius
+    // from J_A² = H² - 66C with a rationalized positive quadratic root.
+    if (height*height == 0.0f) return 0.0f;
+    float liftHK = (.5f*PG_HK)*(response/height)/height;

@@ -11,9 +11,6 @@ HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
 OUTPUT = {"output_cyan_threshold": .8, "output_magenta_threshold": .8,
           "output_yellow_threshold": .8, "output_shared_limit": 1.}
 MODES = ["PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709"]
-PLOTS = ["PG_PLOT_OFF", "PG_PLOT_TONE_CURVE", "PG_PLOT_WARP_DIAGRAM"]
-PLACEMENTS = ["PG_PLOT_TOP_LEFT", "PG_PLOT_TOP_RIGHT", "PG_PLOT_BOTTOM_LEFT",
-              "PG_PLOT_BOTTOM_RIGHT", "PG_PLOT_FULL_SCREEN"]
 
 
 def sliders():
@@ -65,35 +62,27 @@ class InterfaceTests(unittest.TestCase):
             declaration = re.findall(r"^__DEVICE__ float3 transform\((.*)\) \{$", source, re.M)
             self.assertEqual(declaration, [
                 "int p_Width,int p_Height,int p_X,int p_Y,float p_R,float p_G,float p_B"])
+            # Resolve requires these four arguments. The grade must never read them.
+            self.assertEqual(re.findall(r"\bp_(Width|Height|X|Y)\b", source), ["Width", "Height", "X", "Y"])
+            self.assertNotRegex(source, r"(?i)\b(?:pg_\w*plot|ui_plot|pg_label_|pg_letter|pg_warning_page)")
             self.assertEqual(entry(source).count("pg_grade("), 1)
             self.assertIn("return make_float3(output.x, output.y, output.z);", entry(source))
 
-    def test_selectors_sliders_and_output_value_boxes(self):
+    def test_mode_sliders_and_output_value_boxes(self):
         expected = dict(sliders())
         self.assertEqual(len(expected), 62)
-        names = ["ui_" + name for name in ("mode", "plot_mode", "plot_placement", *expected, *OUTPUT)]
+        names = ["ui_" + name for name in ("mode", *expected, *OUTPUT)]
         for locale in LOCALES:
             source = oracle.source(locale)
             rows = controls(source)
             self.assertEqual([c["name"] for c in rows], names)
             self.assertEqual(re.findall(r"\bui_\w+", entry(source)), names)
-            picker, plot, placement = rows[:3]
-            for selector, default in ((picker, 0), (plot, 0), (placement, 1)):
-                self.assertEqual((selector["type"], selector["default"]), ("DCTLUI_COMBO_BOX", default))
+            picker = rows[0]
+            self.assertEqual((picker["type"], picker["default"]), ("DCTLUI_COMBO_BOX", 0))
             choices = (["Open Forward", "Open Inverse", "Forward ACEScg AP1", "Forward Rec.2020", "Forward Rec.709"]
                        if locale == "en" else ["开放正向", "开放逆向", "正向 ACEScg AP1", "正向 Rec.2020", "正向 Rec.709"])
             self.assertEqual(picker["options"], [MODES, choices])
-            if locale == "en":
-                self.assertEqual((plot["label"], placement["label"]), ("Plot", "Plot Placement"))
-                plots = ["Off", "Tone Curve", "Warp Diagram"]
-                places = ["Top Left", "Top Right", "Bottom Left", "Bottom Right", "Full Screen"]
-            else:
-                self.assertEqual((plot["label"], placement["label"]), ("绘图", "图表位置"))
-                plots = ["关闭", "色调曲线", "扭曲图"]
-                places = ["左上", "右上", "左下", "右下", "全屏"]
-            self.assertEqual(plot["options"], [PLOTS, plots])
-            self.assertEqual(placement["options"], [PLACEMENTS, places])
-            for control, (name, limits) in zip(rows[3:-4], expected.items(), strict=True):
+            for control, (name, limits) in zip(rows[1:-4], expected.items(), strict=True):
                 with self.subTest(locale=locale, control=name):
                     self.assertEqual(control["type"], "DCTLUI_SLIDER_FLOAT")
                     for field, value in zip(("default", "min", "max", "step"), limits, strict=True):

@@ -820,13 +820,12 @@ python_test(
     srcs = ["packaging/test_dctl_a02_parity.py"],
     base_module = "tests.perceptual_grade_blender",
     resources = {
-        "dctl": "//products/perceptual-grade-dctl:dctl",
-        "precision.json": "//products/perceptual-grade-dctl:quality_report[json]",
+        "dctl": "//products/perceptual-grade-dctl:a02_dctl",
+        "precision.json": "//products/perceptual-grade-dctl:a02_quality_report[json]",
     },
     deps = [
         "//products/perceptual-grade-blender:kernel_preparation",
-        "//products/perceptual-grade-blender:vectorscope_geometry",
-        "//products/perceptual-grade-dctl/tests:support",
+        "//products/perceptual-grade-dctl/tests:a02_support",
         "//third_party:numpy",
     ],
 )

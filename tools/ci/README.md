@@ -91,9 +91,9 @@ from revision `867be55facef`, measured with the same Blender 5.2.6 counter.
 These are static estimates before backend fusion. Run timing and benchmark
 reports on demand using the product's Buck targets.
 
-The release suite `:dctl_a02_parity` checks the DCTL shipped with the
-extension. Buck generates a [precision report](../../products/perceptual-grade-dctl/README.md#build-and-verify)
-from the compiled FP32 DCTL and the live FP64 LUT fitter's `A02_1000`
+The Blender suite `:dctl_a02_parity` checks the archived A02 DCTL.
+The release bundle uses the B22 Original DCTL. Buck generates the
+`:a02_quality_report` fixture from the compiled FP32 A02 DCTL and the live FP64 LUT fitter's `A02_1000`
 model. The suite checks all five modes, both open round trips, and the
 reference round trip on 2,190 synthetic colors per case. It also checks
 that both localized files have the same numerical code and controls.

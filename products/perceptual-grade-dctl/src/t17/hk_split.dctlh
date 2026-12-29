@@ -1,0 +1,8 @@
+    if (deficit <= 0.0f) return pg_hk_compress(xyz, q, rgb, s);
+
+    // Keep the negative residual in linear light. Its cancellation in the
+    // nonlinear cone responses can otherwise dominate both hue and H.
+    float3 positive = make_float3(_fmaxf(0.0f, rgb.x), _fmaxf(0.0f, rgb.y), _fmaxf(0.0f, rgb.z));
+    float3 visible = color_mv(space.to_xyz, positive);
+    float3 recovered = pg_hk_compress(visible, pg_enter(visible), positive, s);
+    return recovered + (xyz-visible)*(1.0f-strength);

@@ -1,0 +1,24 @@
+    // A signed cone can turn a blue pixel's appearance hue toward cyan.
+    // Only use the positive channels as a reference, never as Grade input.
+    if (rgb.x < 0.0f || rgb.y < 0.0f || rgb.z < 0.0f) {
+        PGOutputGamut space = pg_output_gamut(gamut);
+        float3 positive = make_float3(_fmaxf(0.0f, rgb.x), _fmaxf(0.0f, rgb.y), _fmaxf(0.0f, rgb.z));
+        float3 reference = pg_enter(color_mv(space.to_xyz, positive));
+        if (reference.x > 0.0f && q.x < .5f*reference.x) {
+            float weight = strength*pg_hk_fade(1.0f-2.0f*_fmaxf(q.x, 0.0f)/reference.x);
+            if (PG_BOUND_HK) height -= weight*_fmaxf(0.0f, height-pg_brightness(reference));
+            float radius = pg_hypot(reference.y, reference.z);
+            if (radius > 0.0f) {
+                float x = reference.y/radius, y = reference.z/radius;
+                float dotProduct = x*axisX + y*axisY;
+                float crossProduct = y*axisX - x*axisY;
+                // The shortest rotation is ambiguous at opposite hues.
+                float turn = weight*_fminf(1.0f, 2.0f*_fmaxf(0.0f, 1.0f+dotProduct));
+                float angle = turn*_atan2f(crossProduct, dotProduct);
+                float co = _cosf(angle), si = _sinf(angle);
+                float rotated = co*axisX - si*axisY;
+                axisY = si*axisX + co*axisY;
+                axisX = rotated;
+            }
+        }
+    }

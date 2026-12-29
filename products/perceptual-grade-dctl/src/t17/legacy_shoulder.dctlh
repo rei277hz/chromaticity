@@ -1,0 +1,5 @@
+// Both T17 previews decode their Output controls into the same shoulder.
+typedef struct {
+    float strength, knee, span, power, pivot, tail;
+    int densityPath, valid;
+} PGShoulder;

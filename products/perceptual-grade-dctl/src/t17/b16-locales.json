@@ -1,0 +1,14 @@
+{
+  "en": {
+    "mode": ["Mode", "Open Forward and Open Inverse ignore Output. Use matching settings to reverse an open grade. The other modes apply Capacity compression in the selected gamut, then optionally clip negative RGB channels. All modes return linear XYZ D65."],
+    "compression_strength": ["Compression Strength", "Zero disables compression. At 1, the chroma shoulder approaches the selected gamut boundary."],
+    "compression_knee": ["Compression Knee", "Start compressing at this fraction of the selected gamut boundary for each hue and lightness."],
+    "clip_negative": ["Clip Negative", "Set negative RGB channels to zero in the selected gamut after Capacity compression. This also works at zero compression strength. Both open modes ignore it."]
+  },
+  "zh_HANS": {
+    "mode": ["模式", "开放正向和开放逆向均忽略输出设置。使用相同设置可逆向还原开放调色。其余模式先按所选色域进行容量压缩，再根据设置裁切 RGB 负值。所有模式均返回线性 XYZ D65。"],
+    "compression_strength": ["压缩强度", "设为 0 时停用压缩。设为 1 时，压缩后的彩度趋近于所选色域的边界。"],
+    "compression_knee": ["压缩膝点", "当彩度达到当前色相和明度下所选色域边界的这一比例时，开始压缩。"],
+    "clip_negative": ["裁切负值", "容量压缩后，将所选色域中小于零的 RGB 通道值设为零。压缩强度为零时也可使用。两种开放模式均忽略此设置。"]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "en": {
+    "compression_shape": ["Compression Shape", "Raise Shape to retain more chroma between the knee and the boundary and less beyond it. The response at the boundary stays fixed."]
+  },
+  "zh_HANS": {
+    "compression_shape": ["压缩形状", "增大形状值可在膝点和色域边界之间保留更多彩度，在边界之外保留更少彩度。边界处的输出保持不变。"]
+  }
+}

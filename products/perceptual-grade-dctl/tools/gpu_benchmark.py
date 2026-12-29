@@ -175,9 +175,8 @@ def glsl(source):
 
     # The DCTL uses integer predicates. GLSL requires booleans in conditions
     # and explicit conversion back to integers for the sector and knot counts.
-    flags = ("color_finite3?|pg_inside|pg_invertible|rotate|valid|inverse|upper|steer|"
-             "linearEdit|toning|chartEdit|crossed|rejectedKnot|badSegment|badGap|badMidpoint|"
-             "badAnchor|badExposure|gapWarning")
+    flags = ("color_finite3?|pg_inside|pg_invertible|pg_linear_valid|pg_axes_edited|"
+             "rotate|valid|inverse|upper|steer|linearEdit|toning|chartEdit")
     code = re.sub(rf"\bint ({flags})\b", r"bool \1", code)
     code = code.replace("int rotate, changeDensity, expose, valid;",
                         "bool rotate, changeDensity, expose, valid;")
@@ -185,7 +184,6 @@ def glsl(source):
     code = re.sub(r"(wheel\.\w+|result\.valid|bool toning) = 0;", r"\1 = false;", code)
     code = re.sub(r"(wheel\.\w+|toning) ([|&])= ([^;]+);", r"\1 = \1 \2\2 (\3);", code)
     code = code.replace("PGCompression result = {q, 1}", "PGCompression result = {q, true}")
-    code = re.sub(r"\b(error|stripe) (?=\?|\|\|)", r"(\1 != 0) ", code)
     code = re.sub(r"(pg_(?:warp_fraction|warp|tone_curve|tone|toning|saturation|black|compress)\([^;\n]+?), ([01])\)",
                   lambda m: m[1] + (", true)" if m[2] == "1" else ", false)"), code)
     code = code.replace("int wrap = (d >= 360.0f) - (d < 0.0f);",

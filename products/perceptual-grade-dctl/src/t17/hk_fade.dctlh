@@ -1,0 +1,4 @@
+__DEVICE__ float pg_hk_fade(float t) {
+    t = _fmaxf(0.0f, _fminf(1.0f, t));
+    return t*t*(3.0f-2.0f*t);
+}
