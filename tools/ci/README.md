@@ -66,9 +66,9 @@ buck2 run //tools/ci:format -- --fix
 
 ## Product builds, proofs, and tests
 
-[The CI selection](targets.json) builds `:verify_policies`, `:a02_proof`
+[The CI selection](targets.json) builds `:verify_policies`, `:pg01_proof`
 and `:extension`. The first two check the runtime policies and the Lean
-proofs for the A02_1000 equations. The CI selection check requires every
+proofs for the PG 0.1 equations. The CI selection check requires every
 declared Grade proof in both `:verify_policies` and `:policy_evidence`, and
 requires the extension to consume that evidence bundle. This covers distinct
 proofs for the same policy source. The selected tests cover Grade preparation,
@@ -77,7 +77,7 @@ exercise render preflight, continuous slider dragging, undo, image saving
 and Stack preparation.
 
 `:preparation` and `:stack_cpu` use synthetic colors and controls evaluated
-by the [A02_1000 reference](../../libraries/perceptual-grade-lut-fit/src/a02_reference.py).
+by the [PG 0.1 reference](../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py).
 The prepared Grade checks cover the open forward and inverse transforms,
 all three Output gamuts and alpha preservation. The CPU Stack checks compare
 open forward and inverse results at LUT vertices. `:persistent` renders the
@@ -86,14 +86,15 @@ It compares the open and AP1-limited results directly in XYZ and checks alpha.
 
 `:package` counts nodes in the generated Shader and Compositor Grade graphs.
 It also counts scalar operations that depend on pixel data and applies
-separate CPU and GPU weights. Each graph must improve on all four counts
-from revision `867be55facef`, measured with the same Blender 5.2.6 counter.
+separate CPU and GPU weights. The open graph must stay below the earlier
+whole-graph limits from revision `867be55facef`. The additional forward
+Output stage has separate PG 0.1 budgets measured with Blender 5.2.6.
 These are static estimates before backend fusion. Run timing and benchmark
 reports on demand using the product's Buck targets.
 
-The Blender suite `:dctl_a02_parity` checks the archived A02 DCTL.
-The release bundle uses the B22 Original DCTL. Buck generates the
-`:a02_quality_report` fixture from the compiled FP32 A02 DCTL and the live FP64 LUT fitter's `A02_1000`
+The Blender suite `:dctl_pg01_parity` checks the standard PG 0.1 DCTL.
+The release bundle uses the PG 0.1 DCTL. Buck generates the
+`:quality_report` fixture from the compiled FP32 PG 0.1 DCTL and the live FP64 LUT fitter's `PG 0.1`
 model. The suite checks all five modes, both open round trips, and the
 reference round trip on 2,190 synthetic colors per case. It also checks
 that both localized files have the same numerical code and controls.

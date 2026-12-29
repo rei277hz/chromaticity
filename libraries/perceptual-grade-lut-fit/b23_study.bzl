@@ -71,7 +71,7 @@ def b23_study(corpus, scores):
         args = [
             "screen",
             "--corpus", "$(location :b22-corpus)",
-            "--grade", "$(location //products/perceptual-grade-dctl:b23_reference[en])",
+            "--grade", "$(location //libraries/perceptual-grade-lut-fit/dctl:b23_reference[en])",
             "--opendrt", "$(location " + _FIT + "/b19_opendrt:source)",
         ] + recipes + [arg for name in corpus.additions for arg in ("--fresh", name)],
         outputs = {"inventory": "inventory.json", "selection": "selection.json", "summary": "summary.json"},

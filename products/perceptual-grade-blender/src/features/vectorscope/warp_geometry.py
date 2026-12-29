@@ -10,7 +10,7 @@ from ...kernel.prepare import saturation_position, saturation_value
 from ...kernel.settings import SATURATION_AXIS_SCALE
 from ...kernel.warp6 import ANCHOR_DEGREES, FIELD_RANGES, project, project_pair
 from .appearance_scope import saturation_coordinates
-from ...kernel.a02_spec import TONING_J
+from ...kernel.pg01_spec import TONING_J
 
 
 # Keep the target tied to the shared chart equation as it evolves.

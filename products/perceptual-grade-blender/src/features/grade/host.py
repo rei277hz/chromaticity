@@ -23,7 +23,6 @@ from bpy.props import (
     StringProperty,
 )
 
-from ...color_core import chroma_slope
 from ...kernel import (
     LinearSettings,
     ToningSettings,
@@ -68,7 +67,7 @@ from ...kernel.grade_parameters import (
 from .stack.lut_gpu import PreparedStack as _PreparedStack
 from .stack.lut_helper import StackHelperBackend
 from ...kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
-from ...kernel.a02_spec import HUES, TONING_NAMES
+from ...kernel.pg01_spec import HUES, TONING_NAMES, LIMITS as MODEL_LIMITS
 from ...kernel.settings import D65, SPACES, StackEntrySettings, split_stack_entries, stack_directions
 from ...kernel.tone_ui import (
     TONE_SHAPE_LIMITS, TONE_DEFAULTS, TONE_FIELDS,
@@ -80,7 +79,7 @@ from ...kernel.grade_ui import (
     GRADE_FIELDS as _ALL_GRADE_FIELDS,
     OUTPUT_FIELDS as _OUTPUT_FIELDS, OUTPUT_DEFAULTS, OUTPUT_INPUTS,
     WARP_ANCHOR_FIELDS as _WARP_ANCHOR_FIELDS,
-    TONING_FIELDS as _TONING_FIELDS,
+    TONING_FIELDS as _TONING_FIELDS, WARP_TONING_FIELDS,
 )
 from ...kernel.settings import APPEARANCE_LIMITS, OUTPUT_LIMITS
 from .policy import compositor as compositor_policy
@@ -189,7 +188,7 @@ _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 28
+_KERNEL_SCHEMA = 29
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -618,7 +617,7 @@ def _warp_settings(settings):
     }
     return Warp6Settings(
         **anchors,
-        neutral_protection=_rna_bounded_float(settings.warp_neutral_protection, (.05, 1.)),
+        neutral_protection=_rna_bounded_float(settings.warp_neutral_protection, MODEL_LIMITS["warp_neutral_protection"]),
     )
 
 
@@ -1022,8 +1021,8 @@ def _end_all_inspections():
 
 
 def _toggle_output(key, node, control):
-    if control == "limit_to_gamut":
-        node.limit_to_gamut = not node.limit_to_gamut
+    if control == "clip_negative":
+        node.clip_negative = not node.clip_negative
         _push_gesture_undo(key[0])
     elif control == "affected_only":
         if _inspection_requested(node):
@@ -1106,7 +1105,7 @@ def _rna_bounded_float(value, limits):
 
 
 def _output_settings(settings):
-    return OutputSettings(settings.limit_to_gamut, **{
+    return OutputSettings(clip_negative=bool(settings.clip_negative), **{
         name: _rna_bounded_float(getattr(settings, name), (OUTPUT_DEFAULTS[name], *limits))
         for name, limits in OUTPUT_LIMITS.items()
     })
@@ -4383,20 +4382,60 @@ def _begin_color_gesture(window_key, node, fields):
     return _begin_pair_gesture(window_key, node, owner, settings, fields)
 
 
+def _reset_gizmo_page(window_key, node, stage):
+    """Reset disjoint page fields through the ordinary gesture/Auto Key path."""
+    if not _is_output_node(node) or _gesture_token(window_key) is not None:
+        return False
+    if stage == "OUTPUT":
+        groups = ((node, _OUTPUT_FIELDS, _output_changed),)
+    else:
+        owner = _tone_owner_for_node(node)
+        if owner is None:
+            return False
+        groups = {
+            "LINEAR": ((_linear_controls(owner), _LINEAR_FIELDS, _linear_changed),),
+            "WARP": ((_grade_controls(owner), WARP_TONING_FIELDS, _grade_settings_changed),),
+            "TONE": ((_tone_controls(owner), _TONE_FIELDS, _tone_changed),
+                     (_grade_controls(owner), _APPEARANCE_FIELDS, _grade_settings_changed)),
+        }[stage]
+    fields = tuple(name for _, names, _ in groups for name in names)
+    token = _press_gesture(window_key, node, (0, 0), bpy.context.scene, fields=fields,
+                           related_nodes=(node,) if stage == "OUTPUT" else None)
+    if token is None:
+        return False
+    _activate_gesture(window_key, token)
+    previous = []
+    try:
+        for controls, names, changed in groups:
+            before = _property_values(controls, names)
+            if _write_properties(controls, tuple((name, None) for name in names)):
+                previous.append((controls, before, changed))
+        for controls, before, changed in previous:
+            _record_authorship(controls, tuple(name for name, _ in before), token=token)
+            changed(controls, bpy.context)
+    except Exception:
+        for controls, before, changed in reversed(previous):
+            _restore_gesture_fields(controls, before, changed)
+        raise
+    finally:
+        _end_gesture(window_key, token)
+    return True
+
+
 def _begin_gizmo_gesture(window_key, node, fields):
     """Bind one supported Gizmo control to the current Grade owner."""
     fields = tuple(fields)
     if len(fields) == 1 and fields[0] in OUTPUT_LIMITS:
         if not _is_output_node(node):
             return None
-        if not node.limit_to_gamut:
-            return None
         return _begin_pair_gesture(window_key, node, node, node, fields, related_nodes=(node,))
     if fields in {("source_x", "source_y"), ("exposure",),
                   ("cr_balance",), ("yb_balance",),
                   ("cr_spread", "cr_heading"), ("yb_spread", "yb_heading")}:
         get_controls = _linear_controls
-    elif len(fields) == 1 and fields[0] in _GIZMO_TONE_FIELDS:
+    elif ((len(fields) == 1 and fields[0] in _GIZMO_TONE_FIELDS)
+          or fields in {("input_low_midtones_ev", "shadow_contrast"),
+                        ("input_midtones_ev", "midtone_contrast")}):
         get_controls = _tone_controls
     elif fields in _GIZMO_COLOR_FIELDS:
         if not _is_output_node(node):
@@ -4441,7 +4480,7 @@ def _color_gesture_matches(gesture, node):
         if gesture.stage in {"linear", "tone"}:
             return _linear_owner_for_node(node) == gesture.owner
         if gesture.stage == "output":
-            return node == gesture.owner and node.limit_to_gamut
+            return node == gesture.owner
         owner, _settings = _grade_settings_for_node(node)
         return owner == gesture.owner and _color_gesture_entry(node) == gesture.entry_identity
     except (AttributeError, ReferenceError, RuntimeError):
@@ -4517,8 +4556,8 @@ def _edit_gizmo_gesture(window_key, token, node, values, *, warp_point=None,
         elif fields[0] in TONE_LEVEL_FIELDS:
             values = (clamp_tone_anchor(
                 _tone_input_ev(controls), TONE_LEVEL_FIELDS.index(fields[0]), values[0],
-            ),)
-        else:
+            ), *values[1:])
+        if fields != ("source_x", "source_y"):
             limits = tuple(controls.bl_rna.properties[name] for name in fields)
             values = tuple(max(prop.hard_min, min(prop.hard_max, value))
                            for prop, value in zip(limits, values))
@@ -4580,17 +4619,8 @@ def _write_color_gesture(gesture, values, *, token=None, warp_point=None,
             projected = project_warp_pair(origin.warp, active_fields=names, active_index=anchor,
                                           requested=values)
         writes = origin.writes(projected)
-    elif active_fields[0] in _APPEARANCE_FIELDS:
-        # The transaction suspends RNA transforms. Project the slope even
-        # when it is the second coordinate of a compression gesture.
-        writes = []
-        for name, value in zip(active_fields, values, strict=True):
-            value = float(np.float32(value))
-            if name in ("saturation_knee", "compression_slope"):
-                value = _slope_authoring_transform(name)(settings, value, None, False)
-            writes.append((name, value))
     else:
-        if active_fields[0] in _TONING_FIELDS:
+        if active_fields[0] in (*_TONING_FIELDS, *_APPEARANCE_FIELDS):
             values = tuple(
                 max(settings.bl_rna.properties[name].hard_min,
                     min(settings.bl_rna.properties[name].hard_max, value))
@@ -6145,6 +6175,8 @@ def _tone_anchor_changed(index):
         if holder is None:
             return
         name = TONE_LEVEL_FIELDS[index]
+        if _frame_change_active:
+            return
         input_ev = _tone_input_ev(settings)
         value = float(np.float32(clamp_tone_anchor(input_ev, index, input_ev[index])))
         if value != getattr(settings, name):
@@ -6286,30 +6318,11 @@ def _tone_setting_properties(*, animatable):
     return fields
 
 
-def _slope_authoring_transform(name):
-    """Stop only the edited slider, before Blender stores its binary32 value."""
-    def transform(settings, value, prior, is_set):
-        if settings.as_pointer() in _syncing or _frame_change_active:
-            return value
-        if name == "compression_slope":
-            knee = _rna_bounded_float(settings.saturation_knee, APPEARANCE_LIMITS["saturation_knee"])
-            bound = chroma_slope.slope_limit(knee)
-        else:
-            bound = .9 / math.hypot(.9, chroma_slope.SATURATION_AXIS_SCALE * settings.compression_slope)
-        # Round the admissible bound inward so reading the authored pair is always valid.
-        limit = np.float32(bound)
-        if float(limit) > bound:
-            limit = np.nextafter(limit, np.float32(0.))
-        return math.copysign(min(abs(value), float(limit)), value)
-
-    return transform
-
-
 def _grade_setting_properties(*, animatable):
     fields = {}
     fields["warp_neutral_protection"] = _float_setting(
         "property.warp_neutral_protection", Warp6Settings.neutral_protection,
-        0.05, 1.0, 2, _grade_settings_changed, animatable=animatable, step=1,
+        *MODEL_LIMITS["warp_neutral_protection"], 3, _grade_settings_changed, animatable=animatable, step=1,
     )
     for tone in range(5):
         for axis in ("a", "b"):
@@ -6339,29 +6352,25 @@ def _grade_setting_properties(*, animatable):
             )
     defaults = AppearanceSettings()
     for name, (minimum, maximum) in APPEARANCE_LIMITS.items():
-        options = {}
-        if name in ("compression_slope", "saturation_knee"):
-            options["step"] = 1
-            options["set_transform"] = _slope_authoring_transform(name)
         fields[name] = _float_setting(
             "property." + name, getattr(defaults, name), minimum, maximum, 3,
-            _grade_settings_changed, animatable=animatable, **options,
+            _grade_settings_changed, animatable=animatable,
         )
     return fields
 
 
 def _output_properties():
-    limit = BoolProperty(
-        name=localization.native("property.limit_to_gamut"),
+    clip = BoolProperty(
+        name=localization.native("property.clip_negative"),
         translation_context=localization.CONTEXT,
-        description=localization.native("tooltip.limit_to_gamut"),
-        default=True, update=_output_changed, options=set(),
+        description=localization.native("tooltip.clip_negative"),
+        default=False, update=_output_changed, options=set(),
     )
 
-    fields = {"limit_to_gamut": limit}
+    fields = {"clip_negative": clip}
     for name, (minimum, maximum) in OUTPUT_LIMITS.items():
         fields[name] = _float_setting(
-            "property." + name, OUTPUT_DEFAULTS[name], minimum, maximum, 3,
+            "property." + name, OUTPUT_DEFAULTS[name], minimum, maximum, 5 if name == "compression_knee" else 3,
             _output_changed, animatable=False,
         )
     return fields
@@ -6544,9 +6553,8 @@ def _draw_appearance_settings(node, layout):
 def _draw_output_settings(node, layout, context):
     settings, column = node, layout.column()
     column.label(text=_working_space(), translate=False)
-    column.prop(settings, "limit_to_gamut")
+    column.prop(settings, "clip_negative")
     controls = column.column(align=True)
-    controls.enabled = settings.limit_to_gamut
     for name in OUTPUT_LIMITS:
         controls.prop(settings, name, slider=True)
     vectorscope_ui.draw_toggle(column, context, node)
@@ -7959,6 +7967,7 @@ def register_scope(create_job, *, scheduler=None):
         warp_settings=_scope_warp_settings, warp_origin=_scope_warp_origin,
         toning_settings=_scope_toning_settings,
         output_settings=_scope_output_settings, toggle_output=_toggle_output,
+        reset_page=_reset_gizmo_page,
         end_inspection=_end_inspection,
         timer_router=_host_callbacks,
         scheduler=scheduler)

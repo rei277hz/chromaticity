@@ -85,23 +85,6 @@ def lightness_position(j, peak_j):
     return low_slope * value + slope_change * highlight
 
 
-def lightness_at_position(position, peak_j):
-    """Return raw J_HK at a scalar position on the visible lightness axis."""
-    peak = lightness_max(peak_j)
-    if position <= 0.:
-        return 0.
-    if position >= 1.:
-        return peak
-    low, high = 0., peak
-    for _ in range(48):
-        middle = .5 * (low + high)
-        if lightness_position(middle, peak_j) < position:
-            low = middle
-        else:
-            high = middle
-    return .5 * (low + high)
-
-
 def saturation_coordinates(ja, ab):
     """Project modCAM16 samples onto the Warp unit disk (+a up, +b left)."""
     ab = np.asarray(ab, dtype=np.float64)

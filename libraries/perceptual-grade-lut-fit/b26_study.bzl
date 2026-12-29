@@ -9,7 +9,7 @@ load(":b26_support.bzl", "b26_support")
 load(":b26_transfer.bzl", "b26_transfer")
 
 _PACKAGE = "color_tools.perceptual_grade_lut_fit"
-_DCTL_TESTS = ["//products/perceptual-grade-dctl/tests:"]
+_DCTL_TESTS = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"]
 _HOST = "$(exe //libraries/perceptual-grade-lut-fit/b19_opendrt:host)"
 _GRADES = ["ev0-rgc-5219", "ev0-rgc-8547"]
 _DESIGNS = [
@@ -76,6 +76,14 @@ def _plot_tests(prefix, target):
     _plot_test(prefix, prefix + "_plot_tests", {})
     _plot_test(prefix, prefix + "_page_tests", {"REAL_HTML": "$(location :" + target + "[plot])"})
 
+def b26_models():
+    # Public evaluators and both previews work without the private study charts.
+    _module("b26_model", ["b25_dynamic", "b25_saturation_model"], tests = True, runner = False, visibility = _DCTL_TESTS)
+    _module("b26_spec", ["a02_spec", "b16_spec"], runner = False, visibility = ["//libraries/perceptual-grade-lut-fit/dctl:b15_spec"])
+    _module("b26_frozen", ["b26_spec", "b25_dynamic", "b26_model"], runner = False, visibility = _DCTL_TESTS)
+    _module("b26_opendrt", ["b26_model"], runner = False)
+    _module("b26_white_model", ["b26_opendrt", "b26_model"], runner = False, visibility = _DCTL_TESTS)
+
 def b26_study(common, validation, targets):
     b26_support(common, validation)
     b26_domain(common, validation)
@@ -109,7 +117,6 @@ def b26_study(common, validation, targets):
     _module("b26_plot", [], runner = False)
     _plot_tests("b26", "b26-study")
 
-    _module("b26_model", ["b25_dynamic", "b25_saturation_model"], tests = True, runner = False, visibility = _DCTL_TESTS)
     _module("b26_curves", ["b26_model", "b25_effective"], tests = True, runner = False)
     _module("b26_audit", ["b26_model", "b25_audit", "b25_saturation_diagnostics"], tests = True, runner = False)
     _module("b26_place", ["b25_follow_place", "b25_place", "b25_saturation_fit", "b26_model", "b26_view"], tests = True)
@@ -157,10 +164,6 @@ def b26_study(common, validation, targets):
     _rounding(common, validation, targets)
 
 def _rounding(common, validation, targets):
-    # These two libraries consume the accepted record. No fitting target
-    # depends on either of them.
-    _module("b26_spec", ["a02_spec", "b16_spec"], runner = False, visibility = ["//products/perceptual-grade-dctl:b15_spec"])
-    _module("b26_frozen", ["b26_spec", "b25_dynamic", "b26_model"], runner = False, visibility = _DCTL_TESTS)
     native.python_test(
         name = "b26_spec_tests",
         srcs = ["tests/b26_spec_test.py"],
@@ -300,7 +303,7 @@ def _anchors(common, targets, replay, independent):
     _white(common, targets, replay, independent, layouts)
 
 def _white(common, targets, replay, independent, layouts):
-    _module("b26_white", ["b26_anchors"], tests = True, visibility = _DCTL_TESTS)
+    _module("b26_white", ["b26_anchors", "b26_white_model"], tests = True)
     _module("b26_white_report", ["b26_white", "b26_anchor_report"], tests = True)
     files = {}
     rows = []
@@ -366,7 +369,6 @@ def _round_fits(prefix, common, targets, replay, independent, model, selection =
     ])
 
 def _opendrt(common, validation, targets):
-    _module("b26_opendrt", ["b22_fit"], runner = False)
     _module("b26_host", ["b22_fit"], runner = False)
     _module("b26_view", ["b26_opendrt", "b26_fit", "b25_a02"], tests = True)
     _module("b26_view_replay", ["b26_view", "b26_host", "b26_display", "b26_nine"])

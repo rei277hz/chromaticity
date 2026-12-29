@@ -20,7 +20,7 @@ class Reference:
     def __init__(self, *, rounded=False, b26_layout=None):
         self.white_index = None
         if b26_layout is not None:
-            from color_tools.perceptual_grade_lut_fit import a02_spec, b26_frozen, b26_model, b26_white
+            from color_tools.perceptual_grade_lut_fit import a02_spec, b26_frozen, b26_model, b26_white_model as b26_white
 
             # Reconstruct the two study rows independently of the generated DCTL constants.
             base = b26_frozen.design()

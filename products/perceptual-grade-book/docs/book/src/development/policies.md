@@ -98,7 +98,7 @@ and float32 representations. Each gap must be at least 0.0001 degrees.
 A midpoint lies between 5% and 95% of its destination interval, and all
 primary and midpoint density gains are positive. These constraints let
 the inverse locate a unique half-sector, recover the source hue and undo
-the density gain. Warp Exposure runs after compression. Its common
+the density gain. Warp Exposure runs after global saturation. Its common
 positive gain preserves the ratio used by Neutral Protection.
 
 ![Blender Warp authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
@@ -165,8 +165,8 @@ moved on.
 
 <a id="grade-policy.preparation-join"></a>
 
-A worker prepares the complete six-stage Grade from one frozen settings
-snapshot, including the full Tone table. After that worker returns, a second
+A worker prepares the complete open Grade from one frozen settings
+snapshot, including the Tone spline coefficients. After that worker returns, a second
 executor call packs the prepared parameters into an immutable RGBA32F image.
 Only then can the runtime deliver the Grade for publication.
 
@@ -317,8 +317,8 @@ tree for each socket.
 
 Both standalone Grade templates apply [Output](../theory/hk-guard.md)
 in linear working RGB after decoding. Stack templates apply it after the
-open result returns from the ACEScg grid. Each consuming node owns one
-switch and seven static values. The node effect consumer binds those inputs
+open result returns from the ACEScg grid. Each consuming node owns
+Compression Strength, Knee, Density and Clip Negative. The node effect consumer binds those inputs
 and checks their values on reconciliation.
 
 The graph checks the source, chart and decoded RGB values, and the final
@@ -475,11 +475,9 @@ only `closed` has the absorbing-state border.
 
 One selector switches each native Grade kernel between two parameter banks.
 Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
-The first 257 texels hold the Tone residual's value, slope, and curvature at
-the endpoints of its 256 lookup cells.
-The remaining used texels hold conversion matrices, Tone anchors and scalars,
-stage flags, the six Warp anchors and Neutral Protection, the four
-five Toning targets, and the Appearance controls. Output edits leave both banks untouched.
+The image stores conversion matrices, Tone anchors and spline coefficients,
+stage flags, Warp anchors and interpolation coefficients, Neutral Protection,
+five Toning targets and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
 Before selection, the consumer checks the parameter schema, the
@@ -1088,8 +1086,8 @@ Runtime and installed tests check the observations supplied by Blender.
   exercise selection among queued tasks, resource ownership, and completion
   polling. Installed Blender tests exercise publication and recovery with
   real Grade and Stack nodes.
-* The A02 Lean proofs check real-arithmetic properties of the Linear map,
-  spline and chroma operations. Numerical parity tests exercise finite
+* The PG 0.1 Lean proofs check real-arithmetic properties of the Linear map,
+  spline, regional saturation and Output. Numerical parity tests exercise finite
   precision. The Warp certificate checks wrapped hue gaps and one full turn.
 * Runtime Grade preparation tests cover numerical preparation followed by image
   assembly, failure delivery, and cancellation that waits for worker retirement.
@@ -1211,7 +1209,7 @@ The links below open the policy implementations, formal requirements, and
 runtime consumers.
 
 * Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/preparation_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/preparation.py).
-* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [A02 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/a02_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
+* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [PG 0.1 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/pg01_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
 * The Grade preparation runtime prepares the snapshot and packs its parameter image. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/runtime/test_grade_preparation.py).
 * Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/node_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
 * Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/helper_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/execution.py).

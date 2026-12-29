@@ -316,17 +316,14 @@ def _draw():
     toning = callbacks.toning_settings(node) if not output_only and preferences.stage == "WARP" else None
     output = callbacks.output_settings(node) if preferences.stage == "OUTPUT" else None
     active_control = None
-    follow_sample = None
     if output is not None:
-        active_control = _interaction.active_output_control(key, box, output[0], output[1])
+        active_control = _interaction.active_output_control(key, box, output[0])
     elif appearance is not None:
-        active_control, follow_sample = _interaction.active_tone_feedback(key, box, tone, appearance)
+        active_control = _interaction.active_tone_feedback(key, box, tone, appearance)
     display.draw(region, box, state, key, preferences.stage, linear, tone, appearance,
                  preferences.tone_anchor, active_control, warp, toning,
                  preferences.warp_tone, preferences.warp_anchor,
-                 preferences.warp_family, output=output, output_only=output_only,
-                 tone_pointer=_interaction.hover_point(key) if appearance is not None else None,
-                 follow_sample=follow_sample)
+                 preferences.warp_family, output=output, output_only=output_only)
     if (_runtime.timing is not None and state is not None
             and state.status == "current" and state.rgba is not None):
         _runtime.record_draw(key, state.rgba)
@@ -452,7 +449,7 @@ def reset(*, preserve_preferences=False):
 def register(create_runtime, *, begin, edit, finish, cancel,
              linear_settings, tone_settings, appearance_settings, warp_settings, warp_origin,
              toning_settings, timer_router,
-             output_settings, toggle_output, end_inspection, scheduler=None):
+             output_settings, toggle_output, end_inspection, reset_page, scheduler=None):
     global _runtime, _interaction, _draw_handle, _shutting_down, _timer_router
     _timer_router = timer_router
     if _runtime is None:
@@ -468,7 +465,7 @@ def register(create_runtime, *, begin, edit, finish, cancel,
                                      toning_settings=toning_settings,
                                      output_settings=output_settings,
                                      toggle_output=toggle_output,
-                                     end_inspection=end_inspection)
+                                     end_inspection=end_inspection, reset_page=reset_page)
         _interaction = Interaction(_runtime, callbacks, _editors, _close, _change_stage, _observe)
     _shutting_down = False
     if not PG_OT_toggle_vectorscope.is_registered:

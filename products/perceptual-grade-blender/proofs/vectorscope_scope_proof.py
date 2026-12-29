@@ -187,13 +187,12 @@ def drag_requires_its_original_binding(
     frame: bool,
     white: bool,
     space: Optional[str],
-    enabled: bool,
 ) -> None:
-    assert drag_binding(target, stage, frame, white, None, None, False) == (
+    assert drag_binding(target, stage, frame, white, None, None) == (
         target and stage and frame and white
     )
-    assert drag_binding(target, stage, frame, True, "space", space, enabled) == (
-        target and stage and frame and space == "space" and enabled
+    assert drag_binding(target, stage, frame, True, "space", space) == (
+        target and stage and frame and space == "space"
     )
 
 

@@ -54,7 +54,7 @@ class LUTGPUComputeTests(unittest.TestCase):
             np.testing.assert_array_equal(cube.edge_values[axis][tuple(selected)],
                                           np.diff(cube.values, axis=axis))
 
-    def test_a02_grade_matches_cpu_in_non_native_basis(self):
+    def test_pg01_grade_matches_cpu_in_non_native_basis(self):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),
@@ -64,12 +64,11 @@ class LUTGPUComputeTests(unittest.TestCase):
                                radial_density=(5., -10., -20., 0., 10., 25.),
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15,
-                              color_follows_contrast=.5, tone_tangent_stops=.7, shadow_contrast=.25),
+                              white_contrast=.5, midtone_contrast=.7, shadow_contrast=.25),
             toning=ToningSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15), (-.2, .3))),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           saturation_stops=.2,
-                                          sqrt_chroma_compression_strength=1.5, compression_slope=-.4,
-                                          saturation_knee=.35),
+                                          shadow_saturation=1.5, highlight_saturation=-.4),
         )
         prepared, receipts = self.bake((grade, Settings()), space="Linear Rec.2020")
         cube = receipts["full"].cube
@@ -84,11 +83,10 @@ class LUTGPUComputeTests(unittest.TestCase):
         error = np.max(abs(actual - expected), axis=-1) / (1. + np.max(abs(expected), axis=-1))
         self.assertLess(float(np.max(error)), 2e-4)
 
-    def test_negative_slope_brightens_vertices_already_above_cube_white(self):
+    def test_highlight_saturation_remains_active_above_cube_white(self):
         grade = Settings(
             linear=LinearSettings(exposure=1.),
-            appearance=AppearanceSettings(sqrt_chroma_compression_strength=1., saturation_knee=0.,
-                                          compression_slope=-.5),
+            appearance=AppearanceSettings(highlight_saturation=1.25),
         )
         (prepared,), receipts = self.bake((grade,))
         ids = np.array(((64, 63, 62), (62, 64, 63), (63, 62, 64)))
@@ -96,11 +94,8 @@ class LUTGPUComputeTests(unittest.TestCase):
         chart = prepared._encode(source)
         white = prepare(Settings(space="ACEScg"))._encode(np.full(3, lut.MAXIMUM))
         self.assertTrue(np.all(chart[:, 0] > white[0]))
-        chroma = np.hypot(chart[:, 1], chart[:, 2])
-        radius = chroma / (1. + np.sqrt(chroma / 100.))**2
-        chart[:, 0] += .5 * (chroma - radius)
-        chart[:, 1:] *= (radius / chroma)[:, None]
-        expected = prepared._decode(chart)
+        expected = prepared.forward_rgb(np.column_stack((source, np.ones(len(ids)))))[:, :3]
+        self.assertGreater(np.max(np.abs(expected - 2. * source)), 1.)
         actual = receipts["full"].cube.values[tuple(ids.T)]
         np.testing.assert_allclose(actual, expected, rtol=2e-4)
 
@@ -111,12 +106,11 @@ class LUTGPUComputeTests(unittest.TestCase):
                                exposure_stops=(.5, -.25, .375, -.5, .125, .25),
                                neutral_protection=.125),
             tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15,
-                              color_follows_contrast=.5, tone_tangent_stops=.7, shadow_contrast=.25),
+                              white_contrast=.5, midtone_contrast=.7, shadow_contrast=.25),
             toning=ToningSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.), (5., -.2))),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           saturation_stops=-.2,
-                                          sqrt_chroma_compression_strength=.25, compression_slope=.3,
-                                          saturation_knee=.35),
+                                          shadow_saturation=.25, highlight_saturation=.3),
         )
         second = replace(grade, warp=replace(grade.warp, neutral_protection=.75))
         grades, receipts = self.bake((grade, second), directions=("FORWARD", "INVERSE"))
@@ -148,14 +142,18 @@ class LUTGPUComputeTests(unittest.TestCase):
         recovered = receipts["full"].cube.values[tuple(ids.T)]
         np.testing.assert_allclose(recovered, source, rtol=3.e-4, atol=3.e-5)
 
-    def test_unreachable_chroma_is_reported_as_approximate(self):
+    def test_inverse_uses_regional_saturation_across_the_open_domain(self):
         grade = Settings(appearance=AppearanceSettings(
-            sqrt_chroma_compression_strength=2., saturation_knee=0., compression_slope=.2))
-        _, receipts = self.bake((grade,), directions=("INVERSE",))
+            shadow_saturation=-.6, highlight_saturation=.55, saturation_stops=.25))
+        (prepared,), receipts = self.bake((grade,), directions=("INVERSE",))
         result = receipts["full"]
         self.assertTrue(np.isfinite(result.cube.values).all())
-        self.assertGreater(result.diagnostics["inverse_approximate_vertices"], 0)
-        self.assertGreater(result.diagnostics["inverse_max_residual"], 1.)
+        ids = np.array(((0, 0, 0), (10, 9, 10), (24, 14, 32), (59, 64, 57)))
+        source = lut.axis()[ids]
+        expected = prepared.inverse_rgb(np.column_stack((source, np.ones(len(ids)))))[:, :3]
+        np.testing.assert_allclose(result.cube.values[tuple(ids.T)], expected, rtol=3.e-4, atol=3.e-5)
+        self.assertEqual(result.diagnostics["inverse_approximate_vertices"] > 0,
+                         result.diagnostics["inverse_max_residual"] > 1.)
 
     def test_singular_linear_and_gpu_failure_are_visible(self):
         grade = Settings(linear=LinearSettings(matrix=((1., 0., 0.),) * 3))

@@ -392,7 +392,7 @@ def bake_linked_images(scene, mesh_object, material, directory):
     grade = nodes._make_grade()
     shader = nodes.create_node(shader_tree)
     shader.pg_grade = grade
-    shader.limit_to_gamut = False
+    shader.clip_negative = False
     coordinates = shader_tree.nodes.new("ShaderNodeUVMap")
     for texture in (float_texture, byte_texture):
         shader_tree.links.new(coordinates.outputs["UV"], texture.inputs["Vector"])
@@ -425,7 +425,7 @@ def bake_linked_images(scene, mesh_object, material, directory):
     compositor.nodes.new("CompositorNodeImage").image = decoy
     comp_grade = nodes.create_node(compositor)
     comp_grade.pg_grade = grade
-    comp_grade.limit_to_gamut = False
+    comp_grade.clip_negative = False
     compositor.links.new(source.outputs["Image"], comp_grade.inputs["Color"])
     compositor.links.new(comp_grade.outputs["Color"], output.inputs["Image"])
     scene.compositing_node_group = compositor
@@ -449,7 +449,7 @@ def check_bake_upstream_grade_identity(scene, directory):
     output = group.nodes.new("NodeGroupOutput")
     upstream = nodes.create_node(group)
     upstream.pg_grade = nodes._make_grade()
-    upstream.limit_to_gamut = False
+    upstream.clip_negative = False
     group.links.new(upstream.outputs["Color"], output.inputs["Color"])
     wait_ready(upstream)
 
@@ -471,7 +471,7 @@ def check_bake_upstream_grade_identity(scene, directory):
     occurrence.node_tree = group
     target = nodes.create_node(tree)
     target.pg_grade = nodes._make_grade()
-    target.limit_to_gamut = False
+    target.clip_negative = False
     tree.links.new(occurrence.outputs["Color"], target.inputs["Color"])
     wait_ready(target)
 
@@ -537,7 +537,7 @@ def check_render_layers_indirect_sources(scene, target, context):
     tree = material.node_tree
     grade = nodes.create_node(tree)
     grade.pg_grade = nodes._make_grade()
-    grade.limit_to_gamut = False
+    grade.clip_negative = False
     grade.inputs["Color"].default_value = (.22, .15, .09, 1.)
     emission = tree.nodes.new("ShaderNodeEmission")
     tree.links.new(grade.outputs["Color"], emission.inputs["Color"])
@@ -623,7 +623,7 @@ shader_tree.nodes.clear()
 grade_data = nodes._make_grade()
 shader = nodes.create_node(shader_tree)
 shader.pg_grade = grade_data
-shader.limit_to_gamut = False
+shader.clip_negative = False
 # In-gamut AP1 colors can have negative or above-one channels in Rec.709.
 source_rgba = np.array([
     [-.025, .20, .30, .20], [.30, .40, .50, .40],
@@ -806,7 +806,7 @@ nodes._bake.write_receipt(
 # node had no receipt. Unlinking it clears that baseline and leaves live output.
 unverified = nodes.create_node(shader_tree)
 unverified.pg_grade = grade_data
-unverified.limit_to_gamut = False
+unverified.clip_negative = False
 link_source(shader_tree, unverified, source)
 wait_ready(unverified)
 unverified.pg_bake_image = shader.pg_bake_image
@@ -1018,7 +1018,7 @@ assert_bake_controls(shader, image_context)
 # Blender initially shares the tree and copies the outer socket values.
 copied = nodes.create_node(shader_tree)
 copied.pg_grade = grade_data
-copied.limit_to_gamut = False
+copied.clip_negative = False
 copied.pg_bake_image = shader.pg_bake_image
 copied.pg_use_bake = True
 assert copied.pg_use_bake, copied.get(nodes.bake_controller.BAKE_ERROR)
@@ -1091,7 +1091,7 @@ assert shader.pg_bake_image == original_image and shader.pg_use_bake
 # A second shared node can re-use and update the same managed Image.
 shared = nodes.create_node(shader_tree)
 shared.pg_grade = grade_data
-shared.limit_to_gamut = False
+shared.clip_negative = False
 link_source(shader_tree, shared, source)
 wait_ready(shared)
 shared.pg_bake_image = shader.pg_bake_image
@@ -1151,7 +1151,7 @@ mesh.materials.append(material)
 obj.active_material_index = 0
 uv_node = nodes.create_node(shader_tree)
 uv_node.pg_grade = nodes._make_grade()
-uv_node.limit_to_gamut = False
+uv_node.clip_negative = False
 link_source(shader_tree, uv_node, source, uv=True)
 uv_node.pg_bake_width = 16
 uv_node.pg_bake_height = 16
@@ -1221,7 +1221,7 @@ attribute_node = shader_tree.nodes.new("ShaderNodeAttribute")
 attribute_node.attribute_name = attribute.name
 attribute_grade = nodes.create_node(shader_tree)
 attribute_grade.pg_grade = uv_node.pg_grade
-attribute_grade.limit_to_gamut = False
+attribute_grade.clip_negative = False
 shader_tree.links.new(attribute_node.outputs["Color"], attribute_grade.inputs["Color"])
 attribute_grade.pg_bake_width = attribute_grade.pg_bake_height = 16
 attribute_context = shader_context(material, scene, obj, attribute_grade)
@@ -1273,7 +1273,7 @@ comp_source = compositor.nodes.new("CompositorNodeImage")
 comp_source.image = source_image
 comp_grade = nodes.create_node(compositor)
 comp_grade.pg_grade = grade_data
-comp_grade.limit_to_gamut = False
+comp_grade.clip_negative = False
 compositor.links.new(comp_source.outputs["Image"], comp_grade.inputs["Color"])
 compositor.links.new(comp_grade.outputs["Color"], comp_output.inputs["Image"])
 scene.compositing_node_group = compositor
@@ -1347,7 +1347,7 @@ constant_output = constant_tree.nodes.new("NodeGroupOutput")
 constant_output.is_active_output = True
 constant_grade = nodes.create_node(constant_tree)
 constant_grade.pg_grade = nodes._make_grade()
-constant_grade.limit_to_gamut = False
+constant_grade.clip_negative = False
 constant_grade.inputs["Color"].default_value = (.2, .3, .4, .65)
 constant_tree.links.new(constant_grade.outputs["Color"], constant_output.inputs["Image"])
 scene.compositing_node_group = constant_tree
@@ -1434,7 +1434,7 @@ stale_discarded = True
 # Change the foreground engine/device at both queue and execution boundaries.
 pending = nodes.create_node(shader_tree)
 pending.pg_grade = nodes._make_grade()
-pending.limit_to_gamut = False
+pending.clip_negative = False
 pending_source = shader_tree.nodes.new("ShaderNodeTexImage")
 pending_source.image = source_image
 link_source(shader_tree, pending, pending_source)
@@ -1468,7 +1468,8 @@ stack_source_image = image("Stack Bake Source", source_rgba, 2, 2)
 expected_stack_rgba = source_rgba.copy()
 expected_stack_rgba[:, :3] *= 2.0
 image_stack = nodes.create_stack_node(shader_tree)
-assert image_stack.limit_to_gamut
+assert not image_stack.clip_negative
+image_stack.clip_negative = True
 image_stack_context = shader_context(material, scene, node=image_stack)
 inverse_entry = image_stack.pg_stack_entries.add()
 inverse_entry.direction = "INVERSE"
@@ -1520,12 +1521,13 @@ scene.cycles.device = "GPU"
 bpy.context.view_layer.update()
 limited_values = bake(image_stack, image_stack_context)
 output = importlib.import_module(extension.__name__ + ".kernel.output")
-_, expected_limited, affected = output.inspect_output_rgb(expected_stack_rgba.astype(np.float64))
+_, expected_limited, affected = output.inspect_output_rgb(
+    expected_stack_rgba.astype(np.float64), nodes._output_settings(image_stack), nodes._working_space())
 assert affected[0]
 np.testing.assert_allclose(limited_values.reshape(4, 4), expected_limited,
                            rtol=0, atol=0.002)
 check_baked_inspection(image_stack, assert_shader_branch)
-image_stack.limit_to_gamut = False
+image_stack.clip_negative = False
 stack_eevee_values = bake(image_stack, image_stack_context)
 stack_image = image_stack.pg_bake_image
 stack_receipt = nodes._bake.receipt_signature(image_stack)
@@ -1815,7 +1817,7 @@ with tempfile.TemporaryDirectory(prefix="pg-bake-save-") as directory:
     restored_tree = restored_material.node_tree
     legacy_reader = nodes.create_node(restored_tree)
     legacy_reader.pg_grade = restored_uv.pg_grade
-    legacy_reader.limit_to_gamut = False
+    legacy_reader.clip_negative = False
     texture = restored_uv.inputs["Color"].links[0].from_node
     link_source(restored_tree, legacy_reader, texture)
     legacy_reader_context = shader_context(restored_material, restored_scene, restored_mesh_object,

@@ -4,10 +4,27 @@ from unittest.mock import patch
 
 import numpy as np
 
-from color_tools.perceptual_grade_lut_fit import b22_fit as fit, b22_model as model, b24_model, chart_fit, xyz
+from color_tools.perceptual_grade_lut_fit import b22_fit as fit, b22_model as model, b24_model, chart_fit, pg01_model, xyz
 
 
 class FitTests(unittest.TestCase):
+    def test_standard_modes_and_provenance(self):
+        d = pg01_model.design()
+        self.assertIs(fit.evaluator(d), pg01_model)
+        for mode, view in (("xyz", None), ("aces", "opendrt-1.1.0-standard")):
+            first, second = fit.pilot_starts(d, mode)
+            np.testing.assert_array_equal(first, d.origin)
+            stamp = fit.provenance(d, dict(weights_sha256="current", mode=mode))
+            self.assertEqual(stamp["code"], "PG 0.1")
+            self.assertEqual(stamp["view"], view)
+            snapshot = dict(fit=dict(unit=second.tolist()), provenance=stamp)
+            theta = fit.winner(d, mode, snapshot, stamp)
+            self.assertAlmostEqual(float(theta[0]), .25)
+            self.assertAlmostEqual(float(theta[pg01_model.STRENGTH]), .55 if view else 0.)
+            self.assertEqual(len(pg01_model.controls(d, theta, mode)["grade"]), 61)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                fit.winner(d, mode, snapshot, dict(stamp, view="different"))
+
     def test_output_model_and_snapshot_must_agree(self):
         info = dict(weights_sha256="current")
         c2, current = b24_model.design(), model.design()

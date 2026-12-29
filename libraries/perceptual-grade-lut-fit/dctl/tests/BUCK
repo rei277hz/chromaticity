@@ -1,0 +1,248 @@
+load("//build_defs:artifacts.bzl", "python_tool")
+load("//build_defs:test_tools.bzl", "compilers")
+load("//libraries/perceptual-grade-lut-fit/dctl:release.bzl", "RELEASE")
+load(":preview.bzl", "dctl_host", "preview_tests")
+
+python_library(
+    name = "dctl_parser",
+    srcs = {
+        "dctl.py": "support/dctl.py",
+    },
+    base_module = "tests.support",
+    visibility = ["PUBLIC"],
+    deps = ["//tools/dctl-testing:parser"],
+)
+
+python_tool(
+    name = "host_generator",
+    srcs = {"tests/support/generate_host.py": "support/generate_host.py"},
+    main_module = "tests.support.generate_host",
+    deps = [":dctl_parser"],
+)
+
+dctl_host("", "//libraries/perceptual-grade-lut-fit/dctl:dctl", ["PUBLIC"])
+dctl_host("b22_", "//libraries/perceptual-grade-lut-fit/dctl:b22_dctl", [
+    "//libraries/perceptual-grade-lut-fit/b23_grade:",
+    "//libraries/perceptual-grade-lut-fit/dctl:",
+])
+dctl_host("b25_", "//libraries/perceptual-grade-lut-fit/dctl:b25_dctl", ["//libraries/perceptual-grade-lut-fit/dctl:"])
+dctl_host("a02_", "//libraries/perceptual-grade-lut-fit/dctl:a02_dctl", ["PUBLIC"])
+
+python_library(
+    name = "a02_reference",
+    srcs = {"a02_reference.py": "support/a02_reference.py"},
+    base_module = "tests.support",
+    visibility = ["PUBLIC"],
+    deps = [
+        ":a02_support",
+        "//libraries/perceptual-grade-lut-fit:a02_fixtures_code",
+        "//libraries/perceptual-grade-lut-fit:a02_reference",
+    ],
+)
+
+[python_library(
+    name = version + "_reference",
+    srcs = {"b22_reference.py": "support/b22_reference.py"},
+    base_module = "tests.support",
+    deps = [
+        ":b15_reference",
+        "//libraries/perceptual-grade-lut-fit:b22_model",
+        "//libraries/perceptual-grade-lut-fit:b22_capacity",
+    ] + {
+        "b22": [],
+        "b25": ["//libraries/perceptual-grade-lut-fit:b25_model"],
+        "b26": [
+            "//libraries/perceptual-grade-lut-fit:a02_spec",
+            "//libraries/perceptual-grade-lut-fit:b26_frozen",
+            "//libraries/perceptual-grade-lut-fit:b26_model",
+            "//libraries/perceptual-grade-lut-fit:b26_white_model",
+        ],
+    }[version],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl:"],
+) for version in ("b22", "b25", "b26")]
+
+python_library(
+    name = "c2_reference",
+    srcs = {"c2_reference.py": "support/c2_reference.py"},
+    base_module = "tests.support",
+    deps = [
+        ":b15_reference",
+        "//libraries/perceptual-grade-lut-fit:b24_model",
+    ],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl:"],
+)
+
+compilers(
+    name = "compilers",
+    toolchain = "toolchains//:clang",
+)
+
+python_test(
+    name = "a02_interface",
+    srcs = ["test_interface.py"],
+    base_module = "tests.dctl",
+    deps = [":a02_support"],
+)
+
+python_test(
+    name = "interface",
+    srcs = ["test_fixed_interface.py"],
+    base_module = "tests.dctl",
+    deps = [":support", "//libraries/perceptual-grade-lut-fit/dctl:b15_spec"],
+    env = {"MODEL": RELEASE.upper() + "-T17"},
+)
+
+python_test(
+    name = "a02_quality_report",
+    srcs = ["test_quality_report.py"],
+    base_module = "tests.dctl",
+    env = {
+        "REPORT": "$(location //libraries/perceptual-grade-lut-fit/dctl:a02_quality_report)",
+        "MODEL": "A02-1000",
+    },
+)
+
+python_test(
+    name = "quality_report",
+    srcs = ["test_quality_report.py"],
+    base_module = "tests.dctl",
+    env = {
+        "REPORT": "$(location //libraries/perceptual-grade-lut-fit/dctl:quality_report)",
+        "MODEL": RELEASE.upper() + "-T17-half-power-shared-ray",
+    },
+)
+
+python_test(
+    name = "a02_numerical",
+    srcs = ["test_numerical.py"],
+    base_module = "tests.dctl",
+    env = {
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":a02_reference", ":a02_support"],
+)
+
+[python_test(
+    name = target,
+    srcs = ["test_b22_numerical.py"] + ([] if target == "numerical" else [
+        "test_fixed_interface.py",
+        "test_portability.py",
+    ]),
+    base_module = "tests.dctl",
+    env = {
+        "MODEL": version.upper() + "-T17",
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [
+        ":" + version + "_reference",
+        ":" + ("" if target == "numerical" else version + "_") + "support",
+        ":compiler",
+        "//libraries/perceptual-grade-lut-fit:b22_capacity",
+        "//libraries/perceptual-grade-lut-fit:b22_spec",
+    ],
+) for target, version in (("numerical", RELEASE), ("b22", "b22"), ("b25", "b25"))]
+
+[python_test(
+    name = version + "_quality_report",
+    srcs = ["test_quality_report.py"],
+    base_module = "tests.dctl",
+    env = {
+        "REPORT": "$(location //libraries/perceptual-grade-lut-fit/dctl:" + version + "_quality_report)",
+        "MODEL": version.upper() + "-T17-half-power-shared-ray",
+    },
+) for version in ("b22", "b25")]
+
+python_library(
+    name = "compiler",
+    srcs = {"compiler.py": "support/compiler.py"},
+    base_module = "tests.support",
+    resources = {
+        "float3.h": "//tools/dctl-testing:float3_shim",
+        "compilers.json": ":compilers",
+    },
+)
+
+python_test(
+    name = "a02_portability",
+    srcs = ["test_portability.py"],
+    base_module = "tests.dctl",
+    deps = [":compiler", ":a02_support"],
+)
+
+python_test(
+    name = "portability",
+    srcs = ["test_portability.py"],
+    base_module = "tests.dctl",
+    deps = [":compiler", ":support"],
+)
+
+python_library(
+    name = "b15_reference",
+    srcs = {
+        "b15_reference.py": "support/b15_reference.py",
+        "fixed_reference.py": "support/fixed_reference.py",
+    },
+    base_module = "tests.support",
+    deps = [
+        "//libraries/perceptual-grade-lut-fit:b16_capacity",
+        "//libraries/perceptual-grade-lut-fit:b17_model",
+        "//libraries/perceptual-grade-lut-fit/dctl:b15_spec",
+        "//third_party:numpy",
+    ],
+)
+
+preview_tests("t17")
+
+[preview_tests(
+    "b26_l" + layout,
+    deps = [":b26_reference"],
+    test_module = "b26",
+    fixed_model = "B26-L" + layout + "-T17",
+) for layout in ("00", "28")]
+
+preview_tests(
+    "b18",
+    deps = ["//libraries/perceptual-grade-lut-fit:b18_model"],
+    support_visibility = ["//libraries/perceptual-grade-lut-fit/b19_grade:tests"],
+)
+
+python_library(
+    name = "b24_reference",
+    srcs = {"b24_reference.py": "support/b24_reference.py"},
+    base_module = "tests.support",
+    resources = {
+        "hk.npy": "//libraries/perceptual-grade-lut-fit:b24-cone-table[table]",
+        "hk.json": "//libraries/perceptual-grade-lut-fit:b24-cone-table[report]",
+    },
+    deps = [
+        ":b15_reference",
+        "//libraries/perceptual-grade-lut-fit:b24_cone",
+    ],
+)
+
+preview_tests("b24_a", deps = [":b24_reference"], test_module = "b24")
+preview_tests("b24_b", deps = [":b24_reference"], test_module = "b24")
+preview_tests("b24_c", deps = [":b24_reference"], test_module = "b24")
+preview_tests(
+    "b24",
+    deps = [":b24_reference"],
+    support_visibility = ["//libraries/perceptual-grade-lut-fit:b24_warp_probe"],
+)
+
+python_test(
+    name = "b24_c2",
+    srcs = ["test_fixed_interface.py", "test_c2_numerical.py"],
+    base_module = "tests.dctl",
+    env = {
+        "AUDIT": "$(location //libraries/perceptual-grade-lut-fit:b24-cone-table[report])",
+        "MODEL": "B24-C2-T17",
+        "JAX_ENABLE_X64": "1",
+        "JAX_PLATFORMS": "cpu",
+        "OPENBLAS_NUM_THREADS": "1",
+    },
+    deps = [":c2_reference", ":b24_support"],
+)

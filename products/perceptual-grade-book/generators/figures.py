@@ -11,7 +11,7 @@ import numpy as np
 
 from color_tools.color_core import linear as color
 from color_tools.perceptual_grade_lut_fit import (
-    a02_linear, a02_reference as ref, a02_spec as spec, alt_output,
+    pg01_linear, pg01_reference as ref, pg01_spec as spec, pg01_model,
     chart, control_protection, f9_model, linear, warp_kernels, warp_pipeline,
 )
 from color_tools.kernel import lut
@@ -85,7 +85,7 @@ def numeric_figures(author):
     x = np.linspace(-1, 1, 301)
     columns = {"x": x}
     white = linear.WHITE_XYZ
-    for index, reference in enumerate(a02_linear.references()):
+    for index, reference in enumerate(pg01_linear.references()):
         vector = np.asarray(color.xyz(reference)) - white
         columns[f"default{index}"] = 1 + x * vector[1]
         samples = white[None, :] + x[:, None] * vector
@@ -115,20 +115,20 @@ def numeric_figures(author):
     H = np.unique(np.r_[np.linspace(0., spec.neutral(4000.), 600), sources])
     columns = {"x": H / 100., "identity": H / 100.}
     for index, fit in enumerate(FIT_VALUES):
-        controls = tone_edits | {"tone_tangent_stops": fit}
+        controls = tone_edits | {"white_contrast": fit}
         columns[f"fit{index}"] = ref.evaluate_stage("tone", axis(H), controls)[:, 0] / 100.
     curves = author.table("tone-curves", **columns)
     landmarks = author.table("tone-landmarks", x=sources / 100., y=targets / 100.)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input $H/100$},"
-            r"ylabel={Output $H/100$},title={Monotone tone curve and Tangent},"
+            r"ylabel={Output $H/100$},title={Monotone tone curve and White Contrast},"
             r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]"]
-    body.extend(line(curves, f"fit{index}", f"Tangent {fit}", SERIES[index]) for index, fit in enumerate(FIT_VALUES))
+    body.extend(line(curves, f"fit{index}", f"White Contrast {fit}", SERIES[index]) for index, fit in enumerate(FIT_VALUES))
     body.extend((line(curves, "identity", "Identity", "bookgray,dashed"),
                  line(landmarks, label="Exact anchors", options="black,only marks,mark=x,mark size=3pt"),
                  coordinates(((1, 0), (1, float(max(columns["fit3"])))), "bookgray,dotted,no marks"),
                  coordinates(((0, 1), (float(max(H / 100)), 1)), "bookgray,dotted,no marks,forget plot"), r"\end{axis}"))
-    author.plot("tone-curves", "Monotone tone curves and Tangent",
-                "Four tangent settings pass through the same anchors. Dashed identity and unit reference lines show the tone remapping.", body)
+    author.plot("tone-curves", "Monotone tone curves and White Contrast",
+                "Four White Contrast settings pass through the same anchors. Dashed identity and unit reference lines show the tone remapping.", body)
 
     chroma = np.linspace(0, 160, 400)
     input_ja = 50.0
@@ -146,7 +146,7 @@ def numeric_figures(author):
             line(saturation, "input_saturation", "Input", "bookgray,dashed"),
             line(saturation, "output_saturation", "Output", "bookorange"), GROUP_END]
     author.plot("tone-saturation", "Tone ray chroma and saturation response",
-                "With Color Follows Contrast at zero, Tone remaps H-K magnitude and scales signed J_A and opponent chroma together along each ray, preserving C/|J_A|.", body)
+                "Tone remaps H-K magnitude and scales signed J_A and opponent chroma together along each ray, preserving C/|J_A|.", body)
 
     anchors = np.asarray(spec.TONING_J)
     pairs = [(-12., -6.), (-8., -4.), (-5., -2.), (6., 3.), (12., 6.)]
@@ -164,11 +164,11 @@ def numeric_figures(author):
                 "Toning fades smoothly from black and continues the last segment above Highlights.", body)
 
     chroma = np.linspace(0, 150, 400)
-    appearance = dict(saturation_contrast=.7, sqrt_chroma_compression_strength=.5)
+    appearance = dict(saturation_contrast=.7, shadow_saturation=.5)
     appearance_columns = {"x": chroma}
     for height in (25., 100., 180.):
-        adjusted = ref.evaluate_stage("saturation", axis(height, chroma), appearance)
-        mapped = ref.evaluate_stage("compression", adjusted, appearance)
+        adjusted = ref.evaluate_stage("regional_saturation", axis(height, chroma), appearance)
+        mapped = ref.evaluate_stage("saturation", adjusted, appearance)
         appearance_columns[f"height{int(height)}"] = np.hypot(mapped[:, 1], mapped[:, 2])
     appearance_table = author.table("appearance-chroma", **appearance_columns)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma $C$},ylabel={Output chroma $C$},"
@@ -177,8 +177,8 @@ def numeric_figures(author):
             line(appearance_table, "height25", "$|J_A|=25$", "bookblue"),
             line(appearance_table, "height100", "$|J_A|=100$", "bookorange"),
             line(appearance_table, "height180", "$|J_A|=180$", "bookgreen"), r"\end{axis}"]
-    author.plot("appearance-chroma", "Appearance contrast and compression",
-                "Saturation Contrast followed by Compression at three absolute lightness values.", body)
+    author.plot("appearance-chroma", "Regional and global saturation",
+                "Shadow Saturation followed by Saturation Contrast at three absolute lightness values.", body)
 
     saturation = np.linspace(0., 2., 401)
     edits = {"warp_exposure_stops_" + hue: .5 for hue in spec.HUES}
@@ -197,24 +197,24 @@ def numeric_figures(author):
     input_ratio = np.linspace(0., 2., 301)
     rgb = np.column_stack((1. - input_ratio, np.ones_like(input_ratio), np.ones_like(input_ratio)))
 
-    def output_ratio(controls):
-        xyz = ref.evaluate_stage("output", rgb @ linear.AP1_TO_XYZ_D65.T, controls, gamut="ap1")
+    def output_ratio(controls, clip=False):
+        xyz = ref.evaluate_stage("output", rgb @ linear.AP1_TO_XYZ_D65.T, controls, gamut="ap1", clip_negative=clip)
         return 1. - (xyz @ linear.XYZ_D65_TO_AP1.T)[:, 0]
 
-    output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio({})}
-    for threshold in (.4, .6, .8):
-        controls = dict(output_cyan_threshold=threshold, output_shared_limit=1.25)
-        output_columns[f"threshold{int(threshold * 100)}"] = output_ratio(controls)
+    output_columns = {"input_ratio": input_ratio, "hard_limit": output_ratio({}, clip=True)}
+    for knee in (.4, .6, .8):
+        controls = dict(compression_knee=knee, compression_strength=1.)
+        output_columns[f"knee{int(knee * 100)}"] = output_ratio(controls)
     output_table = author.table("output-rgb-compression", **output_columns)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input red deficit},"
             r"ylabel={Output red deficit},title={RGB Output compression},xmin=0,xmax=2,ymin=0,ymax=1.05,"
             r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=2}]",
-            line(output_table, "hard_limit", "Limit = 1, hard clip", "bookgray,dashed", x="input_ratio"),
-            line(output_table, "threshold40", "Threshold = 0.4", "bookorange", x="input_ratio"),
-            line(output_table, "threshold60", "Threshold = 0.6", "bookgreen", x="input_ratio"),
-            line(output_table, "threshold80", "Default Threshold = 0.8", "bookblue", x="input_ratio"), r"\end{axis}"]
+            line(output_table, "hard_limit", "Clip Negative", "bookgray,dashed", x="input_ratio"),
+            line(output_table, "knee40", "Knee = 0.4", "bookorange", x="input_ratio"),
+            line(output_table, "knee60", "Knee = 0.6", "bookgreen", x="input_ratio"),
+            line(output_table, "knee80", "Knee = 0.8", "bookblue", x="input_ratio"), r"\end{axis}"]
     author.plot("output-rgb-compression", "RGB Output compression controls",
-                "The red channel varies while green and blue stay at one. Shared Limit is 1.25 for the three Cyan Threshold curves. The hard clip uses Limit 1.0.", body)
+                "The red channel varies while green and blue stay at one. Three knees at full strength are compared with Clip Negative.", body)
 
     grid_values = lut.axis()
     preview_values = lut.axis(lut.PREVIEW_SIZE)
@@ -260,14 +260,14 @@ def numeric_figures(author):
                 "The logarithmic address selects a nonuniform cell while tetrahedral interpolation uses physical input fractions. Blender retains the boundary cell and lets its fraction extrapolate outside 0 to 1 at either domain boundary.", body)
     return {"model": spec.MODEL, "reference_nits": spec.REFERENCE,
             "peak_nits": spec.DESTINATIONS["highlights"], "tone_input_nits": list(spec.DESTINATIONS.values()),
-            "tone_tangent_values": list(FIT_VALUES), "tone_targets": (targets / 100.).tolist(),
+            "white_contrast_values": list(FIT_VALUES), "tone_targets": (targets / 100.).tolist(),
             "toning_target_anchors": anchors.tolist(), "tone_example_input_nits": example,
             "toning": {"targets": pairs}, "appearance_example": appearance,
             "warp_exposure_effectiveness": {
                 "neutral_protection": spec.DEFAULTS["warp_neutral_protection"]},
             "output_rgb_compression": {
                 "channel": "red", "peak": 1., "gamut": "ap1",
-                "thresholds": [.4, .6, .8], "limit": 1.25, "hard_limit": 1.0},
+                "knees": [.4, .6, .8], "strength": 1.0, "clip_negative": True},
             "lut_size": lut.SIZE, "lut_preview_size": lut.PREVIEW_SIZE,
             "lut_minimum": lut.MINIMUM, "lut_maximum": lut.MAXIMUM, "lut_kappa": lut.KAPPA}
 
@@ -285,9 +285,9 @@ def main(argv=None):
     manifest(args.output_dir,
              [args.style, Path(__file__),
               *(Path(module.__file__) for module in (
-                  ref, spec, linear, a02_linear, f9_model, alt_output, chart,
+                  ref, spec, linear, pg01_linear, f9_model, pg01_model, chart,
                   control_protection, warp_kernels, warp_pipeline, color, lut))],
-             "A02_1000 and Blender LUT figures and PGFPlots sources",
+             "PG 0.1 and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
               "lut-fit": Path(ref.__file__).parent,
               "color-core": Path(color.__file__).parent,

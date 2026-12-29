@@ -8,9 +8,10 @@ from functools import lru_cache
 import math
 
 from ...kernel.prepare import prepare_tone
-from ...kernel.a02_spec import LIMITS
+from ...kernel.pg01_spec import LIMITS
 from ...kernel.warp6 import FIELD_RANGES
-from . import output_geometry, output_scope
+from ...kernel.settings import OUTPUT_LIMITS
+from . import output_scope
 from .tone_scope import peak_j as tone_peak_j
 from .analysis import CHROMA_LIMIT, color_bar_targets
 
@@ -114,7 +115,7 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
     inner_width = panel_width - 24 * scale
     # Reserve the full wordmark when it fits. On narrow panels keep all
     # four tabs clear of the close button and let the wordmark shorten.
-    tab_x = px + min(132 * scale, panel_width - 210 * scale)
+    tab_x = px + min(132 * scale, panel_width - 235 * scale)
     result = {
         "rect": _rect(px, py, panel_width, panel_height),
         "bounds": _rect(12 * scale, 12 * scale, available_width, available_height),
@@ -122,6 +123,9 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
                  else (panel_width / scale, panel_height / scale)),
         "header": _rect(px, py + panel_height - header_height,
                          panel_width, header_height),
+        "reset_page": _rect(px + panel_width - 53.0 * scale,
+                            py + panel_height - 27.0 * scale,
+                            22.0 * scale, 22.0 * scale),
         "close": _rect(px + panel_width - 28.0 * scale,
                         py + panel_height - 27.0 * scale,
                         22.0 * scale, 22.0 * scale),
@@ -191,37 +195,20 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
         plot_height = unit * output_scope.Y_MAX
         button_width = (inner_width - 6 * scale) * .5
         column_x = inner_x + inner_width - column_width
-        header_y = py + panel_height - 84 * scale
-        row_step = min(30 * scale, max(17 * scale, (panel_height - 180 * scale) / 3))
-        threshold_x = column_x + 16 * scale
-        value_width = max(0., column_width - 19 * scale)
-        output_values = {}
-        output_labels = {}
-        for index, name in enumerate(output_geometry.HUES):
-            baseline = header_y - (17 * scale + index * row_step)
-            output_labels[name] = _rect(column_x, baseline - 5 * scale,
-                                        13 * scale, 14 * scale)
-            output_values[name + "_threshold"] = _rect(
-                threshold_x, baseline - 5 * scale, value_width, 14 * scale,
-            )
-        shared_limit_track = _rect(column_x, output_labels["yellow"][1] - 33 * scale,
-                               column_width, 14 * scale)
+        row_height = min(44 * scale, (panel_height - 132 * scale) / len(OUTPUT_LIMITS))
+        row_top = py + panel_height - 66 * scale
         result.update({
             "output": _rect(chart_left + (chart_width - plot_width) * .5,
                             chart_bottom + (chart_height - plot_height) * .5,
                             plot_width, plot_height),
             "output_title": _rect(inner_x, py + panel_height - 53 * scale,
                                   inner_width, 18 * scale),
-            "output_headers": {
-                "threshold": _rect(threshold_x, header_y - 4 * scale,
-                                   value_width, 12 * scale),
+            "output_sliders": {
+                field: _rect(column_x, row_top - (index + 1) * row_height,
+                             column_width, row_height)
+                for index, field in enumerate(OUTPUT_LIMITS)
             },
-            "output_labels": output_labels,
-            "output_values": output_values,
-            "shared_limit_title": _rect(column_x, shared_limit_track[1] + 14 * scale,
-                                     column_width, 12 * scale),
-            "shared_limit": shared_limit_track,
-            "limit_to_gamut": _rect(inner_x, py + 28 * scale, button_width, 22 * scale),
+            "clip_negative": _rect(inner_x, py + 28 * scale, button_width, 22 * scale),
             "affected_only": _rect(inner_x + button_width + 6 * scale,
                                   py + 28 * scale, button_width, 22 * scale),
         })

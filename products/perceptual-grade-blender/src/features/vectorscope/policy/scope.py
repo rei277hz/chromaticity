@@ -194,11 +194,11 @@ def appearance_generation(scope: ScopeState, generation: int, capture: str, sour
 
 def drag_binding(same_target: bool, same_stage: bool, same_frame: bool,
                  white_current: bool, output_space: Optional[str],
-                 current_space: Optional[str], limit_enabled: bool) -> bool:
-    """A drag cannot continue on a different binding or a disabled Output control."""
+                 current_space: Optional[str]) -> bool:
+    """Output drags also require the original working space."""
     if not (same_target and same_stage and same_frame and white_current):
         return False
-    return output_space is None or (current_space == output_space and limit_enabled)
+    return output_space is None or current_space == output_space
 
 
 def drag_action(kind: Literal["edit", "began", "release", "cancel"], owner: bool,

@@ -5,8 +5,8 @@ transform. Enabled entries run from top to bottom. Use the direction selector
 on each entry to choose **Forward** (the default) or **Inverse**. An Inverse
 entry can appear anywhere, including alone or next to another Inverse. It
 undoes the open Grade in reverse order and requires an invertible Linear
-transform. Chroma Compression can leave some target colors out of reach.
-For those LUT vertices, Blender applies the inverse Linear transform alone.
+transform. Each stage uses a direct inverse, including the Tone spline.
+Output compression and clipping stay outside every entry.
 Blender checks every candidate with the open Forward Grade and warns if
 the residual exceeds tolerance.
 
@@ -14,7 +14,8 @@ Each entry passes its result to the next in linear ACEScg RGB, in both
 directions. The LUT samples inputs from 0 to 1024 per component and
 extrapolates outside that range. Intermediate results can be signed or above
 white. The Stack applies its own Output settings once, after the last entry,
-using the scene working space. Disable Limit to Gamut to keep that range.
+using the scene working space. Leave Compression Strength at zero and
+Clip Negative off to keep that range.
 
 ## Arrange and edit entries
 
@@ -23,7 +24,7 @@ in its selector or use the entry's plus button to create a new Grade.
 Use the entry controls to enable or bypass it, select its sidebar editing target,
 move it up or down, or remove it. Unlinking the Grade leaves an empty entry;
 removing the entry leaves the shared Grade datablock intact. A Stack with no
-enabled Grades is identity.
+enabled Grades passes its input directly to Output.
 
 Selecting an entry's edit control opens the sidebar for that shared Grade.
 Changes update every ordinary Grade node and Stack entry that references it.

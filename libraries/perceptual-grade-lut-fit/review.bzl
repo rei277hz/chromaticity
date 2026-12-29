@@ -49,7 +49,7 @@ def review_packet(study, renders, packet_test, additional_tests = []):
         name = study + "-review",
         args = renders + [
             "--static", "$(location :" + study + "-static)",
-            "--grade", "$(location //products/perceptual-grade-dctl:b18_dctl[en])",
+            "--grade", "$(location //libraries/perceptual-grade-lut-fit/dctl:b18_dctl[en])",
             "--opendrt", "$(location //libraries/perceptual-grade-lut-fit/b19_opendrt:source)",
         ],
         outputs = {"key": "reveal/key.json", "manifest": "reveal/manifest.json", "viewer": "index.html"},

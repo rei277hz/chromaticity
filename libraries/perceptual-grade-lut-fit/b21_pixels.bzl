@@ -21,7 +21,7 @@ def b21_pixels():
             "--feedback", "$(location :b21-round[feedback])",
             "--selection", "$(location :b21-round[selection])",
             "--color", "$(location :b19-color)",
-            "--dctl", "$(location //products/perceptual-grade-dctl:b18_dctl[en])",
+            "--dctl", "$(location //libraries/perceptual-grade-lut-fit/dctl:b18_dctl[en])",
             "--b16", "$(exe //libraries/perceptual-grade-lut-fit/b19_grade:host-b16)",
             "--b17", "$(exe //libraries/perceptual-grade-lut-fit/b19_grade:host-b17)",
             "--b18", "$(exe //libraries/perceptual-grade-lut-fit/b19_grade:host)",

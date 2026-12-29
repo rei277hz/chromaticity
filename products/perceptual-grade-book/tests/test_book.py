@@ -171,11 +171,12 @@ class BookTests(unittest.TestCase):
             'workflow': ('Linear', 'Warp', 'Tone', 'Toning', 'Appearance', 'Output'),
             'linear': ('Exposure', 'Match White', 'Working White', 'Balance', 'Spread',
                        'Heading', 'ACEScg'),
-            'tone': ('Black', 'Shadows', 'Midtones', 'White', 'Highlights',
-                     'Tone Tangent', 'Node-Owned Grade'),
+            'tone': ('Black Level', 'Input Low Midtones EV', 'Input Midtones EV',
+                     'Input Highlights EV', 'White Contrast', '阴影对比度', '中间调对比度',
+                     '叠加影调曲线', 'Node-Owned Grade'),
             'color': ('扭曲', '分区调色', '外观', '输出', '饱和度对比度',
-                      '中点密度', '限制到色域', '饱和度膝点', 'C / |J_A|',
-                      '品红色阈值', '黄色阈值', '青色阈值', '共享上限'),
+                      '中点密度', '阴影饱和度', '高光饱和度', 'C / |J_A|',
+                      '压缩起点', '压缩强度', '压缩密度', '裁切负值'),
         }
         for name, required in controls.items():
             with self.subTest(chapter=name):
@@ -348,12 +349,12 @@ class BookTests(unittest.TestCase):
         color = (source / 'theory/color.md').read_text()
         guard = (source / 'theory/hk-guard.md').read_text()
         tone = (source / 'theory/tone.md').read_text()
-        self.assertIn('A02_1000', intro)
+        self.assertIn('PG 0.1', intro)
         self.assertIn('libraries/perceptual-grade-lut-fit', intro)
         resolve = architecture.split('## Resolve DCTL product', 1)[1].split('\n## ', 1)[0]
         stage_names = (
-            'Linear', 'Hue and Density', 'Tone', 'Black Level', 'Toning',
-            'Saturation and compression', 'Warp Exposure', 'Optional Output',
+            'Linear', 'Hue and Density', 'Tone', 'Regional Saturation', 'Black Level', 'Toning',
+            'Saturation', 'Warp Exposure', 'Optional Output',
         )
         self.assertEqual(re.findall(r'^\| ([^|]+?) \|', resolve, re.M),
                          ['Operation', *stage_names])
@@ -362,15 +363,15 @@ class BookTests(unittest.TestCase):
         self.assertIn('## Six-anchor Warp', color)
         self.assertIn('## Toning', color)
         self.assertIn('## Appearance', color)
-        self.assertIn('## Measure each channel against the peak', guard)
-        self.assertIn('## Shared A02 shoulder', guard)
+        self.assertIn('## Measure gamut capacity', guard)
+        self.assertIn('## PG 0.1 Output shoulder', guard)
         self.assertIn('evaluate_stage("output"', guard)
         self.assertIn('## Apply Output once', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
-        self.assertIn('## Color Follows Contrast', tone)
+        self.assertIn('## Regional saturation', tone)
         self.assertIn('## Black Level', tone)
-        self.assertIn('203/1024, 50.75, 203 and 1,000', tone)
+        self.assertIn('203 × 2⁻⁸·⁵, 50.75, 203 and 1,000', tone)
         rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())
         positions = [rendered.index(f'<td>{name}</td>') for name in stage_names]
         self.assertEqual(positions, sorted(positions))

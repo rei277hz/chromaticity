@@ -6,24 +6,20 @@ targets that exercise the changed product contract.
 ## DCTL, fitter and reference model
 
 The Resolve numerical tests compare the compiled float32 transform with
-the float64 A02 fit model using the fixed 1,000-nit highlight anchor.
-Check Open Forward, Open Inverse, and the three forward gamut modes.
-Exercise the shared Limit with distinct cyan, magenta and yellow thresholds.
-The Blender tests compare prepared Grades with the analytic reference,
-including the signed XYZ path and the separate RGB Output. Public fixtures are generated from the
-same float64 grade used in fitting. The independent nine-look study replays
-private charts with photographic and uniform weights. It measures normalized
-AP1 reconstruction error against a fixed 2 × 10⁻⁸ limit. That study has a
-different sample population from the public product parity checks.
-The current frozen replay passes 17 of 18 fits. The uniform open Fuji 8547
-fit exceeds the limit at 38 AP1 samples and 10 Hue and Density probes.
-See the [study results](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/README.md#numerical-soundness) for the full verdict.
+the float64 PG 0.1 model. Check Open Forward, Open Inverse and the three
+forward gamut modes. Exercise both Density limits and Clip Negative.
+The quality report separates float32 implementation error from float64
+round-trip error. Blender tests use public fixtures from that same
+float64 model to compare prepared Grades, isolated stages, signed XYZ
+and forward-only Output. These checks use synthetic inputs and require
+no training images.
 
 ```sh
 buck2 test --remote-only \
   //products/perceptual-grade-dctl/tests:numerical \
-  //libraries/perceptual-grade-lut-fit:a02_reference_tests \
-  //libraries/perceptual-grade-lut-fit:tests
+  //libraries/perceptual-grade-lut-fit:pg01_reference_tests \
+  //products/perceptual-grade-blender/tests:dctl_pg01_parity
+buck2 build --remote-only //products/perceptual-grade-blender:pg01_proof
 ```
 
 Resolve GPU execution and its localized controls require verification in Resolve.

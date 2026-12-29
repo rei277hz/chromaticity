@@ -21,7 +21,29 @@ TEMPLATE_BUILD_SOURCES = {
     for path in glob([TEMPLATE_BUILD_PREFIX + "**/*.py"])
 }
 
-KERNEL_RUNTIME_SOURCES = KERNEL_SOURCES | {"a02_spec.py": "//libraries/perceptual-grade-lut-fit:a02_spec_source"}
+python_tool(
+    name = "pack_capacity",
+    srcs = {"pack_capacity.py": "tools/pack_capacity.py"},
+    main_module = "pack_capacity",
+    deps = ["//third_party:numpy"],
+)
+
+generate(
+    name = "pg01_capacity",
+    args = [
+        "--table",
+        "$(location //libraries/perceptual-grade-lut-fit:pg01_capacity[table])",
+    ],
+    outputs = {"source": "pg01_capacity.py"},
+    tool = ":pack_capacity",
+)
+
+MODEL_SOURCES = {
+    "pg01_spec.py": "//libraries/perceptual-grade-lut-fit:pg01_spec_source",
+    "pg01_capacity.py": ":pg01_capacity[source]",
+}
+
+KERNEL_RUNTIME_SOURCES = KERNEL_SOURCES | MODEL_SOURCES
 
 POLICY_PREFIX = PREFIX + "policy/"
 
@@ -70,7 +92,7 @@ HOST_ENTRYPOINTS = {
 
 source_tree(
     name = "sources",
-    srcs = SOURCES | {"kernel/a02_spec.py": "//libraries/perceptual-grade-lut-fit:a02_spec_source"},
+    srcs = SOURCES | {"kernel/" + name: path for name, path in MODEL_SOURCES.items()},
     visibility = ["PUBLIC"],
 )
 
@@ -99,7 +121,7 @@ source_tree(
 )
 
 generate(
-    name = "a02_proof",
+    name = "pg01_proof",
     args = [
         "--lean",
         "$(location //tools/verification:lean)",

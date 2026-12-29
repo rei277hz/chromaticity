@@ -598,7 +598,7 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
 
 
 def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
-    """Build the complete A02 Grade node group."""
+    """Build the complete PG 0.1 Grade node group."""
     from .grade_graph import build_grade_group
 
     return build_grade_group(prepared, tree_type, name=name)

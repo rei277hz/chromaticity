@@ -214,14 +214,10 @@ class ScopePointer:
             return x + width / 2, y + height / 2
         if control in self.nodes.OUTPUT_LIMITS:
             output = self.ui.display.output_geometry
-            space, settings, _ = self.nodes._scope_output_settings(node)
-            if control == "shared_limit":
-                x, y, width, height = box["shared_limit"]
-                return x + width * output.shared_limit_position(settings.shared_limit), y + height / 2
-            guides = output.guides(box["output"], space, settings, box["scale"])
-            return next(tick.center for guide in guides for tick in (guide.threshold, guide.limit)
-                        if tick.field == control)
-        if "curve" in box and (control == "curve" or control not in box):
+            _, settings, _ = self.nodes._scope_output_settings(node)
+            x, y, width, height = box["output_sliders"][control]
+            return x + width * output.position(control, getattr(settings, control)), y + height * .25
+        if "curve" in box and control not in box:
             return self.tone_point(box, control, self.settings(node))
         if control.startswith("warp_tone_"):
             index = int(control.rsplit("_", 1)[1])
@@ -247,35 +243,29 @@ class ScopePointer:
         return x + width / 2, y + height / 2
 
     def tone_point(self, box, control, settings):
-        """Grab a displayed marker, spline segment or plot interior."""
+        """Grab a displayed marker or plot interior."""
         tone, appearance = settings.tone, settings.appearance
         curve = self.ui.display.tone_geometry
         geometry = self.ui.editor.geometry
         rect = box["curve"]
         x, y, width, height = rect
-        if control == "curve":
+        if control in curve.KNOTS:
+            index = curve.KNOT_FIELDS.index(curve.KNOTS[control]) + 1
             model = geometry.tone_model(tone)
-            return geometry.curve_point(rect, model.source[-1], model.target[-1], geometry.tone_peak_j(tone))
+            return geometry.curve_point(rect, model.source[index], model.target[index], geometry.tone_peak_j(tone))
         if control == "exposure":
             return x + .2 * width, y + .8 * height
         if control == "merged_black_level":
             return curve.black_point(rect, tone.merged_black_level)
-        if control in {"tone_tangent_stops", "shadow_contrast"}:
-            model = geometry.tone_model(tone)
-            segment = 1 if control == "shadow_contrast" else 2
-            source = (model.source[segment] + model.source[segment + 1]) * .5
-            target = float(model.remap(source * 100.)) / 100.
-            return geometry.curve_point(rect, source, target, geometry.tone_peak_j(tone))
-
         distribution = self.ui.display.distribution_geometry
         rect = box["appearance"]
-        if control == "saturation_knee":
-            return distribution.knee_point(rect, appearance.saturation_knee)
+        if control in distribution.REGIONAL_HANDLES:
+            return distribution.regional_handles(rect, appearance)[control]
         if control in {"contrast_left", "contrast_right"}:
             left, _, right = distribution.contrast_handles(rect, appearance, box["scale"])
             return left if control == "contrast_left" else right
-        if control in {"saturation_stops", "compression"}:
-            x, y, width, height = distribution.region(rect, appearance, control)
+        if control == "saturation_stops":
+            x, y, width, height = rect
             return x + width * .5, y + height * .5
         raise ValueError(control)
 
@@ -287,7 +277,7 @@ class ScopePointer:
         )
         key = self.ui.editor.key(self.window, self.area)
         box = self.box()
-        active, _ = self.ui._interaction.active_tone_feedback(
+        active = self.ui._interaction.active_tone_feedback(
             key, box, self.settings(node).tone, self.settings(node).appearance,
         )
         assert active == control, (control, active)

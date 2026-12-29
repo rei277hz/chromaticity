@@ -31,7 +31,7 @@ def dctl_host(prefix, files, support_visibility = []):
 
 def preview_tests(name, deps = [], support_visibility = [], test_module = None, fixed_model = None):
     # The CPU host reads the canonical locale paths for every standalone preview.
-    target = "//products/perceptual-grade-dctl:" + name + "_dctl"
+    target = "//libraries/perceptual-grade-lut-fit/dctl:" + name + "_dctl"
     source_tree(
         name = name + "_files",
         srcs = {

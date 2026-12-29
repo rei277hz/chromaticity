@@ -20,39 +20,58 @@ Shadows, Low Midtones, Midtones, White and Highlights. In Blender use
 center. Check both grays and saturated colors. The tint fades to zero
 at black and continues the final slope above Highlights.
 
-## Set saturation and compression
+The Toning anchors use 203 nits as their reference. Shadows and Low Midtones
+sit at −9.5 and −4.25 stops. Midtones, White and Highlights sit at 101.5,
+203 and 1,000 nits. Moving a Tone input leaves these levels fixed.
 
-**Appearance** controls the chroma response. **Saturation Contrast** acts
-around a fixed compressed pivot of 0.50. **Saturation** at +1 doubles
-chroma before compression. Raise **Chroma Compression Strength** to reduce
-chroma above **Saturation Knee**. The knee defaults to 0.65 and reaches
-0.95. A positive **Compression Slope** darkens compressed colors. Its
-effect fades below absolute lightness 80.
+## Set global and regional saturation
 
-On Blender's Appearance Distribution, drag the knee guide to change the
-threshold. Drag on the left to change the two Linear spreads together or
-on the right to adjust Saturation Contrast.
+Use **Saturation** to change overall color intensity. At +1 it doubles
+chroma. **Saturation Contrast** separates stronger colors from weaker ones
+around a fixed pivot of 0.45 on the compressed saturation axis.
+
+On Blender's Appearance Distribution, drag the background horizontally to
+change Saturation. Pull either cap above the plot away from the diamond to
+increase Saturation Contrast. The caps track the 0.25 and 0.75 samples,
+and the diamond tracks the pivot. Global Saturation moves all three.
+
+The lower circle on the ivory contour adjusts **Shadow Saturation**. The
+upper circle adjusts **Highlight Saturation**. Drag right for more color or
+left for less. For example, lower the bottom control to quiet colorful
+noise in dark areas without taking color out of a sunlit sky.
+
+The contour shows the regional response at each brightness after Tone,
+including both global saturation controls. The density trace shows the
+actual result, which also includes Black Level, Toning, Warp Exposure and
+Output. Hover over either circle to compare additional saturation samples.
 
 ## Refine exposure by final hue
 
-The six Warp **Exposure** values apply after compression. **Neutral Protection**
-sets the raw saturation, `C / |J_A|`, at which half the interpolated stops
-apply. Its default is 0.25. Raise it to protect more low-saturation colors.
-Exact neutrals stay unchanged.
+The six Warp **Exposure** values apply just before Output. **Neutral
+Protection** sets the raw saturation, `C / |J_A|`, at which half the
+interpolated stops apply. Its default is 0.25. Raise it to protect more
+low-saturation colors. Exact neutrals stay unchanged.
 
-## Limit the final RGB result
+## Compress for the output gamut
 
-Blender applies **Limit to Gamut** in the scene working space. Each Grade
-or Stack node owns one Output. In Resolve choose a forward gamut mode to
-limit in AP1, Rec.2020 or Rec.709. The DCTL still returns linear XYZ D65.
+Blender applies Output in the current scene working space. Each Grade or
+Stack node owns one Output. In Resolve select **Forward ACEScg AP1**,
+**Forward Rec.2020** or **Forward Rec.709**. The DCTL compresses for that
+gamut and still returns linear XYZ D65. Both open modes ignore Output.
 
-**Cyan Threshold** affects red, **Magenta Threshold** affects green and
-**Yellow Threshold** affects blue. Each ranges from 0 to 1. **Shared Limit**
-ranges from 1 to 2. At 1, negative channels clip. Try 1.25 with thresholds
-at 0.8. At a peak of 1 the lift starts below 0.2 and reaches zero at −0.25.
-The strongest channel stays unchanged. A threshold of 1 hard-clips that
-channel.
+Start with a saturated image and increase **Compression Strength** from
+zero toward one. This blends the input chroma toward the compressed result.
+**Compression Knee** sets where the shoulder starts as a fraction of the
+available gamut along the compression path. Try lowering it from 0.65 to
+0.55 to bring more colors into the shoulder. **Compression Density**
+at zero preserves lightness. Compare +0.35 and −0.35 to darken or brighten
+compressed colors with positive lightness.
 
-In Blender's Output Gizmo, drag a threshold guide to adjust a single
-channel. The three limit handles move together. Drag any of them or use
-the Shared Limit slider to change the common setting.
+Full Strength uses an estimated boundary and can leave signed RGB values.
+**Clip Negative** sets negative channels to zero after compression. It also
+works at zero Strength. Inspect deep blue highlights before enabling this
+option. Negative-lightness colors can become very dark after clipping.
+
+In Blender, use the three sliders beside the Output xy plot. **Affected
+Only** shows pixels changed by the current settings and blacks out the rest
+during inspection. With the default settings the selection is empty.

@@ -56,8 +56,8 @@ color_tools.hdr_color_picker_core       bl_ext.repo.hdr_color_picker.hdr_color_p
 entrypoints that shadow dependency files. Each extension ZIP places intact
 component packages directly beneath its root, next to the thin `__init__.py`
 entrypoint and Blender manifest. Perceptual Grade places its host, runtime and
-feature packages under the ZIP root. Its kernel includes the A02_1000 control
-specification from the fitting library.
+feature packages under the ZIP root. Its kernel includes the PG 0.1 control
+specification and cone table from the fitting library.
 
 There is no source rewriting, `sys.path` overlay, or global application alias.
 Separate ZIPs have separate Python module state and App domains. Blender supplies

@@ -9,7 +9,7 @@ if __name__ == "__main__":
 
 import numpy as np
 
-from tests.support import oracle
+from tests.support import oracle, reference
 
 
 def samples(size, reference):
@@ -96,14 +96,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--size", type=int, default=9)
-    layout = parser.add_mutually_exclusive_group()
-    layout.add_argument("--a02", action="store_true")
-    layout.add_argument("--b25", action="store_true")
     args = parser.parse_args()
-    if args.a02:
-        from tests.support import a02_reference as reference
-    else:
-        from tests.support.b22_reference import Reference
-
-        reference = Reference(rounded=args.b25)
     run(args.output_dir, args.size, reference)

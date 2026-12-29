@@ -167,13 +167,13 @@ bpy.data.node_groups.remove(shared_grade)
 scene.frame_set(6)
 scene.tool_settings.use_keyframe_insert_auto = True
 window_key = 744
-shader_node.input_shadows_ev = -1
-tone_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("input_shadows_ev",))
+shader_node.input_low_midtones_ev = -1
+tone_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("input_low_midtones_ev",))
 assert nodes._edit_gizmo_gesture(window_key, tone_gesture, shader_node, (1.75,))
-assert shader_node.input_shadows_ev == 1.75
+assert shader_node.input_low_midtones_ev == 1.75
 nodes._cancel_color_gesture(window_key, tone_gesture)
-assert shader_node.input_shadows_ev == -1
-shader_node.property_unset("input_shadows_ev")
+assert shader_node.input_low_midtones_ev == -1
+shader_node.property_unset("input_low_midtones_ev")
 gesture_token = nodes._begin_gesture(window_key, shader_node)
 assert gesture_token in nodes._gesture_keyframe_baselines
 shader_node.exposure = 1.25
@@ -238,32 +238,32 @@ scene.tool_settings.use_keyframe_insert_auto = False
 
 stack = nodes.create_stack_node(material.node_tree)
 # Output belongs to the Stack, even with no entry selected.
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("shared_limit",))
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_strength",))
 assert output_token is not None
 assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (2.5,))
-assert stack.shared_limit == 2.
+assert stack.compression_strength == 1.
 nodes._cancel_color_gesture(window_key, output_token)
-assert stack.shared_limit == 1.
-stack.limit_to_gamut = False
-assert nodes._begin_gizmo_gesture(window_key, stack, ("magenta_threshold",)) is None
-stack.limit_to_gamut = True
+assert stack.compression_strength == 0.
+stack.clip_negative = True
+assert nodes._reset_gizmo_page(window_key, stack, "OUTPUT")
+assert nodes._output_settings(stack) == nodes.OutputSettings()
 first_grade = nodes._make_grade()
 second_grade = nodes._make_grade()
 for grade in (first_grade, first_grade, second_grade):
     stack.pg_stack_entries.add().grade = grade
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("shared_limit",))
-assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (1.5,))
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_strength",))
+assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (.5,))
 stack.pg_active_index = 2
 assert nodes._end_color_gesture(window_key, output_token, stack)
-assert nodes._scope_output_settings(stack)[1].shared_limit == 1.5
-assert not hasattr(first_grade.pg_settings, "shared_limit")
+assert nodes._scope_output_settings(stack)[1].compression_strength == .5
+assert not hasattr(first_grade.pg_settings, "compression_strength")
 shared = nodes.create_node(material.node_tree)
 shared.pg_grade = first_grade
-output_token = nodes._begin_gizmo_gesture(window_key, shared, ("shared_limit",))
-assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (1.25,))
-assert shared.shared_limit == 1.25 and stack.shared_limit == 1.5
+output_token = nodes._begin_gizmo_gesture(window_key, shared, ("compression_strength",))
+assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (.25,))
+assert shared.compression_strength == .25 and stack.compression_strength == .5
 nodes._cancel_color_gesture(window_key, output_token)
-assert shared.shared_limit == 1.
+assert shared.compression_strength == 0.
 material.node_tree.nodes.remove(shared)
 first_grade.pg_settings.toning_a_0 = -1.0
 for next_index in (1, 2):
@@ -350,12 +350,12 @@ for frame, exposure in ((1, 0.0), (3, 2.0)):
     scene.frame_set(frame)
     shader_node.exposure = exposure
     compositor_node.exposure = exposure
-    shader_node.input_shadows_ev = -1 if frame == 1 else 1
+    shader_node.input_low_midtones_ev = -1 if frame == 1 else 1
     shader_node.warp_radial_hue_offset_1 = -15.0 if frame == 1 else 15.0
     shader_node.warp_neutral_protection = .25 if frame == 1 else .75
     compositor_node.toning_a_1 = 0.0 if frame == 1 else 0.125
     assert material.node_tree.keyframe_insert(data_path=exposure_path, frame=frame)
-    tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+    tone_path = shader_node.path_from_id() + ".input_low_midtones_ev"
     assert material.node_tree.keyframe_insert(data_path=tone_path, frame=frame)
     warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
     assert material.node_tree.keyframe_insert(data_path=warp_path, frame=frame)
@@ -381,7 +381,7 @@ scene.tool_settings.use_keyframe_insert_auto = True
 gesture_token = nodes._begin_gesture(window_key, shader_node)
 shader_node.exposure = 3.5
 scene.frame_set(3)
-assert shader_node.exposure == 2.0 and shader_node.input_shadows_ev == 1.0
+assert shader_node.exposure == 2.0 and shader_node.input_low_midtones_ev == 1.0
 nodes._end_gesture(window_key, gesture_token)
 scene.tool_settings.use_keyframe_insert_auto = old_auto_key
 assert not shader_node.get(nodes._NODE_ANIMATION_ERROR)
@@ -408,8 +408,8 @@ for frame, expected in ((1, 0.0), (2, 1.0), (3, 2.0)):
     assert abs(shader_node.exposure - expected) < 1e-6, (
         frame, shader_node.exposure, expected,
     )
-    assert shader_node.input_shadows_ev == expected - 1.0, (
-        frame, shader_node.input_shadows_ev, expected,
+    assert shader_node.input_low_midtones_ev == expected - 1.0, (
+        frame, shader_node.input_low_midtones_ev, expected,
     )
     assert abs(compositor_node.exposure - expected) < 1e-6, (
         frame, compositor_node.exposure, expected,
@@ -423,7 +423,7 @@ assert shader_node in animated_nodes and compositor_node in animated_nodes
 # Blender should keep node property paths attached to a renamed node.
 shader_node.name = "Animated Shader Grade Renamed"
 exposure_path = shader_node.path_from_id() + ".exposure"
-tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+tone_path = shader_node.path_from_id() + ".input_low_midtones_ev"
 assert len(action_curve(material.node_tree, exposure_path).keyframe_points) == 3
 assert len(action_curve(material.node_tree, tone_path).keyframe_points) == 2
 warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
@@ -448,7 +448,7 @@ obj = scene.objects["Animated Grade test object"]
 shader_node = material.node_tree.nodes[node_names[0]]
 compositor_node = compositor_tree.nodes[node_names[1]]
 exposure_path = shader_node.path_from_id() + ".exposure"
-tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+tone_path = shader_node.path_from_id() + ".input_low_midtones_ev"
 warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
 compositor_path = compositor_node.path_from_id() + ".exposure"
 toning_path = compositor_node.path_from_id() + ".toning_a_1"
@@ -460,7 +460,7 @@ assert len(action_curve(compositor_tree, toning_path).keyframe_points) == 2
 
 scene.frame_set(2, subframe=0.25)
 assert abs(shader_node.exposure - 1.25) < 1e-6
-assert shader_node.input_shadows_ev == .25
+assert shader_node.input_low_midtones_ev == .25
 assert abs(compositor_node.exposure - 1.25) < 1e-6
 assert abs(shader_node.warp_radial_hue_offset_1 - 3.75) < 1e-6
 assert abs(shader_node.warp_neutral_protection - .5625) < 1e-6
@@ -1406,7 +1406,7 @@ def check_edits_during_recovery():
         original_bake(*args, **kwargs)
         if not checked:
             checked.append(True)
-            first.limit_to_gamut = not first.limit_to_gamut
+            first.clip_negative = not first.clip_negative
             assert not nodes._output_bound(first)
 
     try:

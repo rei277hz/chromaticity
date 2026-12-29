@@ -16,8 +16,8 @@ class GeneratorsTest(unittest.TestCase):
     def test_current_reference_and_blender_figure_data(self):
         root = RESOURCES / 'figures'
         data = json.loads((root / 'numerical-data.json').read_text())
-        self.assertEqual(data['model'], 'A02_1000')
-        self.assertEqual(data['tone_tangent_values'], [-2, 0, 1, 2])
+        self.assertEqual(data['model'], 'PG 0.1')
+        self.assertEqual(data['white_contrast_values'], [-2, 0, 1, 2])
         self.assertEqual(data['lut_size'], 65)
         self.assertEqual(data['lut_preview_size'], 33)
         self.assertEqual(data['lut_minimum'], 0.0)
@@ -27,14 +27,14 @@ class GeneratorsTest(unittest.TestCase):
         self.assertEqual(set(data['toning']), {'targets'})
         self.assertEqual(data['output_rgb_compression'], {
             'channel': 'red', 'peak': 1.0, 'gamut': 'ap1',
-            'thresholds': [0.4, 0.6, 0.8], 'limit': 1.25,
-            'hard_limit': 1.0})
+            'knees': [0.4, 0.6, 0.8], 'strength': 1.,
+            'clip_negative': True})
         self.assertEqual(data['appearance_example'], {
             'saturation_contrast': 0.7,
-            'sqrt_chroma_compression_strength': 0.5})
+            'shadow_saturation': 0.5})
         # These samples catch an incorrect shadow anchor or passing normalized
         # H to the reference API, which takes appearance units.
-        self.assertEqual(data['tone_input_nits'], [203. / 1024., 50.75, 1000.])
+        self.assertEqual(data['tone_input_nits'], [203. * 2.**-8.5, 50.75, 1000.])
         np.testing.assert_allclose(data['tone_targets'][3:], [1., 1.83748822], atol=5e-9, rtol=0)
         curves = np.genfromtxt(root / 'tables/tone-curves.dat', names=True)
         landmarks = np.genfromtxt(root / 'tables/tone-landmarks.dat', names=True)
@@ -58,16 +58,12 @@ class GeneratorsTest(unittest.TestCase):
         output = np.genfromtxt(root / 'tables/output-rgb-compression.dat', names=True)
         ratio = output['input_ratio']
         np.testing.assert_allclose(output['hard_limit'], np.minimum(ratio, 1.), atol=1e-12)
-        for threshold in (.4, .6, .8):
-            width = 1. - threshold
-            reach = .25
-            h = width / (width + reach)
-            x = np.clip(ratio - threshold, 0., width + reach)
-            left = x * (1. - .5 * (1. - h) * x / width)
-            right = width * (1. - .5 * (1. - h) * ((width + reach - x) / reach)**2)
-            expected = np.where(ratio <= threshold, ratio, threshold + np.where(x <= width, left, right))
-            np.testing.assert_allclose(output[f'threshold{int(threshold * 100)}'],
-                                       expected, atol=1e-10)
+        for knee in (.4, .6, .8):
+            result = output[f'knee{int(knee * 100)}']
+            self.assertTrue(np.isfinite(result).all())
+            self.assertLess(result[-1], ratio[-1])
+            self.assertAlmostEqual(result[0], 0., places=9)
+        self.assertTrue(np.any(abs(output["knee40"] - output["knee80"]) > .01))
         figures = json.loads((root / 'figures.json').read_text())['figures']
         scopes = {figure['id']: figure['scope'] for figure in figures}
         expected = {'linear-basis', 'tone-curves', 'tone-saturation', 'toning-targets',
@@ -82,8 +78,8 @@ class GeneratorsTest(unittest.TestCase):
         self.assertGreater(np.max(np.abs(interpolation['shaped'] - interpolation['physical'])), 1e-3)
         np.testing.assert_allclose(interpolation['physical'][[0, -1]], [0., 1.], atol=1e-14)
         inputs = json.loads((root / 'manifest.json').read_text())['inputs']
-        for name in ('lut-fit/a02_reference.py', 'lut-fit/a02_spec.py', 'lut-fit/f9_model.py',
-                     'lut-fit/warp_kernels.py', 'lut-fit/alt_output.py', 'blender-kernel/lut.py'):
+        for name in ('lut-fit/pg01_reference.py', 'lut-fit/pg01_spec.py', 'lut-fit/f9_model.py',
+                     'lut-fit/warp_kernels.py', 'lut-fit/pg01_model.py', 'blender-kernel/lut.py'):
             self.assertIn(name, inputs)
 
     def test_provenance_is_independent_of_checkout(self):

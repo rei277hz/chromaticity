@@ -158,7 +158,7 @@ def configure(name):
     if name != "reset":
         grade.pg_linear.exposure = .5 if name == "exposure" else 1.
     if name == "tone":
-        grade.pg_tone.input_shadows_ev = -1
+        grade.pg_tone.input_low_midtones_ev = -1
     elif name in ("anchors", "steep"):
         # Input white is fixed at 203 nits. Keep the three editable landmarks
         # in sync with the native Grade fixture and reject a changed layout.
@@ -167,9 +167,9 @@ def configure(name):
         dest = (203. / 1024., 203. / 4., 1000.)
         for field, nits, anchor in zip(nodes.TONE_LEVEL_FIELDS, source, dest, strict=True):
             setattr(grade.pg_tone, field, float(np.log2(nits / anchor)))
-        grade.pg_tone.tone_tangent_stops = 2
+        grade.pg_tone.midtone_contrast = 2
     elif name == "color":
-        grade.pg_tone.input_shadows_ev = 1
+        grade.pg_tone.input_low_midtones_ev = 1
         grade.pg_settings.saturation_stops = -.0625
         grade.pg_settings.saturation_contrast = .875
         grade.pg_settings.toning_a_1 = .0625

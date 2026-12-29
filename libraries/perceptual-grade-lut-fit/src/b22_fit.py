@@ -1,4 +1,4 @@
-"""Train one T17 grade on the current corpus, then replay its frozen winner."""
+"""Train one Grade on the current corpus, then replay its frozen winner."""
 import argparse
 from hashlib import sha256
 import os
@@ -11,7 +11,7 @@ if __name__ == "__main__":
 import numpy as np
 
 from . import alt_dataset, alt_order_run as run, b10_fit, b13_fit, b22_model, b22_spec
-from . import b22_weights, chart_fit, chart_weights, linear, optimizer, xyz
+from . import b22_weights, chart_fit, chart_weights, linear, optimizer, pg01_model, xyz
 
 
 PILOT_STEPS = 12
@@ -22,6 +22,8 @@ TRAVEL_WEIGHT = .008
 def evaluator(d):
     if type(d) is b22_model.Design:
         return b22_model
+    if type(d) is pg01_model.Design:
+        return pg01_model
     # C2 subclasses the B22 design but uses its own Output and table.
     from . import b24_model
     if type(d) is b24_model.Design:
@@ -82,9 +84,12 @@ def solve(d, mode, rows, workers, steps):
 def provenance(d, info):
     model = evaluator(d)
     limits = b22_spec if model is b22_model else model
-    return dict(format_version=1, code=d.key, design=d.fields(), inputs=info,
-                density_range=[limits.DENSITY_MIN, limits.DENSITY_MAX],
-                ray_steps=limits.RAY_STEPS, knee_max=limits.KNEE_MAX)
+    stamp = dict(format_version=1, code=d.key, design=d.fields(), inputs=info,
+                 density_range=[limits.DENSITY_MIN, limits.DENSITY_MAX],
+                 ray_steps=limits.RAY_STEPS, knee_max=limits.KNEE_MAX)
+    if model is pg01_model:
+        stamp["view"] = model.VIEW if info["mode"] == "aces" else None
+    return stamp
 
 
 def winner(d, mode, fit, expected):
@@ -117,7 +122,7 @@ def main():
     for key in ("chart", "grade", "profile"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--mode", choices=chart_fit.MODES, required=True)
-    parser.add_argument("--model", choices=("b22", "b24"), default="b22")
+    parser.add_argument("--model", choices=("b22", "b24", "pg01"), default="pg01")
     parser.add_argument("--objective", choices=run.OBJECTIVES, default="photo")
     parser.add_argument("--lane", type=int, default=0)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -131,9 +136,11 @@ def main():
         task.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     workers = run.pin(args.lane, 9)
-    model = b22_model
+    model = pg01_model
     if args.model == "b24":
         from . import b24_model as model
+    elif args.model == "b22":
+        model = b22_model
     d = model.design()
     source, target, mass, info = inputs(args.chart, args.grade, args.profile, args.mode, args.objective, 256)
     stamp = provenance(d, info)

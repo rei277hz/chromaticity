@@ -16,21 +16,28 @@ EMITTER_MODULES = frozenset({
 
 
 class PackageTests(unittest.TestCase):
-    def test_a02_reduces_both_nodes_and_pixel_work(self):
-        """Parent 867be55facef, regenerated with the same Blender 5.2.6 counter."""
+    def test_grade_node_and_pixel_work_budget(self):
+        """Bound node and scalar costs including the forward cone lookup."""
         report = files("tests.perceptual_grade_blender") / "grade-work.json"
         data = json.loads(report.read_text())
-        for tree, nodes, ops, cpu, gpu in (("CompositorNodeTree", 779, 758, 1641, 1211),
-                                            ("ShaderNodeTree", 834, 768, 1653, 1227)):
+        # Keep the open graph below its earlier whole-graph budget. Bound
+        # the additional Output work separately by the PG 0.1 measurement.
+        for tree, nodes, ops, cpu, gpu, output_nodes in (
+                ("CompositorNodeTree", 779, 758, 1641, 1211, 788),
+                ("ShaderNodeTree", 834, 768, 1653, 1227, 779)):
             with self.subTest(tree=tree):
                 work = data["grade_work"][tree]
                 self.assertEqual(work["nodes"], sum(map(len, data["grade_node_attribution"][tree].values())))
-                self.assertLess(work["nodes"], nodes)
+                output_count = len(data["grade_node_attribution"][tree]["output"])
+                self.assertLess(work["nodes"] - output_count, nodes)
+                self.assertLessEqual(output_count, output_nodes)
+                output = work["per_pixel_by_stage"]["output"]
                 pixel = work["per_pixel"]
                 self.assertEqual(pixel["scalar_ops"], sum(pixel["counts"].values()))
-                for key, limit in (("scalar_ops", ops), ("cpu", cpu), ("gpu", gpu)):
+                for key, limit, extra in (("scalar_ops", ops, 925), ("cpu", cpu, 1821), ("gpu", gpu, 1411)):
                     self.assertGreater(pixel[key], 0)
-                    self.assertLess(pixel[key], limit)
+                    self.assertLess(pixel[key] - output[key], limit)
+                    self.assertLessEqual(output[key], extra)
 
 
     def test_archive_contains_grade_runtime_and_linear_node_library(self):
@@ -120,7 +127,8 @@ class PackageTests(unittest.TestCase):
                 "features/grade/policy/conversion.py",
                 "features/grade/policy/node.py",
                 "kernel/__init__.py",
-                "kernel/a02_spec.py",
+                "kernel/pg01_spec.py",
+                "kernel/pg01_capacity.py",
                 "kernel/prepare.py",
                 "kernel/lut.py",
                 "kernel/grade_bindings.py",

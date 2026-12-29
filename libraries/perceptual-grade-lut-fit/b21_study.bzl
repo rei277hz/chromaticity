@@ -95,9 +95,9 @@ def b21_study(scores, final_round):
         name = "b21-inventory",
         args = ["freeze"] + renders + [
             "--ray-audit", "$(location " + _FIT + "/b19_grade:ray-audit[report])",
-            "--b16", "$(location //products/perceptual-grade-dctl:b16_dctl[en])",
-            "--b17", "$(location //products/perceptual-grade-dctl:t17_dctl[en])",
-            "--b18", "$(location //products/perceptual-grade-dctl:b18_dctl[en])",
+            "--b16", "$(location //libraries/perceptual-grade-lut-fit/dctl:b16_dctl[en])",
+            "--b17", "$(location //libraries/perceptual-grade-lut-fit/dctl:t17_dctl[en])",
+            "--b18", "$(location //libraries/perceptual-grade-lut-fit/dctl:b18_dctl[en])",
             "--opendrt", "$(location " + _OPENDRT + ":source)",
         ],
         outputs = {"inventory": "inventory.json", "unmatched": "unmatched.json"},

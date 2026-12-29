@@ -1,5 +1,5 @@
 import PerceptualGrade.Ray
-import PerceptualGrade.Compression
+import PerceptualGrade.Appearance
 import PerceptualGrade.Linear
 import PerceptualGrade.Chart
 import PerceptualGrade.BlackLevel
@@ -134,16 +134,6 @@ theorem saturation_exact {a g : ℝ} (ha : 0 < a) (hg : 0 < g) (k : ℝ) :
   apply exact_on_domain (g := fun p => (p.1,sat a⁻¹ |k*p.1| (p.2.1/g),p.2.2))
   intro p hp
   exact Prod.ext rfl (Prod.ext (contrast_radius_inverse ha hg hp (k*p.1)) rfl)
-
-def compressPixel (join : ℝ → ℝ) (s slope : ℝ) (p : Pixel) : Pixel :=
-  let out := steer join s slope p.1 p.2.1
-  (out.1, out.2, p.2.2)
-
-theorem compression_exact (join : ℝ → ℝ) {s : ℝ} (hs : 0 ≤ s) (slope : ℝ) :
-    reversible (exact (compressPixel join s slope)) := by
-  apply exact_of_left (g := compressPixel join (-s) slope)
-  intro p
-  simp [compressPixel, steer_inverse join hs]
 
 def lateGain (ev : ℝ → ℝ) (protection : ℝ) (p : Pixel) :=
   (2:ℝ) ^ (ev p.2.2 * (p.2.1^2 / (p.2.1^2+(p.1*protection)^2)))

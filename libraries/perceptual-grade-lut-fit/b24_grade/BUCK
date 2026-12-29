@@ -4,7 +4,7 @@ python_tool(
     name = "generator",
     main_module = "b24_host",
     srcs = {"b24_host.py": "generate.py"},
-    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+    deps = ["//libraries/perceptual-grade-lut-fit/dctl/tests:dctl_parser"],
 )
 
 HOSTS = {
@@ -18,7 +18,7 @@ HOSTS = {
 [
     generate(
         name = name + "-header",
-        args = ["--dctl", "$(location //products/perceptual-grade-dctl:" + target + "[en])"],
+        args = ["--dctl", "$(location //libraries/perceptual-grade-lut-fit/dctl:" + target + "[en])"],
         outputs = {"header": "grade.h"},
         tool = ":generator",
     )

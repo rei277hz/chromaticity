@@ -1,7 +1,7 @@
 # Architecture and runtime
 
 The Blender extension prepares and publishes native node resources from
-Grade settings. Resolve runs the A02 transform in a single DCTL. Both
+Grade settings. Resolve runs PG 0.1 in a single DCTL. Both
 products work with signed modCAM16 coordinates and a 203-nit D65 reference.
 
 ![Perceptual Grade model, Blender runtime, and Resolve DCTL flow](../assets/illustrations/runtime-flow.svg)
@@ -10,8 +10,9 @@ products work with signed modCAM16 coordinates and a 203-nit D65 reference.
 
 ## Model boundaries
 
-`libraries/perceptual-grade-lut-fit` owns A02_1000. Its `a02_spec` declares
-physical controls and landmarks. Its float64 `a02_reference` maps physical
+`libraries/perceptual-grade-lut-fit` owns PG 0.1, the grading model for
+product version 0.2.0. Its `pg01_spec` declares physical controls and
+landmarks. Its float64 `pg01_reference` maps physical
 settings to the same grading functions used by the fitter. Public probes
 include isolated stage edits, hue seams, signed HDR colors, forward and
 inverse grades and all three Output gamuts. They require no training images.
@@ -23,7 +24,7 @@ with the common float64 model.
 
 Blender applies Output in the scene working space. Stack entries exchange
 open-range RGB and apply the Stack's Output settings once to the final result.
-Resolve defaults to an open grade. Its three limited modes apply Output
+Resolve defaults to an open grade. Its three forward gamut modes apply Output
 inside the same node after the open grade.
 
 ## Blender runtime
@@ -95,12 +96,13 @@ following operations execute within one transform.
 |---|---|
 | Linear | Apply the XYZ matrix and exposure, then enter the open appearance chart |
 | Hue and Density | Map six hue anchors and six midpoints, preserving H–K brightness |
-| Tone | Map H–K magnitude through the exact spline and apply Color Follows Contrast |
-| Black Level | Lift black with a fade to the 50.75-nit midtone |
-| Toning | Shift cone opponents at five lightness anchors, from 7 stops below white to 1,000 nits |
-| Saturation and compression | Apply contrast around a fixed 0.50 pivot, overall saturation, then a half-power chroma shoulder |
+| Tone | Map H–K magnitude through a monotone rational quadratic spline with adjustable contrast at Low Midtones, Midtones and White |
+| Regional Saturation | Adjust shadows and highlights independently at fixed hue and H–K magnitude |
+| Black Level | Lift black with a fade to zero at ±55 J_A |
+| Toning | Shift cone opponents at five lightness anchors, from 9.5 stops below white to 1,000 nits |
+| Saturation | Apply contrast around a fixed 0.45 pivot, then scale chroma in stops |
 | Warp Exposure | Interpolate by final hue, protect neutrals and decode the result to XYZ |
-| Optional Output | Limit RGB in AP1, Rec.2020 or Rec.709, then return XYZ D65 |
+| Optional Output | Compress along the density ray for AP1, Rec.2020 or Rec.709, optionally clip negative RGB, then return XYZ D65 |
 
 `products/perceptual-grade-dctl/BUCK` declares the source tree, locale catalogs,
 generator, outputs, and conformance targets. `src/` holds the shared DCTL
@@ -110,7 +112,7 @@ entry points and localized controls. The test harness compiles the generated
 sources and checks interfaces, portability, numerical behavior, and ordering
 against independent calculations.
 
-Open Inverse reverses the open operations, including Linear. A limited mode
+Open Inverse reverses the open operations, including Linear. Output
 can discard information and has no inverse. Apply any display rendering in
 a separate node.
 

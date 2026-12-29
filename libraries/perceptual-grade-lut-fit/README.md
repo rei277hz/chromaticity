@@ -1,10 +1,45 @@
 # Perceptual Grade LUT fitter
 
-**Use T17 with B22 Original Output and the 100-scene photographic weights for new fits.**
-The [Resolve DCTL](../../products/perceptual-grade-dctl/README.md) and
-[JAX model](src/b22_model.py) share a fixed half-power shoulder and a
-Density ray that preserves the sign of `J_A`. Blender and the LUT Editor use the
-[A02 evaluator](#evaluate-the-reference-grade).
+**PG 0.1** is the standard grading model for new fits, the
+[Resolve DCTL](../../products/perceptual-grade-dctl/README.md) and the
+[Blender extension](../../products/perceptual-grade-blender/README.md).
+It freezes **B26 Precision Layout 28** with White Contrast, Tone and
+Toning Highlights at 1,000 nits, and Toning Low Midtones at −4.25 EV.
+The product versions stay at 0.2.0. The LUT Editor remains on A02_1000.
+
+The [physical specification](src/pg01_spec.py) defines 61 open Grade
+sliders and three forward-only Output sliders. The [fitting model](src/pg01_model.py)
+and [public evaluator](#evaluate-the-reference-grade) use the same White
+Contrast equations and B22 Original shared density-ray shoulder. The
+evaluator, fixtures and product builds need no private grade charts.
+
+## Fit the standard model
+
+Place the [nine chart returns](#grade-a-chart-in-another-application)
+at their training and validation paths. The pilot and main fit use the
+tracked [100-scene photographic profile](#photographic-profile).
+The two XYZ targets score the open Grade. The seven display targets
+include AP1 Output and the OpenDRT v1.1.0 Standard view. Their historical
+`aces` chart key identifies the data layout. No display view runs in
+the public scene-linear evaluator.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg01-smoke --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:score --show-output
+```
+
+The smoke target fits and replays one open and one display grade.
+`:fit` and `:score` select `:pg01-fit` and `:pg01-score`. For one grade,
+build a target such as `:pg01-score-ev0-2383fix[result]`. Each record names
+the grading model, view, chart, corpus and profile. The archived
+[Resolve studies](dctl/README.md) retain their previous generators.
+
+The [Layout 28 record](pg01_layout28.json) preserves the nine original
+four-start study fits. It contains the accepted row from
+`:b26-white-study[result]` with the slider values, solver coordinates,
+losses and input fingerprints. The public tests decode those coordinates
+and reproduce the physical settings without access to the private EXRs.
 
 **Earlier results are historical.** B24-C2 used the current weights with a
 different Output model. Other studies also used different objectives or
@@ -58,8 +93,8 @@ The exposure variant restores the A02 Warp Exposure range.
 
 Both evaluation charts have informed design exploration. The comparison
 measures performance on these charts and grades. It is not a blind test
-of generalization. B26 leaves the production models and rounded constants
-unchanged.
+of generalization. The continuous search predates the subsequent rounding
+and White Contrast studies.
 
 ### What the B26 experiment found
 
@@ -432,7 +467,8 @@ its matched single and B26-003. The recommendation appears separately.
 White Contrast reduced mean photographic error on both charts in all
 six matched comparisons. The best White Contrast fit on the 256 holdout
 was layout 24. Its error was still 0.71% higher than layout 3, the best
-passing single. Layout 0 remains the recommendation. Results below use
+passing single. Layout 0 won the original tie-break. PG 0.1 uses layout
+28 for its controls and 1,000-nit landmarks. Results below use
 the same nine-grade mean, with each comparison calculated per grade.
 
 | White Contrast vs single | Toning high (nits) | Toning Low (EV) | 256 holdout | 512 replay |
@@ -874,7 +910,7 @@ B21 fairground scene. Run the following from the repository root.
 ```sh
 buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b24-cone-table[report]' --show-output
 buck2 test --remote-only //libraries/perceptual-grade-lut-fit:{b24-study-tests,b24_model_tests} \
-  //products/perceptual-grade-dctl/tests:{numerical,b24,b24_a,b24_b,b24_c}
+  //libraries/perceptual-grade-lut-fit/dctl/tests:{numerical,b24,b24_a,b24_b,b24_c}
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b24-study --out buck-out/b24-study
 ```
 
@@ -1034,23 +1070,23 @@ Pivot Shape and the ergonomics of a linked adjustment open.
 
 ## Evaluate the reference grade
 
-The [A02_1000 evaluator](src/a02_reference.py) defines numerical behavior
-for the Blender extension, the archived A02 DCTL and the LUT Editor's open grade.
-It calls the same float64 grading
-functions as the fitter. It requires no chart, photographs or optimizer run.
-The [physical specification](src/a02_spec.py) owns the control names, defaults,
+The [PG 0.1 evaluator](src/pg01_reference.py) defines numerical behavior
+for the Blender extension and standard DCTL.
+It calls the same float64 grading functions as the fitter. It requires
+no chart, photographs or optimizer run.
+The [physical specification](src/pg01_spec.py) owns the control names, defaults,
 ranges and fixed landmarks. Use `parameters` and `slider_values` to translate
 between physical settings and the fitter's internal vector.
 
-Depend on `//libraries/perceptual-grade-lut-fit:a02_reference` and set
+Depend on `//libraries/perceptual-grade-lut-fit:pg01_reference` and set
 `JAX_ENABLE_X64=1` before importing JAX. Inputs and outputs are finite
 arrays of shape `(..., 3)`. The open grade preserves signed scene-linear
 colors with reference white at 203 nits.
 
 ```python
-from color_tools.perceptual_grade_lut_fit import a02_reference as grade
+from color_tools.perceptual_grade_lut_fit import pg01_reference as grade
 
-settings = grade.Settings(input_highlights_ev=1., toning_white_b=.25)
+settings = grade.Settings(input_highlights_ev=1., white_contrast=.5, toning_white_b=.25)
 forward = grade.evaluate_xyz([[.2, .18, .15]], settings)
 recovered = grade.evaluate_xyz(forward, settings, inverse=True)
 ```
@@ -1058,23 +1094,24 @@ recovered = grade.evaluate_xyz(forward, settings, inverse=True)
 - `evaluate_xyz` takes XYZ D65. `evaluate_ap1` takes ACEScg. `evaluate_rgb`
   also accepts `space="Linear Rec.709"` or `"Linear Rec.2020"`.
 - `evaluate_stage` takes XYZ D65 for `linear` and `output`. It takes open
-  signed `(J_A, a, b)` triples for `hue_density`, `tone`, `black`, `toning`,
-  `saturation`, `compression` and `exposure`, in that order.
+  signed `(J_A, a, b)` triples for `hue_density`, `tone`, `regional_saturation`,
+  `black`, `toning`, `saturation` and `exposure`, in that order.
 - `evaluate_stack(values, grades, directions)` takes a list of settings and
   optional per-entry `"forward"` or `"inverse"` directions. Inverting the
   stack reverses the order and flips each direction. Forward stacks apply
-  optional Output once with the final entry’s controls, even if that entry
-  runs in reverse.
+  an optional `output` mapping once independently of each entry’s controls.
+  An empty stack passes pixels through unchanged or runs just Output when
+  a destination gamut is selected.
 - Omit `gamut` for an open grade. A final `"ap1"`, `"rec709"` or
   `"rec2020"` shoulder is forward-only. It preserves the input encoding.
-  The ACES view transform belongs only to display scoring. Invalid settings,
-  nonfinite inputs, singular Linear inverses and unreachable Compression
-  inverses raise errors.
+  Set `clip_negative=True` to floor negative RGB after compression. Invalid
+  settings, nonfinite inputs and singular Linear inverses raise errors.
 
 The `:evaluate` binary reads one JSON object on stdin. It accepts `values`,
 `controls`, `inverse`, `space` (default `"XYZ D65"`) and `gamut`. Supply
-`grades` and optional `directions` for a stack, or `stage` for an isolated
-operation. This request returns graded `values` and model ID `A02-1000`.
+`grades`, optional `directions` and a separate `output` mapping for a stack,
+or `stage` for an isolated operation. This request returns graded `values`
+and model ID `PG 0.1`.
 A malformed request returns a JSON error on stderr and exits with code 2.
 
 ```json
@@ -1083,9 +1120,13 @@ A malformed request returns a JSON error on stderr and exits with code 2.
 
 ```sh
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:evaluate
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:a02_fixtures[json]'
-buck2 test --remote-only //libraries/perceptual-grade-lut-fit:a02_reference_tests
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:pg01_fixtures[json]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:pg01_reference_tests
 ```
+
+The LUT Editor keeps the [A02_1000 evaluator](src/a02_reference.py).
+Use `:a02_evaluate`, `:a02_reference` and `:a02_fixtures[json]` for archived
+A02 settings and probes.
 
 The generated synthetic probes include mixed grades, isolated edits,
 hue seams, signed and HDR colors, a reachable inverse and all three gamut
@@ -1097,7 +1138,7 @@ The [Lean proofs](proofs/PerceptualGrade/Grade.lean) show that every
 reachable open Grade or Stack target has a unique inverse under the stated
 parameter and domain conditions. They cover real arithmetic. The native
 products use independent implementations, so their floating-point results
-are measured against the evaluator. The extension's `:a02_proof` CI target
+are measured against the evaluator. The extension's `:pg01_proof` CI target
 checks the theorems and audits their transitive axioms.
 
 ## Grade a chart in another application
@@ -5538,9 +5579,9 @@ buck2 build --remote-only --show-output \
   '//libraries/perceptual-grade-lut-fit:b17-study[result]' \
   '//libraries/perceptual-grade-lut-fit:b17-view[html]' \
   '//libraries/perceptual-grade-lut-fit:b17-preview[png]' \
-  '//products/perceptual-grade-dctl:t17_dctl[en]' \
-  '//products/perceptual-grade-dctl:t17_dctl[zh_HANS]'
-buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b17_capacity_tests //products/perceptual-grade-dctl/tests:t17
+  '//libraries/perceptual-grade-lut-fit/dctl:t17_dctl[en]' \
+  '//libraries/perceptual-grade-lut-fit/dctl:t17_dctl[zh_HANS]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b17_capacity_tests //libraries/perceptual-grade-lut-fit/dctl/tests:t17
 ```
 
 ## B18 · Shape with adjustable Strength

@@ -101,14 +101,14 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# A02 mathematics and source-bound shared machine requirements.
+# PG 0.1 mathematics and source-bound shared machine requirements.
 verification_group(
     name = "verify",
     visibility = ["PUBLIC"],
     deps = [
         "//libraries/blender-runtime:verify",
         "//libraries/invariant:verify",
-        "//products/perceptual-grade-blender:a02_proof",
+        "//products/perceptual-grade-blender:pg01_proof",
     ],
 )
 

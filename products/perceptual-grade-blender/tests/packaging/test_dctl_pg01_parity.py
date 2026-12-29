@@ -1,4 +1,4 @@
-"""Keep Blender parity with the archived A02 DCTL after the Resolve release moved to B22."""
+"""Cross-check the shipped PG 0.1 DCTL, Blender kernel and LUT-fit reference."""
 
 from importlib.resources import files
 import json
@@ -13,21 +13,24 @@ from tests.support import dctl, oracle
 RESOURCES = files("tests.perceptual_grade_blender")
 
 
-class A02DCTLParityTests(unittest.TestCase):
+class StandardDCTLParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.report = json.loads((RESOURCES / "precision.json").read_text(encoding="utf-8"))
 
     def test_both_editions_use_the_measured_transform(self):
-        # The A02 fixture host compiles the English edition.
+        # The fixture host compiles the English edition.
         sources = RESOURCES / "dctl"
         english = (sources / dctl.filename("en")).read_text(encoding="utf-8")
         chinese = (sources / dctl.filename("zh_HANS")).read_text(encoding="utf-8")
         self.assertEqual(dctl.body(chinese), dctl.body(english))
         self.assertEqual(dctl.entry(chinese), dctl.entry(english))
         controls = dctl.controls(english)
-        # The mixed AP1 grade exercises the open controls and the output limiter.
-        self.assertEqual({item["name"] for item in controls}, set(self.report["controls"]["ap1"]))
+        # The mixed AP1 grade exercises the open controls and Output.
+        self.assertEqual({item["name"] for item in controls},
+                         {"ui_" + name for name in Settings().pg01_controls()}
+                         | {"ui_clip_negative", "ui_mode", "ui_tone_curve_overlay"})
+        self.assertTrue(set(self.report["controls"]["ap1"]) <= {item["name"] for item in controls})
         for en, zh in zip(controls, dctl.controls(chinese), strict=True):
             # Labels and translated option text are the only localized fields.
             with self.subTest(control=en["name"]):
@@ -37,9 +40,9 @@ class A02DCTLParityTests(unittest.TestCase):
                         control["options"] = control["options"][0]
                 self.assertEqual(zh, en)
 
-    def test_a02_1000_parity_and_open_round_trips(self):
+    def test_pg01_parity_and_open_round_trips(self):
         report = self.report
-        self.assertEqual(report["model"], "A02-1000")
+        self.assertEqual(report["model"], "PG 0.1")
         self.assertGreaterEqual(report["samples"], 2190)
         self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
@@ -58,7 +61,7 @@ class A02DCTLParityTests(unittest.TestCase):
         self.assertLessEqual(reference["maximum_normalized_error"], reference["tolerance"])
 
     def test_tone_and_warp_pixels_match_blender(self):
-        tone = ToneSettings(input_ev=(-1., 1., .5), tone_tangent_stops=1.5, shadow_contrast=.5)
+        tone = ToneSettings(input_ev=(-1., 1., .5), midtone_contrast=1.5, white_contrast=-1., shadow_contrast=.5)
         warp = Warp6Settings(
             radial_hue_offset=(20., 0., 0., 0., 0., 0.),
             radial_density=(40., 0., 0., 0., -50., 0.),
@@ -69,7 +72,7 @@ class A02DCTLParityTests(unittest.TestCase):
         rgb = np.stack(np.meshgrid(axis, axis, axis), axis=-1).reshape(-1, 3)
         for settings in (Settings(tone=tone), Settings(warp=warp), Settings(tone=tone, warp=warp)):
             grade = prepare(settings)
-            controls = {"ui_" + key: value for key, value in settings.a02_controls().items()}
+            controls = {"ui_" + key: value for key, value in settings.pg01_controls().items()}
             xyz = (rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)
             rgba = np.column_stack((xyz @ grade.linear.xyz_to_rgb.T, np.ones(len(xyz))))
             for mode, apply in enumerate((grade.forward_rgb, grade.inverse_rgb)):

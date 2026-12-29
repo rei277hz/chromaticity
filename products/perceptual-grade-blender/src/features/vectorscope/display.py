@@ -7,8 +7,8 @@ import numpy as np
 from ... import localization
 from ...color_core import linear as color_linear
 from ...kernel.settings import OutputSettings
-from ...kernel.a02_spec import HUES, TONING_NAMES
-from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
+from ...kernel.pg01_spec import HUES, LIMITS, TONING_NAMES
+from ...kernel.tone_ui import TONE_CONTRAST_FIELDS, TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES
 from . import (appearance_scope, distribution_geometry, geometry, output_geometry,
                output_scope, tone_geometry, warp_geometry)
@@ -233,6 +233,14 @@ def _draw_header(box, stage, *, output_only=False):
             _fill(rect, _PALETTE["blue"])
         _text(localization.tr("panel." + name), rect[0] + 4 * scale, rect[1] + 6 * scale,
               9 * scale, _PALETTE["text" if active else "muted"], rect[2] - 8 * scale)
+    x, y, width, height = box["reset_page"]
+    cx, cy = x + width * .5, y + height * .5
+    arc = [(cx + 5 * scale * math.cos(i * math.pi / 16),
+            cy + 5 * scale * math.sin(i * math.pi / 16)) for i in range(12, -15, -1)]
+    ax, ay = arc[0]
+    stroke = [p for pair in zip(arc, arc[1:]) for p in pair]
+    stroke.extend(((ax, ay + 3.5 * scale), (ax, ay), (ax, ay), (ax + 3.5 * scale, ay)))
+    _lines(stroke, _PALETTE["text"], 1.4 * scale, cache=("reset page", x, y, scale))
     x, y, _, _ = box["close"]
     _lines(((x + 7 * scale, y + 7 * scale), (x + 15 * scale, y + 15 * scale),
             (x + 15 * scale, y + 7 * scale), (x + 7 * scale, y + 15 * scale)),
@@ -287,26 +295,13 @@ def _contrast_caps(points, color, scale):
         _fill_polygon(((x, y - r), (x + r, y), (x, y + r), (x - r, y)), _PALETTE[tint])
 
 
-def _follow_icon(center, color, scale):
-    """A miniature bent contour in the Tone legend."""
+def _regional_icon(center, color, scale):
+    """A miniature contour with two independent grips."""
     x, y = center
-    points = [(x + dx * scale, y + dy * scale) for dx, dy in
-              ((0, -5), (-3, -4), (-3, -2), (3, 2), (3, 4), (0, 5))]
-    _lines([p for pair in zip(points, points[1:]) for p in pair], color, 1.6 * scale)
-
-
-def _follow_grip(rect, point, scale):
-    """Bracket the held lightness on the center contour with outward chevrons."""
-    x, y = point
-    left, bottom, width, height = rect
-    arms = []
-    for dx in (-scale, scale):
-        tip = x + 8 * dx, y
-        if left <= tip[0] <= left + width:
-            arms.extend(((x + 5 * dx, max(bottom, y - 3 * scale)), tip,
-                         tip, (x + 5 * dx, min(bottom + height, y + 3 * scale))))
-    _lines(arms, _PALETTE["ink"], 3.5 * scale)
-    _lines(arms, _PALETTE["orange"], 2 * scale)
+    a, b = (x - 2 * scale, y - 4 * scale), (x + 2 * scale, y + 4 * scale)
+    _lines((a, b), color, scale)
+    for point in (a, b):
+        _circle(point, 2. * scale, color, 1.5 * scale)
 
 
 def _black_disc(center, color, scale):
@@ -321,7 +316,7 @@ def _black_disc(center, color, scale):
                            (x + base * dx, y + half * scale)), tint)
 
 
-def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_control, pointer):
+def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_control):
     x, y, width, height = rect
     _fill(rect, _PALETTE["plot"])
     if histogram is not None and (maximum := histogram.max()) > 0:
@@ -371,31 +366,26 @@ def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_con
     curves = tone_geometry.segments(rect, model.settings)
     strokes = np.stack((curves[:, :-1], curves[:, 1:]), axis=2)
     _lines(strokes.reshape(-1, 2), _PALETTE["orange"], 1.6 * scale)
-    if active_control in {"tone_tangent_stops", "shadow_contrast"} and pointer is not None:
-        interval = 1 if active_control == "shadow_contrast" else tone_geometry.nearest_segment(
-            curves, pointer, tangent_only=True,
-        )[0]
-        _lines(strokes[interval].reshape(-1, 2), _PALETTE["text"], 2.6 * scale)
     sources, targets = _tone_anchor_levels(model)
-    actual = model.remap(sources * 100.) / 100.
-    hovered = (TONE_EDITABLE_KNOTS[TONE_LEVEL_FIELDS.index(active_control)]
-               if active_control in TONE_LEVEL_FIELDS else None)
-    for index, source_j in enumerate(sources):
-        color = _PALETTE["orange" if index == selected else "reference"]
-        if index == hovered:
-            color = _PALETTE["text"]
-        center = _curve_point(rect, source_j, targets[index], peak_j)
+    for index, (source_j, target_j) in enumerate(zip(sources, targets, strict=True)):
+        hovered = tone_geometry.KNOT_FIELDS[index][0] == active_control
+        color = _PALETTE["text" if hovered else ("orange" if index == selected else "ivory")]
+        center = _curve_point(rect, source_j, target_j, peak_j)
+        if index < len(TONE_CONTRAST_FIELDS):
+            tangent = tone_geometry.tangent(rect, center, model.slopes[index + 1], scale)
+            _lines(tangent, _PALETTE["ink"], 4 * scale)
+            _lines(tangent, color, (2. if hovered else 1.4) * scale)
         if index == 2:
-            # A square distinguishes fixed reference white from the draggable knots.
-            radius = 3 * scale
-            x0, y0 = center[0] - radius, center[1] - radius
-            x1, y1 = center[0] + radius, center[1] + radius
+            # A square distinguishes the slope-only reference white.
+            r = 4 * scale
+            x0, y0 = center[0] - r, center[1] - r
+            x1, y1 = center[0] + r, center[1] + r
+            _fill((x0, y0, 2 * r, 2 * r), _PALETTE["ink"])
             _lines(((x0, y0), (x1, y0), (x1, y0), (x1, y1),
-                    (x1, y1), (x0, y1), (x0, y1), (x0, y0)), color, scale)
+                    (x1, y1), (x0, y1), (x0, y1), (x0, y0)), color, 1.6 * scale)
         else:
-            _circle(center, 3 * scale, color, scale)
-        if source_j <= peak_j and actual[index] <= peak_j:
-            _circle(_curve_point(rect, source_j, actual[index], peak_j), 1.5 * scale, color, 2 * scale)
+            _circle(center, 3 * scale, _PALETTE["ink"], 5 * scale)
+            _circle(center, 4 * scale, color, 2 * scale)
     sdr_width = width / peak_j
     _fill((x, top + 4 * scale, sdr_width, 3 * scale), _PALETTE["reference"])
     _fill((x + sdr_width, top + 4 * scale, width - sdr_width, 3 * scale), _PALETTE["hdr"])
@@ -408,41 +398,41 @@ def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_con
           8 * scale, _PALETTE["muted"], width, align=.5)
 
 
-def _draw_follow_contours(rect, scale, tone, appearance, active, sample):
-    curves = distribution_geometry.follow_contours(rect, tone, appearance)
-    center = curves[1]
-    segments = np.stack((center[:-1], center[1:]), axis=1)
-    key = (rect, tone, appearance)
+def _draw_regional_contours(rect, scale, appearance, active_control):
+    curves = distribution_geometry.regional_contours(rect, appearance)
+    key = (rect, appearance)
     ivory = _PALETTE["ivory"][:3]
-    if active:
-        # Align the zero-Follow references with the samples underneath the offset caps.
+    if active_control in distribution_geometry.REGIONAL_HANDLES:
+        # The dashed baselines include both global saturation controls.
         marks = distribution_geometry.contrast_samples(rect, appearance)
         _, bottom, _, height = rect
         count = max(1, round(height / (8 * scale)))
         dashes = ((x, bottom + height * i / (2 * count))
                   for x, _ in marks for i in range(2 * count))
-        _lines(dashes, (*ivory, .40), scale, cache=("follow zero", rect, marks, count))
+        _lines(dashes, (*ivory, .40), scale, cache=("regional zero", rect, marks, count))
         sides = curves[::2]
         strokes = np.stack((sides[:, :-1], sides[:, 1:]), axis=2)
-        _lines(strokes.reshape(-1, 2), (*ivory, .62), 1.2 * scale, cache=("follow sides", key))
+        _lines(strokes.reshape(-1, 2), (*ivory, .62), 1.2 * scale, cache=("regional sides", key))
 
-    stroke = segments.reshape(-1, 2)
-    _lines(stroke, (*_PALETTE["ink"][:3], .52), (4 if active else 3) * scale,
-           cache=("follow center", key))
-    if active:
-        _lines(stroke, _PALETTE["orange"], 2 * scale, cache=("follow center", key))
-        if sample is not None:
-            point = distribution_geometry.follow_point(rect, sample, tone.color_follows_contrast)
-            _follow_grip(rect, point, scale)
-    else:
-        _lines(stroke, (*ivory, .45), scale, cache=("follow center", key))
-        responsive = distribution_geometry.follow_responsive(rect, tone, appearance, scale)
-        if responsive.any():
-            _lines(segments[responsive].reshape(-1, 2), (*ivory, .9), 1.5 * scale,
-                   cache=("follow responsive", key, scale))
+    stroke = np.stack((curves[1, :-1], curves[1, 1:]), axis=1).reshape(-1, 2)
+    _lines(stroke, (*_PALETTE["ink"][:3], .6), 3.5 * scale, cache=("regional center", key))
+    _lines(stroke, (*ivory, .85), 1.4 * scale, cache=("regional center", key))
+    for field, point in distribution_geometry.regional_handles(rect, appearance).items():
+        active = active_control == field
+        tint = _PALETTE["orange" if active else "ivory"]
+        _circle(point, 3.5 * scale, _PALETTE["ink"], 5.5 * scale)
+        _circle(point, (5. if active else 4.) * scale, tint, 2 * scale)
+        if active:
+            cx, cy = point
+            for sign in (-1, 1):
+                d = sign * scale
+                tip = (cx + 12 * d, cy)
+                if rect[0] <= tip[0] <= rect[0] + rect[2]:
+                    _lines(((cx + 9 * d, cy + 3 * scale), tip, tip,
+                            (cx + 9 * d, cy - 3 * scale)), tint, 2 * scale)
 
 
-def _draw_appearance(box, state, key, tone, appearance_settings, active_control, follow_sample):
+def _draw_appearance(box, state, key, tone, appearance_settings, active_control):
     import gpu
 
     rect, scale = box["appearance"], box["scale"]
@@ -454,12 +444,7 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control,
     compact = width < 96 * scale
     distribution = None if state is None else state.appearance
     status = None if state is None else state.appearance_status
-    knee = appearance_settings.saturation_knee
-    handle = distribution_geometry.knee_point(rect, knee)
-    _fill(rect, _PALETTE["plot"])
-    if active_control in {"saturation_stops", "compression"}:
-        _fill(distribution_geometry.region(rect, appearance_settings, active_control),
-              _PALETTE["plot_highlight"])
+    _fill(rect, _PALETTE["plot_highlight" if active_control == "saturation_stops" else "plot"])
 
     guide = []
     for value in (0., .25, .5, .75, 1.):
@@ -486,8 +471,7 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control,
     blend = gpu.state.blend_get()
     try:
         gpu.state.blend_set("ALPHA")
-        _draw_follow_contours(rect, scale, tone, appearance_settings,
-                              active_control == "color_follows_contrast", follow_sample)
+        _draw_regional_contours(rect, scale, appearance_settings, active_control)
     finally:
         gpu.state.blend_set(blend)
     _lines(((x, y), (x, top), (x, y), (right, y), (x, top), (right, top),
@@ -528,10 +512,6 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control,
                   y + height * .5 - 15 * scale, 8 * scale,
                   _PALETTE["muted"], width - 4 * scale, align=.5)
 
-    active = active_control == "saturation_knee"
-    color = (*_PALETTE["C"][:3], .96 if active else .68)
-    _lines((handle, (handle[0], top)), color, (1.8 if active else 1.) * scale)
-    _circle(handle, 4 * scale, color, 1.5 * scale)
     caps = distribution_geometry.contrast_handles(rect, appearance_settings, scale)
     left, _, right = distribution_geometry.contrast_samples(rect, appearance_settings)
     active = active_control in distribution_geometry.CONTRAST_HANDLES
@@ -540,27 +520,29 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control,
     _contrast_caps(caps, tint, scale)
 
 
-def _tone_readout(mode, linear, tone, appearance):
+def _tone_readout(mode, linear, tone, appearance, *, compact=False):
     tr = localization.tr
-    if mode in TONE_LEVEL_FIELDS:
-        return f"{tr('property.' + mode)}  {tone.input_ev[TONE_LEVEL_FIELDS.index(mode)]:+.2f}"
+    if mode in tone_geometry.KNOTS:
+        fields = tone_geometry.KNOTS[mode]
+        labels = []
+        for field in fields:
+            if field in TONE_LEVEL_FIELDS:
+                value = tone.input_ev[TONE_LEVEL_FIELDS.index(field)]
+                prefix = "gizmo." if compact and len(fields) == 2 else "property."
+                labels.append(f"↔ {tr(prefix + field)}  {value:+.2f}")
+            else:
+                labels.append(f"↕ {tr('property.' + field)}  {getattr(tone, field):+.2f}")
+        return "    ".join(labels)
     if mode in distribution_geometry.CONTRAST_HANDLES:
         return f"{tr('property.saturation_contrast')}  {appearance.saturation_contrast:.3f}×"
-    if mode == "compression":
-        return (f"← {tr('gizmo.sqrt_chroma_compression_strength')} "
-                f"{appearance.sqrt_chroma_compression_strength:.3f}    "
-                f"↓ {tr('property.compression_slope')} {appearance.compression_slope:+.3f}")
-    if mode == "saturation_knee":
-        return f"{tr('property.saturation_knee')}  {appearance.saturation_knee:.3f}"
+    if mode in distribution_geometry.REGIONAL_HANDLES:
+        return f"{tr('property.' + mode)}  {getattr(appearance, mode):+.3f}"
     if mode == "saturation_stops":
         return tr("gizmo.stops", name=tr("property.saturation_stops"), value=f"{appearance.saturation_stops:+.3f}")
     if mode == "exposure":
         return f"{tr('property.exposure')}  {linear.exposure:+.2f} EV"
     if mode == "merged_black_level":
         return f"{tr('property.merged_black_level')}  {tone.merged_black_level:.3f} Jₐ"
-    if mode in tone_geometry.VERTICAL or mode == "color_follows_contrast":
-        prefix = "property." if mode == "color_follows_contrast" else "gizmo."
-        return tr("gizmo.stops", name=tr(prefix + mode), value=f"{getattr(tone, mode):+.3f}")
     return None
 
 
@@ -573,10 +555,10 @@ def _draw_tone_legend(rect, scale):
     tr = localization.tr
     icon_widths = (24 * scale, 10 * scale, 18 * scale)
     padding = 5 * scale
-    gap = 16 * scale
-    for prefix in ("property.", "gizmo."):
-        labels = (tr(prefix + "saturation_contrast"), tr(prefix + "color_follows_contrast"),
-                  tr("property.merged_black_level"))
+    gap = 13 * scale
+    for contrast_key, regions_key in (("property.saturation_contrast", "gizmo.regional_saturation"),
+                                      ("gizmo.saturation_contrast", "gizmo.regional")):
+        labels = (tr(contrast_key), tr(regions_key), tr("property.merged_black_level"))
         widths = tuple(blf.dimensions(0, label)[0] for label in labels)
         total = sum(widths) + sum(icon_widths) + 3 * padding + 2 * gap
         if total <= width:
@@ -589,35 +571,39 @@ def _draw_tone_legend(rect, scale):
         x += w + padding
         _text(label, x, cy - 3.5 * scale, size, _PALETTE["text"], text_width)
         x += text_width + gap
-    pivot, follow, black = centers
+    pivot, regional, black = centers
     tint = _PALETTE["ivory"]
     span = 8 * scale
     _contrast_caps(((pivot[0] - span, cy), pivot, (pivot[0] + span, cy)), tint, .6 * scale)
-    _follow_icon(follow, tint, scale)
+    _regional_icon(regional, tint, scale)
     _black_disc(black, tint, .6 * scale)
 
 
-def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
-               tone_pointer=None, follow_sample=None):
+def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control):
     scale = box["scale"]
     model = _tone_model(tone)
     peak_j = _tone_peak_j(tone)
     histogram = None if state is None else state.tone_histogram
-    _draw_appearance(box, state, key, tone, appearance, active_control, follow_sample)
+    _draw_appearance(box, state, key, tone, appearance, active_control)
     _draw_tone_curve(box["curve"], model, histogram, selected, scale, peak_j,
-                     active_control, tone_pointer)
+                     active_control)
     tx, ty, tw, _ = box["curve_title"]
     _text(localization.tr("gizmo.tone_curve"), tx, ty + 8 * scale,
           _PLOT_TITLE_SIZE * scale, _PALETTE["text"], tw - 44 * scale)
-    index = TONE_EDITABLE_KNOTS.index(selected)
-    _text(f"{tone.input_ev[index]:+.2f} EV", tx + tw, ty + 8 * scale,
+    if selected in TONE_EDITABLE_KNOTS:
+        value = f"{tone.input_ev[TONE_EDITABLE_KNOTS.index(selected)]:+.2f} EV"
+    else:
+        value = f"{2.**tone.white_contrast:.2f}×"
+    _text(value, tx + tw, ty + 8 * scale,
           9 * scale, _PALETTE["orange"], 58 * scale, align=1.)
-    label = _tone_readout(active_control, linear, tone, appearance)
+    x, y, width, _ = box["tone_readout"]
+    compact = width < 340 * scale
+    label = _tone_readout(active_control, linear, tone, appearance, compact=compact)
     if label is None:
         _draw_tone_legend(box["tone_readout"], scale)
     else:
-        x, y, width, _ = box["tone_readout"]
-        _text(label, x + .5 * width, y, 10 * scale, _PALETTE["text"], width, align=.5)
+        size = (9 if compact else 10) * scale
+        _text(label, x + .5 * width, y, size, _PALETTE["text"], width, align=.5)
 
 
 def _warp_slider(rect, label, value, limits, scale):
@@ -693,102 +679,27 @@ def _draw_warp(box, state, key, warp, toning, tone, selection, anchor, family):
             _warp_slider(rail, localization.tr("property.warp_" + field),
                          warp.field(field)[anchor], FIELD_RANGES[field], scale)
     _warp_slider(box["warp_neutral_protection"], localization.tr("property.warp_neutral_protection"),
-                 warp.neutral_protection, (.05, 1.), scale)
+                 warp.neutral_protection, LIMITS["warp_neutral_protection"], scale)
 
 
-def _dashed_line(start, end, color, width, scale):
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    length = math.hypot(dx, dy)
-    if length <= 0.:
-        return
-    ux, uy = dx / length, dy / length
-    positions = []
-    offset = 0.
-    while offset < length:
-        stop = min(length, offset + 5 * scale)
-        positions.extend(((start[0] + ux * offset, start[1] + uy * offset),
-                          (start[0] + ux * stop, start[1] + uy * stop)))
-        offset = stop + 3 * scale
-    _lines(positions, color, width * scale)
-
-
-def _output_color(name, alpha=1.):
-    return (*_PALETTE[name[0].upper()][:3], alpha)
-
-
-def _draw_output_guides(rect, space, settings, scale, active_control):
-    alpha = 1. if settings.limit_to_gamut else .32
-    guides = output_geometry.guides(rect, space, settings, scale)
-    for guide in guides:
-        guide_active = active_control in (guide.threshold.field, guide.limit.field)
-        guide_color = _output_color(guide.name, (.9 if guide_active else .5) * alpha)
-        guide_width = 1.8 if guide_active else 1.
-        _lines((guide.origin, guide.boundary), guide_color, guide_width * scale)
-        _dashed_line(guide.boundary, guide.end, guide_color, guide_width, scale)
-        for tick in (guide.threshold, guide.limit):
-            if math.dist(tick.anchor, tick.center) > .5 * scale:
-                _lines((tick.anchor, tick.center), _output_color(guide.name, .5 * alpha),
-                       scale)
-    # A fanned tick can lie directly over another hue's guide near white.
-    for guide in guides:
-        for tick in (guide.threshold, guide.limit):
-            highlighted = tick.field == active_control
-            color = _output_color(guide.name, (1. if highlighted else .9) * alpha)
-            # The dark outer stroke separates each tick from the density.
-            _lines((tick.start, tick.end), (0., 0., 0., .95 * alpha), 4.5 * scale)
-            _lines((tick.start, tick.end), color, (3. if highlighted else 1.8) * scale)
-
-
-def _draw_output_values(box, settings, active_control, scale):
-    enabled = settings.limit_to_gamut
-    foreground = _PALETTE["text"] if enabled else _PALETTE["muted"]
-    alpha = 1. if enabled else .4
-    for field, label in box["output_headers"].items():
-        x, y, width, height = label
-        _text(localization.tr("scope.output." + field), x, y + 2 * scale,
-              8 * scale, (*foreground[:3], alpha), width)
-    for name in output_geometry.HUES:
-        label = box["output_labels"][name]
-        x, y, width, height = label
-        color = _output_color(name, alpha)
-        _text(name[0].upper(), x + 1 * scale, y + 2 * scale,
-              10 * scale, color, width)
-        field = name + "_threshold"
-        x, y, width, _ = box["output_values"][field]
-        highlighted = enabled and active_control == field
-        text_width = _text(f"{getattr(settings, field):.3f}", x, y + 2 * scale, 9 * scale,
-                           color if highlighted else (*foreground[:3], alpha), width)
-        if highlighted:
-            underline_y = y + .5 * scale
-            _lines(((x, underline_y), (x + text_width, underline_y)), color, scale)
-
-
-def _draw_shared_limit(box, settings, active_control, scale):
-    rect = box["shared_limit"]
-    x, y, width, height = rect
-    enabled = settings.limit_to_gamut
-    alpha = 1. if enabled else .4
-    color = _PALETTE["C"] if active_control == "shared_limit" else _PALETTE["orange"]
-    title = box["shared_limit_title"]
-    tx, ty, tw, _ = title
-    _text(localization.tr("property.shared_limit"), tx, ty + 2 * scale,
-          9 * scale, (*_PALETTE["text"][:3], alpha), tw * .68)
-    label_width = _text(f"{settings.shared_limit:.3f}", tx + tw, ty + 2 * scale,
-          9 * scale, (*color[:3], alpha), tw * .32, align=1.)
-    if enabled and active_control == "shared_limit":
-        _lines(((tx + tw - label_width, ty), (tx + tw, ty)), color, scale)
-    track_y = y + height * .5
-    start, end = (x, track_y), (x + width, track_y)
-    thumb_x = x + width * output_geometry.shared_limit_position(settings.shared_limit)
-    default_x = x + width * output_geometry.shared_limit_position(OutputSettings.shared_limit)
-    _lines((start, end), (*_PALETTE["outline"][:3], alpha), 3 * scale)
-    _lines(((x, track_y), (thumb_x, track_y)), (*color[:3], .9 * alpha), 2. * scale)
-    # The short white notch marks the default limit.
-    _lines(((default_x, y + 1 * scale), (default_x, y + height - 1 * scale)),
-           (*_PALETTE["text"][:3], .8 * alpha), 1. * scale)
-    thumb = 4 * scale if active_control == "shared_limit" else 3 * scale
-    _circle((thumb_x, track_y), thumb, (0., 0., 0., alpha), 2. * scale)
-    _circle((thumb_x, track_y), thumb - .9 * scale, (*color[:3], alpha), scale)
+def _draw_output_controls(box, settings, active_control, scale):
+    for field, (x, y, width, height) in box["output_sliders"].items():
+        active = active_control == field
+        color = _PALETTE["C" if active else "orange"]
+        value = getattr(settings, field)
+        label = localization.tr(("gizmo." if width < 160 * scale else "property.") + field)
+        digits = 5 if field == "compression_knee" and value >= .9995 else 3
+        _text(label, x, y + height * .52, 9 * scale, _PALETTE["text"], width - 44 * scale)
+        _text(f"{value:.{digits}f}", x + width, y + height * .52, 9 * scale, color,
+              44 * scale, align=1.)
+        rail_y = y + height * .25
+        thumb = x + width * output_geometry.position(field, value)
+        default = x + width * output_geometry.position(field, getattr(OutputSettings, field))
+        _lines(((x, rail_y), (x + width, rail_y)), _PALETTE["outline"], 3 * scale)
+        _lines(((default, rail_y), (thumb, rail_y)), color, 2 * scale)
+        _lines(((default, rail_y - 4 * scale), (default, rail_y + 4 * scale)),
+               _PALETTE["text"], scale)
+        _circle((thumb, rail_y), (4. if active else 3.) * scale, color, 2 * scale)
 
 
 def _draw_output(box, state, key, controls, active_control):
@@ -841,12 +752,10 @@ def _draw_output(box, state, key, controls, active_control):
                   sx, sy + 3 * scale, 9 * scale, _PALETTE["orange"], sw)
     primaries, white = color_linear.SPACES[space]
     outline(primaries, "orange", 1.5, ("xy gamut", rect, space))
-    _draw_output_guides(rect, space, settings, scale, active_control)
-    marker = output_geometry.marker_scale(rect, scale)
+    marker = min(scale, width / 128.)
     _circle(screen(white), 4 * marker, _PALETTE["text"], 1.5 * scale)
-    _draw_output_values(box, settings, active_control, scale)
-    _draw_shared_limit(box, settings, active_control, scale)
-    for name, active in (("limit_to_gamut", settings.limit_to_gamut), ("affected_only", inspecting)):
+    _draw_output_controls(box, settings, active_control, scale)
+    for name, active in (("clip_negative", settings.clip_negative), ("affected_only", inspecting)):
         bx, by, bw, bh = box[name]
         _fill(box[name], _PALETTE["blue" if active else "header"])
         _text(localization.tr("property." + name), bx + bw * .5, by + bh * .3,
@@ -869,7 +778,7 @@ def _draw_status(box, state):
 
 def draw(region, box, state, key, stage, linear, tone, appearance, selected, active_control,
          warp=None, toning=None, warp_tone=5, warp_anchor=None, warp_family="radial",
-         output=None, output_only=False, tone_pointer=None, follow_sample=None):
+         output=None, output_only=False):
     """Draw only the supplied view, with GPU state restored on exit."""
     import gpu
     from mathutils import Matrix
@@ -894,8 +803,7 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
             elif stage == "OUTPUT":
                 _draw_output(box, state, key, output, active_control)
             else:
-                _draw_tone(box, state, key, linear, tone, appearance, selected, active_control,
-                           tone_pointer, follow_sample)
+                _draw_tone(box, state, key, linear, tone, appearance, selected, active_control)
             _draw_status(box, state)
     finally:
         gpu.state.blend_set(blend)
@@ -915,7 +823,7 @@ def reset():
     _BATCHES.clear()
     _tone_model.cache_clear()
     tone_geometry.segments.cache_clear()
-    distribution_geometry.clear_follow_cache()
+    distribution_geometry.regional_contours.cache_clear()
     appearance_scope.rescale.cache_clear()
 
 

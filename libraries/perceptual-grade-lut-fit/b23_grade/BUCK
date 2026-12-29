@@ -4,12 +4,12 @@ python_tool(
     name = "generator",
     main_module = "b23_grade",
     srcs = {"b23_grade.py": "generate.py"},
-    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+    deps = ["//libraries/perceptual-grade-lut-fit/dctl/tests:dctl_parser"],
 )
 
 generate(
     name = "header",
-    args = ["--dctl", "$(location //products/perceptual-grade-dctl:b23_reference[en])"],
+    args = ["--dctl", "$(location //libraries/perceptual-grade-lut-fit/dctl:b23_reference[en])"],
     outputs = {"header": "grade.h"},
     tool = ":generator",
 )
@@ -34,7 +34,7 @@ python_test(
     base_module = "b23_grade",
     env = {"HOST": "$(exe :host)"},
     deps = [
-        "//products/perceptual-grade-dctl/tests:b22_support",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:b22_support",
         "//third_party:numpy",
     ],
     visibility = ["//libraries/perceptual-grade-lut-fit:"],

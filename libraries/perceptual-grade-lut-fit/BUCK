@@ -18,12 +18,88 @@ _PACKAGE = "color_tools.perceptual_grade_lut_fit"
 _ORACLE_ENV = {"JAX_ENABLE_X64": "1", "JAX_PLATFORMS": "cpu", "OPENBLAS_NUM_THREADS": "1"}
 
 export_file(name = "a02_spec_source", src = "src/a02_spec.py", visibility = ["PUBLIC"])
+export_file(name = "pg01_spec_source", src = "src/pg01_spec.py", visibility = ["PUBLIC"])
+export_file(name = "pg01_layout28", src = "pg01_layout28.json")
+
+python_library(
+    name = "editor_contract",
+    srcs = {"editor_contract.py": "src/editor_contract.py"},
+    base_module = _PACKAGE,
+    deps = [":a02_linear", ":a02_spec"],
+    visibility = ["//products/perceptual-grade-lut-editor:"],
+)
+
+alias(name = "editor_fixtures", actual = ":a02_fixtures", visibility = ["//products/perceptual-grade-lut-editor:"])
+
+alias(name = "pg01_capacity", actual = ":b16-cone-table", visibility = ["PUBLIC"])
+python_library(
+    name = "pg01_linear",
+    base_module = _PACKAGE,
+    srcs = {"pg01_linear.py": "src/pg01_linear.py"},
+    deps = [":a02_linear"],
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_spec",
+    srcs = {"pg01_spec.py": "src/pg01_spec.py"},
+    base_module = _PACKAGE,
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_model",
+    srcs = {"pg01_model.py": "src/pg01_model.py"},
+    base_module = _PACKAGE,
+    deps = [":pg01_spec", ":b26_white_model", ":b25_dynamic", ":b22_capacity"],
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_reference",
+    srcs = {"pg01_reference.py": "src/pg01_reference.py"},
+    base_module = _PACKAGE,
+    deps = [":pg01_model", ":pg01_spec"],
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_fixtures_code",
+    srcs = {"pg01_fixtures.py": "src/pg01_fixtures.py"},
+    base_module = _PACKAGE,
+    deps = [":pg01_reference"],
+    visibility = ["PUBLIC"],
+)
+
+python_binary(
+    name = "pg01_fixtures_runner",
+    main_module = _PACKAGE + ".pg01_fixtures",
+    deps = [":pg01_fixtures_code"],
+)
+
+generate(
+    name = "pg01_fixtures",
+    outputs = {"json": "fixtures.json"},
+    tool = ":pg01_fixtures_runner",
+    visibility = ["PUBLIC"],
+)
+
+python_test(
+    name = "pg01_reference_tests",
+    srcs = ["tests/pg01_reference_test.py"],
+    base_module = "",
+    env = _ORACLE_ENV | {
+        "PG01_FIXTURES": "$(location :pg01_fixtures[json])",
+        "LAYOUT28": "$(location :pg01_layout28)",
+    },
+    deps = [":pg01_fixtures_code", ":b26_frozen"],
+)
 
 python_library(
     name = "b22_spec",
     srcs = {"b22_spec.py": "src/b22_spec.py"},
     base_module = _PACKAGE,
-    visibility = ["//products/perceptual-grade-dctl:", "//products/perceptual-grade-dctl/tests:"],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl:", "//libraries/perceptual-grade-lut-fit/dctl/tests:"],
 )
 
 python_library(
@@ -31,7 +107,7 @@ python_library(
     srcs = {"b22_capacity.py": "src/b22_capacity.py"},
     base_module = _PACKAGE,
     deps = [":b16_capacity", ":b22_spec"],
-    visibility = ["//products/perceptual-grade-dctl/tests:"],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
 )
 
 python_library(
@@ -67,6 +143,8 @@ source_tree(
     visibility = ["PUBLIC"],
 )
 
+alias(name = "pg01_sources", actual = ":a02_sources", visibility = ["PUBLIC"])
+
 python_library(
     name = "a02_spec",
     srcs = {"a02_spec.py": "src/a02_spec.py"},
@@ -92,6 +170,13 @@ python_library(
 
 python_binary(
     name = "evaluate",
+    main_module = _PACKAGE + ".pg01_reference",
+    visibility = ["PUBLIC"],
+    deps = [":pg01_reference"],
+)
+
+python_binary(
+    name = "a02_evaluate",
     main_module = _PACKAGE + ".a02_reference",
     visibility = ["PUBLIC"],
     deps = [":a02_reference"],
@@ -101,7 +186,7 @@ python_library(
     name = "a02_fixtures_code",
     srcs = {"a02_fixtures.py": "src/a02_fixtures.py"},
     base_module = _PACKAGE,
-    visibility = ["//products/perceptual-grade-dctl/tests:a02_reference"],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:a02_reference"],
     deps = [":a02_reference"],
 )
 
@@ -160,7 +245,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py", "src/b01_*.py", "src/b02_*.py", "src/b03_*.py", "src/b04_*.py", "src/b05_*.py", "src/b06_*.py", "src/b07_*.py", "src/b08_*.py", "src/b09_*.py", "src/b10_*.py", "src/b11_*.py", "src/b12_*.py", "src/b13_*.py", "src/b14_*.py", "src/b15_*.py", "src/b16_*.py", "src/b17_*.py", "src/b18_*.py", "src/b19_*.py", "src/b20_*.py", "src/b21_*.py", "src/b22_*.py", "src/b23_*.py", "src/b24_*.py", "src/b25_*.py", "src/b26_*.py", "src/review_render.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py", "src/b01_*.py", "src/b02_*.py", "src/b03_*.py", "src/b04_*.py", "src/b05_*.py", "src/b06_*.py", "src/b07_*.py", "src/b08_*.py", "src/b09_*.py", "src/b10_*.py", "src/b11_*.py", "src/b12_*.py", "src/b13_*.py", "src/b14_*.py", "src/b15_*.py", "src/b16_*.py", "src/b17_*.py", "src/b18_*.py", "src/b19_*.py", "src/b20_*.py", "src/b21_*.py", "src/b22_*.py", "src/b23_*.py", "src/b24_*.py", "src/b25_*.py", "src/b26_*.py", "src/pg01_*.py", "src/editor_contract.py", "src/review_render.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",

@@ -1,0 +1,90 @@
+
+// Toning interpolates the uneccentricized cone opponents at |J_A|.
+// Slider pairs are specified in the same a,b units as the opened chart.
+__DEVICE__ float3 pg_tint(float3 ab) {
+    return ab / pg_opponent_gain(ab.x, ab.y);
+}
+
+__DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
+    float h = _fabs(q.x);
+    float levels[6] = {0.0f, PG_TINT1_J, PG_TINT2_J, PG_MID_J, 100.0f, PG_HIGH_J};
+    int i = (h >= PG_TINT1_J) + (h >= PG_TINT2_J) + (h >= PG_MID_J) + (h >= 100.0f);
+    float t = (h-levels[i]) / (levels[i+1]-levels[i]);
+    // Fade in smoothly from black and extrapolate the last interval linearly.
+    if (i == 0) t = t*t*(3.0f-2.0f*t);
+    float3 left = i == 0 ? color_zero3() : pg_tint(s.tint[i-1]);
+    float3 right = pg_tint(s.tint[i]);
+    float3 offset = left + (right-left)*t;
+    if (offset.x == 0.0f && offset.y == 0.0f) return q;
+    float3 ab = pg_tint(make_float3(q.y, q.z, 0.0f));
+    ab = inverse ? ab-offset : ab+offset;
+    float gain = pg_opponent_gain(ab.x, ab.y);
+    return make_float3(q.x, gain*ab.x, gain*ab.y);
+}
+
+__DEVICE__ float pg_decode_saturation(float position) {
+    return (34.09902169100728f/75.0f) * position / _sqrtf((1.0f-position)*(1.0f+position));
+}
+
+__DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
+    if (s.contrastSat == 1.0f && s.saturationEV == 0.0f) return q;
+    float globalGain = _exp2f(s.saturationEV);
+    float c = pg_hypot(q.y, q.z);
+    if (c == 0.0f) return q;
+    if (inverse) c /= globalGain;
+    float pivot = _fabs(q.x) * pg_decode_saturation(PG_PIVOT);
+    float ratio = _fminf(c, pivot) / _fmaxf(c, pivot);
+    float contrast = inverse ? 1.0f/s.contrastSat : s.contrastSat;
+    float blend = contrast*(1.0f-ratio) + ratio;
+    float gain = c < pivot ? 1.0f/blend : blend;
+    gain = inverse ? gain/globalGain : gain*globalGain;
+    return make_float3(q.x, q.y*gain, q.z*gain);
+}
+
+// F(j) = 2A - A^2/j below A and j above it. F(j)-slope*C is
+// invariant under compression. Solve F(j) - rate*j = position.
+__DEVICE__ float pg_join(float position, float rate) {
+    float gain = 1.0f - rate;
+    if (position >= gain*PG_TRANSITION) return position / gain;
+    float b = 2.0f - position/PG_TRANSITION;
+    return (2.0f*PG_TRANSITION/b) / (1.0f + _sqrtf(1.0f-4.0f*rate/b/b));
+}
+
+typedef struct { float3 point; int valid; } PGCompression;
+
+__DEVICE__ PGCompression pg_compress(float3 q, PGSettings s, float knee, int inverse) {
+    PGCompression result = {q, 1};
+    if (s.strength == 0.0f) return result;
+    float height = _fabs(q.x);
+    float chroma = pg_hypot(q.y, q.z);
+    float start = knee*height;
+    if (chroma <= start) return result;
+
+    int steer = s.slope != 0.0f && height > 0.0f;
+    float axis = height;
+    if (steer) {
+        if (height < PG_TRANSITION)
+            axis = 2.0f*PG_TRANSITION - PG_TRANSITION*PG_TRANSITION/height;
+        start = knee*pg_join(_fmaf(-s.slope, chroma, axis), s.slope*knee);
+    }
+    // Strength is the fitted square root of q. The inverse is defined
+    // only below the asymptote, including at zero signed lightness.
+    float excess = _fmaxf(chroma - start, 0.0f);
+    float u = s.strength * _sqrtf(.01f*excess);
+    float denominator = inverse ? 1.0f-u : 1.0f+u;
+    if (!(denominator > 0.0f)) {
+        result.valid = 0;
+        return result;
+    }
+    float radius = start + excess/(denominator*denominator);
+    if (radius == chroma) return result;
+    if (steer) {
+        float shifted = _fmaf(s.slope, radius - chroma, axis);
+        float j = shifted < PG_TRANSITION
+            ? PG_TRANSITION*PG_TRANSITION/(2.0f*PG_TRANSITION-shifted) : shifted;
+        result.point.x = q.x < 0.0f ? -j : j;
+    }
+    result.point.y *= radius/chroma;
+    result.point.z *= radius/chroma;
+    return result;
+}

@@ -18,6 +18,7 @@ BUCKETS = (
 )
 ROLE_SIZES = {
     "parameter": (512, 1),
+    "capacity": (103, 33),
 }
 EDITS = {"linear.exposure": 1., "tone.input_midtones_ev": 1.}
 REFERENCE = {"linear.exposure": 0., "tone.input_midtones_ev": 0.}
@@ -26,7 +27,7 @@ REFERENCE = {"linear.exposure": 0., "tone.input_midtones_ev": 0.}
 def image_rows():
     rows = []
     for role, (width, height) in ROLE_SIZES.items():
-        banks = (0, 1)
+        banks = (0, 1) if role == "parameter" else (None,)
         rows.extend({
             "role": role, "bank": bank, "width": width, "height": height,
             "channels": 4, "format": "RGBA32F", "bytes": width * height * 16,
@@ -53,7 +54,7 @@ def role_sample(index):
         writes = int(role == "parameter")
         size = ROLE_SIZES[role][0] * ROLE_SIZES[role][1] * 16
         roles[role] = {
-            "preparation_seconds": preparation,
+            "preparation_seconds": preparation if role == "parameter" else None,
             "changed": bool(writes),
             "writes": writes,
             "write_seconds": .002 if writes else 0.,
@@ -120,9 +121,7 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
         self.assertTrue(tree["node_budget_passed"])
         self.assertEqual(tree["node_limit_exclusive"], 1000)
         self.assertTrue(tree["bank_image_budget_passed"])
-        self.assertEqual(tree["bank_image_bytes"], sum(
-            ROLE_SIZES[role][0] * ROLE_SIZES[role][1] * 16
-            for role in ROLE_SIZES))
+        self.assertEqual(tree["bank_image_bytes"], ROLE_SIZES["parameter"][0] * 16)
         self.assertEqual(tree["bank_image_limit_bytes"], 10 * 1024 * 1024)
 
     def test_node_and_parameter_bank_budgets_are_strict(self):
@@ -136,7 +135,7 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
         self.assertFalse(measured["node_budget_passed"])
         self.assertFalse(measured["bank_image_budget_passed"])
         self.assertEqual(measured["bank_image_bytes"], limit)
-        self.assertEqual(measured["image_bytes"], 2 * limit)
+        self.assertEqual(measured["image_bytes"], 2 * limit + 103 * 33 * 16)
 
     def test_stage_breakdown_and_current_baseline(self):
         report = make_report()
@@ -159,6 +158,8 @@ class GradeTreeBenchmarkReportTests(unittest.TestCase):
     def test_reports_parameter_preparation_write_pack_bytes_and_reuse(self):
         summary = summarize_report(make_report())
         roles = summary["trees"]["ShaderNodeTree"]["cases"]["tone.input_midtones_ev"]["roles"]
+        self.assertEqual(roles["capacity"]["writes"], 0)
+        self.assertEqual(roles["capacity"]["reused_samples"], 5)
         self.assertEqual(roles["parameter"]["writes"], 1)
         self.assertEqual(roles["parameter"]["bytes_written"],
                          ROLE_SIZES["parameter"][0] * 16)

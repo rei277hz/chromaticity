@@ -5,7 +5,7 @@ __DEVICE__ float3 pg_enter(float3 xyz) {
     float3 cones = color_mv(cat, xyz - white * xyz.y) / scale + make_float3(xyz.y, xyz.y, xyz.y);
     // Retain both neutral grays and small signed cones near cancellation.
     float least = _fminf(_fabs(cones.x), _fminf(_fabs(cones.y), _fabs(cones.z)));
-    PG_SIGNED_CONE_FALLBACK
+    if (least < 0.03125f * pg_maximum(xyz)) cones = pg_signed_cones(xyz, white);
     float r = pg_response(cones.x), g = pg_response(cones.y), b = pg_response(cones.z);
     float achromatic = _fmaf(2.0f, r, _fmaf(.05f, b, g));
     float j = 100.0f * _powf(_fabs(achromatic) / PG_AW, PG_GAMMA);

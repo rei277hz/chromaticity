@@ -24,8 +24,8 @@ GRADE_SETTINGS = {
         "matrix": None,
     },
     "tone": {
-        "input_ev": [0., 0., 0.], "tone_tangent_stops": 0.,
-        "shadow_contrast": 0., "color_follows_contrast": 0., "merged_black_level": 0.,
+        "input_ev": [0., 0., 0.], "midtone_contrast": 0.,
+        "shadow_contrast": 0., "white_contrast": 0., "merged_black_level": 0.,
     },
     "warp": {
         "exposure_stops": [0.] * 6, "radial_density": [0.] * 6,
@@ -38,7 +38,7 @@ GRADE_SETTINGS = {
     },
     "appearance": {
         "saturation_contrast": 1., "saturation_stops": 0.,
-        "sqrt_chroma_compression_strength": 0., "saturation_knee": .65, "compression_slope": 0.,
+        "shadow_saturation": 0., "highlight_saturation": 0.,
     },
     "space": SPACE,
 }
@@ -67,8 +67,8 @@ def _bank_settings_sample(index):
             "matrix": None,
         },
         "tone": {
-            "input_ev": [offset * .1, 0., 0.], "tone_tangent_stops": offset,
-            "shadow_contrast": .1, "color_follows_contrast": .2, "merged_black_level": float(index),
+            "input_ev": [offset * .1, 0., 0.], "midtone_contrast": .5 * offset,
+            "shadow_contrast": .1, "white_contrast": .2, "merged_black_level": float(index),
         },
         "warp": {
             "exposure_stops": [offset / 10.] * 6,
@@ -84,7 +84,7 @@ def _bank_settings_sample(index):
         "appearance": {
             "saturation_contrast": .8 + index * .1,
             "saturation_stops": 0.,
-            "sqrt_chroma_compression_strength": 0., "saturation_knee": .65, "compression_slope": 0.,
+            "shadow_saturation": .1 * offset, "highlight_saturation": -.1 * offset,
         },
         "space": SPACE,
     }
@@ -265,7 +265,7 @@ class PreviewFpsTimingReportTests(unittest.TestCase):
             lambda data: data["bank_preparation"].pop("sample_signatures"),
             lambda data: data["bank_preparation"].update(
                 sample_settings=[_bank_settings_sample(0)] * 5),
-            lambda data: data["bank_preparation"]["sample_settings"][0]["tone"].pop("tone_tangent_stops"),
+            lambda data: data["bank_preparation"]["sample_settings"][0]["tone"].pop("midtone_contrast"),
             lambda data: data["bank_preparation"]["sample_settings"][0]["warp"][
                 "exposure_stops"].pop(),
             lambda data: data["bank_preparation"]["sample_settings"][0]["warp"].pop("exposure_stops"),

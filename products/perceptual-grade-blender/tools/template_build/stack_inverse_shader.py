@@ -1,4 +1,4 @@
-"""Inverse A02 Grade in the canonical ACEScg cube basis."""
+"""Inverse PG 0.1 Grade in the canonical ACEScg cube basis."""
 
 INVERSE_SOURCE = r"""
 vec4 parameter_at(int slot) {
@@ -21,19 +21,14 @@ vec3 inverse_linear(vec3 cones) {
 vec3 stack_inverse(vec3 target, out float residual) {
     vec3 cones = target_cones(target);
     vec3 chart = encode_open_cones(cones);
-    vec4 restored = undo_shoulder(undo_expose(chart));
-    vec3 candidate;
-    if (restored.w == 0.0) {
-        // Only unreachable shoulder targets admit the forward-checked Linear prior.
-        candidate = inverse_linear(cones);
-    } else {
-        chart = undo_saturate(restored.xyz);
-        chart = undo_toning(chart);
-        chart = undo_black(chart);
-        chart = undo_tone(chart);
-        chart = undo_warp6(chart);
-        candidate = inverse_linear(decode_cones(chart));
-    }
+    chart = undo_expose(chart);
+    chart = undo_saturate(chart);
+    chart = undo_toning(chart);
+    chart = undo_black(chart);
+    chart = undo_regional(chart);
+    chart = undo_tone(chart);
+    chart = undo_warp6(chart);
+    vec3 candidate = inverse_linear(decode_cones(chart));
     float tolerance = max(3e-5, 1e-4*peak_component(target));
     vec3 error = grade_value(candidate) - target;
     residual = any(isnan(error)) || any(isinf(error))

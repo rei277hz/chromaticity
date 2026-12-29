@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-from ...kernel.prepare import _compression, _saturate, prepare, prepare_update
+from ...kernel.prepare import _regional, _saturate, prepare, prepare_update
 from ...kernel.settings import D65, Settings, OutputSettings
 from ...kernel.output import inspect_output_rgb, output_rgb
 from ...kernel.warp6 import apply_state as apply_warp, expose
@@ -192,21 +192,22 @@ def _prepared_grade_rgb(settings, pixels, cache=None, source_identity=None, grad
         _check_cancelled(cancel_event)
         warped = cache.put(warp_key, apply_warp(encoded, grade.warp))
 
-    appearance_key = ("pre_appearance", warp_key, settings.tone, settings.toning)
-    pre_appearance = cache.get(appearance_key)
-    if pre_appearance is None:
+    tone_key = ("tone", warp_key, settings.tone)
+    toned = cache.get(tone_key)
+    if toned is None:
         _check_cancelled(cancel_event)
-        pre_appearance = grade.tone.apply(warped)
-        pre_appearance = grade._black(pre_appearance)
-        pre_appearance = grade._toning(pre_appearance)
-        pre_appearance = cache.put(appearance_key, pre_appearance)
+        toned = cache.put(tone_key, grade.tone.apply(warped))
 
-    output_key = ("open_rgb", appearance_key, settings.appearance)
+    # Regional saturation is applied before Black and Toning. Its response
+    # also depends on both global controls, so key the whole suffix together.
+    output_key = ("open_rgb", tone_key, settings.toning, settings.appearance)
     final_rgb = cache.get(output_key)
     if final_rgb is None:
         _check_cancelled(cancel_event)
-        chart = _saturate(pre_appearance, grade.appearance, False)
-        chart = _compression(chart, grade.appearance)
+        chart = _regional(toned, grade.appearance)
+        chart = grade._black(chart)
+        chart = grade._toning(chart)
+        chart = _saturate(chart, grade.appearance, False)
         chart = expose(chart, grade.warp)
         rgb = grade._decode(chart)
         final_rgb = cache.put(
@@ -251,10 +252,9 @@ def _analyze_pixels(settings, rgba, *, stage, final_pixels=False, affected_only=
         )
         _check_cancelled(cancel_event)
         if stage == "OUTPUT" and affected_only:
-            opened, limited, affected = inspect_output_rgb(opened, output_settings)
-            final_rgb = limited if output_settings.limit_to_gamut else opened
+            _, final_rgb, affected = inspect_output_rgb(opened, output_settings, settings.space)
         else:
-            final_rgb = output_rgb(opened, output_settings)
+            final_rgb = output_rgb(opened, output_settings, settings.space)
     _check_cancelled(cancel_event)
     if stage in {"TONE", "WARP"}:
         final_appearance = grade.appearance_from_rgb(final_rgb)

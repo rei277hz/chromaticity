@@ -1,0 +1,27 @@
+
+// Evaluate the two quadratic branches in normalized channel coordinates.
+// At the join where the channel is zero, value and slope agree exactly.
+__DEVICE__ float pg_channel(float channel, float peak, float threshold, float reach) {
+    float w = 1.0f - threshold;
+    if (reach == 0.0f || w == 0.0f) return _fmaxf(channel, 0.0f);
+    if (channel >= peak*w) return channel;
+    if (channel <= -peak*reach) return 0.0f;
+    float join = .5f*w*reach / (w+reach);
+    float v = channel / peak;
+    float t = v < 0.0f ? 1.0f + v/reach : 1.0f - v/w;
+    return _fmaxf(channel, 0.0f) + peak*(join*t*t);
+}
+
+__DEVICE__ float3 pg_output(float3 xyz, PGSettings s) {
+    PGOutputGamut gamut = pg_output_gamut(s.mode - 2);
+    float3 rgb = color_mv(gamut.to_rgb, xyz);
+    if (!color_finite3(rgb)) return rgb;
+    float peak = _fmaxf(rgb.x, _fmaxf(rgb.y, rgb.z));
+    if (peak <= 0.0f) return color_zero3();
+    float reach = s.limit - 1.0f;
+    float3 mapped = make_float3(pg_channel(rgb.x, peak, s.thresholds.x, reach),
+                                pg_channel(rgb.y, peak, s.thresholds.y, reach),
+                                pg_channel(rgb.z, peak, s.thresholds.z, reach));
+    if (mapped.x == rgb.x && mapped.y == rgb.y && mapped.z == rgb.z) return xyz;
+    return color_mv(gamut.to_xyz, mapped);
+}

@@ -1,9 +1,10 @@
 # Forward and inverse math
 
-Both products use [A02_1000](architecture.md#resolve-dctl-product).
+Both products use [PG 0.1](architecture.md#resolve-dctl-product).
 Linear and chart opening precede Hue and Density. Tone maps brightness,
-Black Level lifts shadows, Toning offsets opponent coordinates and
-Appearance applies saturation and chroma compression. Warp Exposure acts
+regional saturation adjusts shadows and highlights, Black Level lifts
+shadows, Toning offsets opponent coordinates and global saturation adjusts
+contrast and chroma gain. Warp Exposure acts
 immediately before closing the chart and decoding back to linear color.
 
 The DCTL boundary is scene-linear XYZ D65. Blender converts its working RGB
@@ -36,48 +37,64 @@ interpolated positive density gain and restore H–K brightness. See
 
 ## Tone and color inverses
 
-First expand the [chroma shoulder](../theory/color.md#half-power-chroma-shoulder)
-along its constant-slope path. An unreachable target has a nonpositive
-inverse denominator. Divide by the saturation gain and use reciprocal
-contrast around the same pivot. Toning preserves achromatic lightness,
+After undoing Warp Exposure, divide by the global saturation gain and use
+reciprocal contrast around the same 0.45 pivot. Toning preserves achromatic lightness,
 so its inverse subtracts the same interpolated cone-opponent offset.
 
 Black Level inverts the rational lift on the positive branch and the
-monotone cubic on the negative branch. The Tone inverse solves the spline
-quadratic for input H–K magnitude, computes local contrast, undoes Color
-Follows Contrast and restores the input magnitude along the recovered ray.
-The terminal segment inverts linearly. No iterative root search is required.
+monotone cubic on the negative branch. The boundary between these branches
+in the output is the lifted black value.
+
+Regional saturation preserves H–K magnitude. This lets the inverse recover
+the same fade weight and choose the same shadow or highlight control.
+Transform to globally adjusted saturation, solve the single quadratic
+for the original saturation, undo the global adjustment and restore the
+preserved magnitude. Zero achromatic lightness bypasses this edit.
+
+The Tone inverse chooses a segment by its output bounds, solves its
+rational quadratic for input H–K magnitude and restores the magnitude
+along the recovered ray. Beyond Highlights the segment inverts linearly.
+None of these inverses requires iterative root finding.
 
 ## Forward-only Output
 
-[Output](../theory/hk-guard.md) can map several negative inputs to zero.
-The open grade and both Stack directions operate on signed linear
-color before this lossy step. In Resolve, **Open Inverse** reverses the
-A02 grade with matching settings, ending with the inverse Linear matrix.
+[Output](../theory/hk-guard.md) compresses chroma against the estimated
+gamut capacity along a density ray. Clip Negative can map several RGB
+values to zero even when Strength is zero. Both Stack directions operate
+before Output. In Resolve, **Open Inverse** reverses the open Grade with
+matching settings, ending with the inverse Linear matrix.
 This requires an invertible matrix and a color in the open transform's
 range. Clipped channels cannot be recovered.
 
 ## Reference full-grade inverse
 
 Pass `inverse=True` to `evaluate_xyz`, `evaluate_ap1` or `evaluate_rgb`
-with the same controls and no gamut limit. The float64 reference rejects
-a singular Linear matrix, an unreachable inverse shoulder, invalid settings
+with the same controls and `gamut=None`. The float64 reference rejects
+a singular Linear matrix, inverse requests with Output, invalid settings
 and nonfinite values. Reversing a sequence with `evaluate_stack` also
 reverses entry order and toggles each direction.
 
 ## Analytic checks
 
-The `a02_proof` target checks real-number properties in Lean. In
+The `//products/perceptual-grade-blender:pg01_proof` target checks real-number properties in Lean. In
 `Chart.lean`, the two chart inverse theorems cover conversion between
 normalized cone triples and the signed chart, including the opened branch
 and eccentricity correction. In `BlackLevel.lean`, `black_physical_strict`
 establishes strict monotonicity across both branches and the unchanged
 exterior for any positive fade endpoint and normalized lift in \([0,1)\).
 `Spline.lean` proves strict monotonicity across joined rational quadratic
-segments. `Grade.lean` composes the stages and proves that a reachable open
+segments. `Regional.lean` establishes strict monotonicity of the faded
+saturation map and reversibility in its brightness-dependent coordinates.
+`Grade.lean` composes the stages and proves that a reachable open
 Grade or mixed-direction Stack target has a unique preimage under the
 stated matrix, spline and physical parameter conditions. The inverse
 relation is empty outside the reachable image.
+
+`Output.lean` bounds the full-strength shoulder by the input chroma and
+the supplied capacity. It bounds the strength blend between compressed
+and original chroma and proves that clipping is nonnegative and idempotent.
+The capacity estimate has its own approximation error, so these bounds
+alone cannot guarantee a nonnegative RGB result before clipping.
 Floating-point error and Stack sampling error require separate numerical
 measurements.
 
@@ -85,9 +102,8 @@ measurements.
 
 Blender composes complete entries in order, passing RGB between entries. Its
 Stack LUT samples that sequence in a fixed ACEScg grid. An inverse entry
-constructs a candidate from the reversed stage operations. Only when a
-target lies outside the compression shoulder's range do both bakers use
-the inverse Linear transform alone. Both paths check the result through
+constructs a candidate from the reversed stage operations. Both the CPU
+and GPU bakers check the result through
 the complete open forward Grade. For a target ACEScg triple \(y\), the normalized residual
 is the maximum absolute channel error divided by
 \(\max(3\times10^{-5},10^{-4}\max_i|y_i|)\). Each bake counts grid

@@ -133,7 +133,7 @@ class CompositorValidityTests(unittest.TestCase):
         try:
             instance = next(node for node in fixture.comp.nodes
                             if getattr(node, "node_tree", None) == fixture.built.tree)
-            instance.inputs[OUTPUT_INPUTS["limit_to_gamut"]].default_value = 0.
+            instance.inputs[OUTPUT_INPUTS["compression_strength"]].default_value = 0.
             actual = fixture.render()
         finally:
             fixture.close()
@@ -147,7 +147,7 @@ class CompositorValidityTests(unittest.TestCase):
         np.testing.assert_array_equal(actual["alpha"], values[:, 3])
         np.testing.assert_array_equal(actual["embedded_alpha"], values[:, 3])
 
-    def test_standalone_grade_limits_acescg_deficits_and_preserves_peak(self):
+    def test_clip_negative_preserves_positive_channels_and_peak(self):
         probes = np.asarray((
             (0., 0., 0., .25), (1024., 1024., 1024., .5), (0., 4., 1., .75),
             (.25, .5, .75, 1.), (-2., -2., -2., .25), (1800., 1800., 1800., .5),
@@ -158,7 +158,7 @@ class CompositorValidityTests(unittest.TestCase):
         values = np.tile(np.asarray((.25, .5, .75, .75), dtype=np.float32), (64, 1))
         values[:len(probes)] = probes
         prepared = prepare(Settings(space="ACEScg"))
-        expected = np.maximum(probes[:, :3], 0.)  # Shared Limit 1 clips negative channels.
+        expected = np.maximum(probes[:, :3], 0.)
 
         emitted = partial(build_grade_group, diagnostics=True)
         routes = [("compositor", "CYCLES", emitted)]
@@ -174,6 +174,13 @@ class CompositorValidityTests(unittest.TestCase):
                 fixture = NativeFixture(prepared, values, context, engine=engine,
                                         builder=builder, threads=2)
                 try:
+                    tree = (fixture.comp if context == "compositor" else
+                            fixture.scene.objects["Evaluation Plane"].active_material.node_tree)
+                    instance = next(node for node in tree.nodes
+                                    if getattr(node, "node_tree", None) == fixture.built.tree)
+                    control = instance.inputs[OUTPUT_INPUTS["clip_negative"]]
+                    self.assertEqual(control.default_value, 0.)
+                    control.default_value = 1.
                     actual = fixture.render()
                 finally:
                     fixture.close()

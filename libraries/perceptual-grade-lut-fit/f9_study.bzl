@@ -166,7 +166,7 @@ def f9_libraries():
     _library("b14_report", ["b14_fit", "b14_model", "b13_report", "b13_model", "b02_tone", "alt_order_run", "alt_order_knots", "alt_tone", "f9_model"], runner = True)
     _library("b14_view", ["b14_report"], runner = True)
     _library("b15_model", ["b13_model"], visibility = [
-        "//products/perceptual-grade-dctl/tests:b15_reference",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:b15_reference",
     ])
     _library("b15_place", ["b15_model", "b13_place"], runner = True)
     _library("b15_fit", ["b15_model", "b13_fit"], runner = True)
@@ -178,7 +178,7 @@ def f9_libraries():
         name = "b16-cone-table",
         outputs = {"table": "cone.npy", "accuracy": "accuracy.json"},
         tool = ":b16_cone_runner",
-        visibility = ["//products/perceptual-grade-dctl:"],
+        visibility = ["//libraries/perceptual-grade-lut-fit/dctl:", "//products/perceptual-grade-blender:"],
     )
     native.python_library(
         name = "b16_capacity",
@@ -186,10 +186,10 @@ def f9_libraries():
         resources = {"b16_cone.npy": ":b16-cone-table[table]"},
         base_module = _PACKAGE,
         deps = [":b16_cone"],
-        visibility = ["//products/perceptual-grade-dctl/tests:"],
+        visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
     )
-    _library("b16_spec", [], visibility = ["//products/perceptual-grade-dctl:"])
-    _library("b16_model", ["b15_model", "b16_capacity", "b16_spec"], visibility = ["//products/perceptual-grade-dctl/tests:"])
+    _library("b16_spec", [], visibility = ["//libraries/perceptual-grade-lut-fit/dctl:"])
+    _library("b16_model", ["b15_model", "b16_capacity", "b16_spec"], visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"])
     _library("b16_fit", ["b16_model", "b15_fit"], runner = True)
     _library("b16_report", ["b16_fit", "b13_report"], runner = True)
     _library("b16_view", ["b16_report"], runner = True)
@@ -206,14 +206,14 @@ def f9_libraries():
         },
         deps = [":b16_model"],
     )
-    _library("b17_capacity", ["b16_capacity"], visibility = ["//products/perceptual-grade-dctl/tests:"])
-    _library("b17_model", ["b16_model", "b17_capacity"], visibility = ["//products/perceptual-grade-dctl/tests:"])
+    _library("b17_capacity", ["b16_capacity"], visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"])
+    _library("b17_model", ["b16_model", "b17_capacity"], visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"])
     _library("b17_fit", ["b17_model", "b16_fit"], runner = True)
     _library("b17_report", ["b17_fit", "b16_report"], runner = True)
     _library("b17_view", ["b17_report", "b17_model", "b16_view"], runner = True)
     _library("b17_snapshot", ["b15_snapshot"], runner = True)
     _test("b17_capacity", ["b17_model"])
-    _library("b18_model", ["b16_model", "b17_capacity"], visibility = ["//products/perceptual-grade-dctl/tests:"])
+    _library("b18_model", ["b16_model", "b17_capacity"], visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"])
     _library("b18_fit", ["b18_model", "b16_fit"], runner = True)
     _library("b18_report", ["b18_fit", "b16_report"], runner = True)
     _library("b18_view", ["b16_view", "b18_model"], runner = True)

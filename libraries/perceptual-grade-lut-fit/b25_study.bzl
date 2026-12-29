@@ -2,10 +2,10 @@
 
 load("@prelude//:prelude.bzl", "native")
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
-load(":b26_study.bzl", "b26_study")
+load(":b26_study.bzl", "b26_models", "b26_study")
 
 _PACKAGE = "color_tools.perceptual_grade_lut_fit"
-_VISIBILITY = ["//products/perceptual-grade-dctl:", "//products/perceptual-grade-dctl/tests:"]
+_VISIBILITY = ["//libraries/perceptual-grade-lut-fit/dctl:", "//libraries/perceptual-grade-lut-fit/dctl/tests:"]
 _ENV = {"JAX_ENABLE_X64": "1", "JAX_PLATFORMS": "cpu", "OPENBLAS_NUM_THREADS": "1"}
 
 def _library(name, deps, visible = False):
@@ -244,6 +244,7 @@ def b25_study(targets, chart, validation):
     _library("b25_effective_plot", [])
     _library("b25_effective_report", ["b25_effective_plot"])
     _runner("b25_effective_report")
+    b26_models()
     if not targets or not native.glob(["grades/shadow-256/ev0-2383fix.exr"]) or not native.glob(["b22_photo_weights.npz"]):
         return
     targets = targets + [("ev0-2383fix", "aces")]

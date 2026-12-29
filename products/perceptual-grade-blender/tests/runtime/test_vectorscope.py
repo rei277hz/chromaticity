@@ -123,7 +123,10 @@ class VectorscopeTests(unittest.TestCase):
         np.testing.assert_array_equal(actual, expected)
 
         changed_appearance = replace(
-            initial, appearance=replace(initial.appearance, saturation_stops=.4),
+            initial, appearance=replace(initial.appearance, saturation_stops=.4,
+                                        shadow_saturation=.5, highlight_saturation=-.6),
+            tone=replace(initial.tone, white_contrast=.8, merged_black_level=.5),
+            toning=replace(initial.toning, targets=((.3, -.6),) * 5),
         )
         actual, _grade = self.runtime._prepared_grade_rgb(
             changed_appearance, pixels.astype(np.float64), cache, identity,
@@ -709,7 +712,7 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
             self.assertEqual(self.observe_appearance(runtime, node)[1], "current")
 
-            tone = replace(self._grade_settings.tone, tone_tangent_stops=.2)
+            tone = replace(self._grade_settings.tone, white_contrast=.2)
             self.observe_appearance(runtime, node, tone=tone, dragging=True)
 
         task = scheduler._tasks[runtime._task_key(1)]
@@ -741,9 +744,11 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(current())
         self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
         self._grade_settings = settings
-        with patch.object(runtime, "output_settings", return_value=self.kernel.OutputSettings(False)):
-            self.assertFalse(current())
-            self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+        for output in (self.kernel.OutputSettings(compression_strength=.5),
+                       self.kernel.OutputSettings(clip_negative=True)):
+            with patch.object(runtime, "output_settings", return_value=output):
+                self.assertFalse(current())
+                self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
         node.mute = True
         self.assertFalse(current())
         node.mute = False
@@ -3000,7 +3005,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.kernel.a02_spec.neutral(nits) / 100.
+        low, high = (self.kernel.pg01_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -3084,7 +3089,7 @@ class VectorscopeTests(unittest.TestCase):
             ),
             appearance=self.kernel.AppearanceSettings(
                 saturation_contrast=2.8,
-                saturation_stops=.4, sqrt_chroma_compression_strength=.5,
+                saturation_stops=.4, shadow_saturation=.5, highlight_saturation=-.75,
             ),
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -3124,30 +3129,27 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(vectorscope[..., 3].any())
         self.assertEqual(histogram.shape, (128,))
 
-    def test_output_scope_uses_inspection_mask_and_limit_selection(self):
+    def test_output_scope_uses_the_selected_space_controls_and_actual_affected_mask(self):
         pixels = np.array([[[-.2, 1., 1., 1.], [.22, .2, .18, .5],
                             [0., 0., 0., 1.]]], dtype=np.float64)
-        settings = self.kernel.Settings(space="Linear Rec.709")
-        grade = self.kernel.prepare(settings)
-        opened, limited, affected = self.kernel.inspect_output_rgb(grade.forward_rgb(pixels))
-        self.assertTrue(affected[0, 0])
-        self.assertFalse(affected[0, 1])
-
-        full = self.runtime._analyze_pixels(settings, pixels, stage="OUTPUT").value.output
-        expected_full = self.output_scope.analyze(limited, settings.space)
-        np.testing.assert_array_equal(full.rgba, expected_full.rgba)
-
-        for limit, expected in ((True, limited), (False, opened)):
-            with self.subTest(limit=limit):
-                result = self.runtime._analyze_pixels(
-                    settings, pixels, output_settings=self.kernel.OutputSettings(limit),
-                    stage="OUTPUT", affected_only=True,
-                ).value.output
-                wanted = self.output_scope.analyze(expected, settings.space, affected)
-                np.testing.assert_array_equal(result.rgba, wanted.rgba)
-                self.assertTrue(result.rgba[..., 3].any())
-                self.assertFalse(np.array_equal(result.rgba, full.rgba))
-                self.assertEqual(result.outside, wanted.outside)
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            settings = self.kernel.Settings(space=space)
+            for output in (self.kernel.OutputSettings(),
+                           self.kernel.OutputSettings(clip_negative=True),
+                           self.kernel.OutputSettings(.8, .5, -.25)):
+                with self.subTest(space=space, output=output):
+                    opened = self.kernel.prepare(settings).forward_rgb(pixels)
+                    _, mapped, affected = self.kernel.inspect_output_rgb(opened, output, space)
+                    self.assertEqual(bool(affected[0, 0]), output != self.kernel.OutputSettings())
+                    self.assertFalse(affected[0, 1])
+                    for inspecting in (False, True):
+                        result = self.runtime._analyze_pixels(
+                            settings, pixels, output_settings=output,
+                            stage="OUTPUT", affected_only=inspecting,
+                        ).value.output
+                        wanted = self.output_scope.analyze(mapped, space, affected if inspecting else None)
+                        np.testing.assert_array_equal(result.rgba, wanted.rgba)
+                        self.assertEqual(result.outside, wanted.outside)
 
     def test_output_scope_mute_is_empty_for_affected_only_and_stack_capture_is_final(self):
         settings = self.kernel.Settings()

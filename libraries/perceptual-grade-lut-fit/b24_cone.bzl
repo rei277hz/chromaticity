@@ -4,7 +4,7 @@ load("@prelude//:prelude.bzl", "native")
 load("//build_defs:artifacts.bzl", "generate")
 
 _PACKAGE = "color_tools.perceptual_grade_lut_fit"
-_VISIBILITY = ["//products/perceptual-grade-dctl:", "//products/perceptual-grade-dctl/tests:"]
+_VISIBILITY = ["//libraries/perceptual-grade-lut-fit/dctl:", "//libraries/perceptual-grade-lut-fit/dctl/tests:"]
 
 def b24_cone():
     native.python_library(

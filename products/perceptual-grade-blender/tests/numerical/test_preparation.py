@@ -24,11 +24,17 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "singular Linear"):
             grade.inverse_rgb([1., 0., 0., .5])
 
+    def test_inverse_rejects_collapsed_axes(self):
+        for spread in ((-100., 0.), (50., -100.)):
+            grade = prepare(Settings(linear=LinearSettings(spread=spread, heading=(16., 7.))))
+            with self.assertRaisesRegex(ValueError, "singular Linear"):
+                grade.inverse_rgb([.3, .2, .1, .5])
+
     def test_toning_interpolates_from_black_and_continues_beyond_white(self):
         targets = tuple((i, -i) for i in range(1, 6))
         grade = prepare(Settings(toning=ToningSettings(targets)))
-        from color_tools.kernel import a02_spec
-        j = np.array([0., *a02_spec.TONING_J, 2.*a02_spec.TONING_J[-1]-a02_spec.TONING_J[-2]])
+        from color_tools.kernel import pg01_spec
+        j = np.array([0., *pg01_spec.TONING_J, 2.*pg01_spec.TONING_J[-1]-pg01_spec.TONING_J[-2]])
         for sign in (-1., 1.):
             chart = np.column_stack((j*sign, np.zeros((len(j), 2))))
             mapped = grade._toning(chart)
@@ -95,7 +101,7 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(appearance.shape, rgba.shape)
         np.testing.assert_array_equal(appearance[:, 3], rgba[:, 3])
 
-    def test_disabled_output_limiter_preserves_each_working_space(self):
+    def test_open_grade_preserves_each_working_space(self):
         rng = np.random.default_rng(17)
         rgba = np.concatenate((rng.uniform(.01, .8, (12, 3)),
                                np.ones((12, 1))), axis=-1)
@@ -120,8 +126,9 @@ class PreparationTests(unittest.TestCase):
                                            rtol=0., atol=1e-12)
                 self.assertEqual(out[3], .625)
 
-    def test_limiter_is_enabled_by_default(self):
-        self.assertTrue(OutputSettings().limit_to_gamut)
+    def test_output_is_inactive_by_default(self):
+        self.assertEqual(OutputSettings().compression_strength, 0.)
+        self.assertFalse(OutputSettings().clip_negative)
 
     def test_update_reuses_only_unchanged_linear_and_tone_preparation(self):
         baseline = prepare(Settings())
@@ -149,9 +156,9 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ToneSettings(merged_black_level=100.)
         with self.assertRaises(ValueError):
-            AppearanceSettings(saturation_stops=2.01)
+            AppearanceSettings(saturation_stops=3.01)
         with self.assertRaises(ValueError):
-            OutputSettings(limit_to_gamut=1)
+            OutputSettings(clip_negative=1)
 
 
 if __name__ == "__main__":

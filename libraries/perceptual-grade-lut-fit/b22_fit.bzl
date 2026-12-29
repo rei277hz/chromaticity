@@ -1,4 +1,4 @@
-"""T17 solver and independent replay with B22 Original or the separate C2 experiment."""
+"""PG 0.1 solver and independent replay, with explicit historical targets."""
 
 load("@prelude//:prelude.bzl", "native")
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
@@ -12,7 +12,7 @@ def b22_fit(targets, chart, validation):
         srcs = {"b22_model.py": "src/b22_model.py"},
         base_module = _PACKAGE,
         deps = [":b16_model", ":b22_capacity", ":b22_spec"],
-        visibility = ["//products/perceptual-grade-dctl/tests:"],
+        visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
     )
     native.python_test(
         name = "b22_model_tests",
@@ -25,9 +25,10 @@ def b22_fit(targets, chart, validation):
         name = "b22_fit",
         srcs = {"b22_fit.py": "src/b22_fit.py"},
         base_module = _PACKAGE,
-        deps = [":alt_dataset", ":alt_order_run", ":b10_fit", ":b13_fit", ":b22_model", ":b22_weights"],
+        deps = [":alt_dataset", ":alt_order_run", ":b10_fit", ":b13_fit", ":b22_model", ":b22_weights", ":pg01_model"],
     )
     native.python_binary(name = "b22_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit"])
+    native.python_binary(name = "pg01_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit"])
     # Only the experimental runner needs the HK table and audit.
     native.python_binary(name = "b24_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit", ":b24_model"])
     native.python_test(
@@ -35,7 +36,7 @@ def b22_fit(targets, chart, validation):
         srcs = ["tests/b22_fit_test.py"],
         base_module = "",
         env = _ENV,
-        deps = [":b22_fit", ":b24_model"],
+        deps = [":b22_fit", ":b24_model", ":pg01_model"],
     )
 
     # Private grades are optional. Model tests and profile regeneration can
@@ -52,6 +53,8 @@ def b22_fit(targets, chart, validation):
         if path in external:
             native.export_file(name = "b22-validation-" + grade, src = path, mode = "reference")
     for version, objective, smoke in [
+        ("pg01", "photo", False),
+        ("pg01", "photo", True),
         ("b22", "photo", False),
         ("b22", "uniform", False),
         ("b22", "photo", True),
@@ -95,5 +98,9 @@ def b22_fit(targets, chart, validation):
             )
             scores[grade + ".json"] = ":" + score + "[result]"
         source_tree(name = prefix + "-fit", srcs = fits)
+        if prefix == "pg01":
+            native.alias(name = "fit", actual = ":pg01-fit")
         if len(scores) == len(fits):
             source_tree(name = prefix if smoke else prefix + "-score", srcs = scores)
+            if prefix == "pg01":
+                native.alias(name = "score", actual = ":pg01-score")

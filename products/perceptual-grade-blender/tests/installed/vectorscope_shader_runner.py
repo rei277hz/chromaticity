@@ -919,7 +919,7 @@ def scenario():
     )
     previous_appearance = state().appearance
     panel_edit_started = time.monotonic()
-    shared.pg_grade.pg_tone.tone_tangent_stops = -1
+    shared.pg_grade.pg_tone.white_contrast = -1
     yield from wait_for(
         lambda: (value := state()) is not None
         and value.appearance_status in {"retained", "updating"}
@@ -940,8 +940,8 @@ def scenario():
     appearance_captures = capture_jobs.count("appearance")
 
     before = pointer.settings(shared)
-    start = pointer.control_point("tone_tangent_stops", shared)
-    yield from pointer.press_at(start, "tone_tangent_stops", shared)
+    start = pointer.control_point("white_contrast", shared)
+    yield from pointer.press_at(start, "white_contrast", shared)
     drag_started = time.monotonic()
     previous_trace = state().appearance.rgba
     previous_histogram = complete_tone_histogram(state())
@@ -965,7 +965,7 @@ def scenario():
         )
         stream_observations.append({
             "index": index,
-            "tone_tangent_stops": pointer.settings(shared).tone.tone_tangent_stops,
+            "white_contrast": pointer.settings(shared).tone.white_contrast,
             "appearance_status": value.appearance_status,
             "trace_identity": id(value.appearance.rgba),
             "tone_status": value.status,
@@ -994,13 +994,13 @@ def scenario():
         "Tone histogram only published after the drag stream ended",
         histogram_publication_index,
     )
-    assert pointer.settings(shared).tone.tone_tangent_stops > before.tone.tone_tangent_stops, (
+    assert pointer.settings(shared).tone.white_contrast > before.tone.white_contrast, (
         "Tone drag did not change the tangent",
     )
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     edited = pointer.settings(shared)
-    assert edited.tone.tone_tangent_stops > before.tone.tone_tangent_stops
-    assert shared.pg_grade.pg_tone.tone_tangent_stops == edited.tone.tone_tangent_stops
+    assert edited.tone.white_contrast > before.tone.white_contrast
+    assert shared.pg_grade.pg_tone.white_contrast == edited.tone.white_contrast
     assert pointer.settings(grade) == baseline
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
@@ -1054,14 +1054,13 @@ def scenario():
     appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
     appearance.saturation_contrast = 1.8
-    appearance.saturation_knee = .2
-    appearance.sqrt_chroma_compression_strength = .65
+    appearance.shadow_saturation = -.5
+    appearance.highlight_saturation = -.4
     yield from wait_for(lambda: appearance_current(before_chroma),
                         "Shared Shader Tone controls did not refresh final appearance")
     for field, control, delta in (
-            ("saturation_knee", "saturation_knee", (30, 0)),
-            ("compression_slope", "compression", (0, -18)),
-            ("sqrt_chroma_compression_strength", "compression", (-20, 0)),
+            ("shadow_saturation", "shadow_saturation", (18, 0)),
+            ("highlight_saturation", "highlight_saturation", (18, 0)),
             ("saturation_stops", "saturation_stops", (12, 0)),
             ("saturation_contrast", "contrast_right", (12, 0))):
         before = pointer.settings(shared)
@@ -1070,8 +1069,8 @@ def scenario():
         edited = yield from pointer.drag_control(control, shared, delta)
         assert getattr(appearance, field) > getattr(before.appearance, field)
         assert edited.linear == before.linear
-        # A contrast change can leave the sampled colors in the same density bins.
-        previous = None if field == "saturation_contrast" else before_control
+        # Sparse samples may not include either regional band.
+        previous = before_control if field == "saturation_stops" else None
         yield from wait_for(
             lambda: appearance_current(previous) and state().appearance.rgba is not before_control,
             f"{field} did not publish its final appearance",

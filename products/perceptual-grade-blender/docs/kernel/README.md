@@ -1,29 +1,28 @@
-# A02_1000 native Grade
+# PG 0.1 native Grade
 
-The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/a02_reference.py)
-defines the A02_1000 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/a02_spec.py)
+The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py)
+defines the PG 0.1 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg01_spec.py)
 with the extension. [Grade settings](../../src/kernel/settings.py) remain
-authoritative for each edit. Convert a full slider record with `from_a02`
-and export a snapshot with `Settings.a02_controls(output)`.
+authoritative for each edit. Convert a full slider record with `from_pg01`
+and export a snapshot with `Settings.pg01_controls(output)`.
 
 ## Open processing order
 
 1. Apply the Linear matrix and enter the signed modCAM16 chart `(J_A, a, b)`.
 2. Apply Warp Hue and Density on the input hue sectors. Density restores
    H–K brightness after changing chroma.
-3. Map H–K brightness with the exact Tone spline and apply Color Follows
-   Contrast. The three EV offsets move the sources relative to their
-   destinations at 203/1024, 50.75 and 1,000 nits. White stays at 203 nits.
-   The spline has a direct quadratic inverse and a linear highlight extension.
-4. Apply Black Level to signed `J_A`. The positive rational branch and
-   negative cubic branch join at zero. Beyond the Midtones magnitude the
-   mapping is the identity.
+3. Map H–K brightness with a rational quadratic spline. Shadow and
+   Midtone Contrast scale the first two shape-preserving tangents. White
+   Contrast scales the geometric mean of adjacent secants at white.
+4. Apply regional saturation at fixed H–K brightness in coordinates shaped
+   by global contrast and gain. Recover the input using a quadratic in
+   saturation odds. Lift black with the signed curve up to 55 J_A.
 5. Select Toning offsets by post-lift `|J_A|`. Convert the five a/b targets to
    raw opponents. Smoothstep from zero to Shadows, interpolate linearly
    through Low Midtones, Midtones, White and Highlights, then continue the
    final line. Add the offset in raw opponent coordinates and restore the
    eccentricity correction. The inverse subtracts the same offset.
-6. Apply Saturation Contrast, Saturation and Chroma Compression.
+6. Apply Saturation Contrast and Saturation.
 7. Apply Warp Exposure on the final hue and decode back to working RGB.
 
 The chart opens cone response magnitudes above 200. For an opened magnitude
@@ -45,8 +44,8 @@ rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Manifest schema 20, marker v22, kernel schema 28
-and parameter schema 26 identify the current graphs. Private Output inputs
+topology and owned resources. Manifest schema 21, marker v23, kernel schema 29
+and parameter schema 27 identify the current graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups.
 
 ## Verification
@@ -54,9 +53,9 @@ carry node settings across both live and Bake wrapper groups.
 From the repository root, use the product's Buck targets.
 
 ```sh
-buck2 build --remote-only //products/perceptual-grade-blender:{a02_proof,verify_policies,extension}
+buck2 build --remote-only //products/perceptual-grade-blender:{pg01_proof,verify_policies,extension}
 buck2 test --remote-only --keep-going \
-  //products/perceptual-grade-blender/tests:{preparation,warp6,output,dctl_a02_parity} \
+  //products/perceptual-grade-blender/tests:{preparation,warp6,output,dctl_pg01_parity} \
   //products/perceptual-grade-blender/tests:{stack_cpu,stack_gpu,stack_shader,lut} \
   //products/perceptual-grade-blender/tests:{node_templates,template_receipts,compositor_validity,persistent} \
   //products/perceptual-grade-blender/tests:template_parity_{shader,compositor}_{grade,stack}
@@ -68,13 +67,13 @@ matrices, certified monotone splines, consistent hue representatives and the
 stated physical parameter bounds, reversing the order and direction recovers
 each reachable open Grade or Stack input uniquely. Targets outside the image
 have no inverse. [Output](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean)
-preserves the positive peak and bounds each channel. Hard clipping loses
+bounds the retained chroma excess and proves clipping idempotent. Clipping loses
 information, so Output is excluded from this inverse claim.
 
 The proof concerns the equations. Numerical tests separately check the
 finite-precision implementations, control preparation and sampling. The
-[frozen fit replay](../../../../libraries/perceptual-grade-lut-fit/README.md)
-includes one uniform Fuji open fit above the round-trip tolerance.
+analytic inverse uses no numerical root search. The Stack still approximates
+the composed mapping by tetrahedral interpolation.
 
 See the [Gizmo checklist](../../CHECKLIST.md) for installed tests and the
 [Grade tree benchmark](../performance/grade-tree.md) for node counts,

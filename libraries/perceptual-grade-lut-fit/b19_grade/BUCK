@@ -4,7 +4,7 @@ python_tool(
     name = "generator",
     main_module = "b19_grade",
     srcs = {"b19_grade.py": "generate.py"},
-    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+    deps = ["//libraries/perceptual-grade-lut-fit/dctl/tests:dctl_parser"],
 )
 
 HOSTS = [
@@ -16,7 +16,7 @@ HOSTS = [
 [
     generate(
         name = "header" + suffix,
-        args = ["--dctl", "$(location //products/perceptual-grade-dctl:" + dctl + "[en])"],
+        args = ["--dctl", "$(location //libraries/perceptual-grade-lut-fit/dctl:" + dctl + "[en])"],
         outputs = {"header": "grade.h"},
         tool = ":generator",
     )
@@ -47,7 +47,7 @@ python_test(
     base_module = "b19_grade",
     env = {"HOST": "$(exe :host)"},
     deps = [
-        "//products/perceptual-grade-dctl/tests:b18_support",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:b18_support",
         "//third_party:numpy",
     ],
     visibility = ["//libraries/perceptual-grade-lut-fit:"],

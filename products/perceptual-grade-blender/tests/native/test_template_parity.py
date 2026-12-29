@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 
 from color_tools.kernel import (
-    OutputSettings, Settings, ToneSettings, ToningSettings, Warp6Settings,
-    a02_spec, inspect_output_rgb, output_rgb, prepare,
+    AppearanceSettings, OutputSettings, Settings, ToneSettings, ToningSettings, Warp6Settings,
+    pg01_spec, inspect_output_rgb, output_rgb, prepare,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.node_templates import (
@@ -41,8 +41,7 @@ def clipped_samples():
 
 
 SOFT_OUTPUT = OutputSettings(
-    cyan_threshold=.25, magenta_threshold=.4,
-    yellow_threshold=.5, shared_limit=1.45,
+    compression_strength=.8, compression_knee=.45, compression_density=.35,
 )
 
 
@@ -112,7 +111,8 @@ class TemplateParityTests(unittest.TestCase):
                 midpoint_density=(.1, .2, -.1, .15, -.2, .3),
                 exposure_stops=(.3, -.15, -.25, .1, .2, -.2),
             ),
-            tone=ToneSettings(input_ev=(.75, -.7, .5), shadow_contrast=.25, color_follows_contrast=.5),
+            tone=ToneSettings(input_ev=(.75, -.7, .5), shadow_contrast=.25, midtone_contrast=.3, white_contrast=.5),
+            appearance=AppearanceSettings(shadow_saturation=.6, highlight_saturation=-.3),
             toning=ToningSettings(targets=((1., -.5), (-.3, .9), (-1., -1.), (.5, .25), (.25, -.4))),
         ))
         # Bracket every primary and midpoint, then every Tone and Toning
@@ -121,14 +121,14 @@ class TemplateParityTests(unittest.TestCase):
         angles = np.deg2rad((np.arange(0., 360., 30.)[:, None] + offsets).ravel())
         wheel = np.column_stack((np.full_like(angles, 48.), 20.*np.cos(angles), 20.*np.sin(angles)))
         tone = grade.tone.source[1:] * 100.
-        heights = np.r_[tone, grade.tone.inverse(a02_spec.TONING_J)]
+        heights = np.r_[tone, grade.tone.inverse(pg01_spec.TONING_J)]
         heights = (heights[:, None] + offsets).ravel()
         heights = np.r_[heights, -heights]
         neutral = np.column_stack((heights, np.zeros((len(heights), 2))))
         rgb = grade._decode(np.vstack((wheel, neutral)))
         values = np.column_stack((rgb, np.linspace(0., 1., len(rgb)))).astype(np.float32)
         actual = self.assert_parity(grade, context, build_grade_group, instantiate_grade, values)
-        expected = output_rgb(grade.forward_rgb(values))[:, :3]
+        expected = output_rgb(grade.forward_rgb(values), space=grade.space)[:, :3]
         peak = np.max(np.abs(expected), axis=1)
         np.testing.assert_array_less(np.max(np.abs(actual - expected), axis=1),
                                      np.maximum(1.e-6, .001*peak))
@@ -143,17 +143,17 @@ class TemplateParityTests(unittest.TestCase):
                 with self.subTest(space=space, adjusted=adjusted, context=context):
                     rgb = self.assert_parity(prepared, context, build_grade_group,
                                              instantiate_grade, values)
-                    expected = output_rgb(prepared.forward_rgb(values))[:, :3]
+                    expected = output_rgb(prepared.forward_rgb(values), space=space)[:, :3]
                     np.testing.assert_allclose(rgb, expected, rtol=.05, atol=1e-4)
-                    self.assertTrue(np.all(rgb >= 0.))
+                    self.assertTrue(np.any(rgb < 0.))
                     if space == "Linear Rec.709" and not adjusted:
                         probes = clipped_samples()
-                        opened, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes))
-                        for limit in (True, False):
+                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT):
+                            _, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes), output, space)
                             self.assert_affected_only(prepared, probes, context, instantiate_grade,
-                                                     limited if limit else opened, mask, OutputSettings(limit))
+                                                      limited, mask, output)
                         probes = in_gamut_samples()
-                        opened, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes), SOFT_OUTPUT)
+                        opened, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes), SOFT_OUTPUT, space)
                         np.testing.assert_array_equal(opened, probes)
                         np.testing.assert_array_equal(mask, np.arange(len(probes)) < 3)
                         self.assert_affected_only(prepared, probes, context, instantiate_grade,
@@ -177,15 +177,15 @@ class TemplateParityTests(unittest.TestCase):
                                       (.4, 1., -.1, .7), (1024., 1024., 1024., 1.))
                         stacked = clip_prepared.cube.apply(probes[:, :3])
                         stacked_rgba = np.column_stack((stacked, probes[:, 3]))
-                        opened, limited, mask = inspect_output_rgb(stacked_rgba)
-                        for limit in (True, False):
+                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT):
+                            _, limited, mask = inspect_output_rgb(stacked_rgba, output, space)
                             self.assert_affected_only(clip_prepared, probes, context, instantiate_stack,
-                                                     limited if limit else opened, mask, OutputSettings(limit))
+                                                      limited, mask, output)
                         probes = in_gamut_samples()
                         stacked = prepared.cube.apply(probes[:, :3])
                         self.assertTrue(np.all((stacked > 0.) & (stacked < 1024.)))
                         _, limited, mask = inspect_output_rgb(
-                            np.column_stack((stacked, probes[:, 3])), SOFT_OUTPUT)
+                            np.column_stack((stacked, probes[:, 3])), SOFT_OUTPUT, space)
                         np.testing.assert_array_equal(mask, np.arange(len(probes)) < 3)
                         self.assert_affected_only(prepared, probes, context, instantiate_stack,
                                                   limited, mask, SOFT_OUTPUT)

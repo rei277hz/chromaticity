@@ -15,6 +15,7 @@ NODE_BUCKETS = {
 }
 ROLE_BANKS = {
     "parameter": (0, 1),
+    "capacity": (None,),
 }
 PHASES = ("edit_seconds", "preparation_seconds", "publication_seconds", "total_seconds")
 NODE_LIMIT_EXCLUSIVE = 1000
@@ -148,7 +149,7 @@ def summarize_report(report):
         _require(tree["tree_type"] == tree_type and tree["reference"] == profile["reference"],
                  f"{tree_type} does not match the benchmark workload")
         role_bytes = _inventory(tree)
-        bank_bytes = sum(role_bytes.values())
+        bank_bytes = sum(size for role, size in role_bytes.items() if ROLE_BANKS[role] != (None,))
         cases = {case["setting"]: case for case in tree["cases"]}
         _require(len(cases) == len(tree["cases"]) and edits == {
             setting: case["value"] for setting, case in cases.items()
@@ -292,7 +293,7 @@ def _tree_markdown(tree_type, tree):
         f"({tree['node_total']:,} / <{tree['node_limit_exclusive']:,}). "
         f"Mutable helper-bank budget: {'PASS' if tree['bank_image_budget_passed'] else 'FAIL'} "
         f"({tree['bank_image_bytes']:,} / <{tree['bank_image_limit_bytes']:,} bytes). "
-        "Grade controls are stored in two mutable parameter banks.", "",
+        "Grade controls use two mutable parameter banks. Output reads one fixed capacity image.", "",
         "| Node attribution | Count |",
         "|---|---:|",
         *(f"| {bucket} | {count:,} |" for bucket, count in tree["node_counts"].items()),

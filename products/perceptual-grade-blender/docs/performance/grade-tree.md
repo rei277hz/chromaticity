@@ -7,7 +7,37 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
-## A02_1000 in Blender 5.2.6
+## PG 0.1 in Blender 5.2.6
+
+| Native graph | Nodes | Pixel operations | CPU weight | GPU weight |
+| --- | ---: | ---: | ---: | ---: |
+| Compositor | 1,296 | 1,502 | 2,980 | 2,320 |
+| Shader | 1,318 | 1,537 | 3,022 | 2,376 |
+
+The Output and validity stage accounts for 788 Compositor nodes and 779
+Shader nodes. Both paths use 925 scalar operations including 24 texture
+lookups. The fixed graph includes the density ray even with zero Strength.
+The open portion stays below the earlier whole-graph cost limits. The
+complete graphs exceed the aspirational 1,000-node target. The package
+check budgets Output separately to keep that increase visible. These
+figures estimate work before backend optimization.
+
+In the installed PG 0.1 run (`grade_tree_benchmark.run_id=pg01-model`),
+the 12 controls each received five edits in each editor. The ranges
+span the per-control medians, excluding scheduler waits, viewport
+rendering and Gizmo plot delivery.
+
+| Graph | Preparation | Edit through publication |
+| --- | ---: | ---: |
+| Compositor | 1.99–2.67 ms | 23.03–28.14 ms |
+| Shader | 2.10–2.59 ms | 23.46–31.46 ms |
+
+Publication used most of that time. Each edit wrote one 8,192-byte
+parameter bank. All edits reused the 54,384-byte capacity image without
+writing to it. The historical run used six controls, so the two timing
+ranges describe different workloads.
+
+## Historical comparison in Blender 5.2.6
 
 The reference is revision `867be55facef`. Both revisions used the same
 [operation counter](../../tools/generate_node_templates.py) on the generated
@@ -17,14 +47,14 @@ counter to a separate checkout and kept the original graph unchanged.
 | Graph | Nodes | Per-pixel scalar operations | CPU estimate | GPU estimate |
 | --- | ---: | ---: | ---: | ---: |
 | Compositor reference | 779 | 758 | 1,641 | 1,211 |
-| Compositor A02_1000 | 537 | 610 | 1,206 | 942 |
+| Compositor previous model | 537 | 610 | 1,206 | 942 |
 | Reduction | 31.1% | 19.5% | 26.5% | 22.2% |
 | Shader reference | 834 | 768 | 1,653 | 1,227 |
-| Shader A02_1000 | 568 | 645 | 1,248 | 998 |
+| Shader previous model | 568 | 645 | 1,248 | 998 |
 | Reduction | 31.9% | 16.0% | 24.5% | 18.7% |
 
-The package test requires every count to stay below the corresponding
-reference. Halving both costs would require at most 389 nodes and 379
+The earlier package test required every count to stay below the corresponding
+reference. Halving both costs would have required at most 389 nodes and 379
 scalar operations for Compositor, or 417 nodes and 384 operations for
 Shader. Linear, chart decoding and Output together use 297 operations
 in each graph, leaving 82 or 87 for all other stages under that target.
@@ -53,7 +83,7 @@ chooses the positive or negative shoulder width in each channel and
 evaluates one vector expression. The [coefficient banks](../kernel/COLOR_TABLES.md)
 still use two 8 KiB images and nearest reads of exact segment data.
 The old parameter layout assigned 285 texels, including 257 samples
-for Tone. A02_1000 assigns 73 texels in total. Four exact Tone segments
+for Tone. The previous model assigned 73 texels in total. Four exact Tone segments
 take eight texels for endpoints and coefficients. Preparation computes
 these values directly from the controls, with no per-color grid sweep.
 
@@ -88,7 +118,7 @@ These estimates precede compiler optimization. Throughput depends on
 the backend, texture cache behavior and hardware. Measure playback
 and render time independently.
 
-## Installed preparation times
+## Historical installed preparation times
 
 In the [Blender 5.2.6 benchmark](grade-tree-baseline.json), each of six
 controls was edited five times per tree. The ranges below span the six
@@ -126,7 +156,8 @@ so a timing speedup cannot be inferred from the two runs.
 
 The report checks each complete Grade tree against a strict limit of
 1,000 nodes and each mutable bank against a strict limit of 10 MiB.
-These two limits are diagnostic. CI enforces the stricter reference counts above.
+These two limits are diagnostic. CI checks the open graph and Output
+separately, using the budgets described above.
 Check its exact image shape, per-edit writes and reuse when reviewing a
 change to parameter storage.
 

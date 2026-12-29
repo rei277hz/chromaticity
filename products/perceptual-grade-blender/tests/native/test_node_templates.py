@@ -23,6 +23,7 @@ from color_tools.kernel.grade_parameters import (
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.lut import basis, basis_pixels, stack_config_pixels
+from color_tools.kernel.output import capacity_pixels
 
 from .template_support import SPACES, TREE_TYPES, complete_prepared, stack_prepared
 
@@ -534,11 +535,13 @@ class NodeTemplateTests(unittest.TestCase):
                             self.assert_local(first)
                             self.assert_local(second)
                             self.assertNotEqual(first.tree, second.tree)
-                            first_lut, first_basis, first_config = first.images
-                            second_lut, second_basis, second_config = second.images
+                            first_lut, first_basis, first_config, first_capacity = first.images
+                            second_lut, second_basis, second_config, second_capacity = second.images
                             self.assertNotEqual(first_lut, second_lut)
                             self.assertNotEqual(first_basis, second_basis)
                             self.assertNotEqual(first_config, second_config)
+                            self.assertNotEqual(first_capacity, second_capacity)
+                            np.testing.assert_array_equal(image_pixels(first_capacity), capacity_pixels(space))
                             self.assertTrue(node_templates.validate_stack_instance(first.tree))
                             expected = (prepared.cube.shader_pixels() if tree_type == "ShaderNodeTree"
                                         else prepared.cube.compositor_pixels())
@@ -569,6 +572,26 @@ class NodeTemplateTests(unittest.TestCase):
                         finally:
                             second.dispose()
                             first.dispose()
+
+    def test_capacity_drift_invalidates_grade_and_stack(self):
+        for kind in ("grade", "stack"):
+            with self.subTest(kind=kind):
+                if kind == "grade":
+                    instance = node_templates.instantiate_grade(complete_prepared(), "CompositorNodeTree")
+                    validate = node_templates.validate_grade_template
+                else:
+                    instance = node_templates.instantiate_stack(stack_prepared(size=33), "CompositorNodeTree")
+                    validate = node_templates.validate_stack_instance
+                try:
+                    self.assertTrue(validate(instance.tree))
+                    image = instance.images[-1]
+                    pixels = image_pixels(image)
+                    pixels[0, 1, 0] += np.float32(.125)
+                    image.pixels.foreach_set(pixels.ravel())
+                    image.pack()
+                    self.assertFalse(validate(instance.tree))
+                finally:
+                    instance.dispose()
 
     def test_stack_validation_rejects_resolution_config_drift(self):
         instance = node_templates.instantiate_stack(stack_prepared(size=33), "ShaderNodeTree")
@@ -602,10 +625,21 @@ class NodeTemplateTests(unittest.TestCase):
                         node_templates.TemplateVariant("grade", tree_type),
                     )
                     self.assertNotIn("toning_inverse", record.slots)
-                    self.assertNotIn("capacity", record.slots)
-                    self.assertEqual(len(instance.images), 2)
+                    self.assertIn("capacity", record.slots)
+                    self.assertEqual(len(instance.images), 3)
+                    readers = [tree.nodes[name] for name in record.slots["capacity"]]
+                    capacity = readers[0].image
+                    self.assertTrue(all(reader.image == capacity for reader in readers))
+                    banks = tuple(parameter_bank_images(tree[key]) for key in PARAMETER_BANK_BINDINGS)
+                    active = tree[PARAMETER_ACTIVE_BANK]
+                    self.assertTrue(node_templates.grade_parameter_bindings_valid(tree, active, banks))
+                    readers[0].image = None
+                    self.assertFalse(node_templates.grade_parameter_bindings_valid(tree, active, banks))
+                    self.assertFalse(node_templates.validate_grade_template(tree))
+                    readers[0].image = capacity
+                    self.assertTrue(node_templates.validate_grade_template(tree))
                     private = next(item for item in tree.interface.items_tree
-                                   if item.name == OUTPUT_INPUTS["shared_limit"])
+                                   if item.name == OUTPUT_INPUTS["compression_density"])
                     private.hide_value = False
                     self.assertFalse(node_templates.validate_grade_template(tree))
                 finally:

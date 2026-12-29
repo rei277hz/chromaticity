@@ -24,14 +24,14 @@ def b24_study():
         srcs = ["tests/b24_study_test.py"],
         base_module = "",
         env = {"OPENBLAS_NUM_THREADS": "1"} | {k.replace("-", "_"): v for k, v in hosts.items()},
-        deps = [":b24_study", "//products/perceptual-grade-dctl/tests:support", "//third_party:numpy"],
+        deps = [":b24_study", "//libraries/perceptual-grade-lut-fit/dctl/tests:support", "//third_party:numpy"],
     )
     if not native.glob([_PHOTO]):
         return
     native.export_file(name = "b24-source", src = _PHOTO, mode = "reference")
     review_runner("b24_warp_probe", [
         ":b24_study",
-        "//products/perceptual-grade-dctl/tests:b24_support",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:b24_support",
     ])
     generate(
         name = "b24-warp-probe",

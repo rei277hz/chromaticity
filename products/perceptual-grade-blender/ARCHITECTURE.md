@@ -2,9 +2,9 @@
 
 ## Runtime Ownership
 
-The [LUT-fit reference](../../libraries/perceptual-grade-lut-fit/src/a02_reference.py)
-defines A02_1000. Buck packages the matching [slider specification](../../libraries/perceptual-grade-lut-fit/src/a02_spec.py)
-as `kernel/a02_spec.py`. The [kernel](docs/kernel/README.md) derives parameters
+The [LUT-fit reference](../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py)
+defines PG 0.1. Buck packages the matching [slider specification](../../libraries/perceptual-grade-lut-fit/src/pg01_spec.py)
+as `kernel/pg01_spec.py`. The [kernel](docs/kernel/README.md) derives parameters
 from a snapshot of authored Grade settings. The node owns Output and applies
 it after the open Grade or Stack. The extension can run independently of
 the fitter and its training data.

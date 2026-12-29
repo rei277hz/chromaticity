@@ -1,0 +1,48 @@
+
+// All six anchors rotate the input hue and trim the following half-sector.
+// The exposure field is sampled separately, on the final hue.
+typedef struct {
+    float hue, density, ev, midpointHue, midpointDensity;
+} PGAnchor;
+
+__DEVICE__ int pg_inside(float x, float low, float high) {
+    return x >= low && x <= high;
+}
+
+__DEVICE__ float pg_maximum(float3 v) {
+    return _fmaxf(_fabs(v.x), _fmaxf(_fabs(v.y), _fabs(v.z)));
+}
+
+__DEVICE__ float pg_hypot(float a, float b) {
+    float scale = _fmaxf(_fabs(a), _fabs(b));
+    if (scale == 0.0f) return 0.0f;
+    a /= scale;
+    b /= scale;
+    return scale * _sqrtf(a*a + b*b);
+}
+
+__DEVICE__ float pg_harmonic(float a, float b) {
+    return 2.0f * a * b / (a + b);
+}
+
+// A unit-height monotone rational quadratic shared by Tone and Warp.
+// d is the secant, l and r the endpoint derivatives in native units.
+__DEVICE__ float pg_rational(float t, float d, float l, float r) {
+    float u = 1.0f - t;
+    return t * (d*t + l*u) / (d*(t*t + u*u) + (l+r)*t*u);
+}
+
+__DEVICE__ float pg_inverse_rational(float y, float d, float l, float r) {
+    // Solve in t/(1-t). The discriminant is a sum of positive terms.
+    if (y <= 0.0f) return 0.0f;
+    if (y >= 1.0f) return 1.0f;
+    float v = 1.0f - y;
+    float b = l*v - r*y;
+    float root = _sqrtf(b*b + 4.0f*d*d*y*v);
+    if (b >= 0.0f) return (2.0f*d*y) / (2.0f*d*y + root + b);
+    return (root - b) / (root - b + 2.0f*d*v);
+}
+
+__DEVICE__ float3 pg_error_color() {
+    return color_rgb_xyz(make_float3(1.0f, 0.0f, 1.0f));
+}

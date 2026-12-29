@@ -76,7 +76,7 @@ def bake_in_space(scene, space, index):
     tree.nodes.clear()
     grade = nodes.create_node(tree)
     grade.pg_grade = nodes._make_grade()
-    grade.limit_to_gamut = False
+    grade.clip_negative = False
     source = tree.nodes.new("ShaderNodeTexImage")
     source.image, expected = source_image(f"Working-space Bake Source {index}")
     tree.links.new(source.outputs["Color"], grade.inputs["Color"])
