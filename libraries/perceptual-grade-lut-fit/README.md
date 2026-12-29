@@ -1,16 +1,1041 @@
 # Perceptual Grade LUT fitter
 
-The standard fit model is [A02 with 1,000-nit Shared Highlights](#a02-with-1000-nit-shared-highlights).
-Import `A02_FINAL` from `a02_final` through the `:a02_final` Buck library.
-The control studies fit Perceptual Grade to per-pixel grades from other
-applications. Validation uses nine looks, each fitted with photographic
-and uniform weights. Run Buck2
-commands from the repository root.
+**Use T17 with B22 Original Output and the 100-scene photographic weights for new fits.**
+The [Resolve DCTL](../../products/perceptual-grade-dctl/README.md) and
+[JAX model](src/b22_model.py) share a fixed half-power shoulder and a
+Density ray that preserves the sign of `J_A`. Blender and the LUT Editor use the
+[A02 evaluator](#evaluate-the-reference-grade).
+
+**Earlier results are historical.** B24-C2 used the current weights with a
+different Output model. Other studies also used different objectives or
+weights. Refit both sides on the same current inputs before comparing
+losses. The previous profiles, studies, settings and blind-review scores
+remain available for replay. The B21 review informed the design choice
+without contributing votes to the fitting objective.
+
+## B26 · Open XYZ regression and continuous search
+
+Use the same nine graded chart returns as B25, at both resolutions.
+The three targets run remotely. The study includes the first two.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only //libraries/perceptual-grade-lut-fit:b26-attribution --show-output
+buck2 --isolation-dir b21 build --remote-only //libraries/perceptual-grade-lut-fit:b26-search --show-output
+buck2 --isolation-dir b21 build --remote-only //libraries/perceptual-grade-lut-fit:b26-study --show-output
+```
+
+* **Attribution** compares continuous B25 with the matched A02_1000
+  refit. It decomposes UCS error into lightness, chroma and hue, checks
+  shared color coverage and replays every saved start. The factorial
+  comparison refits 16 combinations of Tone law, landmarks, regional
+  color controls and the A02 Grade shoulder. Four more refits restore
+  one landmark group at a time. Separate diagnostics isolate Warp
+  Exposure and Neutral Protection in both models. A transferred fit
+  tests the response penalty on the same starting settings. None of
+  those diagnostics can become a scored candidate.
+* **Search** places 14 continuous landmarks on the 5219 and 8547
+  training halves. The trained layout is shared. Both grades then
+  restart from reset and the same three exposure offsets as B25. Each
+  start gets up to 200 steps. A single design must lower photo-weighted
+  UCS MSE on both grades on both the 256 holdout and 512 chart. The
+  ranking minimizes the worst percentage change from A02_1000, then
+  the mean, then the number of controls. See `summary.md` for the
+  eligibility checks, raw scores and uniform replay.
+* **Study** replays the winner on the original error strata, freezes its
+  landmarks and fits seven separate ACES grades with B22 Original Output.
+  This last comparison cannot change the Open XYZ winner. If no design
+  passes, the study skips these two follow-ups. Open `comparison.html`
+  offline to inspect the fitted Tone, global chroma gain and Warp curves.
+  The `[plot]`, `[summary]` and `[result]` subtargets provide the HTML,
+  Markdown and JSON individually.
+
+Warp Neutral Protection is the ratio of chroma to absolute lightness
+where a sector's exposure has half effect. For normalized solver input
+`u`, B25 decodes it as `0.008 × (1.5 / 0.008)^u`. The precision variant
+uses `u²` in the exponent. The physical range and the pixel operation
+stay the same, while the optimizer's steps and travel cost change.
+The exposure variant restores the A02 Warp Exposure range.
+
+Both evaluation charts have informed design exploration. The comparison
+measures performance on these charts and grades. It is not a blind test
+of generalization. B26 leaves the production models and rounded constants
+unchanged.
+
+### What the B26 experiment found
+
+**Precision** won the four-way Open XYZ comparison. It retains the
+60-control B25 pipeline. At the original continuous B25 landmarks, the
+solver change by itself moved 8547 holdout error from 5.3750 to 3.6928
+against 4.2627 for A02_1000. New landmarks were useful for balancing
+the four scores. The original travel cost penalized a good 8547 solution
+heavily because the solver placed Neutral Protection too close to its
+lower limit. The fixed-layout and warm-transfer diagnostics measure
+these effects separately.
+
+The result has three important qualifications.
+
+* Only one of the four 8547 starts for Precision won on both charts.
+  Precision Exposure did so on all four. The latter trades a smaller
+  worst-case gain for more consistent fits through a narrower Warp
+  Exposure range.
+* Both Precision fits put Neutral Protection near 0.013. This leaves
+  about 0.34% of its linear physical range below the setting and only
+  3.2–3.5% of its measured two-sided UCS response. The 5% gate applies
+  to newly added saturation controls. It excluded Precision Knee even
+  though its four photo-weighted results were strong.
+* The selected landmarks regressed on all seven ACES display grades.
+  Mean photo-weighted errors rose 44.85% on holdout and 21.21% on the
+  512 chart. Three fits reached maximum Output Knee and one reached
+  maximum Output Density. Keep the Open XYZ layout experimental.
+
+The `b26_page_tests` target exercises the complete study offline in
+Chromium. The `b26_plot_tests` target uses a small standalone fixture.
+
+### B26 Precision trained on all nine grades
+
+```sh
+buck2 --isolation-dir b21 build --remote-only //libraries/perceptual-grade-lut-fit:b26-nine-study --show-output
+```
+
+This experiment fixes the Precision design before fitting. The two Open
+XYZ and seven ACES grades jointly determine one set of 14 continuous
+landmarks. Each grade contributes its training loss divided by its B22
+pilot loss, plus Grade travel cost. The fit uses the same four starting
+layouts, 100-step limit, Precision coordinates and geometry checks as
+the two-grade search. The training objective selects the layout.
+
+With the layout frozen, each grade gets four fresh starts of up to 200
+steps. Only ACES uses the three Output controls. The report compares
+each winner with the matched A02_1000 refit on the 256 holdout and 512
+chart using the tracked 100-scene profile. The group scores average
+per-grade percentage changes. Uniform scores use the same settings.
+`[summary]` provides the tables and `[result]` includes the placement
+trials, frozen settings, input identities and Grade inverse checks.
+
+The nine-grade fit beat A02_1000 on both charts for 8547 alone and
+8547 with 2383 at zero exposure offset. The table gives mean changes
+in photo-weighted UCS MSE relative to A02_1000.
+
+| Grades | Holdout | 512 chart |
+|---|---:|---:|
+| Open XYZ | −9.70% | −7.23% |
+| ACES | +39.35% | +23.20% |
+| All nine | +28.45% | +16.44% |
+
+All four placement starts and all 36 Grade starts reached their step
+limits. The chosen layout passed the landmark and Grade inverse checks.
+Every ACES fit reached at least one Output limit. Density reached its
+maximum five times and its minimum once. Knee reached its maximum twice
+and its minimum once. The results leave the production layout unchanged.
+
+### B26 Precision with OpenDRT v1.1.0
+
+```sh
+buck2 --isolation-dir b21 build --remote-only //libraries/perceptual-grade-lut-fit:b26-opendrt-study --show-output
+```
+
+This study changes the display transform on the prediction side. Each
+model sends its own signed, scene-linear AP1 Output to OpenDRT Standard
+at 100 nits. The seven display-linear XYZ targets, Rec.709 masks and
+100-scene profile are identical across views. The two Open XYZ grades
+bypass Output and both display transforms. In the JSON, `mode: "aces"`
+identifies the historical display data and control domain. The `view`
+field identifies the OpenDRT runs.
+
+Both A02_1000 and B26 use four fresh starts of up to 200 steps per
+display grade. They share a B22 training pilot recalibrated under OpenDRT
+for that grade. The fixed run keeps the ACES-trained B26 landmarks and
+Open XYZ fits. The retrained run places all 14 continuous landmarks
+jointly on nine grades from four starts of up to 100 steps, checks all
+starts for boundary contact and refits every grade. Both runs select
+settings on training data alone and replay them with photographic and
+uniform weights.
+
+The differentiable implementation in `src/b26_opendrt.py` adapts Jed
+Smith's [OpenDRT v1.1.0](https://github.com/jedypod/open-display-transform/releases/tag/v1.1.0)
+under GPLv3. It scores linear Rec.709 before encoding. The CPU host
+compiles the pinned release DCTL, decodes its Rec.1886 signal with
+power 2.4 and scores it independently. Every OpenDRT winner must agree
+within 0.1% relative MSE on each split and weighting. The `[summary]`
+subtarget provides the comparisons. The `[result]` subtarget includes
+the scores, host checks, placements, settings and control audits.
+
+On the seven display grades, switching views with B26 landmarks held
+fixed reduced mean photographic UCS MSE by 33.42% on holdout and 27.51%
+on the 512 chart. After retraining, B26 improved on its ACES scores on
+both charts for all seven grades. The comparison with A02_1000 depends
+on the chart. Each row below averages per-grade percentage changes
+relative to A02_1000 using the same view. Negative values favor B26.
+
+| B26 layout and view | Display holdout | Display 512 | All nine holdout | All nine 512 |
+|---|---:|---:|---:|---:|
+| Original, ACES 2.0 | +39.35% | +23.20% | +28.45% | +16.44% |
+| Fixed, OpenDRT | +3.44% | −5.83% | +0.52% | −6.14% |
+| Retrained, OpenDRT | +5.05% | −8.82% | +1.58% | −8.24% |
+
+Retrained B26 beat A02_1000 on both charts for two display grades,
+8547 with 2383 at zero offset and at −1/+1 EV. The largest remaining
+holdout loss was 2383 alone (+37.43%). All B26 placement and Grade
+starts reached their step limits. The selected OpenDRT layout had peak
+curvature 12.972 against a limit of 15, with no landmark contacts,
+Grade endpoints or Grade inverse failures. Output hit two limits, both
+Density maxima, down from nine contacts under ACES. The largest host
+replay discrepancy was 0.000044%. These results are exploratory and
+leave the production models unchanged.
+
+### B26 Precision landmark rounding
+
+This run keeps T17, B22 Original Output and Precision's finer optimizer
+coordinates for Warp Neutral Protection. The seven display grades use
+OpenDRT v1.1.0 Standard. Both Open XYZ grades bypass Output and OpenDRT.
+The 100-scene profile, target masks, B22 pilot normalization and 0.008
+Grade travel penalty match the shorter OpenDRT study above. The earlier
+scores are historical. The comparison here refits A02_1000 from scratch.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only --show-output \
+  //libraries/perceptual-grade-lut-fit:b26-round-study \
+  //libraries/perceptual-grade-lut-fit:b26-round-sensitivity
+```
+
+* Four starts of up to 300 joint steps place the 14 independent landmarks
+  on training data. Any contact with a search bound requires widening
+  and retrying all four starts before the grid search. Unresolved
+  contacts block the search.
+* The two B25 grids below each use 1,024 weighted training samples per
+  grade, two grouped sweeps retaining eight layouts and 30 warm adjustment
+  steps. The shortlist includes exact 18% grey and 1,000-nit alternatives.
+* Every finalist, continuous B26 and A02_1000 gets four fresh starts per
+  grade of up to 500 steps. Each grade keeps the best penalized training
+  objective. Reported changes use unpenalized UCS MSE.
+* `:b26-round-decision` uses the photographic 256 holdout. Allow a mean
+  increase of at most 2% and a worst grade increase of at most 10% versus
+  continuous B26. Each grade contributes one percentage change. Require
+  interior landmarks, no blocked or non-default Grade endpoints, valid
+  Warp and Tone, neutral reset, signed open inversion and single-bowed
+  C² regional ramps with peak curvature at most 15 on the unblended axis.
+  Within one percentage point of the best passing mean, prefer fewer
+  active non-default Output endpoints, fewer fine ticks, more exact
+  anchors, lower mean error and then layout code.
+* If no candidate passes, `:b26-round-refined-study` runs one further
+  search around the two closest rejected layouts using ⅛ EV, 2.5 J_A and
+  0.0125 ticks. A failed 512 signed inverse blocks export of the chosen
+  layout without reopening selection.
+
+The study exposes `[summary]`, `[result]` and `[selected]`. Frozen 512
+scores and all uniform scores are descriptive. Every reported OpenDRT
+score must agree with the compiled DCTL host within 0.1% relative MSE.
+The study's one-tick estimates use sampled training colors before refits.
+`:b26-round-sensitivity[summary]` measures each eligible move on the full
+training set with the final controls, source nits and Black lift fixed.
+
+#### Frozen layout B26-003
+
+All four initial placements were interior. All six rounded layouts
+passed the 256 checks. B26-003 had both the lowest mean error and the
+fewest active Output endpoints. Its largest loss against continuous B26
+was +1.65% on 5219 with 2383 at −1/+1 EV. No refinement was needed.
+
+| Landmark | Continuous | Frozen |
+|---|---:|---:|
+| Tone Low Midtones, Midtones, Peak | −8.3457, −1.8601, +0.5329 EV | −8.5, −2, +0.5 EV |
+| Toning Shadows, Low Midtones, Midtones, Highlights | −9.5430, −4.1722, −0.9497, +2.4779 EV | −9.5, −4.25, −1, +2.5 EV |
+| Black Level endpoint | 51.816 J_A | 55 J_A |
+| Saturation Contrast pivot | 0.41884 | 0.45 |
+| Regional Saturation heights | 0.07731, 0.33393, 0.53179, 0.69593 | 0.075, 0.325, 0.525, 0.7 |
+| Regional Saturation peak | +6.008 EV | 1,000 nits |
+
+EV is relative to 203 nits. The normalized final height stays at 1.
+The regional peak moved far from its continuous fit. With the winning
+controls held fixed, its neighboring +2 and +2.5 EV choices changed the
+full training error by only −0.08% and +0.05%. Tone Midtones was much
+more sensitive. Moving it half a stop without refitting increased error
+by 501% downward and 656% upward.
+
+Each row gives B26-003's mean change in photographic UCS MSE. Negative
+values favor B26-003. Both charts have informed previous model design.
+
+| Reference | Grades | 256 holdout | 512 replay |
+|---|---|---:|---:|
+| Continuous B26 | All nine | −0.98% | −2.84% |
+| A02_1000 | All nine | +0.24% | −11.37% |
+| A02_1000 | Open XYZ | −5.06% | −10.69% |
+| A02_1000 | OpenDRT | +1.76% | −11.56% |
+
+B26-003 beat A02_1000 on four of nine holdouts and seven of nine 512
+replays. The biggest holdout regression was 2383 alone (+24.96%).
+Open 5219 regressed on both charts (+8.25% and +10.25%), while open
+8547 improved on both (−18.37% and −31.64%). Relative to continuous
+B26, the uniform 512 mean rose 1.22%. All four placement seeds and
+21 of 36 Grade starts for B26-003 reached their iteration limits.
+Omitting one start increased holdout error by up to 0.64% on average,
+with a worst individual increase of 5.78%. The study establishes
+a usable rounded layout without establishing a global minimum.
+
+There were zero Grade endpoints, blocked edits or signed inverse
+failures. Warp Neutral Protection came within 5% of its minimum on
+three grades. Output Density reached its maximum three times and Knee
+once. Regional curvature peaked at 11.652, with no detected overshoot
+or reversed bend. The largest discrepancy in OpenDRT host scores across
+the study was 0.000055%.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only --show-output \
+  '//libraries/perceptual-grade-lut-fit:b26-round-freeze[spec]'
+buck2 --isolation-dir b21 test --remote-only //libraries/perceptual-grade-lut-fit:b26_spec_tests
+```
+
+`src/b26_spec.py` is the generated landmark record. The test compares it
+byte for byte with the export and reconstructs all nine sets of physical
+controls. Use `b26_frozen.design()` for the accepted LUT-fit model. Neither
+module feeds back into the original rounding search. Blender and DCTL
+remain unchanged.
+
+### B26 highlight anchor study
+
+The Tone destination sets the output brightness at a fitted input. Beyond
+the last anchor the curve continues along its tangent in J_A. In B26-003,
+the final destination is 287.09 equivalent nits, but the fitted source on
+open 8547 is about 6,460 nits. This experiment asks whether moving the
+destination up, or keeping it and adding an independent Peak input,
+improves the fit. Toning Highlights sets the upper color landmark.
+
+Each row below repeats with Toning Low Midtones at −4.5, −4.25 and −4 EV,
+in that order. EV is relative to 203 nits. Layout 1 reproduces B26-003.
+The other frozen landmarks, including Regional Saturation at 1,000 nits,
+stay fixed.
+
+| Layout IDs | Upper Tone destinations (nits) | Toning Highlights (nits) |
+|---|---:|---:|
+| 0–2 | 287.09 | 1,148.34 |
+| 3–5 | 406 | 1,148.34 |
+| 6–8 | 574.17 | 1,148.34 |
+| 9–11 | 812 | 1,148.34 |
+| 12–14 | 1,000 | 1,148.34 |
+| 15–17 | 1,000 | 1,000 |
+| 18–20 | 287.09 and 1,000 | 1,148.34 |
+| 21–23 | 287.09 and 1,000 | 1,000 |
+
+Dual Tone adds one slider for 61 open Grade controls and 64 with Output.
+It preserves T17's geometric tangent at White, uses a positive PCHIP
+tangent at Highlights and continues with the last secant after Peak.
+The rational quadratic intervals retain their algebraic inverse. Each
+input resets to its destination. The source pair must stay ordered with
+at least 0.1 J_A between them and a 10,000-nit ceiling. The travel audit
+holds the other physical input fixed while measuring the available EV
+range on either side.
+
+The screen runs two starts of up to 100 steps per grade on the same nine
+grades and 100-scene profile as the rounding study. Confirmation uses
+four starts of up to 500 steps, reusing the checked full B26-003 fits.
+It covers layouts 0–2, 12–17 and 21–23, the strongest screen result in
+each family, the best half-stop single and the matching 1,000-nit single
+for the strongest dual. A layout appears once even if picked several ways.
+
+Use the rounding study's 256 gates against continuous B26. A dual must
+also lower the equal-grade mean photographic holdout error by at least
+2% versus the best passing single, with no individual loss above 10%
+and no increase in active Output endpoints. Within one percentage point
+of the lowest passing mean, prefer fewer sliders, half stops and shared
+1,000-nit landmarks if the counts of Output hits, near-limit Grade and
+near-limit Output settings are each no higher. Uniform and 512 errors
+are descriptive. A signed 512 inverse failure can veto the result.
+The study makes a recommendation and leaves `src/b26_spec.py` unchanged.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only --show-output \
+  //libraries/perceptual-grade-lut-fit:b26-anchor-screen \
+  //libraries/perceptual-grade-lut-fit:b26-anchor-study \
+  '//libraries/perceptual-grade-lut-fit:b26-anchor-plot[plot]'
+buck2 --isolation-dir b21 test --remote-only \
+  //libraries/perceptual-grade-lut-fit:b26_anchor_page_tests
+```
+
+The screen and study expose `[summary]` and `[result]`. Open
+`comparison.html` offline to compare grades, curves, slopes and travel.
+Peak curvature samples each upper interval at 1,025 positions with
+White normalized to 1 on both axes. The input responses use 2,049
+uniform J_A samples from White to 10,000 equivalent nits. Independence
+is one minus the squared cosine between the two derivative vectors.
+It measures how much of one edit the other cannot reproduce locally.
+Highlight errors instead use the original scene XYZ Y × 203 on supported
+chart colors. The subsets above 203 and 1,000 nits overlap. Their mass
+and sample counts appear alongside the scores.
+
+#### Results
+
+All 20 layouts use the same 100-scene photographic weights. The first
+four score columns show the mean and worst per-grade change in UCS MSE
+against B26-003. The next two show the mean against the matched
+A02_1000 refit. Each grade has equal weight. Positive values indicate
+regressions. The worst grade can differ between the 256 holdout and
+512 replay.
+
+White Contrast adjusts the slope at 203 nits with a single 1,000-nit
+Tone destination. Each White Contrast row follows its matched single.
+
+| ID | Tone design | Tone (nits) | Toning high (nits) | Toning Low (EV) | Mean 256 | Mean 512 | Worst 256 | Worst 512 | vs A02_1000 256 | vs A02_1000 512 | Active Output hits |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | B26-003 | 287.09 | 1,148.34 | −4.25 | 0.00% | 0.00% | 0.00% | 0.00% | +0.24% | −11.37% | 4 |
+| 0 | Single | 287.09 | 1,148.34 | −4.5 | −0.54% | −0.42% | +4.92% | +3.40% | −0.23% | −11.37% | 4 |
+| 2 | Single | 287.09 | 1,148.34 | −4 | +1.16% | −1.41% | +7.44% | +2.41% | +1.59% | −12.80% | 5 |
+| 3 | Single | 406 | 1,148.34 | −4.5 | −1.03% | +0.62% | +4.87% | +14.08% | −0.74% | −10.78% | 5 |
+| 12 | Single | 1,000 | 1,148.34 | −4.5 | +5.91% | +5.08% | +47.70% | +47.89% | +5.13% | −6.83% | 5 |
+| 24 | White Contrast | 1,000 | 1,148.34 | −4.5 | −0.33% | +0.23% | +4.78% | +3.56% | −0.29% | −10.92% | 4 |
+| 13 | Single | 1,000 | 1,148.34 | −4.25 | +5.24% | +10.45% | +38.19% | +79.68% | +4.60% | −2.62% | 4 |
+| 25 | White Contrast | 1,000 | 1,148.34 | −4.25 | +0.81% | +3.17% | +5.00% | +12.94% | +0.90% | −8.87% | 4 |
+| 14 | Single | 1,000 | 1,148.34 | −4 | +4.98% | +2.00% | +21.68% | +21.48% | +4.64% | −9.60% | 3 |
+| 26 | White Contrast | 1,000 | 1,148.34 | −4 | +0.67% | −1.21% | +5.30% | +6.04% | +0.75% | −12.33% | 4 |
+| 15 | Single | 1,000 | 1,000 | −4.5 | +5.70% | +5.45% | +47.69% | +47.87% | +4.91% | −6.30% | 4 |
+| 27 | White Contrast | 1,000 | 1,000 | −4.5 | +0.05% | −0.83% | +4.77% | +3.17% | +0.16% | −11.83% | 6 |
+| 16 | Single | 1,000 | 1,000 | −4.25 | +4.07% | +7.96% | +31.30% | +57.98% | +3.45% | −4.71% | 3 |
+| 28 | White Contrast | 1,000 | 1,000 | −4.25 | −0.24% | −0.19% | +3.86% | +5.45% | −0.21% | −11.65% | 5 |
+| 17 | Single | 1,000 | 1,000 | −4 | +8.09% | +5.11% | +48.61% | +47.86% | +7.35% | −7.18% | 4 |
+| 29 | White Contrast | 1,000 | 1,000 | −4 | +1.09% | −0.20% | +7.35% | +4.95% | +1.20% | −11.49% | 5 |
+| 18 | Dual | 287.09 and 1,000 | 1,148.34 | −4.5 | −0.99% | −1.16% | +4.81% | +3.08% | −0.76% | −11.84% | 4 |
+| 21 | Dual | 287.09 and 1,000 | 1,000 | −4.5 | −1.33% | −0.60% | +4.82% | +6.60% | −1.12% | −11.69% | 4 |
+| 22 | Dual | 287.09 and 1,000 | 1,000 | −4.25 | −1.05% | −1.11% | +2.27% | +4.09% | −0.85% | −12.18% | 5 |
+| 23 | Dual | 287.09 and 1,000 | 1,000 | −4 | +0.21% | −1.12% | +7.35% | +3.24% | +0.49% | −12.45% | 4 |
+
+Layout 0 won the travel tie-break. It changes only Toning Low Midtones.
+Its gain over B26-003 is small compared with the 0.96% change in mean
+holdout error seen when omitting a start. Layout 3 had the lowest error
+among the singles. Layout 21 improved on it by 0.30%, below the 2% gate.
+On open 8547, layout 21 left just 1.40% of the Peak range above its
+setting. Its highlight curvature reached 4.57 and its terminal slope was
+1.26, compared with 0.50 and 0.054 for B26-003. The extra input allowed
+a steep rise at the top of a long, strongly compressed interval.
+
+With Low at −4.25 EV, moving only the Tone destination to 1,000 nits
+raised holdout error by 38.19% on 8547 with 2383 at zero offset. Moving
+Toning Highlights to 1,000 nits as well reduced that loss to 31.30%.
+Adding White Contrast reduced that loss to 2.48%. All six 1,000-nit
+singles with automatic White slope failed both accuracy gates. All
+20 layouts passed the signed inverse and Grade travel checks.
+
+#### White Contrast at 203 nits
+
+Layouts 24–29 repeat 12–17 with a third contrast control and no added
+point. The existing Shadow and Midtone Contrast controls edit the
+tangents at Low Midtones and Midtones. White Contrast multiplies the
+geometric mean of the secants on either side of White by `2^stops`,
+over the same −3 to +3 stop range. Zero recovers the original single.
+Increasing the slope lowers the curve just below White and raises it
+just above White. White remains at 203 nits, and the next destination
+is 1,000 nits. The tail keeps its original slope for fixed input settings.
+
+Each layout goes directly to the same four-start confirmation. The
+61st Grade control must earn the same 2% gain as the dual-input design.
+The merged viewer opens on the lowest-error White Contrast layout with
+its matched single and B26-003. The recommendation appears separately.
+
+White Contrast reduced mean photographic error on both charts in all
+six matched comparisons. The best White Contrast fit on the 256 holdout
+was layout 24. Its error was still 0.71% higher than layout 3, the best
+passing single. Layout 0 remains the recommendation. Results below use
+the same nine-grade mean, with each comparison calculated per grade.
+
+| White Contrast vs single | Toning high (nits) | Toning Low (EV) | 256 holdout | 512 replay |
+|---|---:|---:|---:|---:|
+| 24 vs 12 | 1,148.34 | −4.5 | −4.63% | −2.96% |
+| 25 vs 13 | 1,148.34 | −4.25 | −3.35% | −3.99% |
+| 26 vs 14 | 1,148.34 | −4 | −3.85% | −2.54% |
+| 27 vs 15 | 1,000 | −4.5 | −3.99% | −4.41% |
+| 28 vs 16 | 1,000 | −4.25 | −3.48% | −5.31% |
+| 29 vs 17 | 1,000 | −4 | −5.34% | −3.57% |
+
+For the shared 1,000-nit layout with Low at −4.25 EV, the 8547 plus
+2383 grade at zero offset used −2.31 stops of White Contrast. Its
+fitted White slope fell from 0.439 to 0.089. This reduced the holdout
+loss against B26-003 from +31.30% to +2.48%. Open 5219 used +0.51
+stops. Across the six layouts the smallest remaining White Contrast
+travel was 11.5%. There were no blocked Grade edits, non-default Grade
+endpoints or signed inverse failures. Output still hit four to six
+endpoints per layout. Between 18 and 27 of each layout's 36 starts
+reached the 500-step limit.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only --show-output \
+  //libraries/perceptual-grade-lut-fit:b26-white-study \
+  '//libraries/perceptual-grade-lut-fit:b26-white-plot[plot]'
+buck2 --isolation-dir b21 test --remote-only \
+  //libraries/perceptual-grade-lut-fit:b26_white_tests \
+  //libraries/perceptual-grade-lut-fit:b26_white_report_tests \
+  //libraries/perceptual-grade-lut-fit:b26_white_page_tests
+```
+
+## B25 · Photographic landmarks
+
+The study keeps T17 and the signed, shared Density ray of B22 Original.
+It fits one layout across two open XYZ and seven ACES grades using the
+tracked 100-scene profile. Each grade has independent controls. White
+stays at 203 nits. Tone, Toning and Regional Saturation can share a
+rounded number by coincidence. None of their positions are tied.
+
+| Independent constants | Count | Primary grid | Finer grid |
+|---|---:|---:|---:|
+| Tone destinations | 3 | ½ EV | ¼ EV |
+| Toning positions | 4 | ½ EV | ¼ EV |
+| Regional Saturation peak | 1 | ½ EV | ¼ EV |
+| Black Level endpoint | 1 | 5 J_A | 5 J_A |
+| Saturation Contrast pivot | 1 | 0.05 | 0.025 |
+| Regional Saturation heights | 4 | 0.05 | 0.025 |
+
+EV is measured relative to White. Exact 18% grey and 1,000 nits are
+additional choices. The normalized upper endpoint is 1. The independent
+regional peak must keep the lightness axis increasing without activating
+JAX's extra secant correction. This keeps White at 0.8 in both engines.
+
+Use the nine matching chart returns in both resolutions. The model and
+grid tests can also run without the private grades.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b25-study --out buck-out/b25-study
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b25_model_tests \
+  //libraries/perceptual-grade-lut-fit:b25_grid_tests //libraries/perceptual-grade-lut-fit:b25_audit_tests \
+  //libraries/perceptual-grade-lut-fit:b25_continuous_tests //libraries/perceptual-grade-lut-fit:b25_a02_tests \
+  //libraries/perceptual-grade-lut-fit:b25_report_tests
+```
+
+The training split supplies the B22 pilot denominators and starting
+controls. Four deterministic placements each allow 100 joint iterations.
+If any of the four finishes on a search bound, widen the affected range
+within the model's valid domain and rerun all four before rounding.
+Their objective averages nine ratios of photographic mean squared ΔE to
+the corresponding pilot, with the existing 0.008 Grade travel cost and
+a soft regional curvature cost. The discrete search uses 1,024 weighted
+training colors per grade, two grouped sweeps, eight retained layouts
+and 30 warm iterations. The shortlist includes nearest feasible snaps,
+grouped alternatives and exact photographic anchors.
+
+Refit A02_1000, the best continuous placement and up to six rounded
+layouts from four matched starts per grade for up to 200 steps on the
+full supported training split. All layouts use the tracked 100-scene
+profile. The fitted controls minimize penalized training loss. A02_1000
+uses the same endpoint cost scale, with the display starts adapted to its
+own compression controls. Reports show raw errors. Only **A02_1000**
+serves as a comparison baseline. On the 256 holdout, allow increases up to 5% in
+the equal-grade mean of paired relative errors and 20% for the worst
+single grade. Among eligible layouts within one percentage point of
+the best mean, prefer fewer fine ticks, then more photographic anchors.
+
+Disqualify blocked or non-default Grade endpoints. Report active Output
+stops separately and ignore Knee and Density while Strength is zero.
+Require positive Tone secants and derivatives, valid Warp sectors, a
+neutral reset and successful signed open round trips. Regional guides
+must keep a single bend direction within each interval. Require shadow
+half-widths of at least 0.05, highlight half-widths of at least 0.10 and
+full-strength regional curvature at most 15.
+
+`:b25-decision` has no 512-chart inputs. The independent validation and
+uniform scores replay the same settings and have no influence on selection.
+`summary.md` reports the comparisons. `result.json` contains settings,
+paired losses, start dependence, travel, low Tone curvature and two-sided
+landmark probes. `selected.json` records the winner and all nine settings.
+If the first round has no passing layout, run `:b25-refined-study` once.
+It searches around the two closest candidates at ⅛ EV, 2.5 J_A and
+0.0125. If both rounds fail, retain B22 Original. The corresponding
+`-freeze[spec]` target only exports an accepted layout.
+
+### B25 Follow · One-control saturation experiment
+
+`b25-follow-study` tests the exact A02 Color Follows Contrast gain on
+T17's local logarithmic brightness slope. Follow runs just after Tone and
+preserves signed H–K brightness. The experiment removes Shadow and
+Highlight Saturation and their five landmark constants. T17 Tone and
+B22 Original Output keep their existing formulas.
+
+The first fit uses the continuous B25 landmarks. A second fit starts at
+the same layout and searches the nine remaining independent positions
+from four starts. Every placement start must finish in the interior.
+Search bounds with room to widen trigger a repeat of all four starts.
+The study reports any remaining bound and omits the unselected refit.
+Each reported layout uses four fresh per-Grade starts of up to 200 steps.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b25-follow-study --show-output
+```
+
+`summary.md` reports paired errors against A02_1000 under the tracked
+100-scene weights. The independent 512 and uniform scores replay frozen
+controls. `follow.html` shows the result of Follow alone for three
+incoming saturation levels. Curvature reversals and slope jumps are
+diagnostics for future UI work. This target has no release or rounding
+effects.
+
+### B25 unified saturation curve
+
+`b25-saturation-study` keeps the original continuous B25 landmarks,
+including those for Shadow and Highlight Saturation. It compares the
+original global controls, the legacy curve with an editable pivot, and a
+rational curve with Gain, Contrast, and Pivot. The rational curve has one
+variant that holds signed J_A fixed and one that holds H–K brightness
+fixed. Both preserve hue. The regional edit retains its original
+lightness behavior and uses the active global curve in saturation-ratio
+space. Tone, Warp, Toning, and B22 Output retain their formulas.
+
+The rational variants keep B25's ±3-stop Gain range and use ±2 stops
+for Contrast. The Pivot specifies where the curve crosses the uniform
+Gain line. All three variants with an editable Pivot start at the
+original B25 value and use the same exposure starts. The Pivot range
+on the normalized saturation axis is 0.025–0.95. The rational mapping
+is smooth along chroma at fixed nonzero J_A. The dependence on the
+magnitude of J_A can still create a cusp across zero lightness.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b25-saturation-study --show-output
+```
+
+The study fits both open XYZ grades with four starts of up to 200 steps
+and the tracked 100-scene photo weights. It selects settings on the
+256-chart training split, then scores the 256 holdout and the independent
+512 chart against the refreshed A02_1000 baseline. `summary.md` gives
+the scores, incoming photographic weight by saturation, and measured
+control response. `saturation.html` shows the frozen curves.
+`result.json` contains the full data. The study changes no
+release controls, landmarks, or rounding decisions.
+
+### B25 saturation Lift, Gamma, and Gain
+
+`b25-lgg-study` tests three overlapping global controls on incoming
+saturation. Lift sets the chroma slope at neutral, Gamma sets it at
+normalized saturation 0.15, and Gain sets it at 0.45 and above. Each
+control spans ±3 stops. The slopes blend linearly between those
+positions. The resulting chroma curve has a continuous tangent and a
+closed-form inverse. It preserves hue and signed J_A, including at the
+zero-lightness rim. Shadow and Highlight Saturation retain their
+existing lightness behavior and use the new curve in their own forward
+and inverse mapping.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b25-lgg-study --show-output
+```
+
+The study shares the two open XYZ grades, frozen continuous B25
+landmarks, exposure starts, 100-scene training weights, and A02_1000
+reference of the unified saturation study. The report compares the
+256 holdout and independent 512 chart, plots the fitted curve and each
+slider's response, and reports weighted overlap and remaining travel.
+Blender, DCTL, and release settings are unchanged.
+
+### A02_1000 effective saturation
+
+`b25-effective-saturation-study` replays the A02_1000, original B25 and
+B25 LGG training winners from `b25-lgg-study` on both open XYZ grades.
+It uses the same tracked 100-scene weights. It introduces no new Grade
+fits, landmark searches or product changes.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only //libraries/perceptual-grade-lut-fit:b25-effective-saturation-study --show-output
+```
+
+Open `saturation.html` offline to compare the three A02 stages, the three
+models on identical rays, or the A02 response at seven lightness levels.
+The guide marks the incoming saturation that reaches the fitted Knee
+after Contrast and Gain. The strips show the distribution entering A02
+across all lightnesses. Select a replay to break down its error by
+saturation, compression onset, lightness or hue.
+
+`summary.md` explains the two different gain shapes, the reversal on
+8547 between the 256 holdout and independent 512 chart, and the design
+implications. `result.json` includes the frozen settings, input fingerprints,
+sampled curves, projection knots and joint error contributions. The
+corresponding Buck2 subtargets are `[plot]`, `[summary]` and `[result]`.
+
+The study disables Contrast, Gain, compression, compression Slope, Follow
+and the full global stage in separate frozen replays. A weighted isotonic
+regression on the 256 training split approximates A02 output saturation
+from input saturation alone. Crossing this approximation and the exact
+response with fixed and native lightness separates the two effects.
+The projection measures agreement with A02 saturation. It can have flat
+regions and provides no bound on the best achievable perceptual error.
+
+## B22 Original · Fixed landmark fits
+
+Run from the repository root with the [nine graded returns](#grade-a-chart-in-another-application)
+in place. The [fitter](src/b22_fit.py) reads the tracked `:current_profile`
+without downloading photographs. The smoke target exercises one XYZ and
+one ACES grade through independent validation with a short solver budget.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b22-smoke --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b22-fit --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b22-score --show-output
+```
+
+Append a grade name for an individual result, for example
+`:b22-score-ev0-2383fix[result]`. The corresponding `:b24-*` targets
+use the experimental C2 model for comparison. Each run records the
+model, physical controls, grade, chart, corpus and profile fingerprints.
+The solver rejects a snapshot from another model.
+
+These targets optimize each Grade at the existing [T17 landmarks](src/b16_spec.py).
+They do not choose or round the landmarks. A new placement study can vary
+14 shared quantities independently of each Grade's slider values. They
+include three Tone destinations, four Toning positions, the Black Level
+endpoint, the Saturation Contrast pivot, four regional saturation positions
+and the regional peak. White stays fixed. The original B15 placement code
+moves only the three Tone destinations for T17.
+
+The 256 chart supplies training and holdout halves. Only training colors
+enter the optimizer. Two 12-step unpenalized pilots start at reset and
++0.25 EV, the second with Strength 0.55 for display grades. Their best
+training loss sets the scale for the 0.008 Grade travel penalty. Both
+pilots seed the main optimization. Score its frozen winner on the 256
+holdout and independent 512 chart without the penalty. The seven ACES
+targets have individual graded Rec.709 masks. Normalize each half again
+after masking. Both open XYZ targets retain signed and HDR colors.
+
+### Photographic profile
+
+The [corpus](b22_weights.bzl) contains 68 B21 development photographs and
+32 more distinct setups from the wider surveys. Exclude all 18 reserve
+photographs and related takes, the three fairground shots, the duplicate
+green-screen portrait and the original 26 private photographs. There are
+52 FilmLight E-Gamut frames from [SRIC](https://github.com/gralk/images)
+and 48 ACES2065-1 frames from the [Academy](https://github.com/ampas/ACES_ODT_SampleFrames).
+The Academy collection includes 47 frames from a graded sequence. The
+profile therefore represents a mixture of camera imagery and creative
+looks. The source repositories provide the images and their licensing
+information. Only URLs, checksums and the derived weights live here.
+
+Buck downloads each pinned EXR and verifies its SHA-256 before remote
+processing. Transform full frames to XYZ D65 with signed values intact.
+Each scene contributes 1% of each chart half, divided equally among
+pixels. Mix exposures at −2, −1, 0, +1 and +2 stops with weights
+10%, 20%, 40%, 20% and 10%. Deposit each color's mass at its four nearest
+neighbors in signed modCAM16 UCS, weighted by inverse squared distance.
+Exact hits receive the whole mass. Reduce in filename order using float64
+and store float32 weights, distances, manifest, recipe and chart hashes in
+one [NPZ](b22_photo_weights.npz).
+
+| Chart | Supported colors by half | Effective samples by half | Mean nearest ΔE by half |
+| --- | ---: | ---: | ---: |
+| Shadow 256 | 32,091 / 32,093 | 2,543 / 2,177 | 2.789 / 2.784 |
+| Validation 512 | 122,588 / 122,569 | 6,843 / 6,224 | 1.530 / 1.532 |
+
+The NPZ SHA-256 is `63d467fe20c5488b9e6d86363c65c23fea7f89de873a3d44b82f278f3bb7a2a3`.
+The verification target compares the regenerated bytes with the tracked
+copy. Use `:b22-corpus` for the complete inventory and exclusions.
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:weights-b22[coverage]' --show-output
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b22-weights-tests \
+  //libraries/perceptual-grade-lut-fit:b22-weights-verify
+# To refresh the tracked copy after an intentional recipe or corpus change
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:weights-b22[profile]' \
+  --out libraries/perceptual-grade-lut-fit/b22_photo_weights.npz
+```
+
+### B22 Output and Density limits
+
+The [model](src/b22_model.py) retains the 60 T17 Grade controls and
+[unrounded landmarks](src/b16_spec.py). Output is forward-only. The
+[shoulder](src/b22_capacity.py) uses the shared density ray and three
+controls, Strength, Knee and Density. Strength zero bypasses compression.
+The fitter and release DCTL share the same [constants](src/b22_spec.py).
+The fixed curve matches the earlier Pivot design at Shape 0. The fitter
+identifies it as `B22-T17-half-power-shared-ray` and rejects snapshots from
+the earlier four-control model. Refit those grades before scoring them.
+
+For input chroma `C`, absolute lightness `J`, hue `h`, Density `D` and
+peak-independent cone capacity `B`, set `P = C / (C + B(h,J))`. The
+boundary lies at `Jb = J × 2^(4 D (0.5 − P))`. Set `Cb = B(h,Jb)`.
+For Knee `k`, leave chroma through `k Cb` unchanged. Above that threshold
+let `e = C − k Cb`, `w = (1 − k) Cb` and `x = e / w`. The full-strength
+result is `k Cb + w x / (1 + √x)²`. Blend from the original chroma to this
+result by Strength. The shoulder joins with unit slope, retains a quarter
+of the remaining span at the boundary and approaches capacity at infinity.
+The implementation evaluates the retained excess as
+`min(e,w) / (1 + √(min(e,w)/max(e,w)))²`. The ratio stays within [0,1]
+even when the knee is very close to the boundary.
+
+To recover position `t` from compressed chroma, interpolate the inverse of
+`C(t) / (C(t) + Cb)` where `C(t) = t B(h, Jb × 2^(4 D (t − 0.5))) / (1 − t)`.
+Anchor neutral, boundary and input exactly. Locate a group of eight
+intervals on a fixed 64-interval grid and interpolate within that group.
+Multiply signed lightness by `2^(4 D (t − P))` and retain the compressed
+chroma. Positive Density darkens, negative Density brightens.
+
+The [offline audit](src/b22_audit.py) samples the rate of change of
+log capacity with log lightness at and around table knots. The ray's
+log-chroma derivative is `1/(t(1−t)) + 4 D ln(2) d ln(B)/d ln(J)`.
+Its smallest first term occurs at the boundary. The largest sampled
+elasticity, 2.351 near AP1 blue, limits negative travel to **−0.613** at
+0.001 resolution. Positive travel reaches **+1**. These are sampled
+limits across AP1, Rec.2020 and Rec.709. They carry no formal guarantee.
+
+At the limits the 8, 16 and 32 interval grids all exceed 1% relative
+lightness error on knot probes. The 64-interval grid peaks at 0.890%.
+Against offline bisection on 304,137 signed samples, the largest error
+is 0.392% with no sign or direction errors. These measure interpolation
+on the same cone table. They exclude the table's own boundary error.
+
+The [fairground frame](#b21--blind-comparison-of-compression-designs)
+remains a signed-input diagnostic. Pixel (679, 843), measured from the
+top left, has XYZ D65 approximately (2.297, −0.165, 17.489) before Grade.
+Its negative lightness survives compression. Bright blue lamps can still
+darken even with Density zero. There is no special highlight correction.
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b22-ray-audit[report]' --show-output
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b22_capacity_tests \
+  //libraries/perceptual-grade-lut-fit:b22_model_tests //libraries/perceptual-grade-lut-fit:b22_fit_tests
+```
+
+## B24 · Signed blue
+
+This historical study compares B22 Original with B24 variants A, B, C
+and C2. The separate `:b24_dctl` preview and [experimental JAX model](src/b24_model.py)
+use C2. The private photograph is separate from the historical
+Rec.2020 take and the 100-scene weighting corpus.
+
+### Why blue can turn black
+
+The ungraded 6024 × 4024 XYZ D65 photograph has 26,414 pixels outside AP1.
+Of its 2,703 pixels with negative achromatic lightness `J_A`, 1,742 have
+strictly positive X, Y and Z. All 2,703 have positive signed HK brightness.
+The median is 84.4 and the most negative `J_A` is −23.52 at (864, 2797).
+The B22 ray preserves the sign of `J_A`. As its absolute value approaches
+zero, the estimated gamut radius vanishes. Even at zero Density the
+display can lose the blue almost entirely.
+
+For `b = √(66 C)` and `M = hypot(J_A, b)`, signed HK brightness is
+`H = M` on the positive branch and `H = 2b − M` on the negative branch.
+B24 uses H for the shared Density ray and retains B22's half-power shoulder.
+At the new chroma and brightness, `u = H′ − √(66 C′)` determines the
+achromatic component through `J_A′ = sign(u) √(|u| (|u| + 2 √(66 C′)))`.
+Compression can therefore cross zero. Capacity is zero for nonpositive H.
+
+### What the comparison showed
+
+| Design | Treatment of signed color | Result in the eyes |
+|---|---|---|
+| A | Hold the original appearance hue and H at Density 0 | Bright cyan highlights |
+| B | Turn toward the positive RGB hue as achromatic lightness collapses | Excessively bright blue |
+| C | Also limit H toward the positive RGB reference | Cyan speckles in neighboring pixels |
+| **C2** | Separate the positive signal from the signed residual before calculating H and hue | Continuous dark blue detail |
+
+B and C multiply Strength by a smoothstep that reaches one at `J_A ≤ 0`
+and zero at half the positive reference's `J_A`. The color shift can start
+before this protection engages. The affected pixels have median appearance
+hue 201° versus 264° for the positive AP1 reference.
+
+For a mixed-sign post-Grade RGB color `r`, C2 computes
+`HK_compress(max(r, 0), Strength, Knee, Density) + (1 − Strength) min(r, 0)`
+in the selected gamut. At Density 0, the shoulder preserves H of the
+positive signal. At Strength 1, variation confined to negative channels
+is lost. All-nonpositive colors fade toward their nonpositive peak gray.
+Clip Negative remains a final, independent operation.
+
+With Forward AP1, Strength 1, Knee 0.65, Density 0 and clipping off, the
+following counts cover negative-`J_A` pixels with a bypass sRGB peak of
+at least 32/255. A dropout has every resulting channel below 16/255.
+
+| Region | B22 → C2 under ACES 2.0 | B22 → C2 under OpenDRT 1.1.0 |
+|---|---:|---:|
+| Eyes | 1,426 → 0 | 2,698 → 0 |
+| Wing | 5 → 0 | 5 → 0 |
+| Fairground lamps | 92 → 0 | 55 → 0 |
+
+The tradeoff is excessive brightness in the darkest blues. At zero Density
+all qualifying eye pixels more than doubled in linear display luminance.
+At +0.35 the counts fell to 968 under ACES and 733 under OpenDRT, with
+zero dropouts. These are two diagnostic frames, with display-specific
+measurements and no blind preference scores.
+
+### Capacity and reproduction
+
+The [offline generator](src/b24_cone.py) measures the first RGB zero at
+fixed H and hue. It stores 33 rows of three primary angles and 96 scaled
+slopes for each gamut (39,204 bytes total). For the neutral response
+`r(H)` the slope is `s = (J_A/H) r(H)/C`. With `t = 33 r(H)/H²`, the
+runtime radius is `0.99998 r(H)/(hypot(s,t)+t)`. This uses the positive
+root of the HK equation and requires no iterative pixel solver or peak cap.
+
+The audit found no overestimates across 411,657 random, grid and primary
+probes. Maximum underestimation was 1.44%. Sampled Density limits are
+−0.626 to +1, with worst 64-interval HK interpolation error 0.936% on
+the knot probes. Against a separate float64 inversion using the same
+table, C2's worst sampled normalized XYZ difference was 0.286%.
+The sampled limits are empirical.
+
+Both the C2 preview and the [JAX implementation](src/b24_capacity.py)
+use the original float32 HK table and the same 64-interval Density ray.
+The Resolve implementation compensates for cancellation in the XYZ to RGB
+matrix product near negative primaries. This prevents a rounding residual
+from masquerading as the only positive channel during the split.
+
+The optional image targets require the local, ignored file
+`photos/xyz-d65/_DSC3252_XYZ_D65_saturated_blue.exr` with linear XYZ D65
+in its float32 R, G and B channels. The study uses the existing pinned
+B21 fairground scene. Run the following from the repository root.
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b24-cone-table[report]' --show-output
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:{b24-study-tests,b24_model_tests} \
+  //products/perceptual-grade-dctl/tests:{numerical,b24,b24_a,b24_b,b24_c}
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b24-study --out buck-out/b24-study
+```
+
+Open `preview-ACES.png` or `preview-OpenDRT.png` first. The sheets compare
+six settings. The `native/` subdirectory contains unscaled crops and
+`frames/` contains complete frames reduced after display rendering.
+`summary.md` and `metrics.json` record the comparison and pixel traces.
+Use `:b24-crops` to omit the full frames. The DCTL build and test targets
+work without the private EXR.
+
+The optional C2 Warp probe changes only Cyan Hue on the blue photograph. It
+compares the signed chart before Output, positive AP1 after the split and
+display luminance with compression bypassed or enabled. Rotating a signed
+color at fixed chart lightness can change the amount of positive RGB.
+C2 at zero Density preserves the brightness of that positive signal
+after Warp, so it can carry the change into the rendered result.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b24-warp-probe --out buck-out/b24-warp-probe
+```
+
+## B23 · Blind review of shoulder Softness
+
+This experiment asks which photographs benefit from changing Softness
+and whether the preference survives adjusting B22 Strength and Knee.
+The [study host](b23_grade/) uses the archived B22 Pivot DCTL, including
+its shared density ray. Only the shoulder changes. The private
+`:b23_reference` build preserves the source digest used by both score
+sheets. The current release fixes the shoulder at the reference curve.
+
+Above Knee `k`, let `x = (C/Cb − k)/(1 − k)`. Softness `q` sets
+`p = −ln(2)/ln(1 − q)`. The [power shoulder](b23_grade/softness.h) retains
+`f(x) = x/(1 + x^p)^(1/p)` of the span above Knee. At the incoming boundary
+`f(1) = 1 − q`. After blending at Strength `S`, boundary headroom is
+`S(1 − k)q`. Full Strength approaches the boundary for arbitrarily large
+chroma. Partial Strength preserves some excess chroma.
+
+### Round 1
+
+Use the same 100 undistorted full frames as the B22 photographic profile,
+with no exposure or saturation boosts. Render each in Rec.709 with Khronos
+PBR Neutral and AgX, and AP1 with ACES 2.0 SDR and OpenDRT v1.1.0 Standard.
+Use the reset Grade, Strength 0.72, Knee 0.55, Density 0, clipping and overlay
+off. Compare firm (0.30) and soft (0.875) separately against 0.75, which
+runs the original B22 Shape 0 code. These steps are unequal in size.
+
+The [selection](src/b23_pack.py) reserves one random frame per view
+independently of visibility. It assigns five more distinct photographs to
+each view, prioritizing a visible comparison, then two, with preference for
+new photographs. The B21 screen measures decoded sRGB JPEGs in 4 × 4 blocks.
+An OKLab distance of at least 0.025 must cover 0.5% of the frame or half
+of a 64 × 64 region. This screen selects examples and never awards votes.
+
+Of 800 comparisons, 60 passed across 18 photographs. After reservation,
+17 qualifying photographs remained. To retain 24 photographs and six per
+view, three slots use the closest below-threshold cases. Keep both pairs
+per scene, 24 positions apart. **25 of 48 pairs** pass individually.
+Only one selected photo comes from the 32 additions to B21. These results
+describe an enriched sample, with four unfiltered scenes for comparison.
+
+Run from the repository root. Both archives contain the offline site,
+full-frame sRGB JPEGs, instructions, blank score sheet and separate reveal
+key. Extraction is verified during packaging.
+
+```sh
+study=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "${study}:b23-inventory[summary]" --show-output
+buck2 build --remote-only "${study}:b23-archive[tar-zst]" --out buck-out/perceptual-grade-b23-round-001.tar.zst
+buck2 build --remote-only "${study}:b23-archive[zip]" --out buck-out/perceptual-grade-b23-round-001.zip
+buck2 test --remote-only "${study}:b23-tests"
+```
+
+Extract either archive and open `index.html` on a color-managed SDR screen.
+Use **1**, **2** and **3** to view A, B or both. Use **A** or **B** for a
+preference, **S** if they look identical, **T** for a visible difference
+with no preference and **N** if both are unacceptable. Enter notes before
+choosing. Use arrow keys to revisit pairs. Keep the reveal key closed
+through both rounds. Export JSON and save it under
+`libraries/perceptual-grade-lut-fit/scores/B23-round-001-scores.json`.
+
+### Round 2
+
+The score sheet enables follow-up targets. Each preference for an alternative
+triggers a fresh blind repeat and a comparison against a B22 Shape 0 match
+for the same photograph and view. If both alternatives won, include their
+direct comparison too. Preserve subtle and identical matches. If there were
+no alternative wins, the report is complete without another review.
+
+```sh
+buck2 build --remote-only "${study}:b23-report[analysis]" --show-output
+buck2 build --remote-only "${study}:b23-round-002-archive[tar-zst]" --out buck-out/perceptual-grade-b23-round-002.tar.zst
+buck2 test --remote-only "${study}:b23-round-002-browser-tests"
+```
+
+The [offline matcher](src/b23_match.py) searches bounded Strength and Knee
+on changed and unchanged pixels with population weights. It refines and
+checks the result on the full frame using mean squared OKLab distance
+after the display transform and before JPEG encoding. The starting controls
+remain eligible. This estimates the closest match and records residuals and
+slider limits without guaranteeing a global optimum.
+
+Save `B23-round-002-scores.json` beside the first sheet and rebuild
+`:b23-report[analysis]`. For each scene, check the initial, repeated and
+matched judgments separately. A confirmed alternative wins all three.
+Consistent wins in one direction suggest reconsidering the default.
+Different confirmed preferences across photographs in comparable views
+support independent control. Check direct votes when both alternatives win.
+
+### B23 results
+
+The [first review](scores/B23-round-001-scores.json) yielded 16 preferences
+for an alternative on 14 of 24 photographs. The [second review](scores/B23-round-002-scores.json)
+repeated those 16 comparisons, tested 16 B22 matches and compared firm
+directly with soft on the two photographs where both had won.
+
+| Shoulder | First comparison against B22 | Blind repeat of initial wins | Against retuned B22 |
+| --- | --- | --- | --- |
+| Firm (0.30) | 11 firm, 10 B22, 3 Same | 7 firm, 3 B22, 1 Same | 11 Same |
+| Soft (0.875) | 5 soft, 9 B22, 10 Same | 4 soft, 1 B22 | 4 Same, 1 Neither |
+
+**Every repeatable preference scored Same against its B22 match.**
+The following 11 photographs each had one repeatable preference. The
+last two columns give the B22 settings that reproduced it for this viewer.
+All comparisons started at Strength 0.72 and Knee 0.55. Shape and Density
+stayed at zero for the B22 matches. Values below are rounded for reading.
+
+| Photograph | View | Preferred shoulder | Round 2 repeat / match | Strength | Knee |
+| --- | --- | --- | --- | ---: | ---: |
+| Orange flight suits, ACES 0011 | Khronos | Soft | 009 / 033 | 0.799 | 0.527 |
+| Neon street, ACES 0033 | OpenDRT | Soft | 015 / 031 | 0.799 | 0.527 |
+| Grass and flowers, ACES 0035 | AgX | Soft | 032 / 016 | 0.767 | 0.515 |
+| Dark workshop, SRIC gamut mapping 01003 | AgX | Soft | 008 / 024 | 0.745 | 0.510 |
+| Blue-screen portrait, ACES 0058 | ACES | Firm | 007 / 023 | 0.719 | 0.923 |
+| Fireplace, ACES 0077 | ACES | Firm | 006 / 022 | 0.658 | 0.793 |
+| Glass reflections, SRIC ARRI 01009 | Khronos | Firm | 003 / 019 | 0.695 | 0.810 |
+| Festival lasers, SRIC HDM 01005 | Khronos | Firm | 026 / 034 | 0.688 | 0.839 |
+| Blue-lit bar, SRIC gamut mapping 01012 | AgX | Firm | 030 / 014 | 0.685 | 0.813 |
+| Magenta monitor, SRIC gamut mapping 01016 | ACES | Firm | 011 / 027 | 0.717 | 0.878 |
+| Red and blue portrait, SRIC gamut mapping 01018 | OpenDRT | Firm | 021 / 005 | 0.400 | 0.695 |
+
+The direct choices went in opposite directions under the same Khronos
+view. In 001 the reviewer preferred soft on the orange flight suits,
+describing firm as artificially colorful. The same criticism applied to
+firm in Round 1 pair 045 on ACES 0023. In Round 2 the three comments about
+deep blue all concerned the festival lasers. Firm beat soft in 010 and
+the original B22 settings in 026. The reviewer rejected both soft and its
+B22 match in 018, then rated firm and its B22 match Same in 034.
+
+Across all 16 fits, firm always raised Knee and lowered Strength. Soft
+did the reverse. No slider reached a limit. The median reduction in
+full-frame mean squared OKLab distance was 98.96%. The study supports
+keeping the B22 reset shoulder and adjusting Strength and Knee per scene.
+It found no additional preferred look from independent Softness. This
+single-reviewer study used a selected SDR sample, one initial Strength
+and Knee pair, and zero Density. It leaves the usefulness of nonzero
+Pivot Shape and the ergonomics of a linked adjustment open.
 
 ## Evaluate the reference grade
 
 The [A02_1000 evaluator](src/a02_reference.py) defines numerical behavior
-for the Blender extension, the Resolve DCTL and the LUT Editor's open grade.
+for the Blender extension, the archived A02 DCTL and the LUT Editor's open grade.
 It calls the same float64 grading
 functions as the fitter. It requires no chart, photographs or optimizer run.
 The [physical specification](src/a02_spec.py) owns the control names, defaults,
@@ -125,11 +1150,11 @@ The original four-look study uses a different 256 chart. Generate
 and put those returns directly in `grades/`. Its sample locations differ
 from the shadow chart even though their dimensions match.
 
-### Original chart photo weights
+### Historical chart photo weights
 
 The tracked `chart_photo_weights.npz` uses all 26 linear Rec.2020 D65 photographs. Each image has equal mass, divided equally among pixels. Exposures at −2, −1, 0, +1 and +2 stops get 10%, 20%, 40%, 20% and 10%. Each exposed color contributes to the four nearest source colors by inverse squared signed modCAM16 UCS distance, separately in each half. Exact hits get the entire mass. Both modes share this distribution. Unvisited colors have zero weight. A missing profile or chart fingerprint mismatch fails the fit.
 
-The current profile reaches 25,663 fitting and 25,633 holdout pixels. Mass concentrates on a small subset. Effective sample counts, computed as `1 / sum(w²)` for normalized weights, are 50.0 and 36.2 respectively. The mean distances from exposed photos to the nearest chart colors are 8.16 and 6.43 ΔE. These measure source coverage, independent of any grading result.
+The original profile reaches 25,663 fitting and 25,633 holdout pixels. Mass concentrates on a small subset. Effective sample counts, computed as `1 / sum(w²)` for normalized weights, are 50.0 and 36.2 respectively. The mean distances from exposed photos to the nearest chart colors are 8.16 and 6.43 ΔE. These measure source coverage, independent of any grading result.
 
 Only regeneration of this profile needs the original photos under `photos/`.
 
@@ -1919,7 +2944,7 @@ grid searches. The F9 and A02 rounding passes alone screened another
 
 ## A02 with 1,000-nit Shared Highlights
 
-The standard model `A02_FINAL = A02_1000` fixes the Tone peak and Toning Highlights to the same
+The historical model `A02_FINAL = A02_1000` fixes the Tone peak and Toning Highlights to the same
 neutral lightness at 1,000 nits, about +2.30045 EV relative to 203 nits.
 The value is specified in nits and bypasses the half-stop placement search.
 The Highlights source remains adjustable and resets to 1,000 nits.
@@ -1958,7 +2983,7 @@ At 2 × 10⁻⁸, 17 of the 18 winners pass. The uniformly weighted open Fuji
 8547 fit exceeds the limit on 38 of 1,172,356 AP1 round trips across the
 study and on 10 synthetic Hue/Density probes. Maximum normalized errors
 are 4.006 × 10⁻⁷ and 9.390 × 10⁻⁸ respectively. The strict numerical
-gate therefore fails. `A02_1000` remains the selected standard.
+gate therefore fails. `A02_1000` was the selected standard for this study.
 
 ### Reproduce the validation
 
@@ -2040,3 +3065,3031 @@ Slope Transition. Its mean matched 512 change against F9-044 is +0.123%.
 Its worst regression is +12.997% on uniform Kodak 5219 EV−2 with 2383.
 Every model exceeds the +5% per-fit limit on at least one validation fit.
 
+## B01 · Integrated Tone
+
+B01 is an experiment in this fitter. The product standard stays at
+`A02_1000`. B01 keeps the same processing order, physical sliders and
+signed AP1 scoring. Remap Fit occupies the former ±4 Tangent coordinate.
+Shadows, Midtones and White guide the mapping. Only black and Highlights
+must land exactly on their destinations.
+
+Let `x` and `y` be input and output H–K brightness, and `e = d log y / d log x`.
+The signed Color Follows Contrast response is `s = (e² − 1) / (e² + 1)`.
+Each stop of Follow multiplies the saturation ratio by `2^s` before later
+Appearance controls. B01 projects the integrated logistic reference onto
+a bounded quadratic spline in output brightness. Adjacent intervals share
+value and slope. Within each nominal interval the second derivative is
+constant, so the response can bow in either direction without an inflection.
+Shadow Contrast moves the first two free coefficients. A cubic shoulder
+after Highlights returns the response to zero for the linear tail.
+
+The forward and inverse curves come from integrating
+`d log(x/y) / d log y = sqrt((1−s)/(1+s)) − 1` from the Highlights pair.
+One preparation produces both directions of a 4,096-cell Hermite table.
+Training accumulates derivatives across pixel blocks, then differentiates
+the shared preparation once per control vector. The FP64 checks compare
+the table derivative with the signed response, and test reversibility at
+the same 2 × 10⁻⁸ tolerance as A02. Display Output has only forward checks.
+
+### Continuous study
+
+* **A02-1000** supplies 18 matched training denominators and the starting
+  controls for placement. The calibration step verifies each loss on the
+  current 256 training split. The report checks both weightings on all
+  three splits against the archive.
+* **B01-Fixed** refits the integrated curve at the A02-1000 landmarks.
+* **B01-Continuous** fits ten shared constants independently. The three
+  Tone positions and four Toning positions have separate ordered domains.
+  The Black Level fade endpoint, Chroma Compression shadow transition and
+  Saturation Contrast pivot are also free. White is 203 nits. Maximum
+  Black Level is the fade endpoint times `1 − sqrt(0.1)`.
+
+Each of two open XYZ grades and seven ACES display grades contributes
+separate photo and uniform fits. The objective averages the 18 ratios of
+training modCAM16 UCS ΔE² to the matching A02 loss. Eight joint solves
+run up to 350 steps apiece. The two best continue for up to 2,400 steps,
+with one further refinement if an expandable limit is reached. Selection
+uses training loss alone. The output preserves native FP64 values without
+grid selection. Check the stopping reasons, limits and agreement of the
+two finalists before interpreting the precision of a fitted value.
+
+Both frozen B01 layouts receive independent 64-start, 1,500-step fits
+for all 18 cases. Only then does the report score the held-out 256 pixels
+and the independent 512 chart. The main relative metric averages the
+within-fit percentage changes. Raw mean ΔE² gives more influence to cases
+with large errors. The numerical verdict is separate from both metrics.
+
+### Continuous results against A02_1000
+
+Both B01 layouts passed the numerical checks on all 18 winners. A02
+reproduced its existing failure on uniform open Fuji 8547. The table
+gives mean matched changes and absolute mean modCAM16 UCS ΔE².
+
+| Layout | Training | Holdout | Validation | Holdout ΔE² | Validation ΔE² |
+|---|---:|---:|---:|---:|---:|
+| A02-1000 | baseline | baseline | baseline | 11.528376 | 87.016416 |
+| B01-Fixed | +8.146% | +7.881% | +3.798% | 12.249499 | 81.342980 |
+| B01-Continuous | +4.060% | +4.054% | +2.334% | 11.639037 | 78.738106 |
+
+Independent placement improved B01's own matched holdout and validation
+scores by 2.948% and 0.787%. Compared with A02, 8 of 18 holdout cases
+and 7 of 18 validation cases improved. The photo-weighted open Fuji 8547
+fit had the largest increase in error on both charts, at +40.722% and
++31.214%. Uniform validation on the two open grades improved by 14.697%
+and 18.333%. Those grades have large absolute losses, which explains why
+the mean raw validation error fell even as matched error rose.
+
+Seed 7 had the lowest mean training ratio after widening the Highlights
+range. Both refined solutions converged. The following table records the
+selected FP64 values. All positions use Jₐ except the saturation pivot.
+
+| Independent constant | Native value | EV from 203 nits |
+|---|---:|---:|
+| Tone Shadows | 2.0164263175398274 | −14.3091921069599 |
+| Tone Midtones | 53.13195259646328 | −2.348131196302342 |
+| Tone Highlights | 127.60401504860299 | +0.9151317315424522 |
+| Toning Shadows | 11.441734952798996 | −7.978384472066724 |
+| Toning Low Midtones | 36.98126168409944 | −3.6828400609591996 |
+| Toning Midtones | 54.151667114785425 | −2.277940539981072 |
+| Toning Highlights | 132.25348527556204 | +1.050136894587864 |
+| Black fade endpoint | 63.945638662063274 | |
+| Chroma Compression transition | 89.53928942427902 | |
+| Saturation Contrast pivot | 0.49198586553193663 | |
+
+The resulting lift cap is 43.72425220143906 Jₐ. The two finalists differed
+by 0.021 EV at Tone Highlights and 0.754 EV at Tone Shadows. The winning
+Shadows position reached the physical 0.01-nit lower limit. This leaves
+no downward travel at neutral reset. Shadow Contrast reached its +2 limit
+in 8 of the 18 continuous fits. These constraints merit review before
+choosing a rounded layout.
+
+### Reproduce B01
+
+With the archived A02 winners from [the validation run](#reproduce-the-validation),
+the two sets of nine chart returns and both photo profiles, run
+
+```sh
+buck2 --isolation-dir balance build --remote-only -c lut_fit.a02_frozen_1000=true \
+  //libraries/perceptual-grade-lut-fit:b01-study \
+  --out libraries/perceptual-grade-lut-fit/results/control-study/b01-study
+buck2 --isolation-dir balance test --remote-only \
+  //libraries/perceptual-grade-lut-fit:{b01_tone_tests,b01_loss_tests,b01_fit_tests,b01_report_tests}
+```
+
+Omit the A02 flag to generate a fresh baseline. Open `index.html` offline
+to compare the winning curves and Toning weights. The same directory
+contains `summary.md` and `report.json`. The latter includes per-start
+results, selected settings, placement history and all numerical checks.
+For the preliminary training results alone, build `:b01-placement-report`.
+It reports the exact selected layout, available slider travel and joint
+training scores without running either 64-start study.
+
+To retain a study for replay, build the following targets with the same
+configuration. Use `--out` to save each under
+`libraries/perceptual-grade-lut-fit/results/control-study/b01-trials/`.
+
+| Target | Relative output |
+|---|---|
+| `:b01-selection[result]` | `selection.json` |
+| `:b01-fixed` | `fixed/` |
+| `:b01-continuous` | `continuous/` |
+
+Add `-c lut_fit.b01_frozen=placement` to use just the archived selection,
+or `-c lut_fit.b01_frozen=true` to replay all three artifacts.
+The `:b01_browser_tests` test uses the same flags and exercises
+the published report offline in Chromium.
+
+## B02 · Exact Tone and color controls
+
+This exploration keeps 203-nit White fixed and makes the three movable
+Tone inputs pass through their destinations. Shadow Contrast remains an
+independent slope multiplier. Each design uses at most eight Tone and
+color controls, excluding Black Level and the existing Appearance controls.
+The ten B01 shared constants remain independent and continuous throughout.
+
+| Tone | Interpolation | Controls in addition to the three inputs |
+|---|---|---|
+| T1 | A02 rational quadratic | Shadow Contrast and global Tangent |
+| T2 | Rational quadratic | Shadow Contrast |
+| T3 | Rational quadratic | Shadow and Midtone Contrast |
+| T4 | Rational quadratic | Shadow, Midtone and White Contrast |
+| T5 | Integrated C² | Shadow and Midtone Contrast |
+| T6 | Integrated C² | Shadow, Midtone and White Contrast |
+| T7 | Parametric cubic Bézier | Shadow and Midtone Contrast |
+| T8 | Integrated C² | Shadow Contrast and lower and upper bends |
+
+For T2–T8, a contrast control scales the harmonic mean of adjacent
+secants by 2 raised to the slider value. T8 adds one intermediate point
+in each of the Shadows–Midtones and White–Highlights intervals. A bend
+changes the fraction of the rise attained at the midpoint of the run.
+All these controls span ±3 stops. T1 keeps A02's ±2 Shadow Contrast and
+±4 Tangent. The integrated curves join positive endpoint derivatives
+to a positive middle derivative with cubic smoothsteps. Solving for
+the middle derivative makes the integral equal the exact required rise.
+Only Tone may need a numerical inverse, in families T5 through T8.
+
+### Color in Appearance Distribution
+
+Let `q` be compressed saturation and `v` the plotted H–K lightness.
+The color operation is `D(q) = q + d(v) q (1 − q)`. The coefficient stays
+within ±0.9, so the derivative is at least 0.1. Its inverse is the
+increasing quadratic root. At the center guide, +0.1 moves saturation
+right by 2.5 percentage points when the incoming value is 0.5. The
+operation preserves hue and H–K lightness along signed rays.
+
+| Color | Low, middle and high coefficients |
+|---|---|
+| C0 | All zero |
+| C1 | Contrast link, `k (e² − 1)/(e² + 1)` with `e = x T′(x)/T(x)` at each Tone anchor |
+| C2 | Brightness link, `k (T(x) − x)/(T(x) + x)` at each Tone anchor |
+| C3 | Midtone Color, `(0, k, 0)` |
+| C4 | Color balance, `(−k, 0, k)` |
+| C5 | Shadow and Highlight Color, `(s, 0, h)` |
+| C6 | Independent Shadow, Midtone and Highlight Color, `(s, m, h)` |
+
+The three coefficients give the response at black, Midtones and
+Highlights. Joined quadratic ramps switch curvature at Shadows and White.
+Each interval therefore has one curvature sign, no reversal and no
+overshoot. The response is flat beyond the endpoints. For extreme peaks
+where the usual 80%-White axis would fold or nearly flatten, the axis blends
+toward a straight line just enough to retain 1% of its mean slope.
+
+Late color acts after Saturation and before Chroma Compression. Early
+color acts just after Tone. It applies the combined Saturation Contrast
+and Saturation transform F, then D, then F⁻¹. This makes the isolated
+guides agree in both orders. Intervening Grade operations can still
+produce different results on real colors. The offline demo includes
+a sample probe for this difference.
+
+### Search and selection
+
+Of 98 designs, each starts from both A02-1000 and B01-Continuous.
+For each start, jointly optimize the shared positions and 18 independent
+sets of grade controls for up to 100 steps using 2,048 deterministic
+samples per training distribution. Rescore both on all training pixels,
+then refine the better one for up to 100 full-data steps. A training-only
+selection keeps the overall leader, all eight Tone families, C0 and at
+least one early/late pair per nonzero color law.
+
+Refit the 16 selected layouts and both references from scratch under
+the same budget of four local and four wide starts, capped at 250 steps.
+Exact reset competes in every case. Report mean within-fit ΔE² ratios
+over the nine grades and both weightings. The four-start comparison keeps
+starts 0, 1, 4 and 5. Each omission test also reselects both the candidate
+and reference by training loss before scoring on holdout.
+
+The signed open round trip and reversible stages must stay within
+2 × 10⁻⁸ normalized error. Display Output has forward checks only.
+Within 5% of the best passing holdout ratio, favor control predictability,
+then fewer controls and then lower holdout error. Predictability averages
+direction agreement, consistency with a small edit, locality, independence
+and the fraction of responsive controls. Neutral and fitted states have
+equal weight. Travel and bound hits are diagnostics. Validation on the
+independent 512 chart has no role in selection.
+
+The scores describe each panel separately. To measure what happens
+between panels, the report also shows the largest horizontal movement
+of an isolated guide at fixed plotted lightness when a fitted Tone input
+or slope moves by up to a quarter stop. The probe in `index.html` shows
+the additional effect of changing an individual pixel's lightness.
+
+### B02 continuous results
+
+The control comparison favors **T4 with early C4**. Its three exact inputs
+and three independent slopes replace the global Tangent. The seventh
+control, Color Balance, adds saturation toward the highlights as it
+removes saturation toward the shadows. Negative values reverse the
+effect. The midtone response stays fixed. At a given plotted lightness,
+the isolated guides stay in place during Tone edits. The largest guide
+movements from the same edits in A02 and B01 were 7.203 and 11.955
+percentage points. All 288 B02 guide checks passed.
+
+The percentages below average matched changes in modCAM16 UCS ΔE²
+against the fresh eight-start A02-1000 reference. Positive values
+mean larger errors. Predictability is the within-panel score above.
+
+| Model | Holdout | Independent 512 | Predictability | Passed fits |
+|---|---:|---:|---:|---:|
+| A02-1000 | baseline | baseline | 0.8276 | 18/18 |
+| B01-Continuous | +6.847% | +5.863% | 0.7032 | 18/18 |
+| T4 C4 early | +6.127% | +4.314% | 0.9264 | 18/18 |
+| T4 C5 early | +2.429% | +6.731% | 0.9083 | 18/18 |
+| T3 C6 early | +1.409% | +0.164% | 0.8802 | 17/18 |
+
+Early color won all 45 paired training placements and all six matched
+holdout comparisons. It won three of those six on independent validation.
+T4 with separate Shadow and Highlight Color (C5) had the best passing
+holdout ratio. Its validation error rose 94.190% for uniform direct 2383.
+The single Balance control (C4) improved 13 of 18 validation cases, but
+the photo-weighted Fuji 8547 with 2383 at EV 0 regressed by 56.542%.
+Fifteen C4 fits used negative balance and six reached the lower limit.
+Omitting one start at a time moved C4's relative holdout error between
++4.623% and +8.195%. All 98 placements hit the cap. These short runs
+support comparing control designs but leave the optimum uncertain.
+
+Nine of the 16 candidates passed all numerical checks. The seven failed
+fits were uniformly weighted Fuji 8547 cases. Five exceeded the error
+threshold in Hue and Density and two failed only the complete round trip.
+The early T3 C6 open Fuji fit had a minimum hue interval ratio of
+1.959 × 10⁻⁸ and an AP1 round-trip error of 1.171 × 10⁻⁵. Its Tone
+and color stage errors were both below 10⁻¹⁴. The ranking keeps the
+original tolerance and excludes the failed designs.
+
+The following values are the continuous T4 C4 early placement. Neutral
+landmarks use Jₐ. The last row is the compressed saturation coordinate.
+
+| Independent constant | Native value | EV from 203 nits |
+|---|---:|---:|
+| Tone Shadows | 6.4943872534872895 | −10.045327537008594 |
+| Tone Midtones | 57.94409826403822 | −2.027851031489622 |
+| Tone Highlights | 182.53736911898974 | +2.275098681473995 |
+| Toning Shadows | 14.220646133548717 | −7.184059902573045 |
+| Toning Low Midtones | 38.81348171615262 | −3.5050445300207214 |
+| Toning Midtones | 57.98719670629017 | −2.025102566402955 |
+| Toning Highlights | 128.36386665352026 | +0.9375156740860332 |
+| Black fade endpoint | 59.28152214474972 | |
+| Chroma Compression transition | 80.83887835886084 | |
+| Saturation Contrast pivot | 0.4550195450123495 | |
+
+### Reproduce B02
+
+With the archived [B01 inputs](#reproduce-b01), use the following
+commands to preserve each expensive phase independently. For a fresh
+end-to-end study, build `:b02-study` without the `b02_frozen` flag.
+Omit the two reference flags as well to regenerate the older fits.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b02
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true)
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  "//$product:b02-placements" --out "$out/placements"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b02_frozen=placements "//$product:b02-placement-report[summary]" --out "$out/placement.md"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b02_frozen=placements "//$product:b02-trials" --out "$out/trials"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b02_frozen=trials "//$product:b02-replay" --out "$out/replay"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b02_frozen=replay "//$product:b02-study" --out "$out/study"
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  -c lut_fit.b02_frozen=replay "//$product:b02_browser_tests"
+buck2 --isolation-dir balance test --remote-only \
+  "//$product:"{b02_tone_tests,b02_color_tests,b02_search_tests,b02_report_tests,b02_browser_fixture_tests}
+```
+
+The report directory contains `summary.md`, full-precision `report.json`
+and a self-contained `index.html`. The browser recomputes plotted curves
+and the sample probe after each edit. Its error tables always refer to
+the frozen fits. The complete study browser test checks the interactive
+curves against FP64 replay across all finalists, grades and weightings.
+
+
+## B03 · Independent saturation landmarks
+
+B03 asks where local saturation adjustments should act when their support
+can move freely of both Tone and Toning. It keeps the early stage order
+that won the 45 paired B02 placements. Six Tone families compete with
+four saturation profiles. All 24 combinations reach per-grade fitting.
+
+| Tone | Contrast controls in addition to the three input anchors | Interpolation |
+|---|---|---|
+| T1 | Shadow Contrast and global Tangent | A02 rational quadratic |
+| T3 | Shadow and Midtone Contrast | Rational quadratic |
+| T4 | Shadow, Midtone and White Contrast | Rational quadratic |
+| T5 | Shadow and Midtone Contrast | Integrated C² |
+| T9 | Shadow and Midtone Contrast | Rational quadratic with weighted slopes |
+| T10 | Shadow, Midtone and White Contrast | Rational quadratic with weighted slopes |
+
+For T9 and T10, let `a, b` be the adjacent input interval widths and
+`p, q` their secant slopes, both in left-to-right order. The default
+interior derivative is the PCHIP weighted harmonic mean
+`3(a+b) / ((a+2b)/p + (2a+b)/q)`. A local contrast adjustment in stops
+multiplies that slope by a positive power of two. The terminal secants
+still set the linear tails. Only T5 uses numerical inversion.
+
+| Saturation | Controls | Ramp | Continuity |
+|---|---|---|---|
+| C5 | Shadow and Highlight | Quadratic | C¹ |
+| C6 | Shadow, Midtone and Highlight | Quadratic | C¹ |
+| C7 | Shadow and Highlight | Integrated smoothstep | C² |
+| C8 | Shadow, Midtone and Highlight | Integrated smoothstep | C² |
+
+The shared fit has 15 coordinates. In addition to the ten B02 constants,
+it places five ordered heights on the normalized Appearance Distribution
+axis. Each neighboring pair has a minimum separation of 0.01. The first,
+third and fifth heights carry coefficients for Shadows, Midtones and
+Highlights. C5 and C7 keep the middle coefficient at zero. The second
+and fourth heights locate the two bends. These five constants do not
+add sliders. Flat extensions preserve the outer coefficients.
+
+On consecutive heights `a < b < c`, blend from one coefficient to the
+next using the following fraction at plot height `v` inside the transition.
+
+```text
+v < b     (b-a)/(c-a) G((v-a)/(b-a))
+v ≥ b   1-(c-b)/(c-a) G((c-v)/(c-b))
+```
+
+For C5 and C6, `G(t) = t²`. For C7 and C8, `G(t) = 2t³ − t⁴`, twice the
+integral of smoothstep. Both reach slope `2/(c-a)` at the bend and zero
+slope at the outer endpoints. The smooth version has second derivative
+`12t(1-t)` in its local coordinate, zero at both ends. Each half has
+one curvature sign. With interpolated coefficient `d`, the guide moves
+from `u` to `u + d u(1-u)`. The coefficient limit of ±0.9 keeps the
+derivative in `u` positive and preserves the algebraic inverse.
+
+The shape check uses the actual 25%, 50% and 75% guides after the global
+saturation adjustments. Replay compares them with signed pixel rays and
+checks for overshoot, reversals and curvature changes between **saturation**
+anchors. It counts curvature reversals strictly inside each **Tone**
+interval separately. Different placements can put multiple saturation
+bends in one Tone interval.
+
+### Search and selection
+
+For each combination, place all 15 constants jointly with the 18 sets
+of controls. Initialize once from A02-1000 with heights
+`[.04, .25, .5, .75, .96]`, and once from the B02 early T4 C5 or T3 C6
+fits according to the number of saturation controls. The latter seed
+starts on the previous Tone heights. Both seeds get 60 steps on 2,048
+deterministic samples per grade and weighting. Compare both on all
+training rows using the archived A02-1000 training loss as denominator,
+then refine the better one for up to 60 full training steps.
+
+Freeze the shared layouts. Refit all 24 candidates and the fixed layouts
+of A02-1000, B02 T4 C4, B02 T4 C5 and B02 T3 C6 on each of nine grades
+under both photo and uniform weights. Each fit uses two local and two
+wide starts (B02 indices 0, 1, 4, 5), with at most 150 steps per start.
+Screen every start and exact reset using retained **training** rows and
+fixed stress probes. Choose the lowest feasible training loss, breaking
+ties in favor of reset and then the lower start ID. Preserve the rejected
+starts, failure details and loss cost. Each two-start and omit-one
+sensitivity check uses the same feasibility rule on both sides.
+
+Run final checks on all retained 256 chart pixels and stress probes.
+The reversible stages and open AP1 round trip have a normalized error
+limit of 2 × 10⁻⁸. Display Output is forward only. Any final failure
+excludes a candidate with no retry. Rank eligible models by the mean
+of 18 matched holdout ΔE² ratios against the fresh A02-1000 fits.
+Break ties by fewer controls and then higher predictability. The second
+ranking limits the combined Tone and regional saturation controls to
+eight. The independent 512 chart measures the frozen fits and has no
+role in selection.
+
+### B03 continuous results
+
+**T4 C6** won on holdout. **T9 C8** won with at most eight controls.
+Both have independent Shadow, Midtone and Highlight Saturation. T4
+adds White Contrast and uses quadratic saturation ramps. T9 uses
+weighted knot slopes and C² saturation ramps. The percentages are
+changes in mean matched ΔE² relative to the four-start A02-1000 refit.
+Negative values indicate lower error.
+
+| Layout | Controls | Holdout | Independent 512 | Holdout wins | Final checks |
+|---|---:|---:|---:|---:|---:|
+| B03 T4 C6 | 9 | −12.549% | −10.987% | 15/18 | 18/18 |
+| B03 T4 C8 | 9 | −11.994% | −12.676% | 14/18 | 18/18 |
+| B03 T10 C6 | 9 | −11.971% | −12.695% | 15/18 | 18/18 |
+| B03 T9 C8 | 8 | −11.212% | −13.513% | 17/18 | 18/18 |
+| B02 T4 C4 | 7 | −3.150% | −1.191% | 10/18 | 18/18 |
+
+Adding Midtone Saturation reduced holdout error in 11 of 12 pairs.
+Smooth ramps won seven of 12 holdout comparisons and four of 12
+validation comparisons. All 432 B03 fits passed. Two B02 T3 C6
+reference fits failed the open round trip on the full 256 chart.
+The highest validation regression for each winner was uniform Fuji
+8547, up 20.954% for T4 C6 and 11.898% for T9 C8.
+
+| Fitted coordinate | T4 C6 | T9 C8 |
+|---|---:|---:|
+| Tone Midtones (Jₐ) | 57.91810282418285 | 58.288400198268754 |
+| Toning Midtones (Jₐ) | 56.68245655330135 | 56.423358016633884 |
+| Saturation lower endpoint | 0.09216554946884048 | 0.027102961471983537 |
+| Saturation lower bend | 0.5995205057010311 | 0.6207862007870076 |
+| Saturation midpoint | 0.6573830383409539 | 0.6307862007870076 |
+| Saturation upper bend | 0.9358409850651772 | 0.8602702606601443 |
+| Saturation upper endpoint | 0.9795530515432018 | 0.9498890895990661 |
+
+The saturation midpoints correspond to 111.71 and 100.01 neutral nits,
+respectively. The fitted Tone midpoints are 49.72 and 50.54 nits.
+Nineteen layouts including T9 C8 reached the 1% minimum gap between
+the lower bend and midpoint. Every winning profile stayed single-bowed
+between saturation anchors. Across the 18 profiles the four Tone
+intervals contained 0, 0, 27 and 17 inflections for T4 C6, and
+0, 0, 29 and 17 for T9 C8, from darkest to brightest.
+
+All 24 placement refinements and 1,358 of 2,016 grade starts reached
+the iteration cap. Training screens rejected 773 starts, 759 of them
+wide. This changed two winning starts. Omitting a single start can
+reverse the order of the two winners. These results
+compare short fits and do not establish a converged improvement over
+the longer A02 runs.
+
+### Reproduce B03
+
+The commands below use the archived B02 selection, trials and study
+report. Save `:b02-selection[result]` as `selection.json` in the B02
+results directory if recreating those inputs. To regenerate everything
+from source, build `:b03-study` without any archive flags.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b03
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay)
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  "//$product:b03-placements" --out "$out/placements"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b03_frozen=placements "//$product:b03-fits" --out "$out/fits"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b03_frozen=fits "//$product:b03-trials" --out "$out/trials"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b03_frozen=trials "//$product:b03-replay" --out "$out/replay"
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  -c lut_fit.b03_frozen=replay "//$product:b03-study" --out "$out/study"
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  -c lut_fit.b03_frozen=replay "//$product:b03_browser_tests"
+buck2 --isolation-dir balance test --remote-only \
+  "//$product:"{b03_search_tests,b03_replay_tests,b03_report_tests,b03_browser_fixture_tests}
+```
+
+Open `index.html` offline to compare the controls and fitted shapes.
+Drag a Tone anchor or a saturation guide to preview an adjustment.
+Scores remain attached to the frozen fit. The Markdown summary gives
+the matched comparisons and the JSON report preserves the unrounded
+coordinates, settings, start histories and numerical checks.
+
+## B04 · Short Tone and saturation comparisons
+
+B04 starts from the frozen B03 T9 C8 controls. It explores three
+questions. How should White's slope be chosen without adding a control?
+Can broader bends or fewer fitted heights give a smoother contour?
+Does changing the saturation response help more than widening its range?
+
+### Geometry screen
+
+Every Tone curve passes through the same kinds of anchors, has linear
+tails, and exposes three inputs plus Shadow and Midtone Contrast.
+Each contrast multiplies its own default derivative by a power of two.
+
+| Family | Interpolation | Interior derivatives |
+|---|---|---|
+| T3 | Rational quadratic | Harmonic means |
+| T9 | Rational quadratic | Weighted harmonic means as in B03 |
+| T11 | Rational quadratic | Average of T3 and T9 derivatives |
+| T12 | Rational quadratic | T9 with geometric mean at White |
+| T13 | Integrated C² | T9 derivatives |
+| T14 | Integrated C² | T3 derivatives, equivalent to B03 T5 |
+
+The first screen crosses these families with ten saturation geometries.
+The same ten shared Tone, Toning and other constants as in B03 remain
+continuous. The five saturation heights move independently of those
+constants, subject to the geometry below. All percentages are fractions
+of plotted lightness. Every height represents an endpoint or a bend.
+
+| Geometry | Minimum gap | Saturation landmarks and ramps |
+|---|---:|---|
+| G0–G4 | 1%, 2%, 5%, 8%, 10% respectively | Five fitted heights, C8 ramp |
+| G5 | 1% | Outer heights fixed at 0 and 1, three fitted heights |
+| G6 | 1% | Each bend halfway across its transition, three fitted heights |
+| G7 | 1% | Fixed ends and centered bends, one fitted height |
+| G8 | 1% | Five fitted heights, integrated quintic smoothstep |
+| G9 | 1% | Five fitted heights, broader curvature distribution |
+
+G5–G7 use the C8 ramp. G8 uses `G(t) = 5t⁴ − 6t⁵ + 2t⁶` in the B03
+formula and G9 uses `G(t) = 10t³/3 − 5t⁴ + 4t⁵ − 4t⁶/3`.
+Their second derivatives are `60t²(1−t)²` and `2.5(1−(2t−1)⁴)`.
+Each stays nonnegative and vanishes at the ends. The reflected half
+changes the sign at the bend, so each interval between successive
+saturation heights has one curvature sign. Replay measures geometric
+curvature on the three actual guides, checks signed pixel agreement,
+and counts inflections inside Tone intervals separately.
+
+### Saturation response
+
+Take the four highest-ranked distinct geometries subject to including
+an integrated Tone family and a G5–G7 layout. Each gets six additional
+response variants. In all cases `u` is normalized saturation after the
+global adjustments and `d` is the interpolated regional coefficient.
+
+| Response | Change from R0 |
+|---|---|
+| R0 | B03 C8 with three regional controls, global Saturation and Saturation Contrast |
+| R1 | Fix global Saturation at neutral |
+| R2 | Fix Midtone Saturation at neutral |
+| R3 | Extend regional limits from ±0.90 to ±0.97 |
+| R4 | Favor muted colors with skew +1 |
+| R5 | Favor vivid colors with skew −1 |
+| R6 | Fit one shared skew in [−1, 1] |
+
+The response is `v = u + d u(1−u)/(a + k u)` with skew `k` and
+`a = 1 + max(−k, 0)`. R0–R3 use zero skew. For fixed skew the added
+basis has second derivative `−2a(a+k)/(a+ku)³`, so its first derivative
+decreases from `1/a` to `−1/(a+k)`. The response derivative is at least
+`1−|d|`, and endpoints remain fixed. The inverse solves
+`(k−d)u² + (a+d−kv)u − av = 0` with a cancellation-safe branch that
+includes the linear case. Only the two integrated Tone families use
+numerical inversion.
+
+### Short fitting budget
+
+Each of the 84 layouts gets a fresh copy of the same T9 C8 warm start.
+Project the heights into the allowed domain, transfer the regional
+coefficients in physical units and reset omitted controls. Fit up to
+30 joint steps using 1,024 deterministic samples for each grade and
+weighting. Rescore all 18 distributions on their full training inputs
+with the archived A02-1000 calibration. Retain the best simpler control
+layout (R1 or R2), the best simplified geometry (G5–G7) and the best
+remaining designs to fill six places. Refine their continuous locations
+and per-grade controls together for up to 40 full-data steps.
+
+Freeze the layouts and discard the placement controls for the matched
+comparison. Each finalist and each reference (A02-1000, B03 T9 C8,
+T4 C6 and T10 C8) gets the same two local B02 starts, IDs 0 and 1,
+for up to 60 steps per grade and weighting. Retain exact reset and
+apply the B03 training feasibility rule before looking at holdout.
+The full 256 chart and stress probes can disqualify a frozen fit.
+Rank passing finalists by mean matched holdout ΔE² ratio against the
+fresh A02-1000 refit. The independent 512 chart never selects a winner.
+Repeat the winner at minimum hue-sector widths of 0.001° and 0.01°
+to compare against the default 0.0001° floor. Those trials affect
+neither the landmarks nor the ranking.
+
+### B04 continuous results
+
+All six finalists passed every retained chart and stress check. The
+following percentages compare equally weighted pairs of grades and
+training distributions against the two-start A02-1000 refit. Lower is
+better. Peak curvature is the largest absolute geometric curvature over
+all 18 sets of three saturation guides in normalized plot coordinates.
+
+| Layout | Tone + regional controls | Holdout | Independent 512 | Peak curvature |
+|---|---:|---:|---:|---:|
+| **T12 G2 R0** | 8 | **−19.573%** | −18.221% | 34.42 |
+| T12 G2 R3 | 8 | −19.470% | −17.709% | 35.83 |
+| T12 G8 R3 | 8 | −18.743% | −17.637% | 193.07 |
+| T12 G8 R0 | 8 | −18.303% | −18.788% | 185.65 |
+| T12 G5 R3 | 8 | −17.935% | −19.435% | 160.87 |
+| T12 G8 R2 | 7 | −14.477% | −15.950% | 31.29 |
+| B03 T9 C8 | 8 | −16.919% | −17.952% | 156.21 |
+| B03 T4 C6 | 9 | −16.909% | −12.873% | 52.40 |
+| B03 T10 C8 | 9 | −16.464% | −13.158% | 150.67 |
+
+**T12 G2 R0** retains all three regional controls at ±0.90. Compared
+directly with T9 C8 it lowered holdout error by 3.225% (11/18 wins)
+and independent error by 0.306% (8/18 wins). Its largest independent
+regression was 25.742% on uniform Kodak 5219 at −1 EV with 2383.
+The fixed-endpoint design had the best independent score among the six.
+T12 G8 R2 had the lowest peak curvature and fewest controls. It lost
+2.458% on holdout against T9 C8. Removing global Saturation placed last
+on all four response screens. T12 G8 R3 combined zero training rejections
+with the lowest worst-case open round-trip error, 5.26 × 10⁻¹¹.
+
+All three-region finalists put the lower bend against the minimum gap
+below Midtones. The winning 5% gap left peak curvature 78% lower than
+T9 C8. Measured guide positions agreed with signed pixels within
+4.45 × 10⁻¹⁶. The four Tone intervals contained 0, 0, 26 and 18
+inflections across the 18 fits. Every interval between successive
+saturation heights stayed single-bowed. The fitted positions are below.
+
+| Coordinate | Native value | Neutral nits |
+|---|---:|---:|
+| Tone Shadows | 6.263423438674 | 0.175303 |
+| Tone Midtones | 58.070736723640316 | 50.058915 |
+| Tone peak | 157.49350534002326 | 664.985000 |
+| Toning Shadows | 14.209064776890232 | 1.393100 |
+| Toning Low Midtones | 37.24296947181355 | 16.093639 |
+| Toning Midtones | 56.64023349220184 | 46.960291 |
+| Toning Highlights | 135.03162386130742 | 443.865426 |
+| Saturation low | 0.030399404747123042 | 0.044455 |
+| Saturation lower bend | 0.6146275186766206 | 94.182928 |
+| Saturation middle | 0.6646275186766206 | 116.217184 |
+| Saturation upper bend | 0.9272625627347394 | 428.541471 |
+| Saturation high | 0.9877716933392668 | 619.796143 |
+
+Treat these as exploratory results. All six joint refinements and
+359 of 360 main grade starts reached their iteration limits. The
+remaining start stopped after 56 steps without a certified descent.
+Training screens rejected four starts and changed one winner on the
+T10 C8 reference. For T12 G2 R0, keeping just the first or second
+start plus reset respectively gave −24.259% and −16.655% holdout change
+against the same A02 subset. The difference between the best two
+finalists was only 0.103 percentage points.
+
+Both stricter hue floors passed all 18 checks with zero rejected starts,
+matching the default floor. Worst-case open round-trip error stayed at
+4.81 × 10⁻¹⁰. The 0.001° floor raised paired holdout error by 0.433%
+and independent error by 0.362%. The 0.01° floor lowered holdout error
+by 0.424% but raised independent error by 0.540%. The narrowest final
+sector was 16.604° in all three runs. This comparison found no reason
+to increase the floor on this layout.
+
+### Reproduce B04
+
+From the repository root, use the archived B03 inputs including
+`:b03-selection[result]` saved as `selection.json`. The following
+commands save each completed stage separately. Building `:b04-study`
+directly without archive flags regenerates all earlier studies too.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b04
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay)
+frozen=false
+for phase in geometry responses placements fits trials replay guards study; do
+  target=$phase
+  if [[ $phase == guards ]]; then target=guard-replays; fi
+  buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+    -c lut_fit.b04_frozen="$frozen" "//$product:b04-$target" --out "$out/$phase" || break
+  frozen=$phase
+done
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  -c lut_fit.b04_frozen=guards "//$product:b04_browser_tests"
+buck2 --isolation-dir balance test --remote-only \
+  "//$product:"{b04_search_tests,b04_guard_tests,b04_replay_tests,b04_report_tests,b04_browser_fixture_tests}
+```
+
+For earlier results, build `:b04-screen[summary]` after the responses
+checkpoint or `:b04-comparison` after replay with the matching freeze
+flag. Open `study/index.html` offline to edit the curves and compare
+them with any frozen model. The training screen shows the geometry
+and response comparisons separately. The Markdown report includes
+individual grade results and the JSON contains unrounded fitted values.
+
+## B05 · Two regional saturation controls
+
+B05 keeps the T12 Tone curve and removes Midtone Saturation. Both models
+retain global Saturation and Saturation Contrast. Shadow and Highlight
+Saturation have independent amounts in [−0.9, 0.9]. All ten B04 constants
+remain continuous and independently fitted. The saturation heights use
+the output lightness axis and have no ties to Tone or Toning.
+
+R2 fits five heights. The shadow adjustment reaches zero exactly where
+the highlight adjustment starts. R7 fits six heights with two independent
+triplets `(a,b,c)` and `(d,e,f)`, ordered with `c ≤ d`. With the B03
+interpolation fraction F, the regional coefficient is
+
+```text
+shadow × (1 − F(a,b,c)) + highlight × F(d,e,f)
+```
+
+Between c and d the global controls act alone. When c equals d the two
+triplets are identical to R2 with the repeated height removed. This holds
+for both the forward map and its algebraic inverse. The transition slopes
+and curvatures vanish at both edges of the band. Replay checks each active
+half separately against signed pixel rays. A change of curvature sign
+across a finite flat span is reported separately from point inflections
+inside Tone intervals.
+
+### Placement and selection
+
+G0, G8 and G9 use the three smooth B04 ramps. U1, U2, U5, U8 and U10 set
+the minimum width of each of the four active ramp halves as a percentage
+of plot height. L2, L5, L8 and L10 change only the lower bend-to-neutral
+minimum on G0 and keep the other three at 1%. R7's neutral band always has
+a minimum of zero and starts at 1%. All endpoints and bends remain free.
+
+The 38 screens start from the same B03 T9+C8 settings as B04, transferring
+the two retained coefficients in physical units. Each gets 30 steps on
+1,024 deterministic training samples per distribution and a full training
+rescore. For each response keep G0 U1, G0 U5 and the best remaining
+training candidate. Give each finalist up to 40 full-data steps, freeze
+the layout, then fit the nine grades with photo and uniform weights from
+the two B04 local starts for at most 60 steps each plus exact reset.
+
+The B04 archive supplies matched A02-1000, T12 G2 R0 and T12 G8 R2
+references. Rank eligible finalists by the mean of 18 holdout error ratios
+against A02-1000. The independent 512 chart scores frozen settings only.
+A separate diagnostic replays the B04 winner with only the middle control
+zeroed. Its results do not enter selection.
+
+### Short continuous results
+
+| T12 model | Holdout vs A02 | Independent 512 vs A02 | Fitted peak curvature | Neutral band |
+|---|---:|---:|---:|---:|
+| B04 G2 R0, three controls | −19.573% | −18.221% | 34.42 | — |
+| **G0 U5 R7** | **−16.392%** | −16.109% | 22.79 | 0% |
+| G0 U5 R2 | −16.306% | −14.863% | 22.84 | — |
+| G0 U1 R7 | −15.482% | −17.776% | 26.55 | 0.377% |
+| G0 U10 R2 | −14.563% | −14.322% | **14.83** | — |
+| G0 U1 R2 | −14.415% | −15.096% | 26.57 | — |
+| G0 L5 R7 | −13.571% | −15.147% | 26.54 | 0% |
+
+**Use the R2 formula with the G0 U5 R7 winner's continuous landmarks.**
+The winning band closed completely. Its different optimization path
+produced a different placement from the independent R2 run. The 0.086
+percentage point margin gives little evidence for adding a sixth height.
+G0 U10 R2 offers a smoother alternative with a broader highlight shoulder.
+
+The three-control B04 model's lower interval sat at the 5% minimum.
+None of the 38 two-control screens hit that lower limit. The winner's
+lower interval is 9.976% and its last highlight interval is 6.618%.
+The strongest bend was already near the highlight end in B04. It remains
+there for 37 of 38 screens and all six finalists. The lower interval's peak
+curvature fell from 30.17 to 10.94, and the uppermost interval's from 34.42
+to 22.79. Even at U1 both models settled above 5% on all four halves after
+refinement. These runs give no reason to prescribe an exact 5% gap.
+
+Simply zeroing the B04 middle coefficient raised mean paired holdout
+error by 42.485%. After refitting, G0 U5 R7 was 5.917% worse than B04 R0
+on holdout and 4.925% worse on independent validation. Each direct comparison
+uses its own paired denominator. Subtracting the A02-relative scores gives
+a different statistic.
+
+All 108 frozen fits passed. Four of 216 training starts failed numerical
+checks, three in compression and one in hue density and the open round trip.
+Two rejections changed the selected fit. Every start reached its 60-step
+limit. These are provisional results.
+
+| Winning landmark | Native value | Neutral nits |
+|---|---:|---:|
+| Tone Shadows | 6.270242581686553 | 0.175786 |
+| Tone Midtones | 58.38086453570572 | 50.746823 |
+| Tone peak | 159.87057826128574 | 691.779302 |
+| Toning Shadows | 14.156268447139524 | 1.380025 |
+| Toning Low Midtones | 37.1809705764954 | 16.025460 |
+| Toning Midtones | 56.41535258698411 | 46.484225 |
+| Toning Highlights | 138.52794466906676 | 474.611404 |
+| Saturation low | 0.12937659246206043 | 1.731148 |
+| Saturation lower bend | 0.5504467625378742 | 70.258761 |
+| Saturation neutral | 0.6502098550314097 | 109.271368 |
+| Saturation upper bend | 0.919014905278221 | 415.412423 |
+| Saturation high | 0.9851906458616753 | 633.279735 |
+
+### Reproduce B05
+
+Use the same frozen inputs as B04 plus its archived study report.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b05
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards)
+frozen=false
+for phase in geometry placements fits trials replay study; do
+  buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+    -c lut_fit.b05_frozen="$frozen" "//$product:b05-$phase" --out "$out/$phase" || break
+  frozen=$phase
+done
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  -c lut_fit.b05_frozen=replay "//$product:b05_browser_tests"
+buck2 --isolation-dir balance test --remote-only \
+  "//$product:"{b05_search_tests,b05_replay_tests,b05_report_tests}
+```
+
+Open `study/index.html` offline to compare grades and standardized
+slider settings. `study/report.json` contains the full-precision training
+and validation results. Under `models[best]`, `design` records the
+actual fit and `effective_design` drops a redundant height only when
+both neutral boundaries match exactly. No rounding is applied.
+
+## B06 · Tone and Appearance control limits
+
+### Reading the control audit
+
+The audit replays the archived B05 winner and each frozen B06 design.
+It counts the 18 selected fits separately from both optimizer starts,
+including rejected starts with their feasibility flags. For every active
+control, **exact** means within 10⁻⁶ of either end of its normalized range.
+**Near** includes exact hits and extends to 5%. Independent travel also
+accounts for neighboring Tone anchors, the Knee–Density constraint and
+Warp hue order.
+
+An exact hit counts as problematic unless the control is at reset or
+inactive. For example, zero Strength disables compression and makes Knee
+and Density inactive. A zero Knee with positive Strength still counts.
+Wider controls also count when they reach the old physical limit. For
+regional saturation the comparison uses displacement of ±0.225 at 50%
+saturation. This matches one point on the response. The two tails can
+still behave differently. Total pressure includes problematic hits in
+Linear, Warp, Toning and Output to expose possible compensation.
+
+For each near hit or previous limit on a selected fit, move the control
+5% inward or as far as feasible, keeping the other physical settings
+fixed. Positive loss changes on the full retained training and holdout
+rows mean the endpoint helped on those pixels. A negative holdout change
+means backing off helped. Neither result predicts what a refit would do.
+
+At reset and after fitting, measure a 0.5% step toward the longer travel
+on 1,024 evenly spaced retained pixels of the shuffled chart. RMS reports
+the estimated effect per 1% travel. Overlap measures absolute cosine
+similarity between two controls' pixel changes. Cancellation estimates
+how much their opposing changes from reset offset each other using those
+local sensitivities.
+
+For Tone and Appearance, compare the local direction with feasible ±5%
+steps on the chart and on isolated stage probes. Increasing an input
+anchor should darken its adjacent spans. A steeper tangent should darken
+the span before it and brighten the span after it. Regional saturation
+should increase only on its side of the neutral height. Contrast should
+push saturation away from the pivot. Strength should reduce chroma above
+the Knee, raising the Knee should restore it, and increasing Density
+should darken the compressed region.
+
+Predictability multiplies the fraction of isolated response energy in the
+intended region and direction by both direction cosines clipped to [0, 1].
+It averages active controls, weighting reset and fitted states equally.
+These probes can flag unintuitive behavior for preview. They cannot
+establish how a person will use a control in a real grade.
+
+### B06 designs and fit budget
+
+Each code gives the Tone, regional saturation and global Appearance
+choices in that order. `base/base/base` refits T12 with two saturation
+controls and a 5% minimum spacing on each half of each fade. The
+archived B05 winner's neutral interval closed exactly, so its two fades
+meet at one height. The five saturation heights, Tone destinations,
+Toning positions, Black endpoint and compression transition all move
+independently. The saturation pivot is a shared fitted constant except
+in the `pivot` variant, where it becomes a per-grade setting.
+
+- Tone keeps Shadow Contrast in every design. `sc4`, `sc5` and `sc6`
+  lower its floor to −4, −5 and −6 stops. `high40` extends Input Highlights
+  to 40,000 nits. `black`, `white` and `peak` multiply one anchor's
+  tangent by 2 raised to the slider value. The peak tangent also controls
+  the continuation past the last anchor. `no-mid` removes Midtone Contrast.
+  The three `swap-` cases replace that slider with one endpoint tangent.
+  `spline` and `signed` compare a positive and a two-sided Black Level
+  against the existing rational lift. Both splines have a minimum slope
+  of 0.1 at maximum travel.
+- Regional saturation keeps separate Shadow and Highlight controls.
+  `wide` extends ±0.90 to ±0.97. `muted` and `vivid` bias the response
+  toward opposite ends of the saturation axis. At 50% saturation their
+  travel is ±0.15, compared with ±0.225 in the baseline. For `odds-match`,
+  `odds2` and `odds3`, full regional strength multiplies saturation odds
+  by 2 raised to the slider value. The first range matches ±0.225 at
+  50% saturation. The others allow ±2 and ±3 stops. Fading the resulting
+  displacement by lightness preserves the C² single bow on each half and
+  a quadratic inverse. The `h1` through `h15` cases change just the
+  upper bend to high endpoint minimum, keeping the other three floors
+  at 1%. Actual widths remain continuous.
+- Global Appearance compares gain plus a muted or vivid edit, two
+  independent end slopes, adjustable pivot, fixed Knee at 0.65,
+  fixed Density at zero, both fixed, and three alternative compression
+  curves. Positive Density darkens compressed colors. The global
+  slope alternatives have different responses, so the warm-start
+  transport preserves common settings and approximate edit direction.
+  It cannot preserve the full original curve.
+
+The first 36 screens include the baseline. In each group retain the
+baseline, the lowest full training ratio, and a different family with
+the best training tradeoff. The tradeoff adds 0.005 per flagged limit
+across all panels, 0.01 per extra slider and
+`0.01 log2(1 + standardized peak curvature / 20)` to the training ratio.
+Standardized curvature uses the same guide displacement on each layout.
+The 27 combinations reuse seven screens. These preferences only
+allocate the short screening budget.
+
+Each of the 56 distinct designs starts from the archived B05 controls
+and uses at most 30 steps on 1,024 deterministic samples per distribution,
+then a full training rescore. Training ratios use the archived full-budget
+A02 calibration. Eight finalists receive up to 40 additional full training
+placement steps. Discard the placement controls and use the same two local
+starts and exact reset as B05 for every grade and weighting. Both starts
+are close to reset, especially on the seven display grades where the
+initial Output settings differ. Each has at most 60 optimizer steps.
+The holdout and 512 comparisons against A02 and B04 use the matched
+short-budget fits.
+
+The ergonomic and simplicity rankings admit only designs passing all
+18 checks and within 5% of the archived B05 winner on mean paired
+holdout loss. Ergonomics minimizes flagged limits across all panels,
+then within Tone and Appearance. Ties favor predictability, fewer
+controls, then lower holdout loss. Simplicity puts the control count
+first. The independent 512 chart has no role in those decisions.
+
+### B06 results
+
+The refitted B05 layout won on holdout loss and the ergonomic ranking.
+It improved 14 of 18 holdout pairs, with an 11.789% mean reduction on
+photo-weighted fits and a 1.658% reduction on uniform fits. It retained
+13 Tone and Appearance controls, 63 open or 67 display controls in total,
+and 15 fitted constants. The Shadow destination moved from about 0.176
+to 0.026 nits. The full-precision positions are in the report.
+
+| Candidate | Holdout vs B05 | 512 vs B05 | Exact in scope | Flags in scope | Flags in all panels |
+|---|---:|---:|---:|---:|---:|
+| Archived B05 | 0% | 0% | 27 | 27 | 47 |
+| base/base/base | −6.723% | −4.640% | 26 | 26 | 44 |
+| peak/odds3/pivot | +1.605% | −2.569% | 25 | 30 | 49 |
+| no-mid/odds3/base | +3.913% | +8.302% | 26 | 38 | 58 |
+| no-mid/odds3/pivot | +5.967% | +10.867% | 24 | 34 | 49 |
+| no-mid/h10/base | +10.849% | +12.725% | 25 | 25 | 46 |
+| no-mid/base/base | +11.162% | +11.330% | 23 | 23 | 47 |
+| no-mid/base/rational | +14.451% | +16.281% | 24 | 24 | 39 |
+| no-mid/h10/rational | +14.519% | +14.347% | 24 | 24 | 41 |
+
+All 144 frozen winners passed. All 288 optimizer starts reached the
+60-step ceiling, so these comparisons are provisional. The B06 refit
+improved on A02-1000 by 21.291% and B04-T12-G2-R0 by 1.656% in direct
+paired holdout comparisons. Repeating the comparison against B05 with
+just the first or just the second start still favored the refit.
+
+- **Shadow Contrast** reached −3 in 10 of 18 refits, up from six. Both
+  starts reached the same stop in eight cases. In those ten selected
+  fits, its closest local response was Input Shadows, with absolute
+  cosine 0.940–0.985. Moving 0.3 stops inward increased holdout loss
+  by a median 0.124%. The repeated stop has little marginal value
+  in these fits. A useful next experiment is a shadow-detail control
+  that changes separation on either side of the anchor while limiting
+  movement of the surrounding exposure. Merely extending the floor
+  to −4, −5 or −6 left five settings at or beyond −3 in each screen.
+- **Regional saturation** reached an endpoint ten times in the refit,
+  four in Shadows and six in Highlights. The simplest eligible design,
+  `no-mid/odds3/base`, reached just four regional endpoints, but 16
+  regional settings met or exceeded the old midpoint displacement.
+  Its 512 loss and peak curvature also increased. Retain Midtone
+  Contrast for now.
+- **Highlight smoothness** remains a tradeoff. Peak guide curvature
+  rose from 22.79 to 26.45 in the accuracy winner. Among matched
+  `no-mid` finalists, changing the last spacing minimum to 10% brought
+  it from 27.51 to 15.46 with soft compression and from 26.60 to 14.95
+  with rational compression. The same spacing rule with all baseline
+  controls received a short screen only. All winning profiles passed
+  the single-bow checks between saturation anchors. Bends can still
+  fall inside a Tone interval because the landmarks are independent.
+- **Compression** kept two zero Knee and two maximum Density hits in
+  the refit. Moving inward cost a median 3.843% and 4.369% on holdout
+  respectively. These stops materially help the fitted grades. The
+  alternative rational compressor with Midtone Contrast removed had
+  fewer total flags and six zero Knee hits.
+- **Other panels** deserve follow-up. On the uniform 8547 negative,
+  Exposure reached −6 EV. Moving inward raised holdout loss by 29.88%.
+  Its estimated cancellation with Input Midtones was 0.88. The largest
+  cost among four Warp Neutral Protection stops was 27.77%. A change
+  to the Tone controls alone could move this pressure elsewhere.
+
+### Reproduce B06
+
+Use the B05 archive above. Each completed phase can be resumed at
+the next one with its name as the frozen checkpoint. The direct target
+`//libraries/perceptual-grade-lut-fit:b06-study` also works without
+frozen checkpoints by rebuilding the upstream studies.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b06
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards -c lut_fit.b05_frozen=replay)
+frozen=false
+for phase in singles cross placements fits trials replay study; do
+  buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+    -c lut_fit.b06_frozen="$frozen" "//$product:b06-$phase" --out "$out/$phase" || break
+  frozen=$phase
+done
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  -c lut_fit.b06_frozen=replay "//$product:b06_browser_tests"
+buck2 --isolation-dir balance test --remote-only \
+  "//$product:"{b06_appearance_tests,b06_model_tests,b06_audit_tests,b06_search_tests}
+```
+
+Open `study/index.html` offline to try one-control edits from reset and
+a fitted grade on two photographs, inspect the saturation guides and
+compare the exact and near limits for either start. `study/summary.md`
+gives the comparisons and screening table. `study/report.json` retains
+per-fit settings, full-precision landmarks, diagnostics, training and
+holdout statistics and independent validation results.
+
+## B07 · Shadow Contrast
+
+B07 asks whether a shadow control can keep useful editing range after
+fitting without duplicating Input Shadows. It keeps T12's five anchors,
+B06 Appearance, the ±3 stop contrast range and the 15 independent
+continuous placement coordinates. Toning and regional saturation retain
+their own landmarks. The study changes only the LUT-fit model.
+
+### Control laws
+
+Let `s` and `m` be the output Shadows and Midtones coordinates. For
+adjacent secants `a` and `b` meeting at Shadows, the additional automatic
+factor on the T12 tangent is `2^(-β ((a-b)/(a+b))²)`. It approaches one
+when the intervals have equal contrast. The automatic factor does not
+introduce a slider. The code suffix records β and the geometry seed.
+
+| Family | What the operator adjusts | Extra fitted coordinates |
+|---|---|---:|
+| S0 | Original T12 tangent at Shadows | 0 |
+| off | No shadow edit | 0 |
+| S1 | Original tangent with automatic compensation | 0 |
+| S2 | Local contrast around Shadows with independent left and right extents | 2 |
+| S3 | Contrast around a pivot between Shadows and Midtones | 2 |
+| S4a | Separate contrast below and above Shadows | 2 |
+| S4b | Two independent contrast regions between Shadows and Midtones | 3 |
+| S5 | Contrast and brightness around the same pivot between Shadows and Midtones | 2 |
+
+S2 through S5 first compute T12 with its manual shadow tangent at
+neutral. The localized map then changes nominal output brightness.
+For S3 and S5 the pivot is `p = s + f (m-s)` and the width fraction
+`w` selects the interval `[p-w(p-s), p+w(m-p)]`. Increasing contrast
+darkens below the pivot and lifts above it. The pivot derivative of
+the edit is `2^q` for contrast `q`. At both outer edges the edit is
+the identity with unit derivative. Brightness changes the ratio of
+the two rises by up to ±2 stops.
+
+The rational variant uses two monotone rational quadratics with an
+algebraic inverse. The smooth variant applies three passes of
+`t + (2^(q/3)-1) t (1-t²)³` to signed distance from the pivot, measured
+in the width of that half. The added edit has continuous curvature at
+its joins. The underlying T12 curve still has its own curvature changes.
+Only the smooth Tone edit needs numerical inversion. Inverse checks
+trace all stages and also probe each added join and its neighboring
+slopes.
+
+### Selection and travel
+
+1. Start the two diagnostic models and 38 redesigns from B06 with
+   shadow controls neutral. Run up to 30 placement steps on 1,024
+   training samples per fit, then rescore all retained training rows.
+   Reserve competitive members of sufficiently strong families, a
+   low-overlap option and the best smooth and rational single controls.
+   Fill remaining slots using training error and limit pressure.
+2. Refine eight redesigns and both diagnostics for up to 40 full
+   training placement steps. Fit the frozen designs from the same two
+   starts per grade and weighting as B06. Only feasible training scores
+   choose the settings. Every start, including a rejected one, counts
+   toward the boundary audit.
+3. Use 65 equally spaced positions over each slider and 257 fixed
+   neutral rays from −16 to 0 EV relative to 203 nits. Accumulate
+   RMS change between successive curves before Black Level. A fit is
+   near a limit if either the nominal position or this response path
+   leaves at most 5% on one side. Exact means within one millionth of
+   an endpoint. Both shadow sliders together may have at most two
+   exact hits and four near hits including exact in 18 chosen fits,
+   four exact hits across 36 starts and one same-end repeat.
+4. Require each slider's median endpoint separation to reach a quarter
+   of B06's fitted RMS. Limit mean absolute cosine with Input Shadows
+   and with the other shadow control to 0.90. These local differences
+   use the actual Grade on 1,024 fixed retained chart samples. Flag
+   active, non-neutral stops, including blocked independent travel.
+   Require fewer than 44 flags overall and no more than 34 outside
+   the redesigned shadow controls.
+5. Require reset and all 18 numerical and shape checks to pass. Average
+   direct paired holdout changes against archived B06, allowing at most
+   +10%. Break ergonomic ties by lower overlap, higher predictability,
+   fewer sliders and lower holdout error, in that order after total flags.
+   Report lowest eligible error and best single slider separately.
+   The 512 chart is an independent check only.
+
+A first round without an eligible redesign releases one additional
+batch. It uses only the binary result of eligibility and the first
+round's training data. Six competitive parents each contribute four
+continuous blends of geometry and tangent compensation. Eight new
+finalists follow the same procedure and thresholds. No further
+rounds or longer fits are part of B07.
+
+### B07 results
+
+Two of eight redesigns passed in the first round. The strongest choice
+for a preview is **B07-S3-smooth-b4-03**. It won on both the ergonomic
+ranking and eligible holdout accuracy and requires just one slider.
+No adaptive round was needed.
+
+| Model | Holdout vs B06 | 512 vs B06 | Exact / near | Exact across starts | Other / total flags | Input Shadows overlap |
+|---|---:|---:|---:|---:|---:|---:|
+| Archived B06 | 0% | 0% | 10 / 13 | 19 | 34 / 44 | 0.968 |
+| Fresh S0 | +8.99% | +9.24% | 8 / 11 | 18 | 35 / 43 | 0.978 |
+| Shadow edit disabled | +11.62% | +7.29% | — | — | 32 / 32 | — |
+| S3 smooth b4-03 | +3.79% | +0.36% | 0 / 0 | 0 | 29 / 29 | 0.634 |
+| S3 rational b0-01 | +6.83% | +3.76% | 1 / 2 | 2 | 34 / 35 | 0.818 |
+| S4b smooth b2-02 | −0.26% | −0.47% | 1 / 1 | 5 | 33 / 34 | 0.399 |
+
+The smooth winner covers the entire Shadows to Midtones interval
+with a pivot fraction of `0.6582615492910866`, width `1.0` and β = 4.
+The fit placed width at its upper bound. Width is a model constant,
+so this leaves the user-facing slider free. The 18 chosen contrasts
+ranged from −0.4035 to +0.9383 stops. Every fit retained at least 32%
+of the measured response in each direction. The median full-range
+response was 8.851 H–K RMS against B06's 9.809. The model uses 17
+fitted placement coordinates plus the selected compensation setting.
+It has 63 open and 67 display controls, the same as B06.
+
+The rational alternative uses a pivot fraction of `0.12481820883523581`,
+width `1.0` and β = 0. Its closed-form inverse may be useful where
+iteration cost matters. The split S4b had the best raw holdout score
+but its deeper control hit five stops across starts and delivered only
+1.525 RMS against a required 2.452. The two contrast-plus-brightness
+finalists hit 28 and 30 exact limits across starts. The rational b4
+version of S3 avoided every shadow stop but left 39 flags elsewhere.
+
+The short fits leave meaningful uncertainty. Every start reached 60
+steps. Against the corresponding single B06 start, the smooth pick's
+holdout changes were −0.80% and +7.66%. With both starts, mean
+photographic loss changed by +0.05% and uniform loss by +7.53%.
+The largest regression was uniform `ev0-rgc-5219` at +63.58% on
+holdout and +62.05% in training. The 512 chart gave −19.41% on
+that pair, so the size and direction of this effect depend on the chart.
+The winner improved on 8 of the 18 B06 pairs. It beat A02-1000 by
+17.02% on mean paired holdout error. Its remaining 29 flags include
+13 in Appearance, nine in Warp, four in Output, two in Tone and one
+in Linear. Shadow and Highlight Saturation together account for nine
+of the Appearance flags.
+
+### Reproduce B07
+
+With the B06 archive above, the following builds the first round,
+publishes the report and exercises the offline viewer.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b07
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards -c lut_fit.b05_frozen=replay -c lut_fit.b06_frozen=replay)
+frozen=false
+for phase in screens placements fits trials replay verdict; do
+  buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+    -c lut_fit.b07_frozen="$frozen" "//$product:b07-$phase" --out "$out/$phase" || break
+  frozen=$phase
+done
+refs+=(-c lut_fit.b07_frozen=replay)
+buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+  "//$product:b07-study" --out "$out/study"
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  "//$product:"{b07_tone_tests,b07_model_tests,b07_audit_tests,b07_search_tests,b07_adaptive_tests,b07_browser_tests}
+```
+
+If the first verdict has no winner, use `-c lut_fit.b07_adaptive=true`
+when building and testing the study. The retry targets also support
+checkpoints with `b07-retry-`, `lut_fit.b07_retry_frozen` and
+`$out/retry/`. The build blocks retry proposals after a qualifying
+first-round result.
+
+Open `study/index.html` offline to compare actual edits on photos,
+inspect slopes and neutral exposure contrast, and audit both starts.
+`study/summary.md` lists every gate failure, landmark placements and
+all screens. `study/report.json` includes full-precision settings,
+remaining travel, matched loss changes and stage diagnostics.
+
+## B08 · Audit before rounding S3
+
+B08 keeps Tone, Toning and Regional Saturation independent. It fits only
+the LUT study. The Blender and DCTL implementations are unchanged.
+The original reference is the continuous B07-S3-smooth-b4-03 winner.
+
+### What the original fit was doing
+
+The high endpoint and its adjacent bend have to be examined together.
+With a minimum separation of 0.05, B07 left only 0.000203 of plot height
+for the plateau and any additional width in that final half of the fade.
+Across ten different B07 placements the high endpoint lay between
+0.999568 and 1. Six repeat fits using three initial layouts and two
+orders of fitting the endpoint all put the high endpoint above 0.982
+and the last interval between 0.050 and 0.0545. The original order
+made it harder to move the endpoint away from the top once the bend
+was high. Both orders favored the same corner.
+
+The fixed-setting probe uses all 18 training losses at the archived
+normalized sliders. It replays those scores before making any change.
+The following measurements isolate the immediate effects of editing
+the geometry. The grade controls can compensate during refitting.
+
+| Highlight treatment | Upper bend | High | Standard peak curvature | Training ΔE² change |
+|---|---:|---:|---:|---:|
+| Original S3 | 0.949797 | 0.999901 | 27.96 | 0% |
+| End exactly at peak | unchanged | 1 | 27.90 | −0.000036% |
+| Widen last half | 0.90 | 1 | 14.01 | +0.335% |
+| Center bend | 0.813886 | 1 | 11.00 | +2.318% |
+| Visible plateau | 0.84 | 0.94 | 15.85 | +3.065% |
+
+The three previous S3 designs all used the full Shadows–Midtones
+interval. Narrowing the smooth winner to 80% increased mean error by
+2.09%. Its Input Shadows reset has just 0.182 EV of downward travel.
+All ten previous Tone Shadows placements were in the bottom 5% of
+their feasible brightness range. The audit reports both the independent
+physical interval and the effect of moving each of the 17 constants.
+Quarter-stop shifts in Tone Midtones and changes of 2.5 brightness
+units at the Black endpoint had particularly high immediate costs.
+Black Level uses the endpoint in its scale, so changing it at a fixed
+normalized setting also changes the physical lift.
+
+### Continuous design search
+
+The 66 redesigns compare a structural high endpoint of 1 with a
+continuously placed endpoint below the top. A centers neither bend.
+C centers only the upper bend between the neutral crossover and high
+endpoint. F fixes the shadow edit to the full interval. V allows a
+shorter support. These constraints remove parameters from the search
+and the constant count. They do not snap any fitted coordinates.
+The low endpoint and lower bend always fit independently.
+
+Each side has its own choice of quadratic (Q) or odds (O) saturation
+law. Both have the same maximum 0.225 displacement at half saturation.
+For odds, a slider value of s stops multiplies u/(1−u) by 2^s at full
+strength. A C² fade scales the displacement of the chosen map. This
+keeps the inverse algebraic outside Tone and preserves one curvature
+sign on each of the four halves. X adds a movable crossover, rescaling
+both bends proportionally at fixed endpoints. Its limits count jointly
+with both regional sliders whenever either one is active. The full
+strength check uses the midpoint displacement, including both extremes
+of crossover travel. The separate fitted curvature check uses the
+actual guide positions after the global saturation controls.
+
+The 72 screens use 30 steps on 1,024 sampled training rows per pair,
+then score all training rows. The six repeat fits are diagnostics.
+Six designs from each endpoint family advance to 40 steps on the full
+training data. Soft costs protect curvature, reset travel, crossover
+travel and plateau width only during placement. Reported loss ratios
+exclude these costs. The choice of finalists uses only training
+information. The short comparison freezes the landmarks and fits
+each of nine grades under photographic and uniform weights from
+two local starts of 60 steps. Three finalists and the same S3 control
+then use those two starts and two wider Sobol starts for up to 200
+steps each. The independent 512 chart has no vote. No optimizer run
+in the confirmation round may change a shared constant.
+
+The acceptance criteria are study preferences. Peak curvature must
+stay at or below 20, the last half of the highlight fade must cover
+at least 8% of plot height and an independent plateau must cover at
+least 5%. Input Shadows needs at least two stops below reset.
+A free parameter at a physical limit disqualifies a design.
+Numerical and reset checks must pass and mean paired holdout error
+may rise at most 5%. The two regional sliders and any active crossover
+share a budget of four exact and eight near limits, four exact per
+start on average and two repeated same-end stops. Near includes the
+outer 5% of either position or measured response. We also check
+Shadow Contrast strength, its overlap with Input Shadows, other
+control limits and the total number of flags. The generated summary
+lists every reason for exclusion. If no design passes, the best
+numerically valid alternatives remain visible for diagnosis.
+
+### Starting-point diagnostic
+
+The short fits showed a large error on the photographic
+`evm2-rgc-8547-evp2-rgc-2383fix` target. Eleven redesigns took
+Input Shadows to its lower stop. The following 60-step diagnostic
+swaps only the Tone Shadows destination between B07 and the centered
+QO plateau design. The local column uses the lower training loss of
+the original two starts. The other two columns give the result of
+starting with just Input Shadows changed to 1 nit or with the whole
+archived B07 fit. The numbers are holdout ΔE² on this one pair.
+
+| Other constants | Reset travel | Local | Start at 1 nit | Start from B07 fit |
+|---|---:|---:|---:|---:|
+| B07 | 0.182 EV | 0.602 | 0.829 | 0.464 |
+| B07 | 2.352 EV | 2.900 | 1.051 | 0.520 |
+| QO plateau | 0.182 EV | 0.619 | 4.629 | 0.486 |
+| QO plateau | 2.352 EV | 3.357 | 1.268 | 0.535 |
+
+Moving the shadow destination changes both the transform and the
+initial value of Input Shadows. The poor local solution follows that
+destination across the swap. Both designs admit much better solutions
+from the transferred controls. A universal 1 nit start also has a bad
+case. These diagnostic fits never enter the ranking.
+
+### B08 results
+
+**Keep the landmarks continuous. No redesign passed all the checks.**
+The short comparison reduced nine exact regional stops to six on two
+plateau variants. With more optimizer steps, every layout used the
+regional extremes more often. The following numbers compare each
+finalist with S3 at four starts of up to 200 steps each. Each group
+has 18 selected fits. A selected fit can hit both regional limits.
+
+| Layout | Holdout | Independent 512 | Regional exact / near | All flags | Reset travel | Fitted peak curvature |
+|---|---:|---:|---:|---:|---:|---:|
+| Original S3 | 0% | 0% | 17 / 20 | 68 | 0.182 EV | 27.92 |
+| Peak CF QO β4 | +18.11% | +16.39% | 12 / 17 | 67 | 2.323 EV | 9.19 |
+| Plateau CF QO β4 | +3315.39% | +3430.57% | 9 / 14 | 84 | 2.352 EV | 15.08 |
+| Plateau AF QQ β6 | +22.19% | +20.83% | 11 / 13 | 79 | 2.358 EV | 15.98 |
+
+The peak CF QO candidate has the strongest geometry. It ends exactly
+at the peak, centers the upper bend and uses the full shadow interval.
+It has 14 free constants. Both saturation controls stopped six times,
+and all selected Shadow Contrast settings retained more than 5% travel.
+Four additional flags appeared outside the regional controls. The
+photographic pair in the diagnostic above accounted for a large part
+of its holdout regression. The other 17 pairs averaged +3.12%.
+
+All selected grades passed the numerical checks, but the wide starts
+were unreliable even on S3. Of 36 wider starts per model, 29, 28, 29
+and 28 respectively failed training feasibility. The centered plateau
+also lost three local starts. On the difficult pair its three
+lowest-error solutions failed the open round trip at a tolerance of
+2 × 10⁻⁸. The surviving start scored 262.575 holdout ΔE² against
+0.440 for S3. This one pair dominates its reported loss. The table
+keeps the failed optimization visible and never substitutes a rejected
+fit. The first priority for another study is reliable initialization
+and recovery of feasible fits before judging a new Shadows destination.
+
+### B08 against A02_1000
+
+For each grade and weighting, divide the candidate’s ΔE² by A02_1000’s
+ΔE² on the same chart and average the 18 percentage changes. Negative
+values favor the candidate. All candidates retain their continuous
+landmarks. The short round uses the archived two-start, 60-step A02
+refit. Confirmation refits A02 with the same two local and two wider
+Sobol draws as S3 and the challengers, up to 200 steps each. Both
+rounds choose feasible settings using only training data. S3 remains
+the reference for the design criteria.
+
+| Four-start fit | Holdout vs matched A02 | Independent 512 vs matched A02 | Holdout wins | 512 wins |
+|---|---:|---:|---:|---:|
+| Original S3 | −4.37% | −7.56% | 12/18 | 17/18 |
+| Peak CF QO β4 | +12.24% | +7.01% | 10/18 | 15/18 |
+| Plateau AF QQ β6 | +16.26% | +11.36% | 6/18 | 13/18 |
+| Plateau CF QO β4 | +3006.95% | +3090.65% | 12/18 | 16/18 |
+
+All 18 selected A02 settings passed. The wider starts failed training
+checks in 28 of 36 attempts, exactly as often as for Peak CF QO.
+Both models chose a local start every time. Color Follows Contrast
+hit a limit twice for A02. Peak’s Shadow and Highlight Saturation
+each hit a limit six times. These are raw slider endpoints, counted
+separately for each control.
+
+In the photographic −2 EV 8547 to +2 EV 2383 case, holdout ΔE² was
+0.484 for A02, 0.440 for S3, 1.640 for Peak CF QO and 262.575 for
+Plateau CF QO. Excluding just this pair for diagnosis gives Peak
+−1.07% on holdout and −6.98% on the independent chart compared with
+matched A02. The table and the design decision retain it.
+
+The original A02_1000 archive answers a separate question. How close
+are the four-start fits to the standard after 64 starts of up to 1,500
+steps? The chart digests, grade IDs, modes, retained validation counts
+and validation file hashes match. The table includes the uniform
+`ev0-rgc-8547` fit, which failed A02’s open round-trip and hue density
+checks. All 18 selected fits passed for each of the four candidates.
+
+| Four-start fit | Holdout vs archived A02 | Independent 512 vs archived A02 | Holdout wins | 512 wins |
+|---|---:|---:|---:|---:|
+| Original S3 | +6.18% | −0.66% | 4/18 | 9/18 |
+| Peak CF QO β4 | +23.95% | +15.23% | 3/18 | 9/18 |
+| Plateau AF QQ β6 | +28.24% | +19.49% | 1/18 | 7/18 |
+| Plateau CF QO β4 | +3215.12% | +3301.92% | 2/18 | 9/18 |
+
+### Reproduce B08
+
+Use the frozen B07 study above. Set each checkpoint only after that
+step has completed. The optional short report can be built at the
+`replay` checkpoint with the `b08-short-study` target.
+
+```bash
+product=libraries/perceptual-grade-lut-fit
+out=$product/results/control-study/b08
+refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards -c lut_fit.b05_frozen=replay -c lut_fit.b06_frozen=replay -c lut_fit.b07_frozen=replay)
+frozen=false
+for phase in screens placements fits trials replay long-fits long-trials long-replay; do
+  buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+    -c lut_fit.b08_frozen="$frozen" "//$product:b08-$phase" --out "$out/$phase" || break
+  frozen=$phase
+done
+refs+=(-c lut_fit.b08_frozen="$frozen")
+for phase in constants shadow short-study study; do
+  buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+    "//$product:b08-$phase" --out "$out/$phase" || break
+done
+buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+  "//$product:b08_"{model,layout,audit,replay,metrics,constants,search,view,short_browser,browser}_tests
+```
+
+The final `study/summary.md` covers both budgets, the shadow probe,
+all 17 constants and the 72 initial screens. The two self-contained
+offline viewers are `short-study/index.html` and `study/index.html`.
+Each uses the same two linear Rec.2020 photos, magnified shadow crops
+and four ramps. The sweep previews visualize controls at reset and
+at the fitted settings. Every scored pair and every independent start
+is available in the control-limit grid. The JSON records retain the
+full precision of each continuous placement.
+
+## B09 · S3 travel and fade
+
+B09 asks whether the B07 S3 controls can keep editing room on **every**
+panel. The study keeps the continuous Tone and Toning destinations
+independent. Regional Saturation has its own five landmarks and two
+sliders. No coordinate is rounded. Blender and DCTL use their existing
+models throughout this experiment.
+
+### Source range and shape
+
+Input Shadows uses a logarithmic source coordinate. The old floor of
+0.01 nit leaves 0.182 EV below S3's neutral Shadows destination. Floors
+of 0.0025, 0.00125 and 0.000625 nit add exactly two, three and four
+stops, respectively. All four floor screens use identical destinations,
+shadow shaping, saturation landmarks and physical starting settings.
+The lower bound for Input Midtones is recomputed from the actual
+Shadows source. Editing Shadows alone preserves the physical Midtones
+setting until the minimum separation is reached.
+
+A fifth fixed screen uses 0.00125 nit, puts the upper saturation endpoint
+at peak and moves its bend to 0.90. This gives a 10% terminal fade and
+reduces the largest guide curvature from 27.97 to 14.01. The other
+layouts fit both halves of the highlight ramp subject to a 10% or 12.5%
+minimum width, or place the upper bend at the midpoint. The minimum
+does not determine the independently placed lower bend.
+
+The regional plateau map adds `d u (1-u) / (1 + κ d (2u-1))` to saturation
+`u` after the global saturation controls. Each side can have its own
+skew κ and amplitude bound on |d|. A C² ramp scales this displacement.
+The two ramps use disjoint lightness intervals and meet at neutral.
+The map stays increasing, and the conjugate quadratic inverse applies
+for all allowed skew values. Only Tone uses a numerical inverse.
+The curvature check uses the largest displacement over all saturations,
+then solves for curvature extrema within each ramp half. It also checks
+the actual guides at 25%, 50% and 75% saturation against rendered rays.
+A Tone interval can span an independent saturation bend. The JSON
+records these inflections separately.
+
+### Comparisons
+
+The 46 individual screens include range changes, shadow compensation,
+regional responses, alternate compression laws and removal or sharing
+of selected controls. Twenty-four combinations cross the stronger
+responses with range and control changes. Each uses 30 steps on 1,024
+training pixels per pair, followed by full training scoring. Twelve
+placements get up to 40 further steps on the full training split.
+The ranking for placement uses only training information. The nominal
+endpoint counts here are early indicators. The later decision uses
+independent edits and rendered response.
+
+The short round fits the 12 designs without penalties. Two of those
+designs also get λ = 0.001, 0.005 and 0.02. Each penalty is the squared
+distance into the outer tenth of the unit slider, divided by 0.1²,
+summed over the participating controls and multiplied by λ and that
+pair's A02_1000 training loss. The cost is zero at reset. Each penalized
+model uses the same landmarks and initial settings as its raw parent.
+Only the optimizer and the training choice of start use the penalty.
+All reported errors and inward edits use the actual pixel loss.
+
+Two local starts get up to 60 steps each. Four challengers and fresh
+S3 and B08 Peak CF-QO references get the same local starts plus the
+two wider Sobol draws at 25% and 50% of their original offsets from
+reset, with a 200-step cap. Moderation happens in the original box
+before mapping to the wider ranges. The reference for the short round
+uses the original matching B08 two-start trials. Both rounds re-audit
+the reference settings using B09's definition of travel.
+
+The zero target counts an active, non-neutral control once per selected
+grade and weighting if any of the following hold.
+
+- Its position is within 10⁻⁶ of an endpoint.
+- An independent edit is blocked in either direction by coupling,
+  a Warp constraint or an exhausted response.
+- It reaches or crosses a former S3 limit on a widened axis and
+  has less than 5% remaining in that direction in position, isolated
+  stage response or chart response.
+
+For each selected fit, the audit measures integrated RMS movement
+on both sides of the actual setting. It checks whole-stage probes
+and rendered UCS on a deterministic chart sample. A suspected
+depleted old crossing or dead chart direction gets a full retained
+chart check when motion is physically available. Confirmation also
+checks every apparently passing old crossing on the full retained chart.
+The audit records missing chart coverage separately. Deliberate neutral
+endpoints and bypassed controls are exempt. Near-only counts exclude
+exhausted controls.
+The diagnostic inward move changes one control by up to 5% of its
+slider and rescores the whole retained chart with no refit. The JSON
+also includes every optimizer start, rejection, shared geometry limit,
+and omitted-start comparison.
+
+A candidate must pass all 18 selected fits and the reset checks.
+Open round-trip error must stay within 2×10⁻⁸. Input Shadows needs
+at least 2 EV down from neutral, preferably 3. Terminal fade must be
+at least 10% of the lightness axis. Curvature must be at most 20,
+preferably 15. Against matched S3, mean paired holdout ΔE² may rise
+by at most 5% overall and on the nine photographic pairs. The worst
+single pair may rise by at most 20%. The independent 512 chart has
+no vote. A design failing any gate remains diagnostic only.
+
+### B09 results
+
+**No design met the zero-exhaustion target.** All 72 selected challenger
+fits passed the numerical and curve checks. B09-024 and B09-043 also
+met the accuracy, travel, fade and curvature requirements. B09-024 had
+the lowest mean holdout error and fewer exhausted controls than B09-043.
+
+The four-start comparison below reports changes in paired ΔE² relative
+to the matched S3 fit. Lower is better. Flags count control and fit
+combinations across all six panels. The archived B08 comparison counted
+68 flags for S3. With the new starts and audit, S3 has 70 exact stops
+and four blocked Output Magenta Threshold directions.
+
+| Design | Holdout | Photo | Worst pair | Independent 512 | Flags | EV down | Terminal fade | Peak curvature |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B07 S3 | 0% | 0% | 0% | 0% | 74 | 0.182 | 5.01% | 27.97 |
+| B08 Peak CF-QO | +2.49% | +3.87% | +14.16% | +3.24% | 64 | 2.323 | 16.74% | 9.37 |
+| B09-024 | −0.72% | −0.69% | +7.90% | +2.81% | 63 | 3.079 | 11.59% | 15.82 |
+| B09-043 | −0.64% | −1.43% | +12.65% | +5.74% | 70 | 3.069 | 10.00% | 13.74 |
+| B09-105 | +5.15% | +14.72% | +37.75% | +8.14% | 31 | 3.110 | 16.37% | 12.19 |
+| B09-057 | +6.90% | +16.83% | +52.39% | +11.06% | 58 | 3.110 | 16.37% | 12.19 |
+
+Lowering the Input Shadows floor to 0.00125 nit alone gave S3 3.182 EV
+down from neutral. Replaying all 18 original physical settings changed
+XYZ by at most 5.77×10⁻¹⁵. Moving the upper saturation bend to 0.90
+and its endpoint to 1 as well gave B09-004 a 10% fade and peak curvature
+of 14.01. Holdout rose 0.33% on average and 3.03% at worst. This
+comparison held the settings fixed. B09-004 did not reach confirmation.
+
+B09-024 kept the S3 shadow controls and used κ = 0.5 and |d| ≤ 1.2 on
+each regional saturation ramp. Neither Input Shadows nor Shadow Contrast
+ran out of travel in any selected fit. Appearance accounted for 28 of
+the 63 flags and Warp for 20. Moving Saturation inward by 5% of its
+range raised holdout by a median 15.02% across its six flagged fits.
+The same probe on Output Limit cost only 0.09% across five fits.
+
+B09-105 added a travel penalty of λ = 0.02 to B09-057. This removed
+27 flags and reduced mean holdout error by 1.35% relative to its parent,
+but missed all three accuracy targets against S3. Five settings hit an
+exact stop and 30 had too little travel or response beyond a former
+limit. Four met both conditions. Of the 31 flags across 16 fits, 16
+were in Warp and ten in Appearance.
+
+The compression inverse now uses the common transition value at the
+intersection of the saturation knee and the lightness transition.
+Regression tests cover the three previously failing starts and the
+adjacent floating-point values. The confirmation still rejected 54 of
+288 challenger starts, including 45 from the widest draw. One B09-024
+start reached −100% YB Spread, which collapsed a color direction onto
+white and made the Linear matrix singular. That start was excluded. The
+endpoint remains a design issue.
+
+### B09-024 and A02_1000
+
+The optional comparison refits the fixed A02_1000 model with the same
+four Sobol rows and 200-step limit as B09-024. Each model uses its own
+control coordinates. The two wider draws use 25% and 50% of their
+offsets from reset. The A02 confirmation in B08 used the full offsets.
+The comparison keeps the selected B09-024 settings frozen and has no
+effect on the B09 ranking.
+
+| Control | A02_1000 | B09-024 |
+|---|---|---|
+| Open / display controls | 62 / 66 | 63 / 67 |
+| Input Shadows floor | 0.01 nit | 0.00125 nit |
+| Downward travel from reset | 4.31 EV | 3.08 EV |
+| Tone Shadows / Midtones / Highlights in nits | 0.19824 / 50.75 / 1,000 | 0.01056 / 62.12 / 436.51 |
+| Toning Highlights | Shared with Tone | Independent at 440.14 nits |
+| Contrast | Tangent and Shadow Contrast | Midtone Contrast and local Shadow Contrast |
+| Lightness-dependent saturation | Color Follows Contrast | Independent Shadow and Highlight Saturation |
+| Tone inverse | Algebraic | Numerical for the local shadow edit |
+
+Both models passed all 18 numerical checks. The following changes
+average B09-024’s percentage difference from A02_1000 within each
+grade and weighting. Negative changes favor B09-024.
+
+| Matched fits | Holdout | B09 wins | Independent 512 | B09 wins |
+|---|---:|---:|---:|---:|
+| All | +0.02% | 10/18 | −1.19% | 12/18 |
+| Photographic | +0.12% | 5/9 | −0.64% | 6/9 |
+| Uniform | −0.08% | 5/9 | −1.75% | 6/9 |
+
+The paired report counts exact non-neutral slider stops the same way
+for both models. A02_1000 had 52 across 16 fits. B09-024 had 58
+across all 18. Color Follows Contrast hit a stop three times. Shadow
+and Highlight Saturation hit stops three and six times respectively.
+Neither model hit an Input Shadows or Shadow Contrast stop. The B09
+audit also checks blocked edits and remaining response beyond former
+limits. Its 63 flags for B09-024 are a separate measure.
+
+Against the archived 64-start A02_1000 fits with a 1,500-step cap,
+the same B09 settings scored +4.19% on holdout and +0.26% on the
+independent chart. Excluding the one pair where archived A02 failed
+numerical checks (uniform `ev0-rgc-8547`) gives +3.93% and −0.40%.
+
+### Reproduce B09
+
+Use the archived B08 short and confirmation studies. Each frozen flag
+refers to a completed checkpoint under `results/control-study/b09`.
+The two reference replays use the same nine grades as the challengers.
+
+```bash
+(
+  set -e
+  product=libraries/perceptual-grade-lut-fit
+  out=$product/results/control-study/b09
+  refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards -c lut_fit.b05_frozen=replay -c lut_fit.b06_frozen=replay -c lut_fit.b07_frozen=replay -c lut_fit.b08_frozen=long-replay)
+  frozen=false
+  build_b09_phase() {
+    buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+      -c lut_fit.b09_frozen="$frozen" "//$product:b09-$1" --out "$out/$1"
+  }
+  build_b09_phase refs-replay
+  refs+=(-c lut_fit.b09_refs=true)
+  build_b09_phase short-refs
+  build_b09_phase long-refs
+  refs+=(-c lut_fit.b09_short_refs=true -c lut_fit.b09_long_refs=true)
+  for phase in singles cross placements fits trials replay long-fits long-trials long-replay; do
+    build_b09_phase "$phase"
+    frozen=$phase
+  done
+  build_b09_phase short-study
+  build_b09_phase study
+  # Optional matched A02_1000 comparison and offline viewer
+  build_b09_phase a02-replay
+  build_b09_phase a02-comparison
+  buck2 --isolation-dir balance test --remote-only "${refs[@]}" -c lut_fit.b09_frozen="$frozen" \
+    "//$product:b09_"{model,layout,fit,compression,audit,report,browser_fixture,short_browser,browser,a02_browser}_tests
+)
+```
+
+Open `short-study/index.html` or `study/index.html` offline to switch
+between designs, grades and weightings. Each publication includes a
+`summary.md` and a full-precision `report.json`. The latter preserves
+the control sweeps, training and replay diagnostics and settings
+used to render every preview.
+
+Open `a02-comparison/index.html` to see both models alongside each
+other on the same grades. The paired scores and exact slider stops
+are available in `a02-comparison/report.json`.
+
+## B10 · Continuous fit before rounding
+
+B10 starts with B09-024. The regional saturation high endpoint stays at
+the Tone peak and the local Shadow Contrast edit uses the whole shadow
+interval. The other 15 coordinates remain free. Tone, Toning and the
+regional saturation bends each have independent locations. The placement
+step first checks that the new controls reproduce all 18 sets of B09-024
+physical coefficients, then optimizes the shared coordinates and grade
+settings together for up to 40 iterations on training pixels.
+
+The Linear controls use positive CR and YB radii from 0.04 to 2.5, a
+common rotation of ±90° and a separation offset of ±50°. This prevents
+both a zero radius and parallel axes. Compression Density is a signed
+fraction of the safe slope at the current Knee. Moving Knee preserves
+that fraction. The slope magnitude is at most 2 and the magnitude of
+its product with the decoded Knee is at most 0.9. Only Tone requires a
+numerical inverse.
+
+Global Saturation spans ±3 stops, Warp Exposure spans ±2 stops and Warp
+Neutral Protection spans 0.008 to 1.5 on a logarithmic scale. Two
+placements compare regional saturation amplitudes of ±1.5 and ±1.6,
+both with κ = 0.5. A soft training cost increases near the ends of the
+slider ranges. The solver can still select any feasible endpoint. Each
+reported loss uses the original pixel metric with the cost removed.
+
+The two warm starts come from the transported B09-024 settings and the
+joint placement settings. They are diagnostics with a 60-step cap. The
+independent comparison uses the same four Sobol starts and 200-step cap
+as B09-024 and the matched A02_1000 run. It tests every active crossing
+of a widened limit on all retained pixels unless the slider is already
+at a stop or blocked. Other controls use a 256-pixel sample with a full
+recheck for a missing direction. Each report preserves the continuous
+coordinates, separate counts of nearby settings and actual exhaustion,
+and sensitivity to dropping a start.
+
+The first four-start runs use two local draws and 25% and 50% of the
+offsets of Sobol rows 4 and 5. The last draw projects onto the safe
+Linear separation limit in both modes. B10-004 passed the accuracy
+checks but retained six exhaustion flags. Three came from low Neutral
+Protection, one from Compression Density and two from neighboring
+Warp handles nearly meeting. Dropping start 2 raised mean holdout loss
+by 21.83%.
+
+The second set of placements changes the soft curvature target from
+15 to 13. B10-005 through B10-008 also charge for small gaps between
+adjacent Warp hues and for using ranges with little remaining response
+in the first runs. The extra cost for a high Magenta Threshold fades
+to zero at the Output bypass. All these costs apply only during fitting.
+The eligibility checks still use the original limits and measure the
+remaining response of each selected grade.
+
+| Run | Design | Regional amplitude | Travel weight | Initial settings |
+|---|---|---:|---:|---|
+| guarded | B10-006 | ±1.6 | 0.004 | Original four draws |
+| moderated | B10-005 | ±1.5 | 0.004 | Revised four draws |
+| moderated | B10-007 | ±1.6 | 0.004 | Revised four draws |
+| moderated | B10-008 | ±1.6 | 0.008 | Revised four draws |
+
+The revised starts use 20% of the offset of Sobol row 4, local row 1,
+25% of row 4 and 12.5% of row 5, in that order. They use no previous
+grade solution. The paired B10-006 and B10-007 runs isolate this change.
+The revised starts have the same iteration budget as the references
+but use different starting points. The holdout has informed several
+rounds of design. The results remain exploratory.
+
+For the rounding review the report checks all three accuracy references
+and keeps any numerical or travel failure visible. It also calls out
+placement limits, missing chart response, less than 1% independent
+slider travel, less than 3 EV of downward shadow travel, curvature
+above 15 and more than 5% mean holdout increase when omitting one
+start. The two continuous bend intervals assume fixed neighboring
+landmarks. No snapping or search over discrete values takes place.
+
+### B10-008 results
+
+B10-008 is the only design that passed the review. All 18 fits passed
+the numerical and shape checks. The largest open round-trip error was
+3.50×10⁻¹⁰. The saturation guides had zero measured overshoot or
+wrong-way bending within their own intervals. All 18 fits had at least
+one inflection inside a Tone interval because the two sets of landmarks
+move independently.
+
+| Reference | Mean holdout | Photo holdout | Worst pair | Independent 512 |
+|---|---:|---:|---:|---:|
+| B09-024 | −0.33% | +1.52% | +7.13% | −2.72% |
+| B07 S3 | −1.06% | +0.81% | +9.19% | −0.16% |
+| A02_1000 | −0.28% | +1.62% | +14.62% | −4.55% |
+
+Raw ΔE² changes are averaged across the grade and weighting pairs.
+Lower is better. B10-008 beat B09-024 in seven of 18 holdout pairs.
+The overall gain came from the uniform fits. The largest increase
+against A02_1000 was photographic `ev0-rgc-8547-ev0-rgc-2383fix`.
+All 72 starts passed training screens and all used the full 200 steps.
+Omitting any one raised mean holdout loss by at most 1.03%.
+
+The 1,190 active settings included zero exact stops, zero blocked edits
+and zero depleted former limits. Of 56 nearby settings, nine were
+within 5% of a position limit. The least remaining position travel was
+1.50% toward zero Compression Strength. All 18 Input Highlights settings
+were near one end of the isolated response, three on the rendered chart
+and one by position. Across 28 crossings of earlier limits, the smallest
+remaining chart response was 5.33% for Warp Neutral Protection on
+uniform `ev0-rgc-5219`. B10-007 had 4.39% on this same check. The two
+unpenalized pilot layouts each had 50 flags in the warm study. Keeping
+travel available depends on the training cost.
+
+Input Shadows has 3.323 EV below reset. Terminal fade is 17.53% and
+full-strength curvature peaks at 13.846. No free coordinate hit a
+placement bound. The upper saturation bend can move only within
+0.801479–0.838229 at the preferred curvature ceiling with the current
+neighbors. Recompute that interval and recheck the 5% response floor
+when changing landmarks. The full continuous settings are in
+`results/control-study/b10/moderated/report.json` under
+`models.B10-008.coordinates`. The individual grades and all four starts
+are in `results/control-study/b10/moderated-replay/8.json`.
+
+### Reproduce B10
+
+First finish B09 including the matched A02 replay. From the repository root run
+
+```bash
+(
+  set -e
+  product=libraries/perceptual-grade-lut-fit
+  out=$product/results/control-study/b10
+  refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards -c lut_fit.b05_frozen=replay -c lut_fit.b06_frozen=replay -c lut_fit.b07_frozen=replay -c lut_fit.b08_frozen=long-replay -c lut_fit.b09_frozen=long-replay -c lut_fit.b09_refs=true -c lut_fit.b09_short_refs=true -c lut_fit.b09_long_refs=true)
+  build_b10_phase() {
+    buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+      -c lut_fit.b10_frozen="$1" "//$product:b10-$2" --out "$out/$2"
+  }
+  build_b10_phase false placements
+  build_b10_phase false curvature
+  for study in warm cold guarded moderated; do
+    build_b10_phase placements "$study-replay"
+    build_b10_phase "$study-replay" "$study"
+  done
+  buck2 --isolation-dir balance test --remote-only "${refs[@]}" -c lut_fit.b10_frozen=placements \
+    "//$product:b10_"{model,report}_tests
+)
+```
+
+## B12 · Forward-only node Output
+
+B12 keeps the 60 open controls of B10-008 that precede or follow the
+compression shoulder. The open Grade applies Linear, Warp Hue and Density,
+Tone, Regional Saturation, Black Level, Toning, Saturation Contrast,
+Saturation and finally Warp Exposure. Only Tone needs a numerical inverse.
+
+The consuming node applies an optional Output once to the final signed
+perceptual coordinates. The fitter and archived comparisons below use
+`OutputSettings` with Chroma Compression Strength, Saturation Knee and
+Compression Density. To shape the knee and limit together, pass
+`CapacityOutputSettings` instead. Both support `clip_negative`, which
+defaults to false and clamps negative AP1 channels to zero after conversion
+back to RGB when enabled. This switch leaves HDR values above one intact.
+
+Use `b12_model.evaluate_stack` with AP1 pixels, the continuous design and
+a sequence of pairs of optimizer coordinates and inverse flags. The fitter
+keeps the historical vector indices so that Sobol draws still match. Every
+entry uses only the open mask. An empty sequence can still receive Output.
+Inverting a stack reverses entry order and flips directions. Requesting an
+inverse with Output raises an error. The report stores physical Grade and
+node settings separately under `models[code].settings[grade][weight]`.
+
+### Capacity-based Output
+
+The offline comparison shows the archived B12-001 shoulder and editable
+Capacity on the same hue slice. The selected HDR range changes the axes
+and sample sliders. It never limits the model's chroma. The right panel
+starts at full Strength and Density 0.25 to make the effect visible.
+**Reset output** restores the defaults below.
+
+Build the comparison from the repository root. With the B12 study report
+in `results/control-study/b12/study/report.json`, add
+`-c lut_fit.b12_compare=true` to both commands to load all 14 fitted
+settings. Without the report the left panel shows a labeled example.
+
+```bash
+buck2 build --remote-only //products/perceptual-grade-blender:capacity_comparison --out /tmp/b12-capacity.html
+buck2 test --remote-only //products/perceptual-grade-blender/tests:capacity_comparison
+```
+
+Both panels use the B12-001 shadow transition and Density range. With the
+report, the left panel loads the photographic or uniform Output fit for
+each of the seven ACES looks. The two XYZ looks bypass Output.
+The panels isolate the shoulder on a common chart sample without refitting
+either model.
+The AP1 outline on the left is a guide. B12-001 computes the intersection
+of the Density path and its equal-saturation knee analytically.
+
+| Storage for Output | B12-001 | Capacity |
+|---|---:|---:|
+| Shared capacity atlas | 0 B | 528,384 B (129 × 1024 float32) |
+| Numeric settings per node, packed as float32 | 3 × 4 B | 5 × 4 B |
+
+These figures exclude the common clip switch, open Grade controls, runtime
+object overhead and preview data. All nodes can share one atlas.
+
+To reproduce the editable example at the AP1 boundary, use these settings.
+
+```python
+from color_tools.perceptual_grade_lut_fit import b12_model
+
+output = b12_model.CapacityOutputSettings(
+    compression_strength=1.,
+    compression_knee=.65,
+    compression_limit=1.,
+    compression_transition=1.,
+    compression_density=.25,
+)
+result = b12_model.evaluate_stack(rgb, design, entries, output=output)
+```
+
+| Control | Default | Range | Effect |
+|---|---:|---|---|
+| Strength | 0 | 0 to 1 | Blend from unchanged chroma to the full shoulder. |
+| Knee | 0.65 | 0 ≤ Knee < Limit | Start compressing at Knee times the local scale. |
+| Limit | 1 | Knee < Limit ≤ 2 | Set the full-strength asymptote as a multiple of the same scale. |
+| Transition | 1 | 0 to 1 | Interpolate the shape of both contours at the incoming hue and lightness. |
+| Density | 0 | −1 to 1 | Steer lightness along the signed B12 compression slope. |
+
+Let `j = |J_A|`, `h` be hue in degrees and `t` be Transition. The scale
+is `(1 − t) j + t capacity(h, j)`. At zero, Knee and Limit are ratios of
+chroma to absolute lightness. At one, the contours follow the first zero
+channel in linear ACEScg at the incoming hue and absolute lightness.
+Capacity is positive at every nonzero lightness. Both signs use the same
+boundary, with the sign preserved on output.
+
+For local thresholds K and L, chroma C at or below K passes through.
+Above K, the full shoulder maps excess `x = C − K` to
+`x / (1 + √(x / (L − K)))²` and adds K back. A collapsed contour
+removes all chroma at full strength. Partial strength can exceed L.
+The shoulder preserves hue wherever chroma remains. Density uses the
+existing design bound for the equal-saturation knee, independent of
+Transition. It preserves `F(j) − slope × C` on the reciprocal shadow
+axis and keeps the sign of J_A, including the zero plane. Positive
+Density reduces j as chroma falls. Negative Density increases it.
+The thresholds stay fixed during this lightness change.
+
+The reference is the cone of nonnegative AP1 values with no upper bound.
+The chart uses 203-nit reference white. The Stack LUT endpoint of 1024
+does not enter the Output equations. Scaling a single reference slice by
+exposure would miss the changing hue and relative capacity of AP1 primaries
+through the nonlinear response and its open highlight extension.
+
+At fixed hue and lightness, `b12_cone.boundary` bisects the chroma ray
+from neutral to its first zero cone response, looking for the first AP1
+channel to reach zero. The search uses the inverse open response, including
+the linear continuation of its power above response magnitude 200. Let
+`r = (AW / 3.05) (j / 100)^(1 / GAMMA)`. The table stores `C / r` at
+1024 periodic hues and 129 evenly spaced values of `u = r / (r + 200)`.
+The limiting ratios at black and infinity are identical. At runtime
+`b12_capacity.capacity(hue, ja)` multiplies the bilinearly interpolated
+ratio by `r`. No per-pixel root search is required.
+
+The generator writes `accuracy.json` alongside `ap1_cone.npy`. The table
+below compares interpolated chroma to direct crossings or known primary
+chromas. The primary check spans linear AP1 values from 10⁻⁸ to 10¹⁸.
+
+| Samples | Count | p99 relative error | Maximum relative error |
+|---|---:|---:|---:|
+| Cell centers | 131,072 | 0.1837% | 1.3172% |
+| Random hue and compact response | 65,536 | 0.0889% | 0.9500% |
+| AP1 primaries | 3,075 | 0.5775% | 1.4796% |
+
+The worst primary sample was near blue at hue 270.23° and J_A 1549.29.
+Direct bisection there and across all sampled primaries agreed with the
+known chroma within 1.83 × 10⁻¹¹ relative error. These are sampled results.
+The largest observed overestimate was 0.257%. Interpolation and the Density
+shift can leave negative AP1 channels even with Strength, Transition and
+Limit at one. Use Clip Negative if nonnegative linear AP1 is required.
+
+```bash
+buck2 build --remote-only //products/perceptual-grade-blender:capacity_accuracy --out /tmp/b12-capacity-accuracy.json
+```
+
+### Why test the inverse first
+
+With positive square-root Strength s, the original shoulder maps excess
+chroma x to x / (1 + s √(x / 100))². Its range ends below 100 / s².
+For example, at maximum strength, excess chroma of 12.5 or greater cannot
+be inverted. Forward followed by inverse only samples reachable targets.
+The independent test starts from a target, applies the open inverse and
+then tries to reconstruct the target. It counts unreachable samples,
+other nonfinite results and finite reconstruction failures separately.
+
+Each fit receives the same 65³ AP1 vertices as the Blender CPU Stack
+baker, including the float32 rounding of the log-spaced axis from zero
+to 1024. The remaining probes include all 256² chart pixels, an 11³
+signed grid and 4,096 signed Sobol colors. Mixed-direction stacks use
+both signed sets and the next grade in alphabetical order at the same
+weighting. The study evaluates the model in float64. It measures the
+equations at Stack vertices, without LUT interpolation or GPU arithmetic.
+
+The inverse-first tolerance is the larger of 3 × 10⁻⁵ and 10⁻⁴ times
+the target's maximum absolute channel. The report also shows strict
+normalized errors at 2 × 10⁻⁸. This stricter bound remains a requirement
+for forward-then-inverse checks. Output is tested separately for finite
+values and gradients, unchanged pixels below the knee, hue preservation,
+the density path and signed lightness.
+
+### Short continuous comparison
+
+The fixed-setting comparison starts from the archived B10-008 solutions.
+It removes the RGB limiter alone, moves the chroma shoulder after Warp
+Exposure and also measures a complete Output bypass. Exposure uses
+saturation-dependent neutral protection, so changing the order can change
+both the chroma and lightness of a pixel.
+
+The three short fits use the first two moderated B10 draws (20% along
+Sobol row 4 and local row 1), a 60-step limit per start and the same
+0.008 travel weight. Each of the nine looks uses both photographic and
+uniform weights. B12-000 retains the B10-008 landmarks. B12-001 places all
+15 continuous constants independently in a joint training fit with up to
+40 iterations before fitting the same cold starts. No landmark is rounded.
+The two scene-linear XYZ looks bypass Output. The seven ACES looks use
+the three numeric Output controls, followed by the existing ACES view
+transform with its own input clipping. The optional AP1 clip stays off.
+
+The comparison uses raw paired losses after training selection. The two
+archived references use four starts and 200 steps. The independent 512
+chart is descriptive. Inverse coverage, strict forward checks, smooth
+guides, shadow headroom, fade, curvature and control travel determine
+eligibility. Accuracy orders the eligible layouts and has no rejection
+threshold. A short fit cannot establish convergence.
+
+### B12 short results
+
+Both B12 designs reconstructed all 6,318,270 inverse-first targets per
+design at Blender's tolerance. On the 65³ grid, 2,492,019 of 4,943,250
+targets were outside the short B10 shoulder and another 12,490 exceeded
+the reconstruction tolerance. The archived B10-008 fit failed 57.53% of
+the grid. These percentages describe uniformly counted LUT vertices,
+whose distribution differs from a photograph.
+
+| Design | Grid failures | Strict inverse-first failures across all probes | Mean holdout | ACES | XYZ | Independent 512 |
+|---|---:|---:|---:|---:|---:|---:|
+| B10-008 short | 50.67% | 2,711,440 | reference | reference | reference | reference |
+| B12-000 | 0% | 206 | +3.04% | +2.64% | +4.43% | +3.46% |
+| B12-001 | 0% | 36 | +2.54% | +3.56% | −1.02% | +0.11% |
+
+Each percentage change averages paired raw ΔE² ratios relative to
+the matched short B10 run. All 54 fitted settings passed the original
+forward-then-inverse tests. B12-001's strict inverse-first exceptions
+were 19 grid vertices and 17 mixed Stack targets. Its maximum residual
+used less than 1.16% of Blender's tolerance across all groups.
+
+Neither design passed the zero-exhaustion requirement. Both retained
+slider travel on every active control, but Magenta Warp Exposure had
+less than 5% of its isolated response left in the photographic
+`ev0-rgc-8547` fit. B12-000 retained 2.71% and B12-001 retained 3.70%.
+Moving that slider inward by 5% of its range in B12-001 reduced both
+training and holdout loss. All starts reached 60 steps, and omitting
+the first start raised B12-001 mean holdout loss by 113.13%. Treat these
+short-run results as exploratory. No design was selected for rounding.
+
+### Reproduce B12
+
+After completing B10, run from the repository root. Each phase consumes
+the preceding saved artifacts. The final report and paired measurements
+are in `results/control-study/b12/study/`.
+
+```bash
+(
+  set -e
+  product=libraries/perceptual-grade-lut-fit
+  out=$product/results/control-study/b12
+  refs=(-c lut_fit.a02_frozen_1000=true -c lut_fit.b01_frozen=true -c lut_fit.b02_frozen=replay -c lut_fit.b03_frozen=replay -c lut_fit.b04_frozen=guards -c lut_fit.b05_frozen=replay -c lut_fit.b06_frozen=replay -c lut_fit.b07_frozen=replay -c lut_fit.b08_frozen=long-replay -c lut_fit.b09_frozen=long-replay -c lut_fit.b09_refs=true -c lut_fit.b09_short_refs=true -c lut_fit.b09_long_refs=true -c lut_fit.b10_frozen=placements)
+  build_b12_phase() {
+    buck2 --isolation-dir balance build --remote-only "${refs[@]}" \
+      -c lut_fit.b12_frozen="$1" "//$product:b12-$2" --out "$out/$2"
+  }
+  build_b12_phase source ablation
+  build_b12_phase source selection
+  build_b12_phase selection fits
+  build_b12_phase fits trials
+  build_b12_phase trials replay
+  build_b12_phase replay coverage
+  build_b12_phase coverage study
+  buck2 --isolation-dir balance test --remote-only "${refs[@]}" \
+    "//$product:b12_"{capacity,browser,model,checks,coverage,report}_tests
+)
+```
+
+## B13 · Tone families in the Blender preview
+
+B13 crosses two interpolants with two White tangents. All four curves
+interpolate the anchors. Shadow Contrast and Midtone Contrast each multiply
+one local PCHIP tangent by `2^stops`, from −3 through +3 stops.
+
+| Curve | Interpolant | White tangent |
+| --- | --- | --- |
+| T12 | Rational quadratic | Geometric mean of adjacent secants |
+| T9 | Rational quadratic | PCHIP |
+| T13 | Integrated cubic transitions | PCHIP |
+| T12_C2 | Integrated cubic transitions | Geometric mean of adjacent secants |
+
+Each family starts from the B12-001 training winners. A 40-step joint fit
+adjusts three shared Tone destinations in raw neutral J_A and the sliders of
+each grade. White stays at 203 nits. The B12-001 stage order, Toning landmarks,
+Regional Saturation levels and its 127.26203107128542 J_A lightness axis stay
+fixed. The Tone peak can move independently.
+
+After placement, all families use the intersection of the four input EV
+ranges. The minimum gap from Shadows to Midtones is 0.1 J_A in every family
+at the same EV settings. Two matched cold starts per objective run for up to
+60 steps each. The Grade travel penalty has weight 0.008. The solver selects
+by penalized training loss and reports raw squared perceptual error on the
+training half, holdout half and independent 512 chart.
+
+The main comparison uses 60 Grade controls across nine grades and photo
+and uniform weights. The seven display grades also fit five Capacity Output
+controls with Clip Negative off. A companion run fixes Transition at one
+and refits the other four Output controls on those same 14 objectives.
+For both runs the solver reserves a minimum gap of 0.00001 between Knee
+and Limit. Percentage comparisons average paired relative loss changes.
+Remaining travel measures independent slider position, including limits
+imposed by neighboring controls. Response along the slider is a separate
+measurement. The round trip covers the open Grade forward then inverse.
+
+The short fits with free Transition yielded these mean paired changes
+relative to T12. A negative value indicates lower loss.
+
+| Curve | Photo holdout | Uniform holdout | Combined holdout | Independent | Holdout wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| T9 | −0.23% | +0.27% | +0.02% | −1.79% | 10/18 |
+| T13 | −3.21% | −0.39% | −1.80% | −1.09% | 12/18 |
+| T12_C2 | −5.66% | −0.42% | −3.04% | −4.09% | 15/18 |
+
+T12_C2 led on both combined comparisons. Its largest holdout regression
+was +11.63% on the uniform `ev0-rgc-8547` fit. No fitted Grade slider hit
+an active endpoint. T9 placed the shared Shadows destination at the 0.01-nit
+floor. Output still reached active endpoints in every family. T12_C2 had
+five Transition hits, two Density hits and three Knee/Limit collisions,
+each of which blocked one direction on both controls. Fixing Transition
+at one changed its matched display holdout by +0.18% and independent
+loss by −1.99%. These short runs leave the choice of default provisional.
+
+With the source photos, chart returns and B12 training fits in
+`results/control-study/b12/fits/2/`, generate the data and illustrated
+comparison from the repository root.
+
+```bash
+buck2 build --remote-only --show-output -c lut_fit.b13_compare=true \
+  '//libraries/perceptual-grade-lut-fit:b13-study[result]' \
+  //products/perceptual-grade-blender/tools/reports:tone_comparison
+```
+
+## B14 · Toe Slope at black
+
+The [B14-T14 experiment](src/b14_model.py) removes the Shadows knot and
+Input Shadows. This name is local to B14. The older B04 family numbered 14
+still uses its original integrated curve.
+
+Tone now interpolates Black, Midtones, White and Highlights with three
+monotone rational quadratics. Let the secant slopes be `p, q, r` and the
+first two input widths be `a, b`. The endpoint derivatives are
+
+| Knot | Slope |
+| --- | --- |
+| Black | `p × 2^ToeSlope` |
+| Midtones | `3(a+b) / ((a+2b)/p + (2a+b)/q) × 2^MidtoneContrast` |
+| White | `sqrt(qr)` |
+| Highlights | `r`, continued linearly above the knot |
+
+Toe Slope uses ±3 stops. At positive settings the curve leaves black
+faster while preserving the Midtones destination and tangent. Black Level
+remains a separate later edit. There are 59 open Grade controls. Capacity
+still runs once at forward Output with five numeric controls on ACES looks.
+The solver keeps the historical vector layout for matched starts. It masks
+the old Input Shadows slot and drops the old knot before computing any
+widths or tangents. The inherited B12 shadow geometry fields are inactive.
+
+The matched run retains B13-T12’s Midtones and Highlights. The second run
+fits only these two shared destinations continuously with a 40-step joint
+training fit. Both use the same two starts, 60-iteration ceiling, 0.008
+Grade travel cost, B12-001 non-Tone constants and 203-nit White as B13.
+The refitted EV ranges intersect the B13 box with the new physical limits.
+The report records the actual starting offsets, paired holdout changes,
+independent chart scores and brightness response overlap for each design.
+
+With the same B12 training archive, photos and charts as B13, generate the
+study and the interactive comparison from the repository root.
+
+```bash
+buck2 build --remote-only --show-output \
+  '//libraries/perceptual-grade-lut-fit:b14-study[summary]' \
+  '//libraries/perceptual-grade-lut-fit:b14-study[result]' \
+  '//libraries/perceptual-grade-lut-fit:b14-view[html]'
+```
+
+### B14 short fit results
+
+These are mean paired loss changes relative to B13-T12 with free Transition.
+Positive values indicate a worse fit. All 18 pairs use the same starting
+Midtones and Highlights offsets within 10⁻¹⁰ EV. Both placement runs
+reached their iteration limits.
+
+| Curve | Photo holdout | Uniform holdout | Combined holdout | Independent | Holdout wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| T14 at T12 destinations | +14.46% | −0.93% | +6.76% | +6.69% | 5/18 |
+| T14 at 63.636 and 334.902 nits | +15.09% | −0.32% | +7.39% | +7.32% | 4/18 |
+
+Keep T12 as the baseline. In the refitted T14 run all 18 pairs used
+negative Toe Slope, with a median of −2.56 stops. Six were within 5%
+of the lower bound, all on photo-weighted negative-plus-print looks.
+The largest regression was +60.60% on the photo-weighted
+`evm2-rgc-8547-evp2-rgc-2383fix` holdout and +54.42% on its independent
+chart. Fixing Transition at 1 yielded a +15.86% holdout loss change
+against T12 on the 14 matched ACES pairs.
+
+On neutral ramps after Tone and Black Level, the mean absolute cosine
+between the slope control and Black Level rose from 0.640 to 0.814.
+No open Grade slider hit a non-default endpoint. Output still reached
+limits, and all sampled open forward-then-inverse checks passed.
+
+## B15 · Low Midtones and the location of Shadow Contrast
+
+[B15](src/b15_model.py) replaces Input Shadows with Input Low Midtones.
+Every candidate has five adjustable Tone controls and 60 open Grade
+controls. The three movable inputs are Low Midtones, Midtones and
+Highlights. Two contrast adjustments scale the tangent at the knot
+listed below and at Midtones by `2^stops` over ±3 stops.
+
+| Curve | Low contrast control | Extra constraint |
+| --- | --- | --- |
+| T15 | Toe Slope at Black | Automatic Low Midtones tangent |
+| T16 | Shadow Contrast at Shadows | Shared Shadows input equals its destination in every fit |
+| T17 | Contrast at Low Midtones | Same interpolant as T12 with a raised first destination |
+| T17 matched | Contrast at Low Midtones | Inherits the three destinations fitted for T15 |
+
+Each curve uses T12’s monotone rational quadratics and analytic inverse,
+PCHIP interior tangents, geometric mean at White and a linear highlight
+tail. Black starts with the first secant. T16 inserts a visible knot below
+Low Midtones. Its first secant is always one. No model places a slope
+adjustment between landmarks.
+
+The [continuous placement](src/b15_place.py) starts at −4, −1.6 and +0.65
+EV relative to 203-nit White. T16 starts its additional knot at −8 EV.
+Low Midtones can move between 203/64 and 50 nits and T16’s fixed Shadows
+between 0.01 and 203/128 nits. These search bounds keep the two roles
+distinct. Inverting each archived B12-001 training curve at the new
+destinations seeds the three inputs. Each family then fits the shared
+destinations and individual Grade controls jointly for up to 40 steps.
+Toning, Regional Saturation and the cone Capacity model stay as in B13.
+
+The [per-grade fits](src/b15_fit.py) use two starts, a 60-iteration
+limit and the same 0.008 travel penalty as B13. Directly transferring
+the old Input Shadows offsets of +2.08 or +8.01 stops could force the
+new first input through Midtones. For all curves including T12, both
+starts use zero EV on the first input. The first start retains B13’s
+initial Midtones and Highlights edits. The second sets all three
+inputs to zero EV. The report checks for any starting offset mismatch
+and also compares with the historical B13-T12 winners. All B15
+variants use the physical input ranges of 0.00125–50, 0.1–202.4 and
+203.6–10000 nits with at least 0.1 Jₐ between neighboring inputs.
+T16 also requires this spacing above fixed Shadows. The T12 reference
+retains the B13 common EV limits. The matched T15 and T17 comparison
+holds both the positions and the input ranges constant. The Grade travel
+cost operates on normalized controls, so a change in range can also
+change the cost for a given physical edit.
+
+The [report](src/b15_report.py) measures loss, independent travel,
+open Grade round trips and sensitivity on a neutral ramp. It projects
+the response to each low control onto the other low control, Midtone
+Contrast, Input Midtones and Black Level. The remaining fraction of
+squared response measures how much those four edits cannot reproduce
+locally. Read it alongside RMS sensitivity. Even a distinct adjustment
+can have a very small effect. The separate curvature diagnostic samples
+Tone alone from Black to Midtones with both axes normalized to White.
+
+Generate the study and [interactive curve comparison](src/b15_view.py)
+from the same source data and B12 archive as B13.
+
+```bash
+buck2 build --remote-only --show-output \
+  '//libraries/perceptual-grade-lut-fit:b15-study[summary]' \
+  '//libraries/perceptual-grade-lut-fit:b15-study[result]' \
+  '//libraries/perceptual-grade-lut-fit:b15-view[html]'
+```
+
+The optional target `//libraries/perceptual-grade-lut-fit:b15-preview[png]`
+captures the interactive page in offline Chromium and exercises the 32
+fitted examples.
+
+### B15 short fit results
+
+All 64 starts per design matched the refitted T12 input offsets to
+10⁻¹⁰ EV. All three continuous placement runs stopped at 40 iterations
+without reaching a placement bound. The table gives mean paired changes
+in squared perceptual error with free Transition. Positive changes mean
+higher error. Overlap measures the mean absolute cosine between the
+two low controls after Tone and Black Level. Near counts settings of
+those two controls within 5% of a limit across the 18 fits.
+
+| Curve | Photo holdout | Uniform holdout | All holdout | Independent | Wins | Overlap | Near |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Refitted T12 | — | — | — | — | — | 0.980 | 1 |
+| T15 | +30.28% | +1.44% | +15.86% | +17.73% | 2/18 | 0.340 | 9 |
+| T16 | +34.14% | +1.51% | +17.82% | +18.88% | 3/18 | 0.282 | 2 |
+| T17 | +25.85% | +0.67% | +13.26% | +15.55% | 4/18 | 0.433 | 0 |
+| T17 at T15 landmarks | +23.27% | −0.49% | +11.39% | +13.18% | 4/18 | 0.349 | 2 |
+
+Keep T12 for accuracy. Both T17 layouts lost all nine photo-weighted
+holdouts. The largest regression for independently placed T17 was
++57.80% on `evm2-rgc-8547-evp2-rgc-2383fix`. The original B13-T12
+winners also beat both T17 layouts on average. The matched-start T12
+refit lowered holdout loss by 1.98% relative to those earlier winners.
+
+T17 at T15 landmarks gave the best accuracy among the new layouts.
+At identical 8.618, 27.869 and 291.184-nit destinations, moving the
+slope control from Black to Low Midtones reduced mean paired holdout
+loss by 2.25% and independent loss by 2.32%. T15's Toe Slope overlapped
+strongly with Black Level (0.894). T16 placed its fixed Shadows knot at
+0.02327 nits and produced a tight bend there. Its median sampled peak
+curvature was 70.5, compared with 6.8 for T12.
+
+Independently placed T17 (4.963, 57.280 and 292.012 nits) is the most
+promising control layout. It retained 42.9% of the low tangent response
+energy after accounting for neighboring edits, compared with 0.7% for T12.
+Median sampled peak curvature was 4.2, and every Tone control stayed
+outside the 5% zone with free Transition. Shadow Contrast entered that
+zone once with Transition fixed. Its holdout gap changed from +13.26%
+to +1.99% when using only the start with neutral inputs for both models,
+so the short fits leave significant uncertainty. No active open Grade
+control reached a non-default endpoint. Output controls still reached
+limits. All sampled open Grade forward and inverse checks passed.
+
+## B16 · T17 Density paths
+
+The [B16 study](src/b16_fit.py) freezes the independently placed T17
+landmarks, sets Limit and Transition to 1, and fits 60 Grade sliders plus
+Strength, Knee and Density. All three experiments use the same compact
+AP1 boundary, two matched starts, 25 iterations per start and a Grade
+travel penalty of 0.008. Only the training chart selects winners.
+
+### Gamut-relative compression
+
+Let `B(h,j)` denote the available chroma at hue h and absolute lightness
+`j = |J_A|`. Write `u = C/B(h,j)`. The half-power shoulder operates on u.
+For a Knee of k, it leaves u unchanged up to k. Above k the full-strength
+target is `k + (u-k)/(1+sqrt((u-k)/(1-k)))²`. Strength blends u toward
+this target to give v. All paths preserve the sign of J_A. On the zero
+plane the output retains a fraction `1 − Strength` of the input chroma.
+
+The [three paths](src/b16_capacity.py) differ in how they apply Density D
+and recover absolute chroma.
+
+| Path | Lightness | Output chroma |
+|---|---|---|
+| Incoming capacity | T17 reciprocal shadow response | v × B(h,j) |
+| Original Lightness | Same response as incoming capacity | v × B(h,j′) |
+| Shared Path | log₂(j′/j) = 4D × (v/(1+v) − u/(1+u)) | v × B(h,j′) |
+
+The reciprocal shadow response adds `0.9 D (v-u) B(h,j) / max(0.45,k)`
+to F(j) before applying its inverse. Above the shadow join a, F(j) is j.
+Below it, F(j) is `2a − a²/j`. Both corrected paths preserve the fraction
+v of the gamut at the new lightness. This can increase absolute chroma
+when negative Density brightens a pixel.
+
+The [table generator](src/b16_cone.py) samples the open RGB cone with
+offline bisection. Each of 33 rows per gamut stores three primary angles
+and 32 inverse-radius samples per sector. The rows concentrate near the
+opening of the cone response. Local inward corrections use the measured
+overestimate in adjacent interpolation cells. Evaluation interpolates the
+angles, then the inverse radii. It requires no root search, peak parameter
+or Density dimension. All three gamuts together occupy 39,204 bytes.
+
+| Gamut | Worst group P99 error | Maximum absolute relative error |
+|---|---:|---:|
+| ACEScg AP1 | 0.742% | 0.752% |
+| Rec.2020 | 0.697% | 0.720% |
+| Rec.709 | 0.830% | 1.262% |
+
+No overestimation was observed across 745,152 calibration, grid, random
+and primary samples. This is a sampled result. Clip Negative remains
+available in Resolve for strict nonnegative RGB.
+
+### Matched short fits
+
+Mean paired changes in squared perceptual error use incoming capacity
+as the baseline. Each arm covers seven ACES looks with photographic and
+uniform weights. Negative changes indicate lower loss.
+
+| Path | Photo holdout | Uniform holdout | Combined holdout | Independent chart |
+|---|---:|---:|---:|---:|
+| Original Lightness | +0.99% | −2.41% | −0.71% | −1.82% |
+| Shared Path | +3.64% | +3.27% | +3.46% | +0.12% |
+
+All 84 starts reached the iteration ceiling. Each corrected path put Knee
+at an endpoint in seven of 14 fits. Original Lightness also put Density at
++1 twice. At full Strength, both corrected paths had zero negative AP1
+pixels among the positive-lightness samples, including the additional
+probe with Density forced to +1. Partial Strength still permits excursions.
+
+With the same B12 training archive and charts as B15, run the following
+from the repository root.
+
+```sh
+buck2 build --remote-only --show-output \
+  '//libraries/perceptual-grade-lut-fit:b16-cone-table[accuracy]' \
+  '//libraries/perceptual-grade-lut-fit:b16-study[summary]' \
+  '//libraries/perceptual-grade-lut-fit:b16-study[result]' \
+  '//libraries/perceptual-grade-lut-fit:b16-view[html]' \
+  '//libraries/perceptual-grade-lut-fit:b16-preview[png]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b16_capacity_tests
+```
+
+## B17 · Bounded T17 shoulders
+
+The [B17 model](src/b17_model.py) keeps the T17 Grade and the two corrected
+B16 Density paths. Its [compression curves](src/b17_capacity.py) use the
+same gamut table. B16 mixed some of the input chroma back into the result
+at partial Strength. That term grows without bound. B17 replaces the mix
+with an enable checkbox and a shoulder that approaches the gamut boundary
+at every enabled setting. Clip Negative remains independent.
+
+Let `u = C / B(h, |J_A|)` be input chroma as a fraction of gamut capacity.
+Leave `u ≤ k` unchanged. Above Knee `k`, write `x = (u − k)/(1 − k)` and
+return `v = k + (1 − k) f(x)`. Apply Density using the movement from u to v,
+then restore chroma using `v × B(h, |J_A′|)`. The limit applies to this
+fraction at the **new** lightness. The absolute chroma can still change
+with lightness. At zero lightness the enabled shoulder removes all chroma.
+
+### Operating the four layouts
+
+- **A · Knee + Softness.** Edge Retention r is the fraction of the span
+  above the knee retained at 100% input. Set `p = −ln(2)/ln(r)`.
+  The curve `f(x) = x/(1 + x^p)^(1/p)` has `f(1) = r`. At r = 0.25 this
+  gives B16's full-strength shoulder, with p = 0.5.
+- **B · Edge + Protection.** Set the output at 100% input first.
+  Protection moves the knee while holding that output fixed. The same
+  curves are reachable as in A. Each A fit also gives its B settings.
+- **C · Knee + Edge + Shape.** With `q = 0.5 + 0.25 Shape`, use
+  `f(x) = x/(1 + 2x^(2pq) + x^(2p))^(1/(2p))`. Increasing Shape keeps
+  more chroma below 100% input and less above, with the edge point fixed.
+- **D · Knee + Edge + Tail.** For x > 1 only, evaluate A at
+  `h(x) = x + t(x − 1)³/x²` with `t = Tail × (0.75 − 0.15 Tail)`.
+  Raising Tail retains more extreme chroma. The value and first two
+  derivatives at 100% input stay fixed.
+
+The DCTL shares sliders across layouts. Switching keeps raw slider values.
+In B, the Edge Retention slider positions 0.125, 0.25 and 0.99 correspond
+to output headroom H of 0.875, 0.2625 and 0.0000001, interpolating linearly
+between them. For a given H the legal span `1 − k` runs from
+`max(0.00001, H/0.875)` to `min(1, H/0.01)`. Protection positions 0, 0.65
+and 0.99999 cover 0, 13/14 and 1 of the way from the largest span to the
+smallest. Recover `r = 1 − H/(1 − k)`. This keeps the default curve the
+same across layouts. The HTML explorer also converts A and B settings to
+preserve the curve, subject to slider rounding.
+
+### Shape guarantees
+
+The normalized shoulders join the identity at the knee with slope 1 and
+increase toward 1 without overshoot. For C, the log slope
+`m = d ln f / d ln x` is one minus the mean of `(0, q, 1)` with weights
+`(1, 2x^(2pq), x^(2p))`. Thus `0 < m < 1`, and its derivative with
+respect to ln x is −2p times the weighted variance. It follows that
+`f″ = f (m² − m + dm/d ln x) / x² < 0`. A and B are C at Shape zero.
+
+For D, h′ stays positive since t ≥ −0.9. If t ≤ 0, h is concave.
+For t > 0 and x ≥ 1, `h h″/(h′)² ≤ x h″ ≤ 8t/9 ≤ 8/15`. A's
+`−h f″(h)/f′(h) = (1+p)h^p/(1+h^p) ≥ 2/3` since p ≥ 1/3. The
+composition therefore stays concave throughout the available Tail range.
+These properties describe relative chroma. The gamut table itself remains
+a sampled approximation.
+
+### Matched comparison
+
+Run the [short fits](src/b17_fit.py) and [replay](src/b17_report.py)
+using the same archive, charts and budget as B16. Each of six fits covers
+seven ACES looks under photo and uniform weighting. Start each Grade at
+the same edits as B16 with `r = 1 − 0.75 Strength`, matching its output
+at 100% input. Compression is enabled throughout fitting. The two starts
+have up to 25 iterations each. Only training loss and the 0.008 Grade
+travel penalty select the winning settings.
+
+These are mean paired changes in squared perceptual error against **B16
+Original Lightness**. Positive values mean higher error. The interactive
+report also compares each family with B16 and A/B on the same Density path.
+
+| B17 layout | Density path | Holdout | Independent | Edge endpoint hits |
+|---|---|---:|---:|---:|
+| A/B | Original Lightness | +4.48% | +22.63% | 4/14 |
+| A/B | Shared Path | +4.08% | +15.38% | 5/14 |
+| C | Original Lightness | +7.86% | +25.78% | 5/14 |
+| C | Shared Path | +4.66% | +15.40% | 7/14 |
+| D | Original Lightness | +5.74% | +23.02% | 4/14 |
+| D | Shared Path | +2.89% | +16.94% | 6/14 |
+
+D with Shared Path leads on holdout. Against A/B with Shared Path, its
+paired holdout error fell 1.66% while independent error rose 0.34%.
+Across fitted edits, moving Tail by 0.10 gave a mean RMS change of
+0.000067 compared with 0.158151 for the same move in Density. A/B with
+Shared Path is the simpler starting point. The rankings are provisional
+because all 168 B17 starts reached the iteration cap.
+
+Every B17 configuration had zero negative AP1 samples for positive input
+lightness at fitted Density and with Density forced to either endpoint.
+Among all 910,212 retained pixels per configuration, 19 to 28 had a
+negative channel. These occurred outside the positive-lightness domain.
+The two earlier B16 fits left 60,414 and 66,299 pixels with a negative
+channel at their fitted Strength. Forcing B16 to full Strength also gave
+zero negatives on its positive-lightness probe.
+
+```sh
+buck2 build --remote-only --show-output \
+  '//libraries/perceptual-grade-lut-fit:b17-study[summary]' \
+  '//libraries/perceptual-grade-lut-fit:b17-study[result]' \
+  '//libraries/perceptual-grade-lut-fit:b17-view[html]' \
+  '//libraries/perceptual-grade-lut-fit:b17-preview[png]' \
+  '//products/perceptual-grade-dctl:t17_dctl[en]' \
+  '//products/perceptual-grade-dctl:t17_dctl[zh_HANS]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b17_capacity_tests //products/perceptual-grade-dctl/tests:t17
+```
+
+## B18 · Shape with adjustable Strength
+
+[B18](src/b18_model.py) restores B16 Original Lightness and its adjustable
+Strength blend. For normalized input u above Knee k, evaluate the selected
+shoulder at `x = (u − k)/(1 − k)`. With Strength s, the result is
+`v = (1 − s) u + s (k + (1 − k) f(x))`. Density follows the chroma removed
+by this blend. At s = 1 the output approaches the gamut boundary. At partial
+Strength, v can exceed one. The [ACES 2.0 scoring path](src/aces.py) clamps
+the individual AP1 channels before rendering the Rec.709 view. Its effect
+can include a hue change. A negative AP1 input receives no separate penalty.
+
+The [Academy reference](https://github.com/aces-aswf/aces-core/blob/main/lib/Lib.Academy.OutputTransform.ctl#L1674-L1683)
+clamps in AP1 before conversion to JMh. In [OCIO 2.5](https://github.com/AcademySoftwareFoundation/OpenColorIO/blob/v2.5.0/src/OpenColorIO/transforms/builtins/ACES.cpp#L500-L530)
+the surrounding output transform group supplies the range operation. The
+SDR profile used here clips each channel to [0, 1024]. This upper bound is
+specific to the view. The capacity model still uses an unbounded cone.
+An open Grade or a processor invoking only the AP0 fixed function can pass
+signed values through a different path.
+
+Each candidate fits 60 open Grade and four Output controls. Shape z ranges
+from −1 to +1. At zero all three recover B16 at every Strength.
+
+| Shoulder | What Shape adjusts |
+|---|---|
+| Power | Use the A curve with `p = 0.5 × 2^(2z)`. Positive values keep more chroma throughout the shoulder. |
+| Pivot | Use the C curve with r = 0.25 and Shape z. The 100% input point stays fixed. |
+| Tail | Use the D curve with r = 0.25 and Tail z. Only inputs beyond 100% change. |
+
+The [study](src/b18_report.py) compares the three refits against B16
+Original Lightness on seven ACES looks under photo and uniform weighting.
+Two further refits fix Strength at 1 or 0, disabling the remaining Output
+sliders at zero. The starting Grades, two starts per pair, 25 iterations
+per start and 0.008 Grade travel penalty match B16.
+
+To distinguish the effect of Shape from the rest of the optimization,
+the replay also freezes the B16 winners and selects Shape by training
+loss on a nine-point grid. A second comparison resets only Shape on each
+refitted edit. The report covers both tests on holdout and independent
+pixels. The offline explorer shows how the input clamp changes the AP1
+channels of a sampled color.
+
+The original two starts set Strength to 0.55 and 0.25. A follow-up sets
+both to zero, using the same initial Grade controls. It allows the fitter
+to turn compression on. At zero Strength, Shape, Knee and Density initially
+have zero effect. This tests how the short optimization depends on its
+starting point. It does not estimate the best possible fit at convergence.
+
+| Refitted variant | Holdout vs B16 | Independent vs B16 | Independent with only Shape tuned |
+|---|---:|---:|---:|
+| Power | +2.09% | +2.93% | −0.170% |
+| Pivot | +0.23% | +1.39% | −0.020% |
+| Tail | −0.65% | +0.02% | +0.005% |
+| Strength fixed at 1 | +1.99% | +21.80% | — |
+| Strength fixed at 0 | −4.15% | −6.91% | — |
+
+These changes use the original starts where Strength is adjustable.
+Lower is better. The final column freezes all B16 controls except the new
+Shape control. The small effect of Tail is particularly clear when resetting
+it on refitted edits. Enabling it changed independent loss by only −0.0018%
+on average with the rest of those edits fixed. The larger differences
+between full refits also reflect how the other controls moved.
+
+With Strength fixed at zero throughout fitting, the simpler model won
+9 of 14 holdout pairs and 12 of 14 independent pairs. Its independent
+error fell 8.22% with photo weights and 5.59% with uniform weights.
+The share of retained 256-chart pixels with at least one negative AP1
+channel rose from 6.64% to 8.71%. Full Strength reduced this share to
+zero on these fits. These counts cover only clipping at the lower bound.
+They say little about the visibility of the change along a color ramp.
+
+Switching off compression **after** fitting a B16 Grade gave a different
+result. With all 60 Grade controls frozen, holdout error rose 2.95%, with
+11 of 14 pairs getting worse. Independent error fell 2.36% on average
+(+0.91% photo, −5.63% uniform). On the independent chart, pixels having
+any negative channel at bypass contributed −2.80 percentage points to
+that overall change. Other pixels contributed +0.44 points. The two
+groups use the same normalization. This split locates the difference
+without attributing it solely to clipping, since the shoulder also
+changes lightness and positive channels.
+
+Starting B16 at Strength zero still let the optimizer enable compression
+in 10 of 14 pairs. Its mean paired errors were 5.39% higher on holdout
+and 6.27% higher on the independent chart than with Strength locked off.
+Spending twice the search budget to choose between standard B16 and
+fixed-off fits by penalized training loss picked bypass 9 of 14 times.
+This improved holdout error by 1.59% against fixed-off alone, while
+independent error rose 0.76%.
+
+All starts reached the iteration cap. Since B16 can reproduce the
+fixed-off solution exactly, these findings describe the short search
+and cannot establish an advantage at convergence.
+
+```sh
+buck2 build --remote-only --show-output \
+  '//libraries/perceptual-grade-lut-fit:b18-study[summary]' \
+  '//libraries/perceptual-grade-lut-fit:b18-study[result]' \
+  '//libraries/perceptual-grade-lut-fit:b18-view[html]' \
+  '//libraries/perceptual-grade-lut-fit:b18-preview[png]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b18_capacity_tests
+```
+
+## B19 · Blind review of compression Shape
+
+B19 asks whether you would use Shape in a creative grade. It uses visual
+preferences only. Each pair changes the compression shoulder under a single
+display transform. The same six scenes pass through all four transforms.
+There are no target images, fitted looks or automated quality rankings.
+
+### Rebuild and review
+
+Use a Linux x86-64 remote worker and the original private scene-linear
+Rec.2020 D65 EXRs in `photos/`. The optional `:b19-sources` target produces
+a source contact sheet and SHA-256 catalog. The [frozen recipe](b19_study.bzl)
+selects six of the original 26 photographs at native resolution. Only those
+six files are required for the review. Rendering fails on a changed source
+fingerprint. Keep the photographs and the resulting packet private.
+
+```sh
+buck2 build --remote-only --show-full-output //libraries/perceptual-grade-lut-fit:b19-review
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b19-tests
+```
+
+The build prints a directory. Copy that directory into a **new** destination
+outside the working copy and open `index.html` there. For a refresh, use a
+fresh destination and keep earlier scores with their original packet.
+Follow the [scoring instructions](src/b19_review/README.md). Back up your
+progress with Export CSV. JSON exports include a study identifier that binds
+the settings, A/B assignments and JPEG hashes. Leave the reveal folder
+closed until all 48 choices are recorded.
+
+### How the stimuli are made
+
+The [renderer](src/b19_render.py) converts a 1152 × 768 crop to XYZ D65
+with Y = 1 at 203 nits. The CPU host runs the generated T17 B18 DCTL with
+Clip Negative and the tone overlay off. Saturation uses 0, +0.5, +1 or +1.5
+stops. Each of Power, Pivot and Tail has one crop at Shape −0.75 and
+one at +0.75. Strength is 0.72, Knee 0.55 and Density zero. Other Grade
+controls stay at reset.
+
+Each shaped image appears twice. One comparison uses B16 Original with
+identical Strength and Knee. The other uses B16 with those two sliders
+adjusted to give the same output chroma as the shaped shoulder at 100%
+and 200% of input gamut capacity. The swatches alone determine these
+settings. The [packager](src/b19_pack.py) shuffles scene order and side
+independently and separates repeats by at least 19 positions.
+
+| Forward boundary | Scene input to the view | Native SDR output |
+| --- | --- | --- |
+| Rec.709 | Linear Rec.709 | Blender 5.3.1 Khronos PBR Neutral, sRGB |
+| Rec.709 | Linear Rec.709 | Blender 5.3.1 AgX, Rec.1886 |
+| AP1 | Linear ACEScg | OCIO ACES 2.0, Rec.709 100 nits, Rec.1886 |
+| AP1 | Linear ACEScg | OpenDRT v1.1.0 Standard, Rec.709 100 nits, Rec.1886 |
+
+The DCTL emits XYZ D65 in all Forward modes. Convert it to the view's
+scene input, including Bradford adaptation for ACEScg. Keep signed
+floating-point values until the view applies its own handling of negatives.
+All displays share the Rec.709 primaries and D65. Bound the displayed
+signal to full-range SDR. Decode the three ideal-black Rec.1886 signals
+with power 2.4 and apply the piecewise sRGB transfer. Khronos already
+produces sRGB. Export once to quality-100 4:4:4 JPEG with Blender's
+compact sRGB ICC profile. JPEG is lossy even at this setting.
+
+The technical tests cover both CPU hosts, the two swatch constraints,
+display conversion, frozen study fingerprint, all image files and the
+offline scoring workflow. A new set of stimuli requires an intentional
+update to the fingerprint and a fresh review.
+
+## B20 · Full-frame blind review of compression Shape
+
+B20 starts a separate visual review with eight photographs from the
+[Scene-Referred Image Collection](https://github.com/gralk/images/tree/f5a685002f0cb4e6f287ef7d9b6b11613580f5e2).
+The collection credits ARRI and the ACES Gamut Mapping working group for
+these sets. Keep the review private. The collection has no blanket
+redistribution license. Its scene-linear FilmLight E-Gamut EXRs are
+2048 pixels wide and already use lossy DWAA 80 compression.
+
+### Rebuild and review
+
+The [Buck recipe](b20_study.bzl) pins the eight URLs and SHA-256 digests.
+Buck downloads and verifies them before remote execution. The private
+`photos/` directory and B19 scores are unnecessary. On Linux x86-64, use
+a fresh destination outside the working copy.
+
+```sh
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:b20-tests
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b20-review \
+  --out "$HOME/perceptual-grade-b20"
+```
+
+For a single download, `:b20-archive` defaults to the smaller `.tar.zst`.
+The `[tar-zst]` and `[zip]` subtargets build independently. Each action
+extracts its archive and compares every file's SHA-256 digest with the
+original site. Append `[checksum]` to either subtarget to get the archive's
+SHA-256 file.
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b20-archive[tar-zst]' \
+  --out "$HOME/perceptual-grade-b20.tar.zst"
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b20-archive[tar-zst][checksum]' \
+  --out "$HOME/perceptual-grade-b20.tar.zst.sha256"
+```
+
+For the larger ZIP that opens directly in macOS Finder, use the other subtarget.
+
+```sh
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b20-archive[zip]' \
+  --out "$HOME/perceptual-grade-b20.zip"
+```
+
+Open `index.html` in the output directory. Read the accompanying
+`README.md` and leave `reveal/` closed until
+all 384 choices are recorded. Each case opens on a randomly assigned side
+at Fit. Use **1**, **2** or **3** for A, B or both. **A**, **B**, **S** and
+**N** save a preference, Same or Neither and advance automatically.
+**←** and **→** move without scoring. Export CSV before a break and JSON
+when finished. The viewer uses a separate storage key for this study.
+
+### Study design
+
+The [input reader](src/b20_render.py) keeps every RGB sample in the supplied
+frame. It masks invalid UTF-8 metadata only in memory, then applies the
+collection's E-Gamut to XYZ D65 matrix. There is no crop, resampling,
+exposure adjustment or saturation boost. The [shared renderer](src/review_render.py)
+uses the four SDR paths and sRGB JPEG settings described in B19, including
+Bradford adaptation for ACEScg. Clip Negative and the overlay stay off.
+
+Every scene and view gets the same twelve comparisons. Power, Pivot and Tail
+each run at Shape −0.75 and +0.75 with Strength 0.72, Knee 0.55, Density 0
+and Saturation 0. Each competes against B16 Original twice, once with the
+same sliders and once with Strength and Knee matched at 100% and 200% of
+gamut capacity using only the two swatches. The 13 render settings per
+scene and view produce 416 renditions, reused in 768 anonymous JPEG files.
+Only viewer choices determine preference.
+
+The [schedule](src/b20_pack.py) covers all 32 scene and view combinations
+once per block, for 12 continuous blocks. Each block balances the two
+references, the shaped side and the first side shown. A repeat of the
+same shaped rendition is at least 185 positions away. The manifest records
+the sources, settings, seeds, display transforms and JPEG digests. The
+frozen study ID covers this manifest and the key, including starting views.
+Remote checks cover input conversion, the two hosts, image integrity,
+scheduling and the offline viewer in Chromium.
+
+### B20-short · More visible differences
+
+The [filter](src/b20_short.py) reads each pair of sRGB JPEGs without
+using the model labels or reviewer choices. It averages each image in
+4 × 4 blocks to reduce the influence of isolated JPEG noise, then converts
+the averaged colors to OKLab. A pair qualifies when at least 0.5% of
+blocks differ by a Euclidean distance of 0.025 or more. These values
+are a practical screen for visible differences. A viewer may still
+see no meaningful difference and choose Same.
+
+This leaves 30 pairs across six scenes and all four views, all comparing
+Power with B16. Twenty-two use fixed B16 settings and eight use matched
+settings. The selection favors larger color changes. Interpret these
+preferences only within the selected cases.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:b20-short-review \
+  --out "$HOME/perceptual-grade-b20-short"
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:b20-short-archive[tar-zst]' \
+  --out "$HOME/perceptual-grade-b20-short.tar.zst"
+```
+
+The short archive also supports `[zip]` and both nested `[checksum]` targets.
+It contains the original full-resolution JPEGs for the selected pairs,
+with their original numbers, order, A/B assignments and starting sides.
+The short viewer has a separate study ID and saves progress independently.
+To resume previous work, export CSV from the full review, then import it
+into the short viewer. It retains only the selected choices and notes.
+Export the final `B20-short-scores.json` for analysis.
+
+## B21 · Blind comparison of compression designs
+
+B21 compares seven shoulder families with three ways to handle Density.
+The decision concerns the Output design across scenes and settings. Only
+the reviewer's choices count toward preference. The numerical checks test
+the renderer and screen for visible changes.
+
+### Run a round
+
+Use the same Buck isolation directory between builds to reuse the screen.
+The first build processes 73,440 full-resolution JPEG renditions and
+343,800 possible pairs. Subsequent rounds reuse the inventory and reproduce
+only the images selected for delivery. Use fresh destinations outside the
+checkout for each round.
+
+```sh
+buck2 --isolation-dir=b21 build --remote-only //libraries/perceptual-grade-lut-fit:b21-review \
+  --out "$HOME/perceptual-grade-b21"
+buck2 --isolation-dir=b21 build --remote-only '//libraries/perceptual-grade-lut-fit:b21-archive[tar-zst]' \
+  --out "$HOME/perceptual-grade-b21.tar.zst"
+buck2 --isolation-dir=b21 build --remote-only '//libraries/perceptual-grade-lut-fit:b21-archive[zip]' \
+  --out "$HOME/perceptual-grade-b21.zip"
+buck2 --isolation-dir=b21 test --remote-only //libraries/perceptual-grade-lut-fit:b21-tests
+```
+
+Each archive action extracts the site and verifies every file. Append
+`[checksum]` to either archive subtarget for the archive SHA-256 file.
+Keep the photographs and reviews private. Check the original providers'
+terms and credits before sharing any images.
+
+1. Extract one archive. Open `index.html` in a desktop browser on an SDR
+   display. The first directory is `perceptual-grade-b21`. Follow-ups add
+   a suffix such as `-round-002` to both the archive and directory names.
+   Use that suffix on the output paths above to keep earlier rounds.
+   No server or additional assets are needed.
+   Leave `reveal/`, the source catalog and the study reports closed until
+   the last round to stay blind.
+2. Inspect each full frame. **1**, **2** and **3** show A, B and both.
+   **F** fits the frame. **Z** shows one image pixel per display pixel.
+   Zoom and pan together to check transitions and texture.
+3. Press **A** or **B** for the version you would keep, **S** for no
+   meaningful preference, or **N** if neither is acceptable. A score
+   advances to the next case. **←** and **→** navigate without scoring.
+4. Export CSV before breaks. Import that CSV in the same round to resume.
+   Export the completed JSON, starting with `B21-round-001-scores.json`.
+
+### Sources and rendering
+
+The [source list](b21_frames.bzl) pins URLs and SHA-256 digests for 90
+distinct EXR frames. Only the pins go into the repository. Buck downloads
+and verifies the originals before remote execution. The study excludes
+the B19 photographs and the eight B20 EXRs.
+
+| Cohort | Frames | Supplied material |
+| --- | ---: | --- |
+| [SRIC](https://github.com/gralk/images/tree/f5a685002f0cb4e6f287ef7d9b6b11613580f5e2) | 60 | Scene-linear FilmLight E-Gamut, 2048 pixels wide, DWAA 80 |
+| [Academy graded](https://github.com/ampas/ACES_ODT_SampleFrames/tree/816b6e4b93520a6cd5d0f6fe9d549440b4c0f0d3) | 28 | Linear ACES2065-1 from an already graded sequence |
+| Academy other | 2 | Linear ACES2065-1. The upstream fireplace has +3 stops applied and the ARRI bar includes an overlay. |
+
+The project adds no crop, exposure change or saturation boost. The
+[renderer](src/b21_render.py) maps the complete frame to XYZ D65, with
+Bradford adaptation from D60 for AP0. T17 runs at reset except for Output.
+Clip Negative and the Tone overlay stay off. B21 uses B19's four SDR paths
+and sRGB JPEG export. Rec.709 pairs use Khronos PBR Neutral or AgX. AP1
+pairs use ACES 2.0 or OpenDRT v1.1.0. Both sides always use the same view.
+A SHA-256 check ties every delivered JPEG to its screened bytes.
+
+To inspect a source in Resolve, use its catalog number in
+`:b21-frame-N-xyz[exr]`. For example, the fairground ride is frame 11.
+
+```sh
+buck2 --isolation-dir=b21 build --remote-only '//libraries/perceptual-grade-lut-fit:b21-frame-11-xyz[exr]' \
+  --out "$HOME/SRIC_hdm-vmlab-hdr.01018-XYZ-D65.exr"
+```
+
+The full-resolution ZIP-compressed float32 EXR stores X, Y and Z in R, G
+and B before any Grade or display transform. Use **CIE XYZ**, **Linear**
+and D65 white. Keep signed values and avoid a second input conversion.
+
+### What competes
+
+The [matrix](src/b21_matrix.py) includes B16, B17 A, C and D, and B18
+Power, Pivot and Tail. B17 B reparameterizes the same curves as A. The
+[host tests](b19_grade/test_variants.py) check mapped controls for
+equivalence. Bypass and Full Strength are control comparisons. The three
+preset pairs of Strength and Knee are (0.45, 0.35), (0.72, 0.55) and
+(0.90, 0.70). B17's corresponding Edge Retention is 1 − 0.75 × Strength.
+Shape uses ±0.75. Additional comparisons vary B17 softness or match B16
+at one and two times capacity. The inventory lists any infeasible matches.
+
+All seven families have Original Lightness and Shared Path with the
+ordinary chroma boundary, plus Shared Path with the experimental
+density-ray boundary. The 21 designs have 210 possible head-to-head
+matchups at common reference settings. B18 Shared Path and all ray cases
+are experiments in the CPU review host. They do not add controls to the
+Resolve or Blender products.
+
+* The ordinary boundary is the capacity at input hue and lightness. Both
+  original paths adjust lightness and rescale the resulting chroma for
+  the moved lightness. The Density and path comparisons use ±0.65.
+* For the [ray experiment](b19_grade/ray.h), write `P = C / (C + B(h,J))`,
+  where `J` is absolute lightness and `B` is the DCTL's chroma capacity.
+  The ray crosses the boundary at `Jb = J × 2^(4 D (0.5 − P))`. The knee
+  and shoulder operate in absolute chroma relative to `B(h,Jb)`. A
+  [precomputed table](b19_grade/geometry.cpp) maps compressed chroma
+  back to a position on this ray. The pixel path needs no iterative solve.
+* Geometry comparisons and direct matchups use Density ±0.35 on both
+  sides. At −0.65, the diagnostic found folds on 40 of 16,640 AP1 rays
+  and 10 of 16,640 Rec.709 rays. Those paths can give multiple answers.
+  Both ±0.35 slices passed the sampled monotonicity, crossing and table
+  checks. The [B18 audit](b19_grade/ray_audit.cpp) compares the final
+  lightness against independent bisection for all three presets. Across
+  23,396,352 probes the largest relative error was 0.659%, with no sign
+  or direction errors. These are sampled checks for the selected
+  densities. They give no guarantee over the entire slider range.
+
+### Screening and later rounds
+
+B21 averages each decoded JPEG in 4 × 4 pixel blocks. A changed block has
+OKLab distance at least 0.025. A pair qualifies if at least 0.5% of the
+frame changes or half the blocks in any 64 × 64 pixel window change.
+This includes local differences. It favors visible changes and may
+overrepresent difficult lighting. Same remains a valid judgment.
+
+The [selector](src/b21_selection.py) reserves 18 photographs by cohort
+and source gamut coverage before using any votes. Two portraits against
+different screens share a subject and stay together in development.
+The first round samples controlled questions across the other 72 frames,
+up to 96 pairs with at most three appearances per frame. It prioritizes
+scarce questions, geometry, Density and matched B16. It balances settings,
+views, sides and starting images and spaces repeated frames apart.
+An identical pair of JPEGs cannot recur, even with reversed sides.
+
+Put each completed JSON in this library's `scores/` directory under its
+original name. Rebuild `:b21-round` for analysis and the next selection,
+then `:b21-review` or an archive. The [packager](src/b21_pack.py)
+reconstructs every earlier key and rejects mismatched study IDs, gaps,
+duplicates and incomplete scores. The next development round targets
+24 direct comparisons of the two leaders and 48 against challengers,
+with remaining slots for broad coverage. It draws from eligible unseen
+pairs and can finish short when they run out.
+
+Each frame contributes one net win, loss or tie per design. The development
+ranking divides net scene wins by scene count plus four. Same-design and
+bypass questions remain in the analysis and are excluded from this ranking.
+The ranking guides subsequent sampling. Keep the cohort, view, setting
+and leave-one-scene or leave-one-view summaries in mind before choosing
+when to stop exploration.
+
+To confirm the two leaders on the reserve, set
+`-c lut_fit.b21_final_round=N` on each build and test from then on, where
+`N` is the next round number. Keep that same number after scoring. Only
+direct comparisons of those two designs on previously unseen photographs
+can enter this round. A preference needs a strict majority of scenes,
+survives removal of any one scene or view, and requires at least four
+scenes and two views overall. Otherwise the result is a tie. After scoring
+the final, build `:b21-round[analysis]` for the verdict.
+
+| Buck target under `//libraries/perceptual-grade-lut-fit` | Private output |
+| --- | --- |
+| `:b21-sources` | Original EXRs, catalog, gamut coverage and numbered contact sheet |
+| `:b21-inventory` | Frozen pool, hashes, qualifying evidence, reserve and infeasible matches |
+| `:b21-round` | Summary, coverage by question, design and source, selection, judgments and analysis |
+| `:b21-round[feedback]` | Comments and Neither decisions with the original A/B labels and settings |
+| `:b21-pixels` | Crops and pixel traces for the annotated scenes, with current follow-ups under `reveal/` |
+| `/b19_grade:geometry[report]` | Off-grid inverse errors and monotonicity checks |
+| `/b19_grade:ray-audit[report]` | Density limit probes and B18 lightness errors |
+
+### Round 1 coverage
+
+The screen retained 83,187 cases, representing 82,599 distinct JPEG pairs
+across 80 frames. All 210 design matchups have qualifying examples in the
+whole pool. Of 18 reserved frames, 17 have at least one qualifying case.
+Any particular finalist matchup may have fewer. Some questions are scarce
+even during development. For example, only two development frames passed
+the screen for Tail against fixed B16.
+
+Round 1 contains 96 pairs from 55 frames, covers all 21 designs and
+includes all 30 controlled questions. The 28 geometry pairs include two
+at each Density sign per family. Another 21 pairs directly test Density
+or the choice of path. The four views contribute 26 Khronos, 23 AgX,
+25 ACES and 22 OpenDRT pairs. Seven cases qualified only on a local
+change. The [packet test](tests/b21_packet_test.py) freezes the first
+round's identifier and checks the feedback loop with temporary fixtures.
+
+### Interpreting Round 1
+
+The [completed review](scores/B21-round-001-scores.json) contains 60
+preferences, 33 Same and 3 Neither. In the 28 comparisons isolating
+capacity, the density ray received 13 preferences and chroma received 5.
+Ten were Same. Counting each photograph once gives 9, 4 and 7 respectively.
+At negative Density, 13 of 14 pairs used AP1. At positive Density, 10 of
+14 used Rec.709. See `controlled.geometry.density_and_gamut` in
+`analysis.json` before attributing the difference to either factor.
+
+The first two exploratory leaders are B18 Pivot and Tail with Shared Path
+and density-ray capacity. Each was judged against its own chroma version
+on just four frames. Only two reserved photographs have qualifying direct
+comparisons between these designs, below the four needed for confirmation.
+Round 2 keeps the reserve closed and compares the two directly on 23 pairs
+from nine development photographs.
+
+The [pixel diagnostic](src/b21_pixels.py) reruns the same transforms before
+JPEG encoding, with compression bypassed and with Density reset as controls.
+In pairs 018 and 073, the blue lamps include signed inputs with negative
+XYZ Y. At (674, 843), J_A is about −5.18. Bounded compression preserves
+that sign and removes enough blue to render black even with zero Density.
+In 066, the negative Shared Path Density amplifies yellow speckles on the
+fruit. In 068, negative Original Lightness Density brightens the beam
+and obscures detail where it crosses the structure. These defects remain
+in the study for evaluation. The diagnostic uses top-left pixel coordinates
+and keeps its crops separate from the full-frame blind review.
+
+### Interpreting Round 2
+
+The [second review](scores/B21-round-002-scores.json) covers 57 photographs
+with 61 preferences, 35 Same and zero Neither. All 23 direct comparisons
+of B18 Pivot and Tail with Shared Path and density-ray capacity were Same.
+Those pairs came from nine photographs. The `by_round` section of
+`analysis.json` reports this comparison separately from each design's
+results against other opponents.
+
+Across both rounds the 40 comparisons isolating capacity gave 20 votes to
+the density ray, 7 to chroma and 13 Same. Counting each photograph once
+gives 12 wins, 3 losses and 8 ties for the ray. AP1 accounts for 19 of 22
+negative Density pairs, and Rec.709 for 13 of 18 positive ones. The
+results leave the effects of gamut and Density direction difficult to
+separate.
+
+Power and Pivot with Shared Path and density-ray capacity lead after two
+rounds. Power has faced other designs on only seven photographs, compared
+with 31 for Pivot. Omitting every photograph with a comment or Neither
+puts Pivot and Tail first again. This sensitivity check appears under
+`leaders_without_feedback_scenes` and leaves all judgments in the ranking.
+Round 3 keeps the 18 reserved photographs closed and includes 24 direct
+Power versus Pivot pairs among 96 new comparisons.
+
+All three comments favor B with reservations. In the same 160 × 100
+ride crop, 025 A has 117 near-black dropouts and B has none. Yet 333
+highlights in B still lose more than half their displayed luminance
+relative to bypass. In 082 both versions darken the lamps even at zero
+Density. At (679, 843) bypass gives sRGB (221, 221, 255), while A and B
+give (0, 0, 214) and (0, 0, 215) before JPEG encoding. In 041 both versions
+of the fronds raise mean OKLab lightness and lower mean chroma in the
+sampled crop. The cause of the plastic appearance remains open.
+
+### Interpreting Round 3
+
+The [third review](scores/B21-round-003-scores.json) covers 59 photographs
+with 73 preferences, 23 Same and zero Neither. The 24 direct comparisons
+of B18 Pivot and Power with Shared Path and density-ray capacity each used
+a different photograph. Pivot won 14, Power won 7 and 3 were Same.
+
+| Shape | Pivot | Power | Same |
+| --- | ---: | ---: | ---: |
+| −0.75 | 9 | 2 | 1 |
+| +0.75 | 5 | 5 | 2 |
+
+The photographs differ between Shape settings, so this split suggests a
+question for further comparison. Across all three rounds, Pivot leads
+when any one view is omitted. Tail ranks second overall. All 25 direct
+Pivot versus Tail comparisons on this path were Same, across nine
+photographs. Only two reserved photographs qualify for this matchup.
+Round 4 therefore keeps the reserve closed and tests 96 new pairs across
+55 development photographs.
+
+In the 11 comparisons isolating capacity this round, the density ray
+received 3 preferences, chroma received 5 and 3 were Same. Across three
+rounds the corresponding counts are 23, 12 and 16. AP1 with negative
+Density accounts for 16, 4 and 6 of those judgments. The remaining
+settings combined give 7, 8 and 10.
+
+Both comments favor Pivot on the same fairground ride, in 027 under
+Khronos and 086 under AgX. In the 160 × 100 crop, Pivot avoids near-black
+dropouts but 447 and 333 bright pixels respectively lose over half their
+displayed luminance relative to bypass. Resetting Density to zero leaves
+391 and 230 such pixels. The issue persists before JPEG encoding.
