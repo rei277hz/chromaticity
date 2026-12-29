@@ -49,19 +49,21 @@ class Trace:
         return self.stepper.costs()
 
 
-def worker(training, jobs, mode, solver, limit, *, trace=True, model=study):
+def worker(training, jobs, mode, solver, limit, *, trace=True, model=study, kernels=None):
     """Prime the full loss, decode and (where applicable) sampled curvature once per worker."""
     design, _, origin = jobs[0]
     mask = design.mask(mode)
     inputs = search._blocks(training, min(1024, len(training[0])))
-    gradient = partial(search.compiled, design=design, mode=mode, model=model)
+    gradient = partial((kernels or search).compiled, design=design, mode=mode, model=model)
     decode = jax.jit(partial(model.decode, active=mask, design=design))
     before = perf_counter()
     jax.block_until_ready((gradient(origin, inputs), decode(origin)))
     base_seconds = perf_counter() - before
     if solver != REFERENCE:
         from . import control_curvature
-        make_stepper = control_curvature.prepare(solver, training, design, mode, origin, model=model)
+        measure = kernels.per_grade_curvature if kernels else control_curvature.curvature
+        make_stepper = control_curvature.prepare(solver, training, design, mode, origin, model=model,
+                                                 measure_fn=measure)
     compiled = perf_counter() - before
 
     def run(i):

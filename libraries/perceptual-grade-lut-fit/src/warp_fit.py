@@ -13,9 +13,10 @@ from . import alt_order_run as run, control_convergence as solver, control_tonin
 from . import control_toning_select as trials, optimizer, warp_model as model, xyz
 
 
-def fit(design, data, mode, workers, starts, limit, *, model=model):
-    jobs = search.tasks([design], mode, starts=starts)
-    runs = {key: solver.worker(rows, jobs, mode, "scaled", limit, trace=False, model=model)[0]
+def fit(design, data, mode, workers, starts, limit, *, model=model, kernels=None, keep_starts=False,
+        make_jobs=search.tasks):
+    jobs = make_jobs([design], mode, starts=starts)
+    runs = {key: solver.worker(rows, jobs, mode, "scaled", limit, trace=False, model=model, kernels=kernels)[0]
             for key, rows in data.items()}
     with ThreadPoolExecutor(max_workers=workers) as executor:
         tasks = {(k, i): executor.submit(fn, i)
@@ -31,6 +32,10 @@ def fit(design, data, mode, workers, starts, limit, *, model=model):
             "starts": [{"loss": r["jax_loss"], "iterations": r["iterations"], "start": r["start"],
                         "stop": r["termination"]} for r in records],
         }
+        if keep_starts:
+            result[k]["reset_loss"] = reset
+            for start, record in zip(result[k]["starts"], records, strict=True):
+                start["best_unit"] = record["best_unit"]
     return result
 
 

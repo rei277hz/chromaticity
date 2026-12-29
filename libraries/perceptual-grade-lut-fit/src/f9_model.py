@@ -256,8 +256,11 @@ def decode(z, active, design):
 def settings(theta, knots, design):
     m, q = knots[3][0], knots[4][0]
     cap = _bound(design.black, design.floor, m, q)
+    # Black's negative offsets describe the end of the original F9 vector.
+    # New Tone and color controls can follow that vector.
+    end = len(prior.BASELINE.reset)
     return (jnp.asarray(theta).at[control_landmarks.TRANSITION].set(knots[2][0])
-            .at[alt_black.ENDPOINT].set(m).at[alt_black.FRACTION].set(q)
+            .at[end + alt_black.ENDPOINT].set(m).at[end + alt_black.FRACTION].set(q)
             .at[alt_black.LEVEL].set(theta[alt_black.LEVEL] * (cap / _NOMINAL_LIFT)))
 
 
@@ -340,7 +343,7 @@ def _evaluate(h, source, target, rates, slopes):
     i = jnp.searchsorted(source[1:-1], h, side="right", method="compare_all")
     t = (jnp.where(h > source[-1], source[-1], h) - source[i]) / jnp.diff(source)[i]
     value = warp._rational(t, rates[i], slopes[i], slopes[i + 1])
-    return jnp.where(h > source[-1], target[-1] + rates[-1] * (h - source[-1]),
+    return jnp.where(h > source[-1], target[-1] + slopes[-1] * (h - source[-1]),
                      target[i] + jnp.diff(target)[i] * value)
 
 
@@ -440,9 +443,10 @@ def advance(token, theta, points, knots, design, choice=None, *, inverse=False, 
         return warp_pipeline.advance(token, theta, points, knots, f9=True, inverse=inverse)
 
 
-def grade(theta, scene, *, design, display=False, inverse=False, knots=None, shapes=None):
+def grade(theta, scene, *, design, display=False, inverse=False, knots=None, shapes=None, tone_stage=None,
+          color_stage=None, stage=None):
     if display and inverse:
-        raise ValueError("The display limiter has no unique inverse")
+        raise ValueError("Node Output has no unique inverse")
     if knots is None:
         knots = alt_order_knots.knots(design.locations)
     with jax.named_scope("pg_BlackSettings"):
@@ -450,9 +454,18 @@ def grade(theta, scene, *, design, display=False, inverse=False, knots=None, sha
     with jax.named_scope("pg_Enter"):
         points = chart.enter(scene) if inverse else control_model.enter(theta, scene)
     for token in reversed(design.order) if inverse else design.order:
-        points = advance(token, theta, points, knots, design, inverse=inverse, shapes=shapes)
+        if stage is not None:
+            points = stage(token, theta, points, knots, design, inverse=inverse)
+        elif token == "T" and tone_stage is not None:
+            points = tone_stage(theta, points, inverse=inverse)
+        elif token == "F" and color_stage is not None:
+            points = color_stage(theta, points, inverse=inverse)
+        else:
+            points = advance(token, theta, points, knots, design, inverse=inverse, shapes=shapes)
     with jax.named_scope("pg_Output"):
-        if display:
+        if display and getattr(design, "node_output", False):
+            points = design.finish_chart(theta, points, knots)
+        elif display:
             return alt_output.apply(design.output, theta, points)
         rgb = stages.output(chart.close(points), theta[control_density.OUTPUT], limit_to_gamut=False)
     if inverse:

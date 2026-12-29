@@ -65,18 +65,18 @@ def _destinations(z):
     return unit.at[positions[1:]].set(jnp.where(mix > 0., guarded, turns[1:]))
 
 
-def _coordinates(z, v, scene, mode, program):
+def _coordinates(z, v, scene, mode, program, backend=model):
     unit = _destinations(z)
-    theta = model.decode(unit, program.mask(mode), program)
-    return model.predict(theta, scene, mode=mode, design=program,
-                         knots=alt_order_knots.knots(v[:11]), shapes=v[11:])[1]
+    theta = backend.decode(unit, program.mask(mode), program)
+    return backend.predict(theta, scene, mode=mode, design=program,
+                           knots=alt_order_knots.knots(v[:11]), shapes=v[11:])[1]
 
 
-@partial(jax.jit, static_argnames=("mode", "program", "gradient"))
-def _loss(z, v, blocks, mode, program, gradient):
+@partial(jax.jit, static_argnames=("mode", "program", "gradient", "backend"))
+def _loss(z, v, blocks, mode, program, gradient, *, backend=model):
     def loss(point, native, rows):
         scene, target, mass = rows
-        error = _coordinates(point, native, scene, mode, program) - target
+        error = _coordinates(point, native, scene, mode, program, backend) - target
         return jnp.sum(mass * jnp.sum(error**2, axis=1))
 
     fn = jax.value_and_grad(loss, (0, 1)) if gradient else loss
@@ -84,10 +84,10 @@ def _loss(z, v, blocks, mode, program, gradient):
     return jax.tree.map(lambda a: jnp.sum(a, axis=0) / jnp.sum(blocks[-1]), values)
 
 
-@partial(jax.jit, static_argnames=("mode", "program"))
-def _curvature(z, v, scene, mass, mode, program):
+@partial(jax.jit, static_argnames=("mode", "program", "backend"))
+def _curvature(z, v, scene, mass, mode, program, *, backend=model):
     def one(point, native, pixel):
-        return _coordinates(point, native, pixel[None], mode, program)[0]
+        return _coordinates(point, native, pixel[None], mode, program, backend)[0]
 
     jac = jax.vmap(jax.jacrev(one, (0, 1)), in_axes=(None, None, 0))(z, v, scene)
     # The shared block is small. Keep its off-diagonal terms for projecting
@@ -99,7 +99,9 @@ def _curvature(z, v, scene, mass, mode, program):
 _restore = jax.jit(jax.vmap(_destinations))
 
 
-def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded=False, workers=1, scales=None):
+def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded=False, workers=1, scales=None,
+          loss_fn=_loss, curvature_fn=_curvature, program=None, layout_module=layout, regularizer=None,
+          row_penalty=None):
     """Change only the shared fit coordinates and each row's own active sliders.
 
     Rows contain mode, unit vector, training arrays and the matched reference
@@ -110,8 +112,9 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
         raise ValueError("Invalid F9 solver budget")
     # Neither the positions nor the ties enter the JIT cache key. The ties
     # only affect the host Jacobian and the model receives all 14 values.
-    program = model.Design(black=design.black, floor=design.floor, ranges=design.ranges)
-    domain = layout.Domain(design, continuous_shapes=continuous_shapes, expanded=expanded)
+    if program is None:
+        program = model.Design(black=design.black, floor=design.floor, ranges=design.ranges, shapes=design.shapes)
+    domain = layout_module.Domain(design, continuous_shapes=continuous_shapes, expanded=expanded)
     if not domain.valid(domain.base):
         raise ValueError("Expected a feasible F9 placement seed")
     seed = np.array([]) if fixed else domain.unit()
@@ -148,7 +151,7 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
         def measure(row):
             mode, z, (scene, _, mass), _, ref, active, slots = row
             ids, weights = control_curvature.sample(mass)
-            dz, dv = _curvature(z, values, scene[ids], weights, mode, program)
+            dz, dv = curvature_fn(z, values, scene[ids], weights, mode, program)
             return slots, np.asarray(dz)[active] / ref, np.asarray(dv) / ref
 
         diagonal = np.zeros_like(start)
@@ -174,11 +177,17 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
             mode, z, _, blocks, ref, active, slots = row
             unit = z.copy()
             unit[active] = x[slots]
-            result = _loss(unit, v, blocks, mode, program, gradient)
+            result = loss_fn(unit, v, blocks, mode, program, gradient)
             if not gradient:
-                return float(result) / ref
+                return float(result) / ref + (row_penalty(unit)[0] if row_penalty else 0.)
             loss, (dz, dv) = result
-            return float(loss) / ref, slots, np.asarray(dz)[active] / ref, np.asarray(dv) / ref
+            value, local = float(loss) / ref, np.asarray(dz)[active] / ref
+            if row_penalty is not None:
+                # Penalties are in normalized per-grade units and act only on sliders.
+                cost, derivative = row_penalty(unit)
+                value += cost
+                local += derivative[active]
+            return value, slots, local, np.asarray(dv) / ref
 
         if not gradient:
             return list(each(score))
@@ -190,11 +199,11 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
             grad[:n] += shared @ jac
         return losses, grad / len(packed)
 
-    best, ratios = start, None
+    best, ratios, best_score = start, None, np.inf
     evaluations = 0
 
     def objective(scaled):
-        nonlocal best, ratios, evaluations
+        nonlocal best, ratios, evaluations, best_score
         x = np.clip(scaled / scale, 0., 1.)
         losses, grad = evaluate(x, True)
         evaluations += 1
@@ -203,9 +212,16 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
                 raise FloatingPointError("Nonfinite F9 initial loss or gradient")
             # A singular trial cannot replace the last finite training point.
             return np.inf, np.zeros_like(grad)
-        if ratios is None or sum(losses) < sum(ratios):
-            best, ratios = x, losses
-        return np.mean(losses), grad / scale
+        score = np.mean(losses)
+        if regularizer is not None and n:
+            # Keep the raw per-fit scores separate from shared layout preferences.
+            values, jac = native(x)
+            cost, derivative = regularizer(values)
+            score += cost
+            grad[:n] += derivative @ jac
+        if ratios is None or score < best_score:
+            best, ratios, best_score = x, losses, score
+        return score, grad / scale
 
     iterations, converged, stop = 0, False, "Evaluation only"
     try:
@@ -225,13 +241,13 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
             pool.shutdown()
     if ratios is None or not np.isfinite(ratios).all():
         raise FloatingPointError("Nonfinite F9 placement loss")
-    placed = design if fixed or not steps else layout.updated(design, native(best)[0])
+    placed = design if fixed or not steps else layout_module.updated(design, native(best)[0])
     units = np.asarray(_restore(points(best)))
     if any(not placed.certified(placed.warp_values(z)) for z in units):
         raise FloatingPointError("Uncertified destination gaps after F9 placement")
     info = dict(units=units.tolist(), ratio=float(np.mean(ratios)), ratios=ratios, iterations=iterations,
                 evaluations=evaluations, converged=converged, stop=stop, fallback=None,
-                boundaries=layout.boundaries(placed, continuous_shapes=continuous_shapes, expanded=expanded))
+                boundaries=layout_module.boundaries(placed, continuous_shapes=continuous_shapes, expanded=expanded))
     if steps:
         info["scales"] = scale.tolist()
     return placed, info

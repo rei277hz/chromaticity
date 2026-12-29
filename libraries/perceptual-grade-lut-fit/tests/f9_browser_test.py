@@ -99,7 +99,7 @@ def fixtures():
     yield result, f9_html.combined(history, result, page)
 
 
-_CHECK = r"""
+_BROWSER = r"""
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const {chromium}=await import(pathToFileURL(resolve(process.env.NPM,'node_modules/playwright-core/index.mjs')).href);
@@ -121,6 +121,51 @@ async function load(path,options={}){
   await p.goto(path);
   return p;
 }
+"""
+
+_B01_CHECK = _BROWSER + r"""
+try{
+  const url=process.argv[1],mobile={viewport:{width:375,height:812}};
+  const preview=await load(url,{...mobile,javaScriptEnabled:false});
+  check(await preview.locator('details[open]').count()===2,'Missing results without JavaScript');
+  check(await preview.locator('details').nth(1).locator('tr').count()===12,'Missing constants or lift cap');
+  await preview.close();
+  const p=await load(url,mobile);
+  await p.evaluate(()=>{
+    const get=id=>document.getElementById(id);
+    const check=(ok,text)=>{if(!ok)throw Error(text)};
+    const study=JSON.parse(get('study').textContent);
+    check(get('grade').length===9,'Missing grade');
+    check(document.documentElement.scrollWidth<=innerWidth,'Overflow on a narrow screen');
+    const set=(id,value)=>{get(id).value=value;get(id).dispatchEvent(new Event('change'))};
+    for(const [name,grade] of Object.entries(study.targets)){
+      set('grade',name);
+      for(const w of ['photo','uniform']){
+        set('weights',w);
+        for(const field of ['stops','response']){
+          set('follow',field);
+          for(const id of ['tone','response','original','placed']){
+            const lines=[...get(id).querySelectorAll('polyline')];
+            check(lines.length===(id==='tone'||id==='response'?3:5),'Missing curves in '+id);
+            check(lines.every(l=>l.getTotalLength()>0&&!/NaN|Infinity|undefined/.test(l.outerHTML)),
+                  'Invalid points in '+id);
+          }
+          check(get('response').querySelectorAll('circle').length===15,'Missing Follow landmarks');
+          const rows=get('values').querySelectorAll('tr');
+          check(rows.length===4,'Missing score rows');
+          for(const row of [...rows].slice(1)){
+            const fit=grade.orders[row.cells[0].textContent][w];
+            check(row.textContent.includes(fit.validation[w].loss.toFixed(5)),'Stale validation score');
+          }
+        }
+      }
+    }
+  });
+  if(errors.length)throw errors[0];
+}finally{await browser.close()}
+"""
+
+_CHECK = _BROWSER + r"""
 try{
   const mobile={viewport:{width:375,height:812}};
   const staticPage=await load(process.argv[2]||process.argv[1],{...mobile,javaScriptEnabled:false});
@@ -291,11 +336,13 @@ class F9BrowserTest(unittest.TestCase):
             env = dict(os.environ, LD_LIBRARY_PATH=str(Path(os.environ["BROWSER_LIBS"]).resolve()),
                        FONTCONFIG_FILE=str(config), TMPDIR=directory, TMP=directory, TEMP=directory, HOME=directory)
 
-            def test_pages(*pages):
-                subprocess.run([env["NODE"], "--input-type=module", "-e", _CHECK, *(p.as_uri() for p in pages)],
+            def test_pages(*pages, script=_CHECK):
+                subprocess.run([env["NODE"], "--input-type=module", "-e", script, *(p.as_uri() for p in pages)],
                                env=env, timeout=120, check=True)
 
-            if "F9_HTML" in env:
+            if "B01_HTML" in env:
+                test_pages(Path(env["B01_HTML"]).resolve(), script=_B01_CHECK)
+            elif "F9_HTML" in env:
                 test_pages(*(Path(env[k]).resolve() for k in ("F9_HTML", "F9_COMBINED")))
             else:
                 for source, published in fixtures():

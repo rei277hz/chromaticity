@@ -56,23 +56,24 @@ def curvature(z, pixels, mass, *, design, mode, diagonal, model=study):
     return jnp.sum(rows * rows, axis=0) if diagonal else rows.T @ rows
 
 
-def prepare(solver, training, design, mode, origin, *, model=study):
+def prepare(solver, training, design, mode, origin, *, model=study, measure_fn=curvature):
     if solver not in ("scaled", "gauss-newton"):
         raise ValueError("Unknown curvature solver")
     scene, _, weights = training
     indices, mass = sample(weights)
-    measure = partial(curvature, pixels=jnp.asarray(scene[indices]), mass=jnp.asarray(mass),
+    measure = partial(measure_fn, pixels=jnp.asarray(scene[indices]), mass=jnp.asarray(mass),
                       design=design, mode=mode, diagonal=solver == "scaled", model=model)
     jax.block_until_ready(measure(origin))
-    return partial(Stepper, solver, measure, widths=getattr(design, "sector_widths", 60.))
+    return partial(Stepper, solver, measure, widths=getattr(design, "sector_widths", 60.),
+                   hue_gap=getattr(design, "hue_gap", warp._MIN_GAP))
 
 
-def _gap_room(x, widths=60.):
+def _gap_room(x, widths=60., hue_gap=warp._MIN_GAP):
     # Follow the current unwrapped turn, including the last-to-first gap.
     # A tiny guard keeps roundoff from crossing the host certificate.
     a = study.PARENT.warp_values(x)[2:-1:5]
     gaps = (widths + np.roll(a, -1) - a) % 360.
-    return np.maximum(0., (gaps - warp._MIN_GAP - 1.e-7) / 360.)
+    return np.maximum(0., (gaps - hue_gap - 1.e-7) / 360.)
 
 
 def _bounded_step(hessian, gradient, x, angle_rows, room):
@@ -114,9 +115,9 @@ def _bounded_step(hessian, gradient, x, angle_rows, room):
     return step
 
 
-def _endpoint(x, direction, widths=60.):
+def _endpoint(x, direction, widths=60., hue_gap=warp._MIN_GAP):
     point = np.clip(x + direction, 0., 1.)
-    room = _gap_room(x, widths)
+    room = _gap_room(x, widths, hue_gap)
     change = point[ANGLES] - x[ANGLES]
     if (GAP_ROWS @ change > room).any():
         step = _bounded_step(np.eye(6), -change, x[ANGLES], GAP_ROWS, room)
@@ -134,10 +135,11 @@ def _regularized(diagonal):
 class Stepper:
     """One instance per start. Curvature is only refreshed at accepted points."""
 
-    def __init__(self, solver, measure, *, widths=60.):
+    def __init__(self, solver, measure, *, widths=60., hue_gap=warp._MIN_GAP):
         self.solver = solver
         self.measure = measure
         self.widths = widths
+        self.hue_gap = hue_gap
         self.calls = self.retries = 0
         self.seconds = 0.
         self.damping = .1
@@ -164,7 +166,7 @@ class Stepper:
                 history.clear()
             direction = full_search._lbfgs_direction(projected, history, self.inverse)
             direction[(projected == 0.) & (g != 0.)] = 0.
-            delta = _endpoint(x, direction, self.widths) - x
+            delta = _endpoint(x, direction, self.widths, self.hue_gap) - x
             slope = g @ delta
             if slope >= 0.:
                 continue
@@ -182,7 +184,7 @@ class Stepper:
         diagonal = np.diag(_regularized(matrix.diagonal()))
         rows = np.zeros((6, len(x)))
         rows[:, ANGLES] = GAP_ROWS
-        room = _gap_room(x, self.widths)
+        room = _gap_room(x, self.widths, self.hue_gap)
         for _ in range(16):
             step = _bounded_step(matrix + self.damping * diagonal, g, x, rows, room)
             point = np.clip(x + step, 0., 1.)

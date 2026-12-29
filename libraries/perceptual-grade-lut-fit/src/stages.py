@@ -121,8 +121,12 @@ def _slope_root(position, shadow, shape, rate=None):
         return jnp.where(position < shadow, shadow**2 / (shadow + jnp.maximum(shadow - position, 0.)), position)
     rate = 0. if rate is None else rate
     gain = 1. - rate
-    low = position < gain * shadow
-    p = jnp.where(low, position, 0.)
+    transition = gain * shadow
+    low = position < transition
+    # Compiled comparisons can round differently at the join. Keep the
+    # unused shadow root at the common endpoint so either branch gives
+    # the same result there, even when the knee and transition coincide.
+    p = jnp.where(low, position, transition)
     if shape == 1.:
         b = 2. - p / shadow
         distance = (2. * shadow / b) / (1. + jnp.sqrt(1. - 4. * rate / b / b))
